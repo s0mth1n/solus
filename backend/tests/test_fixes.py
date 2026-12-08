@@ -7002,3 +7002,38 @@ def test_summary_roll_redacts_secrets_at_write(tmp_path):
     live = _json.loads(app.store.kv_get("chat_summary", "{}"))
     assert "48291" not in live["text"]
     assert "mom lands Sunday" in live["text"]   # non-secret content kept
+
+
+def test_question_turn_is_never_saved(tmp_path):
+    """dogfood 12-08 T2: "who do i call about tablecraft deliveries and
+    on what number?" got "Saved." Questions retrieve, never write."""
+    from solus import tools as T
+    from solus.agent import _TURN_TEXT
+    app, srv = make_app(tmp_path, {"front": ["hi"]})
+    tok = _TURN_TEXT.set("who do i call about tablecraft deliveries "
+                         "and on what number?")
+    try:
+        out = T._remember({"kind": "fact",
+                           "text": "call tablecraft about deliveries"},
+                          app, app)
+    finally:
+        _TURN_TEXT.reset(tok)
+    assert "refused" in out
+    assert not app.store.recall("tablecraft")
+    # an explicit dictation still saves
+    tok = _TURN_TEXT.set("remember that the tablecraft guy is Ravi")
+    try:
+        out = T._remember({"kind": "fact",
+                           "text": "the tablecraft guy is Ravi"},
+                          app, app)
+    finally:
+        _TURN_TEXT.reset(tok)
+    assert "refused" not in out
+    assert app.store.recall("tablecraft")
+
+
+def test_auto_remember_skips_questions(tmp_path):
+    """The unprompted extractor also never writes from a question."""
+    app, srv = make_app(tmp_path, {"front": ["hi"]})
+    run(app._auto_remember("who do i call about tablecraft deliveries?"))
+    assert not app.store.recall("tablecraft")

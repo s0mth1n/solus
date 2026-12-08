@@ -3258,6 +3258,12 @@ class Solus:
                              ) -> None:
         """Index durable facts from the owner's own messages without being
         asked (Instinct-style: memory absorbs, the model does not decide)."""
+        q = (text or "").strip()
+        if q.endswith("?") or re.match(
+                r"(?i)^(who|what|when|where|which|why|how|whose|whom|is|"
+                r"are|do|does|did|can|could|should|would)\b", q):
+            # a question retrieves, it never writes (dogfood 12-08 T2)
+            return
         try:
             out = None
             for attempt in range(2):

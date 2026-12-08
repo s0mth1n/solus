@@ -685,6 +685,17 @@ def _origin_msg(ctx, app):
 
 def _remember(args, ctx, app):
     text = args["text"].strip()
+    # a question is a retrieval request, never a note: "who do I call
+    # about X?" must be answered, not saved (dogfood 12-08 T2)
+    turn_q = (_turn_text() or "").strip()
+    imperative = bool(re.match(
+        r"(?i)^(remember|save|note|store|keep)\b", turn_q))
+    question = turn_q.endswith("?") or bool(re.match(
+        r"(?i)^(who|what|when|where|which|why|how|whose|whom|is|are|do|"
+        r"does|did|can|could|should|would)\b", turn_q))
+    if turn_q and question and not imperative:
+        return ("refused: that message was a question - answer it from "
+                "memory or search instead of saving it")
     # owner dictation in the current owner turn ("remember that", "save
     # this") makes the row the owner's own: trust=owner, supersede-immune
     turn = _turn_text()
