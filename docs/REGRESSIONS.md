@@ -22,4 +22,9 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | two jobs sent together lost when the front turn hit its 240s cap ("took way too long", jobs never ran) | backend/tests/test_dropped_turn.py (3 pins: auto-retry, resumable surface + "retry" command, empty-retry) |
 | quick lane never engaged in any dogfood repro: 8s threshold is past the 3-4s people wait | backend/tests/test_behaviour_checks.py::test_d1_quick_lane_real_turn_not_a_fake |
 | stale Android/accessibility pointer for login-needing jobs (no Android app exists) | backend/tests/test_access_manifest.py::test_sb1_login_job_routes_through_manifest_no_android_pointer + backend/tests/test_phone_routing.py |
-| interim line read as a hang: "Still on it - the models are slow right now" named nothing | backend/tests/test_access_manifest.py::test_stall_notice_names_the_work |rges_one_live_row |
+| interim line read as a hang: "Still on it - the models are slow right now" named nothing | backend/tests/test_access_manifest.py::test_stall_notice_names_the_work |
+| bare "thanks" during a running job got no reply (queued behind the job's turn) | backend/tests/test_dg_fixes.py::test_thanks_during_long_turn_is_handled_at_once |
+| "stop that" with 2 jobs running said "Stopped. Nothing got started", denying the work | backend/tests/test_dg_fixes.py::test_bare_stop_with_two_running_asks_which |
+| "stop the weather one, keep bitcoin" stopped the wrong thing / no confirmation | backend/tests/test_dg_fixes.py::test_stop_with_keep_qualifier_stops_only_the_named |
+| a status ask mid-job was answered by the stall line instead of the task list | backend/tests/test_dg_fixes.py::test_status_in_a_burst_stays_its_own_command |
+| a "current price" answer carried a 2-day-old date stamp as if current | front-prompt freshness rule + backend/tests/test_dg_fixes.py::test_prompt_marks_stale_fast_facts (prompt-level; behavior enforcement open) |rges_one_live_row |

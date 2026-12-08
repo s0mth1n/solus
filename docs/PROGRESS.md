@@ -1,6 +1,6 @@
 # Progress: survey change lists + dogfood defects
 
-**Overall: 118/130 done** (item-level, as of the comparison-gaps batch; the 102/113 base plus 10 done and 10 queued comparison items below). Dogfood 22/22 (last 4 pinned 12-09: quick lane 2s, C2 correction-swap, SB-1 manifest routing, dropped-turn retry), memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), (phone 7 and the UI badge dropped 12-09: no Android app, Solus is a chat bot only; denominator 133 -> 128). Update this line every batch.
+**Overall: 118/130 done** (item-level, as of the comparison-gaps batch; the 102/113 base plus 10 done and 10 queued comparison items below). Dogfood 22/22 + DG-1/3/7/8 pinned 12-09 (DG-4 prompt-level, DG-2 covered by named stall line + wider status phrasings), memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), (phone 7 and the UI badge dropped 12-09: no Android app, Solus is a chat bot only; denominator 133 -> 128). Update this line every batch.
 
 Status: **done** (commit) | **in progress** | **queued** | **skipped** (why).
 Updated at the end of every batch. Provenance and licences per feature: docs/PROVENANCE.md.

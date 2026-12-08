@@ -1928,17 +1928,25 @@ def test_plain_stop_cancels_latest_running_worker(tmp_path):
         reacted.append((mid, emoji))
     app.tg.react = _r
 
+    # dogfood 12-09 DG-8 superseded newest-wins for a bare stop over
+    # MORE THAN ONE live candidate: it asks which one and denies nothing.
+    # A named stop still cancels the named one at once.
     async def go():
         a = await app.delegate("Dosa guide", "a", origin=801)
         b = await app.delegate("Coffee guide", "b", origin=802)
         await asyncio.sleep(0.1)
         await app.handle({"text": "stop", "message_id": 803})
         await asyncio.sleep(0.2)
+        await app.handle({"text": "stop the coffee guide",
+                          "message_id": 804})
+        await asyncio.sleep(0.2)
         return a, b
     a, b = run(go())
     st = {r["id"]: r["status"] for r in app.store.tasks()}
     assert st[b] == "cancelled" and st[a] == "running"
-    assert ("Stopped: Coffee guide." , None) in [(t, None) for t, _ in sent]
+    texts = [t for t, _ in sent]
+    assert any("Stop which?" in t for t in texts), texts
+    assert "Stopped: Coffee guide." in texts
     assert any(m == 802 and g == '😐' for m, g in reacted)
     assert not [1 for k, _ in app.tg.sent if k == "doc"]
     srv.stop()

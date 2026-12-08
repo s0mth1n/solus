@@ -4679,7 +4679,8 @@ class Solus:
         try:
             _t = item.get("text") or ""
             if item.get("callback_id") or _t.startswith("/") \
-                    or _STOP_PLAIN.match(_t) or _STATUS_PLAIN.match(_t):
+                    or _STOP_PLAIN.match(_t) or _STATUS_PLAIN.match(_t) \
+                    or reacts.is_thanks_only(_t):
                 await self._turn(item)        # commands never wait in line
             else:
                 # messages are handled strictly in arrival order, so a slow
@@ -5005,13 +5006,23 @@ class Solus:
             running = self.store.running_tasks()
             mid = item.get("message_id")
             targets = []
-            subj = _words(text) - _STOP_NOISE
+            # "stop the weather one, keep bitcoin": the words after
+            # keep/leave/except name what stays, not what stops
+            keep_words: set = set()
+            mkeep = re.search(r"\b(?:but\s+)?(?:keep|leave|except)\b(.*)$",
+                              text, re.I)
+            stop_text = text[:mkeep.start()] if mkeep else text
+            if mkeep:
+                keep_words = _words(mkeep.group(1))
+            subj = _words(stop_text) - _STOP_NOISE - keep_words
             pend_ids = [m for m, tt in self._tt()[0].items()
                         if m != mid and not tt.done()]
             pend_hit = []
             if subj and not everything:
                 named = [t for t in running if subj & _words(
-                    f"{t['title']} {_original_brief(t['brief'])}")]
+                    f"{t['title']} {_original_brief(t['brief'])}")
+                    and not (keep_words & _words(
+                        f"{t['title']} {_original_brief(t['brief'])}"))]
                 targets = named[-1:]
                 if not targets:
                     # not a task yet: a message with those words is still
@@ -5043,6 +5054,20 @@ class Solus:
             elif everything:
                 targets = list(running)
             else:
+                # a bare stop with more than one live candidate asks
+                # which one; it never denies that things are running
+                # (dogfood 12-09 DG-8)
+                if len(running) + len(pend_ids) > 1:
+                    names = [t["title"][:40] for t in running] + [
+                        (self._tt()[1].get(m) or "")[:40]
+                        for m in pend_ids]
+                    line = ("More than one thing is live: "
+                            + "; ".join(n for n in names if n)
+                            + ". Stop which?")
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self.tg.send(line, reply_to=mid)
+                    return True
                 # a bare stop refers to the newest thing asked
                 if pend_ids:
                     pend_hit = pend_ids[-1:]
@@ -5080,6 +5105,10 @@ class Solus:
                 msg = "Stopped. Nothing got started from that request."
             else:
                 msg = "Stopped: " + "; ".join(names) + "."
+            kept = [t["title"][:40] for t in running
+                    if t not in targets]
+            if names and keep_words and kept:
+                msg += " Still running: " + "; ".join(kept) + "."
             await self.tg.send(msg)
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
@@ -9447,7 +9476,8 @@ working please everything doing that this now thing job actually wait hold hey n
 _RETRY_PLAIN = re.compile(r"^\s*(retry|try again)[?.! ]*$", re.I)
 _STATUS_PLAIN = re.compile(
     r"^\s*(list|status|tasks|task list|what'?s running|what is running|"
-    r"running)[?.! ]*$", re.I)
+    r"running|what'?s the status|what is the status|status update|"
+    r"any updates?|how'?s it going|how is it going)[?.! ]*$", re.I)
 _AGAIN = re.compile(r"\b(again|redo|re-?run|fresh|another|new version|"
                     r"revise|update)\b", re.I)
 
@@ -10312,7 +10342,9 @@ def _burst_groups(items: list) -> list:
             prev = g[-1]["text"]
             new = it["text"]
             if _STOP_PLAIN.match(new) or _STATUS_PLAIN.match(new) \
-                    or _STOP_PLAIN.match(prev) or _STATUS_PLAIN.match(prev):
+                    or _STOP_PLAIN.match(prev) or _STATUS_PLAIN.match(prev) \
+                    or reacts.is_thanks_only(new) \
+                    or reacts.is_thanks_only(prev):
                 groups.append([it])
                 continue
             span = (it.get("_burst_ts") or 0) - (g[0].get("_burst_ts") or 0)
