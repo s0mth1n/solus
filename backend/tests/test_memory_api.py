@@ -64,10 +64,13 @@ def test_edit_pin_delete(tmp_path):
     assert out["pinned"] is True
     assert st.memory_list()[0]["id"] == mid
     from solus import dream
-    res = dream.apply_proposal(st, {"add": [], "drop": [mid]})
+    st.add_message("chat", "user", "forget the old guess please")
+    src = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    ev = {"id": mid, "src": src, "quote": "forget the old guess"}
+    res = dream.apply_proposal(st, {"add": [], "drop": [dict(ev)]})
     assert res["dropped"] == 0 and st.memory_get(mid) is not None
     assert st.memory_pin(mid, False)["pinned"] is False
-    res = dream.apply_proposal(st, {"add": [], "drop": [mid]})
+    res = dream.apply_proposal(st, {"add": [], "drop": [dict(ev)]})
     assert res["dropped"] == 1 and st.memory_get(mid) is None   # retired: hidden
     assert st.db.execute("SELECT COUNT(*) FROM memory WHERE id=?",
                          (mid,)).fetchone()[0] == 1               # but kept

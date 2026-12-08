@@ -29,16 +29,26 @@ KINDS = ("fact", "preference", "project", "note", "lesson")
 
 SYSTEM = (
     "You tidy an assistant's long-term memory overnight. Given recent daily "
-    "notes and tentative memories, reply with ONLY a JSON object: "
+    "notes, tentative and confirmed memories and the owner's recent "
+    "messages, reply with ONLY a JSON object: "
     '{"add": [{"kind": "fact|preference|project|lesson", "text": "..."}], '
-    '"drop": [ids of tentative memories that are wrong, stale or '
-    'duplicates], "people": [{"name": "...", "relation": "...", '
-    '"notes": "..."}]}. Add only durable things the owner said or clearly '
+    '"drop": [{"id": ..., "src": ..., "quote": "..."}], '
+    '"retire": [{"id": ..., "src": ..., "quote": "..."}], '
+    '"people": [{"name": "...", "relation": "...", "notes": "..."}]}. '
+    "EVIDENCE RULE: every add, drop and retire must carry src (a message "
+    "id from the Recent owner messages list) and quote (that message's "
+    "exact words supporting it); entries without both are discarded, and "
+    "adds cite their source the same way. drop is for tentative memories "
+    "that are wrong, stale or duplicates; retire is for a CONFIRMED memory "
+    "a newer message contradicts - nothing is ever deleted, retired rows "
+    "stay archived. Add only durable things the owner said or clearly "
     "showed. People: one entry per named person who matters to the owner "
     "(relation like sister, colleague, flatmate; notes one short phrase). "
     "Skip people already in the known list unless you have something new. "
     "At most 5 adds, 5 drops, 5 people. Nothing to change: "
-    '{"add": [], "drop": [], "people": []}.')
+    '{"add": [], "drop": [], "retire": [], "people": []}.')
+
+MAX_RETIRE = 5
 
 
 def schema() -> list:
@@ -55,9 +65,36 @@ def _lst(v) -> list:
     return v if isinstance(v, list) else []
 
 
+def _evidence(entry) -> dict | None:
+    """Parse one evidence-carrying op ({id?, src, quote}); None when the
+    shape is unusable. Verification against the real message happens in
+    apply_proposal, not here."""
+    if not isinstance(entry, dict):
+        return None
+    try:
+        src = int(entry.get("src"))
+    except (TypeError, ValueError):
+        return None
+    quote = " ".join(str(entry.get("quote") or "").split())[:MAX_FACT]
+    if len(quote) < 4 or src < 1:
+        return None
+    out = {"src": src, "quote": quote}
+    if "id" in entry:
+        try:
+            out["id"] = int(entry["id"])
+        except (TypeError, ValueError):
+            return None
+        if out["id"] < 1:
+            return None
+    return out
+
+
 def parse_proposal(text) -> dict:
-    """Tolerant JSON read; anything unusable becomes an empty proposal."""
-    empty = {"add": [], "drop": [], "people": []}
+    """Tolerant JSON read; anything unusable becomes an empty proposal.
+    Ops without evidence never even parse (memory survey step 2: source
+    msg id + verbatim quote or the op is dropped; idea: Nod's dream
+    quotes)."""
+    empty = {"add": [], "drop": [], "retire": [], "people": []}
     t = (text or "").strip()
     m = re.search(r"\{.*\}", t, re.S)
     if not m:
@@ -76,14 +113,13 @@ def parse_proposal(text) -> dict:
         text_ = " ".join(str(a.get("text") or "").split())[:MAX_FACT]
         if kind not in KINDS:
             kind = "fact"
-        if len(text_) >= 8:
-            adds.append({"kind": kind, "text": text_})
-    drops = []
-    for d in _lst(obj.get("drop")):
-        if isinstance(d, int) and not isinstance(d, bool) and d >= 1:
-            drops.append(d)
-        elif isinstance(d, str) and d.isdigit() and int(d) >= 1:
-            drops.append(int(d))
+        ev = _evidence(a)
+        if len(text_) >= 8 and ev:
+            adds.append({"kind": kind, "text": text_, **ev})
+    drops = [ev for ev in (_evidence(d) for d in _lst(obj.get("drop")))
+             if ev and ev.get("id")]
+    retires = [ev for ev in (_evidence(r) for r in _lst(obj.get("retire")))
+               if ev and ev.get("id")]
     people = []
     for p in _lst(obj.get("people")):
         if not isinstance(p, dict):
@@ -96,7 +132,7 @@ def parse_proposal(text) -> dict:
             "relation": " ".join(str(p.get("relation") or "").split())[:120],
             "notes": " ".join(str(p.get("notes") or "").split())[:300]})
     return {"add": adds[:MAX_ADD], "drop": drops[:MAX_DROP],
-            "people": people[:MAX_PEOPLE]}
+            "retire": retires[:MAX_RETIRE], "people": people[:MAX_PEOPLE]}
 
 
 def _tentative(store, limit: int = 40) -> list:
@@ -120,34 +156,74 @@ def _recent_notes(store, days: int = 3, limit: int = 40) -> list:
         "ORDER BY id DESC LIMIT ?", (*days_, limit)).fetchall()
 
 
+def _quote_ok(store, src, quote) -> bool:
+    """The op's evidence must exist: a real owner message whose text
+    contains the quoted words (whitespace/case-insensitive). Anything
+    else means the model cited thin air and the op is dropped."""
+    try:
+        src = int(src)
+    except (TypeError, ValueError):
+        return False
+    row = store.db.execute(
+        "SELECT content FROM messages WHERE id=? AND role='user'",
+        (src,)).fetchone()
+    if not row:
+        return False
+    norm = lambda s: " ".join(str(s).split()).casefold()
+    q = norm(quote)
+    return len(q) >= 4 and q in norm(row["content"])
+
+
 def apply_proposal(store, prop: dict, source_message_id=None) -> dict:
-    """Append-only: new facts are tentative, tagged agent-trust and tied to
-    the newest message seen; stale tentative ones are retired (superseded),
-    never deleted or rewritten, and confirmed or pinned rows are untouched.
-    People merge into the structured people table, agent-trust: an
-    owner-said relation already there is never overwritten."""
-    added = dropped = 0
+    """Evidence-gated upkeep: every op must verify against a real owner
+    message (src + verbatim quote) or it is dropped untouched. New facts
+    are tentative, agent-trust, tied to their verified source message;
+    drops retire stale tentative rows and retires archive contradicted
+    confirmed rows - both via supersede, so nothing is ever deleted and
+    pinned rows are untouched. People merge into the structured people
+    table, agent-trust: an owner-said relation already there is never
+    overwritten."""
+    added = dropped = retired = 0
     prop = {"add": list(prop.get("add") or [])[:MAX_ADD],
             "drop": list(prop.get("drop") or [])[:MAX_DROP],
+            "retire": list(prop.get("retire") or [])[:MAX_RETIRE],
             "people": list(prop.get("people") or [])[:MAX_PEOPLE]}
     for a in prop["add"]:
+        if not isinstance(a, dict) \
+                or not _quote_ok(store, a.get("src"), a.get("quote")):
+            continue
         if store.remember(a["kind"], a["text"], status="tentative",
                           source="dream", trust="agent",
-                          source_message_id=source_message_id):
+                          source_message_id=a["src"]):
             added += 1
-    for mid in prop["drop"]:
+    for d in prop["drop"]:
+        if not isinstance(d, dict) \
+                or not _quote_ok(store, d.get("src"), d.get("quote")):
+            continue
         row = store.db.execute(
             "SELECT id FROM memory WHERE id=? AND status='tentative' "
-            "AND pinned=0 AND superseded_by IS NULL", (mid,)).fetchone()
-        if row and store.supersede(mid, 0):
+            "AND pinned=0 AND superseded_by IS NULL",
+            (d["id"],)).fetchone()
+        if row and store.supersede(d["id"], 0):
             dropped += 1
+    for r_ in prop["retire"]:
+        if not isinstance(r_, dict) \
+                or not _quote_ok(store, r_.get("src"), r_.get("quote")):
+            continue
+        row = store.db.execute(
+            "SELECT id FROM memory WHERE id=? AND status='confirmed' "
+            "AND pinned=0 AND superseded_by IS NULL",
+            (r_["id"],)).fetchone()
+        if row and store.supersede(r_["id"], 0):
+            retired += 1
     people = 0
     for p in prop["people"]:
         if store.people_upsert(p["name"], p.get("relation") or "",
                                p.get("notes") or "", trust="agent",
                                source="dream"):
             people += 1
-    return {"added": added, "dropped": dropped, "people": people}
+    return {"added": added, "dropped": dropped, "retired": retired,
+            "people": people}
 
 
 async def dream(store, chat, today: str | None = None) -> dict:
@@ -169,11 +245,21 @@ async def dream(store, chat, today: str | None = None) -> dict:
         # arrive later the same day still get reviewed
         return {"ran": False, "why": "nothing_to_review"}
     tent = _tentative(store)
+    conf = store.db.execute(
+        "SELECT id, kind, text FROM memory WHERE status='confirmed' AND "
+        "superseded_by IS NULL ORDER BY id DESC LIMIT 40").fetchall()
+    msgs = store.db.execute(
+        "SELECT id, content FROM messages WHERE role='user' ORDER BY id "
+        "DESC LIMIT 40").fetchall()
     known = store.people_render(limit=30, chars=1200)
     body = "Daily notes:\n" + "\n".join(
         f"{r['day']}: {r['text']}" for r in notes) \
         + "\n\nTentative memories:\n" + "\n".join(
-        f"[{r['id']}] {r['kind']}: {r['text']}" for r in tent)
+        f"[{r['id']}] {r['kind']}: {r['text']}" for r in tent) \
+        + "\n\nConfirmed memories:\n" + "\n".join(
+        f"[{r['id']}] {r['kind']}: {r['text']}" for r in conf) \
+        + "\n\nRecent owner messages:\n" + "\n".join(
+        f"[{m['id']}] {str(m['content'])[:200]}" for m in msgs)
     if known:
         body += "\n\nKnown people:\n" + known
     try:
@@ -181,9 +267,7 @@ async def dream(store, chat, today: str | None = None) -> dict:
                             {"role": "user", "content": body}])
     except Exception:
         return {"ran": False, "why": "error"}   # retry on the next tick
-    # daily notes carry no message id, so the origin is unknown: NULL is
-    # honest, a guessed pointer would make audits wrong
-    res = apply_proposal(store, parse_proposal(reply), None)
+    res = apply_proposal(store, parse_proposal(reply))
     store.kv_set(KV_CURSOR, str(notes[-1]["id"]))
     store.kv_set(KV_DAY, today)
     return {"ran": True, **res}

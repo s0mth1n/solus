@@ -22,24 +22,38 @@ def chatter(reply):
 
 
 def test_parse_proposal_tolerant():
-    ok = '```json\n{"add":[{"kind":"preference","text":"likes tea in the morning"}],"drop":[3,"4",true]}\n```'
+    ok = ('```json\n{"add":[{"kind":"preference","text":"likes tea in the '
+          'morning","src":3,"quote":"i like tea in the morning"}],'
+          '"drop":[{"id":3,"src":9,"quote":"stale"},'
+          '{"id":"4","src":9,"quote":"stale"},true]}\n```')
     p = dr.parse_proposal(ok)
     assert p["add"] == [{"kind": "preference",
-                         "text": "likes tea in the morning"}]
-    assert p["drop"] == [3, 4]
+                         "text": "likes tea in the morning",
+                         "src": 3, "quote": "i like tea in the morning"}]
+    assert [d["id"] for d in p["drop"]] == [3, 4]
     for bad in ("", None, "no json", "{oops", "[1,2]", '{"add":5}'):
         assert dr.parse_proposal(bad) == {"add": [], "drop": [],
-                                          "people": []}
+                                          "retire": [], "people": []}
+    # no evidence, no op: the model cannot act on uncited memory
+    assert dr.parse_proposal(
+        '{"add":[{"kind":"fact","text":"a long enough text here"}]}'
+    )["add"] == []
+    assert dr.parse_proposal('{"drop":[3,4]}')["drop"] == []
+    assert dr.parse_proposal(
+        '{"retire":[{"id":2,"src":0,"quote":""}]}')["retire"] == []
 
 
 def test_parse_caps_and_cleans():
-    adds = [{"kind": "weird", "text": f"fact number {i} is long enough"}
-            for i in range(9)] + [{"kind": "fact", "text": "x"}, "str"]
-    p = dr.parse_proposal(json.dumps({"add": adds, "drop": list(range(9))}))
+    ev = {"src": 1, "quote": "q1234"}
+    adds = [{"kind": "weird", "text": f"fact number {i} is long enough",
+             **ev} for i in range(9)] + [
+        {"kind": "fact", "text": "x", **ev}, "str"]
+    drops = [{"id": i, **ev} for i in range(9)]
+    p = dr.parse_proposal(json.dumps({"add": adds, "drop": drops}))
     assert len(p["add"]) == dr.MAX_ADD and p["add"][0]["kind"] == "fact"
     assert len(p["drop"]) == dr.MAX_DROP
     long = dr.parse_proposal(json.dumps(
-        {"add": [{"kind": "fact", "text": "y" * 1000}]}))
+        {"add": [{"kind": "fact", "text": "y" * 1000, **ev}]}))
     assert len(long["add"][0]["text"]) == dr.MAX_FACT
 
 
@@ -50,13 +64,18 @@ def test_dream_adds_tentative_and_drops_only_tentative(tmp_path):
     st.daily_note_add("talked about the trip")
     ids = {r["text"]: r["id"] for r in
            st.db.execute("SELECT id, text FROM memory")}
+    st.add_message("chat", "user", "I am planning a trip in March")
+    mid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    ev = {"src": mid, "quote": "planning a trip in March"}
     reply = json.dumps({"add": [{"kind": "project",
-                                 "text": "planning a trip in March"}],
-                        "drop": [ids["confirmed thing stays"],
-                                 ids["stale guess"], 999]})
+                                 "text": "planning a trip in March", **ev}],
+                        "drop": [{"id": ids["confirmed thing stays"], **ev},
+                                 {"id": ids["stale guess"], **ev},
+                                 {"id": 999, **ev}]})
     chat, calls = chatter(reply)
     r = run(dr.dream(st, chat, today="2026-12-06"))
-    assert r == {"ran": True, "added": 1, "dropped": 1, "people": 0}
+    assert r == {"ran": True, "added": 1, "dropped": 1, "retired": 0,
+                 "people": 0}
     rows = {x["text"]: x["status"] for x in
             st.db.execute("SELECT text, status FROM memory")}
     assert rows["confirmed thing stays"] == "confirmed"
@@ -64,11 +83,13 @@ def test_dream_adds_tentative_and_drops_only_tentative(tmp_path):
     assert st.db.execute("SELECT superseded_by FROM memory WHERE text="
                          "'stale guess'").fetchone()[0] == 0
     assert not st.recall("stale guess")
-    t = st.db.execute("SELECT trust, source FROM memory WHERE text LIKE "
-                      "'planning a trip%'").fetchone()
+    t = st.db.execute("SELECT trust, source, source_message_id FROM memory"
+                      " WHERE text LIKE 'planning a trip%'").fetchone()
     assert (t[0], t[1]) == ("agent", "dream")
+    assert t[2] == mid                       # the verified source message
     assert rows["planning a trip in March"] == "tentative"
     assert "talked about the trip" in calls[0][1]["content"]
+    assert f"[{mid}]" in calls[0][1]["content"]   # messages reach the model
 
 
 def test_dream_once_per_day(tmp_path):
@@ -105,7 +126,8 @@ def test_garbage_reply_changes_nothing(tmp_path):
     st.daily_note_add("a note")
     chat, _ = chatter("I could not decide.")
     r = run(dr.dream(st, chat, today="d1"))
-    assert r == {"ran": True, "added": 0, "dropped": 0, "people": 0}
+    assert r == {"ran": True, "added": 0, "dropped": 0, "retired": 0,
+                 "people": 0}
     assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 1
 
 
@@ -172,9 +194,12 @@ def test_register_hook(tmp_path):
 
 def test_quiet_night_costs_no_call_and_cursor_makes_it_idempotent(tmp_path):
     st = Store(str(tmp_path))
+    st.add_message("chat", "user", "I bought a kettle this morning")
+    mid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
     st.daily_note_add("bought a kettle")
     chat, calls = chatter(json.dumps({"add": [
-        {"kind": "fact", "text": "owner bought a kettle"}], "drop": []}))
+        {"kind": "fact", "text": "owner bought a kettle",
+         "src": mid, "quote": "bought a kettle"}], "drop": []}))
     assert run(dr.dream(st, chat, today="d1"))["added"] == 1
     # next day, no new notes: skipped, no model call, nothing re-added
     assert run(dr.dream(st, chat, today="d2"))["why"] == "nothing_to_review"
@@ -207,21 +232,80 @@ def test_quiet_check_does_not_use_up_the_day(tmp_path):
 
 
 def test_negative_and_zero_drop_ids_rejected_and_caps_hold_unparsed(tmp_path):
-    p = dr.parse_proposal(json.dumps({"add": [], "drop": [-3, 0, "0", "-1", 5]}))
-    assert p["drop"] == [5]
+    ev = {"src": 1, "quote": "q1234"}
+    p = dr.parse_proposal(json.dumps({"add": [], "drop": [
+        {"id": -3, **ev}, {"id": 0, **ev}, {"id": "0", **ev},
+        {"id": "-1", **ev}, {"id": 5, **ev}]}))
+    assert [d["id"] for d in p["drop"]] == [5]
     st = Store(str(tmp_path))
-    big = {"add": [{"kind": "fact", "text": f"fact number {i} here"}
-                   for i in range(50)], "drop": list(range(1, 50))}
+    st.add_message("chat", "user", "the quick brown fox")
+    mid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    big = {"add": [{"kind": "fact", "text": f"fact number {i} here",
+                    "src": mid, "quote": "quick brown"}
+                   for i in range(50)],
+           "drop": [{"id": i, "src": mid, "quote": "quick brown"}
+                    for i in range(1, 50)]}
     r = dr.apply_proposal(st, big)                  # bypassing parse_proposal
     assert r["added"] == dr.MAX_ADD
 
 
-def test_dream_facts_never_carry_a_guessed_source_message(tmp_path):
+def test_dream_adds_without_evidence_are_dropped(tmp_path):
+    # the old honesty rule (no guessed source id) is now stronger: no
+    # verifiable source message + quote, no add at all
     st = Store(str(tmp_path))
     st.add_message("chat", "user", "hello there")
     st.daily_note_add("bought a kettle")
     chat, _ = chatter(json.dumps({"add": [
         {"kind": "fact", "text": "owner bought a kettle"}], "drop": []}))
     run(dr.dream(st, chat, today="d1"))
+    assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 0
+
+
+def test_dream_adds_carry_their_verified_source_message(tmp_path):
+    st = Store(str(tmp_path))
+    st.add_message("chat", "user", "I bought a kettle today")
+    mid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    st.daily_note_add("bought a kettle")
+    chat, _ = chatter(json.dumps({"add": [
+        {"kind": "fact", "text": "owner bought a kettle",
+         "src": mid, "quote": "bought a kettle"}], "drop": []}))
+    run(dr.dream(st, chat, today="d1"))
     assert st.db.execute("SELECT source_message_id FROM memory WHERE text "
-                         "LIKE 'owner bought%'").fetchone()[0] is None
+                         "LIKE 'owner bought%'").fetchone()[0] == mid
+    # a quote that is not in the cited message kills the op
+    chat2, _ = chatter(json.dumps({"add": [
+        {"kind": "fact", "text": "owner bought a toaster oven",
+         "src": mid, "quote": "toaster oven"}], "drop": []}))
+    run(dr.dream(st, chat2, today="d2"))
+    assert st.db.execute("SELECT COUNT(*) FROM memory WHERE text LIKE "
+                         "'%toaster%'").fetchone()[0] == 0
+
+
+def test_dream_retire_confirmed_only_with_verified_quote(tmp_path):
+    # a newer message contradicts a confirmed memory: the dream pass
+    # archives it (superseded, valid_to set), never deletes
+    st = Store(str(tmp_path))
+    old = st.remember("fact", "works at Fleetline", status="confirmed",
+                      source="chat", trust="owner")
+    st.add_message("chat", "user", "I started at Crux this week")
+    mid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    st.daily_note_add("new job talk")
+    chat, _ = chatter(json.dumps({"add": [], "drop": [], "retire": [
+        {"id": old, "src": mid, "quote": "started at Crux"}]}))
+    r = run(dr.dream(st, chat, today="d1"))
+    assert r["retired"] == 1
+    row = st.db.execute("SELECT superseded_by, valid_to FROM memory "
+                        "WHERE id=?", (old,)).fetchone()
+    assert row["superseded_by"] == 0 and row["valid_to"] is not None
+    assert st.db.execute("SELECT COUNT(*) FROM memory WHERE id=?",
+                         (old,)).fetchone()[0] == 1      # archived, kept
+    # same op shape with an invented quote changes nothing
+    old2 = st.remember("fact", "lives in Goa", status="confirmed",
+                       source="chat", trust="owner")
+    st.daily_note_add("more job talk")
+    chat2, _ = chatter(json.dumps({"add": [], "drop": [], "retire": [
+        {"id": old2, "src": mid, "quote": "Fleetline fired him"}]}))
+    r2 = run(dr.dream(st, chat2, today="d2"))
+    assert r2["retired"] == 0
+    assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                         (old2,)).fetchone()[0] is None
