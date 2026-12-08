@@ -36,8 +36,13 @@ class MockLLMServer:
                     if isinstance(self.script, dict):     # routed by lane
                         sysmsg = str((body.get("messages") or [{}])[0]
                                      .get("content", ""))
-                        lane = "worker" if "background worker" in sysmsg \
-                            else "front"
+                        # auto-remember extracts in the background WHILE the
+                        # turn that spawned it is still calling the model:
+                        # without its own lane it can steal the turn's
+                        # scripted step (flaky 0-row tests)
+                        lane = ("worker" if "background worker" in sysmsg
+                                else "memory" if "extract durable facts"
+                                in sysmsg else "front")
                         q = self.script.get(lane, [])
                         step = q.pop(0) if q else {"content": "?"}
                     else:

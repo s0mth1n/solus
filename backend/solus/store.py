@@ -322,6 +322,24 @@ class _GuardedDB:
         return False
 
 
+_FACT_FILLER = frozenset(
+    "is are was were be been my his her its their our your the a an that "
+    "this it to of please remember rememberer note so just".split())
+
+
+def _fact_norm(text: str) -> str:
+    """Plain lowercase alnum shape of a fact, filler kept."""
+    return " ".join(
+        re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower()).split())
+
+
+def _fact_key(text: str) -> str:
+    """Entity+value shape of a fact: lowercase alnum tokens, copulas and
+    filler dropped, so wording variants of one fact compare equal."""
+    return " ".join(
+        w for w in _fact_norm(text).split() if w not in _FACT_FILLER)
+
+
 class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
@@ -977,21 +995,28 @@ class Store:
         if dup:
             return None
         # one fact, no duplicates: the same fact worded two ways by two
-        # paths (tool call and chat extraction) is one row, not two
-        norm = re.sub(r"[^a-z0-9 ]+", " ", text.lower()).split()
+        # paths (tool call and chat extraction) is one row, not two.
+        # Matching is on the normalized VALUE (copulas and filler
+        # stripped): "registration is MH14AB9922" and "registration
+        # MH14AB9922" are one fact.
+        norm = _fact_key(text).split()
         if norm:
             nt = " ".join(norm)
+            # the size guard measures the FULL wording: filler stripping
+            # shrinks short facts ("the gate code is 4417" -> 14 chars)
+            # below the floor and their elaborations would stop matching
+            nt_len = len(_fact_norm(text))
             supersede_old = 0
             for r in self.db.execute(
                     "SELECT id, text, trust, status FROM memory WHERE"
                     " kind=? AND superseded_by IS NULL AND ts > ?"
                     " LIMIT 300",
                     (kind, time.time() - 48 * 3600)):
-                rt = re.sub(r"[^a-z0-9 ]+", " ",
-                            r["text"].lower()).strip()
+                rt = _fact_key(r["text"])
+                rt_len = len(_fact_norm(r["text"]))
                 if rt and (nt in rt or rt in nt) and (
-                        min(len(nt), len(rt)) / max(len(nt), len(rt)) > 0.6
-                        or min(len(nt), len(rt)) >= 15):
+                        min(nt_len, rt_len) / max(nt_len, rt_len) > 0.6
+                        or min(nt_len, rt_len) >= 15):
                     if nt == rt:
                         return None      # exact restatement still collapses
                     if source in ("app", "chat"):

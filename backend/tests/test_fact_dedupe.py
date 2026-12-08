@@ -28,7 +28,8 @@ def test_tool_and_chat_paths_make_one_row(tmp_path):
     script = {"front": [
         {"tool_calls": [("remember", {"kind": "fact",
                                       "text": "his plate is MH12QZ4417"})]},
-        {"content": "saved it"},
+        {"content": "saved it"}],
+        "memory": [
         {"content": "fact: his plate is MH12QZ4417"},   # auto-remember call
         {"content": "NOTHING"}]}
     app, srv = make_app(tmp_path, script)
@@ -79,7 +80,7 @@ def test_owner_explicit_save_of_personal_code(tmp_path):
 
 
 def test_auto_remember_scopes_secret_sentence(tmp_path):
-    app, srv = make_app(tmp_path, {"front": [
+    app, srv = make_app(tmp_path, {"memory": [
         {"content": "fact: his address is 12 MG Road Pune. wifi password is hunter22x"},
         {"content": "NOTHING"}]})
     app.cfg.auto_memory = True
