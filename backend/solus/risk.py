@@ -129,7 +129,7 @@ _INTERP = {"sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3",
 _NETSEND = {"curl", "wget", "nc", "ncat", "netcat", "socat", "scp",
             "rsync", "sftp", "ftp", "telnet", "http", "httpie"}
 _SECRET_PATH = re.compile(
-    r"(\.ssh\b|id_(rsa|ed25519|ecdsa|dsa)|\.aws\b|\.gnupg|\.netrc|"
+    r"(\.ssh\b|\.(bash|zsh|python|node)_history|\.psql_history|id_(rsa|ed25519|ecdsa|dsa)|\.aws\b|\.gnupg|\.netrc|"
     r"\.npmrc|\.pypirc|\.docker/config|\.kube|/etc/shadow|/etc/sudoers|"
     r"(^|/)\.env(\.|$)|credentials(\.json)?$|\.pem$|\.p12$|\.git-credentials|"
     r"/proc/[^/ ]+/environ|\.vault|telegram\.json|config\.yaml$)")
@@ -218,6 +218,9 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
             if any(("$(" in a or "`" in a or "<(" in a) for a in args) \
                     or any(v in _NETSEND for v in verbs):
                 return HIGH
+        # bash <(curl ...) / source <(wget ...): fetched text run as a script
+        if verb in _INTERP and any(a.startswith("<(") for a in args):
+            return HIGH
         # bash -c "..." : judge the inner script too
         if verb in _INTERP and "-c" in args:
             i = args.index("-c")
