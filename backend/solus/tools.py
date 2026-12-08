@@ -867,12 +867,47 @@ def _bounded_preview(text: str, budget: int, app=None,
     return text[:head_n] + mark + text[-tail_n:]
 
 
+def _scratch(ctx) -> str | None:
+    """A worker's per-task scratch folder (SANDBOX-BEHAVIOUR S7): parallel
+    workers can never see or touch each other's files. None for the
+    front: the owner's own chat keeps the shared out/."""
+    tid = getattr(ctx, "task_id", None)
+    if getattr(ctx, "is_worker", False) and tid:
+        return ctx.data_path(os.path.join("out", f"w{tid}"))
+    return None
+
+
+_WDIR = re.compile(r"w\d+([/\\]|$)")
+
+
+def _scratch_guard(ctx, path: str) -> str | None:
+    """Deny a worker any path inside ANOTHER worker's scratch; returns the
+    denial text or None."""
+    scr = _scratch(ctx)
+    if scr is None:
+        return None
+    out_root = ctx.data_path("out")
+    try:
+        if os.path.commonpath([out_root, path]) != out_root or \
+                os.path.commonpath([scr, path]) == scr:
+            return None
+    except ValueError:
+        return None
+    rel = os.path.relpath(path, out_root).replace(os.sep, "/")
+    if _WDIR.match(rel):
+        return ("denied: that is another worker's scratch folder; "
+                "isolation keeps each job's files to itself (S7).")
+    return None
+
+
 async def _shell(args, ctx, app):
     import tempfile
     from . import shellrun
     cmd = args["command"]
     timeout = min(int(args.get("timeout") or ctx.cfg.shell_timeout), 600)
-    cwd = ctx.data_path("out")
+    # per-worker scratch (S7): the sandbox binds only this folder, so a
+    # worker's shell can never reach a sibling worker's files
+    cwd = _scratch(ctx) or ctx.data_path("out")
     os.makedirs(cwd, exist_ok=True)
     # capture to a temp file, never an in-memory pipe: a command that
     # prints hundreds of MB must not inflate RSS; only a cap is read back
@@ -928,9 +963,13 @@ def _read_document(args, ctx, app):
 
 
 def _read_file(args, ctx, app):
+    p = read_path(ctx, args["path"])
+    deny = _scratch_guard(ctx, p)
+    if deny:
+        return deny
     # 256KB caps the read itself; over the preview budget the helper
     # keeps head and tail with a marker and saves the read to disk
-    with open(read_path(ctx, args["path"]), "r", encoding="utf-8", errors="replace") as f:
+    with open(p, "r", encoding="utf-8", errors="replace") as f:
         text = f.read(262144)
     return _bounded_preview(text, 20000, app, "file")
 
@@ -975,6 +1014,19 @@ def _write_file(args, ctx, app):
                 "only the owner changes it. Write the result under out/.")
     if getattr(ctx, "scheduled_reduced", False) and top != "out":
         return ("denied: an unattended job can only write under out/.")
+    deny = _scratch_guard(ctx, path)
+    if deny:
+        return deny
+    scr = _scratch(ctx)
+    if scr is not None:
+        out_root = ctx.data_path("out")
+        try:
+            if os.path.commonpath([out_root, path]) == out_root:
+                # a worker's own writes live in its per-task scratch (S7)
+                path = os.path.join(
+                    scr, os.path.relpath(path, out_root))
+        except ValueError:
+            pass
     os.makedirs(os.path.dirname(path), exist_ok=True)
     content = _coded_list(ctx, args["content"], False) or args["content"]
     with open(path, "w", encoding="utf-8") as f:
@@ -1010,6 +1062,12 @@ def _list_files(args, ctx, app):
             return _list_shared(full)
         return "no such directory"
     base = ctx.data_path(args.get("path") or "out")
+    deny = _scratch_guard(ctx, base)
+    if deny:
+        return deny
+    scr = _scratch(ctx)
+    if scr is not None and not (args.get("path") or "").strip():
+        base = scr            # a worker lists its own scratch by default
     if not os.path.isdir(base):
         return "no such directory"
     out = []

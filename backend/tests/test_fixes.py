@@ -7531,7 +7531,8 @@ def test_worker_tree_checkpointed_after_tool_results(tmp_path):
             await asyncio.sleep(0.05)
     run(asyncio.wait_for(go(), 60))
     assert saved, "no checkpoint was written during the run"
-    assert any(any(m.get("role") == "tool" and "out/a.txt" in
+    # worker writes live in its per-task scratch (S7): out/w<id>/a.txt
+    assert any(any(m.get("role") == "tool" and "a.txt" in
                    (m.get("content") or "") for m in tree)
                for tree in saved)
     srv.stop()
