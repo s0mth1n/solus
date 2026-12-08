@@ -143,7 +143,7 @@ def test_shell_output_and_exit_code(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     out = run(tools._shell({"command": "echo hi; exit 3"}, ctx, app))
     srv.stop()
-    assert out == "exit 3\nhi\n"
+    assert out == "exit 3 (no network)\nhi\n"   # sandbox note, 5e77cf2
 
 
 # ---- fix 4: title is derived from the brief, never the literal "task" ----
