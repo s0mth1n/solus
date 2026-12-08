@@ -1321,6 +1321,14 @@ class Store:
         """Store a fact with its provenance. Anything the owner did not say
         himself (trust agent or web) is never confirmed on its own."""
         text = neutralize_boundaries(text)
+        try:        # relative dates are pinned to the day he said them
+            from . import dates as _dates
+            from . import usage as _u
+            from datetime import datetime as _dt
+            _day = (_dt.fromtimestamp(ts, _u.TZ) if ts else _dt.now(_u.TZ)).date()
+            text = _dates.annotate(text, _day)
+        except Exception:
+            pass
         if source != "app" and self._tombstoned(text):
             return None               # the owner told us to forget this
         trust = trust or self._TRUST_OF.get(source or "", "agent")

@@ -125,3 +125,30 @@ def hint(text: str, today: date) -> str:
     return ("\nDates in his message, worked out in code from today "
             f"({fmt(today)}); use these exactly, do not recount:\n"
             + "\n".join(lines) + "\n")
+
+
+_RELATIVE = re.compile(
+    r"\b(day after tomorrow|tomorrow|tmrw|yesterday|tonight|"
+    r"(?:next|this|last|coming)\s+(?:monday|tuesday|wednesday|thursday|"
+    r"friday|saturday|sunday|week|month)|in\s+(?:\d+|a|an|one|two|three|"
+    r"four|five|six|seven|ten|twelve|fourteen)\s+(?:day|week|month)s?|"
+    r"(?:\d+|a|an|one|two|three|four|five|six|seven|ten)\s+"
+    r"(?:day|week|month)s?\s+(?:ago|from now))\b", re.I)
+
+
+def annotate(text: str, today: date) -> str:
+    """A stored fact keeps a relative phrase as the owner said it, plus
+    the absolute date worked out when it was told: "dentist next monday"
+    becomes "dentist next monday (resolved: next monday = Monday 2026-12-14)". Without this the
+    phrase is re-read against a different today at recall time (dogfood
+    C9). Text with no relative phrase, or already annotated, is returned
+    unchanged."""
+    if not text or "(resolved: " in text or not _RELATIVE.search(text):
+        return text
+    notes = []
+    for phrase, d in resolve(text, today):
+        if _RELATIVE.fullmatch(phrase.strip()) or _RELATIVE.search(phrase):
+            notes.append(f"{phrase.strip()} = {fmt(d)}")
+    if not notes:
+        return text
+    return f"{text.rstrip()} (resolved: {'; '.join(notes[:3])})"

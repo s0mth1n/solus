@@ -3760,6 +3760,31 @@ class Solus:
                 except Exception:
                     pass
 
+    async def _second_person(self, reply: str) -> str:
+        """A reply that talks ABOUT the owner ("He's got a standing rule")
+        is rewritten to speak TO him. Only runs when the reply holds
+        he/his/him, so most replies cost nothing. The rewrite changes
+        person only; a failed or suspicious rewrite leaves the reply as
+        it was (dogfood A4)."""
+        try:
+            out = await self._summarize_light(
+                "Below is a chat reply that is spoken TO the owner. Any "
+                "sentence that refers to the owner in the third person "
+                "(he, his, him, he's) must say you, your, you're instead. "
+                "Keep he/his/him when it truly means another person. "
+                "Change nothing else: same words, same length, same tone. "
+                "Reply with only the final text.\n\nOwner's message: "
+                + (_TURN_TEXT.get() or "")[:400]
+                + "\n\nReply:\n" + reply)
+        except Exception:
+            return reply
+        out = (out or "").strip().strip('"')
+        if not out or out.lower().startswith("error") \
+                or len(out) > len(reply) * 1.4 + 20 \
+                or len(out) < len(reply) * 0.5:
+            return reply
+        return out
+
     def _context_window(self) -> int:
         """The smallest context among enabled providers that declare one
         (the worker may be served by any of them); 0 = unknown, no
@@ -6097,6 +6122,11 @@ class Solus:
                 # never leave the owner on read: empty completions happen
                 self.trace("empty_reply")
                 reply = "Couldn't start that. Say it again?"
+            if reply and not delegated and _THIRD_PERSON.search(reply):
+                fixed = await self._second_person(reply)
+                if fixed != reply:
+                    self.trace("third_person_rewritten", before=len(reply))
+                    reply = fixed
             if reply and not delegated:
                 one = _one_question(reply)
                 if one != reply:
@@ -10628,7 +10658,28 @@ def _trim_worker(msgs: list) -> list:
     return [out[0], out[1], {"role": "user", "content": digest}] + tail
 
 
+_THIRD_PERSON = re.compile(
+    r"\b(?:he|he's|he'd|he'll|he’s|his|him|himself)\b", re.I)
+
+_TWO_ASKS = re.compile(
+    r"^(?P<first>[^?]{8,}?)\s*(?:,|;|\.)?\s*(?:and|also|plus|and also)\s+"
+    r"(?:what|which|when|where|who|how|should|do you|did you|are you|"
+    r"is it|would you)\b[^?]*\?$", re.I)
+
+
 def _one_question(reply: str) -> str:
+    """A clarifying reply asks ONE question: a single sentence that joins
+    two asks with "and what ..." keeps the first (dogfood A5)."""
+    t = (reply or "").strip()
+    if len(t) <= 280 and "\n" not in t and t.count("?") == 1 \
+            and t.endswith("?"):
+        m = _TWO_ASKS.match(t)
+        if m and not re.search(r"\d", t[len(m.group("first")):]):
+            return m.group("first").rstrip(" ,;.") + "?"
+    return _one_question_stacked(reply)
+
+
+def _one_question_stacked(reply: str) -> str:
     """A short pure clarification that stacks two or more questions keeps
     only the first (the most important one comes first): "what do you
     mean? Also, what time?" becomes "what do you mean?". Anything long,
