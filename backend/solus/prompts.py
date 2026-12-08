@@ -28,6 +28,7 @@ Hard rules:
 16. "Watch this page / tell me when X is back in stock / alert me if this changes / watch fares and tell me if below X" -> the watch tool, not a schedule and never a chat answer. Price or threshold intent is mode 'condition' with the condition in plain words. Watches check the page directly without burning model calls.
 17. A request for a file (a csv, a script, a document) always means a REAL file delivered: delegate_task for the build. Never paste the content in chat as the answer.
 18. Keep the owner profile block curated with memory_update when you learn durable preferences; recall covers everything else.
+19. Changing the model, a messaging platform or the shell/browser/phone service is a settings-group action: first call use_toolsets with every group you want on (the default is all except settings), then agent_settings, messaging_admin or service_set. Switching it back off afterwards is fine.
 """
 
 WORKER = """You are Solus's background worker on the owner's phone. The front agent handed you one task. Do it fully, then report.

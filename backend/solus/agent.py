@@ -5834,7 +5834,12 @@ class Solus:
         t0 = time.time()
         front_guard = RepeatGuard()
         cut_once = False
-        front_tools = tools.FRONT_TOOLS
+        base_front_tools = tools.FRONT_TOOLS
+        fc = self._front_ctx
+        # survey #5: the settings group starts off for the front; the
+        # model enables it with use_toolsets when a turn needs it
+        fc.enabled_toolsets = tools.front_default_toolsets()
+        fc.disabled_toolsets = None
         steps = self.cfg.front_max_steps
         page_turn = (isinstance(user_content, str)
                      and hasattr(self, "browser_run")
@@ -5861,7 +5866,7 @@ class Solus:
         if page_turn:
             # a page request runs in this turn with the browser tools:
             # no delegation, no files, and "done" only after a real call
-            front_tools = [t for t in tools.FRONT_TOOLS
+            base_front_tools = [t for t in tools.FRONT_TOOLS
                            if t["function"]["name"] != "delegate_task"] \
                 + list(self.browser_tools)
             steps = max(steps, 16)
@@ -5872,11 +5877,12 @@ class Solus:
                 and _is_phone_request(user_content)):
             # a phone task: the phone_* tools are offered right here next
             # to delegate_task, so "I don't have access" is never forced
-            front_tools = list(tools.FRONT_TOOLS) + phone_mod.tools()
+            base_front_tools = list(tools.FRONT_TOOLS) + phone_mod.tools()
             self.trace("phone_turn_in_front")
         for _ in range(steps):
             try:
-                msg = await self._chat(msgs, tools=front_tools,
+                msg = await self._chat(msgs, tools=tools.filter_tools(
+                                          base_front_tools, fc),
                                           needs_vision=needs_vision,
                                           light=light, _stream_app=True)
                 self.trace("llm_turn", light=light,
@@ -5895,8 +5901,10 @@ class Solus:
                 for _attempt in range(3):
                     await asyncio.sleep(min(e.retry_after, 20))
                     try:
-                        msg = await self.llm.chat(msgs, tools=front_tools,
-                                                  needs_vision=needs_vision)
+                        msg = await self.llm.chat(
+                            msgs,
+                            tools=tools.filter_tools(base_front_tools, fc),
+                            needs_vision=needs_vision)
                         break
                     except AllProvidersDown as e2:
                         e = e2
@@ -6347,7 +6355,16 @@ class Solus:
             return f"task {tid} not running"
 
         ctx = tools.ToolContext(self.cfg, self.store)
+        fc = getattr(self, "_front_ctx", None)
+        en = getattr(fc, "enabled_toolsets", None)
+        ctx.enabled_toolsets = en if en is not None \
+            else tools.front_default_toolsets()
+        ctx.disabled_toolsets = getattr(fc, "disabled_toolsets", None)
         out = await tools.run_tool(name, args, ctx, app=self)
+        if name == "use_toolsets" and fc is not None:
+            # mid-turn switch: the rest of this turn's steps see it
+            fc.enabled_toolsets = ctx.enabled_toolsets
+            fc.disabled_toolsets = ctx.disabled_toolsets
         if name == "remember" and out == "saved":
             lr = getattr(ctx, "last_remembered", None)
             if lr and lr[2]:

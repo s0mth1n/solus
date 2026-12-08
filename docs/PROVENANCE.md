@@ -42,7 +42,7 @@ stays idea-only forever, from public docs alone.
 | Permanent-request class (404/409/413/422/400) with no retry/cooldown; retired-model 24h bench | LiteLLM; nanobot NON_FALLBACK; OpenClaw | MIT / MIT / MIT | idea | - | planned | planned |
 | Durable result delivery (delivered flag + boot sweep re-deliver) | OpenClaw announce; Hermes admission recovery | MIT | idea | - | planned | planned |
 | Group observe mode (rolling in-memory buffer, untrusted-wrapped) | Hermes observe_unmentioned_group_messages | MIT | idea | - | planned | planned |
-| Front toolset gating (use_toolsets, settings group off by default) | Nod tool loading; PicoClaw BM25 tool search | Apache-2.0 / MIT | idea | - | planned | planned |
+| Front toolset gating (use_toolsets, settings group off by default) | Nod tool loading; PicoClaw BM25 tool search | Apache-2.0 / MIT | idea | - | done (pending commit) | tests/test_toolsets.py, tests/test_fixes.py |
 | Worker STATUS DONE/PARTIAL/BLOCKED line, code-validated with one retry | Mika ReportPolicy; Spacebot set_status; OpenClaw child-end | Apache-2.0 / MIT / MIT | idea | 5524017, 4118cf8, 2c7eff8 | test_fixes.py::test_worker_status_line_parsed_and_stripped, ::test_worker_missing_status_line_retries_once_then_partial, ::test_worker_weak_nudge_reply_never_replaces_the_report | shipped |
 | Worker report wrapper (keep claim with source, could-not-verify stays) | nanobot subagent_announce; Spacebot retrigger | MIT | idea | 6246388 | prompt rule + relay test (prompt survey #13) | shipped |
 

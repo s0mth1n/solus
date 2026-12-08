@@ -248,3 +248,40 @@ def test_failed_task_keeps_its_limits_for_retry_done_drops_them(tmp_path):
     a._prune_reduced()
     assert a._reduced_get(failed)
     assert not a._reduced_get(done) and not a._reduced_get(999)
+
+
+def test_front_default_schema_hides_the_settings_group():
+    # survey #5: the front ships with every group except settings on;
+    # the three admin tools stay out of the schema (~355 tokens saved
+    # per front call) until a turn enables the group.
+    fc = SimpleNamespace(enabled_toolsets=tools.front_default_toolsets(),
+                         disabled_toolsets=None)
+    names = {t["function"]["name"]
+             for t in filter_tools(tools.FRONT_TOOLS, fc)}
+    assert "agent_settings" not in names
+    assert "messaging_admin" not in names
+    assert "service_set" not in names
+    # the rest of the front set is untouched, and the way back is there
+    assert "use_toolsets" in names
+    assert "device_status" in names        # ungrouped but always allowed
+    assert "remember" in names and "web_search" in names
+    assert "delegate_task" in names and "set_reminder" in names
+    # enabling settings brings the admin tools into the schema
+    fc.enabled_toolsets = tools.front_default_toolsets() | {"settings"}
+    names = {t["function"]["name"]
+             for t in filter_tools(tools.FRONT_TOOLS, fc)}
+    assert {"agent_settings", "messaging_admin", "service_set"} <= names
+
+
+def test_front_settings_blocked_until_enabled(tmp_path):
+    # run_tool enforcement matches the schema: a settings call with the
+    # group off is refused with the use_toolsets hint
+    c = mkctx(tmp_path)
+    c.enabled_toolsets = tools.front_default_toolsets()
+    out = run(run_tool("agent_settings", {"action": "get"}, c))
+    assert "disabled" in out and "use_toolsets" in out
+    out = run(run_tool("use_toolsets",
+                       {"enable": sorted(tools.front_default_toolsets()
+                                         | {"settings"})}, c))
+    assert "error" not in out
+    assert tool_allowed("agent_settings", c)

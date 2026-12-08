@@ -7435,3 +7435,39 @@ def test_burst_reminder_plus_question_both_reach_model(tmp_path):
     assert texts and "Reminder set" in texts[-1] \
         and "98220" in texts[-1]
     srv.stop()
+
+
+# ---------- front toolset gating (survey #5) ----------
+
+def test_front_settings_turn_enables_group_then_calls_admin_tool(tmp_path):
+    """survey #5: default front schema has no settings tools; a 'switch
+    my model' turn enables the group with use_toolsets first, then the
+    settings call goes through."""
+    script = {
+        "front": [
+            {"tool_calls": [("use_toolsets", {"enable": [
+                "web", "files", "shell", "memory", "schedule", "skills",
+                "settings", "tasks", "browser", "phone", "mcp"]})]},
+            {"tool_calls": [("agent_settings", {"action": "get"})]},
+            {"content": "on the default model right now"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    run(asyncio.wait_for(
+        app.handle({"text": "which model are you on?", "message_id": 1}),
+        30))
+    assert len(srv.requests) == 3
+    import json as _json
+    tools0 = {t["function"]["name"]
+              for t in srv.requests[0].get("tools", [])}
+    assert "agent_settings" not in tools0      # hidden by default
+    assert "use_toolsets" in tools0
+    tools1 = {t["function"]["name"]
+              for t in srv.requests[1].get("tools", [])}
+    assert "agent_settings" in tools1          # enabled mid-turn
+    # the settings tool result actually came back (model got its answer)
+    body = _json.dumps(srv.requests[2])
+    assert '"role": "tool"' in body and "model" in body
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert texts == ["on the default model right now"]
+    srv.stop()

@@ -211,6 +211,16 @@ FRONT_TOOLS = [
         "conversation.",
         {"old": {"type": "string"}, "new": {"type": "string"}},
         ["new"]),
+    _fn("use_toolsets", "Enable or disable tool groups for this turn "
+        "(web, files, shell, memory, schedule, skills, settings, tasks, "
+        "browser, phone, mcp). The settings group (model, messaging "
+        "platforms, shell/browser/phone service) starts OFF: enable it "
+        "before changing any of those. 'enable' REPLACES the enabled "
+        "set: pass every group you want on, an empty list turns all "
+        "groups off. 'disable' is one-way for the rest of the turn. "
+        "Call with no arguments to see the current state.",
+        {"enable": {"type": "array", "items": {"type": "string"}},
+         "disable": {"type": "array", "items": {"type": "string"}}}, []),
 ]
 
 WORKER_TOOLS = [
@@ -333,6 +343,13 @@ TOOLSETS = {
 
 _PREFIX_GROUPS = (("browser_", "browser"), ("phone_", "phone"),
                   ("mcp__", "mcp"))
+
+
+def front_default_toolsets() -> set:
+    """The front's default enabled groups: everything except settings
+    (survey #5): the admin tools stay out of the schema until a turn
+    asks for them, which keeps ~355 tokens out of every front call."""
+    return set(TOOLSETS) - {"settings"}
 
 # ungrouped tools that stay available even under a pin
 UNGROUPED_OK = {"use_toolsets", "file_done", "device_status"}

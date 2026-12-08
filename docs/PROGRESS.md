@@ -76,7 +76,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | 3 | Subagent pool: default worker cap 4 + queue notice | 1 | done (d551efa) |
 | 3 | Subagent pool: per-task provider pin (delegate_task model arg) | 1 | done (this batch) |
 | 4 | Channels: group observe mode; forum topics (message_thread_id) | 2 | queued |
-| 5 | Tool set: front toolset gating (use_toolsets, settings off); parameter descriptions | 2 | queued |
+| 5 | Tool set: front toolset gating (use_toolsets, settings off); parameter descriptions | 2 | done (pending commit) |
 | 6 | Browser: download URL policy (P1) | 1 | done (6af5def) |
 | 6 | Browser: occlusion filter; shadow DOM recursion | 2 | queued |
 | 7 | Phone control: notifications read; camera snap; contacts/calllog/sms/location reads; _MCP_DENY last line | 4 | queued (after phone_mcp list=true on the real path) |
