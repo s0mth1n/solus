@@ -166,3 +166,25 @@ def test_failed_turn_closes_the_loop(tmp_path):
     assert last["role"] == "assistant"
     assert "Something broke" in last["content"]
     srv.stop()
+
+
+def test_stalled_turn_says_it_is_alive(tmp_path):
+    """Provider weather reads as a dead phone: a turn with no visible
+    output past front_stall_notice says so once; the hard deadline still
+    governs after."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "late"}],
+                                   "worker": [{"content": "done"}]})
+    app.cfg.front_stall_notice = 0.2
+    app.cfg.front_timeout = 1.0
+
+    async def go():
+        async def slow(*a, **k):
+            await asyncio.sleep(5)
+        app._front_turn_inner = slow
+        await app.handle({"text": "ping", "message_id": 5})
+    run(asyncio.wait_for(go(), timeout=20))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Still on it" in t for t in texts), texts
+    assert any("took way too long" in t for t in texts), texts
+    assert sum(1 for t in texts if "Still on it" in t) == 1
+    srv.stop()

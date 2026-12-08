@@ -319,3 +319,51 @@ def test_stage_tz(tmp_path):
     b = W.stage(st, IOS.encode(), tz="America/New_York")
     assert abs(a["first_ts"] - b["first_ts"]) > 3600       # tz moves the instants
     assert a["receipt"]["tz"] == "Asia/Kolkata"
+
+
+def test_provider_weather_waits_out_not_parks(tmp_path):
+    """AllProvidersDown is weather: the import waits it out (capped
+    backoff, a note on its card) and only a SUSTAINED outage parks it.
+    The daily budget is not weather: it parks."""
+    import json as _json
+    from solus.llm import AllProvidersDown, BudgetPaused
+    st = Store(str(tmp_path))
+    out = W.stage(st, ANDROID.encode())
+    W.start(st, out["id"], "Cormac", approve=True)
+    calls = []
+
+    async def chat(m):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise AllProvidersDown(60.0)
+        return _json.dumps(
+            [{"kind": "fact", "text": "Asha lives in Goa", "who": "Asha"}])
+    c = cfg(import_retries=1)
+    c.import_stall_backoff = (0.05, 0.05, 0.05)
+    asyncio.run(W.drive(st, chat, c))
+    imp = W.get(st, out["id"])
+    assert imp["status"] == "done", imp["error"]
+
+    # sustained outage: stalls exhausted, the import parks with the error
+    st2 = Store(str(tmp_path / "two"))
+    out2 = W.stage(st2, ANDROID.encode())
+    W.start(st2, out2["id"], "Cormac", approve=True)
+
+    async def down(m):
+        raise AllProvidersDown(60.0)
+    c2 = cfg(import_retries=1)
+    c2.import_stall_backoff = (0.01, 0.01)
+    asyncio.run(W.drive(st2, down, c2))
+    imp2 = W.get(st2, out2["id"])
+    assert imp2["status"] == "paused" and "AllProvidersDown" in imp2["error"]
+
+    # the daily budget is not weather: parks without waiting it out
+    st3 = Store(str(tmp_path / "three"))
+    out3 = W.stage(st3, ANDROID.encode())
+    W.start(st3, out3["id"], "Cormac", approve=True)
+
+    async def poor(m):
+        raise BudgetPaused()
+    asyncio.run(W.drive(st3, poor, c2))
+    imp3 = W.get(st3, out3["id"])
+    assert imp3["status"] == "paused" and "BudgetPaused" in imp3["error"]

@@ -12,6 +12,7 @@ import time
 import zipfile
 
 from .redact import redact
+from .llm import AllProvidersDown, BudgetPaused
 
 KINDS = ("fact", "preference", "project", "note", "lesson")
 MAX_ZIP_BYTES = 200 * 1024 * 1024        # unzipped text cap
@@ -522,16 +523,54 @@ async def drive(store, chat, cfg, emit=None, stop: asyncio.Event | None = None
             return
         iid = r["id"]
         err = None
-        for attempt in range(max(1, int(cfg.import_retries))):
-            try:
-                res = await run_batch(store, chat, iid, cfg)
-                err = None
+        res = None
+        # transient provider weather is waited out (5/15/45 min, capped),
+        # never parked: a rate-limit burst is not an import failure and a
+        # silent park reads as a hang. Only a sustained outage (or a
+        # non-provider error, or the daily budget) pauses the import.
+        stalls = list(getattr(cfg, "import_stall_backoff", (300, 900, 2700)))
+        stalled = False
+        while True:
+            down = False
+            for attempt in range(max(1, int(cfg.import_retries))):
+                try:
+                    res = await run_batch(store, chat, iid, cfg)
+                    err = None
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except BudgetPaused as e:
+                    err = f"{type(e).__name__}: {str(e)[:120]}"
+                    down = False
+                    await asyncio.sleep(min(30, 2 ** attempt))
+                except AllProvidersDown as e:
+                    err = f"{type(e).__name__}: {str(e)[:120]}"
+                    down = True
+                    await asyncio.sleep(min(30, 2 ** attempt))
+                except Exception as e:
+                    err = f"{type(e).__name__}: {str(e)[:120]}"
+                    down = False
+                    await asyncio.sleep(min(30, 2 ** attempt))
+            if not err or not down or not stalls:
                 break
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                err = f"{type(e).__name__}: {str(e)[:120]}"
-                await asyncio.sleep(min(30, 2 ** attempt))
+            wait = stalls.pop(0)
+            stalled = True
+            # the card says what is happening; the import stays running
+            _set(store, iid,
+                 error=f"models unreachable; retrying in "
+                       f"{max(1, round(wait / 60))} min")
+            if emit:
+                emit("import_progress", **_prog(store, iid))
+            if stop is not None:
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=wait)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(wait)
+        if not err and stalled:
+            _set(store, iid, error=None)     # weather cleared: note off
         if err:
             _set(store, iid, status="paused", error=err)
             if emit:

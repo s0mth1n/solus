@@ -4696,7 +4696,11 @@ class Solus:
             try:
                 cap = float(getattr(self.cfg, "front_timeout", 240))
                 loop = asyncio.get_event_loop()
-                deadline = loop.time() + cap
+                started = loop.time()
+                deadline = started + cap
+                stall_notice = float(getattr(self.cfg,
+                                             "front_stall_notice", 60))
+                stalled_noted = False
                 while True:
                     done, _pending = await asyncio.wait(
                         {inner},
@@ -4709,6 +4713,18 @@ class Solus:
                         # parked on an approval card: the card's own
                         # 10-minute clock governs, never the turn cap
                         deadline = loop.time() + cap
+                        continue
+                    if not stalled_noted and not self._seen_this_turn \
+                            and stall_notice > 0 \
+                            and loop.time() - started >= stall_notice:
+                        # provider weather or a hung chain reads as a
+                        # dead phone: one line says he is not ignored,
+                        # then the hard deadline still governs
+                        stalled_noted = True
+                        self.trace("turn_stall_notice")
+                        await self.tg.send(
+                            "Still on it - the models are slow right "
+                            "now.", reply_to=reply_to)
                         continue
                     if loop.time() >= deadline:
                         inner.cancel()
