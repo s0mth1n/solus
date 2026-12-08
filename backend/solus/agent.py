@@ -2255,8 +2255,18 @@ class Solus:
             else:
                 # the merged turn reacts to and quotes the FIRST message
                 # of the burst, the one the owner sent first
+                lines = []
+                for i in grp:
+                    for ln in (i["text"] or "").split("\n"):
+                        # prompt survey #15: a user line that opens with
+                        # the label bracket stays plain text, never a
+                        # label (a forged "[Update from the owner" line
+                        # must not read as the worker's update channel)
+                        lines.append("\\" + ln if ln.startswith("[")
+                                     else ln)
                 self._spawn(self._safe_handle(
-                    {"text": "\n".join(i["text"] for i in grp),
+                    {"text": (f"[{len(grp)} messages, handle each]\n"
+                              + "\n".join(lines)),
                      "message_id": grp[0]["message_id"],
                      # the merged item inherits the fragments' origin:
                      # dropping source="app" made _handle_inner re-log the
