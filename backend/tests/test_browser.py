@@ -31,6 +31,7 @@ class FakeChrome:
         self.server.close()
 
     async def _conn(self, r, w):
+        self._last_w = w
         head = await r.readuntil(b"\r\n\r\n")
         lines = head.decode().split("\r\n")
         method, path, _ = lines[0].split(" ")
@@ -721,3 +722,40 @@ def test_app_only_tools_hide_tabs_and_uploads():
     assert "browser_tabs" not in names and "browser_upload" not in names
     assert "browser_fill" in names
     assert "browser_tabs" in {t["function"]["name"] for t in B.tools()}
+
+
+def test_fetch_gate_blocks_internal_download(tmp_path):
+    async def run2():
+        fc = FakeChrome()
+        await fc.start()
+        br = B.Browser(endpoint=f"http://127.0.0.1:{fc.port}",
+                       autolaunch=False, download_dir=str(tmp_path))
+        try:
+            await br.goto("https://93.184.216.34/")
+            assert ("Fetch.enable", {"patterns": [
+                {"urlPattern": "http://*", "requestStage": "Request"},
+                {"urlPattern": "https://*",
+                 "requestStage": "Request"}]}) in fc.calls
+            # a page links a download at an internal address
+            await fc._send(fc._last_w, {"method": "Fetch.requestPaused",
+                                        "params": {
+                                            "requestId": "r1",
+                                            "request": {"url":
+                                                "http://169.254.169.254/x"}}})
+            await asyncio.sleep(0.1)
+            assert ("Fetch.failRequest",
+                    {"requestId": "r1",
+                     "errorReason": "AccessDenied"}) in fc.calls
+            assert any("download blocked" in d for d in br.dialogs)
+            # a public download is continued
+            await fc._send(fc._last_w, {"method": "Fetch.requestPaused",
+                                        "params": {
+                                            "requestId": "r2",
+                                            "request": {"url":
+                                                "https://93.184.216.34/f"}}})
+            await asyncio.sleep(0.1)
+            assert ("Fetch.continueRequest", {"requestId": "r2"}) in fc.calls
+        finally:
+            await br.close()
+            await fc.stop()
+    run(run2())

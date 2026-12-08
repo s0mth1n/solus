@@ -359,6 +359,44 @@ class Browser(FormOps):
             except BrowserError:
                 pass
 
+        # every request passes the URL policy before Chromium sends it
+        # (survey 6, OpenClaw final-URL validation): a page can point a
+        # download at http://169.254.169.254/ and Chromium would happily
+        # write those bytes into the data dir. Request-stage interception
+        # also covers each redirect hop; a blocked URL fails the request
+        # and surfaces to the model as a page note.
+        async def _gate(p, cdp=self._cdp):
+            iid = p.get("requestId")
+            url = (p.get("request") or {}).get("url") or ""
+            try:
+                check_url(url)
+            except BrowserError as e:
+                self.dialogs.append(f"download blocked: {url[:160]} ({e})")
+                try:
+                    await cdp.call("Fetch.failRequest",
+                                   {"requestId": iid,
+                                    "errorReason": "AccessDenied"})
+                except BrowserError:
+                    pass
+                return
+            try:
+                await cdp.call("Fetch.continueRequest",
+                               {"requestId": iid})
+            except BrowserError:
+                pass
+
+        def _fetch(p):
+            asyncio.ensure_future(_gate(p))
+        self._cdp.handlers["Fetch.requestPaused"] = _fetch
+        try:
+            await self._cdp.call("Fetch.enable", {
+                "patterns": [{"urlPattern": "http://*",
+                              "requestStage": "Request"},
+                             {"urlPattern": "https://*",
+                              "requestStage": "Request"}]})
+        except BrowserError:
+            self._cdp.handlers.pop("Fetch.requestPaused", None)
+
     async def close(self):
         if self._cdp:
             try:
