@@ -3,10 +3,9 @@
   "tests/test_browser_forms.py::test_forms_end_to_end": "flaky under load",
   "tests/test_core.py::test_empty_completion_fails_over": "flaky under -n 4, passes alone",
   "tests/test_core_regress.py::test_two_tasks_each_answer_their_own_message": "flaky under -n 4 load, passes alone",
-  "tests/test_e2e.py::test_delegate_worker_file_delivery": "fails on 86e5d47 (pdf not produced on this host)",
   "tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason": "schedule_needs_approval scenario fails on 86e5d47 (before this session)",
   "tests/test_fragment_chain.py::test_chain_held_and_answered_once": "fails on 86e5d47 (before this session); stitched prompt lacks the gate code text, investigate",
-  "tests/test_lost_report.py::test_price_compare_two_sites_delivered": "fails on 86e5d47 (before this session)",
+  "tests/test_lost_report.py::test_price_compare_two_sites_delivered": "stale script: the policy 'document only when he names one' refuses the pdf and the scripted next steps (file_done) then fail the task; rewrite with an owner ask that names a pdf",
   "tests/test_memory_knobs.py::test_nightly_due_rules_via_jobs_table": "depends on wall-clock hour (fails 1-3 AM before the 03:00 cron)"
  }
 }

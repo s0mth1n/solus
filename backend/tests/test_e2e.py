@@ -121,7 +121,7 @@ def test_delegate_worker_file_delivery(tmp_path, monkeypatch):
         {"tool_calls": [("shell", {"command": "python3 -m pytest -q"})]},
         {"content": "Your 3-day Goa plan: Baga on day 1, Fort Aguada on day 2."},
     ])
-    tg_srv = MockTelegramServer(["plan my Goa trip"])
+    tg_srv = MockTelegramServer(["plan my Goa trip as a pdf"])
     monkeypatch.setattr(tgmod, "API", f"http://127.0.0.1:{tg_srv.port}")
 
     import os
