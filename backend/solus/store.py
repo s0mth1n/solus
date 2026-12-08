@@ -2304,6 +2304,10 @@ class Store:
 
     def chat_summary_set(self, text: str, upto_id: int,
                          session: str = "chat", kind: str = "roll") -> None:
+        # a rolled summary is derived chat text: redact at write time so
+        # a secret mentioned once never sits in plaintext in every
+        # summary_versions row (dogfood 12-08 M3)
+        text = self.redact_text(text)
         self.kv_set(self._sum_key(session), json.dumps(
             {"text": text, "upto": int(upto_id), "ts": time.time()}))
         self._sum_version(session, text, upto_id, kind)

@@ -41,6 +41,11 @@ _PATTERNS = [
                r"[\"']?)[^\s\"']{1,}"),
     re.compile(r"(?i)(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token"
                r"|secret)\b\s*[:=]\s*[\"']?)[^\s\"']{6,}"),
+    # prose secrets: "the gate code is 48291", "wifi password is
+    # hunter2"; the value must hold a digit so "the pin is important"
+    # stays readable (dogfood 12-08 M3: gate code in summary rows)
+    re.compile(r"(?i)(\b(?:password|passcode|passphrase|pin|gate\s*code)\b"
+               r"\s*(?:is|=|:)\s*[\"']?)(?=[^\s\"',.]*\d)[^\s\"',.]{4,}"),
     # GitHub tokens
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),

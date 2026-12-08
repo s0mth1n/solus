@@ -6986,3 +6986,19 @@ def test_loop_watchdog_dumps_stacks_on_stall(tmp_path):
     assert "Current thread" in body           # faulthandler dumped stacks
     log = open(app._log_path).read()
     assert "loop_lag" in log
+
+
+def test_summary_roll_redacts_secrets_at_write(tmp_path):
+    """dogfood 12-08 M3: a gate code sat in plaintext in every
+    summary_versions row. Summary rolls redact at write time now."""
+    app, srv = make_app(tmp_path, {"front": ["hi"]})
+    app.store.chat_summary_set(
+        "the gate code is 48291 and mom lands Sunday", 42)
+    row = app.store.db.execute(
+        "SELECT text FROM summary_versions ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert "48291" not in row["text"]
+    import json as _json
+    live = _json.loads(app.store.kv_get("chat_summary", "{}"))
+    assert "48291" not in live["text"]
+    assert "mom lands Sunday" in live["text"]   # non-secret content kept
