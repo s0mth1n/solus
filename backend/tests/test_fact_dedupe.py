@@ -181,3 +181,146 @@ def test_owner_correction_still_supersedes_owner_row(tmp_path):
     row = st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
                         (old,)).fetchone()
     assert row["superseded_by"] == new      # owner correcting owner wins
+
+
+# ---- memory rebuild step 1: write-time supersede --------------------
+
+def test_supersede_sets_valid_to_and_keeps_history(tmp_path):
+    st = Store(str(tmp_path))
+    old = st.remember("fact", "he works at Fleetline",
+                      source="chat", trust="owner")
+    new = st.remember("fact", "he works at Crux",
+                      source="chat", trust="owner")
+    assert st.supersede(old, new)
+    row = st.db.execute(
+        "SELECT superseded_by, valid_to FROM memory WHERE id=?",
+        (old,)).fetchone()
+    assert row["superseded_by"] == new
+    assert row["valid_to"] is not None      # history kept, never deleted
+    newer = st.db.execute("SELECT ts FROM memory WHERE id=?",
+                          (new,)).fetchone()
+    assert abs(row["valid_to"] - newer["ts"]) < 1
+    # a plain retirement timestamps from now
+    other = st.remember("fact", "he rows on sundays", source="chat")
+    assert st.supersede(other)
+    row2 = st.db.execute("SELECT superseded_by, valid_to FROM memory"
+                         " WHERE id=?", (other,)).fetchone()
+    assert row2["superseded_by"] == 0 and row2["valid_to"] is not None
+
+
+def test_supersede_candidates_fts_top5_live_only(tmp_path):
+    st = Store(str(tmp_path))
+    keep = st.remember("fact", "he works at Fleetline", source="chat")
+    st.remember("fact", "the office is in Baner", source="chat")
+    st.remember("fact", "he likes filter coffee", source="chat")
+    dead = st.remember("fact", "he works part time at a cafe",
+                       source="chat")
+    st.supersede(dead)
+    cands = st.supersede_candidates("he works at Crux")
+    ids = [c["id"] for c in cands]
+    assert keep in ids and dead not in ids       # retired rows hidden
+    me = st.remember("fact", "he works night shifts", source="chat")
+    ids2 = [c["id"] for c in
+            st.supersede_candidates("he works night shifts",
+                                    exclude_id=me)]
+    assert me not in ids2                         # never candidates itself
+    pinned = st.remember("fact", "works best in the morning",
+                         source="chat")
+    st.db.execute("UPDATE memory SET pinned=1 WHERE id=?", (pinned,))
+    st.db.commit()
+    ids3 = [c["id"] for c in
+            st.supersede_candidates("works best at night")]
+    assert pinned not in ids3                     # pinned rows immune
+
+
+def test_write_time_supersede_replaces_old_job(tmp_path):
+    # dogfood T1 shape: Fleetline stated, then Crux; recall must say Crux
+    script = {"front": [{"content": "noted"}, {"content": "noted"}],
+              "memory": [
+                  {"content": "fact: works at Fleetline"},
+                  {"content": "fact: works at Crux"}],
+              "supersede": [{"content": "1"}]}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+
+    async def go():
+        await app.handle({"text": "I work at Fleetline as a designer",
+                          "message_id": 1})
+        await asyncio.sleep(3.0)
+        await app.handle({"text": "started at Crux this week, I work "
+                                  "there now", "message_id": 2})
+        await asyncio.sleep(3.0)
+    run(asyncio.wait_for(go(), timeout=40))
+    rows = app.store.db.execute(
+        "SELECT id, text, superseded_by, valid_to FROM memory"
+        " ORDER BY id").fetchall()
+    assert len(rows) == 2, [dict(r) for r in rows]
+    old, new = rows
+    assert "Fleetline" in old["text"] and "Crux" in new["text"]
+    assert old["superseded_by"] == new["id"] and old["valid_to"]
+    recalled = " ".join(r for r in app.store.recall("works"))
+    assert "Crux" in recalled and "Fleetline" not in recalled
+    srv.stop()
+
+
+def test_supersede_check_keeps_unrelated_fact(tmp_path):
+    script = {"front": [{"content": "noted"}],
+              "memory": [{"content": "fact: prefers aisle seats"}],
+              "supersede": [{"content": "NONE"}]}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    app.store.remember("fact", "works at Fleetline",
+                       source="chat", trust="owner")
+
+    async def go():
+        await app.handle({"text": "I prefer aisle seats on flights",
+                          "message_id": 1})
+        await asyncio.sleep(3.0)
+    run(asyncio.wait_for(go(), timeout=30))
+    live = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    assert len(live) == 2, [dict(r) for r in live]
+    srv.stop()
+
+
+def test_supersede_check_never_retires_owner_row_for_outside_fact(tmp_path):
+    # a tentative web fact may contradict the owner's row, it still never
+    # retires it: it lands alongside for the dream pass
+    script = {"front": [], "memory": [], "supersede": [{"content": "1"}]}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    old = app.store.remember("fact", "standup is at 6",
+                             source="chat", trust="owner")
+    new = app.store.remember("fact", "standup is at 7",
+                             source="web", trust="web", status="tentative")
+    run(asyncio.wait_for(app._supersede_check("fact", "standup is at 7",
+                                              new), timeout=20))
+    row = app.store.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?", (old,)).fetchone()
+    assert row["superseded_by"] is None
+    srv.stop()
+
+
+def test_remember_tool_turn_runs_supersede_check(tmp_path):
+    # dogfood T7 shape through the owner-dictated path
+    script = {"front": [
+        {"tool_calls": [("remember", {"kind": "fact",
+                                      "text": "standup is at 7"})]},
+        {"content": "saved it"}],
+        "memory": [{"content": "NOTHING"}],
+        "supersede": [{"content": "1"}]}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    old = app.store.remember("fact", "standup is at 6",
+                             source="chat", trust="owner")
+
+    async def go():
+        await app.handle({"text": "remember that standup moved to 7",
+                          "message_id": 1})
+        await asyncio.sleep(3.0)
+    run(asyncio.wait_for(go(), timeout=30))
+    row = app.store.db.execute(
+        "SELECT superseded_by, valid_to FROM memory WHERE id=?",
+        (old,)).fetchone()
+    assert row["superseded_by"] is not None and row["valid_to"]
+    srv.stop()

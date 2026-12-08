@@ -3318,6 +3318,50 @@ class Solus:
               "exactly NOTHING.\n\n" + text[:1500]}],
             max_tokens=120, light=True, task="memory", background=True)
 
+    async def _supersede_check(self, kind: str, fact: str,
+                               new_id: int | None) -> None:
+        """Write-time supersede (memory rebuild step 1): when a new fact
+        lands, one light call decides whether it replaces a live row
+        (same subject, newer value - a new job, a new city, a changed
+        time). The old row is retired with superseded_by + valid_to,
+        never deleted (candidates: Nod; invalidation: Graphiti)."""
+        try:
+            if not new_id or not self.cfg.auto_memory:
+                return
+            cands = self.store.supersede_candidates(fact,
+                                                    exclude_id=new_id)
+            if not cands:
+                return
+            row = self.store.db.execute(
+                "SELECT trust FROM memory WHERE id=?",
+                (int(new_id),)).fetchone()
+            new_trust = row["trust"] if row else "agent"
+            if new_trust != "owner":
+                # a fact the owner did not vouch for never retires his
+                # own rows; it lands alongside for the dream pass
+                cands = [c for c in cands if c["trust"] != "owner"]
+                if not cands:
+                    return
+            listing = "\n".join(f"{i}. {c['text']}"
+                                for i, c in enumerate(cands, 1))
+            out = await self.llm.chat(
+                [{"role": "user", "content":
+                  "A new fact was just remembered. Does it replace any "
+                  "of these remembered facts - same subject, newer value? "
+                  "Answer with only the numbers it replaces, or NONE.\n\n"
+                  f"New fact: {fact}\n\nRemembered facts:\n{listing}"}],
+                max_tokens=30, light=True, task="memory", background=True)
+            body = (out.get("content") or "").strip()
+            for n in re.findall(r"\d+", body):
+                i = int(n)
+                if 1 <= i <= len(cands):
+                    if self.store.supersede(cands[i - 1]["id"], new_id):
+                        self.trace("supersede_auto",
+                                   old=cands[i - 1]["id"], new=new_id,
+                                   text=cands[i - 1]["text"][:60])
+        except Exception as e:
+            self.trace("supersede_check_error", error=str(e)[:120])
+
     async def _auto_remember(self, text: str, msg_id: int | None = None
                              ) -> None:
         """Index durable facts from the owner's own messages without being
@@ -3385,9 +3429,10 @@ class Solus:
                 if not tools.grounded_in(fact, text):
                     self.trace("auto_remember_rejected", text=fact[:60])
                     continue
-                self.store.remember(kind, fact, source="chat",
-                                    source_message_id=msg_id)
+                new_id = self.store.remember(kind, fact, source="chat",
+                                             source_message_id=msg_id)
                 self.trace("auto_remember", kind=kind, text=fact[:60])
+                await self._supersede_check(kind, fact, new_id)
         except Exception as e:
             self.trace("auto_remember_error", error=str(e)[:120])
             if not getattr(self, "_ar_draining", False):
@@ -6254,6 +6299,10 @@ class Solus:
 
         ctx = tools.ToolContext(self.cfg, self.store)
         out = await tools.run_tool(name, args, ctx, app=self)
+        if name == "remember" and out == "saved":
+            lr = getattr(ctx, "last_remembered", None)
+            if lr and lr[2]:
+                self._spawn(self._supersede_check(lr[0], lr[1], lr[2]))
         fc = getattr(self, "_front_ctx", None)
         if fc is not None and name == "web_search":
             for k in ("search_marks", "search_tried"):

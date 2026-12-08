@@ -129,7 +129,8 @@ CREATE TABLE IF NOT EXISTS memory (
   pinned INTEGER NOT NULL DEFAULT 0,  -- pinned rows survive dream curation
   trust TEXT,                -- owner | agent | web (who vouched for it)
   source_message_id INTEGER, -- messages.id the fact came from, if known
-  superseded_by INTEGER      -- null = live; id of the newer fact; 0 = retired
+  superseded_by INTEGER,     -- null = live; id of the newer fact; 0 = retired
+  valid_to REAL              -- ts the fact stopped being true (history)
 );
 
 CREATE TABLE IF NOT EXISTS people (
@@ -1183,12 +1184,48 @@ class Store:
 
     def supersede(self, old_id: int, new_id: int = 0) -> bool:
         """Retire a fact without deleting it (0 = no successor). Pinned
-        rows are the owner's and are never retired this way."""
+        rows are the owner's and are never retired this way. valid_to
+        records when it stopped being true: the successor's ts, or now
+        for a plain retirement."""
+        vt = time.time()
+        if new_id:
+            row = self.db.execute("SELECT ts FROM memory WHERE id=?",
+                                  (int(new_id),)).fetchone()
+            if row:
+                vt = row["ts"]
         cur = self.db.execute(
-            "UPDATE memory SET superseded_by=? WHERE id=? AND pinned=0 "
-            "AND superseded_by IS NULL", (int(new_id), int(old_id)))
+            "UPDATE memory SET superseded_by=?, valid_to=? WHERE id=? "
+            "AND pinned=0 AND superseded_by IS NULL",
+            (int(new_id), vt, int(old_id)))
         self.db.commit()
         return cur.rowcount > 0
+
+    def supersede_candidates(self, text: str, exclude_id: int | None = None,
+                             limit: int = 5) -> list:
+        """Top FTS matches among live rows for a write-time supersede
+        check: the light model decides, this just gathers the candidates
+        (idea: Nod's candidate recall + Graphiti's edge invalidation)."""
+        words = [w for w in re.findall(r"\w+", text or "") if len(w) > 2][:6]
+        if not words:
+            return []
+        fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+        try:
+            rows = self.db.execute(
+                "SELECT m.id, m.kind, m.text, m.trust, m.status, m.ts FROM "
+                "memory_fts f JOIN memory m ON m.id=f.rowid WHERE "
+                "memory_fts MATCH ? AND m.superseded_by IS NULL "
+                "AND m.pinned=0 AND m.id != ? "
+                "ORDER BY bm25(memory_fts), m.id DESC LIMIT ?",
+                (fts_q, int(exclude_id or 0), int(limit))).fetchall()
+        except sqlite3.OperationalError:
+            clause = " OR ".join("text LIKE ?" for _ in words)
+            rows = self.db.execute(
+                f"SELECT id, kind, text, trust, status, ts FROM memory "
+                f"WHERE ({clause}) AND superseded_by IS NULL AND pinned=0 "
+                f"AND id != ? ORDER BY id DESC LIMIT ?",
+                [f"%{w}%" for w in words] + [int(exclude_id or 0),
+                                             int(limit)]).fetchall()
+        return [dict(r) for r in rows]
 
     _TEMPORAL = [
         (re.compile(r"\byesterday\b", re.I), 1, 1),

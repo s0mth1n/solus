@@ -42,6 +42,8 @@ class MockLLMServer:
                         # scripted step (flaky 0-row tests)
                         lane = ("worker" if "background worker" in sysmsg
                                 else "memory" if "extract durable facts"
+                                in sysmsg
+                                else "supersede" if "Does it replace any"
                                 in sysmsg else "front")
                         q = self.script.get(lane, [])
                         step = q.pop(0) if q else {"content": "?"}

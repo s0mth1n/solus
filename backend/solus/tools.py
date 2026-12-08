@@ -719,9 +719,11 @@ def _remember(args, ctx, app):
     status = "tentative" if getattr(ctx, "is_worker", False) else "confirmed"
     trust = ("web" if getattr(ctx, "is_worker", False)
              else "owner" if owner_dictated else "agent")
-    ctx.store.remember(args["kind"], text[:500], status=status,
-                       source="tool", trust=trust,
-                       source_message_id=_origin_msg(ctx, app))
+    new_id = ctx.store.remember(args["kind"], text[:500], status=status,
+                                source="tool", trust=trust,
+                                source_message_id=_origin_msg(ctx, app))
+    # the front dispatcher runs the write-time supersede check on this id
+    ctx.last_remembered = (args["kind"], text[:500], new_id)
     return "saved"
 
 
