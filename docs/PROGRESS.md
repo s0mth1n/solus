@@ -1,6 +1,6 @@
 # Progress: survey change lists + dogfood defects
 
-**Overall: 102/113 done** (item-level, as of 369b7fe). Dogfood 18/22, memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), phone 7 (4, parked), UI badge (app-side). Update this line every batch.
+**Overall: 112/133 done** (item-level, as of the comparison-gaps batch; the 102/113 base plus 10 done and 10 queued comparison items below). Dogfood 18/22, memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), phone 7 (4, parked), UI badge (app-side). Update this line every batch.
 
 Status: **done** (commit) | **in progress** | **queued** | **skipped** (why).
 Updated at the end of every batch. Provenance and licences per feature: docs/PROVENANCE.md.
@@ -105,3 +105,27 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | B2 | Hedged front start + first-byte timeout + example-config per-provider timeouts | done (8121ad7) |
 | B3 | Semantic recall lane (all-MiniLM-L6-v2 ONNX, FTS fallback) | done (pending commit) |
 | B4 | Grouped delegate: shared kv briefcase + sibling STATUS lines, depth 1 | done (pending commit) |
+
+## Comparison gaps (parent 12-09, docs/COMPARISON.md order)
+| # | Item | Status |
+|---|------|--------|
+| G1 | Shell isolation: env allowlist, rlimits, group kill, bwrap no-net, tokenised risk gate, DESIGN fixed | done (5e77cf2) |
+| G2 | WhatsApp: README/DESIGN say Telegram only, kept as a documented gap | done (5e77cf2) |
+| G3 | C9 date arithmetic in code (solus/dates.py) | done (345dd06) |
+| G4 | Wider redaction (headers, connection strings, JSON/env keys, prefixes, partial keys) | done (4179f84) |
+| G5 | Cron: precheck gate, run history, per-job delivery | done (e09bb19) |
+| G6 | Mid-loop summarising compaction | done (9a0c856) |
+| G7a | Recall ranking: RRF + recency + trust | done (9e52cd0) |
+| G7b | Multiple keys per provider (api_key_envs) | done (this batch) |
+| G7c | Verify step before DONE | done (already built: _verify_kind, verify_step) |
+| K3b | Dated-fact dedupe, chat+tool dual write | done (ddf2d91) |
+| Q1 | Mail/calendar/drive via MCP + free connectors | queued |
+| Q2 | Voice-note ASR and photo vision input | queued |
+| Q3 | Egress check, protected paths, goose deny patterns, repeat-call guard | queued |
+| Q4 | Failure log (name/code/status, 10 min suppression) | queued |
+| Q5 | Retry policy: Retry-After, 0.5s x2 backoff, 402 parking, no fallback after output starts | queued |
+| Q6 | Late-fire reminder wording, outbox backoff | queued |
+| Q7 | Stuck-loop nudge, tool-call JSON repair | queued |
+| Q8 | Memory: transient write filter, expiry, archive weak inferred, MERGE/REPLACE consolidation | queued |
+| Q9 | Compaction cap min(fraction, absolute), keep last 2 exchanges | queued |
+| Q10 | A4, A5 retest (need failing transcripts from dogfood) | queued |

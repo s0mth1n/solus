@@ -44,6 +44,28 @@ class Provider:
         return os.environ.get(self.api_key_env, "")
 
 
+def expand_provider_keys(raw_providers: list) -> list:
+    """One provider entry with `api_key_envs: [A, B, C]` becomes one entry
+    per key (name, name-k2, name-k3), each its own quota account, so a
+    rate-bound free tier multiplies its requests per minute with the keys
+    the owner has. The router already spreads load and fails over across
+    entries; a key rate-limited or rejected cools down alone."""
+    out = []
+    for p in raw_providers:
+        p = dict(p)
+        envs = [e for e in (p.pop("api_key_envs", None) or []) if e]
+        if not envs:
+            out.append(Provider(**p))
+            continue
+        for i, env in enumerate(envs, 1):
+            q = dict(p)
+            q["api_key_env"] = env
+            q["name"] = p["name"] if i == 1 else f"{p['name']}-k{i}"
+            q["account"] = (p.get("account") or p["name"]) + f"-k{i}"
+            out.append(Provider(**q))
+    return out
+
+
 @dataclass
 class Config:
     telegram_token_env: str
@@ -289,7 +311,7 @@ def load(path: str) -> Config:
                 + [int(u) for u in saved.get("allowed_users", [])]))
     except Exception:
         pass
-    providers = [Provider(**p) for p in raw["providers"]]
+    providers = expand_provider_keys(raw["providers"])
     limits = raw.get("limits", {})
     memsec = raw.get("memory", {}) or {}
     websec = raw.get("web_search") or {}
