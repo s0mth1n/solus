@@ -8316,7 +8316,11 @@ _INSTALL_CMD = re.compile(
 
 _NEW_WORK = re.compile(
     r"\b(explain|research|compare|find|plan|write|make|build|create|draft|"
-    r"summari[sz]e|list|pdf|report|brief|look up|tell me about)\b", re.I)
+    r"summari[sz]e|list|pdf|report|brief|look up|tell me about|check|"
+    # question openers: a zero-overlap question is a new request, never a
+    # steer (dogfood G4: a page-title check mid-build got absorbed)
+    r"what|what's|whats|who|whom|whose|where|when|why|how|which|show)\b",
+    re.I)
 _STOP = frozenset("""also please that this with from what into your have will
 would could should them they then than about work works able need want just
 like make give show explain write build create find india indian pdf report

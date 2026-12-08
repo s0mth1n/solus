@@ -1758,6 +1758,21 @@ def test_steer_change_correction(tmp_path):
     assert len(app.store.tasks()) == 1
 
 
+def test_fresh_question_mid_task_is_never_steered(tmp_path):
+    """dogfood G4: mid-build, a fresh unrelated request ('what's the
+    title of the page open in my browser') was absorbed as steering and
+    answered with build content. The keyword veto must reject it before
+    the light judge ever runs: zero overlap, question opener."""
+    app, srv = make_app(tmp_path, [])
+    task = {"id": 1, "title": "build a pdf report script",
+            "brief": "write a python script that builds the sales pdf"}
+    out = run(app._is_steer(
+        "what's the title of the page open in my browser", task))
+    srv.stop()
+    assert out is False
+    assert srv.requests == []          # veto, no judge call burned
+
+
 def test_steer_llm_judged_related(tmp_path):
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("PDF comparing Restic and Borg", "brief")
@@ -1831,8 +1846,8 @@ def test_steer_ambiguous_asks_then_routes(tmp_path):
 
 def test_new_request_not_steered(tmp_path):
     # an unrelated request while a task runs goes to the front agent
-    app, srv = make_app(tmp_path, [{"content": "NO"},
-                                   {"content": "Sunny, 31C."}])
+    # (the keyword veto rejects steering before the judge: one call)
+    app, srv = make_app(tmp_path, [{"content": "Sunny, 31C."}])
     app.store.task_create("PDF comparing Restic and Borg", "brief")
     run(app.handle({"text": "what is the weather like?", "message_id": 13}))
     srv.stop()
