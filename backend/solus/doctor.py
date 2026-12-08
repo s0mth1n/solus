@@ -187,6 +187,29 @@ def doctor(app) -> dict:
             "Set heartbeat_minutes (for example 60) in config.")
     else:
         add("heartbeat", "ok", f"Heartbeat every {cfg.heartbeat_minutes} min.")
+    # backups (survey 12): no snapshot, or none in the last 8 days
+    try:
+        snaps = sorted(
+            f for f in os.listdir(os.path.join(cfg.data_dir, "backups"))
+            if f.startswith("solus-") and f.endswith(".db"))
+    except OSError:
+        snaps = []
+    if not snaps:
+        add("backup", "warn", "No backup snapshots yet; the weekly job "
+            "makes the first one.", "Keep the weekly_backup job enabled.")
+    else:
+        stamp = snaps[-1][len("solus-"):-len(".db")]
+        try:
+            age = time.time() - time.mktime(
+                time.strptime(stamp, "%Y%m%d-%H%M%S"))
+        except ValueError:
+            age = 8 * 86400 + 1
+        if age > 8 * 86400:
+            add("backup", "warn", f"No recent backup: the newest snapshot "
+                f"is {stamp[:8]}.", "Check the weekly_backup job.")
+        else:
+            add("backup", "ok", f"Newest backup {stamp[:8]}, "
+                f"{len(snaps)} kept.")
     # front door and bind
     if not cfg.app_api and not cfg.telegram_enabled:
         add("front_door", "fail", "No front door is enabled.",

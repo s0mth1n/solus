@@ -41,3 +41,13 @@ keys already in the owner's vault. "No card" beats "card on file".
 
 Whichever lands: set `deployment` in that host's config.yaml, keep the
 phone config intact as the fallback, and update this doc.
+
+## Restore from a backup
+
+Every Sunday the weekly_backup job snapshots solus.db and the memory
+files into data/backups/ (newest 4 kept) and sends the database to the
+owner as a Telegram document. To restore by hand: stop Solus, replace
+data/solus.db with one of those snapshots, start Solus. A boot that
+finds a damaged database does this itself: it sets the damaged file
+aside as solus.db.corrupt-<stamp>, restores the newest snapshot that
+passes an integrity check, and tells the owner which backup came back.

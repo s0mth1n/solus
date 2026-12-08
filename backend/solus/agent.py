@@ -67,6 +67,21 @@ def _single_deliverable(title: str, brief: str) -> bool:
         and not _MULTI_ASK.search(t)
 
 
+def _integrity_ok(path: str) -> bool:
+    """PRAGMA integrity_check on a fresh snapshot (survey 12): anything
+    but a clean "ok" means the file is no backup."""
+    import sqlite3
+    try:
+        con = sqlite3.connect(path)
+        try:
+            return con.execute(
+                "PRAGMA integrity_check").fetchone()[0] == "ok"
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return False
+
+
 def _clip(text: str, n: int) -> str:
     """Shorten at a word edge with an ellipsis, never mid-word."""
     text = " ".join(str(text or "").split())
@@ -1872,6 +1887,22 @@ class Solus:
                     out.close()
             finally:
                 src.close()
+            # survey 12: a snapshot that fails its own integrity check is
+            # no backup - delete it and say so plainly
+            ok = _integrity_ok(dst)
+            if not ok:
+                os.unlink(dst)
+                self.trace("weekly_backup_bad", file=os.path.basename(dst))
+                tg = getattr(self, "tg", None)
+                if tg is not None:
+                    try:
+                        await tg.send(
+                            "The weekly backup failed its integrity check, "
+                            "so I deleted it. Your data is fine; the next "
+                            "snapshot runs on schedule.")
+                    except Exception:
+                        pass
+                return
             for f in memfiles.FILES.values():
                 p = os.path.join(self.cfg.data_dir, f)
                 if os.path.isfile(p):
@@ -1885,6 +1916,24 @@ class Solus:
                     if f.startswith(stem + "-"):   # its memory files too
                         os.unlink(os.path.join(d, f))
             self.trace("weekly_backup", file=os.path.basename(dst))
+            # survey 12: the one copy that survives a dead phone is off the
+            # phone - the owner gets the snapshot as a document, skipped
+            # with a trace line when it outgrows the bot upload limit
+            size = os.path.getsize(dst)
+            kept = sum(1 for f in os.listdir(d)
+                       if f.startswith("solus-") and f.endswith(".db"))
+            if size > 45 * 1024 * 1024:
+                self.trace("backup_offhost_skip", size_mb=size // 1048576)
+            else:
+                tg = getattr(self, "tg", None)
+                if tg is not None:
+                    try:
+                        await tg.send_document(
+                            dst, caption=f"Backup {stamp}: "
+                            f"{size // 1024} KB, {kept} snapshots kept.")
+                    except Exception as e:
+                        self.trace("backup_offhost_error",
+                                   err=str(e)[:120])
         except Exception as e:
             self.trace("weekly_backup_error", err=str(e)[:120])
 
@@ -2035,6 +2084,24 @@ class Solus:
         if getattr(self.store, "recovered_from", None):
             self.trace("db_recovered", aside=os.path.basename(
                 self.store.recovered_from))
+            # survey 15: the owner hears what happened in one plain line -
+            # which backup came back (or that none could) and where the
+            # damaged file is kept
+            snap = getattr(self.store, "restored_backup", None)
+            if snap:
+                date = snap[len("solus-"):-len(".db")]
+                text = (f"The database was damaged, so I restored the "
+                        f"backup from {date}. ")
+            else:
+                text = ("The database was damaged and no backup could be "
+                        "used, so I started clean. ")
+            text += (f"The damaged file is kept at "
+                     f"{self.store.recovered_from}.")
+            try:
+                if await self.tg.send(text):
+                    self.store.add_message(CHAT_SESSION, "assistant", text)
+            except Exception:
+                pass            # the trace still carries the story
         self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
                    prev_exit=("first" if not last else
                               "clean" if clean else "killed"),

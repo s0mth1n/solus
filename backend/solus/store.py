@@ -492,6 +492,7 @@ class Store:
         self.loop_guard = False           # debug: warn on event-loop DB hits
         self.loop_warnings: list = []
         self.recovered_from = None        # set when a damaged db was set aside
+        self.restored_backup = None       # snapshot name the restore came from
         self.data_dir = data_dir
         path = os.path.join(data_dir, "solus.db")
         try:
@@ -512,6 +513,9 @@ class Store:
                 if os.path.exists(path + suf):
                     os.replace(path + suf, aside + suf)
             self.recovered_from = aside
+            # survey 15: a damaged store is not a clean start while a
+            # weekly snapshot survives - bring back the newest good one
+            self.restored_backup = self._restore_backup(path)
             self._open(path)
         self._migrate()
         # semantic recall lane (B3): sqlite-vec present + the local
@@ -526,6 +530,46 @@ class Store:
         if not self.db.execute("SELECT 1 FROM vault_fts LIMIT 1"
                                ).fetchone():
             self.rebuild_vault_fts()
+
+    def _restore_backup(self, path: str) -> str:
+        """Survey 15 recovery: after a damaged solus.db is set aside, copy
+        the newest good weekly snapshot into place, with its memory files.
+        A snapshot is trusted only after its own integrity check passes;
+        bad ones are skipped, at most 4 are tried, and then the boot is a
+        clean start with the story in the trace. Straight-line, so it can
+        never loop; internal boot code, not a worker write. Returns the
+        snapshot filename used, or None."""
+        import shutil
+        bdir = os.path.join(self.data_dir, "backups")
+        try:
+            snaps = sorted(
+                (f for f in os.listdir(bdir)
+                 if f.startswith("solus-") and f.endswith(".db")),
+                reverse=True)
+        except OSError:
+            return None
+        for snap in snaps[:4]:
+            cand = os.path.join(bdir, snap)
+            try:
+                probe = sqlite3.connect(cand)
+                try:
+                    ok = probe.execute(
+                        "PRAGMA integrity_check").fetchone()[0] == "ok"
+                finally:
+                    probe.close()
+            except sqlite3.DatabaseError:
+                continue            # a bad snapshot is skipped, not trusted
+            if not ok:
+                continue
+            shutil.copy2(cand, path)
+            stamp = snap[len("solus-"):-len(".db")]
+            for f in os.listdir(bdir):
+                if f.startswith(stamp + "-"):
+                    shutil.copy2(os.path.join(bdir, f),
+                                 os.path.join(self.data_dir,
+                                              f[len(stamp) + 1:]))
+            return snap
+        return None
 
     def _open(self, path: str) -> None:
         raw = sqlite3.connect(path, check_same_thread=False)

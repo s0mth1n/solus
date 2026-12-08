@@ -1,0 +1,194 @@
+"""Surveys 12+15: backups verify and go off-host, a damaged database
+restores itself from the newest good snapshot."""
+import asyncio
+import os
+import sqlite3
+import time
+
+from solus import doctor
+from solus.store import Store
+from test_core import FakeTG
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+def _agent(store, tmp_path, tg=None):
+    from types import SimpleNamespace
+    from solus.agent import Solus
+    a = object.__new__(Solus)
+    a.store = store
+    a.cfg = SimpleNamespace(data_dir=str(tmp_path))
+    a.trace = lambda *x, **k: None
+    if tg is not None:
+        a.tg = tg
+    return a
+
+
+def _snapshot(store, tmp_path, stamp):
+    """A real snapshot of the live store, named like the weekly job's."""
+    bdir = tmp_path / "backups"
+    bdir.mkdir(exist_ok=True)
+    dst = str(bdir / f"solus-{stamp}.db")
+    out = sqlite3.connect(dst)
+    store.db.backup(out)
+    out.close()
+    return dst
+
+
+def _wedge(tmp_path):
+    """Leave a file sqlite cannot read where solus.db lives."""
+    for suf in ("-wal", "-shm"):
+        p = tmp_path / f"solus.db{suf}"
+        if p.exists():
+            p.unlink()
+    with open(tmp_path / "solus.db", "wb") as f:
+        f.write(b"this is not sqlite at all" * 100)
+
+
+def test_backup_snapshot_goes_to_the_owner_off_host(tmp_path):
+    """Survey 12.1: each weekly snapshot reaches the owner as a document
+    with its date, size and snapshot count; rotation still trims to 4."""
+    st = Store(str(tmp_path))
+    st.remember("fact", "backup me")
+    tg = FakeTG()
+    a = _agent(st, tmp_path, tg)
+    run(a._backup_run({"name": "weekly_backup"}))
+    docs = [p for k, p in tg.sent if k == "doc"]
+    assert len(docs) == 1
+    assert os.path.basename(docs[0]).startswith("solus-")
+    # rotation still trims to 4 with the off-host copy in place
+    for _ in range(4):
+        time.sleep(1.1)
+        run(a._backup_run({"name": "weekly_backup"}))
+    d = tmp_path / "backups"
+    assert len(list(d.glob("solus-*.db"))) == 4
+    assert len([p for k, p in tg.sent if k == "doc"]) == 5
+
+
+def test_backup_failing_integrity_is_deleted_and_announced(tmp_path, monkeypatch):
+    """Survey 12.2: a snapshot that fails its integrity check is no
+    backup - it is deleted and the owner hears it plainly."""
+    import solus.agent as agent_mod
+    st = Store(str(tmp_path))
+    tg = FakeTG()
+    a = _agent(st, tmp_path, tg)
+    monkeypatch.setattr(agent_mod, "_integrity_ok", lambda p: False)
+    run(a._backup_run({"name": "weekly_backup"}))
+    assert list((tmp_path / "backups").glob("solus-*.db")) == []
+    said = [b for k, b in tg.sent if k == "text"]
+    assert any("integrity check" in t for t in said)
+
+
+def test_integrity_check_helper_reads_real_files(tmp_path):
+    """The check itself: a real snapshot passes, a garbage file fails."""
+    from solus.agent import _integrity_ok
+    st = Store(str(tmp_path))
+    st.remember("fact", "x")
+    good = _snapshot(st, tmp_path, "20261201-030000")
+    assert _integrity_ok(good) is True
+    bad = str(tmp_path / "backups" / "solus-20261202-030000.db")
+    with open(bad, "wb") as f:
+        f.write(b"garbage" * 100)
+    assert _integrity_ok(bad) is False
+
+
+def test_doctor_warns_without_a_recent_backup(tmp_path):
+    """Survey 12.3: no snapshot, or none in 8 days, is a doctor warn;
+    a fresh one is ok."""
+    from test_core import make_app
+    app, srv = make_app(tmp_path, [])
+    try:
+        assert "backup" in {c["id"] for c in doctor.doctor(app)["checks"]
+                            if c["level"] == "warn"}
+        bdir = tmp_path / "backups"
+        bdir.mkdir()
+        old = time.strftime("%Y%m%d-%H%M%S", time.localtime(
+            time.time() - 9 * 86400))
+        (bdir / f"solus-{old}.db").write_bytes(b"x")
+        assert "backup" in {c["id"] for c in doctor.doctor(app)["checks"]
+                            if c["level"] == "warn"}
+        fresh = time.strftime("%Y%m%d-%H%M%S")
+        (bdir / f"solus-{fresh}.db").write_bytes(b"x")
+        assert "backup" in {c["id"] for c in doctor.doctor(app)["checks"]
+                            if c["level"] == "ok"}
+    finally:
+        srv.stop()
+
+
+def test_corrupt_db_restores_the_newest_snapshot(tmp_path):
+    """Survey 15.1: a damaged database is set aside and the newest
+    snapshot comes back with its facts, no clean start."""
+    st = Store(str(tmp_path))
+    st.remember("fact", "the good fact")
+    _snapshot(st, tmp_path, "20261201-030000")
+    _wedge(tmp_path)
+    st2 = Store(str(tmp_path))
+    assert st2.recovered_from is not None
+    assert ".corrupt-" in st2.recovered_from
+    assert st2.restored_backup == "solus-20261201-030000.db"
+    rows = st2.db.execute("SELECT text FROM memory").fetchall()
+    assert any(r["text"] == "the good fact" for r in rows)
+    assert os.path.exists(st2.recovered_from)   # aside kept
+
+
+def test_corrupt_db_with_no_snapshots_starts_clean(tmp_path):
+    st = Store(str(tmp_path))
+    st.remember("fact", "doomed")
+    _wedge(tmp_path)
+    st2 = Store(str(tmp_path))
+    assert st2.recovered_from is not None
+    assert st2.restored_backup is None
+    assert st2.db.execute("SELECT count(*) c FROM memory"
+                          ).fetchone()["c"] == 0
+
+
+def test_bad_snapshots_are_skipped_for_a_good_older_one(tmp_path):
+    """Two bad snapshots, then a good one: the good one wins."""
+    st = Store(str(tmp_path))
+    st.remember("fact", "the good fact")
+    _snapshot(st, tmp_path, "20261201-030000")
+    bdir = tmp_path / "backups"
+    (bdir / "solus-20261202-030000.db").write_bytes(b"garbage" * 50)
+    (bdir / "solus-20261203-030000.db").write_bytes(b"garbage" * 50)
+    _wedge(tmp_path)
+    st2 = Store(str(tmp_path))
+    assert st2.restored_backup == "solus-20261201-030000.db"
+    rows = st2.db.execute("SELECT text FROM memory").fetchall()
+    assert any(r["text"] == "the good fact" for r in rows)
+
+
+def test_four_bad_snapshots_mean_a_clean_start(tmp_path):
+    st = Store(str(tmp_path))
+    st.remember("fact", "doomed")
+    good = _snapshot(st, tmp_path, "20261201-030000")
+    bdir = tmp_path / "backups"
+    # four newer bad snapshots: the good fifth is beyond the max of 4
+    for d in range(2, 6):
+        (bdir / f"solus-2026120{d}-030000.db").write_bytes(b"garbage" * 50)
+    _wedge(tmp_path)
+    st2 = Store(str(tmp_path))
+    assert st2.restored_backup is None
+    assert st2.db.execute("SELECT count(*) c FROM memory"
+                          ).fetchone()["c"] == 0
+
+
+def test_boot_tells_the_owner_which_backup_came_back(tmp_path):
+    """One plain boot line names the backup date and the kept aside."""
+    from test_core import make_app
+    app, srv = make_app(tmp_path, [])
+    app.store.remember("fact", "the good fact")
+    _snapshot(app.store, tmp_path, "20261201-030000")
+    app.store.db.close()
+    srv.stop()
+    _wedge(tmp_path)
+    app2, srv2 = make_app(tmp_path, [])
+    try:
+        assert app2.store.restored_backup == "solus-20261201-030000.db"
+        run(app2._boot_recovery())
+        said = [b for k, b in app2.tg.sent if k == "text"]
+        assert any("20261201-030000" in t and ".corrupt-" in t
+                   for t in said)
+    finally:
+        srv2.stop()
