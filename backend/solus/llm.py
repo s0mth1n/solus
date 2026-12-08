@@ -606,7 +606,7 @@ class LLM:
         for _round in (0, 1):
             providers = self._available(light=light, background=background)
             if needs_vision:
-                providers = [p for p in providers if p.vision]
+                providers = [p for p in providers if self._sees_images(p)]
             providers = [p for p in providers if self._within_budget(p)]
             if providers:
                 break
@@ -802,6 +802,21 @@ class LLM:
         return await self.chat(messages, tools=tools, max_tokens=max_tokens,
                                needs_vision=needs_vision, light=light,
                                _on_delta=on_delta)
+
+    def _sees_images(self, p: Provider) -> bool:
+        """Vision for photo routing: the config flag wins when set;
+        otherwise the probed capability table (modelcaps, set by the
+        agent) gets a say, so a model that gained image input after the
+        config was written still serves photos."""
+        if p.vision:
+            return True
+        look = self.__dict__.get("_caps_lookup")
+        if look is None:
+            return False
+        try:
+            return look(p.model) is True
+        except Exception:
+            return False
 
     def _bg_fail(self, p: Provider) -> None:
         """Bench a provider for background work only: a dead entry a

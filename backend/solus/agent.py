@@ -577,6 +577,9 @@ class Solus:
         self._jobs_spec()
         await self._boot_recovery()
         self._validate_skills()
+        from . import modelcaps
+        self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
+        self._spawn(self._probe_model_caps())
         loops = [self._alive_loop(), self._poll_loop(),
                  self._delivery_loop(), self._schedule_loop(),
                  self._watch_loop(), self._jobs_loop()]
@@ -587,6 +590,19 @@ class Solus:
         if getattr(self, "mcp", None) is not None and self.mcp.configured:
             loops.append(self._mcp_start())
         await asyncio.gather(*loops)
+
+    async def _probe_model_caps(self) -> None:
+        """Best-effort model-capability probe (pass 13.2): photo routing
+        reads the probed table when a provider's config flag is unset,
+        so a model that gained image input still serves photos. Never
+        blocks boot; the floor table and config flags stand either way."""
+        from . import modelcaps
+        try:
+            if modelcaps.stale(self.store):
+                n = await modelcaps.refresh(self.store, self.llm._client)
+                self.trace("model_caps", models=n)
+        except Exception as e:
+            self.trace("model_caps_failed", err=type(e).__name__)
 
     async def _alive_loop(self) -> None:
         """A cheap pulse so the next boot can tell a kill from a clean
