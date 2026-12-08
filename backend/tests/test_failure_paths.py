@@ -335,3 +335,64 @@ def test_400_content_filter_is_permanent_never_retried(tmp_path):
     out = run(llm.chat(MSG))
     assert out["content"] == "ok2"
     assert seen["n"] == 1
+
+
+def test_loop_freeze_during_drip_dumps_and_recovers(tmp_path, monkeypatch):
+    """dogfood 12-08 repro: a drip stream in flight plus a synchronous
+    freeze on the event loop. The watchdog thread (outside the loop)
+    must dump stacks during the freeze, and once the loop unfreezes the
+    turn must end instead of hanging past its cap forever."""
+    import threading
+    assert "site-packages" in (httpx.__file__ or "")
+    monkeypatch.setattr(L, "_CALL_GRACE", 1)
+    drip = DripServer()
+    ok_body = {"choices": [{"message": {"content": "second"},
+                            "finish_reason": "stop"}],
+               "usage": {"total_tokens": 5}}
+    llm = make(tmp_path, [lambda req: httpx.Response(200, json=ok_body)])
+    llm.cfg.providers[0].base_url = drip.url
+    llm.cfg.providers[0].timeout = 2
+    real_client = httpx.AsyncClient()
+    llm._client = real_client
+    cfg = llm.cfg
+    cfg.front_timeout = 6
+    from solus.agent import Solus
+    from solus.store import Store
+    from test_core import FakeTG
+    app = Solus(cfg, Store(cfg.data_dir), llm, FakeTG())
+    app._loop_lag_limit = 0.5
+    app._loop_hb = time.monotonic()
+    wd = threading.Thread(target=app._loop_watchdog_thread, daemon=True)
+    wd.start()
+
+    async def main():
+        hb = asyncio.create_task(app._loop_heartbeat_loop())
+        t0 = time.monotonic()
+
+        async def freeze():
+            # freeze once the turn's stream is in flight
+            while not drip.connects:
+                if time.monotonic() - t0 > 30:
+                    return
+                await asyncio.sleep(0.1)
+            time.sleep(5)          # synchronous freeze on the loop
+        fz = asyncio.create_task(freeze())
+        await app.handle({"text": "hi", "message_id": 1})
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            live = [t for t in app._front_tasks if not t.done()]
+            if drip.connects and not live:
+                break
+            await asyncio.sleep(0.5)
+        assert drip.connects, "drip stream never started"
+        assert time.monotonic() - t0 < 45, "turn hung past the freeze"
+        fz.cancel()
+        hb.cancel()
+    try:
+        run(main())
+    finally:
+        app._stopping = True
+        wd.join(timeout=5)
+        drip.stop()
+    body = open(os.path.join(app.cfg.data_dir, "loopdump.log")).read()
+    assert "loop stalled" in body and "Current thread" in body
