@@ -86,6 +86,20 @@ def test_default_model_pins_persists_and_reapplies(tmp_path):
     assert a._app_models("list")["default"] is None
 
 
+def test_stale_pin_dropped_when_the_entry_left_the_config(tmp_path):
+    """A pinned provider renamed out of the config must not leave the
+    stale name in chat_settings, where it would resurrect on the next
+    settings save (dogfood: renamed front entry, old pin persisted)."""
+    a = mk_agent(tmp_path, PROVS)
+    a._app_models("set", {"default": "deep"})
+    b = object.__new__(Solus)
+    b.store, b.llm = a.store, mk_llm([p for p in PROVS
+                                      if p.name != "deep"])
+    b._apply_chat_settings()
+    assert b.llm.pinned() is None
+    assert b._chat_settings() == {}        # stale pin dropped, not kept
+
+
 def test_reasoning_level_validated_against_the_model(tmp_path):
     a = mk_agent(tmp_path, PROVS)
     a._app_models("set", {"default": "deep"})

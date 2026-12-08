@@ -182,7 +182,10 @@ front door to the same agent loop, same chat id, same store.
 - POST /v1/provider {"name": str|null}  pins the provider chain to one
   provider (every call goes to it, failover off) or, with null, back to the
   normal failover order -> {"ok": true, "pinned": str|null, "providers": [...]}.
-  Unknown name -> 404.
+  Unknown name -> 404. The pin is by provider NAME and persists across
+  restarts; renaming an entry in the config does not move the pin (the
+  stale name is dropped at boot, so a rename means re-pinning), and if
+  the old entry still exists the pin keeps serving it.
 - More event types: "turn_start" and "turn_end" bracket every owner message
   turn (show a typing state between them); "tool_call" {"name": str,
   "ok": bool, "args": str, "result": str} is one line per tool the agent

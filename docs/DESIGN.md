@@ -44,7 +44,9 @@ Trust and dates:
 
 Extraction and pacing: one model call per batch (`import.batch_messages` lines and `import.batch_chars`), background and light, through the normal learned provider pacer plus `import.pace_s` between batches. A batch that keeps failing (`import.retries`) pauses the import with the error. `import.max_facts` caps one import. Deviation from the research plan: facts are written straight to memory as tentative rows with their original dates instead of going through daily_notes first; the nightly dream still curates tentative facts. Revisit if the nightly pass proves too small for a large import.
 
-Cleanup and forget: staged lines are deleted when the import finishes or is cancelled (`import.keep_raw` false). While staged they, and the imported memory rows, are scrubbed by forget like everything else.
+Cleanup and forget: staged lines are deleted when the import finishes or is cancelled (`import.keep_raw` false). While staged they, and the imported memory rows, are scrubbed by forget like everything else. A finished import clears its stall/park note, so a done import never still shows "models unreachable".
+
+Purge granularity: imported facts are purged by `source = whatsapp_import` as one set, not per import (rows carry no import id). A second import's facts cannot be purged separately from the first's. Fine for the single-import flow; revisit if multiple imports become normal.
 
 ## 3. Behavior parity
 

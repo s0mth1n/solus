@@ -882,7 +882,10 @@ class Solus:
         try:
             self.llm.pin_provider(st.get("model"))
         except KeyError:
-            pass                     # the model left the config: failover
+            # the pinned entry left the config (a rename, say): drop the
+            # stale pin so it can't resurrect on the next settings save
+            st.pop("model", None)
+            self._save_chat_settings(CHAT_SESSION, st)
         self.llm.reasoning_level = st.get("reasoning_level") or ""
         self.llm.fast = bool(st.get("fast"))
         try:
