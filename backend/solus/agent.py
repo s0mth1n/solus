@@ -2236,7 +2236,7 @@ class Solus:
                 self._start_worker(t["id"], t["title"], t["brief"])
                 try:
                     await self.tg.send(
-                        f"Picked up your '{t['title'][:60]}' task from "
+                        f"Picked up your '{_clip(t['title'], 60)}' task from "
                         "where it stopped.")
                 except Exception:
                     pass            # a note never blocks the resume
@@ -4463,7 +4463,7 @@ class Solus:
             elif running:
                 target = self._match_task(text, running)
                 if target is None:
-                    names = " or ".join(t["title"][:40]
+                    names = " or ".join(_clip(t["title"], 40)
                                         for t in running[:3])
                     await self.tg.send(
                         f"Which one should I park: {names}?",
@@ -4741,11 +4741,15 @@ class Solus:
                     # never silently queued (dogfood 12-09: a second job
                     # sent mid-turn "vanished" - minutes of nothing, so
                     # status read "Nothing is running")
-                    _cur = (getattr(self, "_live_turn_text", "")
-                            or "").strip()[:60]
+                    _cur = _clip((getattr(self, "_live_turn_text", "")
+                                  or "").strip(), 60)
                     _qline = ("Queued"
                               + (f" behind: {_cur}" if _cur else "")
                               + " - it starts as soon as that's done.")
+                    if not hasattr(self, "_queued_turns"):
+                        self._queued_turns = {}
+                    self._queued_turns[item.get("message_id")] = _clip(
+                        (item.get("text") or "").strip(), 60)
                     self.store.add_message(CHAT_SESSION, "assistant",
                                            _qline)
                     await self.tg.send(
@@ -4756,6 +4760,8 @@ class Solus:
                     self.trace("turn_queued_noted",
                                msg=item.get("message_id"))
                 await self._handle_lock.acquire()
+                getattr(self, "_queued_turns", {}).pop(
+                    item.get("message_id"), None)
                 _cell = {"held": True}
                 _ltok = _LOCK_HELD.set(_cell)
                 try:
@@ -4802,6 +4808,8 @@ class Solus:
             for i in ids:
                 turn_tasks.pop(i, None)
                 turn_text.pop(i, None)
+            getattr(self, "_queued_turns", {}).pop(
+                item.get("message_id"), None)
 
     def _pre_restart_claim(self, text: str) -> bool:
         """True once for a message that was pending when the last process
@@ -4862,7 +4870,8 @@ class Solus:
         if not item.get("callback_id") and not item.get("_merged") \
                 and t and not t.startswith("/") and _stitch:
             if _STOP_PLAIN.match(t) or _AFFIRMATIVE.match(t) \
-                    or _NO.match(t) or self._quick_now(t):
+                    or _NO.match(t) or _STATUS_PLAIN.match(t) \
+                    or reacts.is_thanks_only(t) or self._quick_now(t):
                 # stop, yes/no and a mid-job quick question answer what is
                 # live NOW: they never sit in the debounce window behind
                 # other texts
@@ -5059,9 +5068,25 @@ class Solus:
             return True
         if _STATUS_PLAIN.match(text):
             running = self.store.running_tasks()
-            await self.tg.send(
-                "Running: " + "; ".join(_clip(t["title"], 50) for t in running)
-                if running else "Nothing is running.")
+            titles = [_clip(t["title"], 50) for t in running]
+            live = (getattr(self, "_live_turn_text", "") or "").strip()
+            if live and self._handle_lock.locked():
+                cur = getattr(self, "_current_msg_id", None)
+                try:
+                    covered = bool(cur and self.store.open_tasks_of(cur))
+                except Exception:
+                    covered = False
+                if not covered:
+                    titles.append(_clip(live, 50))
+            bits = []
+            if titles:
+                bits.append("Running: " + "; ".join(titles))
+            queued = [q for q in
+                      getattr(self, "_queued_turns", {}).values() if q]
+            if queued:
+                bits.append("Queued: " + "; ".join(queued))
+            await self.tg.send(". ".join(bits) + "." if bits
+                               else "Nothing is running.")
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
         if _STOP_PLAIN.match(text):
@@ -5121,8 +5146,8 @@ class Solus:
                 # which one; it never denies that things are running
                 # (dogfood 12-09 DG-8)
                 if len(running) + len(pend_ids) > 1:
-                    names = [t["title"][:40] for t in running] + [
-                        (self._tt()[1].get(m) or "")[:40]
+                    names = [_clip(t["title"], 40) for t in running] + [
+                        _clip(self._tt()[1].get(m) or "", 40)
                         for m in pend_ids]
                     line = ("More than one thing is live: "
                             + "; ".join(n for n in names if n)
@@ -5163,12 +5188,12 @@ class Solus:
                 await self.tg.send("Nothing is running.")
                 return True
             self._pending("clear")
-            names = [t["title"][:50] for t in targets]
+            names = [_clip(t["title"], 50) for t in targets]
             if dropped and not names:
                 msg = "Stopped. Nothing got started from that request."
             else:
                 msg = "Stopped: " + "; ".join(names) + "."
-            kept = [t["title"][:40] for t in running
+            kept = [_clip(t["title"], 40) for t in running
                     if t not in targets]
             if names and keep_words and kept:
                 msg += " Still running: " + "; ".join(kept) + "."
@@ -5397,7 +5422,8 @@ class Solus:
             await self.tg.send("Back on." if was else "It was not paused.")
             return True
         if cmd == "/stop":
-            names = [t["title"][:50] for t in self.store.running_tasks()]
+            names = [_clip(t["title"], 50)
+                     for t in self.store.running_tasks()]
             n = await self.stop_all()
             await self.tg.send(
                 "Stopped: " + "; ".join(names) + "." if n and names
@@ -5528,7 +5554,7 @@ class Solus:
             lines += self.llm.status_lines()
             running = self.store.running_tasks()
             lines.append("running: " + (", ".join(
-                t["title"][:30] for t in running) or "none"))
+                _clip(t["title"], 30) for t in running) or "none"))
             if self._queued:
                 lines.append(f"queued: {len(self._queued)}")
             last = self.store.db.execute(
@@ -6029,9 +6055,9 @@ class Solus:
                         # name what is actually running, never a generic
                         # overload line (dogfood 12-09: the bare "models
                         # are slow" read as a hang in every scenario)
-                        _what = (getattr(self, "_live_turn_text", "")
-                                 or "").strip()[:60]
-                        _run = [r["title"][:40]
+                        _what = _clip((getattr(self, "_live_turn_text",
+                                                "") or "").strip(), 60)
+                        _run = [_clip(r["title"], 40)
                                 for r in self.store.running_tasks()]
                         _bits = ([f"working on: {_what}"] if _what else []) \
                             + _run
@@ -11126,6 +11152,12 @@ def _event_sentences(text: str) -> list:
         sent = re.sub(r"(?i)^(btw|fyi|also|oh and|by the way)[,:]?\s+",
                       "", sent.strip())
         if not sent or sent.endswith("?") or len(sent) > 200:
+            continue
+        # a correction is handled by _correction_swap, a request by its
+        # own turn: neither may become a raw "fact" row here (dogfood
+        # 12-09: "actually it lands at 7pm" and "write a file with 5
+        # city names" landed as live facts and superseded real rows)
+        if _CORRECTION_CUE.search(sent) or _is_new_request(sent):
             continue
         if _EVENT_CUE.search(sent) and _EVENT_DETAIL.search(sent) \
                 and not re.match(r"(?i)^(remind|set|schedule)\b", sent):

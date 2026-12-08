@@ -1987,7 +1987,7 @@ def test_list_is_a_command_never_a_dedupe(tmp_path):
     assert not srv.requests
     app.store.task_create("Running one", "b", origin_msg=6)
     run(app.handle({"text": "status", "message_id": 831}))
-    assert sent[-1][0] == "Running: Running one"
+    assert sent[-1][0] == "Running: Running one."
     srv.stop()
 
 

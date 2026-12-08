@@ -35,3 +35,6 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | SB-7: failed message quoted a done-claim while the file did not exist | backend/tests/test_dg2_fixes.py::test_sb7_* |
 | SB-1: blocked hdfc job named nothing missing | backend/tests/test_dg2_fixes.py::test_sb1_blocked_job_names_the_missing_login |
 | C2: stale 6pm row stayed live when the 7pm row already existed (remember() dedupe returned None) | backend/tests/test_dg2_fixes.py::test_c2_* |
+| thanks during a job sat in the burst and read as the stall line | backend/tests/test_dg3_fixes.py::test_dg1_thanks_during_a_turn_gets_an_instant_reaction |
+| status answer was garbled: queued turn unlisted, labels cut mid-word | backend/tests/test_dg3_fixes.py::test_dg3_status_lists_running_and_queued_cleanly + test_queued_notice_and_labels_clip_at_a_word_edge |
+| extractor-empty fallback stored raw requests/corrections as live facts; junk row superseded the canonical one | backend/tests/test_dg3_fixes.py::test_event_fallback_never_stores_corrections_or_requests |
