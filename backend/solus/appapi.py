@@ -1899,8 +1899,12 @@ class AppAPI:
             r = self.on_message(item)
             if asyncio.iscoroutine(r):
                 await r
-        except Exception:
-            pass
+        except Exception as e:
+            # was bare-pass: a failed handle() left the app with 202 and
+            # silence, and the client retried into a duplicate turn
+            import traceback
+            print(f"[appapi] deliver failed: {type(e).__name__}: {e}\n"
+                  + traceback.format_exc()[-800:], flush=True)
 
     async def _approval(self, writer, obj: dict) -> None:
         aid, dec = obj.get("id"), obj.get("decision")

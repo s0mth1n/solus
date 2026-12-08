@@ -30,6 +30,11 @@ from .telegram import Telegram
 _TURN_HIST: contextvars.ContextVar = contextvars.ContextVar(
     "solus_turn_hist", default=None)
 _TURN_HIST_EVENTS = ("turn_start", "turn_end", "tool_call", "reasoning")
+
+# True inside a turn that holds the handle lock: child tasks (wait_for
+# wrappers around tool calls) inherit it, so a gate parking several
+# frames down still knows its turn owns the lock
+_LOCK_HELD = contextvars.ContextVar("solus_lock_held", default=None)
 _TURN_TEXT: contextvars.ContextVar = contextvars.ContextVar(
     "solus_turn_text", default="")
 _TURN_MSG: contextvars.ContextVar = contextvars.ContextVar(
@@ -276,6 +281,12 @@ def always_ask(command: str) -> bool:
     return any(p.search(command) for p in NEVER_ALWAYS)
 
 
+class ApprovalSuperseded(Exception):
+    """The owner corrected the request while its card was pending: the
+    gate resolves as neither approved nor denied - the correction's own
+    turn re-issues the request."""
+
+
 class ApprovalTooLong(Exception):
     """The command is too long to show in one approval message."""
 
@@ -422,6 +433,7 @@ class Solus:
         self._queue_base_delay = 15              # rate-limit retry backoff
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
         self._front_tasks: set[asyncio.Task] = set()  # live handle() runs
+        self._handling: set[asyncio.Task] = set()  # fire-and-forget refs
         self._stopped_tasks: set = set()   # turns the owner stopped
         self._albums: dict[str, list] = {}
         self._album_tasks: dict[str, asyncio.Task] = {}
@@ -434,6 +446,19 @@ class Solus:
         memfiles.seed(cfg.data_dir)
         self._boot_retry = 1.0
         self._stale_tries: dict = {}
+
+    def _spawn(self, coro) -> asyncio.Task:
+        """Fire-and-forget WITH a strong reference. The loop holds tasks
+        only weakly, so an unreferenced create_task can be garbage
+        collected while it sits at an await (e.g. queued on the handle
+        lock behind a parked approval card): the coroutine is closed
+        mid-turn and the message vanishes - no reply, no error, only a
+        'Task was destroyed but it is pending' warning. Every background
+        task goes through here."""
+        t = asyncio.create_task(coro)
+        self._handling.add(t)
+        t.add_done_callback(self._handling.discard)
+        return t
 
     def trace(self, event: str, **fields) -> None:
         try:
@@ -1233,7 +1258,7 @@ class Solus:
         self.trace("usage_notice", kind=kind)
         self._emit_app("usage", kind=kind, text=text)
         try:
-            asyncio.get_running_loop().create_task(self.tg.send(text))
+            self._spawn(self.tg.send(text))
         except RuntimeError:
             pass
 
@@ -1770,7 +1795,7 @@ class Solus:
                 self.store.kv_set(flag, str(now))
                 self.store.job_mark(job["name"], now)
                 self.trace("job_fire", job=job["name"])
-                asyncio.create_task(self._job_run(job, fn, flag))
+                self._spawn(self._job_run(job, fn, flag))
 
     async def _nightly_run(self, job: dict) -> None:
         """Z: nightly retention prune body, now one job on the scheduler
@@ -2038,7 +2063,7 @@ class Solus:
             return
         # burst merge and chain stitching live in handle(), the shared
         # front door every interface uses
-        asyncio.create_task(self.handle(item))
+        self._spawn(self.handle(item))
 
     async def _flush_album(self, gid: str) -> None:
         await asyncio.sleep(getattr(self.cfg, "album_debounce", 1.5))
@@ -2050,7 +2075,7 @@ class Solus:
         first["text"] = (first.get("text") or "") + \
             f" [album of {len(items)} photo(s)]" if len(items) > 1 \
             else first.get("text", "")
-        asyncio.create_task(self._safe_handle(first))
+        self._spawn(self._safe_handle(first))
 
     async def _flush_burst(self, delay: float | None = None) -> None:
         if delay is None:
@@ -2086,13 +2111,18 @@ class Solus:
         for grp in _burst_groups(items):
             if len(grp) == 1:
                 grp[0]["_merged"] = True
-                asyncio.create_task(self._safe_handle(grp[0]))
+                self._spawn(self._safe_handle(grp[0]))
             else:
                 # the merged turn reacts to and quotes the FIRST message
                 # of the burst, the one the owner sent first
-                asyncio.create_task(self._safe_handle(
+                self._spawn(self._safe_handle(
                     {"text": "\n".join(i["text"] for i in grp),
                      "message_id": grp[0]["message_id"],
+                     # the merged item inherits the fragments' origin:
+                     # dropping source="app" made _handle_inner re-log the
+                     # merged text, so one app burst wrote three bubbles
+                     "source": grp[0].get("source"),
+                     "app_attachments": grp[0].get("app_attachments"),
                      "_ids": [i["message_id"] for i in grp]}))
 
     async def _fire_reminder(self, r, now: float) -> None:
@@ -2191,7 +2221,7 @@ class Solus:
                         finally:
                             self._schedule_runs.discard(sid)
                             self.store.schedule_status(sid, status)
-                    asyncio.create_task(_run())
+                    self._spawn(_run())
                 wait = self.store.next_job_in(now)
             except Exception as e:
                 print(f"[schedule] {e}", flush=True)
@@ -2571,6 +2601,10 @@ class Solus:
             # not the owner's refusal: the card could not fit one message
             return ("error: too long to approve in one message, "
                     "shorten it")
+        except ApprovalSuperseded:
+            return ("superseded: the owner corrected this request in a "
+                    "new message; that message has its own turn. Reply "
+                    "with exactly NOTHING.")
         if not granted:
             return ("denied: the owner did not approve this scheduled "
                     "prompt.")
@@ -3286,7 +3320,7 @@ class Solus:
                 await self.tg.react(message_id, "😐")
             except Exception:
                 pass
-        asyncio.create_task(_run())
+        self._spawn(_run())
 
     def _decor(self, coro) -> None:
         """Decorations (reactions, typing indicators) are cosmetic: run them
@@ -3297,7 +3331,7 @@ class Solus:
                 await coro
             except Exception as e:
                 self.trace("decoration_error", error=str(e)[:200])
-        asyncio.create_task(_run())
+        self._spawn(_run())
 
     def _match_task(self, text: str, tasks: list) -> dict | None:
         """Keyword-match a follow-up to one of several running tasks."""
@@ -3315,7 +3349,11 @@ class Solus:
     async def _is_steer(self, text: str, task: dict) -> bool:
         """Light-model judge: does this message amend the running task?
         Status questions, thanks and new requests are NOT steering."""
-        if _is_new_request(text) and _topic_overlap(text, task) == 0:
+        if _is_new_request(text) and _topic_overlap(text, task) == 0 \
+                and not _CONTINUES.match(text) \
+                and not _AMEND_REFS.search(text):
+            # "also add a section on X" is his amendment phrasing: the
+            # keyword veto never eats it, the judge decides
             self.trace("steer_skipped_new_topic", task=task["id"])
             return False
         if _named(text) and not _subject_ok(text, task) \
@@ -3618,9 +3656,23 @@ class Solus:
                 await self._turn(item)        # commands never wait in line
             else:
                 # messages are handled strictly in arrival order, so a slow
-                # steer check cannot reorder who owns which task
-                async with self._handle_lock:
+                # steer check cannot reorder who owns which task. A turn
+                # parked on an approval card hands the lock back until it
+                # wakes (see _ask_approval).
+                await self._handle_lock.acquire()
+                _cell = {"held": True}
+                _ltok = _LOCK_HELD.set(_cell)
+                try:
                     await self._turn(item)
+                finally:
+                    _LOCK_HELD.reset(_ltok)
+                    # only release a lock THIS turn still holds: a parked
+                    # card hands it back via the gate (cell cleared), and
+                    # by the time this turn resumes another turn may own
+                    # it - releasing then would free a lock mid-turn
+                    if _cell["held"] and self._handle_lock.locked():
+                        _cell["held"] = False
+                        self._handle_lock.release()
             for i in ids:
                 self._pending("del", i)
         except asyncio.CancelledError:
@@ -3789,6 +3841,11 @@ class Solus:
                 return
             if await self._resolve_pending_steer(text, item["message_id"]):
                 return
+            if not item.get("document_file_id"):
+                # a correction aimed at a live approval card supersedes
+                # the card first; the message itself keeps flowing into
+                # its own turn below (never dropped)
+                await self._maybe_steer_cards(text)
             if not item.get("document_file_id") \
                     and await self._maybe_steer(text, item["message_id"]):
                 return
@@ -4321,9 +4378,31 @@ class Solus:
             # inside the try: a cancel while the card is still being sent
             # must free the slot and close whatever reached the owner
             mid = await self.tg.send(text, buttons=btns)
+            pend["mid"] = mid
             self._emit_app("approval", text=text, approval=card)
+            # the card is the live state now: the originating message
+            # leaves pending_msgs so a restart never replays it into a
+            # fresh turn (boot recovery owns orphaned cards)
+            me = asyncio.current_task()
+            for i, t in list(self._turn_tasks.items()):
+                if t is me:
+                    self._pending("del", i)
+            # a parked card must not hold the handle lock: later messages
+            # (the correction among them) run while this turn waits. The
+            # lock is NOT re-acquired on wake: this turn still holds
+            # front_lock, which serializes the model-facing work, and
+            # re-acquiring here deadlocks against a follow-up turn that
+            # took the handle lock and now waits on front_lock. The
+            # cell tells _safe_handle's finally the lock is already gone.
+            cell = _LOCK_HELD.get()
+            if cell and cell["held"] and self._handle_lock.locked():
+                cell["held"] = False
+                self._handle_lock.release()
             await asyncio.wait_for(ev.wait(), timeout=600)
             granted = bool(pend["granted"])
+            if pend.get("superseded"):
+                status = "superseded"
+                raise ApprovalSuperseded()
             status = "approved" if granted else "denied"
         except asyncio.TimeoutError:
             status = "timeout"
@@ -4345,6 +4424,55 @@ class Solus:
                     self._denial_reasons = {}
                 self._denial_reasons[owner] = pend["reason"]
         return granted
+
+    async def _supersede_pending_cards(self) -> int:
+        """A correction aimed at a pending card replaces it: every
+        pending gate resolves as superseded (the parked turn unwinds
+        quietly via ApprovalSuperseded) and the card closes so a stale
+        approve can never schedule the superseded version."""
+        n = 0
+        for tid, pend in list(self.pending_approvals.items()):
+            pend["answered"] = True
+            pend["granted"] = False
+            pend["superseded"] = True
+            await self._approval_closed(tid, pend.get("mid"),
+                                        "superseded by his correction")
+            ev = pend.get("event")
+            if ev is not None:
+                ev.set()
+            n += 1
+        return n
+
+    async def _maybe_steer_cards(self, text: str) -> bool:
+        """True when the message amends a PENDING approval card. The card
+        is closed as superseded; the message then runs as its own turn
+        (history carries the original ask + the correction, so the front
+        re-issues the corrected request). A correction to a card is
+        never dropped and never answered by the stale card."""
+        if not self.pending_approvals or _STATUS_PLAIN.match(text):
+            return False
+        pend = next(iter(self.pending_approvals.values()))
+        summary = pend.get("summary", "")
+        try:
+            out = await self.llm.chat(
+                [{"role": "user", "content":
+                  f'A request waiting for the owner\'s approval: '
+                  f'"{summary[:200]}".\n'
+                  f'The owner now says: "{text[:300]}".\n'
+                  "Is he correcting, changing or cancelling the thing "
+                  "awaiting approval (a different time, wording, target, "
+                  "or 'actually...')? Answering the card, thanks, status "
+                  "pings and unrelated messages are NO. "
+                  "Answer YES or NO."}],
+                max_tokens=3, light=True, task="steering")
+            if not (out.get("content") or "").strip().upper()\
+                    .startswith("YES"):
+                return False
+        except Exception:
+            return False
+        n = await self._supersede_pending_cards()
+        self.trace("card_superseded", n=n, text=text[:80])
+        return n > 0
 
     def _deny_why(self, task_id) -> str:
         """The owner's deny reason for this task's last refusal, once."""
@@ -4738,7 +4866,7 @@ class Solus:
                 return
             if self.cfg.auto_memory and isinstance(text, str) \
                     and len(text.split()) >= 4 and not text.startswith("/"):
-                asyncio.create_task(self._auto_remember(text, reply_to))
+                self._spawn(self._auto_remember(text, reply_to))
 
             user_content: object = model_text
             needs_vision = False
@@ -5768,8 +5896,11 @@ class Solus:
             rows = [r for r in self.store.tasks(50)
                     if r["id"] == task_id and r["status"] == "running"]
             if rows:
-                await self.tg.send(f"Still on it: #{task_id} {title[:60]}.",
-                                   reply_to=self._origin(task_id, pop=False))
+                # the title comes from the live row: a steer may have
+                # retitled the task after this nudge was scheduled
+                await self.tg.send(
+                    f"Still on it: #{task_id} {rows[0]['title'][:60]}.",
+                    reply_to=self._origin(task_id, pop=False))
         except asyncio.CancelledError:
             pass
 
@@ -6826,7 +6957,7 @@ class Solus:
         elif len(self._te_buf) >= 25:
             self._te_pending.append(self._te_buf)
             self._te_buf = []
-            loop.create_task(self._drain_task_events())
+            self._spawn(self._drain_task_events())
 
     def _te_state(self) -> None:
         if getattr(self, "_te_lock", None) is None:
