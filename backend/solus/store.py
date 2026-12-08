@@ -1331,10 +1331,17 @@ class Store:
     _TRUST_OF = {"app": "owner", "chat": "owner", "tool": "agent",
                  "dream": "agent"}
 
-    def remember(self, kind: str, text: str, status: str = "confirmed",
-                 source: str | None = None, trust: str | None = None,
-                 source_message_id: int | None = None,
-                 ts: float | None = None) -> int | None:
+    def remember(self, *a, **kw) -> int | None:
+        """Check-then-insert is one critical section: under load the chat
+        extractor, the remember tool and a worker wrote the same fact in
+        parallel and each saw no duplicate (dogfood K3 under a long chat)."""
+        with getattr(self.db, "_lock", threading.RLock()):
+            return self._remember(*a, **kw)
+
+    def _remember(self, kind: str, text: str, status: str = "confirmed",
+                  source: str | None = None, trust: str | None = None,
+                  source_message_id: int | None = None,
+                  ts: float | None = None) -> int | None:
         """Store a fact with its provenance. Anything the owner did not say
         himself (trust agent or web) is never confirmed on its own."""
         text = neutralize_boundaries(text)
@@ -1387,7 +1394,7 @@ class Store:
                     "SELECT id, text, trust, status, source_message_id"
                     " FROM memory WHERE"
                     " kind=? AND superseded_by IS NULL AND ts > ?"
-                    " LIMIT 300",
+                    " ORDER BY id DESC LIMIT 300",
                     (kind, time.time() - 48 * 3600)):
                 rt = _fact_key(r["text"])
                 rt_len = len(_fact_norm(r["text"]))

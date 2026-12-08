@@ -29,3 +29,18 @@ def test_rupees_not_turned_into_dollars():
     assert _keep_owner_currency("crux budget is $1800", "crux budget 1800 rupees") \
         == "crux budget is 1800 rupees"
     assert _keep_owner_currency("costs $5", "it costs $5") == "costs $5"
+
+
+def test_parallel_writers_make_one_row():
+    import threading
+    s = Store(tempfile.mkdtemp())
+    out = []
+
+    def w():
+        out.append(s.remember("fact", "tablecraft launch is on the 18th",
+                              source="chat", trust="owner"))
+    ts = [threading.Thread(target=w) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert s.db.execute("SELECT count(*) c FROM memory WHERE "
+                        "superseded_by IS NULL").fetchone()["c"] == 1

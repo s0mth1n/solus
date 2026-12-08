@@ -13,3 +13,4 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | "1800 rupees" stored as "$1800" | backend/tests/test_c2_regress.py |
 | redact mangled ?code= oauth callbacks | backend/tests/test_hermes_core.py |
 | bare one-word fact rows ("surat") | auto_remember guard (len<3 words, no digit) |
+| K3 verbatim duplicate when chat extractor, remember tool and worker write in parallel | backend/tests/test_c2_regress.py::test_parallel_writers_make_one_row |
