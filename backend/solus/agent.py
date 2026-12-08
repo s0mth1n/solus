@@ -2561,8 +2561,16 @@ class Solus:
                            full_tools: bool | None = None) -> str:
         parsed = _parse_when(when, self.cfg.timezone)
         if parsed is None:
+            if re.fullmatch(
+                    r"(?:next\s+)?(monday|tuesday|wednesday|thursday|"
+                    r"friday|saturday|sunday)", when.strip().lower()):
+                # a day with no time is a question, not a default: a
+                # wrong reminder time is worse than asking
+                return ("error: no time given - ask him what time, "
+                        "don't guess one.")
             return ("error: could not read the time. Use 'in 30 minutes', "
-                    "'every 6 hours', 'daily 08:00', 'every weekday 7am' "
+                    "'tomorrow 8am', 'friday 8am', 'every 6 hours', "
+                    "'daily 08:00', 'every weekday 7am' "
                     "or a cron expression.")
         err = self._schedule_check(text, parsed)
         if err:
@@ -2610,6 +2618,10 @@ class Solus:
                     "prompt.")
         out = await asyncio.to_thread(self.schedule_from_text, when, text,
                                       "model", False)
+        if out.startswith("error"):
+            # approved, then failed: the reply must SAY it failed, never
+            # rely on the model mentioning the tool error
+            self._approved_tool_failure = out[len("error: "):].split(". ")[0]
         if out.startswith("scheduled"):
             out += (" It runs with reduced tools (not read-only: it can "
                     "still read/write files and fetch pages; no shell, "
@@ -4668,6 +4680,7 @@ class Solus:
                 return
             self._delegated_this_turn = False
             self._probed_after_delegate = False
+            self._approved_tool_failure = None
             self._front_live_tool = False
             # files / screen / battery asks: nothing streams from the model
             # before a tool ran. Its first words come from chat history.
@@ -4933,6 +4946,10 @@ class Solus:
                 return
             if isinstance(text, str):
                 reply = _drop_false_secret_refusal(reply, text)
+            failed = getattr(self, "_approved_tool_failure", None)
+            if failed and (not reply or not _FAIL_WORDS.search(reply)):
+                note = f"One thing did not go through: {failed}."
+                reply = f"{reply}\n\n{note}" if reply else note
             delegated = getattr(self, "_delegated_this_turn", False)
             if not delegated and isinstance(text, str) and not photo_id \
                     and _is_new_request(text) and _TASKLISTY.search(reply) \
@@ -7328,6 +7345,34 @@ def _parse_when(when: str, tz: str):
         due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
                            hh, mm, 0, 0, 0, -1)) + 86400
         return None, due, None
+    m = re.match(r"day after tomorrow\s*(?:at\s+)?(.+?)$", w)
+    if m:
+        hm = _clock_to_hm(m.group(1))
+        if hm:
+            hh, mm = hm
+            now = time.localtime()
+            due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
+                               hh, mm, 0, 0, 0, -1)) + 2 * 86400
+            return None, due, None
+    # one-off weekday: 'friday 8am', 'next friday 8:30pm' -> the nearest
+    # future weekday at that time (today counts if the time is ahead)
+    m = re.match(
+        r"(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|"
+        r"saturday|sunday)\s+(?:at\s+)?"
+        r"(\d{1,2}(?:[:.h]\d{2})?\s*(?:am|pm)?)\s*$", w)
+    if m:
+        hm = _clock_to_hm(m.group(2))
+        if hm:
+            hh, mm = hm
+            # cron dow (sun=0) -> tm_wday (mon=0)
+            target = (_WEEKDAYS[m.group(1)] - 1) % 7
+            now = time.localtime()
+            days = (target - now.tm_wday) % 7
+            due = time.mktime((now.tm_year, now.tm_mon,
+                               now.tm_mday + days, hh, mm, 0, 0, 0, -1))
+            if due <= time.time():
+                due += 7 * 86400
+            return None, due, None
     m = re.match(r"(?:at\s+)?(\d{1,2})[:.h](\d{2})\s*(am|pm)?$", w)
     if m:
         hh = int(m.group(1)) % 24
@@ -7355,6 +7400,11 @@ def _parse_when(when: str, tz: str):
 _GENERIC_ACKS = re.compile(
     r"^(on it|got it|will do|working on it|sure|okay|ok|yep|"
     r"leave it to me|consider it done)[.!\s]*$", re.I)
+
+
+_FAIL_WORDS = re.compile(
+    r"(fail|could ?n[o']?t|couldn|did ?n[o']?t work|did not go through|"
+    r"unable|no luck|error)", re.I)
 
 
 _EMOJI_RUN = re.compile(

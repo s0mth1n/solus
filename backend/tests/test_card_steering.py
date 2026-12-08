@@ -116,6 +116,35 @@ def test_unrelated_message_leaves_the_card_alone(tmp_path):
     srv.stop()
 
 
+def test_approved_tool_failure_is_spoken(tmp_path):
+    """A schedule that fails AFTER its card was approved must be spoken:
+    the reply says it failed even when the model claims success."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("schedule_task", {"when": "when pigs fly",
+                                           "text": "check the challan"})]},
+        {"content": "all set!"}],
+        "worker": [{"content": "done"}]})
+
+    async def go():
+        asyncio.ensure_future(app.handle(
+            {"text": "remind me when pigs fly to check the challan",
+             "message_id": 1}))
+        for _ in range(200):
+            if _cards(app):
+                break
+            await asyncio.sleep(0.05)
+        assert len(_cards(app)) == 1
+        rid = app._REQ_BASE + app._req_seq
+        await app.handle({"callback_id": "cb1", "data": f"ap:{rid}",
+                          "message_id": 99})
+        await asyncio.sleep(3)
+    run(asyncio.wait_for(go(), timeout=30))
+    texts = [b for k, b in app.tg.sent if k == "text"
+             and "Okay to run" not in b]
+    assert any("did not go through" in t for t in texts), texts
+    srv.stop()
+
+
 def test_failed_turn_closes_the_loop(tmp_path):
     """A turn that dies mid-flight must not leave an unanswered user row:
     the next turn would re-act on it (the ghost-correction bug)."""

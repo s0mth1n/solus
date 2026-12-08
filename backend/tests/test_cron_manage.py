@@ -449,6 +449,10 @@ def _real_agent(tmp_path):
     a.pending_approvals = {}
     a.appapi = None
     a.trace = lambda *args, **kw: None
+    # e10e9f7's pinned gate bookkeeping: __new__ skips __init__, so the
+    # approval machinery's task tables start empty here
+    a._turn_tasks = {}
+    a._handling = set()
     sent, edits, cbs = [], [], []
 
     class TG:
