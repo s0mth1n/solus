@@ -105,6 +105,8 @@ class Config:
     nightly_poll_s: int = 1800     # legacy, kept for config compatibility
     jobs_poll_s: int = 60          # the one scheduler poll loop's cadence
     shell_timeout: int = 120
+    shell_sandbox: bool = True         # bubblewrap when the host allows it
+    shell_env_pass: tuple = ()         # extra env names a command may see
     reminder_poll: int = 20
     timezone: str = "Asia/Calcutta"
     asr: Provider | None = None
@@ -354,6 +356,8 @@ def load(path: str) -> Config:
         probe_facts=int(memsec.get("probe_facts", 8)),
         probe_min_rate=float(memsec.get("probe_min_rate", 0.6)),
         shell_timeout=int(limits.get("shell_timeout", 120)),
+        shell_sandbox=bool(limits.get("shell_sandbox", True)),
+        shell_env_pass=tuple(limits.get("shell_env_pass") or ()),
         reminder_poll=int(limits.get("reminder_poll", 20)),
         timezone=raw.get("timezone", "Asia/Calcutta"),
         asr=(Provider(**raw["asr"]) if raw.get("asr") else None),

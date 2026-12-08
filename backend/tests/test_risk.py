@@ -173,8 +173,10 @@ def test_read_only_verbs_need_scratch_paths():
     from solus.agent import RISKY_SHELL
     d = "/home/u/data"
     for c in ("git remote", "git log --output=/etc/x", "ls -R /",
-              "grep -r x /etc", "du -sh ~", "jq . ~/.ssh/x", "cat ../x"):
+              "grep -r x /etc", "du -sh ~", "cat ../x"):
         assert risk.classify_shell(c, RISKY_SHELL, d) == risk.MEDIUM, c
+    # a secret path is HIGH, not merely outside the data dir
+    assert risk.classify_shell("jq . ~/.ssh/x", RISKY_SHELL, d) == risk.HIGH
     for c in ("ls -R", "grep foo notes.txt", "wc -l /tmp/a", "git status",
               "diff a b"):
         assert risk.classify_shell(c, RISKY_SHELL, d) == risk.LOW, c

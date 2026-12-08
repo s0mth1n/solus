@@ -1,6 +1,6 @@
 # solus
 
-Solus: a personal agent. Pure chat: Telegram and WhatsApp are the only
+Solus: a personal agent. Pure chat: Telegram is the only live
 interfaces. Runs always-on on a free hosted sandbox (target: Oracle A1,
 1 core / 2 GB design envelope). Free model providers only (NVIDIA NIM,
 OpenRouter free tiers), zero cost, everything configurable in

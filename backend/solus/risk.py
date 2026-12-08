@@ -123,9 +123,151 @@ def _read_args_outside(c: str, data_dir: str) -> bool:
     return False
 
 
+_INTERP = {"sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3",
+           "python2", "node", "perl", "ruby", "php", "lua", "deno", "bun",
+           "pwsh", "powershell"}
+_NETSEND = {"curl", "wget", "nc", "ncat", "netcat", "socat", "scp",
+            "rsync", "sftp", "ftp", "telnet", "http", "httpie"}
+_SECRET_PATH = re.compile(
+    r"(\.ssh\b|id_(rsa|ed25519|ecdsa|dsa)|\.aws\b|\.gnupg|\.netrc|"
+    r"\.npmrc|\.pypirc|\.docker/config|\.kube|/etc/shadow|/etc/sudoers|"
+    r"(^|/)\.env(\.|$)|credentials(\.json)?$|\.pem$|\.p12$|\.git-credentials|"
+    r"/proc/[^/ ]+/environ|\.vault|telegram\.json|config\.yaml$)")
+_ENVDUMP = {"env", "printenv", "export", "set", "declare"}
+_DESTRUCT_CODE = re.compile(
+    r"(rmtree|os\.(remove|unlink|rmdir|removedirs)|shutil\.move|"
+    r"fs\.(rm|rmSync|unlink|rmdirSync|writeFileSync)|rimraf|"
+    r"unlink\(|File\.delete|FileUtils\.rm|remove_tree)")
+
+
+def _words(cmd: str) -> list:
+    """Shell words with quoting and backslash-splitting undone: r\\m,
+    "r"m and 'rm' all read as rm. Segments split on ; & | and newlines;
+    returns a list of (verb-and-args token lists) plus pipe markers."""
+    import shlex
+    cmd = re.sub(r"\\\n", "", cmd or "")
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|")
+    lex.whitespace_split = True
+    try:
+        return list(lex)
+    except ValueError:
+        return cmd.split()
+
+
+def _segments(cmd: str) -> list:
+    segs, cur = [], []
+    for t in _words(cmd):
+        if t and set(t) <= set(";&|") or t == "\n":
+            if cur:
+                segs.append((cur, t))
+            cur = []
+        else:
+            cur.append(t)
+    if cur:
+        segs.append((cur, ""))
+    return segs
+
+
+def _subcmds(cmd: str) -> list:
+    """Text inside $(...), backticks and -c '...' of a shell word."""
+    out = re.findall(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)", cmd or "")
+    out += re.findall(r"`([^`]*)`", cmd or "")
+    return out
+
+
+def deep_tier(cmd: str, depth: int = 0) -> str:
+    """Tokenised checks that no regex tier catches. Returns HIGH, BLOCK
+    or "" (no opinion). Unwraps bash -c / sh -c / eval and $(...)."""
+    if depth > 3 or not cmd:
+        return ""
+    segs = _segments(cmd)
+    verbs = [os.path.basename(s[0][0]) for s in segs if s[0]]
+    seps = [s[1] for s in segs]
+    piped = [i for i, sp in enumerate(seps) if sp == "|"]
+    # a pipeline whose later stage is an interpreter: pipe-to-shell,
+    # wget|python, base64 -d | sh
+    for i in piped:
+        nxt = segs[i + 1][0] if i + 1 < len(segs) else []
+        v = os.path.basename(nxt[0]) if nxt else ""
+        if v in ("sudo", "env", "exec", "nohup", "xargs") and len(nxt) > 1:
+            v = os.path.basename(nxt[1])
+        if v in _INTERP and not any(
+                a in ("--version", "-V", "-h", "--help") for a in nxt):
+            return HIGH
+    # network send of env or a file, in any stage of the command
+    has_net = any(v in _NETSEND for v in verbs)
+    if has_net:
+        flat = " ".join(" ".join(s[0]) for s in segs)
+        if any(v in _ENVDUMP for v in verbs):
+            return HIGH
+        if re.search(r"(-d|--data\S*|--data-binary|-F|--form|-T|"
+                     r"--upload-file|--post-file|--body-file)\s*=?\s*\S*@\S|"
+                     r"--upload-file|-T\s+\S", flat):
+            return HIGH
+        if _SECRET_PATH.search(flat) or "<" in cmd:
+            return HIGH
+        if "$(" in cmd or "`" in cmd:
+            return HIGH               # command output sent out
+    for toks, _ in segs:
+        if not toks:
+            continue
+        verb = os.path.basename(toks[0])
+        args = toks[1:]
+        # eval / source / . of fetched or substituted text
+        if verb in ("eval", "source", "."):
+            if any(("$(" in a or "`" in a or "<(" in a) for a in args) \
+                    or any(v in _NETSEND for v in verbs):
+                return HIGH
+        # bash -c "..." : judge the inner script too
+        if verb in _INTERP and "-c" in args:
+            i = args.index("-c")
+            if i + 1 < len(args):
+                inner = args[i + 1]
+                if re.search(r"\b(curl|wget)\b", inner) and (
+                        "|" in inner or "$(" in inner):
+                    return HIGH
+                t = deep_tier(inner, depth + 1) or \
+                    (BLOCK if _rm_blocked(inner) else "")
+                if t:
+                    return t
+        if verb in ("python", "python3", "node", "perl", "ruby", "php") \
+                and any(a in ("-c", "-e", "-r", "-E") for a in args):
+            code = " ".join(args)
+            if _DESTRUCT_CODE.search(code):
+                return HIGH
+            if _SECRET_PATH.search(code):
+                return HIGH
+            if re.search(r"\b(urlopen|requests\.(post|put)|"
+                         r"http\.client|socket\.|fetch\()", code) and \
+                    re.search(r"environ|getenv|process\.env|open\(", code):
+                return HIGH
+        # reading secrets by path (cat, less, cp, tar, base64 ...)
+        if verb not in ("ls", "pwd", "echo", "cd", "mkdir", "touch"):
+            if any(_SECRET_PATH.search(a) for a in args):
+                return HIGH
+        # env dumped into a file or another program
+        if verb in _ENVDUMP and not args and verbs.index(verb) in \
+                [i for i, sp in enumerate(seps) if sp == "|"]:
+            nxt = segs[verbs.index(verb) + 1][0] if \
+                verbs.index(verb) + 1 < len(segs) else []
+            if nxt and os.path.basename(nxt[0]) not in (
+                    "grep", "sort", "wc", "head", "tail", "cut", "less"):
+                return HIGH
+    for sub in _subcmds(cmd):
+        t = deep_tier(sub, depth + 1)
+        if t:
+            return t
+    return ""
+
+
 def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
                    ) -> str:
     c = cmd or ""
+    # backslash-split words (r\m -rf) are read as the word they spell
+    c_norm = " ".join(_words(c)) if "\\" in c else c
+    if c_norm != c and (_rm_blocked(c_norm)
+                        or any(p.search(c_norm) for p in _BLOCK)):
+        return BLOCK
     if any(p.search(c) for p in _BLOCK) or _rm_blocked(c):
         return BLOCK
     if any(p.search(c) for p in high_patterns):
@@ -133,6 +275,10 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
                 and not any(p.search(c) for p in high_patterns
                             if "rm" not in p.pattern):
             return MEDIUM         # clearing scratch space is routine
+        return HIGH
+    if deep_tier(c) == HIGH or (c_norm != c and deep_tier(c_norm) == HIGH):
+        return HIGH
+    if c_norm != c and any(p.search(c_norm) for p in high_patterns):
         return HIGH
     if _READ_ONLY.match(c):
         if _read_args_outside(c, data_dir):

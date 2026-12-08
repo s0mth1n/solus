@@ -868,21 +868,20 @@ def _bounded_preview(text: str, budget: int, app=None,
 
 
 async def _shell(args, ctx, app):
-    import subprocess
     import tempfile
+    from . import shellrun
     cmd = args["command"]
     timeout = min(int(args.get("timeout") or ctx.cfg.shell_timeout), 600)
-    shell = os.environ.get("SHELL")
-    kw = {"executable": shell} if shell and os.path.exists(shell) else {}
+    cwd = ctx.data_path("out")
+    os.makedirs(cwd, exist_ok=True)
     # capture to a temp file, never an in-memory pipe: a command that
     # prints hundreds of MB must not inflate RSS; only a cap is read back
     with tempfile.TemporaryFile(prefix="solus-shell-") as tf:
-        def _run():
-            return subprocess.run(
-                cmd, shell=True, cwd=ctx.data_path("out"), timeout=timeout,
-                stdout=tf, stderr=subprocess.STDOUT, **kw)
         # in a thread: a long command must never freeze the chat loop
-        proc = await asyncio.to_thread(_run)
+        rc, note = await asyncio.to_thread(
+            shellrun.run, cmd, cwd, timeout, tf,
+            env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
+            sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)))
         tf.seek(0, os.SEEK_END)
         size = tf.tell()
         tf.seek(0)
@@ -895,7 +894,8 @@ async def _shell(args, ctx, app):
             raw = (head + f"\n[... {size - 131072} bytes skipped ...]\n"
                    + tf.read().decode("utf-8", "replace"))
         out = _bounded_preview(raw, 8000, app, "shell")
-    return f"exit {proc.returncode}\n{out}" if out else f"exit {proc.returncode}"
+    head = f"exit {rc}{note}"
+    return f"{head}\n{out}" if out else head
 
 
 SHARED_ROOTS = ("/sdcard", "/storage/emulated/0", "/storage/self/primary")

@@ -1,6 +1,6 @@
 # Solus design notes
 
-Constraints that hold for everything below: free models and free tools only (NIM and OpenRouter free tiers), hosted always-on on a free sandbox, the ONLY interfaces are Telegram and WhatsApp chats - no web UI, no app, nothing device-side. Every capability (chat, worker reports, reminders, imports, approvals, memory review) must be reachable and usable through chat messages alone. No hardcoded provider rates (configured or learned), every behavior knob lives in config.yaml with a default, and secrets never go through chat. The Android tree stays in the repo but is not part of this product; the on-device deploy doc is docs/legacy/.
+Constraints that hold for everything below: free models and free tools only (NIM and OpenRouter free tiers), hosted always-on on a free sandbox, the ONLY live interface is a Telegram chat (WhatsApp live messaging is a documented gap: no free API without a signup; only the WhatsApp history import exists) - no web UI, no app, nothing device-side. Every capability (chat, worker reports, reminders, imports, approvals, memory review) must be reachable and usable through chat messages alone. No hardcoded provider rates (configured or learned), every behavior knob lives in config.yaml with a default, and secrets never go through chat. The Android tree stays in the repo but is not part of this product; the on-device deploy doc is docs/legacy/.
 
 ## 1. Capability parity
 
@@ -67,8 +67,8 @@ How Solus should act, tested as behaviors by the dogfood tester. Status is the h
 ## 4. Deployment: hosted sandbox
 
 Target: Solus is always on, like the owner's Instinct, on a free hosted
-sandbox. It is a pure chat agent: Telegram and WhatsApp are the only
-interfaces. No app, no web UI, no local console.
+sandbox. It is a pure chat agent: Telegram is the only live interface today; WhatsApp is a gap, not built (the next lines describe the plan, not the code).
+- Interfaces, as built: Telegram only. No app, no web UI, no local console.
 
 Topology:
 - One persistent backend process on the sandbox. Telegram is first-class:
@@ -141,10 +141,19 @@ capability of the agent, not only as hosting.
 - Network: off by default for executed code; allow-listed hosts only when
   a task needs it (clone a repo the owner named). Same net policy module
   as the tools.
-- Isolation: phase 1 is rlimits plus the net policy inside the host
-  sandbox (which is itself the isolation boundary). Phase 2 adds bubblewrap
-  or an equivalent when the host provides it, detected at boot, never
-  required. No Docker, no paid sandboxes, zero cost.
+- Isolation, as built (solus/shellrun.py): the shell child gets an env
+  allowlist (PATH, HOME, LANG, TZ ... plus limits.shell_env_pass), never
+  the parent environment, so provider and bot keys are not visible to it.
+  rlimits (CPU, address space, file size, open files, processes) and a new
+  session so a timeout kills the whole process group. When `bwrap` works on
+  the host (checked once, never required) the command also sees a
+  read-only system, a writable out dir only, a private /tmp, and no network
+  unless the command word is a known network tool (curl, git push, pip...).
+  Without bwrap the env, rlimits and group kill still apply; the network
+  block does not. Risk gate: tokenised classifier (risk.deep_tier) rates
+  pipe-to-interpreter, eval of substituted text, base64-to-shell, env or
+  file sent over the network, secret-path reads and destructive
+  python/node one-liners HIGH. No Docker, no paid sandboxes, zero cost.
 - Verified artifacts: sandboxed workers produce artifacts (code, builds,
   files), and a worker's final report requires the verify step: run the
   tests or the check command, and only then report done. This closes the
