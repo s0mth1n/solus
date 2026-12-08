@@ -20,6 +20,34 @@ stays idea-only forever, from public docs alone.
 | openclaw/openclaw | MIT | idea | Surveyed: gateway/control-plane architecture - not applicable to a single-phone agent; channel philosophy matches Solus's Telegram-only front | - |
 | Phone ref table + irreversible-action gate | wangzan101/mika | Apache-2.0 | idea, ported to Python (changed) | RefStabilizer, IrreversibleDetector, RiskJudge reimplemented in solus/phone.py with English tables, a short Chinese subset and a fail-closed approver; changes listed in the module docstring |
 
+## Feature-level log (2026-12 memory/prompt/subsystem surveys)
+
+| Feature | Source (file/doc) | License | Taken | Commit | Test | Status |
+|---|---|---|---|---|---|---|
+| Case-insensitive untrusted-tag neutraliser on memory/people/reports/pages | Nod src/shared/untrusted.ts | Apache-2.0 | idea | 3ce349f | test_fixes.py::test_untrusted_wrap_escapes_tag_variants | shipped |
+| Per-run random token on worker owner-updates | Hermes steer marker (agent/prompt_builder.py) | MIT | idea | 3ce349f | test_fixes.py::test_worker_owner_update_carries_a_per_run_marker | shipped |
+| Cache order: stable blocks first, volatile memory last | Hermes tier order; OpenClaw cache boundary | MIT | idea | 3ce349f | test_fixes.py::test_front_system_prompt_stable_prefix | shipped |
+| FRONT rules renumbered, grab-bag rule split | prompt survey #2 (Nod structure) | Apache-2.0 (docs) | idea | 3ce349f | test_fixes.py::test_front_prompt_rules_numbered_sequentially | shipped |
+| Write-time supersede: FTS top-5 candidates, one light call, superseded_by + valid_to, old row kept | Nod reflect ops; Graphiti/Zep bi-temporal edges | Apache-2.0 / Apache-2.0 | idea | - | planned (per memory survey step 1) | planned |
+| Dream pass reconciles confirmed rows; every op cites source msg id + verbatim quote else dropped; archive never delete | Nod reflect/repair jobs | Apache-2.0 (docs) | idea | - | planned | planned |
+| Git-versioned markdown entity vault; commit per dream run and correction; /memory-log, /memory-restore | HKUDS/nanobot gitstore.py | MIT | idea | - | planned (vaultb.py prototype, /tmp/mem/exp) | planned |
+| Frozen stable prompt block per session | Hermes prompt_builder | MIT | idea | - | planned | planned |
+| One derived FTS5 (porter) index over pages, facts, raw messages; keyword-only, abstain on no score | sipeed/picoclaw seahorse-memory; basicmachines-co/basic-memory; OpenClaw keyword fallback | MIT / MIT / MIT | idea | - | planned (e2.py, e3b.py) | planned |
+| Cursor-based consolidator never ingests own output | HKUDS/nanobot cursors | MIT | idea | - | planned | planned |
+| Write-time injection scan on memory writes | Hermes threat scan | MIT | idea | - | planned | planned |
+| Cron name ranges (MON-FRI, JAN-DEC) case-insensitive | subsystem survey 1 #1 | - | own fix | - | planned | planned |
+| Missed-slot catch-up with grace clamp + late status | Hermes missed-fire handling | MIT | idea | - | planned | planned |
+| One-shots deactivate after outcome, refire once on boot | OpenClaw | MIT | idea | - | planned | planned |
+| Watch baseline at save; 'changed' hashes extracted text | Nod; changedetection.io | Apache-2.0 / MIT | idea | - | planned | planned |
+| Permanent-request class (404/409/413/422/400) with no retry/cooldown; retired-model 24h bench | LiteLLM; nanobot NON_FALLBACK; OpenClaw | MIT / MIT / MIT | idea | - | planned | planned |
+| Durable result delivery (delivered flag + boot sweep re-deliver) | OpenClaw announce; Hermes admission recovery | MIT | idea | - | planned | planned |
+| Group observe mode (rolling in-memory buffer, untrusted-wrapped) | Hermes observe_unmentioned_group_messages | MIT | idea | - | planned | planned |
+| Front toolset gating (use_toolsets, settings group off by default) | Nod tool loading; PicoClaw BM25 tool search | Apache-2.0 / MIT | idea | - | planned | planned |
+| Worker STATUS DONE/PARTIAL/BLOCKED line, code-validated with one retry | Mika ReportPolicy; Spacebot set_status; OpenClaw child-end | Apache-2.0 / MIT / MIT | idea | - | planned (prompt survey #5, addendum #16) | planned |
+| Worker report wrapper (keep claim with source, could-not-verify stays) | nanobot subagent_announce; Spacebot retrigger | MIT | idea | - | planned (prompt survey #4, #13) | planned |
+
+Rejected in these surveys: vector DBs and graph engines (footprint), mem0-style ADD-only accumulation, whole-MEMORY.md single-call rewrites (nanobot PR 2717 lost facts), LiteLLM latency/cost strategies and credential pools, webhook/stream triggers, shell jobs, per-job model pin UI, progressive stream-editing to Telegram, ASCII table boxing, /sethome, clarify tools (he prefers fill-gaps), execute_code/Code Mode, Mika teams/critic loops, forked-context children, memory eating its own summaries, embeddings by default.
+
 ## Deliberately not ported
 - Streaming reply edits (Hermes, OpenClaw): violates the one-ack rule.
 - MCP servers (nanobot, picoclaw, zeroclaw): process overhead doesn't fit 3GB RAM.
