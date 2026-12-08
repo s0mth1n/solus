@@ -4921,6 +4921,16 @@ class Solus:
                 t.add_done_callback(self._queued.discard)
                 return
             reply = _clean_visible(_strip_edge_emoji(_clean(reply)))
+            if reply.strip().upper().rstrip(".!") == "NOTHING":
+                # a tool can ask for silence (a superseded parked turn is
+                # told "Reply with exactly NOTHING"): NOTHING is an
+                # instruction, never a bubble for the owner. End the turn
+                # quietly - an empty reply would trigger the
+                # "Couldn't start that" fallback and ask him to repeat a
+                # message his correction already replaced.
+                self.trace("turn_silent_nothing", text=text[:60]
+                           if isinstance(text, str) else "")
+                return
             if isinstance(text, str):
                 reply = _drop_false_secret_refusal(reply, text)
             delegated = getattr(self, "_delegated_this_turn", False)
