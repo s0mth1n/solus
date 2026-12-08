@@ -433,18 +433,22 @@ class LLM:
                         "served_last": p.name == self.last_served})
         return out
 
-    def _available(self, light: bool = False) -> list[Provider]:
-        out = self._available_inner(light, True)
-        if not out and self._pin is not None:
-            # the pinned entry is cooling down or keyless: fall through to
-            # the enabled chain instead of failing every turn
-            out = self._available_inner(light, False)
+    def _available(self, light: bool = False,
+                   background: bool = False) -> list[Provider]:
+        out = self._available_inner(light, True, background)
+        if not out and (self._pin is not None
+                        or WORKER_PREF.get() is not None):
+            # the pinned entry (or the preferred entry restricting an
+            # aux/sub-agent call) is cooling, keyless or benched: fall
+            # through to the enabled chain instead of failing the call
+            out = self._available_inner(light, False, background)
             self.pin_fell_back = bool(out)
         else:
             self.pin_fell_back = False
         return out
 
-    def _available_inner(self, light: bool, honor_pin: bool) -> list[Provider]:
+    def _available_inner(self, light: bool, honor_pin: bool,
+                         background: bool = False) -> list[Provider]:
         now = time.time()
         out = []
         pref = WORKER_PREF.get()
@@ -463,6 +467,10 @@ class LLM:
             if not honor_pin and p.name == self._pin and p.catalog:
                 continue
             if self._down_until.get(p.name, 0) > now:
+                continue
+            if background and self.__dict__.get("_bg_down_until", {}) \
+                    .get(p.name, 0) > now:
+                # benched for background work only (see _bg_fail)
                 continue
             if not p.api_key() and not p.keyless:
                 continue
@@ -596,7 +604,7 @@ class LLM:
             max_tokens = _REASONING_FLOOR
         cap0 = max_tokens          # each provider starts at this cap
         for _round in (0, 1):
-            providers = self._available(light=light)
+            providers = self._available(light=light, background=background)
             if needs_vision:
                 providers = [p for p in providers if p.vision]
             providers = [p for p in providers if self._within_budget(p)]
@@ -673,6 +681,7 @@ class LLM:
                     self._record_usage(p, out, send)
                     self._empties_seen = 0
                     self._fails.pop(p.name, None)   # success resets the ladder
+                    self.__dict__.get("_bg_fails", {}).pop(p.name, None)
                     self._learn_ok(p)
                     self.last_served = p.name
                     self.last_account = p.account or p.api_key_env
@@ -683,8 +692,12 @@ class LLM:
                 except _RateLimited as rl:
                     self._learn_429(p)
                     if background:
-                        last_err = rl       # quiet job: never cools a
-                        break               # provider the front chat needs
+                        # a quiet job never cools a provider the front
+                        # chat needs, but a dead entry is benched for
+                        # background work or it absorbs every quiet call
+                        self._bg_fail(p)
+                        last_err = rl
+                        break
                     ra = getattr(rl, "retry_after", 0)
                     if attempt == 0 and ra <= 5:
                         # transient 429: one bounded same-model retry
@@ -700,6 +713,7 @@ class LLM:
                     raise
                 except _BillingError as e:
                     if background:
+                        self._bg_fail(p)
                         last_err = e
                         break
                     # quota/billing errors disable the provider for hours
@@ -710,6 +724,7 @@ class LLM:
                     break
                 except _AuthError as e:
                     if background:
+                        self._bg_fail(p)
                         last_err = e
                         break
                     # a rejected key never recovers on its own
@@ -720,6 +735,7 @@ class LLM:
                 except (httpx.HTTPError, _ServerError,
                         asyncio.TimeoutError) as e:
                     if background:
+                        self._bg_fail(p)
                         last_err = e
                         break
                     self._down_reason[p.name] = _req_note(messages, e)
@@ -755,6 +771,7 @@ class LLM:
                     break
                 except _BadResponse as e:
                     if background:
+                        self._bg_fail(p)
                         last_err = e
                         break
                     self._fail(p, "5xx")
@@ -785,6 +802,16 @@ class LLM:
         return await self.chat(messages, tools=tools, max_tokens=max_tokens,
                                needs_vision=needs_vision, light=light,
                                _on_delta=on_delta)
+
+    def _bg_fail(self, p: Provider) -> None:
+        """Bench a provider for background work only: a dead entry a
+        quiet job keeps meeting first must not absorb every background
+        call, while the front chat's cooldown ladder stays untouched."""
+        fails = self.__dict__.setdefault("_bg_fails", {})
+        n = fails.get(p.name, 0) + 1
+        fails[p.name] = n
+        self.__dict__.setdefault("_bg_down_until", {})[p.name] = \
+            time.time() + min(120 * n, 900)
 
     def _fail(self, p: Provider, kind: str, server_wait: float = 0) -> float:
         """Record a failure and set the cooldown, escalating per consecutive

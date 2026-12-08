@@ -127,3 +127,23 @@ def test_failed_provider_is_skipped_on_the_next_call(tmp_path):
     n = len(calls)
     run(llm.chat(MSG))
     assert len(calls) == n                 # cooling off: not hit again
+
+
+def test_background_call_benches_a_dead_entry_and_falls_back(tmp_path):
+    """Dogfood: the import loop's light ladder was AllProvidersDown for
+    40 minutes while the chat ladder stayed healthy. With a pin and an
+    aux route, background calls were restricted to two sick entries and
+    background failures never cooled them, so every quiet call hit the
+    same wall. Background failures now bench an entry for background
+    work only, and an empty restricted set falls back to the chain."""
+    import time as _time
+    dead = lambda r: httpx.Response(429, text="slow down")
+    llm = make(tmp_path, [dead, dead, ok("via chain")])
+    llm._pin = "p0"
+    llm._aux = {"memory": {"provider": "p1"}}
+    msgs = [{"role": "user", "content": "hi"}]
+    with pytest.raises(AllProvidersDown):
+        run(llm.chat(msgs, background=True, task="memory"))
+    out = run(llm.chat(msgs, background=True, task="memory"))
+    assert out["content"] == "via chain"
+    assert llm._down_until.get("p0", 0) < _time.time()  # front ladder intact
