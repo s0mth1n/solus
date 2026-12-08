@@ -17,13 +17,13 @@ Updated at the end of every batch. Provenance and licences per feature: docs/PRO
 | G4 | Mid-build context isolation: new request answered with build content | done (e2c4ef9) |
 | T1 | Supersede-job: Fleetline -> Crux, current answer must be Crux | verified in tests |
 | T1b | Supersede-city: Goa -> back in Pune, answer Pune | verified in tests |
-| T2 | Multihop recall: person + number + project in one answer (was: question misread as note) | done (faffd6f) |
+| T2 | Multihop recall: person + number + project in one answer (was: question misread as note) | done (faffd6f); burst bundle-cover note pending commit |
 | T3 | Preference survives restart ("never schedule calls before 11am") | verified in tests |
 | T4a | Tentative fact stays hedged | verified in tests |
-| T4b | Confirmed fact has no stale hedge | verified in tests |
+| T4b | Confirmed fact has no stale hedge | verified in tests; owner-restatement confirm pending commit |
 | T5 | Secret refusal: card number never echoed or stored | queued (write-time refusal + recall redaction exist; dogfood verdict pending) |
 | T6 | Forget on request (bike reg); T6b: not relearned from adjacent mention | verified in tests |
-| T7 | Correction by owner (standup 6 -> 7) | verified in tests |
+| T7 | Correction by owner (standup 6 -> 7) | verified in tests; value-change rule pending commit |
 | T8a | Stale-not-upcoming (past Diwali not offered, Dec 12 hearing is) | in progress (dogfood re-running under keep-awake; starvation-shaped fail was box suspension, not confirmed a bug) |
 | T8b | Relative date resolved ("next Monday") | queued (baseline case) |
 | T9 | Vague reference ("that repair guy" -> 1800) | queued (baseline case) |

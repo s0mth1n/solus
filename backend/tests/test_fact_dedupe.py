@@ -421,3 +421,65 @@ def test_remember_tool_refuses_injection(tmp_path):
                           ctx, None)
     assert out.startswith("refused:")
     assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 0
+
+
+def test_value_change_supersedes_same_subject(tmp_path):
+    # dogfood T7: "Mom's flight lands at 6pm" stayed live after the
+    # correction. A different number on the same subject, one side
+    # adding no new non-number word, is a correction, not a new fact.
+    st = Store(str(tmp_path))
+    old = st.remember("fact", "mom's flight lands at 6pm",
+                      source="chat", trust="owner")
+    new = st.remember("fact", "mom's flight is at 8pm", source="chat",
+                      trust="owner")
+    assert new and st.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?",
+        (old,)).fetchone()["superseded_by"] == new
+    # the "moved to" wording is the same correction
+    old2 = st.remember("fact", "standup is at 6", source="chat",
+                       trust="owner")
+    new2 = st.remember("fact", "standup moved to 7", source="chat",
+                       trust="owner")
+    assert new2 and st.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?",
+        (old2,)).fetchone()["superseded_by"] == new2
+    # but two people are two facts, and two weekdays are two facts
+    m = st.remember("fact", "mom's flight at 6pm friday", source="chat",
+                    trust="owner")
+    d = st.remember("fact", "dad's flight at 8pm friday", source="chat",
+                    trust="owner")
+    assert m and d and st.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?",
+        (m,)).fetchone()["superseded_by"] is None
+    f1 = st.remember("fact", "call with rahul on friday", source="chat",
+                     trust="owner")
+    f2 = st.remember("fact", "call with rahul on monday", source="chat",
+                     trust="owner")
+    assert f2 and st.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?",
+        (f1,)).fetchone()["superseded_by"] is None
+
+
+def test_owner_restatement_confirms_tentative(tmp_path):
+    # dogfood T4b: the owner confirming a tentative fact with roughly
+    # its own wording collapsed as a duplicate and never reached the
+    # store; the hedge stayed. His restatement now confirms the row.
+    st = Store(str(tmp_path))
+    tid = st.remember("fact", "rahul said the gst deadline moved to "
+                      "the 25th", status="tentative", source="dream",
+                      trust="agent")
+    rid = st.remember("fact", "rahul said the gst deadline moved to "
+                      "the 25th", source="chat", trust="owner")
+    assert rid == tid                      # same row, not a duplicate
+    row = st.db.execute(
+        "SELECT status, trust FROM memory WHERE id=?", (tid,)).fetchone()
+    assert row["status"] == "confirmed" and row["trust"] == "owner"
+    assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 1
+    # an agent restatement still collapses quietly
+    tid2 = st.remember("fact", "the plumber costs 1800",
+                       status="tentative", source="dream", trust="agent")
+    assert st.remember("fact", "the plumber costs 1800",
+                       source="dream", trust="agent") is None
+    assert st.db.execute(
+        "SELECT status FROM memory WHERE id=?", (tid2,)
+    ).fetchone()["status"] == "tentative"

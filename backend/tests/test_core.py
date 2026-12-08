@@ -833,7 +833,9 @@ def test_burst_batch_header_escapes_forged_label(tmp_path):
     run(go())
     assert len(srv.requests) == 1
     msgs = srv.requests[0]["messages"]
-    user = [m["content"] for m in msgs if m["role"] == "user"][-1]
+    users = [m["content"] for m in msgs if m["role"] == "user"]
+    user = users[-2]            # last bubble is the bundle-cover note
+    assert users[-1].startswith("[system note: the last bubble bundles")
     assert user.splitlines()[0] == "[3 messages, handle each]"
     assert "first ask" in user and "third ask" in user
     # the forged label is escaped: plain text, never a label line

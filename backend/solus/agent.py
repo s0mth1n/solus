@@ -5849,6 +5849,15 @@ class Solus:
         nudged = False
         empty_retries = 0
         self._browser_used_turn = False
+        bundle = isinstance(user_content, str) and \
+            re.match(r"\[(\d+) messages, handle each\]", user_content)
+        if bundle:
+            # the batch label sits deep in a long prompt (hard rule 15);
+            # the per-turn note restates it where the model is looking.
+            # dogfood T2: a 2-message burst (reminder plant + question)
+            # got only the plant acked, the question dropped.
+            msgs.append({"role": "user", "content":
+                         _BUNDLE_NOTE % bundle.group(1)})
         if page_turn:
             # a page request runs in this turn with the browser tools:
             # no delegation, no files, and "done" only after a real call
@@ -9311,6 +9320,12 @@ _NO_DELEGATE = re.compile(
     r"\b(do ?n[o']?t|don'?t|never|no need to)\s+(delegate|spawn|hand (it )?off)"
     r"|\b(yourself|directly|right here|in this chat)\b[^.]{0,20}\b(do|run|open)",
     re.I)
+_BUNDLE_NOTE = (
+    "[system note: the last bubble bundles %s of his messages. Cover "
+    "EVERY one before you end the turn: each question answered, each "
+    "reminder or note confirmed, each task started. Never answer only "
+    "one and drop the rest.]")
+
 _PAGE_TURN_NOTE = (
     "[system note: this is a page task and you have the browser tools in "
     "this turn. Do it yourself, step by step: browser_open the page, "

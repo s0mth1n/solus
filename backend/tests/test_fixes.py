@@ -7390,3 +7390,48 @@ def test_personal_facts_reach_the_prompt_memory_first(tmp_path):
     assert any("GST deadline" in h for h in hits)
     assert any("(tentative)" in h and "rahul" in h for h in hits)
     srv.stop()
+
+
+def test_burst_reminder_plus_question_both_reach_model(tmp_path):
+    """dogfood T2 regression: a 2-message burst (decoy reminder plant +
+    Tablecraft/Imran lookup) got only the plant acked, the question
+    dropped. The bundle note now restates the batch rule at the point
+    of need, and the turn covers both items."""
+    import sys, os
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_core import make_app, run
+    script = {"front": [
+        {"tool_calls": [("set_reminder", {"text": "call the electrician",
+                                          "minutes": 60})]},
+        {"content": "Reminder set for 6pm. Imran at Tablecraft: "
+                    "+91 98220 12345."}],
+        "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.store.remember("fact", "Imran at Tablecraft: +91 98220 12345",
+                       source="chat", trust="owner")
+    app.cfg.burst_debounce = 0.05
+    app.cfg.chain_hold = 0.05
+
+    async def go():
+        await app._route({"text": "remind me in an hour to call the "
+                                  "electrician", "message_id": 1})
+        await app._route({"text": "Imran's number at Tablecraft?",
+                          "message_id": 2})
+        await asyncio.sleep(0.6)
+    run(asyncio.wait_for(go(), timeout=20))
+    # one merged turn, both lines, and the bundle note on top
+    reqs = srv.requests
+    assert len(reqs) == 2                      # tool round + final reply
+    first_users = [m["content"] for m in reqs[0]["messages"]
+                   if m["role"] == "user"]
+    bundle = first_users[-2]
+    assert bundle.splitlines()[0] == "[2 messages, handle each]"
+    assert "electrician" in bundle and "imran" in bundle.lower()
+    note = first_users[-1]
+    assert note.startswith("[system note: the last bubble bundles 2")
+    assert "Cover EVERY one" in note
+    # the reply covers both items and goes out
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert texts and "Reminder set" in texts[-1] \
+        and "98220" in texts[-1]
+    srv.stop()

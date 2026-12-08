@@ -1093,10 +1093,14 @@ class Store:
         if trust in ("web", "peer") or source == "whatsapp_import":
             status = "tentative"       # nothing from outside is auto-confirmed
         dup = self.db.execute(
-            "SELECT id FROM memory WHERE kind=? AND lower(text)=lower(?)"
-            " AND superseded_by IS NULL LIMIT 1",
+            "SELECT id, text, trust, status FROM memory WHERE kind=?"
+            " AND lower(text)=lower(?) AND superseded_by IS NULL LIMIT 1",
             (kind, text.strip())).fetchone()
         if dup:
+            # verbatim repeat: his restatement still confirms a tentative
+            rr = self._restatement(dup, source)
+            if rr:
+                return rr
             return None
         # one fact, no duplicates: the same fact worded two ways by two
         # paths (tool call and chat extraction) is one row, not two.
@@ -1123,12 +1127,20 @@ class Store:
                         # same words, his new order: his wording stands
                         supersede_old = r["id"]
                         break
-                    return None          # pure reorder still collapses
+                    # pure reorder: his restatement confirms a tentative
+                    rr = self._restatement(r, source)
+                    if rr:
+                        return rr
+                    return None
                 if rt and (nt in rt or rt in nt) and (
                         min(nt_len, rt_len) / max(nt_len, rt_len) > 0.6
                         or min(nt_len, rt_len) >= 15):
                     if nt == rt:
-                        return None      # exact restatement still collapses
+                        # exact restatement: his confirms a tentative
+                        rr = self._restatement(r, source)
+                        if rr:
+                            return rr
+                        return None
                     if source in ("app", "chat"):
                         # the owner's own words are a correction, never a
                         # duplicate: his wording supersedes the live row
@@ -1168,6 +1180,9 @@ class Store:
                                 break
                             supersede_old = r["id"]
                             break
+                        rr = self._restatement(r, source)
+                        if rr:
+                            return rr
                         return None
                 # word-subset: one wording's content words sit entirely
                 # inside the other's - cross-path near-duplicates like
@@ -1178,6 +1193,31 @@ class Store:
                 if rset and nset and rset != nset and \
                         (nset <= rset or rset <= nset) and \
                         min(len(nset), len(rset)) >= 2:
+                    if source in ("app", "chat"):
+                        supersede_old = r["id"]
+                        break
+                    if r["trust"] == "owner" or \
+                            (status == "tentative"
+                             and r["status"] == "confirmed"):
+                        break
+                    supersede_old = r["id"]
+                    break
+                # value change: same subject (shared non-number words,
+                # one side adding nothing else new) but a different
+                # number - "mom's flight lands 6pm" then "mom's flight
+                # 8pm", "standup at 6" then "standup moved to 7"
+                # (dogfood T7). Both sides keeping a distinct word
+                # (mom vs dad, friday vs monday) means two facts.
+                nnums = {w for w in nset if any(c.isdigit() for c in w)}
+                rnums = {w for w in rset if any(c.isdigit() for c in w)}
+                # change verbs mark the edit, they don't distinguish it:
+                # "moved to 8pm" vs "is 8pm" is the same correction
+                chg = {"moved", "changed", "shifted", "rescheduled",
+                       "updated", "now", "actually", "instead"}
+                n_rest = nset - rset - nnums - chg
+                r_rest = rset - nset - rnums - chg
+                if (nset & rset) and nnums != rnums and (nnums or rnums) \
+                        and (not n_rest or not r_rest):
                     if source in ("app", "chat"):
                         supersede_old = r["id"]
                         break
@@ -1218,6 +1258,21 @@ class Store:
         return cur.lastrowid
 
     # ---- people (pass 14.1): one structured row per person ----
+
+    def _restatement(self, row, source) -> int | None:
+        """An owner restating a tentative fact CONFIRMS it: no new row,
+        the same id comes back with the status flipped (dogfood T4b: a
+        confirmation worded like the tentative plant collapsed as a
+        duplicate and the stale hedge stayed). An agent or web
+        restatement collapses to nothing."""
+        if source in ("app", "chat") and row["status"] == "tentative":
+            self.db.execute(
+                "UPDATE memory SET status='confirmed', trust='owner' "
+                "WHERE id=?", (row["id"],))
+            self.db.commit()
+            self.vault_fts_add("memory", str(row["id"]), row["text"])
+            return row["id"]
+        return None
 
     _TRUST_RANK = {"peer": 0, "web": 0, "agent": 1, "owner": 2}
 
