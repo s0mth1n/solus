@@ -14,3 +14,4 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | redact mangled ?code= oauth callbacks | backend/tests/test_hermes_core.py |
 | bare one-word fact rows ("surat") | auto_remember guard (len<3 words, no digit) |
 | K3 verbatim duplicate when chat extractor, remember tool and worker write in parallel | backend/tests/test_c2_regress.py::test_parallel_writers_make_one_row |
+| "chai break, back in 20" scheduled a reminder silently | backend/tests/test_worker_w3.py::test_no_cue_message_gets_no_schedule_and_no_card |

@@ -282,7 +282,7 @@ def test_model_made_schedule_still_gets_a_card_and_lane_is_free(tmp_path):
     async def go():
         await app.front_lock.acquire()           # the turn holds the lane
         _PARK_CELL.set({"released": False})
-        tok = _TURN_TEXT.set("summarize this page for me")
+        tok = _TURN_TEXT.set("remind me tomorrow to eat")
         t = asyncio.create_task(app._front_tool({"id": "1", "function": {
             "name": "schedule_task", "arguments": json.dumps({
                 "text": "email the report to bob",
@@ -387,3 +387,22 @@ def test_dogfood_k3_expires_vs_renewal_due_is_one_live_row(tmp_path):
     n = st.db.execute("SELECT count(*) FROM memory WHERE "
                       "superseded_by IS NULL").fetchone()[0]
     assert n >= 2
+
+
+def test_no_cue_message_gets_no_schedule_and_no_card(tmp_path):
+    """owner ruling 12-09: a casual note creates neither a reminder nor an
+    approval card ("chai break, back in 20")."""
+    import asyncio
+    import json
+    from solus.agent import _TURN_TEXT, _PARK_CELL
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+
+    async def go():
+        _TURN_TEXT.set("chai break, back in 20 minutes")
+        return await app._front_tool({"id": "1", "function": {
+            "name": "schedule_task", "arguments": json.dumps({
+                "text": "back from chai", "when": "in 20 minutes"})}})
+    out = run(asyncio.wait_for(go(), timeout=10))
+    assert "not scheduled" in str(out), out
+    assert not app.pending_approvals
+    srv.stop()

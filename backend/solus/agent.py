@@ -3238,6 +3238,13 @@ class Solus:
         (the app API) create ungated jobs, via schedule_from_text."""
         if len(text) > 300:
             return "error: schedule text is capped at 300 characters"
+        _turn = _TURN_TEXT.get() or ""
+        if task_id is None and _turn and not _TIME_ASK.search(_turn):
+            # no reminder cue in his message: no schedule and no card
+            # (owner ruling 12-09: "chai break, back in 20" fired one)
+            self.trace("schedule_not_asked", when=when[:40])
+            return ("not scheduled: he did not ask for a reminder in this "
+                    "message. Just answer; offer one only if it helps.")
         owner_asked = task_id is None and _owner_asked_schedule(
             _TURN_TEXT.get() or "", when, text)
         try:
@@ -10595,7 +10602,13 @@ _FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
 _SCHED_CUE = re.compile(
     r"(?i)\b(remind me|set (?:a |an )?reminder|reminder|schedule|every "
     r"(?:day|morning|evening|night|week|weekday|\d+)|daily|each (?:day|"
-    r"morning|week)|in \d+ ?(?:min|minute|hour)s?)\b")
+    r"morning|week))\b")
+
+
+_TIME_ASK = re.compile(
+    r"(?i)\b(remind|reminder|schedule|ping me|alert me|notify me|nudge|"
+    r"wake me|message me|alarm|timer|follow ?up|every|daily|weekly|"
+    r"monthly|cron)\b")
 
 
 def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:
