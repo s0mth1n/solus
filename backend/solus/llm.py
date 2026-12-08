@@ -1040,6 +1040,12 @@ class LLM:
         resets after 24h clean or on any success (cleared by the caller).
         Cooldowns are per provider+model: each config entry is one pair."""
         key = p.name
+        cb = getattr(self, "trace_cb", None)
+        if cb:
+            try:        # survey 16: counted per provider in the rollup
+                cb("provider_error", provider=p.name, kind=kind)
+            except Exception:
+                pass
         now = time.time()
         n, last = self._fails.get(key, (0, 0))
         if now - last > 86400:

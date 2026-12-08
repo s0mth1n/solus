@@ -210,6 +210,12 @@ def doctor(app) -> dict:
         else:
             add("backup", "ok", f"Newest backup {stamp[:8]}, "
                 f"{len(snaps)} kept.")
+    # activity (survey 16): the last 7 days from the daily rollup
+    try:
+        from . import rollup
+        add("activity", "ok", rollup.summary(app.store, 7))
+    except Exception:
+        pass
     # front door and bind
     if not cfg.app_api and not cfg.telegram_enabled:
         add("front_door", "fail", "No front door is enabled.",

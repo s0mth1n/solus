@@ -341,6 +341,7 @@ def effective_workers(cfg) -> int:
 
 from . import phone as phone_mod  # noqa: E402
 from . import tts as _tts  # noqa: E402
+from . import rollup as _rollup  # noqa: E402
 from . import protect  # noqa: E402
 
 
@@ -508,11 +509,20 @@ class Solus:
         except OSError:
             pass
         try:
+            line = redact(json.dumps({"ts": time.time(), "event": event,
+                                      **fields}))[:1400]
+        except Exception:
+            return
+        try:
             with open(self._log_path, "a", encoding="utf-8") as f:
-                f.write(redact(json.dumps({"ts": time.time(), "event": event,
-                                           **fields}))[:1400] + "\n")
+                f.write(line + "\n")
         except OSError:
             pass
+        try:        # survey 16: the same redacted line on stdout (logcat)
+            print(line, flush=True)
+        except Exception:
+            pass    # a broken pipe never breaks the agent
+        _rollup.note(self.store, event, fields)
 
     # ---------- main loops ----------
 
@@ -580,6 +590,7 @@ class Solus:
         them instead of losing them (idea: OpenFuse's SQL leases)."""
         self._stopping = True
         try:
+            _rollup.flush(self.store)
             self.store.kv_set("clean_exit", "1")
             self.trace("shutdown")
         except Exception:
@@ -1945,6 +1956,8 @@ class Solus:
         table. Also the weekly secret audit, the paraphrase probe and the
         dream pass - each with its own guard, as before."""
         today = time.strftime("%Y-%m-%d")
+        _rollup.flush(self.store)       # survey 16: day counts into kv
+        _rollup.prune(self.store)
         try:
             res = self.store.prune(out_dir=os.path.join(
                 self.cfg.data_dir, "out"))
@@ -2105,9 +2118,10 @@ class Solus:
                     self.store.add_message(CHAT_SESSION, "assistant", text)
             except Exception:
                 pass            # the trace still carries the story
+        prev_exit = ("first" if not last else
+                     "clean" if clean else "killed")
         self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
-                   prev_exit=("first" if not last else
-                              "clean" if clean else "killed"),
+                   prev_exit=prev_exit,
                    down_s=(round(time.time() - last) if last else None))
         for t in lost:
             ck = self.store.kv_get(f"task_ckpt_{t['id']}")
@@ -2196,6 +2210,10 @@ class Solus:
             text += ("" if (dropped and not lost) else ("Say the word and I'll rerun it." if len(lost) == 1
                      else "Say the word and I'll rerun them.") if lost else
                      "Send it again if you still want it.")
+            if prev_exit == "killed":
+                # survey 16: say whose fault the restart was
+                text += ("\nI was killed and restarted by the host, not "
+                         "you; anything cut off is listed above.")
             sent = None
             for attempt in range(5):
                 sent = await self.tg.send(text)

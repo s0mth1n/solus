@@ -1,0 +1,131 @@
+"""Survey 16: stdout mirror, daily rollup, killed-boot line."""
+import asyncio
+import json
+
+from solus import rollup, usage
+from solus.store import Store
+from test_core import make_app, run
+
+
+def test_trace_mirrors_one_redacted_line_to_stdout(tmp_path, capsys):
+    app, srv = make_app(tmp_path, [])
+    capsys.readouterr()
+    app.trace("probe_event", note="key sk-abcdefghijklmnopqrstuvwxyz123456 end")
+    out = [ln for ln in capsys.readouterr().out.splitlines()
+           if "probe_event" in ln]
+    assert len(out) == 1
+    assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in out[0]
+    file_line = [ln for ln in open(app._log_path).read().splitlines()
+                 if "probe_event" in ln]
+    assert file_line == out                       # same line in both
+    assert len(out[0]) <= 1400
+    srv.stop()
+
+
+def test_trace_survives_a_broken_stdout(tmp_path, monkeypatch):
+    app, srv = make_app(tmp_path, [])
+
+    def boom(*a, **k):
+        raise BrokenPipeError("pipe")
+    monkeypatch.setattr("builtins.print", boom)
+    app.trace("after_pipe_break", n=1)            # must not raise
+    monkeypatch.undo()
+    assert "after_pipe_break" in open(app._log_path).read()
+    srv.stop()
+
+
+def test_rollup_two_seeded_days_and_week_summary(tmp_path):
+    st = Store(str(tmp_path))
+    d1, d2 = usage.today(1), usage.today(0)
+    for _ in range(3):
+        rollup.note(st, "turn_start", {}, day=d1)
+    rollup.note(st, "task_finish", {"status": "done"}, day=d1)
+    rollup.note(st, "task_finish", {"status": "failed"}, day=d1)
+    rollup.note(st, "tool_call", {"tool": "web_fetch", "ok": False}, day=d1)
+    rollup.note(st, "tool_call", {"tool": "web_fetch", "ok": True}, day=d1)
+    rollup.note(st, "provider_error", {"provider": "groq", "kind": "429"},
+                day=d2)
+    rollup.note(st, "provider_error", {"provider": "groq", "kind": "5xx"},
+                day=d2)
+    rollup.note(st, "turn_start", {}, day=d2)
+    rollup.note(st, "task_finish", {"status": "done"}, day=d2)
+    # tokens come from the usage table per day
+    st.db.execute("INSERT INTO usage(day, provider, task_id, owner, calls, "
+                  "prompt, completion, cost, unpriced, estimated) VALUES "
+                  "(?,?,?,?,?,?,?,?,?,?)",
+                  (d1, "groq", 0, 1, 2, 1000, 200, 0, 1, 0))
+    st.db.commit()
+    rows = rollup.days(st, 7)
+    by = {r["day"]: r for r in rows}
+    assert by[d1]["turns"] == 3 and by[d1]["tasks_done"] == 1
+    assert by[d1]["tasks_failed"] == 1
+    assert by[d1]["tool_errors"] == {"web_fetch": 1}
+    assert by[d1]["tokens_in"] == 1000 and by[d1]["tokens_out"] == 200
+    assert by[d2]["provider_errors"] == {"groq": 2}
+    line = rollup.summary(st, 7)
+    assert "4 turns" in line and "2 tasks done, 1 failed" in line
+    assert "web_fetch 1" in line and "groq 2" in line
+    assert "1,000 in, 200 out" in line
+    # persisted in kv, readable by a fresh process
+    assert json.loads(st.kv_get("rollup:" + d1))["turns"] == 3
+
+
+def test_rollup_prune_drops_old_days(tmp_path):
+    st = Store(str(tmp_path))
+    st.kv_set("rollup:2020-01-01", "{}")
+    st.kv_set("rollup:" + usage.today(), "{}")
+    rollup.prune(st)
+    assert st.kv_get("rollup:2020-01-01") is None
+    assert st.kv_get("rollup:" + usage.today()) == "{}"
+
+
+def test_real_events_feed_the_rollup_and_doctor_shows_it(tmp_path):
+    from solus import doctor
+    app, srv = make_app(tmp_path, [])
+    app.trace("turn_start", text="x")
+    app.trace("task_finish", id=1, status="failed")
+    app.trace("tool_call", task=1, tool="shell", ok=False)
+    app.llm._fail(app.cfg.providers[0], "429")
+    row = rollup.days(app.store, 1)[0]
+    assert row["turns"] >= 1 and row["tasks_failed"] >= 1
+    assert row["tool_errors"].get("shell") == 1
+    assert sum(row["provider_errors"].values()) == 1
+    checks = {c["id"]: c for c in doctor.doctor(app)["checks"]}
+    assert "Last 7 days" in checks["activity"]["message"]
+    srv.stop()
+
+
+def _boot(tmp_path, exit_kind):
+    app, srv = make_app(tmp_path, [])
+    app._boot_retry = 0
+    if exit_kind == "killed":
+        app.store.kv_set("alive_ts", "1000")
+        app.store.kv_set("clean_exit", "0")
+    elif exit_kind == "clean":
+        app.store.kv_set("alive_ts", "1000")
+        app.store.kv_set("clean_exit", "1")
+    app.store.task_create("Goa PDF", "b", origin_msg=5)
+    sent = []
+
+    async def cap(text, reply_to=None, buttons=None):
+        sent.append(text)
+        return 9
+    app.tg.send = cap
+    run(app._boot_recovery())
+    srv.stop()
+    return [t for t in sent if "cut off" in t]
+
+
+def test_killed_boot_adds_the_host_line(tmp_path):
+    msgs = _boot(tmp_path, "killed")
+    assert len(msgs) == 1
+    assert msgs[0].rstrip().endswith("anything cut off is listed above.")
+    assert "killed and restarted by the host, not you" in msgs[0]
+
+
+def test_clean_and_first_boot_have_no_host_line(tmp_path):
+    for kind in ("clean", "first"):
+        d = tmp_path / kind
+        d.mkdir()
+        msgs = _boot(d, kind)
+        assert len(msgs) == 1 and "killed" not in msgs[0], kind
