@@ -2501,7 +2501,8 @@ class Store:
             day = time.strftime("%Y-%m-%d", time.localtime(r["ts"]))
             text = r["content"] if isinstance(r["content"], str) else ""
             out.append(
-                UNTRUSTED_PRE + f"[{day}] {r['role']}: {text[:300]}")
+                UNTRUSTED_PRE + f"[{day}] {r['role']}: "
+                f"{self.redact_text(text[:300])}")
         # the rolling summaries outlive the raw messages: search them too,
         # words in any order, best match first
         try:
@@ -2517,8 +2518,21 @@ class Store:
                 scored.append((n, e.get("ts", 0), t))
         for n, ts, t in sorted(scored, reverse=True)[:3]:
             day = time.strftime("%Y-%m-%d", time.localtime(ts))
-            out.append(UNTRUSTED_PRE + f"[summary {day}] {t[:600]}")
+            out.append(UNTRUSTED_PRE + f"[summary {day}] "
+                       f"{self.redact_text(t[:600])}")
         return out[:limit + 3]
+
+    @staticmethod
+    def redact_text(text: str) -> str:
+        """Read-time scrub: a secret typed once in chat must never come
+        back raw through history recall (security survey 11). Lazy
+        import: store is low-level and redact pulls the secrets registry
+        at call time."""
+        try:
+            from . import redact as _r
+            return _r.redact(text)
+        except Exception:
+            return text
 
     # ---- commitments ledger: promises made, due dates, done or not ----
 

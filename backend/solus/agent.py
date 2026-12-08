@@ -7034,6 +7034,11 @@ class Solus:
                     # never handed over (unlike a cap, where partial work
                     # still reaches the owner)
                     real = []
+                elif problem and "looks like it holds a secret" in problem:
+                    status, text = "failed", ("couldn't finish: the file "
+                                              "looked like it held a "
+                                              "secret")
+                    real = []
                 elif problem and isinstance(_retry, str) and _retry.strip() \
                         and len((text or "").strip()) <= len(_retry.strip()):
                     # a final-check retry that comes back no richer must
@@ -8319,6 +8324,25 @@ def _effort_tier(content) -> str:
     return "normal"
 
 
+def _deliverable_text(path: str) -> str:
+    """Text of a deliverable for the secret scan: extracted for PDFs,
+    raw for text files (security survey 11)."""
+    try:
+        if path.lower().endswith(".pdf"):
+            from . import docread
+            return str(docread.extract_text(path) or "")[:60000]
+        if path.lower().endswith((".txt", ".md", ".csv", ".json",
+                                  ".log", ".py", ".yaml", ".yml",
+                                  ".html", ".xml", ".env", ".ini",
+                                  ".cfg", ".toml")):
+            with open(path, "r", encoding="utf-8",
+                      errors="replace") as fh:
+                return fh.read(60000)
+    except Exception:
+        pass
+    return ""
+
+
 def _final_check(title: str, brief: str, text: str,
                  files: list) -> str | None:
     """T: last look at a done result before delivery; one plain problem
@@ -8327,6 +8351,13 @@ def _final_check(title: str, brief: str, text: str,
         if f.lower().endswith(".pdf") and not _pdf_ok(f):
             return (f"the pdf {os.path.basename(f)} did not come out "
                     "right - rebuild it with the pdf tool")
+    for f in files:
+        body = _deliverable_text(f)
+        if body:
+            from .redact import redact as _redact_text
+            if _redact_text(body) != body:
+                return (f"the file {os.path.basename(f)} looks like it "
+                        "holds a secret - rebuild it without secrets")
     if not files and _RESEARCH_ASK.search(f"{title} {brief}"):
         body = (text or "").strip()
         if len(body) < _RESEARCH_MIN:

@@ -6935,3 +6935,26 @@ def test_provider_without_a_window_is_still_trimmed(tmp_path):
     assert "context_trim" in events
     assert llm_mod.DEFAULT_CONTEXT > 0
     srv.stop()
+
+
+# ---- security survey 11: recall redaction + deliverable secret scan ----
+
+def test_history_recall_redacts_secrets(tmp_path):
+    app, srv = make_app(tmp_path, [])
+    app.store.add_message("chat", "user",
+                          "my aws key is AKIAIOSFODNN7EXAMPLE ok")
+    hits = app.store.history_search("AKIA")
+    assert hits and "[redacted]" in hits[0]
+    assert "AKIAIOSFODNN7EXAMPLE" not in "\n".join(hits)
+    srv.stop()
+
+
+def test_final_check_scans_deliverable_for_secrets(tmp_path):
+    from solus.agent import _final_check
+    p = tmp_path / "keys.txt"
+    p.write_text("note: AKIAIOSFODNN7EXAMPLE inside")
+    prob = _final_check("T", "b", "done.", [str(p)])
+    assert prob and "looks like it holds a secret" in prob
+    clean = tmp_path / "notes.txt"
+    clean.write_text("perfectly ordinary notes")
+    assert _final_check("T", "b", "done.", [str(clean)]) is None
