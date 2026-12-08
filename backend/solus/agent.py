@@ -5462,6 +5462,23 @@ class Solus:
                     if tid != -1:
                         self._delegated_this_turn = True
                         delegated = True
+            if not delegated and isinstance(text, str) and not photo_id \
+                    and not direct and _BUILD_FILE.search(text):
+                # dogfood F3b: a turn mixing a note with a deliverable got
+                # "Saved both." - the note may stand, the file ask owes a
+                # real build. Delegate the deliverable lines, drop the
+                # reply's false file claim.
+                lines = [ln for ln in text.split("\n")
+                         if _BUILD_FILE.search(ln)]
+                task_text = "\n".join(lines) if lines else text
+                self.trace("deliverable_split_delegated",
+                           text=task_text[:60])
+                tid = await self.delegate(_title_from(task_text),
+                                          task_text, origin=reply_to)
+                if tid != -1:
+                    self._delegated_this_turn = True
+                    delegated = True
+                    reply = ""
             if not delegated and isinstance(text, str) and not photo_id and not direct \
                     and self.cfg.phone_enabled and _is_live_state(text) \
                     and not getattr(self, "_front_live_tool", False) \
@@ -9282,6 +9299,10 @@ _DELIVERABLE = re.compile(
     r"\b(?:pdf|doc|document|file) (?:report|summary|of)\b|"
     r"\b(?:write|make|create|build|save|export|draft|send me)\b[^.\n]{0,30}"
     r"\b(?:pdf|doc|document|file|notes?)\b)")
+_BUILD_FILE = re.compile(
+    r"(?i)\b(?:write|make|create|build|save|export|draft|send me)\b"
+    r"[^.\n]{0,30}"
+    r"\b(?:pdf|docx?|document|file|csv|sheet|spreadsheet|slides?|report)\b")
 _ANSWER_BACK = re.compile(
     r"(?i)\b(summari[sz]e|summary|tell me|what(?:'s| is) in|contents? of|"
     r"which one|oldest|newest|largest)\b")
