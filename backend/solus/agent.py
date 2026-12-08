@@ -2861,6 +2861,11 @@ class Solus:
             raw.pop(str(task_id), None)
         self.store.kv_set("sched_reduced", json.dumps(raw))
 
+    def _today_str(self, ts: float | None = None) -> str:
+        """'Tuesday 2026-12-08' in his zone: the weekday is what the
+        model counts relative dates from (dogfood 12-08 T8b)."""
+        return self._local_now(ts).strftime("%A %Y-%m-%d")
+
     def _local_now(self, ts: float | None = None):
         """A timezone-aware now in the configured zone (falls back to
         the machine zone when the config names an unknown one)."""
@@ -3639,7 +3644,7 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         system = prompts.FRONT.format(
-            today=time.strftime("%Y-%m-%d"), tz=self.cfg.timezone)
+            today=self._today_str(), tz=self.cfg.timezone)
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         core = st.kv_get("core_memory", "")
         if core:
@@ -5733,7 +5738,7 @@ class Solus:
                 mem_lines.append(f"- {m}")
         core = self.store.kv_get("core_memory", "")
         system = prompts.FRONT.format(
-            today=time.strftime("%Y-%m-%d"), tz=self.cfg.timezone)
+            today=self._today_str(), tz=self.cfg.timezone)
         system += (prompts.PHONE_ON if self.cfg.phone_enabled
                    else prompts.PHONE_OFF)
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
@@ -6953,7 +6958,7 @@ class Solus:
                          "settings: there is no shell tool this run. Never "
                          "try it. Use read_file, write_file, list_files and "
                          "the other tools you have.")
-                      + f"\n\nToday's date is {time.strftime('%Y-%m-%d')}. "
+                      + f"\n\nToday is {self._today_str()}. "
                       "Your own memory of products, prices and release "
                       "dates is out of date: any 'expected 2025' style "
                       "wording from memory is stale. Release status, prices "

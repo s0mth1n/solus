@@ -432,6 +432,8 @@ _VALUE_TOKEN = re.compile(
     r"|\d{1,2}(:\d{2})?(am|pm)"
     r"|\d{4}-\d{2}-\d{2}"
     r"|\d{1,2}/\d{1,2}(/\d{2,4})?)$")
+_CHANGE_WORDS = {"moved", "changed", "shifted", "rescheduled",
+                 "updated", "now", "actually", "instead"}
 _ID_NOUNS = {"invoice", "flight", "number", "order", "ticket",
              "booking", "ref", "id", "no", "code", "serial", "seat"}
 
@@ -1205,6 +1207,22 @@ class Store:
                 if rset and nset and rset != nset:
                     ov = len(nset & rset) / len(nset | rset)
                     if ov >= 0.8:
+                        nnums = _value_tokens(nt.split())
+                        rnums = _value_tokens(rt.split())
+                        if nnums != rnums and (nnums or rnums) and \
+                                not (nset - rset - nnums - _CHANGE_WORDS) \
+                                and not (rset - nset - rnums - _CHANGE_WORDS):
+                            # differs only in the value: a correction,
+                            # never a restatement (dogfood 12-08 T7)
+                            if source in ("app", "chat"):
+                                supersede_old = r["id"]
+                                break
+                            if r["trust"] == "owner" or \
+                                    (status == "tentative"
+                                     and r["status"] == "confirmed"):
+                                break
+                            supersede_old = r["id"]
+                            break
                         if len(nt) > len(rt):
                             if source in ("app", "chat"):
                                 supersede_old = r["id"]
@@ -1234,6 +1252,14 @@ class Store:
                     if r["trust"] == "owner" or \
                             (status == "tentative"
                              and r["status"] == "confirmed"):
+                        if nset <= rset:
+                            # the agent-trust write adds nothing the
+                            # owner row does not already say: swallow
+                            # it, never a second live row (dogfood
+                            # 12-08 K3, chat path then tool path)
+                            return None
+                        # it carries MORE words: it lands alongside for
+                        # the dream pass or the owner to resolve
                         break
                     supersede_old = r["id"]
                     break
@@ -1252,10 +1278,8 @@ class Store:
                 rnums = _value_tokens(rt.split())
                 # change verbs mark the edit, they don't distinguish it:
                 # "moved to 8pm" vs "is 8pm" is the same correction
-                chg = {"moved", "changed", "shifted", "rescheduled",
-                       "updated", "now", "actually", "instead"}
-                n_rest = nset - rset - nnums - chg
-                r_rest = rset - nset - rnums - chg
+                n_rest = nset - rset - nnums - _CHANGE_WORDS
+                r_rest = rset - nset - rnums - _CHANGE_WORDS
                 if (nset & rset) and nnums != rnums and (nnums or rnums) \
                         and (not n_rest or not r_rest):
                     if source in ("app", "chat"):

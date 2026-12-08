@@ -518,3 +518,70 @@ def test_identifiers_never_supersede(tmp_path):
                      trust="owner")
     assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
                          (t1,)).fetchone()[0] == t2
+
+
+def test_overlap_never_swallows_a_value_correction(tmp_path):
+    # dogfood 12-08 T7: at exactly 0.8 token overlap the overlap rule
+    # used to treat "6pm" -> "7pm" as a restatement and drop the write,
+    # leaving the stale 6pm row live
+    st = Store(str(tmp_path))
+    a = st.remember("fact", "Mom's flight lands at 6pm on Sunday, Indigo",
+                    source="chat", trust="owner")
+    b = st.remember("fact", "Mom's flight lands at 7pm on Sunday, Indigo",
+                    source="chat", trust="owner")
+    assert b is not None
+    assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                         (a,)).fetchone()[0] == b
+    # a change verb wording marks the same edit
+    d = st.remember("fact",
+                    "Mom's flight moved to 8pm on Sunday, Indigo",
+                    source="chat", trust="owner")
+    assert d is not None
+    assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                         (b,)).fetchone()[0] == d
+    # distinct subjects stay distinct
+    e = st.remember("fact", "Dad's flight lands at 6pm on Sunday, Indigo",
+                    source="chat", trust="owner")
+    assert e is not None
+    assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                         (d,)).fetchone()[0] is None
+    # but a day-only swap on the same subject is two calls, not a
+    # correction (pre-existing rule this fix must not disturb)
+    f1 = st.remember("fact", "call with rahul on friday", source="chat",
+                     trust="owner")
+    f2 = st.remember("fact", "call with rahul on monday", source="chat",
+                     trust="owner")
+    assert f2 and st.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?",
+        (f1,)).fetchone()["superseded_by"] is None
+
+
+def test_agent_subset_of_owner_row_never_double_writes(tmp_path):
+    # dogfood 12-08 K3: chat extraction wrote the fact, the remember
+    # tool wrote it again worded shorter - two live rows (plumber 12/13)
+    st = Store(str(tmp_path))
+    c = st.remember("fact", "the plumber costs 1800", source="chat",
+                    trust="owner")
+    t = st.remember("fact", "plumber 1800", source="tool")
+    assert t is None
+    live = st.db.execute(
+        "SELECT COUNT(*) FROM memory WHERE superseded_by IS NULL"
+    ).fetchone()[0]
+    assert live == 1
+    # the other order already merged: owner wording supersedes the tool row
+    st2 = Store(str(tmp_path) + "b")
+    t = st2.remember("fact", "plumber 1800", source="tool")
+    c = st2.remember("fact", "the plumber costs 1800", source="chat",
+                     trust="owner")
+    assert c is not None
+    assert st2.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                          (t,)).fetchone()[0] == c
+    # a tool write that adds real words still lands alongside
+    st3 = Store(str(tmp_path) + "c")
+    c = st3.remember("fact", "the plumber costs 1800", source="chat",
+                     trust="owner")
+    t = st3.remember("fact", "the plumber costs 1800 for the bathroom",
+                     source="tool")
+    assert t is not None
+    assert st3.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                          (c,)).fetchone()[0] is None

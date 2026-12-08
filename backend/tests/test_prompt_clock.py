@@ -1,0 +1,43 @@
+"""Dogfood 12-08 T8b + T3: the prompt carries today's weekday and date
+and says to count relative dates from it; memory wording is third
+person but replies speak to him as 'you'."""
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from solus import prompts
+from solus.agent import Solus
+
+
+def _app(tz="UTC"):
+    a = object.__new__(Solus)
+    a.cfg = SimpleNamespace(timezone=tz)
+    return a
+
+
+def test_today_str_carries_weekday_and_date():
+    a = _app()
+    # fixed clock: 2026-12-08 was a Tuesday
+    ts = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc).timestamp()
+    assert a._today_str(ts) == "Tuesday 2026-12-08"
+    ts = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc).timestamp()
+    assert a._today_str(ts) == "Monday 2026-12-14"
+
+
+def test_today_str_uses_his_zone():
+    a = _app("Asia/Kolkata")
+    # 2026-12-08 23:30 UTC is already Wednesday the 9th in Kolkata
+    ts = datetime(2026, 12, 8, 23, 30, tzinfo=timezone.utc).timestamp()
+    assert a._today_str(ts) == "Wednesday 2026-12-09"
+
+
+def test_front_prompt_directs_relative_date_math():
+    out = prompts.FRONT.format(today="Tuesday 2026-12-08", tz="UTC")
+    assert "Today is Tuesday 2026-12-08" in out
+    assert "counting from this exact weekday and date" in out
+
+
+def test_front_prompt_speaks_to_him_not_about_him():
+    out = prompts.FRONT.format(today="Tuesday 2026-12-08", tz="UTC")
+    assert 'speak TO him' in out
+    assert 'never about him as "he" or "his"' in out
