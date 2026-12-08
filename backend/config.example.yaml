@@ -1,6 +1,11 @@
 # solus config. Copy to config.yaml and fill in.
 # Secrets (bot token, API keys) are environment variables, never this file.
 
+# Where this install runs, as a posed fact: the agent answers "where are
+# you running?" from this value only, and says it doesn't know when it is
+# empty - it never infers from hostnames or environment clues.
+deployment: "the owner's phone (Termux)"
+
 telegram:
   enabled: false                # master switch; Telegram is off unless true
   token_env: SOLUS_TG_TOKEN     # env var holding the BotFather token

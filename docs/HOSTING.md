@@ -1,0 +1,43 @@
+# Hosting
+
+Status as of 2026-12-08. The owner has not picked a host yet.
+
+## Current: phone-primary
+
+Solus runs on the owner's phone (Termux) as the primary host. It works,
+it costs nothing, and it goes down with the phone: battery, OS kills,
+network. A cloud fallback is the open question this doc tracks.
+
+## How the agent knows where it runs
+
+Deployment is a posed fact, never an inference: the `deployment` value
+in config.yaml is the only source the agent answers from, and when it
+is empty the agent says "I don't know where I'm running" rather than
+guessing from hostnames or environment clues. Set it when provisioning,
+change it when migrating.
+
+## Constraint
+
+No-account options only. Keyed options are disqualified except the LLM
+keys already in the owner's vault. "No card" beats "card on file".
+
+## Candidates
+
+| Host | State | Notes |
+| --- | --- | --- |
+| Altare (altare.gg) | **Candidate to try first** | Always-free container, no card. Their bot-hosting page lists Python Telegram polling, which is exactly Solus's shape. Young platform; the ToS allows suspension, so treat it as best-effort and keep the phone primary. |
+| Serv00 | Application submitted, in manual review | Free tier, no card. Waiting on them. |
+| ct8.pl | Auto-register full (at capacity) | Free tier. Retry when capacity opens. |
+| Google e2-micro | The migration target | Always-free VM, but needs a card on file - the card floor. If a card ever goes in, this is where Solus moves. |
+| Northflank | Caveated option | Free tier exists; caveats not yet fully checked. |
+| Oracle | **Disqualified by the owner** | Do not propose again. |
+
+## Order of attack
+
+1. Try Altare first (zero card, right shape).
+2. Serv00 if the review clears.
+3. ct8.pl when capacity opens.
+4. Google e2-micro the day a card is acceptable.
+
+Whichever lands: set `deployment` in that host's config.yaml, keep the
+phone config intact as the fallback, and update this doc.

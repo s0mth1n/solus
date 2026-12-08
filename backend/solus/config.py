@@ -131,6 +131,7 @@ class Config:
     browser_backend: str = "auto"      # auto | app | cdp
     browser_bridge: str = ""           # host:port of the app WebView
     phone_enabled: bool = False
+    deployment: str = ""         # where this runs, as a provisioned fact
     mcp_config: str = ""        # path to mcp.json (default <data>/mcp.json)
     shell_enabled: bool = True   # services toggles written by the app
     auto_memory: bool = True     # index durable facts from his messages
@@ -378,6 +379,7 @@ def load(path: str) -> Config:
         browser_backend=str(raw.get("services", {}).get(
             "browser_backend", "auto")),
         phone_enabled=bool(raw.get("services", {}).get("phone", False)),
+        deployment=str(raw.get("deployment", "") or ""),
         shell_enabled=bool(raw.get("services", {}).get("shell", True)),
     )
     # the owner's own switches (set from chat, always approved) win over
