@@ -1,5 +1,7 @@
 # Progress: survey change lists + dogfood defects
 
+**Overall: 102/113 done** (item-level, as of 369b7fe). Dogfood 18/22, memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), phone 7 (4, parked), UI badge (app-side). Update this line every batch.
+
 Status: **done** (commit) | **in progress** | **queued** | **skipped** (why).
 Updated at the end of every batch. Provenance and licences per feature: docs/PROVENANCE.md.
 
