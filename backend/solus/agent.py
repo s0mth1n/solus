@@ -1954,6 +1954,26 @@ class Solus:
         lost = self.store.tasks_lost_at_boot()
         self.store.tasks_interrupted()
         try:
+            # durable result delivery: tasks that finished but crashed
+            # before the send are re-delivered once through the normal
+            # path (which marks them delivered)
+            for row in self.store.tasks_undelivered(time.time()):
+                files = []
+                try:
+                    files = json.loads(row["files"] or "[]")
+                except ValueError:
+                    pass
+                if not (row["result"] or "").strip() and not files:
+                    self.store.task_mark_delivered(row["id"])
+                    continue
+                self.trace("task_redeliver", id=row["id"])
+                await self.results.put({
+                    "task_id": row["id"], "ok": True,
+                    "text": row["result"] or "", "files": files,
+                    "caveat": "", "verbatim": False})
+        except Exception as e:
+            self.trace("redeliver_sweep_error", error=str(e)[:120])
+        try:
             refired = self.store.schedule_refire_pending(time.time())
             if refired:
                 self.trace("schedule_refire_pending", n=refired)
@@ -2871,6 +2891,8 @@ class Solus:
                        if p]
             if partial:
                 await self._deliver_files(partial, origin)
+            if tid:
+                self.store.task_mark_delivered(tid)
             return
         line = tools.neutralize_untrusted(
             _first_line(_clean_visible(res["text"])))
@@ -2963,6 +2985,10 @@ class Solus:
         await self._deliver_files(files, origin)
         # big finish (delivered files) gets 🎉, a plain finish 💯
         self._react_pick(origin, reacts.DONE_BIG if files else reacts.DONE)
+        if tid:
+            # durable delivery: a crash before this mark means the boot
+            # sweep re-delivers the result once
+            self.store.task_mark_delivered(tid)
 
     async def _deliver_files(self, paths, reply_to) -> None:
         """Send finished files: consecutive photos go as one album (Telegram

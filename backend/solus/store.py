@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   files TEXT NOT NULL DEFAULT '[]',
   result TEXT,
   created REAL NOT NULL,
-  finished REAL
+  finished REAL,
+  delivered INTEGER NOT NULL DEFAULT 0  -- result reached the owner
 );
 
 CREATE TABLE IF NOT EXISTS task_events (
@@ -417,6 +418,12 @@ class Store:
                     try:
                         self.db.execute(
                             f"ALTER TABLE {table} ADD COLUMN {ddl}")
+                        if table == "tasks" and col == "delivered":
+                            # pre-upgrade done tasks were delivered by the
+                            # old inline path: never re-deliver them
+                            self.db.execute(
+                                "UPDATE tasks SET delivered=1"
+                                " WHERE status='done'")
                     except sqlite3.OperationalError:
                         # very old row sets: NOT NULL columns need a default
                         self.db.execute(
@@ -928,7 +935,8 @@ class Store:
 
     def task_get(self, task_id: int):
         return self.db.execute(
-            "SELECT id, title, brief, status, created, origin_msg FROM tasks WHERE id=?",
+            "SELECT id, title, brief, status, created, origin_msg, delivered"
+            " FROM tasks WHERE id=?",
             (task_id,),
         ).fetchone()
 
@@ -2687,6 +2695,19 @@ class Store:
         return [r["text"] for r in rows]
 
     # ---- reminders ----
+
+    def task_mark_delivered(self, task_id: int) -> None:
+        self.db.execute("UPDATE tasks SET delivered=1 WHERE id=?",
+                        (task_id,))
+        self.db.commit()
+
+    def tasks_undelivered(self, now: float) -> list:
+        """Finished, never delivered, recent: a crash between done and
+        the send must not lose the result (boot sweep re-delivers)."""
+        return self.db.execute(
+            "SELECT id, origin_msg, title, result, files FROM tasks"
+            " WHERE status='done' AND delivered=0"
+            " AND finished > ?", (now - 86400,)).fetchall()
 
     def tasks_lost_at_boot(self) -> list:
         """Tasks a restart cut off that the owner has not been told about:

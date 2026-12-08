@@ -70,3 +70,47 @@ def test_corrupt_pending_value_does_not_crash_boot(tmp_path):
     app.store.kv_set("pending_msgs", "{not json")
     run(app._boot_recovery())
     srv.stop()
+
+
+from test_core import make_app  # noqa: E402
+
+
+def test_done_but_undelivered_is_redelivered_once_on_boot(tmp_path):
+    """Durable result delivery: a task that finished but crashed before
+    the send is re-delivered once through the normal path."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("t", "b", origin_msg=1)
+    app.store.task_finish(tid, "done", "the answer is 4", [])
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app._boot_recovery()
+            for _ in range(200):
+                if any(k == "text" and "answer is 4" in b
+                       for k, b in app.tg.sent):
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise AssertionError(f"no redelivery: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+    run(go())
+    assert app.store.task_get(tid)["delivered"] == 1
+    # a second boot sweep does not send it again
+    n = len(app.tg.sent)
+    run(app._boot_recovery())
+    run(asyncio.sleep(0.2))
+    assert len(app.tg.sent) == n
+    srv.stop()
+
+
+def test_normal_delivery_marks_delivered_no_duplicate(tmp_path):
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("t", "b", origin_msg=1)
+    app.store.task_finish(tid, "done", "done text", [])
+    run(app._deliver_inner({"task_id": tid, "ok": True, "text": "done text",
+                            "files": [], "caveat": "", "verbatim": False}))
+    assert app.store.task_get(tid)["delivered"] == 1
+    assert app.store.tasks_undelivered(__import__("time").time()) == []
+    srv.stop()
