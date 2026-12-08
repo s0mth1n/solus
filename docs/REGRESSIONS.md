@@ -16,3 +16,6 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | K3 verbatim duplicate when chat extractor, remember tool and worker write in parallel | backend/tests/test_c2_regress.py::test_parallel_writers_make_one_row |
 | "chai break, back in 20" scheduled a reminder silently | backend/tests/test_worker_w3.py::test_no_cue_message_gets_no_schedule_and_no_card |
 | research result read as the answer to a later unrelated message | backend/tests/test_worker_w3.py::test_result_for_older_ask_names_its_task (label helper; delivery already reply_to=origin) |
+| quick question during a long turn swallowed and met with "Still on it" | backend/tests/test_behaviour_checks.py::test_d1_quick_question_answered_while_long_turn_runs |
+| model-reworded correction ("no wait, 7pm not 6") left the stale row live | backend/tests/test_c2_regress.py::test_c2_exact_dogfood_texts_correction_cue |
+| duplicate preference rows (bare owner rule + model's longer wording with reason) | backend/tests/test_fact_dedupe.py::test_owner_bare_rule_plus_reason_merges_one_live_row |
