@@ -255,6 +255,13 @@ def check_url(url: str) -> str:
     return u.geturl()
 
 
+async def acheck_url(url: str) -> str:
+    """check_url off the event loop: getaddrinfo is a blocking C call,
+    and on a congested box a slow DNS lookup freezes the whole loop
+    (dogfood 12-08 loop-freeze hunt)."""
+    return await asyncio.to_thread(check_url, url)
+
+
 # ---------- the browser ----------
 
 _TEXT_JS = "document.body ? document.body.innerText : ''"
@@ -369,7 +376,7 @@ class Browser(FormOps):
             iid = p.get("requestId")
             url = (p.get("request") or {}).get("url") or ""
             try:
-                check_url(url)
+                await acheck_url(url)
             except BrowserError as e:
                 self.dialogs.append(f"download blocked: {url[:160]} ({e})")
                 try:
@@ -423,7 +430,7 @@ class Browser(FormOps):
         return res.get("result", {}).get("value")
 
     async def goto(self, url: str, wait: float = 20) -> dict:
-        url = check_url(url)
+        url = await acheck_url(url)
         await self.start()
         try:   # headless Chrome announces itself; look like the phone's Chrome
             await self._cdp.call("Network.setUserAgentOverride",
@@ -441,7 +448,7 @@ class Browser(FormOps):
         # a redirect must not land somewhere forbidden
         final = await self._eval("location.href")
         try:
-            check_url(final)
+            await acheck_url(final)
         except BrowserError:
             await self._cdp.call("Page.navigate", {"url": "about:blank"})
             raise BrowserError("redirected to a blocked address")
@@ -562,7 +569,7 @@ class Browser(FormOps):
             pages = await listing()
             if action == "new":
                 if url:
-                    check_url(url)
+                    await acheck_url(url)
                 r = await c.put(self.endpoint + "/json/new?about:blank")
                 tgt = r.json()
                 await self._attach(tgt["webSocketDebuggerUrl"])
@@ -708,7 +715,7 @@ class AppBrowser(FormOps):
         return ""
 
     async def goto(self, url: str, wait: float = 20) -> dict:
-        url = check_url(url)
+        url = await acheck_url(url)
         res = await self._call("open", {"url": url,
                                         "timeout_ms": int(wait * 1000)})
         bad = self._load_error(res)
@@ -724,7 +731,7 @@ class AppBrowser(FormOps):
                 res, bad, url = res2, "", alt
         final0 = str(res.get("final_url") or url)
         try:
-            check_url(final0)
+            await acheck_url(final0)
         except BrowserError:
             self._page = {"final_url": "", "title": "", "text": ""}
             try:
@@ -741,7 +748,7 @@ class AppBrowser(FormOps):
                       "title": str(res.get("title") or ""),
                       "text": str(res.get("text") or "")}
         try:
-            check_url(self._page["final_url"])
+            await acheck_url(self._page["final_url"])
         except BrowserError:
             self._page = {"final_url": "", "title": "", "text": ""}
             try:
@@ -781,7 +788,7 @@ class AppBrowser(FormOps):
             raise BrowserError("the page did not finish loading, try "
                                "browser_state to see where it is")
         try:
-            check_url(self._page["final_url"])
+            await acheck_url(self._page["final_url"])
         except BrowserError:
             self._page = {"final_url": "", "title": "", "text": ""}
             raise BrowserError("redirected to a blocked address")
