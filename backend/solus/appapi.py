@@ -1615,6 +1615,48 @@ class AppAPI:
             raise _Bad(int(r.get("status") or 400), r.get("error") or "failed")
         await self._json(writer, 200, r)
 
+    def _dedupe_get(self, cid: str):
+        try:
+            d = json.loads(self.store.kv_get("app_client_ids", "{}") or "{}")
+            row = d.get(cid)
+            return row.get("msg_id") if isinstance(row, dict) else None
+        except Exception:
+            return None
+
+    def _dedupe_put(self, cid: str, msg_id) -> None:
+        # persisted: the replays this stops arrive after a reconnect, which
+        # is exactly when the process may have restarted
+        try:
+            d = json.loads(self.store.kv_get("app_client_ids", "{}") or "{}")
+            d[cid] = {"msg_id": msg_id, "ts": self._now()}
+            while len(d) > 500:
+                d.pop(next(iter(d)))
+            self.store.kv_set("app_client_ids", json.dumps(d))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _norm_text(t: str) -> str:
+        return re.sub(r"\s+", " ", (t or "").strip().lower())
+
+    def _pending_text_dup(self, text: str):
+        """Same app text still waiting on its turn (burst window, chain
+        hold, or the handle lock): an outbox replay, not a new message.
+        A completed turn clears pending, so a genuine repeat after the
+        reply is never deduped."""
+        norm = self._norm_text(text)[:300]
+        if not norm:
+            return None
+        try:
+            d = json.loads(self.store.kv_get("pending_msgs", "{}") or "{}")
+            for mid, t in (d.items() if isinstance(d, dict) else []):
+                if str(mid).startswith("-") \
+                        and self._norm_text(str(t)) == norm:
+                    return int(mid)
+        except Exception:
+            pass
+        return None
+
     async def _message(self, writer, obj: dict) -> None:
         text = obj.get("text", "")
         if not isinstance(text, str) or len(text) > MAX_TEXT:
@@ -1636,6 +1678,25 @@ class AppAPI:
                             str(a.get("mime") or ""), raw))
         if not text.strip() and not decoded:
             raise _Bad(400, "empty message")
+        # idempotency BEFORE any state write: a replayed POST (the app
+        # retries a message whose events never arrived) must not write a
+        # second history row, pending entry or turn. client_id is the
+        # durable key; the text fallback covers clients without one.
+        cid = obj.get("client_id")
+        cid = str(cid)[:80] if cid is not None else None
+        if cid:
+            prior = self._dedupe_get(cid)
+            if prior is not None:
+                await self._json(writer, 202, {"ok": True, "msg_id": prior,
+                                               "deduped": True})
+                return
+        dup_mid = self._pending_text_dup(text.strip())
+        if dup_mid is not None:
+            ids = self.__dict__.setdefault("_origin_hist", {})
+            await self._json(writer, 202, {
+                "ok": True, "msg_id": ids.get(dup_mid, dup_mid),
+                "deduped": True})
+            return
         os.makedirs(self.in_dir, exist_ok=True)
         saved = []
         stamp = int(self._now() * 1000)
@@ -1655,8 +1716,20 @@ class AppAPI:
                 "message_id": -stamp, "app_attachments": saved}
         if not item["text"].startswith("/"):
             self._mark_pending(-stamp, item["text"] or "[photo/voice/file]")
+        if cid:
+            self._dedupe_put(cid, hid)
+        try:
+            # the app stops treating silence as undelivered once it can
+            # see the message was accepted and is waiting for its turn
+            self.emit("queued", msg_id=hid, text=text.strip()[:200])
+        except Exception:
+            pass
         await self._json(writer, 202, {"ok": True, "msg_id": hid})
-        asyncio.ensure_future(self._deliver(item))
+        # pinned: an unreferenced task can be GC'd before the turn starts
+        t = asyncio.ensure_future(self._deliver(item))
+        ds = self.__dict__.setdefault("_deliveries", set())
+        ds.add(t)
+        t.add_done_callback(ds.discard)
 
     def _mark_pending(self, msg_id: int, text: str) -> None:
         """Write the message into the pending list BEFORE telling the app

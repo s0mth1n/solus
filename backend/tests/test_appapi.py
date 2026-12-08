@@ -457,6 +457,46 @@ def test_telegram_pairing_endpoints(tmp_path):
         assert calls == ["telegram", "telegram_approve:ABCD2345",
                          "telegram_revoke:5"]
 
+def test_message_dedupe(tmp_path):
+    """A replayed POST (the app retries a message whose events never
+    arrived) is acked with the original msg_id and writes no second
+    history row, pending entry or delivered turn; a genuine repeat
+    after the turn finished is a new message."""
+    async def go():
+        api, got = make(tmp_path)
+        await api.start()
+        s, b = await req(api, "POST", "/v1/message", {"text": "ping"})
+        d = json.loads(b)
+        assert s == 202 and d["ok"] and not d.get("deduped")
+        first = d["msg_id"]
+        # text fallback: still pending (the turn never ran here)
+        s, b = await req(api, "POST", "/v1/message", {"text": "ping"})
+        d2 = json.loads(b)
+        assert s == 202 and d2["deduped"] and d2["msg_id"] == first
+        # client_id: same key dedupes even with a different text
+        s, b = await req(api, "POST", "/v1/message",
+                         {"text": "hello", "client_id": "c-1"})
+        d3 = json.loads(b)
+        assert s == 202 and not d3.get("deduped")
+        s, b = await req(api, "POST", "/v1/message",
+                         {"text": "hello again", "client_id": "c-1"})
+        d4 = json.loads(b)
+        assert s == 202 and d4["deduped"] and d4["msg_id"] == d3["msg_id"]
+        await asyncio.sleep(0.1)
+        # two real deliveries only (ping, hello); the replays made none
+        assert len(got) == 2
+        users = [m for m in api.history()["messages"]
+                 if m["role"] == "user"]
+        assert [m["text"] for m in users] == ["ping", "hello"]
+        # pending cleared -> the same text is a genuine new message
+        api.store.kv_set("pending_msgs", "{}")
+        s, b = await req(api, "POST", "/v1/message", {"text": "ping"})
+        d5 = json.loads(b)
+        assert s == 202 and not d5.get("deduped")
+        await api.stop()
+    run(go())
+
+
 def test_history_pages_and_persists(tmp_path):
     async def go():
         api, _ = make(tmp_path)
@@ -474,7 +514,9 @@ def test_history_pages_and_persists(tmp_path):
         assert s == 200 and d["has_more"] is True and len(d["messages"]) == 3
         assert [m["text"] for m in d["messages"]] == ["r3", "r4", "doc"]
         assert d["messages"][2]["file"]["name"] == "a.pdf"
-        assert d["last_seq"] == api.last_seq() == 7
+        # +1 over the pre-queued-event count: accepting the POST emits
+        # "queued" to the outbox (never to chat history)
+        assert d["last_seq"] == api.last_seq() == 8
         s, b = await req(api, "GET", f"/v1/history?limit=50&before={d['oldest_id']}")
         d2 = json.loads(b)
         assert d2["has_more"] is False
