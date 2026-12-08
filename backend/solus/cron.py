@@ -14,7 +14,19 @@ from datetime import datetime, timedelta
 _RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
 
 
-def _field(spec: str, lo: int, hi: int) -> set:
+_MONTHS = {m: i for i, m in enumerate(
+    "jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_DAYS = {d: i for i, d in enumerate(
+    "sun mon tue wed thu fri sat".split())}
+
+
+def _field(spec: str, lo: int, hi: int, names: dict | None = None) -> set:
+    def _num(x: str) -> int:
+        if names:
+            v = names.get(x[:3].lower())     # MON-FRI, JAN-DEC, any case
+            if v is not None:
+                return v
+        return int(x)
     out: set = set()
     for part in spec.split(","):
         step = 1
@@ -26,9 +38,9 @@ def _field(spec: str, lo: int, hi: int) -> set:
         if part == "*":
             a, b = lo, hi
         elif "-" in part:
-            a, b = (int(x) for x in part.split("-", 1))
+            a, b = (_num(x) for x in part.split("-", 1))
         else:
-            a = b = int(part)
+            a = b = _num(part)
         if a < lo or b > hi or a > b:
             raise ValueError(f"field value {a}-{b} outside {lo}-{hi}")
         out.update(range(a, b + 1, step))
@@ -40,8 +52,10 @@ def parse_cron(expr: str) -> tuple:
     fields = expr.split()
     if len(fields) != 5:
         raise ValueError("want exactly 5 fields")
-    mins, hrs, dom, mon, dow = (_field(f, lo, hi)
-                                for f, (lo, hi) in zip(fields, _RANGES))
+    mins, hrs, dom, mon, dow = (_field(f, lo, hi, names)
+                                for f, (lo, hi), names in zip(
+                                    fields, _RANGES,
+                                    (None, None, None, _MONTHS, _DAYS)))
     dow = {d % 7 for d in dow}            # 7 -> 0 (Sunday)
     return mins, hrs, dom, mon, dow
 

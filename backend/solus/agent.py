@@ -342,6 +342,15 @@ def _tool_args_view(name: str, args: str) -> str:
 
 
 
+def _page_text(body: str) -> str:
+    """Visible text of a page: no scripts, styles or tags. Watch hashes
+    and condition checks compare THIS, so a rotating script nonce or
+    timestamp never reads as a content change (survey: changedetection)."""
+    text = re.sub(r"(?s)<(script|style)[^>]*>.*?</\1>", " ", body)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return " ".join(text.split())
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -2439,7 +2448,7 @@ class Solus:
                 self.store.watch_update(
                     w["id"], state=w["state"], next_due=time.time() + every)
         else:  # changed
-            h = hashlib.sha256(body.encode()).hexdigest()[:16]
+            h = hashlib.sha256(_page_text(body).encode()).hexdigest()[:16]
             if w["state"] is None:
                 self.store.watch_update(
                     w["id"], state=h, next_due=time.time() + every)
@@ -2466,8 +2475,7 @@ class Solus:
         is a failure to retry, never an 'unmet'."""
         every = w["every_seconds"]
         prev_met, _, prev_val = (w["state"] or "0|").partition("|")
-        text = re.sub(r"(?s)<(script|style)[^>]*>.*?</\1>", " ", body)
-        text = re.sub(r"<[^>]+>", " ", text)
+        text = _page_text(body)
         text = re.sub(r"\s+", " ", text).strip()[:6000]
         prompt = (
             "Judge one condition against the page text. Reply with only a "

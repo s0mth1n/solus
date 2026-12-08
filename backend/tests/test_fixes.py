@@ -3417,6 +3417,48 @@ def test_cron_next_matches_fields():
     assert 0 < nxt - after <= 8 * 86400
 
 
+def test_cron_named_months_and_weekdays():
+    # MON-FRI / JAN-DEC name ranges parse case-insensitively (was an
+    # int() crash swallowed as "could not read the time")
+    from solus.cron import parse_cron, cron_next
+    mins, hrs, dom, mon, dow = parse_cron("0 9 * * MON-FRI")
+    assert (mins, hrs, dow) == ({0}, {9}, {1, 2, 3, 4, 5})
+    mins, hrs, dom, mon, dow = parse_cron("0 0 1 JAN *")
+    assert (dom, mon) == ({1}, {1})
+    mins, hrs, dom, mon, dow = parse_cron("30 15 * jan-mar sun")
+    assert (mon, dow) == ({1, 2, 3}, {0})
+    after = time.time()
+    nxt = cron_next("30 9 * * TUE", after)
+    lt = time.localtime(nxt)
+    assert (lt.tm_hour, lt.tm_min, lt.tm_wday) == (9, 30, 1)
+
+
+def test_watch_add_baselines_contains_and_changed(tmp_path):
+    # a contains watch doesn't fire its first check on a pattern already
+    # there (owner is told instead), and a changed watch hashes visible
+    # text from a baseline captured at add (survey bugs 4-5)
+    from test_core import StaticServer
+    page = StaticServer("price 100 in stock")
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    out = run(tools.run_tool("watch", {"url": page.url, "mode": "contains",
+                                       "pattern": "in stock"}, ctx, app))
+    assert 'already contains "in stock"' in out
+    w = app.store.db.execute(
+        "SELECT * FROM watches WHERE mode = 'contains'").fetchone()
+    assert w["active"] == 0 and w["state"] == "1"
+    out = run(tools.run_tool("watch", {"url": page.url, "mode": "changed"},
+                             ctx, app))
+    assert "baseline" in out
+    w2 = [x for x in app.store.watch_list() if x["mode"] == "changed"][0]
+    assert w2["state"]
+    # a nonce-only change in a script tag never fires it
+    page.body = "price 100 in stock<script nonce=abc123>var x=1</script>"
+    run(app._check_watch(w2))
+    assert not any("changed" in b for k, b in app.tg.sent if k == "text")
+    page.stop(); srv.stop()
+
+
 def test_cron_lists_steps_and_sunday():
     from solus.cron import cron_next
     after = time.time()

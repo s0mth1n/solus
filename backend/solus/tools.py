@@ -2322,10 +2322,38 @@ async def _watch_add(args, ctx, app):
         url, mode, pattern or None, every, time.time() + 60, action=action,
         cooldown_seconds=max(int(args.get("cooldown_minutes") or 0), 0) * 60,
         fire_each=bool(args.get("fire_each")))
+    # one immediate baseline fetch: the owner hears what the page has NOW,
+    # a contains watch doesn't fire its first check just because the
+    # pattern was already there, and a changed watch hashes visible text
+    # from the start (survey bugs 4-5)
+    note = ""
+    try:
+        import hashlib
+
+        import httpx
+        async with httpx.AsyncClient(
+                timeout=20, follow_redirects=True,
+                headers={"User-Agent": "solus-watch/1.0"}) as c:
+            body = (await c.get(url)).text
+        if mode == "contains" and pattern:
+            if pattern.lower() in body.lower():
+                note = (f'; note: the page already contains "{pattern}"'
+                        " right now")
+                ctx.store.watch_update(wid, state="1", next_due=0, active=0)
+            else:
+                ctx.store.watch_update(wid, state="0",
+                                       next_due=time.time() + 60)
+        elif mode == "changed":
+            from .agent import _page_text
+            h = hashlib.sha256(_page_text(body).encode()).hexdigest()[:16]
+            ctx.store.watch_update(wid, state=h, next_due=time.time() + 60)
+            note = "; current page captured as the baseline"
+    except Exception:
+        pass                  # a failed baseline: the first tick sets it
     return (f"watch #{wid} set: {url} ({mode}"
             + (f" '{pattern}'" if pattern else "")
             + f", every {every // 60}min)"
-            + (f"; on fire: {action}" if action else ""))
+            + (f"; on fire: {action}" if action else "") + note)
 
 
 def _watch_stop(args, ctx, app):
