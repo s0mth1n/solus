@@ -1043,7 +1043,31 @@ class AppAPI:
         if path == "/v1/side" or path.startswith("/v1/side/"):
             return await self._side(method, path, url, writer, body)
         if path == "/v1/sessions" and method == "GET":
-            return await self._json(writer, 200, self.store.list_sessions())
+            inc = parse_qs(url.query).get("snoozed", [""])[0] == "1"
+            return await self._json(
+                writer, 200, self.store.list_sessions(include_snoozed=inc))
+        if path == "/v1/sessions/snooze" and method == "POST":
+            obj = self._parse_json(body)
+            sid = obj.get("id")
+            if not isinstance(sid, str) or not sid:
+                raise _Bad(400, "missing id")
+            try:
+                if obj.get("clear"):
+                    at = 0.0
+                elif obj.get("until") is not None:
+                    at = float(obj["until"])
+                else:
+                    at = time.time() + 60 * float(obj.get("minutes", 60))
+            except (TypeError, ValueError):
+                raise _Bad(400, "until or minutes must be a number")
+            if not obj.get("clear") and at <= time.time():
+                raise _Bad(400, "the wake time is in the past")
+            if at - time.time() > 366 * 86400:
+                raise _Bad(400, "snooze for a year at most")
+            out = self.store.snooze_session(sid, at)
+            if out is None:
+                raise _Bad(404, "no such session")
+            return await self._json(writer, 200, out)
         if path == "/v1/sessions/resume" and method == "POST":
             obj = self._parse_json(body)
             sid = obj.get("id")
@@ -1056,6 +1080,8 @@ class AppAPI:
             out = self.store.resume_session(sid)
             if out is None:
                 raise _Bad(404, "no such session")
+            self.store.clear_snooze(sid)        # opening it wakes it
+            self.store.clear_snooze("chat")
             # off the event loop: the rebuild is all SQLite work
             await asyncio.to_thread(self._reload_chat_log)
             if self.on_session_resumed is not None:
@@ -1405,6 +1431,7 @@ class AppAPI:
                     "/v1/events", "/v1/history", "/v1/history/search",
                     "/v1/history/restore", "/v1/goal", "/v1/sessions",
                     "/v1/sessions/resume", "/v1/sessions/rename",
+                    "/v1/sessions/snooze",
                     "/v1/sessions/restore",
                     "/v1/clear", "/v1/provider/models", "/v1/model-config", "/v1/fallbacks",
                     "/v1/settings/subagents", "/v1/settings/auxiliary", "/v1/device", "/v1/side", "/v1/side/message", "/v1/side/messages",
@@ -1557,6 +1584,11 @@ class AppAPI:
                 raise _Bad(e.status, str(e))
             return await self._json(writer, 200, {"ok": True, **res})
         name = parts[0]
+        if len(parts) == 2 and parts[1] == "edit" and method == "POST":
+            o = self._parse_json(body)
+            return await self._json(writer, 200, {"ok": True, **_do(
+                curator.edit_safe, name, o.get("description"),
+                o.get("body"))})
         if len(parts) == 2 and parts[1] == "update" and method == "POST":
             from . import skillimport
             try:

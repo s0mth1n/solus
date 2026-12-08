@@ -145,6 +145,12 @@ front door to the same agent loop, same chat id, same store.
   Unknown id -> 404; missing/blank id -> 400. -> {"ok": true, "resumed":
   {"id","title","message_count"}, "archived_current": {...}|null,
   "history_changed": true}
+- POST /v1/sessions/snooze {"id": str, "minutes": n | "until": epoch |
+  "clear": true}  hides a session from GET /v1/sessions until the wake
+  time (404 unknown id, 400 past time or over a year). GET
+  /v1/sessions?snoozed=1 lists them too, each with "snoozed_until". A
+  new user message in the session, resuming it, or the wake time passing
+  clears the snooze.
 - POST /v1/sessions/rename {"id": str, "title": str}  sets a session's
   title (blank title -> 400, unknown id -> 404).
 - DELETE /v1/sessions?id=<id>  soft-deletes an archived session: its
@@ -243,6 +249,10 @@ front door to the same agent loop, same chat id, same store.
   or secret-looking).
   PATCH /v1/skills/<name> {"find","replace"} swaps one exact, unique piece
   of the body (409 when find is missing or matches more than once).
+  POST /v1/skills/<name>/edit {"description"?, "body"?} edits through the
+  same size, secret and injection checks as import. A draft is edited in
+  place; an approved skill is never changed in place: the edit becomes a
+  draft marked as an update that replaces it only when approved.
   POST /v1/skills/<name>/update re-runs the same import pipeline against
   the skill's recorded origin (an imported skill only; 404 otherwise). A
   changed file lands as a DRAFT marked as an update; the approved skill is

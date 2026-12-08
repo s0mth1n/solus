@@ -636,6 +636,8 @@ class Store:
         )
         self.db.commit()
         self.vault_fts_add("message", str(cur.lastrowid), content)
+        if role == "user":
+            self.clear_snooze(session)      # an inbound message wakes it
 
     def history(self, session: str, limit: int) -> list:
         return self.db.execute(
@@ -774,7 +776,8 @@ class Store:
             self._session_meta(f"{live}-archive", rows, keep_title=True)
         self.kv_set("legacy_rekey_done", "1")
 
-    def list_sessions(self, live: str = "chat") -> dict:
+    def list_sessions(self, live: str = "chat",
+                      include_snoozed: bool = False) -> dict:
         """The live chat plus every archived session, newest activity
         first. Counts and last activity are read live from the tables."""
         self._rekey_legacy_archive(live)
@@ -803,7 +806,55 @@ class Store:
                 title = self._title_from(first)
             out.append({"id": key, "title": title, "created": lo,
                         "last_ts": hi, "message_count": n, "live": False})
+        snz = self.snoozed()
+        for r in out:
+            if r["id"] in snz:
+                r["snoozed_until"] = snz[r["id"]]
+        if not include_snoozed:
+            out = [r for r in out if r["id"] not in snz]
         return {"ok": True, "sessions": out}
+
+    # ---- snooze (survey 14): a wake-at per session in kv ----
+    _SNOOZE = "snooze:"
+
+    def snooze_session(self, key: str, wake_at: float, live: str = "chat"):
+        """Hide a session from the recent list until wake_at (epoch).
+        wake_at of 0 or less clears it. None when the session is unknown."""
+        known = {k for k, in self.db.execute("SELECT id FROM sessions")}
+        if key not in known and key != live and not self.db.execute(
+                "SELECT 1 FROM history_archive WHERE session=? LIMIT 1",
+                (key,)).fetchone():
+            return None
+        if wake_at <= 0:
+            self.kv_del(self._SNOOZE + key)
+            return {"ok": True, "id": key, "wake_at": None}
+        self.kv_set(self._SNOOZE + key, str(float(wake_at)))
+        return {"ok": True, "id": key, "wake_at": float(wake_at)}
+
+    def clear_snooze(self, key: str) -> None:
+        try:
+            if self.kv_get(self._SNOOZE + key) is not None:
+                self.kv_del(self._SNOOZE + key)
+        except Exception:
+            pass
+
+    def snoozed(self) -> dict:
+        """{session: wake_at} for live snoozes; expired ones are cleared
+        on read."""
+        out, now = {}, time.time()
+        for k, v in self.db.execute(
+                "SELECT k, v FROM kv WHERE k LIKE ?",
+                (self._SNOOZE + "%",)).fetchall():
+            key = k[len(self._SNOOZE):]
+            try:
+                at = float(v)
+            except (TypeError, ValueError):
+                at = 0.0
+            if at <= now:
+                self.kv_del(k)
+            else:
+                out[key] = at
+        return out
 
     def rename_session(self, key: str, title: str, live: str = "chat"):
         title = " ".join((title or "").split())[:120]

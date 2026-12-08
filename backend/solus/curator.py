@@ -340,6 +340,39 @@ def edit(data_dir: str, name: str, description=None, body=None) -> dict:
     return {"name": name, "state": state}
 
 
+def edit_safe(data_dir: str, name: str, description=None, body=None) -> dict:
+    """Survey 14: the owner's edit through the import-grade checks (size,
+    secret, injection). A draft is edited in place; an approved skill is
+    never changed in place: the edit lands as a new draft that replaces
+    it only when approved, so the original keeps working until then."""
+    loc = _locate(data_dir, name)
+    if not loc:
+        raise CuratorError(404, "no such skill")
+    if description is None and body is None:
+        raise CuratorError(400, "nothing to change")
+    d, state = loc
+    if state == "draft":
+        return edit(data_dir, name, description, body)
+    with open(os.path.join(d, name + ".md"), encoding="utf-8") as f:
+        meta, old_body, _err = parse_skill(f.read(), name)
+    desc = _clean_desc(description) if description is not None \
+        else meta.get("description", "")
+    new_body = body if body is not None else old_body
+    _check(name, desc, new_body)
+    dd = drafts_dir(data_dir)
+    os.makedirs(dd, exist_ok=True)
+    if not os.path.isfile(os.path.join(dd, name + ".md")) \
+            and len(_names(dd)) >= MAX_DRAFTS:
+        raise CuratorError(409, "too many drafts; delete or approve some "
+                                "first")
+    tags = re.sub(r",?\s*draft\]", "]", meta.get("tags", "[learned]"))
+    tags = tags[:-1] + ", draft]" if tags.endswith("]") else "[draft]"
+    _write(os.path.join(dd, name + ".md"), name, desc, tags,
+           _source(meta), new_body, origin=meta.get("origin", ""),
+           update_of=name)
+    return {"name": name, "state": "draft", "update_of": name}
+
+
 def patch(data_dir: str, name: str, find: str, replace: str) -> dict:
     """Replace one exact piece of the body. The match must be unique."""
     loc = _locate(data_dir, name)
@@ -449,8 +482,8 @@ def approve(data_dir: str, name: str) -> dict:
         # approved copy came from the same origin
         with open(dst, encoding="utf-8") as f:
             old_meta, _ob, _oe = parse_skill(f.read(), name)
-        if old_meta.get("origin") != meta_d.get("origin") \
-                or old_meta.get("source") != "import":
+        if (old_meta.get("origin") or "") != (meta_d.get("origin") or "") \
+                or _source(old_meta) != _source(meta_d):
             raise CuratorError(409, "a skill with that name already exists")
         text = re.sub(r"(?m)^update_of: .*\n", "", text, count=1)
     elif os.path.exists(dst) or name in _bundled_names():
