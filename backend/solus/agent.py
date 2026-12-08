@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextvars
+import faulthandler
 import json
 import os
 import re
 import secrets
+import threading
 import time
 import types
 
@@ -453,6 +455,8 @@ class Solus:
         self._worker_started: set[int] = set()  # tasks past their first step
         self._pending_steer: dict | None = None  # "which task?" outstanding
         self._log_path = os.path.join(cfg.data_dir, "log.jsonl")
+        self._loop_hb = 0.0              # monotonic pulse from the loop
+        self._loop_lag_limit = float(getattr(cfg, "loop_lag_seconds", 10))
         memfiles.seed(cfg.data_dir)
         self._boot_retry = 1.0
         self._stale_tries: dict = {}
@@ -590,10 +594,12 @@ class Solus:
         from . import modelcaps
         self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
         self._spawn(self._probe_model_caps())
+        threading.Thread(target=self._loop_watchdog_thread, daemon=True,
+                         name="loop-watchdog").start()
         loops = [self._alive_loop(), self._poll_loop(),
                  self._delivery_loop(), self._schedule_loop(),
                  self._watch_loop(), self._jobs_loop(),
-                 self._turn_reaper_loop()]
+                 self._loop_heartbeat_loop(), self._turn_reaper_loop()]
         if self.cfg.heartbeat_minutes > 0:
             loops.append(self._heartbeat_loop())
         if self.appapi is not None:
@@ -2308,6 +2314,43 @@ class Solus:
             if "disabled" not in str(llm._down_reason.get(p.name, "")):
                 return False            # a transient cool-off, not config
         return True
+
+    async def _loop_heartbeat_loop(self) -> None:
+        """A one-second pulse from inside the event loop, read by the
+        watchdog thread. Its only job is to prove the loop is still
+        scheduling."""
+        while not self._stopping:
+            self._loop_hb = time.monotonic()
+            await asyncio.sleep(1)
+
+    def _loop_watchdog_thread(self) -> None:
+        """Daemon thread outside the event loop. Dogfood 12-08: the loop
+        froze for minutes (dump intervals 15s/159s/15s/548s) while the
+        turn task stayed alive, and every in-loop defense - the cap, the
+        watchdog, the reaper - froze with it. Only a thread can still
+        act then: when the heartbeat goes stale past the limit, dump
+        every thread's stack (faulthandler) to loopdump.log next to
+        log.jsonl so the blocking call is named, and trace a loop_lag
+        line. Repeats at most every 30s during one stall."""
+        last_dump = 0.0
+        path = os.path.join(self.cfg.data_dir, "loopdump.log")
+        while not self._stopping:
+            time.sleep(2)
+            hb = self._loop_hb
+            now = time.monotonic()
+            if not hb or now - hb <= self._loop_lag_limit:
+                continue
+            if now - last_dump <= 30:
+                continue
+            last_dump = now
+            self.trace("loop_lag", lag_s=round(now - hb))
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(f"\n=== loop stalled {now - hb:.0f}s at "
+                            f"{time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
+                    faulthandler.dump_traceback(file=f)
+            except OSError:
+                faulthandler.dump_traceback()
 
     async def _turn_reaper_loop(self) -> None:
         """The watchdog's watchdog, spawned at boot and held for the

@@ -6958,3 +6958,31 @@ def test_final_check_scans_deliverable_for_secrets(tmp_path):
     clean = tmp_path / "notes.txt"
     clean.write_text("perfectly ordinary notes")
     assert _final_check("T", "b", "done.", [str(clean)]) is None
+
+
+def test_loop_watchdog_dumps_stacks_on_stall(tmp_path):
+    """The 12-08 hang froze the event loop for minutes and every in-loop
+    defense froze with it. The watchdog thread lives outside the loop:
+    a stale heartbeat must dump every thread's stack to loopdump.log
+    and trace loop_lag."""
+    import threading
+    app, srv = make_app(tmp_path, {"front": ["hi"]})
+    app._loop_lag_limit = 0.2
+    app._loop_hb = time.monotonic() - 5      # already stalled
+    t = threading.Thread(target=app._loop_watchdog_thread, daemon=True)
+    t.start()
+    path = os.path.join(app.cfg.data_dir, "loopdump.log")
+    deadline = time.time() + 10
+    body = ""
+    while time.time() < deadline:
+        if os.path.exists(path):
+            body = open(path).read()
+            if "loop stalled" in body:
+                break
+        time.sleep(0.1)
+    app._stopping = True
+    t.join(timeout=5)
+    assert "loop stalled" in body
+    assert "Current thread" in body           # faulthandler dumped stacks
+    log = open(app._log_path).read()
+    assert "loop_lag" in log

@@ -118,6 +118,7 @@ class Config:
     chain_max_hold: float = 90.0  # most time one chain may be held before
     # it is answered as it stands
     front_timeout: int = 240     # hard cap on one chat turn, seconds
+    loop_lag_seconds: float = 10  # heartbeat staleness that dumps stacks
     quiet_start: int = 23        # local hour; proactive messages hold until
     quiet_end: int = 7           # quiet_end (heartbeat only, never reminders)
     worker_timeout: int = 1800   # hard cap on one task, seconds
@@ -361,6 +362,7 @@ def load(path: str) -> Config:
         chain_hold=float(raw.get("chain_hold", 14.0)),
         chain_max_hold=float(raw.get("chain_max_hold", 90.0)),
         front_timeout=int(raw.get("front_timeout", 240)),
+        loop_lag_seconds=float(raw.get("loop_lag_seconds", 10)),
         quiet_start=int(raw.get("quiet_start", 23)),
         quiet_end=int(raw.get("quiet_end", 7)),
         worker_timeout=int(limits.get("worker_timeout", 1800)),
