@@ -255,7 +255,17 @@ def agent_edit(data_dir: str, store, which: str, op: str, text: str = "",
             del lines[i]
         else:
             lines[i] = f"- {text} [agent {stamp}]"
-    write(data_dir, key, "\n".join(lines))
+    try:
+        write(data_dir, key, "\n".join(lines))
+    except MemFileError as e:
+        if "holds at most" in str(e):
+            # the hard budget's whole point (pass 14.2): the overflow
+            # comes back to the writer as a consolidation order, in the
+            # same turn, not as a silent drop or a vague "shorten it"
+            raise MemFileError(
+                f"{FILES[key]} is full ({MAX_CHARS[key]} chars). Remove "
+                "or merge older lines with op=remove/replace, then retry.") from e
+        raise
     return {"add": "added", "replace": "updated", "remove": "removed"}[op]
 
 
