@@ -167,6 +167,9 @@ CREATE TABLE IF NOT EXISTS summary_versions (
 );
 CREATE INDEX IF NOT EXISTS idx_sumver ON summary_versions(session, id);
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(text, content='memory', content_rowid='id');
+-- the derived search index (memory rebuild step 5): pages, facts and
+-- raw messages, porter-stemmed; rebuilt from source any time
+CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(source, ref, text, tokenize='porter');
 
 CREATE TABLE IF NOT EXISTS task_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -416,6 +419,11 @@ class Store:
         self._migrate()
         self._purge_trash()             # startup: expired undo data goes
         self.db.commit()
+        # the search index is derived: an empty one (fresh install, an
+        # upgrade, a deleted db) re-derives from its sources once here
+        if not self.db.execute("SELECT 1 FROM vault_fts LIMIT 1"
+                               ).fetchone():
+            self.rebuild_vault_fts()
 
     def _open(self, path: str) -> None:
         raw = sqlite3.connect(path, check_same_thread=False)
@@ -471,11 +479,12 @@ class Store:
             return                  # straggler from before /new
         if not isinstance(content, str):
             content = json.dumps(content)
-        self.db.execute(
+        cur = self.db.execute(
             "INSERT INTO messages(session, role, content, ts) VALUES (?,?,?,?)",
             (session, role, content, time.time()),
         )
         self.db.commit()
+        self.vault_fts_add("message", str(cur.lastrowid), content)
 
     def history(self, session: str, limit: int) -> list:
         return self.db.execute(
@@ -1118,6 +1127,24 @@ class Store:
                             supersede_old = r["id"]
                             break
                         return None
+                # word-subset: one wording's content words sit entirely
+                # inside the other's - cross-path near-duplicates like
+                # "plumber 1800" vs "the plumber costs 1800" (dogfood
+                # 12-08, agent-trust write then owner write). Two+
+                # content words required so a bare keyword never merges
+                # facts; the trust guards match the overlap rule.
+                if rset and nset and rset != nset and \
+                        (nset <= rset or rset <= nset) and \
+                        min(len(nset), len(rset)) >= 2:
+                    if source in ("app", "chat"):
+                        supersede_old = r["id"]
+                        break
+                    if r["trust"] == "owner" or \
+                            (status == "tentative"
+                             and r["status"] == "confirmed"):
+                        break
+                    supersede_old = r["id"]
+                    break
         cur = self.db.execute(
             "INSERT INTO memory(kind, status, text, ts, source, trust,"
             " source_message_id) VALUES (?,?,?,?,?,?,?)",
@@ -1145,6 +1172,7 @@ class Store:
                                            f"correct: {text[:60]}")
             except Exception:
                 pass
+        self.vault_fts_add("memory", str(cur.lastrowid), text)
         return cur.lastrowid
 
     # ---- people (pass 14.1): one structured row per person ----
@@ -1241,6 +1269,15 @@ class Store:
             (kind, slug, (title or "")[:120], int(rev), time.time()))
         self.db.commit()
         self._vault_route_cache = None
+        try:
+            from . import vault
+            p = vault.read(self.data_dir, kind, slug)
+            if p:
+                self.vault_fts_add("page", f"{kind}/{slug}",
+                                   " ".join([p["title"]] + p["facts"]
+                                            + p["archived"]))
+        except Exception:
+            pass
 
     def vault_index_list(self, kind: str | None = None) -> list:
         q = "SELECT kind, slug, title, rev, updated FROM vault_pages"
@@ -1255,7 +1292,80 @@ class Store:
             "DELETE FROM vault_pages WHERE kind=? AND slug=?",
             (kind, slug))
         self.db.commit()
+        self._vault_route_cache = None
         return cur.rowcount > 0
+
+    # ---- derived FTS index over pages, facts, messages (step 5) ----
+
+    def vault_fts_add(self, source: str, ref: str, text: str) -> None:
+        """(Re)index one document. The index is derived: the memory row,
+        the page file or the message is the truth, this is a lookup."""
+        t = " ".join(str(text or "").split())[:2000]
+        if not t:
+            return
+        self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
+                        (source, str(ref)))
+        self.db.execute(
+            "INSERT INTO vault_fts(source, ref, text) VALUES (?,?,?)",
+            (source, str(ref), t))
+        self.db.commit()
+
+    def vault_fts_del(self, source: str, ref: str) -> None:
+        self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
+                        (source, str(ref)))
+        self.db.commit()
+
+    def vault_fts_search(self, query: str, limit: int = 12) -> list:
+        words = [w for w in re.findall(r"\w+", query or "")
+                 if len(w) > 2][:6]
+        if not words:
+            return []
+        fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+        try:
+            return [dict(r) for r in self.db.execute(
+                "SELECT source, ref, text, bm25(vault_fts) AS rank FROM "
+                "vault_fts WHERE vault_fts MATCH ? ORDER BY rank LIMIT ?",
+                (fts_q, int(limit)))]
+        except sqlite3.OperationalError:
+            return []
+
+    def rebuild_vault_fts(self) -> int:
+        """Drop and re-derive the whole index from its sources. Runs when
+        the index is empty (fresh or upgraded database) and on demand."""
+        self.db.execute("DELETE FROM vault_fts")
+        n = 0
+        for r in self.db.execute(
+                "SELECT id, text FROM memory WHERE superseded_by IS NULL"
+                ).fetchall():
+            self.db.execute(
+                "INSERT INTO vault_fts(source, ref, text) "
+                "VALUES ('memory', ?, ?)",
+                (str(r["id"]), " ".join(r["text"].split())[:2000]))
+            n += 1
+        for r in self.db.execute(
+                "SELECT id, content FROM messages").fetchall():
+            t = " ".join(str(r["content"]).split())[:2000]
+            if t:
+                self.db.execute(
+                    "INSERT INTO vault_fts(source, ref, text) "
+                    "VALUES ('message', ?, ?)", (str(r["id"]), t))
+                n += 1
+        try:
+            from . import vault
+            for kind, slug in vault.list_pages(self.data_dir):
+                p = vault.read(self.data_dir, kind, slug)
+                if p:
+                    body = " ".join([p["title"]] + p["facts"]
+                                    + p["archived"])
+                    self.db.execute(
+                        "INSERT INTO vault_fts(source, ref, text) "
+                        "VALUES ('page', ?, ?)",
+                        (f"{kind}/{slug}", " ".join(body.split())[:2000]))
+                    n += 1
+        except Exception:
+            pass
+        self.db.commit()
+        return n
 
     def people_render(self, limit: int = 12, chars: int = 800) -> str:
         """One line per person for the prompt, newest first, hard-capped."""
@@ -1285,6 +1395,8 @@ class Store:
             "AND pinned=0 AND superseded_by IS NULL",
             (int(new_id), vt, int(old_id)))
         self.db.commit()
+        if cur.rowcount > 0:
+            self.vault_fts_del("memory", str(int(old_id)))
         if cur.rowcount > 0 and old:
             try:
                 from . import vault
@@ -1387,13 +1499,13 @@ class Store:
             rows = rows[:limit]
             del seen
         if not rows:
-            # vault-aware fallback: a page whose title the query names
-            # still answers when SQLite FTS finds nothing (step 3)
+            # derived-index fallback: name match + BM25 over pages,
+            # facts and messages, one hop of [[links]] (step 5)
             try:
                 from . import vault
-                hits = vault.page_recall(self, query, limit)
+                hits = vault.search(self, query, content_bm25=False)
                 if hits:
-                    return hits
+                    return hits[:limit]
             except Exception:
                 pass
             return []
@@ -1435,6 +1547,7 @@ class Store:
                 "INSERT INTO memory_fts(memory_fts, rowid, text) "
                 "VALUES('delete', ?, ?)", (r["id"], old["text"]))
             self.db.execute("DELETE FROM memory WHERE id=?", (r["id"],))
+            self.vault_fts_del("memory", str(r["id"]))
         self.db.commit()
         if texts:
             try:
@@ -1791,6 +1904,7 @@ class Store:
             "INSERT INTO memory_fts(rowid, text) VALUES (?,?)",
             (mid, new_text))
         self.db.commit()
+        self.vault_fts_add("memory", str(mid), new_text)
         return self.memory_get(mid)
 
     def memory_pin(self, mid: int, pinned: bool) -> dict | None:
@@ -1813,6 +1927,7 @@ class Store:
                 "INSERT INTO memory_fts(memory_fts, rowid, text) "
                 "VALUES('delete', ?, ?)", (mid, old["text"]))
             self.db.execute("DELETE FROM memory WHERE id=?", (mid,))
+            self.vault_fts_del("memory", str(mid))
             n += 1
         self.db.commit()
         return n

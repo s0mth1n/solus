@@ -309,3 +309,34 @@ def test_dream_retire_confirmed_only_with_verified_quote(tmp_path):
     assert r2["retired"] == 0
     assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
                          (old2,)).fetchone()[0] is None
+
+
+def test_dream_caps_hold_past_five_ops(tmp_path):
+    # regression: more ops than MAX_RETIRE/MAX_DROP arrive, the caps
+    # still hold (research loop 12-08)
+    st = Store(str(tmp_path))
+    for i in range(7):
+        st.remember("fact", f"confirmed fact number {i}",
+                    status="confirmed", source="chat", trust="owner")
+        st.remember("fact", f"tentative guess number {i}",
+                    status="tentative", source="dream", trust="agent")
+    st.add_message("chat", "user",
+                   "everything about those facts was wrong")
+    mid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    st.daily_note_add("fact talk")
+    conf = [r["id"] for r in st.db.execute(
+        "SELECT id FROM memory WHERE status='confirmed'")]
+    tent = [r["id"] for r in st.db.execute(
+        "SELECT id FROM memory WHERE status='tentative'")]
+    reply = json.dumps({
+        "add": [],
+        "drop": [{"id": i, "src": mid, "quote": "was wrong"}
+                 for i in tent],
+        "retire": [{"id": i, "src": mid, "quote": "was wrong"}
+                   for i in conf]})
+    chat, _ = chatter(reply)
+    r = run(dr.dream(st, chat, today="d1"))
+    assert r["retired"] == dr.MAX_RETIRE == 5
+    assert r["dropped"] == dr.MAX_DROP == 5
+    p = dr.parse_proposal(reply)
+    assert len(p["retire"]) == 5 and len(p["drop"]) == 5

@@ -213,3 +213,91 @@ def test_git_commit_no_repo_no_git_never_raises(tmp_path):
     assert vault.git_init(str(tmp_path))
     assert vault.git_commit(str(tmp_path), "nothing") is False
     assert vault.memory_log(str(tmp_path)) == []
+
+
+# ---- memory rebuild step 5: derived FTS index + search ----
+
+def test_vault_fts_indexes_facts_and_rebuilds(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    mid = st.remember("preference", "Asha prefers filter coffee",
+                      source="chat")
+    hits = st.vault_fts_search("coffee")
+    assert any(h["source"] == "memory" and h["ref"] == str(mid)
+               for h in hits)
+    # porter stemming: "prefers" matches "preference"
+    assert st.vault_fts_search("preferred")
+    # rebuild derives the same index from the sources
+    assert st.rebuild_vault_fts() >= 1
+    assert st.vault_fts_search("coffee")
+    # a retired fact leaves the index
+    assert st.supersede(mid)
+    assert not any(h["ref"] == str(mid) and h["source"] == "memory"
+                   for h in st.vault_fts_search("coffee"))
+    # and the live row still answers
+    assert st.vault_fts_search("coffee")
+
+
+def test_vault_fts_tracks_forget_and_messages(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    mid = st.remember("fact", "the gate code is 4417", source="chat")
+    assert st.vault_fts_search("gate")
+    assert st.forget("gate code") == 1
+    assert not st.vault_fts_search("gate")
+    st.add_message("s", "user", "dinner at Malaka Spice on Friday")
+    assert any(h["source"] == "message"
+               for h in st.vault_fts_search("malaka"))
+    del mid
+
+
+def test_search_name_match_bm25_and_one_hop(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    w = vault.write(str(tmp_path), "people", "asha", "asha", "Asha",
+                    ["sister, likes [[chalk-point]] hikes"])
+    st.vault_index_upsert("people", "asha", "Asha", w["revision"])
+    w2 = vault.write(str(tmp_path), "projects", "chalk-point",
+                     "chalk-point", "Chalk Point",
+                     ["trail marathon in March"])
+    st.vault_index_upsert("projects", "chalk-point", "Chalk Point",
+                          w2["revision"])
+    # name match answers from the page
+    out = vault.search(st, "what do we know about Asha?")
+    assert any("hikes" in line for line in out)
+    # one hop: the linked page's fact rides along
+    assert any("marathon" in line for line in out)
+    # BM25 finds facts even without a page title match
+    st.remember("fact", "the kombucha SCOBY lives on the top shelf",
+                source="chat")
+    assert any("SCOBY" in line
+               for line in vault.search(st, "where is the scoby"))
+    # abstains when nothing scores
+    assert vault.search(st, "zzzqqq nonexistent") == []
+
+
+def test_search_caps_output(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    facts = [f"fact number {i} " + "x" * 200 for i in range(30)]
+    w = vault.write(str(tmp_path), "projects", "big", "big", "Big", facts)
+    st.vault_index_upsert("projects", "big", "Big", w["revision"])
+    out = vault.search(st, "big")
+    assert out
+    assert sum(len(line) for line in out) <= 2400
+
+
+def test_cas_revisions_are_monotonic_not_mtime(tmp_path):
+    # two writes inside one filesystem mtime tick still get distinct
+    # revisions, so a stale writer always conflicts (research-loop
+    # report 12-08: mtime_ns revisions could collide)
+    d = str(tmp_path)
+    w1 = vault.write(d, "people", "asha", "asha", "Asha", ["fact one"])
+    w2 = vault.write(d, "people", "asha", "asha", "Asha", ["fact two"],
+                     revision=w1["revision"])
+    assert w2["revision"] == w1["revision"] + 1
+    p = vault.read(d, "people", "asha")
+    assert p["revision"] == w2["revision"] and p["rev"] == 2
+    with pytest.raises(vault.ConflictError):
+        vault.write(d, "people", "asha", "asha", "Asha", ["stale"],
+                    revision=w1["revision"])

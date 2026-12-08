@@ -324,3 +324,36 @@ def test_remember_tool_turn_runs_supersede_check(tmp_path):
         (old,)).fetchone()
     assert row["superseded_by"] is not None and row["valid_to"]
     srv.stop()
+
+
+def test_cross_path_subset_supersede(tmp_path):
+    # dogfood 12-08: "plumber 1800" arrived twice via two paths
+    # (agent-trust tool write, then the owner's chat wording) and both
+    # rows stayed live. The owner's wording retires the agent row.
+    st = Store(str(tmp_path))
+    old = st.remember("fact", "the plumber costs 1800",
+                      source="dream", trust="agent")
+    new = st.remember("fact", "plumber 1800", source="chat",
+                      trust="owner")
+    assert old and new and new != old
+    row = st.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?", (old,)).fetchone()
+    assert row["superseded_by"] == new
+    # the other direction holds too: a later agent-trust superset
+    # retires its own earlier subset row
+    a1 = st.remember("fact", "rajesh dentist", source="dream",
+                     trust="agent")
+    a2 = st.remember("fact", "rajesh dentist appointment friday",
+                     source="dream", trust="agent")
+    if a2:
+        assert st.db.execute(
+            "SELECT superseded_by FROM memory WHERE id=?",
+            (a1,)).fetchone()["superseded_by"] == a2
+    # but an outside wording never retires the owner's own row
+    o = st.remember("fact", "wifi password is bluefox", source="chat",
+                    trust="owner")
+    d = st.remember("fact", "wifi password", source="dream",
+                    trust="agent")
+    assert d is None or st.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?",
+        (o,)).fetchone()["superseded_by"] in (None, 0)

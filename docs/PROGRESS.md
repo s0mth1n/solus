@@ -40,7 +40,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | 2 | Dream pass: confirmed rows only, source msg id + verbatim quote, archive never delete | done (87ba286) |
 | 3 | Markdown entity vault + SQLite rows as WAL/index, single writer CAS | done (8471f89, 07a6813, 2ce99f3) |
 | 4 | Git versioning per dream pass, /memory-log, /memory-restore | done (ca383c3) |
-| 5 | One derived FTS5 (porter) index, ~600 tok cap, abstain on no score | queued |
+| 5 | One derived FTS5 (porter) index, ~600 tok cap, abstain on no score | done |
 | 6 | Prompt order: stable blocks first, volatile recall last | done (3ce349f) |
 | 7 | Cursor-based consolidator, never ingests own output | queued |
 | 8 | Injection scan on memory writes | queued |

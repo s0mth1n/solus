@@ -76,12 +76,15 @@ def _fmt_fact(text: str, src: int | None = None,
 
 
 def render(pid: str, kind: str, title: str, facts: list,
-           aliases: list | None = None, archived: list | None = None) -> str:
+           aliases: list | None = None, archived: list | None = None,
+           rev: int = 1) -> str:
     """The whole page text from its parts. facts are (text, src, day)
     tuples or plain strings; [[links]] inside fact text are kept.
     archived bullets sit under their own heading: history stays on the
-    page, out of the live facts."""
-    lines = ["---", f"id: {pid}", f"kind: {kind}"]
+    page, out of the live facts. rev is the page's monotonic revision:
+    it lives in the frontmatter so CAS never depends on the
+    filesystem's mtime resolution."""
+    lines = ["---", f"id: {pid}", f"kind: {kind}", f"rev: {int(rev)}"]
     for a in (aliases or [])[:8]:
         a = " ".join(str(a).split())[:60]
         if a:
@@ -107,7 +110,8 @@ def parse(text: str) -> dict:
     """Split a page into frontmatter and fact bullets. Tolerant: a page
     the owner edited by hand still reads."""
     out = {"id": "", "kind": "", "aliases": [], "updated": "",
-           "title": "", "facts": [], "links": [], "archived": []}
+           "rev": 0, "title": "", "facts": [], "links": [],
+           "archived": []}
     t = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     body = t
     if t.startswith("---\n"):
@@ -122,6 +126,11 @@ def parse(text: str) -> dict:
                     out["aliases"].append(v)
                 elif k in ("id", "kind", "updated"):
                     out[k] = v
+                elif k == "rev":
+                    try:
+                        out["rev"] = int(v)
+                    except ValueError:
+                        pass
             body = t[end + 5:]
     in_archive = False
     for ln in body.split("\n"):
@@ -146,8 +155,10 @@ def _BULLET(s: str):
 
 
 def read(data_dir: str, kind: str, slug: str) -> dict | None:
-    """The parsed page plus its revision (mtime ns), or None when the
-    page does not exist. Never raises on bad bytes."""
+    """The parsed page plus its revision, or None when the page does
+    not exist. Never raises on bad bytes. The revision is the
+    frontmatter rev counter (monotonic per page); a legacy page with
+    no rev falls back to mtime ns so it can still be written once."""
     path = page_path(data_dir, kind, slug)
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -155,7 +166,7 @@ def read(data_dir: str, kind: str, slug: str) -> dict | None:
     except OSError:
         return None
     p = parse(text)
-    p["revision"] = os.stat(path).st_mtime_ns
+    p["revision"] = p["rev"] if p["rev"] else os.stat(path).st_mtime_ns
     return p
 
 
@@ -167,22 +178,26 @@ def write(data_dir: str, kind: str, slug: str, pid: str, title: str,
     read() returned: when the page moved on since, this is a conflict,
     not a silent overwrite. Returns the new revision and path."""
     path = page_path(data_dir, kind, slug)
-    text = render(pid, kind, title, facts, aliases,
-                  archived)[:MAX_PAGE_CHARS]
     with _WRITE_LOCK:
-        try:
-            cur = os.stat(path).st_mtime_ns
-        except OSError:
-            cur = None
-        if revision is not None and cur is not None and cur != revision:
+        cur = read(data_dir, kind, slug)   # None when the page is new
+        cur_rev = cur["revision"] if cur else None
+        if revision is not None and cur_rev is not None \
+                and cur_rev != revision:
             raise ConflictError(f"{kind}/{slug} changed since it was read")
+        # the revision is a monotonic counter in the frontmatter, never
+        # the mtime: two writes inside one filesystem tick still get
+        # distinct revisions, so a stale writer always conflicts
+        legacy = cur is not None and not cur["rev"]
+        new_rev = 1 if cur is None or legacy else cur["rev"] + 1
+        text = render(pid, kind, title, facts, aliases,
+                      archived, rev=new_rev)[:MAX_PAGE_CHARS]
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(text)
         os.replace(tmp, path)           # atomic on the same filesystem
-        rev = os.stat(path).st_mtime_ns
-    return {"revision": rev, "path": path, "kind": kind, "slug": slug}
+    return {"revision": new_rev, "path": path, "kind": kind,
+            "slug": slug}
 
 
 def _normf(text: str) -> str:
@@ -337,6 +352,111 @@ def page_recall(store, query: str, limit: int = 4) -> list:
         if len(out) >= limit:
             break
     return out[:limit]
+
+
+def search(store, query: str, char_cap: int = 2400,
+           content_bm25: bool = True) -> list:
+    """Derived-index recall (memory rebuild step 5): name match, then
+    BM25 over one porter-stemmed FTS5 index of pages, facts and raw
+    messages, then one hop of each hit page's [[links]]. char_cap is
+    ~600 tokens. Abstains ([]) when nothing scores: a wrong hit is
+    worse than none. The index is rebuildable from the sources, so this
+    never mutates anything. Idea: picoclaw's seahorse-memory hybrid
+    retrieval and Basic Memory's markdown-entity search, keyword-only
+    (OpenClaw's keyword fallback) - no embeddings.
+
+    content_bm25=False is the recall-fallback mode: only pages whose
+    title the query names (plus one hop) answer. Content-level BM25
+    over facts and messages stays out of recall so a dropped fact or a
+    stale chat line can never resurface in a prompt; it remains
+    available here for the consolidator and other internal readers."""
+    q = query or ""
+    out, seen = [], set()
+    hops = []
+
+    def push(text, tag=""):
+        t = " ".join(str(text or "").split())
+        if not t or t in seen:
+            return
+        seen.add(t)
+        out.append(t + tag)
+
+    words = [w for w in re.findall(r"\w+", q.lower()) if len(w) > 2]
+    # 1. name match: a page whose title the query names answers first
+    if words:
+        for pg in store.vault_index_list():
+            hay = re.sub(r"[^a-z0-9 ]", " ", (pg["title"] or "").lower())
+            if not any(w in hay.split() for w in words):
+                continue
+            cur = read(store.data_dir, pg["kind"], pg["slug"])
+            if not cur:
+                continue
+            tag = f" [{cur['updated']}]" if cur["updated"] else ""
+            for f in cur["facts"][:8]:
+                push(f, tag)
+            hops.append(cur)
+    # 2. BM25 over the derived index (facts and raw messages too)
+    for hit in content_bm25 and store.vault_fts_search(q, 12) or []:
+        src, ref = hit["source"], hit["ref"]
+        try:
+            if src == "memory":
+                r = store.db.execute(
+                    "SELECT text, ts, status FROM memory WHERE id=? AND "
+                    "superseded_by IS NULL", (int(ref),)).fetchone()
+                if not r:
+                    continue
+                tag = ""
+                if r["ts"]:
+                    tag = " [%s]" % time.strftime(
+                        "%Y-%m-%d", time.localtime(r["ts"]))
+                push(r["text"] + (" (tentative)"
+                                  if r["status"] == "tentative" else ""),
+                     tag)
+            elif src == "page":
+                kind, _, slug = ref.partition("/")
+                cur = read(store.data_dir, kind, slug)
+                if not cur:
+                    continue
+                tag = f" [{cur['updated']}]" if cur["updated"] else ""
+                for f in cur["facts"][:6]:
+                    push(f, tag)
+                hops.append(cur)
+            else:  # message: a raw line, trimmed, dated
+                r = store.db.execute(
+                    "SELECT content, ts FROM messages WHERE id=?",
+                    (int(ref),)).fetchone()
+                if not r:
+                    continue
+                tag = ""
+                if r["ts"]:
+                    tag = " [%s]" % time.strftime(
+                        "%Y-%m-%d", time.localtime(r["ts"]))
+                push(str(r["content"])[:240], tag)
+        except (ValueError, KeyError):
+            continue
+    # 3. one hop: pages the hit pages link to. A [[link]] is a bare
+    # slug, so its kind comes from the index, not the linking page
+    by_slug = {}
+    if hops:
+        for pg in store.vault_index_list():
+            by_slug.setdefault(pg["slug"], pg)
+    for cur in hops:
+        for slug in cur["links"][:3]:
+            pg = by_slug.get(slug)
+            nxt = read(store.data_dir, pg["kind"], slug) if pg else None
+            if not nxt:
+                continue
+            tag = f" [{nxt['updated']}]" if nxt["updated"] else ""
+            for f in nxt["facts"][:2]:
+                push(f, tag)
+    # 4. ~600-token cap (4 chars per token), whole lines only
+    res, used = [], 0
+    for line in out:
+        if used + len(line) > char_cap:
+            break
+        res.append(line)
+        used += len(line)
+    return res
 
 
 def sync_person(store, name: str) -> bool:
