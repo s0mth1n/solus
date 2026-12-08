@@ -127,7 +127,7 @@ def test_approved_tool_failure_is_spoken(tmp_path):
 
     async def go():
         asyncio.ensure_future(app.handle(
-            {"text": "check the challan when pigs fly",
+            {"text": "check the challan tomorrow when pigs fly",
              "message_id": 1}))
         for _ in range(200):
             if _cards(app):

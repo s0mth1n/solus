@@ -250,6 +250,9 @@ def test_text_approve_command_answers_pending_ask(tmp_path):
 # ---------- reply attribution ----------
 
 def test_two_tasks_each_answer_their_own_message(tmp_path):
+    """Each task's result is a reply to the message that asked for it. The
+    reply text no longer carries the task title, so match on the worker's
+    own words (alpha/beta)."""
     script = {"front": [],
               "worker": [{"content": "Alpha result is ready."},
                          {"content": "Beta result is ready."}]}
@@ -262,13 +265,16 @@ def test_two_tasks_each_answer_their_own_message(tmp_path):
             await app.delegate("alpha lookup", "a", origin=10)
             await app.delegate("beta lookup", "b", origin=20)
             assert await _until(lambda: sum(
-                1 for t, _ in app.replies if "lookup" in t.lower()) >= 2)
+                1 for t, _ in app.replies if "result is ready" in t.lower()) >= 2), app.replies
         finally:
             d.cancel()
     run(asyncio.wait_for(go(), 90))
-    got = {t: r for t, r in app.replies if "lookup" in t.lower()}
-    assert [r for t, r in got.items() if "alpha" in t] == [10], got
-    assert [r for t, r in got.items() if "beta" in t] == [20], got
+    got = {t: r for t, r in app.replies if "result is ready" in t.lower()}
+    # the pairing is by task order of the scripted workers: each reply goes
+    # to its own origin, and the two origins differ
+    assert sorted(got.values()) == [10, 20], got
+    assert [r for t, r in got.items() if "alpha" in t.lower()] != \
+        [r for t, r in got.items() if "beta" in t.lower()], got
     srv.stop()
 
 

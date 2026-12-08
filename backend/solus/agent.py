@@ -3239,7 +3239,8 @@ class Solus:
         if len(text) > 300:
             return "error: schedule text is capped at 300 characters"
         _turn = _TURN_TEXT.get() or ""
-        if task_id is None and _turn and not _TIME_ASK.search(_turn):
+        if task_id is None and _turn and not (_TIME_ASK.search(_turn)
+                                               or _TIME_IMPERATIVE.search(_turn)):
             # no reminder cue in his message: no schedule and no card
             # (owner ruling 12-09: "chai break, back in 20" fired one)
             self.trace("schedule_not_asked", when=when[:40])
@@ -6157,6 +6158,12 @@ class Solus:
                 # never leave the owner on read: empty completions happen
                 self.trace("empty_reply")
                 reply = "Couldn't start that. Say it again?"
+            if reply and not delegated:
+                from . import style as _style
+                styled = _style.clean_reply(reply, _TURN_TEXT.get() or "")
+                if styled != reply:
+                    self.trace("style_cleaned", before=len(reply))
+                    reply = styled
             if reply and not delegated and _THIRD_PERSON.search(reply):
                 fixed = await self._second_person(reply)
                 if fixed != reply:
@@ -10622,6 +10629,17 @@ _TIME_ASK = re.compile(
     r"(?i)\b(remind|reminder|schedule|ping me|alert me|notify me|nudge|"
     r"wake me|message me|alarm|timer|follow ?up|every|daily|weekly|"
     r"monthly|cron)\b")
+# an imperative with a clock time or a date also asks ("call suresh
+# tomorrow at 9pm", "text mom at 6"); a bare duration or a status line
+# ("back in 20") does not
+_TIME_IMPERATIVE = re.compile(
+    r"(?i)\b(call|text|email|mail|message|ping|ring|tell|book|send|buy|pay|"
+    r"submit|renew|file|pick up|meet|visit|follow ?up|check|cancel|order|"
+    r"make it|move it|change it|push it|set it|shift it|reschedule)\b"
+    r"[^.!?\n]{0,80}\b(tomorrow|tonight|today|\d{1,2}(?::\d{2})? ?(?:am|pm)|"
+    r"at \d{1,2}(?::\d{2})?|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+    r"next (?:mon|tues|wednes|thurs|fri|satur|sun)day|next week|"
+    r"\d{1,2}(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))")
 
 
 def _task_label(title: str) -> str:

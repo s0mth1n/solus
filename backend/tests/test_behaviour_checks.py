@@ -19,3 +19,14 @@ def test_i1_reminder_ack_names_time_and_what(tmp_path):
     assert acks and re.search(r"\d{1,2}:\d{2} [AP]M", acks[0]) \
         and "call surat" in acks[0], app.tg.sent
     srv.stop()
+
+
+def test_g2_no_praise_opener_no_emoji_no_headers():
+    from solus.style import clean_reply
+    assert clean_reply("Great question! The answer is 42.") == "The answer is 42."
+    assert clean_reply("Absolutely! Sure thing. Done.") == "Done."
+    assert clean_reply("Done \U0001F389", "ok") == "Done"
+    assert clean_reply("Done \U0001F389", "nice \U0001F389") == "Done \U0001F389"
+    assert clean_reply("## Plan\n**First** step") == "Plan\nFirst step"
+    assert clean_reply("Sure") == "Sure"      # never empties a reply
+    assert clean_reply("Sure, I can do that.") == "I can do that."
