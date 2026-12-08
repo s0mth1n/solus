@@ -7037,3 +7037,88 @@ def test_auto_remember_skips_questions(tmp_path):
     app, srv = make_app(tmp_path, {"front": ["hi"]})
     run(app._auto_remember("who do i call about tablecraft deliveries?"))
     assert not app.store.recall("tablecraft")
+
+
+def test_auto_remember_retries_pending_after_failure(tmp_path):
+    """dogfood 12-08 M1: a fact in app_history never reached memory.
+    Congested providers made the extraction fail and the fact dropped
+    silently; failed extractions now queue and retry on the next pass."""
+    app, srv = make_app(tmp_path, {"front": []})
+    calls = []
+
+    async def flaky(text):
+        calls.append(text)
+        if len(calls) <= 2:
+            raise AllProvidersDown(0.01)
+        return {"content": "fact: crux api budget cap is 800 rupees a month"}
+    app._auto_remember_call = flaky
+    run(app._auto_remember("crux api budget cap is 800 rupees a month"))
+    assert not app.store.recall("crux")          # first attempt dropped
+    run(app._auto_remember("mom lands Sunday"))  # next pass drains queue
+    assert any("800 rupees" in t for t in app.store.recall("crux"))
+
+
+def test_remember_merges_reworded_facts(tmp_path):
+    """dogfood 12-08 M2: the same fact landed 2-3x when reworded."""
+    app, srv = make_app(tmp_path, {"front": []})
+    st = app.store
+    st.remember("fact", "Mom's flight lands 6pm Sunday, Indigo 6E2114",
+                source="chat")
+    st.remember("fact", "Mom's Indigo flight 6E2114 lands 6pm Sunday",
+                source="chat")
+    st.remember("fact", "B-roll for the workshop video is enough",
+                source="chat")
+    st.remember("fact", "B-roll is enough for the workshop video",
+                source="chat")
+    rows = st.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    texts = [r["text"] for r in rows]
+    assert len([t for t in texts if "6E2114" in t]) == 1
+    assert len([t for t in texts if "B-roll" in t]) == 1
+    # one-token swaps are different facts, never merged
+    st.remember("fact", "Dad's flight lands 6pm Sunday, Indigo 6E2114",
+                source="chat")
+    rows = st.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    assert len([r["text"] for r in rows if "6E2114" in r["text"]]) == 2
+
+
+def test_long_chat_memory_write_shape(tmp_path):
+    """dogfood 12-08 M1+M2 shape: a 103-item chat with 6 planted facts,
+    some reworded on repeat. Every fact must land exactly once."""
+    app, srv = make_app(tmp_path, {"front": []})
+    planted = {
+        5: "crux api budget cap is 800 rupees a month",
+        20: "Mom's flight lands 6pm Sunday, Indigo 6E2114",
+        41: "B-roll for the workshop video is enough",
+        60: "dentist appointment moved to Friday 4pm",
+        78: "Mom's Indigo flight 6E2114 lands 6pm Sunday",   # reworded
+        95: "Ravi handles tablecraft deliveries",
+    }
+
+    async def extract(text):
+        return {"content": f"fact: {text}"}
+    app._auto_remember_call = extract
+    msgs = []
+    for i in range(103):
+        msgs.append(planted.get(i, f"random chatter line {i} about stuff"))
+    # one planted message fails extraction twice first (congestion), the
+    # queue must recover it
+    calls = {"n": 0}
+
+    async def flaky(text):
+        calls["n"] += 1
+        if text == planted[5] and calls["n"] <= 2:
+            raise AllProvidersDown(0.01)
+        return {"content": f"fact: {text}"}
+    app._auto_remember_call = flaky
+    for m in msgs:
+        run(app._auto_remember(m))
+    rows = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    texts = [r["text"] for r in rows]
+    assert any("800 rupees" in t for t in texts)         # M1: recovered
+    assert len([t for t in texts if "6E2114" in t]) == 1  # M2: merged
+    assert len([t for t in texts if "B-roll" in t]) == 1
+    assert any("dentist" in t for t in texts)
+    assert any("tablecraft" in t for t in texts)

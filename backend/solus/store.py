@@ -1036,6 +1036,12 @@ class Store:
                     (kind, time.time() - 48 * 3600)):
                 rt = _fact_key(r["text"])
                 rt_len = len(_fact_norm(r["text"]))
+                if rt and set(nt.split()) == set(rt.split()):
+                    if source in ("app", "chat") and nt != rt:
+                        # same words, his new order: his wording stands
+                        supersede_old = r["id"]
+                        break
+                    return None          # pure reorder still collapses
                 if rt and (nt in rt or rt in nt) and (
                         min(nt_len, rt_len) / max(nt_len, rt_len) > 0.6
                         or min(nt_len, rt_len) >= 15):
@@ -1061,6 +1067,26 @@ class Store:
                         supersede_old = r["id"]
                         break
                     return None
+                # the same fact worded another way (shuffled order, light
+                # edits): token overlap on the normalized shapes catches
+                # what substring matching misses (dogfood 12-08 M2).
+                # 0.8 keeps one-token swaps ("mom's flight" vs "dad's
+                # flight") distinct.
+                rset, nset = set(rt.split()), set(nt.split())
+                if rset and nset and rset != nset:
+                    ov = len(nset & rset) / len(nset | rset)
+                    if ov >= 0.8:
+                        if len(nt) > len(rt):
+                            if source in ("app", "chat"):
+                                supersede_old = r["id"]
+                                break
+                            if r["trust"] == "owner" or \
+                                    (status == "tentative"
+                                     and r["status"] == "confirmed"):
+                                break
+                            supersede_old = r["id"]
+                            break
+                        return None
         cur = self.db.execute(
             "INSERT INTO memory(kind, status, text, ts, source, trust,"
             " source_message_id) VALUES (?,?,?,?,?,?,?)",

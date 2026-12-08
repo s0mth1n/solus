@@ -3251,7 +3251,7 @@ class Solus:
               "they like or dislike, projects, people). Reply with up "
               "to 3 lines, each 'kind: fact' where kind is fact, "
               "preference or project. If nothing is durable, reply "
-              "exactly NOTHING.\n\n" + text[:600]}],
+              "exactly NOTHING.\n\n" + text[:1500]}],
             max_tokens=120, light=True, task="memory", background=True)
 
     async def _auto_remember(self, text: str, msg_id: int | None = None
@@ -3264,6 +3264,25 @@ class Solus:
                 r"are|do|does|did|can|could|should|would)\b", q):
             # a question retrieves, it never writes (dogfood 12-08 T2)
             return
+        if not getattr(self, "_ar_draining", False):
+            # failed extractions queue up (congested providers dropped
+            # them silently before - dogfood 12-08 M1); the next turn's
+            # pass retries them first
+            try:
+                pend = json.loads(self.store.kv_get(
+                    "auto_remember_pending", "[]") or "[]")
+            except ValueError:
+                pend = []
+            if pend:
+                self.store.kv_set("auto_remember_pending", "[]")
+                self._ar_draining = True
+                for p in pend[-20:]:
+                    try:
+                        await self._auto_remember(
+                            p.get("text", ""), p.get("msg_id"))
+                    except Exception:
+                        pass
+                self._ar_draining = False
         try:
             out = None
             for attempt in range(2):
@@ -3307,6 +3326,16 @@ class Solus:
                 self.trace("auto_remember", kind=kind, text=fact[:60])
         except Exception as e:
             self.trace("auto_remember_error", error=str(e)[:120])
+            if not getattr(self, "_ar_draining", False):
+                try:
+                    pend = json.loads(self.store.kv_get(
+                        "auto_remember_pending", "[]") or "[]")
+                    pend.append({"text": (text or "")[:1500],
+                                 "msg_id": msg_id})
+                    self.store.kv_set("auto_remember_pending",
+                                      json.dumps(pend[-20:]))
+                except Exception:
+                    pass
 
     async def _roll_summary(self, session: str = CHAT_SESSION,
                             chunk: int | None = None) -> bool:
