@@ -14,7 +14,7 @@ Updated at the end of every batch. Provenance and licences per feature: docs/PRO
 | G1 | Factual questions answered from model memory, no web_search | done (07784e1) |
 | G2 | File deliverables produced inline, no real artifact | done (07784e1) |
 | G3 | Watch intent got a chat non-answer | done (07784e1) |
-| G4 | Mid-build context isolation: new request answered with build content | queued |
+| G4 | Mid-build context isolation: new request answered with build content | done (e2c4ef9) |
 | T1 | Supersede-job: Fleetline -> Crux, current answer must be Crux | queued (baseline case) |
 | T1b | Supersede-city: Goa -> back in Pune, answer Pune | queued (baseline case) |
 | T2 | Multihop recall: person + number + project in one answer (was: question misread as note) | done (faffd6f) |
