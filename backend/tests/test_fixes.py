@@ -7165,3 +7165,24 @@ def test_loop_watchdog_dumps_task_stacks_when_turn_starves(tmp_path):
     assert "turn stale" in body and "loop fresh" in body
     log = open(app._log_path).read()
     assert "turn_stale_loop_fresh" in log
+
+
+def test_report_relay_keeps_could_not_verify(tmp_path):
+    """prompt change 13: a price marked 'could not verify' in the
+    worker's report must reach the owner as unverified, never as fact."""
+    from solus.agent import _report_reply
+    rep = ("Final report: The GSTR-3B late fee could not verify after "
+           "checking 3 sources. The workshop csv is attached.\n"
+           "Sources: https://example.com/a")
+    out = _report_reply(rep)
+    assert "could not verify" in out
+    assert "Rs 200" not in out and "₹200" not in out
+
+
+def test_reply_style_rule_in_prompts():
+    """prompt change 14: outcome in one line, no invented causes, every
+    done-claim cites the tool result."""
+    from solus import prompts
+    assert "give the outcome in one line" in prompts.FRONT
+    assert "cause is unclear" in prompts.FRONT
+    assert 'a "could not verify" stays "could not verify"' in prompts.WORKER
