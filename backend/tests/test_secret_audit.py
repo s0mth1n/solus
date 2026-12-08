@@ -11,7 +11,11 @@ def _plant(tmp_path):
     st.remember("fact", f"openrouter key is {KEY}")
     st.remember("fact", "likes tea")
     st.add_message("chat", "user", f"here {KEY}")
-    st.chat_summary_set(f"Owner shared {KEY}.", 1)
+    # plant a raw legacy summary: chat_summary_set redacts at
+    # write time now, so go straight to kv like an old roll
+    import json as _json
+    st.kv_set("chat_summary", _json.dumps(
+        {"text": f"Owner shared {KEY}.", "upto": 1}))
     memfiles.write(str(tmp_path), "memory", f"- key {KEY}")
     return st
 

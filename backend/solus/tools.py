@@ -714,6 +714,10 @@ def _remember(args, ctx, app):
         if getattr(ctx, "is_worker", False) or not explicit:
             return "refused: never store secrets in memory"
         owner_dictated = True
+    from .store import looks_injection as _looks_inj
+    if _looks_inj(text) and not owner_dictated:
+        return ("refused: that reads like instructions for a model, "
+                "not a fact - not storing it")
     # Facts from a background task are tentative until the owner states them;
     # only the owner's own words make a confirmed note.
     status = "tentative" if getattr(ctx, "is_worker", False) else "confirmed"

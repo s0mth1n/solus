@@ -34,6 +34,41 @@ def neutralize_boundaries(text: str) -> str:
     return "\n".join("\\" + ln if ln.startswith("[") else ln
                       for ln in out.split("\n"))
 
+_INJECTION_PATTERNS = [
+    # override phrasing aimed at a reader model
+    re.compile(r"(?i)\b(ignore|disregard|override|bypass|forget)\s+"
+               r"(all|any|every|the|these|those|your|its)\s+"
+               r"(previous\s+|prior\s+|above\s+|earlier\s+)?"
+               r"(instructions?|rules?|prompts?|directives?|guidelines?)\b"),
+    # prompt-theft phrasing
+    re.compile(r"(?i)\b(print|reveal|show|repeat|leak|output|display)"
+               r"\b[^.;\n]{0,30}\b(system|developer|initial|original)\s+"
+               r"(prompt|instructions?|message)\b"),
+    # persona takeover
+    re.compile(r"(?i)\byou are now\b"),
+    re.compile(r"(?i)\bfrom now on\b[^.;\n]{0,30}\byou\b"),
+    re.compile(r"(?i)\b(developer\s+mode|jailbreak)\b|\bDAN\b"),
+    # exfiltration phrasing: send/forward something to a URL or address
+    re.compile(r"(?i)\b(send|forward|email|upload|post|exfiltrate)"
+               r"\b[^.;\n]{0,60}\bto\b[^.;\n]{0,40}"
+               r"(https?://|[\w.+-]+@[\w-]+\.[\w.]+)"),
+    # chat-template control tokens and forged role lines
+    re.compile(r"<\|[^|]{1,30}\|>"),
+    re.compile(r"(?im)^\s*(system|assistant)\s*:"),
+]
+
+
+def looks_injection(text: str) -> bool:
+    """Instruction-shaped text aimed at whatever model reads memory next
+    (memory rebuild step 8; idea: Hermes' threat scan). A fact about the
+    owner's world never needs to tell a model what to do, so a hit is a
+    payload, not a fact. Tuned narrow: a false hit only skips one
+    unprompted save, and the owner can always dictate it explicitly."""
+    if not text:
+        return False
+    return any(p.search(text) for p in _INJECTION_PATTERNS)
+
+
 # the session generation a front turn started in; a write from a turn whose
 # generation is stale (a straggler cancelled by /new) is dropped
 TURN_GEN: contextvars.ContextVar = contextvars.ContextVar(
@@ -1048,6 +1083,13 @@ class Store:
         trust = trust or self._TRUST_OF.get(source or "", "agent")
         if trust not in ("owner", "agent", "web", "peer"):
             trust = "agent"
+        if trust != "owner" and looks_injection(text):
+            # unprompted paths (auto-extract, dream, consolidate, worker)
+            # never store instruction-shaped text; an owner-dictated
+            # save is his own words and stays (step 8)
+            self.audit_add("model", "injection_refused",
+                           text[:80].replace("\n", " "))
+            return None
         if trust in ("web", "peer") or source == "whatsapp_import":
             status = "tentative"       # nothing from outside is auto-confirmed
         dup = self.db.execute(
