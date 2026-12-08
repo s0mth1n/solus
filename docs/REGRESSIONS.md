@@ -1,0 +1,11 @@
+# Regression list (bug -> pinned test)
+Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs the full suite against docs/regress_baseline.json.
+
+| bug | pinned test |
+|---|---|
+| K3 same-message chat+tool dual write, bolero insurance dedupe | backend/tests/test_worker_w3.py (k3 repro) |
+| C9 "next monday" resolved to wrong date | backend/tests/test_a4_a5_c9.py |
+| A4 reply speaks of owner in third person | backend/tests/test_a4_a5_c9.py |
+| A5 two questions where one is the bar | backend/tests/test_a4_a5_c9.py |
+| shell isolation, secret paths, pipe-to-interpreter | backend/tests/test_shell_isolation.py |
+| unknown binary or wrapper must be consent tier | backend/tests/test_shell_isolation.py |
