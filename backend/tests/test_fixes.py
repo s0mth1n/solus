@@ -2069,8 +2069,10 @@ def test_galaxy_message_never_revises_nothing_task(tmp_path):
 
 
 def test_doc_task_done_with_no_file_retries_then_fails(tmp_path):
+    # a pdf is named: text-only is a failure. (Run10 D2: with no file
+    # named, the text answer is delivered; see test_run10.)
     front = [_deleg("Pixel 10 vs OnePlus 15 comparison",
-                    "Pixel 10 vs OnePlus 15 including prices"),
+                    "Pixel 10 vs OnePlus 15 including prices as a pdf"),
              {"content": "On it."}]
     worker = [{"content": "Here is the comparison in text."},
               {"content": "Still just text."}]
@@ -2080,7 +2082,7 @@ def test_doc_task_done_with_no_file_retries_then_fails(tmp_path):
     async def go():
         d = asyncio.create_task(app._delivery_loop())
         try:
-            await app.handle({"text": "Pixel 10 vs OnePlus 15 with prices",
+            await app.handle({"text": "Pixel 10 vs OnePlus 15 with prices, pdf",
                               "message_id": 930})
             await asyncio.sleep(3)
         finally:

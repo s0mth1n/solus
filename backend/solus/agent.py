@@ -7567,7 +7567,13 @@ class Solus:
                         "not a PDF.",
                         _retry=True,
                         max_steps=max_steps, timeout=timeout)
-                status, text = "failed", "no pdf was produced"
+                if not re.search(r"(?i)\bpdf\b", f"{title} {brief}") \
+                        and text and len(text.strip()) >= 80 \
+                        and not _is_generic_ack(text) \
+                        and not re.match(r"\w*(Error|Exception)\b:", text):
+                    status = "done"  # no file named: the text is the result
+                else:
+                    status, text = "failed", "no pdf was produced"
             if status == "done" and not real \
                     and not getattr(ctx, "declared_blocked", False) \
                     and _wants_file(title, brief) \
@@ -9069,10 +9075,19 @@ _TEXT_FILE_ASK = re.compile(
     r"(?i)(\.txt\b|\.csv\b|\.md\b|\.json\b|\btext file\b|\bcsv\b|\bmarkdown\b)")
 
 
+_NO_FILES_SCOPE = re.compile(r"Scope: do exactly what he asked and nothing "
+                             r"else\. No extra files, PDFs")
+
+
 def _wants_pdf(title: str, brief: str) -> bool:
     """Document-type work always ends in a file; a text-only 'done' for it
     is a failure, not a delivery."""
     t = re.split(r"\n\s*Scope:", f"{title} {brief}")[0]   # our own scope line
+    if _NO_FILES_SCOPE.search(brief or "") and not re.search(
+            r"(?i)\bpdf\b", t):
+        # the front's contract said text only (run10 D2: "a short
+        # comparison" is a text answer, "comparison" is not a file ask)
+        return False
     if _read_only_task(title, re.split(r"\n\s*Scope:", brief or "")[0]):
         return False        # a plain read never ends in a PDF
     if _QUICK_ASK.search(t) and not _explicit_doc_ask(title, brief):

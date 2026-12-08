@@ -212,3 +212,58 @@ def test_empty_file_entry_is_never_emitted(tmp_path):
     run(m.send_document(""))
     run(m.send_photo(""))
     assert sent == []
+
+
+LONG = ("OpenRouter free models: 20 req/min, no card. Groq free tier: fast "
+        "Llama and Qwen, daily token caps. Cerebras free tier: very fast, "
+        "small context. Pick OpenRouter first, Groq for speed.")
+
+
+def _d2_run(tmp_path, delegate_brief, ask, worker):
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Free LLM providers comparison",
+                          "brief": delegate_brief})]},
+        {"content": "On it."}], "worker": worker}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": ask, "message_id": 1})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=90))
+    return app, srv
+
+
+def test_d2b_short_comparison_text_answer_is_the_result(tmp_path):
+    """Run10 retest: 'a short comparison' names no file. A worker that
+    ends with a text answer is done, not 'no pdf produced', and no
+    no-pdf retry is triggered."""
+    app, srv = _d2_run(
+        tmp_path, "compare free LLM providers",
+        "give me a short comparison of free LLM providers",
+        [{"content": LONG}, {"content": LONG}])
+    row = app.store.task_get(app.store.tasks()[0]["id"])
+    assert row["status"] == "done", row
+    assert any("OpenRouter" in str(p) for k, p in app.tg.sent), app.tg.sent
+    assert not [p for k, p in app.tg.sent if k in ("doc", "photo")]
+    srv.stop()
+
+
+def test_d2b_text_fallback_when_retry_makes_no_calls(tmp_path):
+    """Even if the brief reaches the worker without the Scope line, a
+    substantive text answer for an ask that never says pdf is delivered."""
+    from solus.agent import _wants_pdf
+    assert not _wants_pdf("Free LLM providers comparison",
+                          "compare free LLM providers\n\nScope: do exactly "
+                          "what he asked and nothing else. No extra files, "
+                          "PDFs, reports or messages unless he asked for one.")
+    assert _wants_pdf("Brief", "make a pdf report of the monsoon")
