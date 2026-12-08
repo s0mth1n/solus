@@ -1957,6 +1957,34 @@ class Store:
         except Exception:
             return rows
 
+    RECALL_HALF_LIFE_DAYS = 30.0
+    _TRUST_WEIGHT = {"owner": 1.0, "agent": 0.6, "peer": 0.4, "web": 0.3}
+
+    def _rank_recall(self, rows: list, lexical_n: int, limit: int,
+                     now: float) -> list:
+        """Fuse the lexical and semantic lanes (reciprocal rank, k=60) with
+        recency (30 day half-life) and source trust: 0.5 relevance, 0.3
+        recency, 0.2 trust (idea: zeroclaw memory rerank + Nod recall
+        weights; original code). Rows 0..lexical_n are the BM25 lane in
+        order, the rest the semantic lane in order. Stable: equal scores
+        keep their incoming order."""
+        if len(rows) <= 1:
+            return list(rows)[:limit]
+        k = 60.0
+        top = 1.0 / (k + 1)
+        scored = []
+        for i, r in enumerate(rows):
+            rank = i if i < lexical_n else i - lexical_n
+            rel = (1.0 / (k + 1 + rank)) / top
+            age = max(0.0, now - float(r["ts"] or now)) / 86400.0
+            rec = 0.5 ** (age / self.RECALL_HALF_LIFE_DAYS)
+            tw = self._TRUST_WEIGHT.get(r["trust"] or "agent", 0.6)
+            if (r["status"] or "") == "tentative":
+                tw = min(tw, 0.3)
+            scored.append((0.5 * rel + 0.3 * rec + 0.2 * tw, -i, r))
+        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        return [r for _, _, r in scored][:limit]
+
     def recall(self, query: str, limit: int | None = None, now: float | None = None,
                dated: bool = True) -> list:
         """Facts for a prompt: FTS matches, plus (for a question about a
@@ -1981,7 +2009,7 @@ class Store:
                     "vault_fts MATCH ? AND f.source='memory' AND "
                     "m.superseded_by IS NULL "
                     "ORDER BY bm25(vault_fts), m.id DESC LIMIT ?",
-                    (fts_q, limit),
+                    (fts_q, limit * 3),
                 ).fetchall()
             except sqlite3.OperationalError:
                 clause = " OR ".join("text LIKE ?" for _ in words)
@@ -2014,7 +2042,9 @@ class Store:
         # semantic lane beside FTS (B3): catches the paraphrase FTS
         # cannot - 'where did we eat last week' finds 'dinner at Malaka
         # Spice on Tuesday'. No-op without sqlite-vec + the model.
-        rows = self._vec_recall(query or "", rows, limit)
+        n_lex = len(rows)
+        rows = self._vec_recall(query or "", rows, limit * 3)
+        rows = self._rank_recall(rows, n_lex, limit, now)
         win = self._time_window(query or "", now)
         if win:
             extra = self.db.execute(
