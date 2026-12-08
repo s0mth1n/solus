@@ -1,6 +1,6 @@
 # Progress: survey change lists + dogfood defects
 
-**Overall: 112/133 done** (item-level, as of the comparison-gaps batch; the 102/113 base plus 10 done and 10 queued comparison items below). Dogfood 18/22, memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), phone 7 (4, parked), UI badge (app-side). Update this line every batch.
+**Overall: 112/128 done** (item-level, as of the comparison-gaps batch; the 102/113 base plus 10 done and 10 queued comparison items below). Dogfood 18/22, memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), (phone 7 and the UI badge dropped 12-09: no Android app, Solus is a chat bot only; denominator 133 -> 128). Update this line every batch.
 
 Status: **done** (commit) | **in progress** | **queued** | **skipped** (why).
 Updated at the end of every batch. Provenance and licences per feature: docs/PROVENANCE.md.
@@ -81,14 +81,14 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | 5 | Tool set: front toolset gating (use_toolsets, settings off); parameter descriptions | 2 | done (pending commit) |
 | 6 | Browser: download URL policy (P1) | 1 | done (6af5def) |
 | 6 | Browser: occlusion filter; shadow DOM recursion | 2 | queued |
-| 7 | Phone control: notifications read; camera snap; contacts/calllog/sms/location reads; _MCP_DENY last line | 4 | queued (after phone_mcp list=true on the real path) |
+| 7 | Phone control: notifications read; camera snap; contacts/calllog/sms/location reads; _MCP_DENY last line | 4 | dropped 12-09 (no Android app, chat bot only) |
 | 8 | Voice: tts.py (keyed /audio/speech or optional edge-tts package, not a hand-rolled client); voice-out policy + /voice; sendVoice; silent text fallback | 4 | done 4/4 |
 | 9 | Files: xlsx row output; Noto Devanagari TTF; scanned-PDF honesty | 3 | done (this batch) |
 | 10 | Skills: skill_update through draft approval; frontmatter inline lists; docs note | 3 | done 3/3 |
 | 11 | Security: history recall redaction; deliverable secret scan | 2 | done (21eb27f) |
 | 12 | Backups: off-host Telegram copy; verify-restore; doctor backup check; restore docs | 4 | done (this batch) |
 | 13 | Import: memory_import(markdown); appapi + Telegram upload route; tentative-facts reuse | 3 | done (this batch) |
-| 14 | UI: /v1/sessions/snooze; skill edit endpoint; attention badge | 3 | done 2/3 backend; badge is app-side only (GET /v1/approval/pending already feeds it) |
+| 14 | UI: /v1/sessions/snooze; skill edit endpoint; attention badge | 3 | done 2/3 backend; badge dropped 12-09 (no app); 2/2 backend done |
 | 15 | Update/recovery: auto-restore on corrupt DB | 1 | done (this batch) |
 | 15 | Update/recovery: weekly update check | 1 | skipped unless a repo token is configured (repo is private, unauthenticated API 404s) |
 | 16 | Logging: stdout mirror; nightly rollup + doctor 7-day; killed-boot notice | 3 | done 3/3 |
