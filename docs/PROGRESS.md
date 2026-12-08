@@ -38,8 +38,8 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 |---|---|---|
 | 1 | Write-time supersede: FTS top-5 candidates, one light call, superseded_by + valid_to | done (4476b59) |
 | 2 | Dream pass: confirmed rows only, source msg id + verbatim quote, archive never delete | done (87ba286) |
-| 3 | Markdown entity vault + SQLite rows as WAL/index, single writer CAS | in progress (vault.py pages + CAS + index table + people sync landed; remember()/recall() wiring next) |
-| 4 | Git versioning per dream pass, /memory-log, /memory-restore | queued |
+| 3 | Markdown entity vault + SQLite rows as WAL/index, single writer CAS | done (8471f89, 07a6813, 2ce99f3) |
+| 4 | Git versioning per dream pass, /memory-log, /memory-restore | done (ca383c3) |
 | 5 | One derived FTS5 (porter) index, ~600 tok cap, abstain on no score | queued |
 | 6 | Prompt order: stable blocks first, volatile recall last | done (3ce349f) |
 | 7 | Cursor-based consolidator, never ingests own output | queued |
