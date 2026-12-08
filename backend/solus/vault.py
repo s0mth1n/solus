@@ -170,6 +170,26 @@ def write(data_dir: str, kind: str, slug: str, pid: str, title: str,
     return {"revision": rev, "path": path, "kind": kind, "slug": slug}
 
 
+def sync_people(store) -> int:
+    """Derive one people page per people row: the SQLite rows are the
+    write-ahead log, the page is the readable entity, the index row is
+    how recall finds it. Returns pages written."""
+    n = 0
+    for row in store.people_list(500):
+        slug = slugify(row["name"])
+        facts = []
+        if row["relation"]:
+            facts.append(f"relation: {row['relation']}")
+        facts += [s.strip() for s in (row["notes"] or "").split(";")
+                  if s.strip()]
+        w = write(store.data_dir, "people", slug, slug, row["name"],
+                  facts or ["(no notes yet)"])
+        store.vault_index_upsert("people", slug, row["name"],
+                                 w["revision"])
+        n += 1
+    return n
+
+
 def list_pages(data_dir: str, kind: str | None = None) -> list:
     """(kind, slug) for every page, timeline newest first by mtime."""
     root = os.path.join(data_dir, "vault")

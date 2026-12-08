@@ -146,6 +146,17 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_people_name
   ON people(name COLLATE NOCASE);
 
+CREATE TABLE IF NOT EXISTS vault_pages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,        -- people | projects | orgs | ...
+  slug TEXT NOT NULL,
+  title TEXT,
+  rev INTEGER,               -- file revision (mtime ns) at index time
+  updated REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vault_pages
+  ON vault_pages(kind, slug);
+
 CREATE TABLE IF NOT EXISTS summary_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session TEXT NOT NULL,
@@ -1169,6 +1180,36 @@ class Store:
 
     def people_delete(self, pid: int) -> bool:
         cur = self.db.execute("DELETE FROM people WHERE id=?", (int(pid),))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    # ---- vault index (memory rebuild step 3) ----
+
+    def vault_index_upsert(self, kind: str, slug: str, title: str,
+                           rev: int) -> None:
+        """The SQLite index over vault pages: the pages are the readable
+        store, this table is how recall finds them without a directory
+        walk."""
+        self.db.execute(
+            "INSERT INTO vault_pages(kind, slug, title, rev, updated) "
+            "VALUES(?,?,?,?,?) ON CONFLICT(kind, slug) DO UPDATE SET "
+            "title=excluded.title, rev=excluded.rev, "
+            "updated=excluded.updated",
+            (kind, slug, (title or "")[:120], int(rev), time.time()))
+        self.db.commit()
+
+    def vault_index_list(self, kind: str | None = None) -> list:
+        q = "SELECT kind, slug, title, rev, updated FROM vault_pages"
+        if kind:
+            return [dict(r) for r in self.db.execute(
+                q + " WHERE kind=? ORDER BY updated DESC", (kind,))]
+        return [dict(r) for r in self.db.execute(
+            q + " ORDER BY updated DESC")]
+
+    def vault_index_drop(self, kind: str, slug: str) -> bool:
+        cur = self.db.execute(
+            "DELETE FROM vault_pages WHERE kind=? AND slug=?",
+            (kind, slug))
         self.db.commit()
         return cur.rowcount > 0
 

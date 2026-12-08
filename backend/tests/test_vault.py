@@ -84,3 +84,23 @@ def test_revision_changes_on_rewrite(tmp_path):
     w1 = vault.write(d, "orgs", "crux", "crux", "Crux", ["employer"])
     w2 = vault.write(d, "orgs", "crux", "crux", "Crux", ["employer", "pune"])
     assert w2["revision"] >= w1["revision"]
+
+
+def test_index_roundtrip_and_people_sync(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    st.people_upsert("Asha", "sister", "lives in Pune; likes dosa",
+                     trust="owner", source="chat")
+    st.people_upsert("Ravi", "flatmate", "", trust="agent")
+    n = vault.sync_people(st)
+    assert n == 2
+    idx = st.vault_index_list("people")
+    assert {r["slug"] for r in idx} == {"asha", "ravi"}
+    p = vault.read(str(tmp_path), "people", "asha")
+    assert p["title"] == "Asha"
+    assert any("sister" in f for f in p["facts"])
+    assert any("likes dosa" in f for f in p["facts"])
+    # the index tracks the page revision
+    assert idx[0]["rev"] == p["revision"] or idx[1]["rev"] == p["revision"]
+    assert st.vault_index_drop("people", "ravi") is True
+    assert {r["slug"] for r in st.vault_index_list()} == {"asha"}
