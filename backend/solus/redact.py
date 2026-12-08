@@ -69,7 +69,8 @@ _PATTERNS = [
     # Authorization / proxy / api-key header lines, any scheme
     re.compile(r"(?i)(\b(?:proxy-)?authorization\s*[:=]\s*[\"']?"
                r"(?:basic|bearer|token|digest|apikey|hmac)?\s*)"
-               r"[A-Za-z0-9._~+/=:-]{6,}"),
+               r"(?!(?:basic|bearer|token|digest|apikey|hmac)\b)"
+               r"(?!\[redacted)[A-Za-z0-9._~+/=:-]{6,}"),
     re.compile(r"(?i)(\bx-(?:api|auth|access|goog-api)[a-z-]*(?:key|token)"
                r"\s*[:=]\s*[\"']?)[^\s\"',;]{6,}"),
     # connection strings: scheme://user:pass@host (any db or broker),

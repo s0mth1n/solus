@@ -512,6 +512,43 @@ _ID_NOUNS = {"invoice", "flight", "number", "order", "ticket",
              "booking", "ref", "id", "no", "code", "serial", "seat"}
 
 
+# words that only say HOW a dated fact is phrased: "expires 22 dec",
+# "renewal due 22 dec" and "renewal is coming up dec 22" are one fact
+_EVENT_SYN = {"expires", "expire", "expiry", "expiring", "expired", "due",
+              "renewal", "renew", "renews", "renewing", "coming", "up",
+              "upcoming", "valid", "until", "till", "ends", "end",
+              "ending", "deadline", "by", "before", "scheduled",
+              "falls", "reminder", "remind", "for", "s", "of", "to", "in",
+              "at", "a", "an", "the", "is", "its", "it", "this", "next",
+              "my", "our", "his", "her", "on", "from", "with"}
+
+
+def _event_shape(words: list):
+    """(entity words, date tokens) of a dated fact, phrasing words and
+    months and numbers out. None when there is no date."""
+    mon = set(_MONTHS.values())
+    date = {w for w in words if w in mon} | _value_tokens(words)
+    if not (date & mon) or not _value_tokens(words):
+        return None       # a calendar date only: month and day number
+    ent = {w for w in words
+           if w not in date and w not in _EVENT_SYN and not
+           any(c.isdigit() for c in w)}
+    return ent, date
+
+
+def event_same(a: list, b: list) -> bool:
+    """Two dated facts about one thing on one date, worded differently:
+    same date tokens, and one entity set contains the other (two or more
+    words). "mom's flight 6pm" vs "dad's flight 6pm" stay apart."""
+    ea, eb = _event_shape(a), _event_shape(b)
+    if not ea or not eb or ea[1] != eb[1]:
+        return False
+    x, y = ea[0], eb[0]
+    small = x if len(x) <= len(y) else y
+    big = y if small is x else x
+    return len(small) >= 2 and small <= big
+
+
 def _value_tokens(words: list) -> set:
     """The digit-bearing words that can be a fact's changeable value:
     scalar/time/amount/date shapes, skipping identifier positions."""
@@ -1348,6 +1385,18 @@ class Store:
                         if rr:
                             return rr
                         return None
+                if rt and event_same(nt.split(), rt.split()) and \
+                        set(nt.split()) != set(rt.split()):
+                    # same thing, same date, other phrasing (K3): one row.
+                    # The owner's new words replace the old row; a tool or
+                    # extraction write of the same fact is the same row.
+                    if source in ("app", "chat") and r["trust"] != "web":
+                        supersede_old = r["id"]
+                        break
+                    rr = self._restatement(r, source)
+                    if rr:
+                        return rr
+                    return None
                 if rt and set(nt.split()) == set(rt.split()):
                     if source in ("app", "chat") and nt != rt:
                         # same words, his new order: his wording stands

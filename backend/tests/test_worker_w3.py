@@ -363,3 +363,27 @@ def test_reworded_same_fact_across_messages_is_one_row(tmp_path):
     n = st.db.execute("SELECT count(*) FROM memory WHERE "
                       "superseded_by IS NULL").fetchone()[0]
     assert n == 4, n          # bolero once, crux once, two distinct flights
+
+
+def test_dogfood_k3_expires_vs_renewal_due_is_one_live_row(tmp_path):
+    """The dogfood K3 repro: two messages and a same-message tool write,
+    three wordings of one dated fact, one live row."""
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    st.remember("fact", "the white bolero's insurance expires 22nd dec",
+                source="chat", source_message_id=3)
+    st.remember("fact", "renewal for bolero insurance is due dec 22",
+                source="chat", source_message_id=4)
+    st.remember("fact", "White bolero insurance renewal due December 22nd",
+                source="tool", source_message_id=4)
+    live = st.db.execute("SELECT text, source FROM memory WHERE "
+                         "superseded_by IS NULL").fetchall()
+    assert len(live) == 1, [tuple(r) for r in live]
+    # a different date or a different thing is still its own fact
+    st.remember("fact", "bolero insurance expires 23 dec", source="chat",
+                source_message_id=9)
+    st.remember("fact", "bolero service due 22 dec", source="chat",
+                source_message_id=10)
+    n = st.db.execute("SELECT count(*) FROM memory WHERE "
+                      "superseded_by IS NULL").fetchone()[0]
+    assert n >= 2
