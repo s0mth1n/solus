@@ -1939,6 +1939,18 @@ class Solus:
         """Tasks left running by a restart are parked and announced once,
         never silently lost and never auto-revived into the queue. The
         stale 👀 on the origin message flips to 😐."""
+        try:
+            # the running commit in the trace: dogfood verifies a fix by
+            # what the process actually loaded, not what the checkout says
+            import subprocess
+            rev = subprocess.run(
+                ["git", "rev-parse", "--short", "HEAD"],
+                capture_output=True, text=True, timeout=5,
+                cwd=os.path.dirname(os.path.abspath(__file__)))
+            if rev.returncode == 0:
+                self.trace("boot_rev", rev=rev.stdout.strip())
+        except Exception:
+            pass
         lost = self.store.tasks_lost_at_boot()
         self.store.tasks_interrupted()
         try:
@@ -4879,6 +4891,16 @@ class Solus:
                     if loop.time() >= deadline:
                         inner.cancel()
                         self.trace("turn_timeout")
+                        # let the cancelled call unwind (close the
+                        # provider socket) before the lock is released;
+                        # a stream that survives its cancel is the drip
+                        # hang (dogfood 12-08) - leave a trace if it does
+                        try:
+                            await asyncio.wait_for(
+                                asyncio.shield(asyncio.gather(
+                                    inner, return_exceptions=True)), 10)
+                        except asyncio.TimeoutError:
+                            self.trace("turn_cancel_stuck")
                         note = ("That turn took way too long, so I "
                                 "dropped it. The model chain may be "
                                 "hung; try again?")

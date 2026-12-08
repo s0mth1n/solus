@@ -936,6 +936,36 @@ def test_turn_timeout_speaks(tmp_path):
     lsock.close()
 
 
+def test_front_turn_drip_is_dropped_and_socket_closed(tmp_path):
+    """The dogfood 12-08 repro end to end, against a real drip server (no
+    mock on the provider path): the drip resets httpx's read timeout on
+    every chunk, so only the turn watchdog can save the turn. The stall
+    note fires, the turn cap drops the turn with the "took too long"
+    note, and the cancelled stream actually closes the socket."""
+    from test_failure_paths import DripServer
+    drip = DripServer()
+    os.environ["K1"] = "test"
+    prov = Provider(name="drip", base_url=drip.url, api_key_env="K1",
+                    model="m1", timeout=300)
+    cfg = make_cfg(tmp_path, [prov])
+    cfg.front_timeout = 8
+    cfg.front_stall_notice = 3
+    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    t0 = time.monotonic()
+    try:
+        run(app.handle({"text": "tell me a story", "message_id": 1}))
+        texts = [b for k, b in app.tg.sent if k == "text"]
+        assert any("Still on it" in t for t in texts), texts
+        assert any("too long" in t for t in texts), texts
+        assert time.monotonic() - t0 < 40
+        deadline = time.monotonic() + 12
+        while not drip.disconnects and time.monotonic() < deadline:
+            time.sleep(0.5)
+        assert drip.disconnects, "drip stream still held after the turn cap"
+    finally:
+        drip.stop()
+
+
 def test_decorations_never_block_replies(tmp_path):
     """If reactions/typing hang or raise, the reply still arrives."""
     app, srv = make_app(tmp_path, [{"content": "still here"}])

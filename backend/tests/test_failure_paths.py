@@ -106,6 +106,97 @@ def test_hung_stream_is_capped_and_falls_over(tmp_path, monkeypatch):
     assert time.monotonic() - t0 < 20
 
 
+class DripServer:
+    """A real SSE endpoint that sends one chunk and then only keepalive
+    comments, forever - the drip-feed that resets httpx's read timeout on
+    every chunk and so defeats a plain read timeout (dogfood 12-08: a turn
+    held the stream 8+ min past the cap behind one of these)."""
+
+    def __init__(self, interval=2):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.disconnects = []
+        self.connects = []
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(inner_self):
+                self.connects.append(time.monotonic())
+                inner_self.send_response(200)
+                inner_self.send_header("content-type", "text/event-stream")
+                inner_self.send_header("connection", "keep-alive")
+                inner_self.end_headers()
+                chunk = (b'data: {"choices": [{"delta": {"content": "he"}}]}'
+                         b'\n\n')
+                try:
+                    inner_self.wfile.write(chunk)
+                    inner_self.wfile.flush()
+                    while True:
+                        time.sleep(interval)
+                        inner_self.wfile.write(b": keepalive\n\n")
+                        inner_self.wfile.flush()
+                except OSError:
+                    # the client cancelled and closed the socket
+                    self.disconnects.append(time.monotonic())
+
+            def log_message(self, *a):
+                pass
+        ThreadingHTTPServer.daemon_threads = True
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}/v1"
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def test_real_drip_stream_is_capped_and_falls_over(tmp_path, monkeypatch):
+    """The dogfood repro against a real drip server (no mock on the drip
+    path): the wall-clock cap must cancel the stream, close the socket,
+    and fall over to the next provider."""
+    monkeypatch.setattr(L, "_CALL_GRACE", 1)
+    drip = DripServer()
+    ok_body = {"choices": [{"message": {"content": "second"},
+                            "finish_reason": "stop"}],
+               "usage": {"total_tokens": 5}}
+    llm = make(tmp_path, [lambda req: httpx.Response(200, json=ok_body),
+                          lambda req: httpx.Response(200, json=ok_body)])
+    # provider 0 -> the real drip server, provider 1 -> the mock transport
+    llm.cfg.providers[0].base_url = drip.url
+    for p in llm.cfg.providers:
+        p.timeout = 2
+    real_client = httpx.AsyncClient()
+    mock = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, json=ok_body)))
+
+    class Split:
+        def stream(self, method, url, **kw):
+            c = real_client if "127.0.0.1" in url else mock
+            return c.stream(method, url, **kw)
+
+        async def post(self, url, **kw):
+            c = real_client if "127.0.0.1" in url else mock
+            return await c.post(url, **kw)
+
+    llm._client = Split()
+    t0 = time.monotonic()
+    try:
+        out = run(llm.chat(MSG, _on_delta=lambda *a: None))
+        assert out["content"] == "second"
+        assert time.monotonic() - t0 < 25
+        # the cap cancelled the drip stream and closed the socket
+        deadline = time.monotonic() + 10
+        while not drip.disconnects and time.monotonic() < deadline:
+            time.sleep(0.5)
+        assert drip.disconnects, "drip socket still held after the cap"
+    finally:
+        drip.stop()
+
+
 def test_all_providers_failing_raises_one_typed_error(tmp_path):
     llm = make(tmp_path, [lambda r: httpx.Response(500, text="x"),
                           lambda r: httpx.Response(429, text="slow down")])
