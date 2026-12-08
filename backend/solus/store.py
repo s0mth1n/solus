@@ -1177,6 +1177,55 @@ class Store:
         self.db.commit()
         return int(cur.lastrowid)
 
+    def access_manifest(self, task_id: int) -> dict:
+        try:
+            man = json.loads(self.kv_get(f"access:{task_id}",
+                                         '{"needs": []}'))
+        except ValueError:
+            man = {"needs": []}
+        return man
+
+    def access_missing(self, task_id: int, kind: str, label: str,
+                       scope: str = "", why: str = "") -> None:
+        """A worker names exactly what it lacks (S1): kind (login, key,
+        file, network, permission), label, scope, why."""
+        man = self.access_manifest(task_id)
+        for n in man["needs"]:
+            if n["label"].lower() == label.lower():
+                n.update(kind=kind, scope=scope, why=why,
+                         status="missing")
+                break
+        else:
+            man["needs"].append({"kind": kind, "label": label,
+                                 "scope": scope, "why": why,
+                                 "status": "missing", "ts": time.time()})
+        self.kv_set(f"access:{task_id}", json.dumps(man))
+
+    def access_grant(self, task_id: int, label: str) -> bool:
+        label = re.sub(
+            r"(?i)\b(granted|approved|saved|added|use|the|my|it'?s)\b",
+            " ", label).strip(" .")
+        man = self.access_manifest(task_id)
+        for n in man["needs"]:
+            if n["status"] == "missing" and \
+                    (label.lower() in n["label"].lower()
+                     or n["label"].lower() in label.lower()):
+                n["status"] = "granted"
+                self.kv_set(f"access:{task_id}", json.dumps(man))
+                return True
+        return False
+
+    def access_blocked_tasks(self) -> list:
+        rows = self.db.execute(
+            "SELECT id, title, brief, result FROM tasks"
+            " WHERE status='blocked' ORDER BY id DESC LIMIT 20").fetchall()
+        out = []
+        for r in rows:
+            man = self.access_manifest(r["id"])
+            if any(n["status"] == "missing" for n in man["needs"]):
+                out.append((r, man))
+        return out
+
     def task_finish(self, task_id: int, status: str, result: str, files: list) -> None:
         self.db.execute(
             "UPDATE tasks SET status=?, result=?, files=?, finished=? WHERE id=?",

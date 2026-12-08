@@ -3328,6 +3328,23 @@ class Solus:
             self.trace("schedule_silent_delivery", id=tid)
             return
         if not res["ok"]:
+            _br = (self.store.db.execute(
+                "SELECT status FROM tasks WHERE id=?", (tid,)).fetchone()
+                if tid else None)
+            if _br and _br["status"] == "blocked":
+                # S1: a blocked report is already the full message (what
+                # is missing, what is ready, the grant path, the no-grant
+                # alternative): deliver it as written, never wrapped as a
+                # bare failure
+                await self.tg.send(res["text"], reply_to=origin)
+                self._react_pick(origin, reacts.FAILED, failure=True)
+                partial = [p for p in _unique_files(res.get("files") or [])
+                           if p]
+                if partial:
+                    await self._deliver_files(partial, origin)
+                if tid:
+                    self.store.task_mark_delivered(tid)
+                return
             reason = _plain_reason(res["text"])
             if reason.lower().startswith("couldn't finish: "):
                 reason = reason.split(":", 1)[1].strip()
@@ -4509,6 +4526,43 @@ class Solus:
         self._react_pick(msg_id, reacts.STEERING)   # steering absorbed
         return True
 
+    async def _maybe_grant_resume(self, text, reply_to) -> bool:
+        """S3: the owner grants a missing access and the blocked task
+        resumes at once, announced, covering the WHOLE original task."""
+        t = (text or "").strip()
+        if not t or len(t) > 300 or not _GRANT_CUE.search(t):
+            return False
+        blocked = self.store.access_blocked_tasks()
+        if not blocked:
+            return False
+        lone = sum(1 for _, m in blocked for n in m["needs"]
+                   if n["status"] == "missing") == 1
+        picked = []
+        for r, man in blocked:
+            for n in man["needs"]:
+                if n["status"] != "missing":
+                    continue
+                if lone or n["label"].lower() in t.lower():
+                    if self.store.access_grant(r["id"], n["label"]):
+                        picked.append((r, n))
+        if not picked:
+            return False
+        for r, n in picked:
+            await self.tg.send(
+                f"Resumed: {r['title'][:60]} ({n['label']} granted).",
+                reply_to=reply_to)
+            brief = (_original_brief(r["brief"]) or r["title"]) + (
+                f"\n\nRetry: access granted ({n['label']}). Cover the "
+                "WHOLE original task above, not only the part that was "
+                "blocked.")
+            if r["result"]:
+                brief += ("\n\nWhat the blocked attempt reported: "
+                          + r["result"][:2000])
+            await self.delegate(f"{r['title'][:50]} (resumed)", brief,
+                                origin=reply_to, same_origin_ok=True)
+            self.trace("access_resumed", id=r["id"], label=n["label"][:60])
+        return True
+
     async def _quick_lane(self, item: dict) -> bool:
         """The front is always free (dogfood BREAK 1): while a long turn
         runs, a short question is answered now from what Solus knows,
@@ -4591,6 +4645,11 @@ class Solus:
                 # steer check cannot reorder who owns which task. A turn
                 # parked on an approval card hands the lock back until it
                 # wakes (see _ask_approval).
+                if await self._maybe_grant_resume(
+                        item.get("text"), item.get("message_id")):
+                    for i in ids:
+                        self._pending("del", i)
+                    return
                 if await self._quick_lane(item):
                     for i in ids:
                         self._pending("del", i)
@@ -7896,6 +7955,35 @@ class Solus:
                             # no-pdf / no-file retry gates must not send
                             # the worker back in to pretend otherwise
                             ctx.declared_blocked = True
+                            # S1: a declared missing access stays resumable
+                            # (status blocked) and the report names what is
+                            # missing, what is ready, the grant path and
+                            # the no-grant alternative
+                            _man = self.store.access_manifest(task_id)
+                            _miss = [n for n in _man["needs"]
+                                     if n["status"] == "missing"]
+                            if _miss:
+                                status = "blocked"
+                                n = _miss[0]
+                                ready = (f"{len(ctx.files)} file(s) ready"
+                                         if ctx.files else
+                                         "the prep so far is saved")
+                                text = (
+                                    f"Blocked: I need {n['label']}"
+                                    + (f" ({n['scope']})"
+                                       if n.get("scope") else "")
+                                    + (f" - {n['why']}."
+                                       if n.get("why") else ".")
+                                    + f" Already done and waiting: {ready}."
+                                    + f" Reply \"granted {n['label']}\""
+                                      " once it is in place and I resume"
+                                      " from there."
+                                    + (" Never paste the secret itself in"
+                                       " chat."
+                                       if n["kind"] in ("login", "key")
+                                       else "")
+                                    + " If you'd rather not grant it, say"
+                                      " so and I hand over what is done.")
                         elif declared == "partial":
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",
@@ -8668,6 +8756,16 @@ class Solus:
         bad = self._phone_web_misroute(name, args)
         if bad:
             return bad
+        if name == "need_access":
+            label = str(args.get("label", ""))[:120]
+            self.store.access_missing(
+                task_id, str(args.get("kind", ""))[:20], label,
+                str(args.get("scope", ""))[:200],
+                str(args.get("why", ""))[:300])
+            self.trace("access_missing", id=task_id, label=label[:60])
+            return ("noted - the owner is being asked for exactly that. "
+                    "End your report with STATUS: BLOCKED and one line on "
+                    "what is already done and waiting.")
         denied = await self._tentative_gate(name, args, ctx, task_id)
         if denied:
             return denied
@@ -10738,6 +10836,11 @@ _CORRECTION_CUE = re.compile(
 _QUICK_Q = re.compile(
     r"(?i)(\?\s*$|^\s*(what|when|where|who|which|how (?:many|much|long|far)|"
     r"is|are|do|does|did|can|could|will|should)\b)")
+
+
+_GRANT_CUE = re.compile(
+    r"(?i)\b(granted|approved|it'?s saved|i saved|i'?ve added|added the|"
+    r"in place|go ahead|use it|done,? use)\b")
 
 
 def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:

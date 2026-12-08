@@ -112,6 +112,16 @@ FRONT_TOOLS = [
     _fn("list_tasks", "List recent tasks and their status.", {}, []),
     _fn("stop_task", "Cancel a running task.", {"task_id": {"type": "integer"}},
         ["task_id"]),
+    _fn("need_access", "Declare a login, key, file, network reach or "
+        "permission this task needs and does not have. Use it instead of "
+        "guessing, faking or silently skipping the locked part: the owner "
+        "is asked for exactly this, and the task resumes when it is "
+        "granted. Then end the report with STATUS: BLOCKED.",
+        {"kind": {"type": "string",
+                  "enum": ["login", "key", "file", "network",
+                           "permission"]},
+         "label": {"type": "string"}, "scope": {"type": "string"},
+         "why": {"type": "string"}}, ["kind", "label"]),
     _fn("note_task", "Pass an owner update into a running task.",
         {"task_id": {"type": "integer"}, "note": {"type": "string"},
          "retry": {"type": "boolean"}},
@@ -353,7 +363,7 @@ TOOLSETS = {
     "settings": {"agent_settings", "messaging_admin", "service_set"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
-              "briefcase"},
+              "briefcase", "need_access"},
     # front-only switch (survey #24): holds no tools, it only reveals the
     # rarely used admin tools in the front's schema (FRONT_ADMIN)
     "admin": set(),
@@ -432,6 +442,9 @@ def tool_allowed(name: str, ctx) -> bool:
 # a read-only ask (list, show, check, how many...) with no document asked
 # gets no plan, PDF or file hand-off tool
 READ_ONLY_OFF = {"plan_update", "pdf", "file_done"}
+# a worker names the access it lacks; the front never does (keeps the
+# front schema lean)
+WORKER_ONLY = {"need_access"}
 SCREEN_OFF = {"phone_launch", "phone_tree", "phone_read_list", "phone_mcp"}
 
 
@@ -448,7 +461,9 @@ def filter_tools(tools_list: list, ctx) -> list:
             and not (gate and t["function"]["name"] in FRONT_ADMIN)
             and not (ns and t["function"]["name"] in SCREEN_OFF)
             and not (ro and t["function"]["name"] in READ_ONLY_OFF)
-            and not (shell_off and t["function"]["name"] == "shell")]
+            and not (shell_off and t["function"]["name"] == "shell")
+            and not (t["function"]["name"] in WORKER_ONLY
+                     and not getattr(ctx, "is_worker", False))]
 
 
 # ---------- implementations ----------
