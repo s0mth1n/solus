@@ -229,8 +229,10 @@ def _source(meta: dict) -> str:
 
 
 def _write(path: str, name: str, desc: str, tags: str, source: str,
-           body: str, origin: str = "") -> None:
+           body: str, origin: str = "", update_of: str = "") -> None:
     extra = f"origin: {origin}\n" if origin else ""
+    if update_of:
+        extra += f"update_of: {update_of}\n"
     text = (f"---\nname: {name}\ndescription: {desc}\ntags: {tags}\n"
             f"source: {source}\n{extra}---\n{body}")
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
@@ -437,18 +439,31 @@ def approve(data_dir: str, name: str) -> dict:
     if why:
         raise CuratorError(400, f"draft {why}")
     dst = os.path.join(approved_dir(data_dir), name + ".md")
-    if os.path.exists(dst) or name in _bundled_names():
-        raise CuratorError(409, "a skill with that name already exists")
     src = os.path.join(drafts_dir(data_dir), name + ".md")
     with open(src, encoding="utf-8") as f:
         text = f.read()
+    meta_d, _b, _e = parse_skill(text, name)
+    is_update = meta_d.get("update_of") == name and os.path.exists(dst)
+    if is_update:
+        # an owner-approved update of an imported skill: only when the
+        # approved copy came from the same origin
+        with open(dst, encoding="utf-8") as f:
+            old_meta, _ob, _oe = parse_skill(f.read(), name)
+        if old_meta.get("origin") != meta_d.get("origin") \
+                or old_meta.get("source") != "import":
+            raise CuratorError(409, "a skill with that name already exists")
+        text = re.sub(r"(?m)^update_of: .*\n", "", text, count=1)
+    elif os.path.exists(dst) or name in _bundled_names():
+        raise CuratorError(409, "a skill with that name already exists")
     if "tags: [curated, draft]" in text:
         text = text.replace("tags: [curated, draft]", "tags: [curated]", 1)
         text = text.replace("\n---\n", "\nsource: curator\n---\n", 1)
     else:
         text = text.replace(", draft]", "]", 1)
-    with open(dst, "w", encoding="utf-8") as f:
+    tmp = dst + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
+    os.replace(tmp, dst)
     os.remove(src)
     return {"name": name, "state": "approved"}
 
@@ -456,13 +471,14 @@ def approve(data_dir: str, name: str) -> dict:
 def delete(data_dir: str, name: str) -> bool:
     if not _NAME.match(name or ""):
         return False
+    gone = False
     for d in (drafts_dir(data_dir), approved_dir(data_dir)):
         p = os.path.join(d, name + ".md")
         if os.path.isfile(p):
             os.remove(p)
             _forget(data_dir, name)
-            return True
-    return False
+            gone = True
+    return gone
 
 
 def _words(t: str) -> set:

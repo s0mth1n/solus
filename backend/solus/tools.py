@@ -161,9 +161,11 @@ FRONT_TOOLS = [
         {"when": {"type": "string"}, "text": {"type": "string"}},
         ["when", "text"]),
     _fn("skills_admin", "Manage the owner's skills from chat: list, read, "
-        "enable, disable, approve (a draft) or delete (asks him first).",
+        "enable, disable, approve (a draft), update (re-fetch an imported "
+        "skill into a draft he must approve) or delete (asks him first).",
         {"action": {"type": "string", "enum": [
-            "list", "read", "enable", "disable", "approve", "delete"]},
+            "list", "read", "enable", "disable", "approve", "update",
+            "delete"]},
          "name": {"type": "string"}}, ["action"]),
     _fn("agent_settings", "Show or change the agent's own settings: model "
         "(a provider name, or empty for automatic), reasoning_level, fast "
@@ -1970,6 +1972,13 @@ async def _skills_admin(args, ctx, app):
         if act == "approve":
             curator.approve(d, name)
             return f"skill {name} approved"
+        if act == "update":
+            from . import skillimport
+            res = await skillimport.update_skill(d, name)
+            if not res.get("changed"):
+                return f"skill {name} is already up to date"
+            return (f"skill {name}: a new version is waiting as a draft; "
+                    "it replaces the current one only when he approves it")
         if act == "delete":
             if app is not None:
                 from .agent import ApprovalTooLong
@@ -2243,10 +2252,33 @@ def parse_skill(text: str, fallback_name: str):
     if end < 0:
         return {}, "", "frontmatter not closed"
     meta = {}
-    for ln in text[3:end].splitlines():
-        if ":" in ln:
+    lines = text[3:end].splitlines()
+    for i, ln in enumerate(lines):
+        if ":" in ln and not ln.startswith((" ", "\t", "-")):
             k, _, v = ln.partition(":")
-            meta[k.strip()] = v.strip().strip("\"'")
+            k, v = k.strip(), v.strip()
+            if k == "tags":
+                items = []
+                if v.startswith("["):
+                    items = v.strip("[]").split(",")
+                elif not v:         # block list: "- a" lines that follow
+                    for nxt in lines[i + 1:]:
+                        if re.match(r"\s*-\s+\S", nxt):
+                            items.append(nxt.split("-", 1)[1])
+                        elif nxt.strip():
+                            break
+                else:
+                    items = v.split(",")
+                clean = []
+                for t in items:
+                    t = re.sub(r"[^a-z0-9-]+", "-",
+                               t.strip().strip("\"'").lower()).strip("-")
+                    if t and t not in clean:
+                        clean.append(t)
+                meta["tag_list"] = clean
+                meta[k] = "[" + ", ".join(clean) + "]"
+                continue
+            meta[k] = v.strip("\"'")
     body = text[end + 4:].lstrip("\n")
     name, desc = meta.get("name", ""), meta.get("description", "")
     if len(name) > 64 or not _SKILL_NAME.match(name):

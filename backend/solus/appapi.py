@@ -1557,6 +1557,13 @@ class AppAPI:
                 raise _Bad(e.status, str(e))
             return await self._json(writer, 200, {"ok": True, **res})
         name = parts[0]
+        if len(parts) == 2 and parts[1] == "update" and method == "POST":
+            from . import skillimport
+            try:
+                res = await skillimport.update_skill(dd, name)
+            except curator.CuratorError as e:
+                raise _Bad(e.status, str(e))
+            return await self._json(writer, 200, {"ok": True, **res})
         if len(parts) == 2 and parts[1] in ("enable", "disable") \
                 and method == "POST":
             return await self._json(writer, 200, {"ok": True, **_do(

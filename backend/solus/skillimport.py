@@ -183,14 +183,9 @@ async def fetch_text(url: str, resolve=resolve_public, send=_send) -> str:
     raise _bad("too many redirects")
 
 
-async def import_skill(data_dir: str, url: str, name: str = "",
-                       resolve=resolve_public, send=_send) -> dict:
-    """Fetch, validate, and save a draft. Returns the draft's summary."""
-    try:
-        text = await asyncio.wait_for(fetch_text(url, resolve, send),
-                                      TOTAL_TIMEOUT)
-    except asyncio.TimeoutError:
-        raise _bad("the import took longer than 30 seconds", 502)
+def _validate(text: str, name: str = ""):
+    """The one import pipeline: frontmatter, size and secret checks,
+    injection screen. Returns (name, description, body, foreign tags)."""
     text = text.lstrip("\ufeff")
     if not text.startswith("---"):
         raise _bad("not a skill file: it needs name and description "
@@ -205,6 +200,27 @@ async def import_skill(data_dir: str, url: str, name: str = "",
     if why:
         raise _bad("refused: the text looks like it tries to instruct the "
                    f"agent ({why})")
+    return sname, desc, body, meta.get("tag_list", [])
+
+
+def _tags(foreign: list) -> str:
+    keep = [t for t in foreign if t not in ("imported", "draft", "curated")]
+    return "[" + ", ".join(keep[:8] + ["imported", "draft"]) + "]"
+
+
+async def _fetch(url, resolve, send) -> str:
+    try:
+        return await asyncio.wait_for(fetch_text(url, resolve, send),
+                                      TOTAL_TIMEOUT)
+    except asyncio.TimeoutError:
+        raise _bad("the import took longer than 30 seconds", 502)
+
+
+async def import_skill(data_dir: str, url: str, name: str = "",
+                       resolve=resolve_public, send=_send) -> dict:
+    """Fetch, validate, and save a draft. Returns the draft's summary."""
+    text = await _fetch(url, resolve, send)
+    sname, desc, body, foreign = _validate(text, name)
     dd = curator.drafts_dir(data_dir)
     if curator._locate(data_dir, sname) or sname in curator._bundled_names():
         raise _bad("a skill with that name already exists", 409)
@@ -212,6 +228,40 @@ async def import_skill(data_dir: str, url: str, name: str = "",
         raise _bad("too many drafts; delete or approve some first", 409)
     host, path = check_url(url)
     origin = f"{host}{urlsplit(url).path}"[:200]
-    curator._write(f"{dd}/{sname}.md", sname, desc, "[imported, draft]",
+    curator._write(f"{dd}/{sname}.md", sname, desc, _tags(foreign),
                    "import", body, origin=origin)
     return {"name": sname, "state": "draft", "origin": origin}
+
+
+async def update_skill(data_dir: str, name: str, resolve=resolve_public,
+                       send=_send) -> dict:
+    """Re-run the exact import pipeline against the skill's recorded origin.
+    The new version lands as a DRAFT that replaces the approved skill only
+    when the owner approves it; an approved skill is never auto-replaced."""
+    sk = curator.get(data_dir, name)
+    if not sk or sk.get("state") not in ("approved", "draft") \
+            or sk.get("source") != "import" or not sk.get("origin"):
+        raise _bad("that skill was not imported from a URL, so there is "
+                   "nothing to update from", 404)
+    # the origin was stored as host/path; it is re-checked like a new URL
+    url = "https://" + sk["origin"]
+    text = await _fetch(url, resolve, send)
+    sname, desc, body, foreign = _validate(text)
+    if sname != name:
+        raise _bad(f"the file now names itself {sname}; not updating "
+                   f"{name} from it", 409)
+    if sk["state"] == "approved" and desc == sk["description"] \
+            and body.strip() == sk["body"].strip():
+        return {"name": name, "state": "approved", "changed": False,
+                "origin": sk["origin"]}
+    dd = curator.drafts_dir(data_dir)
+    if sk["state"] == "approved":
+        curator._write(f"{dd}/{name}.md", name, desc, _tags(foreign),
+                       "import", body, origin=sk["origin"],
+                       update_of=name)
+        return {"name": name, "state": "draft", "changed": True,
+                "update_of": name, "origin": sk["origin"]}
+    curator._write(f"{dd}/{name}.md", name, desc, _tags(foreign), "import",
+                   body, origin=sk["origin"])
+    return {"name": name, "state": "draft", "changed": True,
+            "origin": sk["origin"]}

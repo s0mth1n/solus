@@ -243,6 +243,16 @@ front door to the same agent loop, same chat id, same store.
   or secret-looking).
   PATCH /v1/skills/<name> {"find","replace"} swaps one exact, unique piece
   of the body (409 when find is missing or matches more than once).
+  POST /v1/skills/<name>/update re-runs the same import pipeline against
+  the skill's recorded origin (an imported skill only; 404 otherwise). A
+  changed file lands as a DRAFT marked as an update; the approved skill is
+  replaced only when the owner approves that draft, never automatically.
+  -> {"ok", "name", "state", "changed", "origin"}; an unchanged file gives
+  "changed": false and no draft. A file that renamed itself is refused (409).
+  Valid import sources: a raw SKILL.md URL (raw.githubusercontent.com and
+  similar) or a raw file from a skills repo such as zeroclaw-skills. Foreign
+  frontmatter is tolerated: tags as inline [a, b] or a block list become
+  clean lowercase-hyphen tags.
   POST /v1/skills/import {"url": str, "name"?: str} fetches a SKILL.md
   (name and description frontmatter) and saves it as a DRAFT with source
   "import" and "origin" host/path; the owner approves it like any draft.
