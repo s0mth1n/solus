@@ -69,8 +69,11 @@ def test_nightly_due_rules_via_jobs_table(tmp_path):
     job = [j for j in app.store.jobs_all() if j["name"] == "nightly_prune"][0]
     job["last_run"] = now - 26 * 3600
     assert not app._job_due(job, now)
-    # hour off: the job is not registered at all
+    # hour off: the nightly job is not registered at all (weekly_backup
+    # is a separate job with its own schedule, it stays)
     app.cfg.nightly_hour = -1
     app._jobs_spec()
-    assert not app.store.jobs_all()      # off removes the job entirely
+    names = [j["name"] for j in app.store.jobs_all()]
+    assert "nightly_prune" not in names   # off removes the job entirely
+    assert "weekly_backup" in names
     srv.stop()
