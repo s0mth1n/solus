@@ -504,7 +504,9 @@ async def run_batch(store, chat, iid: int, cfg) -> dict:
 
 
 def finish(store, iid: int, keep_raw: bool = False) -> None:
-    _set(store, iid, status="done")
+    # done leaves no stale stall/park note behind (dogfood: a finished
+    # import still said "models unreachable; retrying in 5 min")
+    _set(store, iid, status="done", error=None)
     if not keep_raw:
         store.db.execute("DELETE FROM import_msgs WHERE import_id=?", (iid,))
         store.db.commit()
