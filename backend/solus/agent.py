@@ -873,6 +873,9 @@ class Solus:
         ("/unschedule", "/unschedule <id>", "Delete a scheduled job", False),
         ("/rules", "/rules", "Standing approvals", False),
         ("/memory", "/memory", "What the agent remembers", False),
+        ("/memory-log", "/memory-log", "Memory change history", False),
+        ("/memory-restore", "/memory-restore <kind/slug> [rev]",
+         "Restore a memory page from history", False),
         ("/audit", "/audit", "Audit log", False),
         ("/style", "/style", "Reload the voice file", False),
         ("/pair", "/pair <code>", "Pair a Telegram account", False),
@@ -3352,13 +3355,22 @@ class Solus:
                   f"New fact: {fact}\n\nRemembered facts:\n{listing}"}],
                 max_tokens=30, light=True, task="memory", background=True)
             body = (out.get("content") or "").strip()
+            corrected = False
             for n in re.findall(r"\d+", body):
                 i = int(n)
                 if 1 <= i <= len(cands):
                     if self.store.supersede(cands[i - 1]["id"], new_id):
+                        corrected = True
                         self.trace("supersede_auto",
                                    old=cands[i - 1]["id"], new=new_id,
                                    text=cands[i - 1]["text"][:60])
+            if corrected:
+                try:
+                    from . import vault
+                    vault.git_commit_coalesced(self.store.data_dir,
+                                               f"correct: {fact[:60]}")
+                except Exception:
+                    pass
         except Exception as e:
             self.trace("supersede_check_error", error=str(e)[:120])
 
@@ -4585,6 +4597,26 @@ class Solus:
             self._boundary()
             await self.tg.send("New topic. It is the same chat, and "
                                "everything before it is still remembered.")
+            return True
+        if cmd == "/memory-log":
+            from . import vault
+            lines = vault.memory_log(self.store.data_dir, 20)
+            await self.tg.send("Memory history:\n" + "\n".join(lines)
+                               if lines else "No memory history yet.")
+            return True
+        if cmd == "/memory-restore":
+            from . import vault
+            parts = text.split()[1:]
+            res = vault.memory_restore(self.store,
+                                       parts[0] if parts else "",
+                                       parts[1] if len(parts) > 1
+                                       else "HEAD~1")
+            if res["ok"]:
+                await self.tg.send(
+                    f"Restored {res['ref']} from {res['rev']} "
+                    f"({res['facts']} facts).")
+            else:
+                await self.tg.send(f"Could not restore: {res['why']}")
             return True
         if cmd == "/audit":
             rows = self.store.audit_list(15)

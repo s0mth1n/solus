@@ -170,3 +170,46 @@ def test_recall_falls_back_to_named_page(tmp_path):
     # page answers
     hits = st.recall("what about Asha")
     assert hits and any("Pune" in h for h in hits)
+
+
+# ---- step 4: git versioning, /memory-log, /memory-restore ------------
+
+def test_git_commit_log_and_restore(tmp_path):
+    from solus.store import Store
+    import shutil
+    if not shutil.which("git"):
+        import pytest
+        pytest.skip("git not on PATH")
+    st = Store(str(tmp_path))
+    st.remember("fact", "works at Fleetline", source="chat")
+    assert vault.git_commit(str(tmp_path), "seed")
+    st.remember("fact", "works at Crux", source="chat")
+    assert vault.git_commit(str(tmp_path), "crux era")
+    log = vault.memory_log(str(tmp_path))
+    assert any("crux era" in l for l in log) and \
+        any("seed" in l for l in log)
+    month = vault.time.strftime("%Y-%m")
+    p = vault.read(str(tmp_path), "timeline", month)
+    assert any("Crux" in f for f in p["facts"])
+    r = vault.memory_restore(st, f"timeline/{month}", "HEAD~1")
+    assert r["ok"], r
+    p2 = vault.read(str(tmp_path), "timeline", month)
+    assert any("Fleetline" in f for f in p2["facts"])
+    assert not any("Crux" in f for f in p2["facts"])
+    # restore is itself committed, so history never lies
+    assert any("restore" in l for l in vault.memory_log(str(tmp_path)))
+    assert not vault.memory_restore(st, "timeline/" + month,
+                                    "deadbeef123")["ok"]
+    assert not vault.memory_restore(st, "bogus", "HEAD~1")["ok"]
+
+
+def test_git_commit_no_repo_no_git_never_raises(tmp_path):
+    # empty vault dir, no pages: init still works, commit with no
+    # changes reports False
+    import shutil
+    if not shutil.which("git"):
+        import pytest
+        pytest.skip("git not on PATH")
+    assert vault.git_init(str(tmp_path))
+    assert vault.git_commit(str(tmp_path), "nothing") is False
+    assert vault.memory_log(str(tmp_path)) == []

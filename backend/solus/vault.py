@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import threading
 import time
 
@@ -354,6 +355,113 @@ def sync_person(store, name: str) -> bool:
                                      w["revision"])
             return True
     return False
+
+
+# ---- git versioning (memory rebuild step 4) ----
+# Every dream pass and every correction commits the vault, so the owner
+# can see what changed and roll a page back (idea: nanobot gitstore).
+
+def _git(data_dir: str, *args) -> tuple:
+    """One git call against the vault repo: (returncode, stdout). Never
+    raises; argv list, no shell."""
+    try:
+        p = subprocess.run(
+            ["git", "-C", os.path.join(data_dir, "vault")] + list(args),
+            capture_output=True, text=True, timeout=15)
+        return p.returncode, (p.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        return 127, ""
+
+
+def git_init(data_dir: str) -> bool:
+    repo = os.path.join(data_dir, "vault")
+    if os.path.isdir(os.path.join(repo, ".git")):
+        return True
+    os.makedirs(repo, exist_ok=True)
+    rc, _ = _git(data_dir, "init", "-q")
+    if rc:
+        return False
+    _git(data_dir, "config", "user.email", "solus@localhost")
+    _git(data_dir, "config", "user.name", "solus")
+    return True
+
+
+def git_commit(data_dir: str, message: str) -> bool:
+    """Commit the vault's current state. False when git is missing or
+    nothing changed."""
+    if not git_init(data_dir):
+        return False
+    _git(data_dir, "add", "-A")
+    rc, _ = _git(data_dir, "commit", "-q", "-m",
+                 " ".join(str(message).split())[:120])
+    return rc == 0
+
+
+def git_commit_coalesced(data_dir: str, message: str,
+                         gap: float = 30.0) -> bool:
+    """Corrections can land in bursts (a dream pass, a re-keyed fact):
+    at most one vault commit per gap seconds, so history stays readable
+    and the phone never spends the turn spawning git per row."""
+    stamp = os.path.join(data_dir, ".vault-last-commit")
+    try:
+        if time.time() - os.stat(stamp).st_mtime < gap:
+            return False
+    except OSError:
+        pass
+    ok = git_commit(data_dir, message)
+    if ok:
+        try:
+            with open(stamp, "w") as fh:
+                fh.write(str(time.time()))
+        except OSError:
+            pass
+    return ok
+
+
+def memory_log(data_dir: str, limit: int = 20) -> list:
+    """Recent vault history, one line per commit, newest first."""
+    if not os.path.isdir(os.path.join(data_dir, "vault", ".git")):
+        return []
+    rc, out = _git(data_dir, "log", f"-{int(limit)}", "--oneline")
+    return out.splitlines() if rc == 0 and out else []
+
+
+def memory_restore(store, ref: str, rev: str = "HEAD~1") -> dict:
+    """Restore one page from history: ref is kind/slug, rev a git
+    revision (default: one commit back). The restored content goes
+    through the normal page write, so it is indexed like any change."""
+    parts = (ref or "").strip().strip("/").split("/")
+    if len(parts) != 2:
+        return {"ok": False, "why": "use /memory-restore kind/slug [rev]"}
+    kind, slug = parts
+    try:
+        path = page_path(store.data_dir, kind, slug)
+    except VaultError as e:
+        return {"ok": False, "why": str(e)}
+    if not git_init(store.data_dir):
+        return {"ok": False, "why": "no vault history yet"}
+    rev = (rev or "").strip() or "HEAD~1"
+    if not re.fullmatch(r"[A-Za-z0-9_~^./-]{1,40}", rev):
+        return {"ok": False, "why": "bad revision"}
+    rc, _ = _git(store.data_dir, "rev-parse", "--verify",
+                 rev + "^{commit}")
+    if rc:
+        return {"ok": False, "why": f"no such revision: {rev}"}
+    rel = os.path.join(kind, slugify(slug) + ".md")
+    rc, out = _git(store.data_dir, "show", f"{rev}:{rel}")
+    if rc:
+        return {"ok": False, "why": f"{ref} not in {rev}"}
+    cur = read(store.data_dir, kind, slug)
+    p = parse(out)
+    w = write(store.data_dir, kind, slug, p["id"] or slug,
+              p["title"] or slug, p["facts"], p["aliases"],
+              revision=cur["revision"] if cur else None,
+              archived=p["archived"])
+    store.vault_index_upsert(kind, slugify(slug), p["title"] or slug,
+                             w["revision"])
+    git_commit(store.data_dir, f"restore {kind}/{slugify(slug)} from {rev}")
+    return {"ok": True, "ref": f"{kind}/{slugify(slug)}", "rev": rev,
+            "facts": len(p["facts"])}
 
 
 def sync_people(store) -> int:

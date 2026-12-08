@@ -268,6 +268,15 @@ async def dream(store, chat, today: str | None = None) -> dict:
     except Exception:
         return {"ran": False, "why": "error"}   # retry on the next tick
     res = apply_proposal(store, parse_proposal(reply))
+    if any(res.get(k) for k in ("added", "dropped", "retired")):
+        try:
+            from . import vault
+            vault.git_commit(
+                store.data_dir,
+                f"dream {today}: +{res['added']} -{res['dropped']} "
+                f"~{res.get('retired', 0)}")
+        except Exception:
+            pass
     store.kv_set(KV_CURSOR, str(notes[-1]["id"]))
     store.kv_set(KV_DAY, today)
     return {"ran": True, **res}

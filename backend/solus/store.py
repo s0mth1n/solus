@@ -1138,6 +1138,13 @@ class Store:
             pass
         if norm and supersede_old:
             self.supersede(supersede_old, cur.lastrowid)
+            try:
+                # a correction is a vault commit point (memory step 4)
+                from . import vault
+                vault.git_commit_coalesced(self.data_dir,
+                                           f"correct: {text[:60]}")
+            except Exception:
+                pass
         return cur.lastrowid
 
     # ---- people (pass 14.1): one structured row per person ----
