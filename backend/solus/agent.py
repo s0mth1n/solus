@@ -2996,6 +2996,18 @@ class Solus:
             raw.pop(str(task_id), None)
         self.store.kv_set("sched_reduced", json.dumps(raw))
 
+    def _worker_note(self) -> str:
+        """Tell the front how background work behaves (survey W4): a cap,
+        queueing, and that results arrive on their own, so it never polls
+        or promises a check-back loop."""
+        n = effective_workers(self.cfg)
+        cap = (f"At most {n} background tasks run at once; more queue and "
+               "start as slots free. " if n else "")
+        return ("\nBackground work: " + cap + "A delegated task's result "
+                "arrives in this chat by itself when it finishes. Never "
+                "poll, never say you will keep checking, and do not list "
+                "task ids; say what is running in plain words.\n")
+
     def _today_str(self, ts: float | None = None) -> str:
         """'Tuesday 2026-12-08' in his zone: the weekday is what the
         model counts relative dates from (dogfood 12-08 T8b)."""
@@ -5969,6 +5981,7 @@ class Solus:
             today=self._today_str(), tz=self.cfg.timezone)
         system += (prompts.PHONE_ON if self.cfg.phone_enabled
                    else prompts.PHONE_OFF)
+        system += self._worker_note()
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         system += memfiles.prompt_block(self.cfg.data_dir)
         people = self.store.people_render()
@@ -7198,30 +7211,9 @@ class Solus:
                          "the other tools you have.")
                       + f"\n\nToday is {self._today_str()}. "
                       "Your own memory of products, prices and release "
-                      "dates is out of date: any 'expected 2025' style "
-                      "wording from memory is stale. Release status, prices "
-                      "and specs come only from pages you fetched. For "
-                      "products, search the exact model plus 'price India' "
-                      "(or the owner's country), fetch the model's own "
-                      "product, news or review page, and cite it with its "
-                      "date. Never call a product unreleased or rumored "
-                      "unless a dated page says so. If the model's own page "
-                      "404s, search '<model> price India launch' and fetch "
-                      "news, review or retailer pages (news.samsung.com/in, "
-                      "gsmarena, 91mobiles, smartprix, amazon.in, flipkart); "
-                      "for every model also search '<model> India price "
-                      "announced' and fetch any manufacturer news page "
-                      "(news.samsung.com/in, apple.com/in/newsroom) in the "
-                      "results; up to 5 fetches are fine. "
-                      "Every variant of every model gets its own price row "
-                      "(base, Plus, Ultra; each storage size): the official "
-                      "shop page lists all variant prices, so fetch it per "
-                      "model (apple.com/in/shop/buy-iphone/<model>, "
-                      "samsung.com/in). "
-                      "try at least 3 distinct URLs before writing 'could "
-                      "not verify', and name the pages you checked. List "
-                      "only sources whose URL you actually fetched or saw "
-                      "in search results; never invent a citation."
+                      "dates is out of date: those facts come only from "
+                      "pages you fetched, never from memory."
+                      + _product_guide(f"{title} {brief}")
                       + "\n\nTask guides available (load with skill_read):\n"
                       + catalog
                       + _approved_ctx(self.cfg.data_dir, f"{title} {brief}"))
@@ -7239,24 +7231,6 @@ class Solus:
                 system += (" A PDF cannot embed audio or video: say so in "
                            "the document and never leave placeholders like "
                            "{file.mp3}.")
-            system += (" An official manufacturer page (news.samsung.com/"
-                       "in, apple.com/in) always outranks retailers and "
-                       "blogs: when you fetched one, its price and date "
-                       "are the figures to print, and any price seen only "
-                       "on a retailer or blog is labeled (unverified)."
-                       " The manufacturer newsroom's announced launch "
-                       "price (the press release, e.g. news.samsung.com/"
-                       "in) is the reference figure: fetch it first. If "
-                       "the live buy page shows a different price, show "
-                       "BOTH, labeled 'announced at launch' and 'buy "
-                       "page now'. For the launch press release, search "
-                       "Bing for site:news.samsung.com/in <model> (or "
-                       "the brand's newsroom) directly and fetch it "
-                       "first. If the official page has no price figure, "
-                       "a clearly labeled secondary source (91mobiles, "
-                       "GSMArena) may carry the announced launch price, "
-                       "labeled (secondary source); write 'Unverified' "
-                       "only when no source at all has it.")
             if repeat >= 2:
                 system += (f"\n\nYou have finished {repeat} similar tasks "
                            "before. If there is no guide for this flow yet, "
@@ -10327,3 +10301,28 @@ def _one_question(reply: str) -> str:
                     if not re.fullmatch(r"(?i)(also|and|then|plus)[,.!]?", x)]
             return " ".join(lead + [p]).strip()
     return reply
+
+
+_PRODUCT_ASK = re.compile(
+    r"(?i)\b(prices?|pricing|costs?|specs?|specifications?|launch(?:ed)?|"
+    r"release[ds]?|compare|comparison|vs\.?|versus|review|iphone|galaxy|"
+    r"pixel|oneplus|phone|laptop|tv|buy)\b")
+
+
+def _product_guide(text: str) -> str:
+    """The product/price research rules live in the bundled product-prices
+    skill (one source). They ride in the worker prompt only for a task
+    that looks like a product, price or spec ask; any other task gets the
+    one short line and saves ~2k chars every run (survey W3)."""
+    if not _PRODUCT_ASK.search(text or ""):
+        return ""
+    try:
+        from . import tools as _t
+        for n, path in _t._skill_files(_t._bundled_skills_dir()):
+            if n == "product-prices":
+                with open(path, encoding="utf-8") as f:
+                    return "\n\n" + " ".join(
+                        _t.parse_skill(f.read(), n)[1].split())
+    except OSError:
+        pass
+    return ""

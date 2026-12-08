@@ -62,8 +62,8 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 |---|---|---|
 | W1 | Honest forced-final status (no bare done on caps/repeats) | done (190202a, 3904b37) |
 | W2 | No task ids in user-visible text | done (190202a) |
-| W3 | Product/price block out of worker prompt, into a skill | queued |
-| W4 | Front told worker cap, queueing, results-arrive-never-poll | queued |
+| W3 | Product/price block out of worker prompt, into a skill | done |
+| W4 | Front told worker cap, queueing, results-arrive-never-poll | done |
 | 17-25 | Worker-tools change list (tests attached to survey) | in progress (shipped with W batches 190202a, 3904b37; remainder queued) |
 
 ## Subsystem surveys (17)

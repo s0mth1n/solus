@@ -1,0 +1,29 @@
+from tests.test_fixes import make_app, run
+
+
+def test_non_product_task_has_no_price_block(tmp_path):
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}], "front": []})
+    tid = app.store.task_create("Sort files", "sort my notes folder")
+    run(app._worker_run(tid, "Sort files", "sort my notes folder"))
+    srv.stop()
+    system = srv.requests[0]["messages"][0]["content"]
+    assert "announced at launch" not in system
+    assert "Task guides available" in system
+
+
+def test_product_task_keeps_price_rules(tmp_path):
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}], "front": []})
+    tid = app.store.task_create("Pixel price", "pixel 10 price india")
+    run(app._worker_run(tid, "Pixel price", "pixel 10 price india"))
+    srv.stop()
+    system = srv.requests[0]["messages"][0]["content"]
+    assert "announced at launch" in system and "product-prices" in system
+
+
+def test_front_told_cap_and_never_poll(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app.cfg.max_workers = 4
+    note = app._worker_note()
+    srv.stop()
+    assert "At most 4 background tasks" in note
+    assert "Never poll" in note
