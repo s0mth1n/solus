@@ -1708,7 +1708,7 @@ class Solus:
             if len(precheck) > 300:
                 return "precheck is capped at 300 characters"
             if risk.classify_shell(precheck, RISKY_SHELL) in (
-                    risk.HIGH, risk.BLOCK):
+                    risk.HIGH, risk.BLOCK, risk.CONSENT):
                 return "precheck must be a plain read command"
         return ""
 
@@ -8464,7 +8464,7 @@ class Solus:
         if name == "shell":
             cmd = str(args.get("command", ""))
             tier = risk.classify_shell(cmd, RISKY_SHELL, self.cfg.data_dir)
-            return tier in (risk.MEDIUM, risk.HIGH)
+            return tier in (risk.MEDIUM, risk.HIGH, risk.CONSENT)
         if name.startswith("browser_") and hasattr(self, "browser_run"):
             return bool(risk.browser_outward(name, args))
         return False

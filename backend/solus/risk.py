@@ -13,6 +13,7 @@ import os
 import re
 
 LOW, MEDIUM, HIGH, BLOCK = "low", "medium", "high", "block"
+CONSENT = "consent"      # unknown binary or wrapper: fail closed, ask
 MODES = ("smart", "manual", "off")
 
 _BLOCK = [
@@ -263,6 +264,76 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
     return ""
 
 
+_KNOWN_VERBS = {
+    "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "sed",
+    "awk", "sort", "uniq", "cut", "tr", "jq", "diff", "cmp", "pwd", "echo",
+    "printf", "date", "cd", "mkdir", "touch", "cp", "mv", "tar", "zip",
+    "unzip", "gzip", "gunzip", "python", "python3", "node", "pytest", "git",
+    "curl", "wget", "sleep", "which", "test", "true", "false", "basename",
+    "dirname", "realpath", "stat", "file", "du", "df", "find", "tee", "env",
+    "printenv", "whoami", "uname", "hostname", "id", "seq", "expr", "read",
+    "npm", "npx", "ffmpeg", "convert", "pdftotext", "pandoc", "sqlite3",
+    "base64", "md5sum", "sha256sum", "xxd", "column", "nl", "paste", "rev",
+    "xargs", "export", "set", "unset", "cargo", "go", "make", "ps", "top",
+    "wait", "type", "yes", "[", "[[", "export", "source", ".", "exit",
+}
+_WRAPPERS = {"sudo", "doas", "env", "nohup", "timeout", "nice", "ionice",
+             "time", "command", "exec", "stdbuf", "setsid", "xargs",
+             "sh", "bash", "zsh", "dash", "ksh", "eval", "watch"}
+
+
+def _unknown_verb(cmd: str, depth: int = 0) -> bool:
+    """True when any segment runs a binary that is not on the known list,
+    after unwrapping env/sudo/timeout/xargs/sh -c. The strictest segment
+    wins: one unknown segment makes the whole command CONSENT."""
+    if depth > 3:
+        return True
+    for toks, _sep in _segments(cmd):
+        toks = list(toks)
+        while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
+            toks.pop(0)                  # VAR=val prefix
+        guard = 0
+        while toks and guard < 6:
+            guard += 1
+            v = os.path.basename(toks[0])
+            if v in ("sh", "bash", "zsh", "dash", "ksh") and "-c" in toks:
+                i = toks.index("-c")
+                if i + 1 < len(toks) and _unknown_verb(toks[i + 1], depth + 1):
+                    return True
+                toks = []
+                break
+            if v == "eval":
+                if _unknown_verb(" ".join(toks[1:]), depth + 1):
+                    return True
+                toks = []
+                break
+            if v in _WRAPPERS and v not in ("sh", "bash", "zsh", "dash",
+                                            "ksh"):
+                if v in ("sudo", "doas"):
+                    return True          # privilege: always a person
+                toks = toks[1:]
+                while toks and (toks[0].startswith("-")
+                                or re.fullmatch(r"\d+[smhd]?", toks[0])
+                                or "=" in toks[0].split("/")[-1]):
+                    toks = toks[1:]
+                continue
+            break
+        if not toks:
+            continue
+        verb = os.path.basename(toks[0])
+        if verb in ("sh", "bash", "zsh", "dash", "ksh"):
+            if len(toks) == 1 or not any(t.startswith("-c") for t in toks):
+                if len(toks) > 1:        # script file: its text is unseen
+                    return True
+            continue
+        if verb not in _KNOWN_VERBS:
+            return True
+    for sub in _subcmds(cmd):
+        if _unknown_verb(sub, depth + 1):
+            return True
+    return False
+
+
 def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
                    ) -> str:
     c = cmd or ""
@@ -287,6 +358,8 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
         if _read_args_outside(c, data_dir):
             return MEDIUM
         return LOW
+    if _unknown_verb(c):
+        return CONSENT
     return MEDIUM
 
 
@@ -296,8 +369,8 @@ def needs_ask(tier: str, mode: str) -> bool:
     if mode == "off":
         return False
     if mode == "manual":
-        return tier in (MEDIUM, HIGH)
-    return tier == HIGH
+        return tier in (MEDIUM, HIGH, CONSENT)
+    return tier in (HIGH, CONSENT)
 
 
 _SEL_WORDS = {"pay", "payment", "buy", "purchase", "order", "checkout",

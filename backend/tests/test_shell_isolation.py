@@ -70,3 +70,24 @@ def test_network_off_unless_network_tool():
     assert "URLError" in _go(cmd)[2]
     assert shellrun.wants_network("git push origin main")
     assert not shellrun.wants_network("python3 a.py | grep x")
+
+
+@pytest.mark.parametrize("cmd,want", [
+    ("./deploy.sh", "consent"), ("sudo ls", "consent"),
+    ("env FOO=1 mytool x", "consent"), ("timeout 5 nc -l 9", "consent"),
+    ("bash -c 'mytool'", "consent"), ("bash run.sh", "consent"),
+    ("ls | foo", "consent"), ("echo $(mytool)", "consent"),
+    ("xargs rm x", "consent"), ("docker ps", "consent"),
+    ("python3 script.py", "medium"), ("make test", "medium"),
+    ("nohup python3 a.py &", "medium"), ("echo $(whoami)", "medium"),
+])
+def test_unknown_binary_fails_closed(cmd, want):
+    assert risk.classify_shell(cmd, HP, "./data") == want
+
+
+def test_smart_mode_asks_for_consent_tier_only_not_medium():
+    assert risk.needs_ask(risk.CONSENT, "smart")
+    assert not risk.needs_ask(risk.MEDIUM, "smart")
+    assert risk.needs_ask(risk.CONSENT, "manual")
+    assert not risk.needs_ask(risk.CONSENT, "off")
+    assert not risk.needs_ask(risk.BLOCK, "smart")
