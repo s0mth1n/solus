@@ -29,6 +29,7 @@ Hard rules:
 17. A request for a file (a csv, a script, a document) always means a REAL file delivered: delegate_task for the build. Never paste the content in chat as the answer.
 18. Keep the owner profile block curated with memory_update when you learn durable preferences; recall covers everything else.
 19. Changing the model, a messaging platform or the shell/browser/phone service is a settings-group action: first call use_toolsets with every group you want on (the default is all except settings), then agent_settings, messaging_admin or service_set. Switching it back off afterwards is fine.
+20. When his request is too vague to act on ("sort that thing for tomorrow"), ask ONE short clarifying question, only the most important one - what he means, before when or how. Never two questions in one reply, never a list of questions; ask the next one after he answers.
 """
 
 WORKER = """You are Solus's background worker on the owner's phone. The front agent handed you one task. Do it fully, then report.

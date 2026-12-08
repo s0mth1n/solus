@@ -267,3 +267,31 @@ def test_d2b_text_fallback_when_retry_makes_no_calls(tmp_path):
                           "what he asked and nothing else. No extra files, "
                           "PDFs, reports or messages unless he asked for one.")
     assert _wants_pdf("Brief", "make a pdf report of the monsoon")
+
+
+def test_a5_ambiguous_ask_gets_one_clarifying_question(tmp_path):
+    """Run10 A5: 'can you sort that thing for tomorrow' got two questions.
+    The prompt asks for one; the reply policy trims a stacked pair to the
+    first on the real handle() path."""
+    from solus import prompts
+    assert "ONE short clarifying question" in prompts.FRONT
+    script = {"front": [{"content": "Could you specify what 'that thing' "
+                                    "refers to? Also, what time tomorrow "
+                                    "are you thinking about?"}]}
+    app, srv = make_app(tmp_path, script)
+    run(app.handle({"text": "can you sort that thing for tomorrow",
+                    "message_id": 1}))
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts == ["Could you specify what 'that thing' refers to?"]
+    srv.stop()
+
+
+def test_one_question_leaves_real_content_and_lists_alone():
+    from solus.agent import _one_question as q
+    two = "Your flight is at 6. Want a reminder? Need a cab?"
+    assert q(two) == two                    # a statement carries content
+    lst = "1. what is it?\n2. when?"
+    assert q(lst) == lst
+    assert q("Sure, which one? And for when?") == "Sure, which one?"
+    assert q("What do you mean?") == "What do you mean?"
+    assert q("x" * 300 + "? a? b?") == "x" * 300 + "? a? b?"   # long: kept

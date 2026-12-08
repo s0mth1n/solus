@@ -5903,6 +5903,11 @@ class Solus:
                 # never leave the owner on read: empty completions happen
                 self.trace("empty_reply")
                 reply = "Couldn't start that. Say it again?"
+            if reply and not delegated:
+                one = _one_question(reply)
+                if one != reply:
+                    self.trace("clarify_trimmed_to_one", before=len(reply))
+                    reply = one
             if reply:
                 self.store.add_message(CHAT_SESSION, "assistant", reply)
             self._decor(self._roll_summary())
@@ -10299,3 +10304,26 @@ def _trim_worker(msgs: list) -> list:
     # a bare tail slice can cut between a tool call and its result, and an
     # orphaned pair 400s every later request: repair the pairing
     return _sanitize_tool_pairs(out[-20:])
+
+
+def _one_question(reply: str) -> str:
+    """A short pure clarification that stacks two or more questions keeps
+    only the first (the most important one comes first): "what do you
+    mean? Also, what time?" becomes "what do you mean?". Anything long,
+    listed, or carrying real content is left alone."""
+    t = (reply or "").strip()
+    if len(t) > 280 or t.count("?") < 2 or "\n" in t \
+            or re.search(r"(?m)^\s*(?:[-*\d]+[.)]?)\s", t):
+        return reply
+    parts = re.split(r"(?<=[.!?])\s+", t)
+    # only questions (plus small connectors): no statement carries content
+    stmts = [p for p in parts if not p.endswith("?")
+             and not re.fullmatch(r"(?i)(also|and|then|plus)[,.!]?", p)]
+    if stmts:
+        return reply
+    for p in parts:
+        if p.endswith("?"):
+            lead = [x for x in parts[:parts.index(p)]
+                    if not re.fullmatch(r"(?i)(also|and|then|plus)[,.!]?", x)]
+            return " ".join(lead + [p]).strip()
+    return reply
