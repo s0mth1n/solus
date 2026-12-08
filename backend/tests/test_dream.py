@@ -315,10 +315,14 @@ def test_dream_caps_hold_past_five_ops(tmp_path):
     # regression: more ops than MAX_RETIRE/MAX_DROP arrive, the caps
     # still hold (research loop 12-08)
     st = Store(str(tmp_path))
-    for i in range(7):
-        st.remember("fact", f"confirmed fact number {i}",
+    subjects = ["alpha", "bravo", "charlie", "delta", "echo",
+                "foxtrot", "golf"]
+    for i, sub in enumerate(subjects):
+        # distinct subjects: an id-numbered series must not collapse
+        # into one supersede chain (research loop 12-08)
+        st.remember("fact", f"confirmed {sub} fact number {i}",
                     status="confirmed", source="chat", trust="owner")
-        st.remember("fact", f"tentative guess number {i}",
+        st.remember("fact", f"tentative {sub} guess number {i}",
                     status="tentative", source="dream", trust="agent")
     st.add_message("chat", "user",
                    "everything about those facts was wrong")

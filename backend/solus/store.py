@@ -423,6 +423,32 @@ def _fact_key(text: str) -> str:
         w for w in _fact_norm(text).split() if w not in _FACT_FILLER)
 
 
+# a comparable VALUE is a bare scalar, time, amount or date - never an
+# alphanumeric code (ai101, mh14ab9922) and never a number in identifier
+# position (invoice 1042, order 7): those distinguish two facts, they
+# don't change one (research loop, 12-08 regression)
+_VALUE_TOKEN = re.compile(
+    r"^([\u20b9$\u20ac\u00a3#]?\d{1,6}([.,]\d+)?(k|lakh|cr|crore)?"
+    r"|\d{1,2}(:\d{2})?(am|pm)"
+    r"|\d{4}-\d{2}-\d{2}"
+    r"|\d{1,2}/\d{1,2}(/\d{2,4})?)$")
+_ID_NOUNS = {"invoice", "flight", "number", "order", "ticket",
+             "booking", "ref", "id", "no", "code", "serial", "seat"}
+
+
+def _value_tokens(words: list) -> set:
+    """The digit-bearing words that can be a fact's changeable value:
+    scalar/time/amount/date shapes, skipping identifier positions."""
+    out = set()
+    prev = ""
+    for w in words:
+        if _VALUE_TOKEN.match(w) and any(c.isdigit() for c in w) \
+                and prev not in _ID_NOUNS:
+            out.add(w)
+        prev = w
+    return out
+
+
 class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
@@ -1208,12 +1234,17 @@ class Store:
                     break
                 # value change: same subject (shared non-number words,
                 # one side adding nothing else new) but a different
-                # number - "mom's flight lands 6pm" then "mom's flight
+                # scalar - "mom's flight lands 6pm" then "mom's flight
                 # 8pm", "standup at 6" then "standup moved to 7"
                 # (dogfood T7). Both sides keeping a distinct word
                 # (mom vs dad, friday vs monday) means two facts.
-                nnums = {w for w in nset if any(c.isdigit() for c in w)}
-                rnums = {w for w in rset if any(c.isdigit() for c in w)}
+                # research loop 12-08: only bare scalars/times/amounts
+                # count as values, and a number right after an id noun
+                # (invoice 1042, flight AI101's numeric form) is an
+                # identifier, never a changed value - two facts that
+                # differ only in an identifier stay two facts.
+                nnums = _value_tokens(nt.split())
+                rnums = _value_tokens(rt.split())
                 # change verbs mark the edit, they don't distinguish it:
                 # "moved to 8pm" vs "is 8pm" is the same correction
                 chg = {"moved", "changed", "shifted", "rescheduled",

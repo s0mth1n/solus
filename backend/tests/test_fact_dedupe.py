@@ -483,3 +483,38 @@ def test_owner_restatement_confirms_tentative(tmp_path):
     assert st.db.execute(
         "SELECT status FROM memory WHERE id=?", (tid2,)
     ).fetchone()["status"] == "tentative"
+
+
+def test_identifiers_never_supersede(tmp_path):
+    # research loop 12-08 regression: a number in identifier position
+    # (invoice 1042, flight AI101) distinguishes two facts - it is never
+    # a "changed value", so neither fact retires the other.
+    st = Store(str(tmp_path))
+    f1 = st.remember("fact", "flight AI101 lands at 6am", source="chat",
+                     trust="owner")
+    f2 = st.remember("fact", "flight AI202 lands at 6am", source="chat",
+                     trust="owner")
+    assert f1 and f2 and f1 != f2
+    assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                         (f1,)).fetchone()[0] is None
+    i1 = st.remember("fact", "invoice 1042 paid", source="chat",
+                     trust="owner")
+    i2 = st.remember("fact", "invoice 1043 paid", source="chat",
+                     trust="owner")
+    assert i1 and i2 and i1 != i2
+    assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                         (i1,)).fetchone()[0] is None
+    # an id-noun series keeps every row (the dream fixture shape)
+    ids = [st.remember("fact", f"confirmed fact number {i}",
+                       source="chat", trust="owner") for i in range(4)]
+    assert all(ids) and len(set(ids)) == 4
+    assert st.db.execute(
+        "SELECT COUNT(*) FROM memory WHERE superseded_by IS NOT NULL"
+    ).fetchone()[0] == 0
+    # but a real value change still supersedes
+    t1 = st.remember("fact", "mom's flight lands at 6pm", source="chat",
+                     trust="owner")
+    t2 = st.remember("fact", "mom's flight is at 8pm", source="chat",
+                     trust="owner")
+    assert st.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                         (t1,)).fetchone()[0] == t2
