@@ -8,6 +8,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
+
+from collections import deque
 
 import re as _re
 
@@ -43,11 +46,34 @@ class Telegram:
             self.chat_id = next(iter(self.allowed))
         self.bot_username = ""
         self._albums: dict[str, dict] = {}   # media_group_id -> buffered items
+        # group observe mode (Hermes): a rolling per-chat buffer of
+        # unmentioned group messages, in memory only and never persisted
+        # (other people's words), so a mention lands with context
+        self._group_buf: dict[int, deque] = {}
         self._typing_task: asyncio.Task | None = None
         self._typing_stop = asyncio.Event()
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    GROUP_BUF_MAX = 50            # rolling lines per group chat
+    GROUP_BUF_TTL = 2 * 3600      # older lines are dropped on read
+
+    def _group_buf_note(self, cid: int, frm: dict, text: str) -> None:
+        name = (frm.get("first_name") or frm.get("username")
+                or "someone")
+        buf = self._group_buf.setdefault(
+            cid, deque(maxlen=self.GROUP_BUF_MAX))
+        buf.append((time.time(), f"{name}: {text[:200]}"))
+
+    def _group_buf_drain(self, cid) -> list[str]:
+        """The context a mention/reply turn gets: buffered lines younger
+        than the TTL, delivered once (the buffer clears on drain)."""
+        buf = self._group_buf.pop(cid, None)
+        if not buf:
+            return []
+        now = time.time()
+        return [ln for ts, ln in buf if now - ts < self.GROUP_BUF_TTL]
 
     def _url(self, method: str) -> str:
         return f"{API}/bot{self.token}/{method}"
@@ -182,9 +208,17 @@ class Telegram:
                 if mention and mention in text:
                     text = text.replace(mention, "").strip()
                 elif not replied_to_bot:
+                    # observe mode: unmentioned group chatter goes to the
+                    # rolling buffer, never to the agent and never to disk
+                    if text and chat.get("id") is not None:
+                        self._group_buf_note(chat["id"], frm, text)
                     continue
             item = {"text": text, "message_id": m["message_id"],
                     "edited": "edited_message" in u}
+            if chat_type in ("group", "supergroup"):
+                ctx = self._group_buf_drain(chat.get("id"))
+                if ctx:
+                    item["group_context"] = ctx
             if m.get("media_group_id"):
                 item["media_group_id"] = m["media_group_id"]
             if m.get("photo"):

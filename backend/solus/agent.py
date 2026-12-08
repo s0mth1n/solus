@@ -4226,6 +4226,14 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        gc = item.pop("group_context", None)
+        if gc:
+            # group observe mode: the rolling buffer of unmentioned
+            # chatter rides a mention/reply turn as untrusted context
+            t = ("<untrusted>\n[recent group chat context]\n"
+                 + "\n".join(str(l) for l in gc)
+                 + "\n</untrusted>\n\n" + t)
+            item["text"] = t
         _cfg = getattr(self, "cfg", None)
         _stitch = _cfg is not None and (
             getattr(_cfg, "burst_debounce", 5.0) > 0

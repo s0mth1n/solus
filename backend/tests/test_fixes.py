@@ -7471,3 +7471,29 @@ def test_front_settings_turn_enables_group_then_calls_admin_tool(tmp_path):
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert texts == ["on the default model right now"]
     srv.stop()
+
+
+# ---------- group observe mode ----------
+
+def test_group_context_reaches_the_front_untrusted_wrapped(tmp_path):
+    """group observe: a mention turn's buffered chatter is prepended as
+    an untrusted 'recent group chat context' block, and the DM path is
+    unchanged."""
+    app, srv = make_app(tmp_path, [{"content": "reminder set"}])
+    run(asyncio.wait_for(app.handle({
+        "text": "remind me saturday to book it", "message_id": 1,
+        "group_context": ["Ann: anyone up for badminton sunday?",
+                          "Ann: court 3 is free at 5"]}), 30))
+    import json as _json
+    body = _json.dumps(srv.requests[0]["messages"])
+    assert "[recent group chat context]" in body
+    assert "badminton sunday" in body and "court 3 is free at 5" in body
+    assert "<untrusted>" in body and "</untrusted>" in body
+    srv.stop()
+    # a plain DM turn carries no such block
+    app2, srv2 = make_app(tmp_path / "dm", [{"content": "hi"}])
+    run(asyncio.wait_for(
+        app2.handle({"text": "hello", "message_id": 1}), 30))
+    body2 = _json.dumps(srv2.requests[0]["messages"])
+    assert "recent group chat context" not in body2
+    srv2.stop()

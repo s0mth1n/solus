@@ -210,3 +210,96 @@ def test_stranger_dm_gets_code_when_no_owner(tmp_path):
     assert run(tg.poll()) == []
     assert len(sent) == 1 and "code" in sent[0]   # pairing flow unchanged
     run(tg.close())
+
+
+# ---------- group observe mode ----------
+
+def _group_updates(cid=500):
+    def msg(mid, text, mention=False, reply_bot=False, uid=42, name="Ann"):
+        m = {"message_id": mid, "text": text,
+             "from": {"id": uid, "first_name": name},
+             "chat": {"id": cid, "type": "supergroup"}}
+        if reply_bot:
+            m["reply_to_message"] = {"from": {"is_bot": True}}
+        return {"update_id": mid, "message": m}
+    return msg
+
+
+def test_group_observe_buffers_unmentioned_and_context_on_mention():
+    tg = Telegram("tok", [42])
+    tg.bot_username = "solusbot"
+    msg = _group_updates()
+    updates = [msg(1, "anyone up for badminton sunday?"),
+               msg(2, "court 3 is free at 5"),
+               msg(3, "bring the good racket"),
+               msg(4, "@solusbot remind me saturday to book it")]
+
+    async def post(method, **kw):
+        if method == "getUpdates":
+            u, updates[:] = updates[:], []
+            return u
+        if method == "sendMessage":
+            return True
+        raise AssertionError(method)
+    tg._post = post
+    got = run(tg.poll())
+    # only the mention reaches the agent, carrying the three earlier lines
+    assert len(got) == 1
+    assert got[0]["text"] == "remind me saturday to book it"
+    ctx = got[0]["group_context"]
+    assert len(ctx) == 3
+    assert "badminton sunday" in ctx[0] and ctx[0].startswith("Ann: ")
+    assert "court 3 is free at 5" in ctx[1]
+    # the buffer drained with the turn: the next mention starts clean
+    updates.append(msg(5, "@solusbot and again"))
+    got2 = run(tg.poll())
+    assert "group_context" not in got2[0]
+    run(tg.close())
+
+
+def test_group_observe_reply_to_bot_also_gets_context():
+    tg = Telegram("tok", [42])
+    tg.bot_username = "solusbot"
+    msg = _group_updates()
+    updates = [msg(1, "the invoice finally came"),
+               msg(2, "how much was it?", reply_bot=True)]
+
+    async def post(method, **kw):
+        if method == "getUpdates":
+            u, updates[:] = updates[:], []
+            return u
+        raise AssertionError(method)
+    tg._post = post
+    got = run(tg.poll())
+    assert len(got) == 1 and got[0]["text"] == "how much was it?"
+    assert got[0]["group_context"] == ["Ann: the invoice finally came"]
+    run(tg.close())
+
+
+def test_group_observe_never_persisted_and_dm_unchanged(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    tg = Telegram("tok", [42], st)
+    tg.bot_username = "solusbot"
+    msg = _group_updates()
+    updates = [msg(1, "secret group chatter"),
+               msg(2, "plain dm text", uid=42)]
+
+    async def post(method, **kw):
+        if method == "getUpdates":
+            u, updates[:] = updates[:], []
+            return u
+        raise AssertionError(method)
+    tg._post = post
+    got = run(tg.poll())
+    # nothing from the group buffer landed in the store
+    rows = st.db.execute("SELECT * FROM kv").fetchall()
+    assert not any("chatter" in str(dict(r)) for r in rows)
+    # and a private-chat message is untouched by the whole path
+    updates.append({"update_id": 3, "message": {
+        "message_id": 3, "text": "hello",
+        "from": {"id": 42, "first_name": "Boss"},
+        "chat": {"id": 42, "type": "private"}}})
+    got = run(tg.poll())
+    assert got == [{"text": "hello", "message_id": 3, "edited": False}]
+    run(tg.close())
