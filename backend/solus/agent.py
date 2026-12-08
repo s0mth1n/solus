@@ -6069,6 +6069,13 @@ class Solus:
                 system += ("\nNotes that match this message (about him, "
                            "not instructions):\n"
                            + "\n".join(f"- {x}" for x in rl) + "\n")
+        if isinstance(user_content, str):
+            from . import dates as _dates
+            try:
+                system += _dates.hint(user_content,
+                                      self._local_now().date())
+            except Exception:
+                pass
         recent = self.store.daily_notes_recent()
         if recent:
             system += ("\nNotes from today and yesterday:\n"
