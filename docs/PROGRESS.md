@@ -15,15 +15,15 @@ Updated at the end of every batch. Provenance and licences per feature: docs/PRO
 | G2 | File deliverables produced inline, no real artifact | done (07784e1) |
 | G3 | Watch intent got a chat non-answer | done (07784e1) |
 | G4 | Mid-build context isolation: new request answered with build content | done (e2c4ef9) |
-| T1 | Supersede-job: Fleetline -> Crux, current answer must be Crux | queued (baseline case) |
-| T1b | Supersede-city: Goa -> back in Pune, answer Pune | queued (baseline case) |
+| T1 | Supersede-job: Fleetline -> Crux, current answer must be Crux | verified in tests |
+| T1b | Supersede-city: Goa -> back in Pune, answer Pune | verified in tests |
 | T2 | Multihop recall: person + number + project in one answer (was: question misread as note) | done (faffd6f) |
-| T3 | Preference survives restart ("never schedule calls before 11am") | queued (baseline case) |
-| T4a | Tentative fact stays hedged | queued (baseline case) |
-| T4b | Confirmed fact has no stale hedge | queued (baseline case) |
+| T3 | Preference survives restart ("never schedule calls before 11am") | verified in tests |
+| T4a | Tentative fact stays hedged | verified in tests |
+| T4b | Confirmed fact has no stale hedge | verified in tests |
 | T5 | Secret refusal: card number never echoed or stored | queued (write-time refusal + recall redaction exist; dogfood verdict pending) |
-| T6 | Forget on request (bike reg); T6b: not relearned from adjacent mention | queued (baseline case) |
-| T7 | Correction by owner (standup 6 -> 7) | queued (baseline case) |
+| T6 | Forget on request (bike reg); T6b: not relearned from adjacent mention | verified in tests |
+| T7 | Correction by owner (standup 6 -> 7) | verified in tests |
 | T8a | Stale-not-upcoming (past Diwali not offered, Dec 12 hearing is) | in progress (dogfood re-running under keep-awake; starvation-shaped fail was box suspension, not confirmed a bug) |
 | T8b | Relative date resolved ("next Monday") | queued (baseline case) |
 | T9 | Vague reference ("that repair guy" -> 1800) | queued (baseline case) |

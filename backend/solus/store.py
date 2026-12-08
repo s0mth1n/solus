@@ -1510,14 +1510,20 @@ class Store:
         words = [w for w in re.findall(r"\w+", query) if len(w) > 2][:6]
         rows = []
         if words:
-            # every term quoted so punctuation never breaks the FTS syntax
+            # every term quoted so punctuation never breaks the FTS syntax.
+            # ranked by the derived porter index (step 5): 'work' must
+            # find 'works at Crux' (dogfood T1), which the unstemmed
+            # memory_fts misses; memory rows only - messages and pages
+            # never enter recall through content matching
             fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
             try:
                 rows = self.db.execute(
                     "SELECT m.id, m.text, m.status, m.ts, m.trust FROM "
-                    "memory_fts f JOIN memory m ON m.id=f.rowid WHERE "
-                    "memory_fts MATCH ? AND m.superseded_by IS NULL "
-                    "ORDER BY bm25(memory_fts), m.id DESC LIMIT ?",
+                    "vault_fts f JOIN memory m ON "
+                    "m.id=CAST(f.ref AS INTEGER) WHERE "
+                    "vault_fts MATCH ? AND f.source='memory' AND "
+                    "m.superseded_by IS NULL "
+                    "ORDER BY bm25(vault_fts), m.id DESC LIMIT ?",
                     (fts_q, limit),
                 ).fetchall()
             except sqlite3.OperationalError:
