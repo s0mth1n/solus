@@ -416,11 +416,35 @@ def _fact_norm(text: str) -> str:
         re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower()).split())
 
 
+_MONTHS = {m[:3]: m for m in (
+    "january february march april may june july august september "
+    "october november december").split()}
+_MONTHS["sept"] = "september"
+_KEY_DROP = _FACT_FILLER | {"on", "per", "approx"}
+_CURRENCY = {"rs", "inr", "rupee", "rupees", "rupee's"}
+
+
+def _key_token(w: str) -> str:
+    """One word in canonical shape: 22nd -> 22, dec -> december, per and
+    on dropped by the caller, rupee spellings joined (dogfood K2: the
+    same fact in two messages differed only in these)."""
+    m = re.fullmatch(r"(\d{1,2})(st|nd|rd|th)", w)
+    if m:
+        return m.group(1)
+    if w in _MONTHS:
+        return _MONTHS[w]
+    if w in _CURRENCY:
+        return "rupees"
+    return w
+
+
 def _fact_key(text: str) -> str:
     """Entity+value shape of a fact: lowercase alnum tokens, copulas and
-    filler dropped, so wording variants of one fact compare equal."""
+    filler dropped, dates, months and currency words canonical, so
+    wording variants of one fact compare equal."""
     return " ".join(
-        w for w in _fact_norm(text).split() if w not in _FACT_FILLER)
+        _key_token(w) for w in _fact_norm(text).split()
+        if w not in _KEY_DROP)
 
 
 # a comparable VALUE is a bare scalar, time, amount or date - never an

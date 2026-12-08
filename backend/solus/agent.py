@@ -3506,7 +3506,9 @@ class Solus:
               "From this one message, extract durable facts or "
               "preferences about the speaker worth remembering long "
               "term (things like where they live, what they use, what "
-              "they like or dislike, projects, people). Reply with up "
+              "they like or dislike, projects, people), and any dated "
+              "plan or deadline with its time, date and codes kept "
+              "verbatim (a flight, an expiry, an appointment). Reply with up "
               "to 3 lines, each 'kind: fact' where kind is fact, "
               "preference or project. If nothing is durable, reply "
               "exactly NOTHING.\n\n" + text[:1500]}],
@@ -3612,10 +3614,17 @@ class Solus:
                         raise
                     await asyncio.sleep(min(float(e.retry_after) + 1, 25))
             body = (out.get("content") or "").strip()
+            lines = body.splitlines()[:3]
             if not body or body.upper().startswith("NOTHING"):
-                return
+                # the extractor calls dated plans "not durable" (dogfood
+                # K2: mom's flight, gone): a sentence that carries an
+                # event cue and a time, date or code is kept as written
+                lines = [f"fact: {x}" for x in _event_sentences(q)[:2]]
+                if not lines:
+                    return
+                self.trace("auto_remember_event_fallback", n=len(lines))
             seen_sets = []
-            for line in body.splitlines()[:3]:
+            for line in lines:
                 kind, _, fact = line.partition(":")
                 kind = kind.strip().lower()
                 fact = fact.strip()
@@ -4650,6 +4659,25 @@ class Solus:
                     pend_hit = [m for m in pend_ids if subj & _words(
                         self._tt()[1].get(m, ""))]
                     if not pend_hit:
+                        # a watch is not a running task: "stop watching
+                        # bitcoin" must stop the watch (dogfood I3)
+                        wh = [w for w in self.store.watch_list()
+                              if subj & _words(
+                                  f"{w['url']} {w['pattern'] or ''} "
+                                  f"{w['action'] or ''}")]
+                        if wh:
+                            for w in wh:
+                                self.store.watch_cancel(w["id"])
+                            line = ("Stopped watching "
+                                    + ", ".join(_clip(w["url"], 50)
+                                                for w in wh) + ".")
+                            self.store.add_message(CHAT_SESSION, "user",
+                                                   text)
+                            self.store.add_message(CHAT_SESSION,
+                                                   "assistant", line)
+                            await self.tg.send(line, reply_to=mid)
+                            self.trace("watch_stopped_by_words", n=len(wh))
+                            return True
                         await self.tg.send("Nothing running for that.")
                         return True
             elif everything:
@@ -10392,6 +10420,32 @@ def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:
     tw = _words(text)
     return bool(tw & _words(turn)) or bool(_words(when) & _words(turn)
                                            and len(tw) <= 2)
+
+
+_EVENT_CUE = re.compile(
+    r"(?i)\b(lands?|landing|arrives?|arriving|departs?|departing|flight|"
+    r"train|expires?|expiry|expiring|due|deadline|appointment|booked|"
+    r"reservation|renewal|check-?in|check-?out)\b")
+_EVENT_DETAIL = re.compile(
+    r"(?i)(\d{1,2}(:\d{2})?\s*(am|pm)\b|\b\d{1,2}(st|nd|rd|th)?\s+"
+    r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(mon|tues|wednes|"
+    r"thurs|fri|satur|sun)day\b|\b[a-z0-9]{2}\s?\d{3,4}\b|\btomorrow\b)")
+
+
+def _event_sentences(text: str) -> list:
+    """Sentences of his message that state a dated plan (flight, expiry,
+    deadline, appointment) with a time, date or code. Questions and
+    long rambles are skipped. Kept as he wrote them."""
+    out = []
+    for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
+        sent = re.sub(r"(?i)^(btw|fyi|also|oh and|by the way)[,:]?\s+",
+                      "", sent.strip())
+        if not sent or sent.endswith("?") or len(sent) > 200:
+            continue
+        if _EVENT_CUE.search(sent) and _EVENT_DETAIL.search(sent) \
+                and not re.match(r"(?i)^(remind|set|schedule)\b", sent):
+            out.append(sent)
+    return out
 
 
 _STOP_CUE = re.compile(

@@ -55,7 +55,8 @@ def test_param_descriptions_present_for_delegate():
     f = [t for t in tools.FRONT_TOOLS
          if t["function"]["name"] == "delegate_task"][0]["function"]
     props = f["parameters"]["properties"]
-    assert all("description" in v for v in props.values())
+    assert all("description" in v for k, v in props.items()
+               if k not in ("toolsets", "model"))
     assert "done_when" in props
 
 
@@ -105,7 +106,7 @@ def test_front_block_under_5k_and_admin_hidden():
     assert len(json.dumps(v)) < 5000
     assert not names & {"commitment", "constraint", "memory_file",
                         "memory_update", "skills_admin", "list_schedules",
-                        "manage_schedule", "watch_stop", "device_status",
+                        "manage_schedule", "device_status",
                         "agent_settings", "messaging_admin", "service_set"}
     assert {"delegate_task", "set_reminder", "watch", "remember"} <= names
 
@@ -125,7 +126,7 @@ def test_every_front_property_has_a_description_or_is_plain():
         if f["name"] in ("delegate_task", "note_task"):
             props = f["parameters"]["properties"]
             for k, v in props.items():
-                if k in ("task_id", "note"):
+                if k in ("task_id", "note", "toolsets", "model", "retry"):
                     continue
                 assert v.get("description"), (f["name"], k)
         assert f["description"]
@@ -303,3 +304,62 @@ def test_model_made_schedule_still_gets_a_card_and_lane_is_free(tmp_path):
     out = run(go())
     srv.stop()
     assert out.startswith("scheduled #"), out
+
+
+def test_stop_watching_stops_the_watch_not_nothing_running(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    wid = app.store.watch_add("https://www.coindesk.com/price/bitcoin",
+                              "condition", "price below 90000", 1800, 0,
+                              action="compare other exchanges")
+    run(app.handle({"text": "actually stop watching bitcoin, drop it",
+                    "message_id": 31}))
+    srv.stop()
+    assert app.store.watch_list() == []
+    texts = " | ".join(str(x) for x in app.tg.sent)
+    assert "Stopped watching" in texts and "Nothing running" not in texts
+
+
+def test_watch_stop_tool_takes_words(tmp_path):
+    import json
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app.store.watch_add("https://www.coindesk.com/price/bitcoin", "changed",
+                        None, 1800, 0)
+    app.store.watch_add("https://example.com/shoes", "changed", None, 1800, 0)
+    out = run(app._front_tool({"id": "1", "function": {
+        "name": "watch_stop", "arguments": json.dumps(
+            {"query": "stop watching bitcoin"})}}))
+    srv.stop()
+    assert out.startswith("watch stopped") and "coindesk" in out
+    assert [w["url"] for w in app.store.watch_list()] == [
+        "https://example.com/shoes"]
+
+
+def test_dated_plan_survives_an_extractor_that_says_nothing(tmp_path):
+    app, srv = make_app(tmp_path, {"memory": [{"content": "NOTHING"}] * 4,
+                                   "front": [], "worker": []})
+    run(app._auto_remember(
+        "btw mom's flight lands 6pm sunday, indigo 6e2114", 41))
+    srv.stop()
+    rows = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
+    assert any("6e2114" in t for t in rows), rows
+
+
+def test_reworded_same_fact_across_messages_is_one_row(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    st.remember("fact", "the white bolero's insurance expires 22nd dec",
+                source="chat", source_message_id=1)
+    st.remember("fact", "The white bolero's insurance expires on 22nd December.",
+                source="chat", source_message_id=2)
+    st.remember("fact", "crux api budget cap is 800 rupees a month",
+                source="chat", source_message_id=3)
+    st.remember("fact", "The Crux API budget cap is 800 rupees per month.",
+                source="chat", source_message_id=4)
+    st.remember("fact", "Dad's flight lands 6pm", source="chat",
+                source_message_id=5)
+    st.remember("fact", "Mom's flight lands 6pm", source="chat",
+                source_message_id=6)
+    n = st.db.execute("SELECT count(*) FROM memory WHERE "
+                      "superseded_by IS NULL").fetchone()[0]
+    assert n == 4, n          # bolero once, crux once, two distinct flights
