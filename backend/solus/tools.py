@@ -1818,7 +1818,9 @@ def _pdf(args, ctx, app):
     from . import docgen    # lazy: fpdf2/Pillow are optional on-device
     docgen.build_pdf(args["title"], args["body"], path,
                      pick=args.get("pick") or None,
-                     sources=args.get("sources") or None)
+                     sources=args.get("sources") or None,
+                     data_dir=getattr(ctx.cfg, "data_dir", None),
+                     log=lambda m: print(f"solus docgen: {m}"))
     if not getattr(ctx, "multi", False):
         # one request, one PDF: the newest build replaces earlier ones
         ctx.files = [f for f in ctx.files if not f.lower().endswith(".pdf")]

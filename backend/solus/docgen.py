@@ -22,7 +22,7 @@ BOX_BG = (232, 240, 254)
 class _Doc(FPDF):
     def footer(self):
         self.set_y(-12)
-        self.set_font("helvetica", "I", 8)
+        self.set_font(getattr(self, "family", "helvetica"), "I", 8)
         self.set_text_color(*MUTE)
         self.cell(0, 8, f"solus - {time.strftime('%Y-%m-%d')} - page {self.page_no()}",
                   align="C")
@@ -72,12 +72,51 @@ def pdf_safe(text: str) -> str:
     return "".join(out)
 
 
+def _dev_font(data_dir: str | None, log=print) -> str | None:
+    """Survey 9: Noto Sans Devanagari (OFL, free) fetched once into the
+    data dir. None when it is absent and cannot be fetched - the caller
+    then falls back to Helvetica and the build never breaks."""
+    if not data_dir:
+        return None
+    import os
+    path = os.path.join(data_dir, "NotoSansDevanagari-Regular.ttf")
+    if os.path.isfile(path):
+        return path
+    try:
+        import urllib.request
+        url = ("https://github.com/googlefonts/noto-fonts/raw/main/"
+               "hinted/ttf/NotoSansDevanagari/"
+               "NotoSansDevanagari-Regular.ttf")
+        with urllib.request.urlopen(url, timeout=20) as r:
+            blob = r.read()
+        if len(blob) < 10000:
+            return None
+        with open(path, "wb") as f:
+            f.write(blob)
+        return path
+    except Exception:
+        return None
+
+
 def build_pdf(title: str, body: str, out_path: str,
-              pick: str | None = None, sources: list[str] | None = None) -> str:
-    title = pdf_safe(title)
-    body = pdf_safe(body)
-    pick = pdf_safe(pick) if pick else pick
-    sources = [pdf_safe(x) for x in sources] if sources else sources
+              pick: str | None = None, sources: list[str] | None = None,
+              data_dir: str | None = None, log=print) -> str:
+    # survey 9: briefs outside Latin-1 get the Devanagari TTF registered
+    # for every style; without it the Helvetica core fonts and the
+    # Latin-1 mapping stay, with one log line
+    family = "helvetica"
+    if any(ord(c) > 255 for c in (title or "") + (body or "")):
+        font = _dev_font(data_dir, log)
+        if font:
+            family = "notodev"
+        else:
+            log("docgen: Devanagari font unavailable, "
+                "building with Helvetica fallback")
+    if family == "helvetica":
+        title = pdf_safe(title)
+        body = pdf_safe(body)
+        pick = pdf_safe(pick) if pick else pick
+        sources = [pdf_safe(x) for x in sources] if sources else sources
     # the page footer must never leak into body text (copied from a PDF the
     # worker read back)
     body = re.sub(r"(?im)^.*\bsolus\s*-\s*\d{4}-\d{2}-\d{2}\s*-\s*page\s*\d+.*$\n?",
@@ -94,11 +133,17 @@ def build_pdf(title: str, body: str, out_path: str,
         body = re.sub(r"\s*[\(\[]\s*(?:sources?|via)\s*:[^)\]\n]*[\)\]]",
                       "", body, flags=re.I)
     doc = _Doc()
+    if family != "helvetica":
+        # one regular TTF serves every style slot: headings lose their
+        # bold draw but the build never fails on a missing variant
+        for style in ("", "B", "I"):
+            doc.add_font(family, style, font)
+    doc.family = family
     doc.set_auto_page_break(True, margin=18)
     doc.add_page()
 
     # title
-    doc.set_font("helvetica", "B", 18)
+    doc.set_font(family, "B", 18)
     doc.set_text_color(*INK)
     _mc(doc, 0, 9, title)
     doc.ln(2)
@@ -111,7 +156,7 @@ def build_pdf(title: str, body: str, out_path: str,
 
     if pick:
         doc.set_fill_color(*BOX_BG)
-        doc.set_font("helvetica", "B", 11)
+        doc.set_font(family, "B", 11)
         doc.set_text_color(*ACCENT)
         _mc(doc, 0, 7, f"Pick: {pick}", fill=True)
         doc.ln(4)
@@ -145,7 +190,7 @@ def build_pdf(title: str, body: str, out_path: str,
             if doc.get_y() > doc.page_break_trigger - 24:
                 doc.add_page()
             doc.ln(2 if level <= 2 else 1)
-            doc.set_font("helvetica", "B", size)
+            doc.set_font(family, "B", size)
             doc.set_text_color(*(INK if level <= 3 else MUTE))
             _mc(doc, 0, 7 if level <= 2 else 6, hm.group(2))
             i += 1
@@ -155,26 +200,26 @@ def build_pdf(title: str, body: str, out_path: str,
             continue
         bm = re.match(r"^(\s*)[-*+]\s+(.*)", line)
         if bm:
-            doc.set_font("helvetica", "", 10.5)
+            doc.set_font(family, "", 10.5)
             doc.set_text_color(*INK)
             pad = " " * (2 + 3 * (len(bm.group(1).replace("\t", "  ")) // 2))
             _mc(doc, 0, 5.5, f"{pad}-  {bm.group(2)}")
             i += 1
             continue
         if line.lstrip().startswith(">"):
-            doc.set_font("helvetica", "I", 10.5)
+            doc.set_font(family, "I", 10.5)
             doc.set_text_color(*MUTE)
             _mc(doc, 0, 5.5, "  " + line.lstrip()[1:].strip())
             i += 1
             continue
         m = re.match(r"^\d+[.)]\s+(.*)", line)
         if m:
-            doc.set_font("helvetica", "", 10.5)
+            doc.set_font(family, "", 10.5)
             doc.set_text_color(*INK)
             _mc(doc, 0, 5.5, f"  {line}")
             i += 1
             continue
-        doc.set_font("helvetica", "", 10.5)
+        doc.set_font(family, "", 10.5)
         doc.set_text_color(*INK)
         _mc(doc, 0, 5.5, line)
         i += 1
@@ -183,10 +228,10 @@ def build_pdf(title: str, body: str, out_path: str,
         if doc.get_y() > doc.page_break_trigger - 30:
             doc.add_page()
         doc.ln(3)
-        doc.set_font("helvetica", "B", 12)
+        doc.set_font(family, "B", 12)
         doc.set_text_color(*INK)
         _mc(doc, 0, 7, "Sources")
-        doc.set_font("helvetica", "", 9)
+        doc.set_font(family, "", 9)
         doc.set_text_color(*MUTE)
         today = time.strftime("%Y-%m-%d")
         for n, src in enumerate(sources, 1):
@@ -209,6 +254,7 @@ def _is_table_start(lines: list[str], i: int) -> bool:
 
 
 def _render_table(doc, lines: list[str], i: int) -> int:
+    family = getattr(doc, "family", "helvetica")
     rows = []
     while i < len(lines) and "|" in lines[i] and lines[i].strip():
         cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
@@ -217,7 +263,7 @@ def _render_table(doc, lines: list[str], i: int) -> int:
         i += 1
     if not rows:
         return i
-    doc.set_font("helvetica", "", 9)
+    doc.set_font(family, "", 9)
     doc.set_text_color(*INK)
     ncol = max(len(r) for r in rows)
     rows = [r + [""] * (ncol - len(r)) for r in rows]

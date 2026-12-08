@@ -1,0 +1,116 @@
+"""Survey 9 file handling: xlsx rows, Devanagari PDFs, scanned-PDF honesty."""
+import os
+import zipfile
+
+import pytest
+
+from solus import docread
+
+
+def _xlsx(path, sheets, shared):
+    """A minimal real xlsx: named sheets, shared strings, numbers."""
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("xl/sharedStrings.xml",
+                   '<sst xmlns="http://schemas.openxmlformats.org/'
+                   'spreadsheetml/2006/main">'
+                   + "".join(f"<si><t>{s}</t></si>" for s in shared)
+                   + "</sst>")
+        z.writestr("xl/workbook.xml",
+                   '<workbook xmlns="http://schemas.openxmlformats.org/'
+                   'spreadsheetml/2006/main" '
+                   'xmlns:r="http://schemas.openxmlformats.org/'
+                   'officeDocument/2006/relationships"><sheets>'
+                   + "".join(f'<sheet name="{n}" sheetId="{i}" '
+                             f'r:id="rId{i}"/>'
+                             for i, (n, _) in enumerate(sheets, 1))
+                   + "</sheets></workbook>")
+        z.writestr("xl/_rels/workbook.xml.rels",
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/'
+                   'package/2006/relationships">'
+                   + "".join(f'<Relationship Id="rId{i}" Type="t" '
+                             f'Target="worksheets/sheet{i}.xml"/>'
+                             for i in range(1, len(sheets) + 1))
+                   + "</Relationships>")
+        for i, (_, rows) in enumerate(sheets, 1):
+            body = "".join(
+                f"<row>" + "".join(
+                    f'<c r="{col}{rn}" t="{t}"><v>{v}</v></c>'
+                    for col, t, v in cells) + "</row>"
+                for rn, cells in enumerate(rows, 1))
+            z.writestr(f"xl/worksheets/sheet{i}.xml",
+                       '<worksheet xmlns="http://schemas.openxmlformats.'
+                       'org/spreadsheetml/2006/main"><sheetData>'
+                       + body + "</sheetData></worksheet>")
+
+
+def test_xlsx_rows_resolve_shared_strings(tmp_path):
+    """Survey 9.1: one CSV-ish line per row, sheet-name header per sheet,
+    shared strings resolved, numbers as-is, dates noted as serials."""
+    p = str(tmp_path / "book.xlsx")
+    _xlsx(p, [("People", [[("A", "s", "0"), ("B", "s", "1")],
+                          [("A", "s", "2"), ("B", "n", "42")]]),
+              ("Cities", [[("A", "s", "3")]])],
+          ["name", "city", "cormac", "pune"])
+    text = docread.extract_text(p)
+    assert "(dates are serial numbers)" in text
+    assert "[People]" in text and "[Cities]" in text
+    lines = text.splitlines()
+    assert "name,city" in lines
+    assert "cormac,42" in lines
+    assert lines[lines.index("[Cities]") + 1] == "pune"
+
+
+def test_pdf_with_devanagari_builds_with_ttf(tmp_path):
+    """Survey 9.2: a Devanagari brief builds with the registered TTF and
+    keeps its glyphs instead of dropping them."""
+    pytest.importorskip("fpdf")
+    from solus import docgen
+    font = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Thin.ttf"
+    if not os.path.isfile(font):
+        pytest.skip("no Devanagari TTF on this box")
+    d = tmp_path / "data"
+    d.mkdir()
+    import shutil
+    shutil.copy(font, d / "NotoSansDevanagari-Regular.ttf")
+    p = str(tmp_path / "h.pdf")
+    docgen.build_pdf("जयपुर योजना", "- पहला बिंदु\n- दूसरा बिंदु", p,
+                     data_dir=str(d))
+    text = docread.extract_text(p)
+    assert "जयपुर" in text and "पहला" in text
+
+
+def test_pdf_without_font_falls_back_with_one_log_line(tmp_path):
+    """Survey 9.2: no TTF and no network still builds; one log line."""
+    pytest.importorskip("fpdf")
+    from solus import docgen
+    d = tmp_path / "data"
+    d.mkdir()
+    lines = []
+    import solus.docgen as dg
+    orig = dg._dev_font
+    dg._dev_font = lambda data_dir, log=print: None   # offline, no font
+    try:
+        p = str(tmp_path / "f.pdf")
+        docgen.build_pdf("जयपुर", "- बिंदु", p, data_dir=str(d),
+                         log=lines.append)
+    finally:
+        dg._dev_font = orig
+    assert os.path.getsize(p) > 0
+    assert lines == ["docgen: Devanagari font unavailable, "
+                     "building with Helvetica fallback"]
+
+
+def test_scanned_pdf_says_so(tmp_path):
+    """Survey 9.3: under ~10 chars/page of text the read says the PDF
+    looks scanned instead of returning a near-empty string."""
+    pytest.importorskip("pypdf")
+    from pypdf import PdfWriter
+    w = PdfWriter()
+    w.add_blank_page(width=200, height=200)
+    w.add_blank_page(width=200, height=200)
+    p = str(tmp_path / "scan.pdf")
+    with open(p, "wb") as f:
+        w.write(f)
+    assert docread.extract_text(p) == (
+        "(this PDF looks scanned: no text layer; "
+        "photograph the pages instead)")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import zipfile
+from xml.etree import ElementTree as ET
 
 MAX_CHARS = 20000
 
@@ -23,6 +24,61 @@ def _xml_text(xml: str) -> str:
                     ("&quot;", '"'), ("&apos;", "'")):
         xml = xml.replace(ent, ch)
     return re.sub(r"\n{3,}", "\n\n", xml).strip()
+
+
+def _xlsx_text(path: str) -> str:
+    """Survey 9: row-structured xlsx - sharedStrings resolved, one CSV-ish
+    line per row (commas in values become spaces) under a header per
+    sheet. Dates stay serial numbers, noted once up front. Stdlib
+    ElementTree; openpyxl is too heavy for a phone."""
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    rns = "{http://schemas.openxmlformats.org/officeDocument/2006/" \
+          "relationships}"
+    out = ["(dates are serial numbers)"]
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        shared = []
+        if "xl/sharedStrings.xml" in names:
+            root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in root.findall(f"{ns}si"):
+                shared.append("".join(t.text or ""
+                                       for t in si.iter(f"{ns}t")))
+        rels = {}
+        if "xl/_rels/workbook.xml.rels" in names:
+            for rel in ET.fromstring(z.read("xl/_rels/workbook.xml.rels")):
+                rels[rel.get("Id")] = rel.get("Target") or ""
+        sheets = []
+        if "xl/workbook.xml" in names:
+            wroot = ET.fromstring(z.read("xl/workbook.xml"))
+            for sh in wroot.iter(f"{ns}sheet"):
+                target = rels.get(sh.get(f"{rns}id"), "")
+                if target and not target.startswith("xl/"):
+                    target = "xl/" + target.lstrip("/")
+                sheets.append((sh.get("name") or "sheet", target))
+        if not sheets:            # odd files: the sheet parts on disk
+            sheets = [(n, n) for n in sorted(names)
+                      if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)]
+        for name, target in sheets:
+            if target not in names:
+                continue
+            out.append(f"[{name}]")
+            sroot = ET.fromstring(z.read(target))
+            for row in sroot.iter(f"{ns}row"):
+                vals = []
+                for c in row.findall(f"{ns}c"):
+                    t = c.get("t")
+                    if t == "inlineStr":
+                        vals.append("".join(x.text or ""
+                                             for x in c.iter(f"{ns}t")))
+                        continue
+                    v = c.find(f"{ns}v")
+                    text = v.text if v is not None and v.text else ""
+                    if t == "s" and text.isdigit() \
+                            and int(text) < len(shared):
+                        text = shared[int(text)]
+                    vals.append(text.replace(",", " "))
+                out.append(",".join(vals))
+    return "\n".join(out)
 
 
 def _zip_member_text(path: str, members) -> str:
@@ -48,9 +104,7 @@ def extract_text(path: str) -> str:
         if ext == ".pptx":
             return _zip_member_text(path, [r"ppt/slides/slide\d+\.xml"])[:MAX_CHARS]
         if ext == ".xlsx":
-            return _zip_member_text(
-                path, [r"xl/sharedStrings\.xml",
-                       r"xl/worksheets/sheet\d+\.xml"])[:MAX_CHARS]
+            return _xlsx_text(path)[:MAX_CHARS]
         if ext == ".pdf":
             try:
                 from pypdf import PdfReader
@@ -59,11 +113,19 @@ def extract_text(path: str) -> str:
                         "pip install pypdf)")
             reader = PdfReader(path)
             out = []
+            pages = 0
             for page in reader.pages[:30]:
                 out.append(page.extract_text() or "")
+                pages += 1
                 if sum(len(t) for t in out) > MAX_CHARS:
                     break
-            return "\n".join(out)[:MAX_CHARS]
-    except (zipfile.BadZipFile, KeyError, OSError) as e:
+            text = "\n".join(out)[:MAX_CHARS]
+            # survey 9: a photo of a page is not text - say so instead of
+            # handing the model a near-empty read it would hallucinate over
+            if pages and len(text.strip()) / pages < 10:
+                return ("(this PDF looks scanned: no text layer; "
+                        "photograph the pages instead)")
+            return text
+    except (zipfile.BadZipFile, KeyError, OSError, ET.ParseError) as e:
         return f"(could not read: {type(e).__name__})"
     return "(unsupported file type)"
