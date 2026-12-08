@@ -60,10 +60,12 @@ def test_xlsx_rows_resolve_shared_strings(tmp_path):
     assert lines[lines.index("[Cities]") + 1] == "pune"
 
 
-def test_pdf_with_devanagari_builds_with_ttf(tmp_path):
-    """Survey 9.2: a Devanagari brief builds with the registered TTF and
-    keeps its glyphs instead of dropping them."""
+def test_pdf_with_devanagari_builds_with_pinned_ttf(tmp_path, monkeypatch):
+    """Survey 9.2: a Devanagari brief builds with the TTF the owner put in
+    the data dir, when its sha256 matches the pin."""
     pytest.importorskip("fpdf")
+    import hashlib
+    import solus.docgen as dg
     from solus import docgen
     font = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Thin.ttf"
     if not os.path.isfile(font):
@@ -71,12 +73,48 @@ def test_pdf_with_devanagari_builds_with_ttf(tmp_path):
     d = tmp_path / "data"
     d.mkdir()
     import shutil
-    shutil.copy(font, d / "NotoSansDevanagari-Regular.ttf")
+    shutil.copy(font, d / dg.DEV_FONT_NAME)
+    monkeypatch.setattr(dg, "DEV_FONT_SHA256",
+                        hashlib.sha256(open(font, "rb").read()).hexdigest())
     p = str(tmp_path / "h.pdf")
     docgen.build_pdf("जयपुर योजना", "- पहला बिंदु\n- दूसरा बिंदु", p,
                      data_dir=str(d))
     text = docread.extract_text(p)
     assert "जयपुर" in text and "पहला" in text
+
+
+def test_font_with_wrong_sha256_is_ignored(tmp_path):
+    """A file at the right name but not the pinned bytes is never used."""
+    import solus.docgen as dg
+    d = tmp_path / "data"
+    d.mkdir()
+    (d / dg.DEV_FONT_NAME).write_bytes(b"not the font" * 100)
+    lines = []
+    assert dg._dev_font(str(d), log=lines.append) is None
+    assert len(lines) == 1 and "sha256" in lines[0]
+
+
+def test_font_env_var_is_honoured(tmp_path, monkeypatch):
+    import hashlib
+    import solus.docgen as dg
+    f = tmp_path / "x.ttf"
+    f.write_bytes(b"bytes")
+    monkeypatch.setattr(dg, "DEV_FONT_SHA256",
+                        hashlib.sha256(b"bytes").hexdigest())
+    monkeypatch.setenv("SOLUS_DEVANAGARI_FONT", str(f))
+    assert dg._dev_font(None) == str(f)
+
+
+def test_font_is_never_fetched_over_the_network(tmp_path, monkeypatch):
+    """No silent runtime fetch: with no font present, no URL is opened."""
+    import urllib.request
+    import solus.docgen as dg
+
+    def boom(*a, **k):
+        raise AssertionError("network fetch attempted")
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    monkeypatch.delenv("SOLUS_DEVANAGARI_FONT", raising=False)
+    assert dg._dev_font(str(tmp_path)) is None
 
 
 def test_pdf_without_font_falls_back_with_one_log_line(tmp_path):

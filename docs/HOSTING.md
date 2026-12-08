@@ -51,3 +51,16 @@ data/solus.db with one of those snapshots, start Solus. A boot that
 finds a damaged database does this itself: it sets the damaged file
 aside as solus.db.corrupt-<stamp>, restores the newest snapshot that
 passes an integrity check, and tells the owner which backup came back.
+
+## Devanagari PDFs (optional font)
+
+PDFs with Devanagari text need Noto Sans Devanagari Regular (OFL). Solus
+never downloads it on its own. Once, on the host:
+
+    curl -L -o data/NotoSansDevanagari-Regular.ttf \
+      https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf
+
+or point SOLUS_DEVANAGARI_FONT at a copy. The file is used only if its
+sha256 is 385e78e6359a9d88a0f243d53b1209d7548361ba2194e2b9ec779bcaa7e8949d
+(`sha256sum` it). Without the font, PDFs build with Helvetica and
+non-Latin-1 characters are mapped or dropped, with one log line.

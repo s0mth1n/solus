@@ -72,30 +72,39 @@ def pdf_safe(text: str) -> str:
     return "".join(out)
 
 
+DEV_FONT_NAME = "NotoSansDevanagari-Regular.ttf"
+# sha256 of Noto Sans Devanagari Regular 2.002 (OFL, googlefonts/noto-fonts,
+# hinted/ttf/NotoSansDevanagari). A file that does not match is never used.
+DEV_FONT_SHA256 = ("385e78e6359a9d88a0f243d53b1209d7548361ba2194e2b9ec779bcaa"
+                   "7e8949d")
+
+
 def _dev_font(data_dir: str | None, log=print) -> str | None:
-    """Survey 9: Noto Sans Devanagari (OFL, free) fetched once into the
-    data dir. None when it is absent and cannot be fetched - the caller
-    then falls back to Helvetica and the build never breaks."""
-    if not data_dir:
-        return None
+    """Survey 9: Noto Sans Devanagari for briefs outside Latin-1. Never
+    fetched at runtime (owner rule: no surprise network fetches, same
+    contract as embedding.py). The owner downloads the file once (see
+    docs/HOSTING.md) into the data dir, or points SOLUS_DEVANAGARI_FONT at
+    it; it is used only when its sha256 matches the pin. None means the
+    caller builds with Helvetica."""
+    import hashlib
     import os
-    path = os.path.join(data_dir, "NotoSansDevanagari-Regular.ttf")
-    if os.path.isfile(path):
-        return path
-    try:
-        import urllib.request
-        url = ("https://github.com/googlefonts/noto-fonts/raw/main/"
-               "hinted/ttf/NotoSansDevanagari/"
-               "NotoSansDevanagari-Regular.ttf")
-        with urllib.request.urlopen(url, timeout=20) as r:
-            blob = r.read()
-        if len(blob) < 10000:
-            return None
-        with open(path, "wb") as f:
-            f.write(blob)
-        return path
-    except Exception:
-        return None
+    cands = []
+    env = os.environ.get("SOLUS_DEVANAGARI_FONT")
+    if env:
+        cands.append(env)
+    if data_dir:
+        cands.append(os.path.join(data_dir, DEV_FONT_NAME))
+    for path in cands:
+        try:
+            with open(path, "rb") as f:
+                blob = f.read()
+        except OSError:
+            continue
+        if hashlib.sha256(blob).hexdigest() == DEV_FONT_SHA256:
+            return path
+        log(f"docgen: {os.path.basename(path)} does not match the pinned "
+            "sha256, ignoring it")
+    return None
 
 
 def build_pdf(title: str, body: str, out_path: str,
