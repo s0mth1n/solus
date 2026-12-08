@@ -44,3 +44,23 @@ def test_parallel_writers_make_one_row():
     [t.join() for t in ts]
     assert s.db.execute("SELECT count(*) c FROM memory WHERE "
                         "superseded_by IS NULL").fetchone()["c"] == 1
+
+
+def test_bare_restatement_does_not_replace_dated_row():
+    s = Store(tempfile.mkdtemp())
+    a = s.remember("fact", "surat client owes 46k, due on the 20th",
+                   source="chat", trust="owner")
+    s.remember("fact", "surat client owes 46k", source="chat", trust="owner")
+    live = [r["id"] for r in s.db.execute(
+        "SELECT id FROM memory WHERE superseded_by IS NULL")]
+    assert live == [a]
+
+
+def test_dated_row_supersedes_earlier_bare_row():
+    s = Store(tempfile.mkdtemp())
+    s.remember("fact", "surat client owes 46k", source="chat", trust="owner")
+    b = s.remember("fact", "surat client owes 46k, due on the 20th",
+                   source="chat", trust="owner")
+    live = [r["id"] for r in s.db.execute(
+        "SELECT id FROM memory WHERE superseded_by IS NULL")]
+    assert live == [b]

@@ -547,7 +547,7 @@ def _value_swap(a: list, b: list) -> bool:
         return ent, {re.sub(r"(am|pm)$", "", v) for v in vals}
     ea, va = shape(a)
     eb, vb = shape(b)
-    if not va or not vb or va == vb:
+    if not va or not vb or va <= vb or vb <= va:
         return False
     small, big = (ea, eb) if len(ea) <= len(eb) else (eb, ea)
     return len(small) >= 3 and small <= big
@@ -1449,6 +1449,16 @@ class Store:
                         or min(nt_len, rt_len) >= 15):
                     if nt == rt:
                         # exact restatement: his confirms a tentative
+                        rr = self._restatement(r, source)
+                        if rr:
+                            return rr
+                        return None
+                    if len(nt) < len(rt) and nt in rt and not (
+                            set(rt.split()) - set(nt.split())
+                            <= _VAGUE_WORDS):
+                        # a bare restatement of a fact we already hold
+                        # with more detail (a date, a reason): the richer
+                        # row stands, the bare one adds nothing
                         rr = self._restatement(r, source)
                         if rr:
                             return rr
