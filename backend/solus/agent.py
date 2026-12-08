@@ -2189,6 +2189,8 @@ class Solus:
                 await asyncio.sleep(5)
 
     async def _route(self, item: dict) -> None:
+        # forum topics: this turn's sends answer in the inbound topic
+        self.tg.thread_id = item.get("thread_id")
         # one Telegram message, at most one turn: ids are remembered on disk,
         # so an update Telegram re-delivers after a restart is dropped
         if not item.get("callback_id") and not item.get("edited") \
@@ -2223,6 +2225,7 @@ class Solus:
         if not items:
             return
         first = items[0]
+        self.tg.thread_id = first.get("thread_id")   # album turns too
         first["text"] = (first.get("text") or "") + \
             f" [album of {len(items)} photo(s)]" if len(items) > 1 \
             else first.get("text", "")

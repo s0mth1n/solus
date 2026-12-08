@@ -45,6 +45,9 @@ class Telegram:
             # boot-time sends work before the first incoming message
             self.chat_id = next(iter(self.allowed))
         self.bot_username = ""
+        # forum topics: the thread of the inbound message being answered;
+        # every outbound payload carries it while set (P3)
+        self.thread_id: int | None = None
         self._albums: dict[str, dict] = {}   # media_group_id -> buffered items
         # group observe mode (Hermes): a rolling per-chat buffer of
         # unmentioned group messages, in memory only and never persisted
@@ -58,6 +61,13 @@ class Telegram:
 
     GROUP_BUF_MAX = 50            # rolling lines per group chat
     GROUP_BUF_TTL = 2 * 3600      # older lines are dropped on read
+
+    def _threaded(self, payload: dict) -> dict:
+        """Forum topics (P3): the inbound thread id rides every outbound
+        payload while set, so replies land in the topic they came from."""
+        if self.thread_id:
+            payload["message_thread_id"] = self.thread_id
+        return payload
 
     def _group_buf_note(self, cid: int, frm: dict, text: str) -> None:
         name = (frm.get("first_name") or frm.get("username")
@@ -215,6 +225,8 @@ class Telegram:
                     continue
             item = {"text": text, "message_id": m["message_id"],
                     "edited": "edited_message" in u}
+            if m.get("message_thread_id"):
+                item["thread_id"] = m["message_thread_id"]
             if chat_type in ("group", "supergroup"):
                 ctx = self._group_buf_drain(chat.get("id"))
                 if ctx:
@@ -283,7 +295,8 @@ class Telegram:
             # a leading # reach the owner exactly as they will run
             chunks = _cap_chunks(_split(text))
             for k, chunk in enumerate(chunks):
-                payload = {"chat_id": self.chat_id, "text": chunk}
+                payload = self._threaded(
+                    {"chat_id": self.chat_id, "text": chunk})
                 if k == len(chunks) - 1:
                     payload["reply_markup"] = markup
                 if reply_to:
@@ -297,14 +310,15 @@ class Telegram:
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
         for chunk, plain_text in _rendered(text):
-            payload = {"chat_id": self.chat_id, "text": chunk,
-                       "parse_mode": "HTML"}
+            payload = self._threaded({"chat_id": self.chat_id, "text": chunk,
+                       "parse_mode": "HTML"})
             if reply_to:
                 payload["reply_to_message_id"] = reply_to
             res = await self._post_quiet("sendMessage", json=payload)
             if res is None:
                 # Markup rejected or the send failed: never lose the words.
-                plain = {"chat_id": self.chat_id, "text": plain_text[:4000]}
+                plain = self._threaded(
+                    {"chat_id": self.chat_id, "text": plain_text[:4000]})
                 if reply_to:
                     plain["reply_to_message_id"] = reply_to
                 res = await self._post_quiet("sendMessage", json=plain)
@@ -318,7 +332,9 @@ class Telegram:
         with open(path, "rb") as f:
             await self._post(
                 "sendDocument",  # via quiet retry
-                data={"chat_id": str(self.chat_id), "caption": caption[:1000]},
+                data=self._threaded(
+                    {"chat_id": str(self.chat_id),
+                     "caption": caption[:1000]}),
                 files={"document": (os.path.basename(path), f)},
             )
 
@@ -332,7 +348,8 @@ class Telegram:
                 return await self.send_document(path, caption)
         except OSError:
             pass
-        data = {"chat_id": str(self.chat_id), "caption": caption[:1000]}
+        data = self._threaded(
+            {"chat_id": str(self.chat_id), "caption": caption[:1000]})
         if reply_to:
             data["reply_to_message_id"] = str(reply_to)
         with open(path, "rb") as f:
@@ -382,8 +399,8 @@ class Telegram:
                 if j == 0 and caption:
                     item["caption"] = caption[:1000]
                 media.append(item)
-            data = {"chat_id": str(self.chat_id),
-                    "media": json.dumps(media)}
+            data = self._threaded({"chat_id": str(self.chat_id),
+                    "media": json.dumps(media)})
             if reply_to:
                 data["reply_to_message_id"] = str(reply_to)
             res = await self._post_quiet("sendMediaGroup", data=data,

@@ -303,3 +303,54 @@ def test_group_observe_never_persisted_and_dm_unchanged(tmp_path):
     got = run(tg.poll())
     assert got == [{"text": "hello", "message_id": 3, "edited": False}]
     run(tg.close())
+
+
+# ---------- forum topics (message_thread_id) ----------
+
+def test_forum_thread_id_rides_inbound_to_outbound():
+    tg = Telegram("tok", [42])
+    tg.bot_username = "solusbot"
+    tg.chat_id = 500
+    sent = []
+
+    async def post(method, **kw):
+        if method == "getUpdates":
+            return [{"update_id": 1, "message": {
+                "message_id": 9, "text": "@solusbot ping",
+                "from": {"id": 42, "first_name": "Ann"},
+                "chat": {"id": 500, "type": "supergroup"},
+                "message_thread_id": 7}}]
+        if method == "sendMessage":
+            sent.append(kw["json"])
+            return {"message_id": 10}
+        raise AssertionError(method)
+    tg._post = tg._post_quiet = post
+    got = run(tg.poll())
+    assert got[0]["thread_id"] == 7         # inbound carries the topic
+    tg.thread_id = got[0]["thread_id"]      # what _route does per turn
+    run(tg.send("pong"))
+    assert sent and sent[0]["message_thread_id"] == 7
+    assert sent[0]["chat_id"] == 500
+    # a DM turn clears it: no thread leaks into private replies
+    tg.thread_id = None
+    run(tg.send("dm reply"))
+    assert "message_thread_id" not in sent[1]
+    run(tg.close())
+
+
+def test_forum_thread_id_on_documents_and_albums(tmp_path):
+    tg = Telegram("tok", [42])
+    tg.chat_id = 500
+    tg.thread_id = 7
+    sent = []
+
+    async def post(method, **kw):
+        sent.append((method, kw.get("data") or kw.get("json") or {}))
+        return {"message_id": 11} if method != "sendMediaGroup" else True
+    tg._post = tg._post_quiet = post
+    f = tmp_path / "x.txt"
+    f.write_text("hi")
+    run(tg.send_document(str(f)))
+    run(tg.send_photo(str(f)))
+    assert all(d.get("message_thread_id") == 7 for _, d in sent)
+    run(tg.close())
