@@ -7,6 +7,7 @@ run on the event loop thread).
 
 from __future__ import annotations
 
+
 import json
 import os
 import re
@@ -15,6 +16,23 @@ import sqlite3
 import threading
 import time
 import contextvars
+
+_UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
+
+
+def neutralize_boundaries(text: str) -> str:
+    """Stored text can never forge a trust boundary (dogfood F5): escape
+    anything shaped like the untrusted wrapper's tags (any case,
+    whitespace tricks) and any line opening with the batch-label bracket,
+    so a stored line can neither break out of a wrapper nor read as the
+    "[N messages, handle each]" label. Same rule as
+    tools.neutralize_untrusted, duplicated here because tools imports
+    this module."""
+    if not text:
+        return text
+    out = _UNTRUSTED_TAG.sub(lambda m: "<\\" + m.group(0)[1:], text)
+    return "\n".join("\\" + ln if ln.startswith("[") else ln
+                      for ln in out.split("\n"))
 
 # the session generation a front turn started in; a write from a turn whose
 # generation is stale (a straggler cancelled by /new) is dropped
@@ -1003,6 +1021,7 @@ class Store:
                  ts: float | None = None) -> int | None:
         """Store a fact with its provenance. Anything the owner did not say
         himself (trust agent or web) is never confirmed on its own."""
+        text = neutralize_boundaries(text)
         if source != "app" and self._tombstoned(text):
             return None               # the owner told us to forget this
         trust = trust or self._TRUST_OF.get(source or "", "agent")
@@ -1245,7 +1264,7 @@ class Store:
         self.db.commit()
         out = []
         for r in rows:
-            t = r[1]
+            t = neutralize_boundaries(r[1])
             if dated and r["ts"]:
                 t += " [" + time.strftime("%Y-%m-%d", time.localtime(r["ts"])) + "]"
             if r[2] == "tentative":
@@ -2332,8 +2351,9 @@ class Store:
                          session: str = "chat", kind: str = "roll") -> None:
         # a rolled summary is derived chat text: redact at write time so
         # a secret mentioned once never sits in plaintext in every
-        # summary_versions row (dogfood 12-08 M3)
-        text = self.redact_text(text)
+        # summary_versions row (dogfood 12-08 M3); boundary tags and
+        # label brackets are escaped too (dogfood F5)
+        text = neutralize_boundaries(self.redact_text(text))
         self.kv_set(self._sum_key(session), json.dumps(
             {"text": text, "upto": int(upto_id), "ts": time.time()}))
         self._sum_version(session, text, upto_id, kind)
@@ -2532,7 +2552,7 @@ class Store:
             text = r["content"] if isinstance(r["content"], str) else ""
             out.append(
                 UNTRUSTED_PRE + f"[{day}] {r['role']}: "
-                f"{self.redact_text(text[:300])}")
+                f"{neutralize_boundaries(self.redact_text(text[:300]))}")
         # the rolling summaries outlive the raw messages: search them too,
         # words in any order, best match first
         try:
