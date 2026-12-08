@@ -527,7 +527,7 @@ def test_repeat_call_detection_and_delivery(tmp_path):
     finishes and delivers."""
     script = {      # routed by lane: no race between front and worker
         "front": [
-            {"tool_calls": [("delegate_task", {"title": "t", "brief": "b"})]},
+            {"tool_calls": [("delegate_task", {"title": "t", "brief": "build the r.pdf report"})]},
             {"content": "On it."},
         ],
         "worker": [
@@ -563,7 +563,7 @@ def test_step_exhaustion_still_delivers(tmp_path):
     """Worker hits the step cap after producing a file: the file and a
     human line are still delivered."""
     script = [
-        {"tool_calls": [("delegate_task", {"title": "t", "brief": "b"})]},
+        {"tool_calls": [("delegate_task", {"title": "t", "brief": "build the r.pdf report"})]},
         {"content": "On it."},
         {"tool_calls": [("pdf", {"title": "T", "body": "x",
                                  "filename": "r.pdf"})]},
@@ -915,7 +915,7 @@ def test_drifty_loop_capped_and_delivers(tmp_path):
     """Model builds the PDF, then drifts: same tool, different args forever.
     The per-tool cap + forced final must still deliver the file."""
     script = [
-        {"tool_calls": [("delegate_task", {"title": "t", "brief": "b"})]},
+        {"tool_calls": [("delegate_task", {"title": "t", "brief": "build the r.pdf report"})]},
         {"content": "On it."},
         {"tool_calls": [("pdf", {"title": "T", "body": "b",
                                  "filename": "r.pdf"})]},

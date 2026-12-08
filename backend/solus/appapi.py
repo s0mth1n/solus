@@ -2040,6 +2040,31 @@ class AppAPI:
                 writer.write(b": keepalive\n\n")
                 await writer.drain()
 
+    def _delivered_file(self, name: str) -> str | None:
+        """A delivered file the URL names by basename: workers write to
+        the data dir root as often as to out/ (dogfood captest2 G3: the
+        /v1/file link 404'd on a file that existed on disk). Only paths
+        registered on a task's delivered-files list resolve this way;
+        the data dir itself is never served."""
+        try:
+            rows = self.store.db.execute(
+                "SELECT files FROM tasks WHERE files IS NOT NULL AND "
+                "files != '[]' ORDER BY id DESC LIMIT 300").fetchall()
+        except Exception:
+            return None
+        for r in rows:
+            try:
+                paths = json.loads(r["files"] or "[]")
+            except (ValueError, TypeError):
+                continue
+            for p in paths if isinstance(paths, list) else []:
+                if os.path.basename(str(p)) != name:
+                    continue
+                real = os.path.realpath(str(p))
+                if os.path.isfile(real):
+                    return real
+        return None
+
     async def _file(self, writer, name: str) -> None:
         name = unquote(name)
         if name != safe_name(name) or name.startswith("."):
@@ -2047,7 +2072,9 @@ class AppAPI:
         base = os.path.realpath(self.out_dir)
         real = os.path.realpath(os.path.join(base, name))
         if not real.startswith(base + os.sep) or not os.path.isfile(real):
-            raise _Bad(404, "not found")
+            real = self._delivered_file(name)
+            if not real:
+                raise _Bad(404, "not found")
         with open(real, "rb") as f:
             data = f.read()
         ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"

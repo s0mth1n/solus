@@ -1,0 +1,136 @@
+"""Dogfood capability round (6917ed8): G3 file URL, H1 reminder ack
+ordering, D2 worker toolset/scope, D1 progress dedupe."""
+
+import asyncio
+import os
+from types import SimpleNamespace
+
+from solus import tools
+from solus.agent import Solus, _REMINDER_ACK_LEAD
+from solus.appapi import AppAPI
+from solus.store import Store
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+def ctx_for(store, tid=None, worker=False):
+    ctx = tools.ToolContext(None, store)
+    if tid is not None:
+        ctx.task_id = tid
+    ctx.is_worker = worker
+    return ctx
+
+
+# ---- G3: /v1/file serves every delivered file ----
+
+def test_file_url_serves_delivered_file_outside_out(tmp_path):
+    st = Store(str(tmp_path))
+    # a worker wrote its deliverable to the data dir root, not out/
+    real = tmp_path / "jaipur_packing_list.txt"
+    real.write_text("packing list: charger, socks\n")
+    tid = st.task_create("packing list", "b")
+    st.task_finish(tid, "done", "ok", [str(real)])
+    api = AppAPI(st, str(tmp_path), on_message=None)
+    assert api._delivered_file("jaipur_packing_list.txt") == str(real)
+    # unknown names and non-delivered files still 404
+    assert api._delivered_file("solus.db") is None
+    assert api._delivered_file("nope.txt") is None
+
+
+# ---- H1: the reminder ack goes out at schedule time ----
+
+def test_reminder_ack_sent_at_schedule_time(tmp_path):
+    st = Store(str(tmp_path))
+    sent = []
+    app = SimpleNamespace(
+        tg=SimpleNamespace(send=lambda text, reply_to=None:
+                           sent.append((text, reply_to)) or _noop()),
+        _current_msg_id=7,
+        _reminder_acked=False)
+
+    async def go():
+        app.tg.send = _async_send(sent)
+        return await tools._set_reminder(
+            {"minutes": 2, "text": "drink water"}, ctx_for(st), app)
+
+    out = run(go())
+    assert sent == [("Reminder set for 2 minutes.", 7)]
+    assert app._reminder_acked is True
+    assert "ack is sent" in out
+    row = st.db.execute("SELECT text FROM reminders").fetchone()
+    assert row["text"] == "drink water"
+
+
+def _async_send(sent):
+    async def s(text, reply_to=None):
+        sent.append((text, reply_to))
+    return s
+
+
+async def _noop():
+    return None
+
+
+def test_late_reminder_ack_stripped_sentence_only():
+    strip = lambda r: _REMINDER_ACK_LEAD.sub("", r, count=1).strip()
+    # a lone ack is suppressed entirely
+    assert strip("Reminder set for 2 minutes.") == ""
+    assert strip("I'll remind you to drink water.") == ""
+    # a compound reply keeps its real answers
+    out = strip("Reminder set for 6pm. Imran at Tablecraft: +91 98220.")
+    assert "Imran" in out and "Reminder set" not in out
+    # no ack, no touch
+    assert strip("Water reminder ran into an issue.") == \
+        "Water reminder ran into an issue."
+
+
+# ---- D2: workers and use_toolsets / file scope ----
+
+def test_worker_catalog_has_no_use_toolsets():
+    names = {t["function"]["name"] for t in tools.WORKER_TOOLS}
+    assert "use_toolsets" not in names
+
+
+def test_use_toolsets_soft_refuses_for_workers(tmp_path):
+    st = Store(str(tmp_path))
+    out = run(tools.run_tool("use_toolsets", {"enable": ["web"]},
+                             ctx_for(st, worker=True)))
+    # soft: never an "error" result, so the error cap never trips
+    assert not out.startswith("error")
+    assert "fixed at delegation" in out
+
+
+def test_pdf_refused_when_brief_forbids_files(tmp_path):
+    st = Store(str(tmp_path))
+    brief = ("compare the two APIs and give me a short text answer\n\n"
+             "Scope: do exactly what he asked and nothing else. No extra "
+             "files, PDFs, reports or messages unless he asked for one.")
+    tid = st.task_create("API comparison", brief)
+    ctx = ctx_for(st, tid=tid, worker=True)
+    out = run(tools.run_tool(
+        "pdf", {"title": "APIs", "body": "x", "filename": "apis.pdf"},
+        ctx))
+    assert "no files" in out
+    assert not os.path.exists(tmp_path / "out" / "apis.pdf")
+
+
+# ---- D1: identical progress lines go out once ----
+
+def test_progress_nudge_never_repeats_a_line(tmp_path):
+    a = object.__new__(Solus)
+    a.store = Store(str(tmp_path))
+    a.trace = lambda *args, **kw: None
+    a.progress_after = 0
+    tid = a.store.task_create("research the two APIs", "b")
+    sent = []
+
+    async def tg_send(text, reply_to=None):
+        sent.append(text)
+
+    a.tg = SimpleNamespace(send=tg_send)
+    a._origin = lambda task_id, pop=False: None
+    run(a._progress_nudge(tid, "research the two APIs"))
+    run(a._progress_nudge(tid, "research the two APIs"))
+    assert sent == ["Still on it: research the two APIs."]

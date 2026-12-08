@@ -284,14 +284,6 @@ WORKER_TOOLS = [
     _fn("recall", "Search memory.", {"query": {"type": "string"}}, ["query"]),
     _fn("skill_read", "Load a task guide by name before starting a matching flow.",
         {"name": {"type": "string"}}, ["name"]),
-    _fn("use_toolsets", "Enable or disable tool groups for this task "
-        "(web, files, shell, memory, schedule, skills, tasks, browser, "
-        "phone, mcp). 'enable' REPLACES the enabled set: pass every group "
-        "you want on, an empty list turns all groups off. 'disable' is "
-        "one-way: those groups stay off for the rest of the task. Call "
-        "with no arguments to see the current state.",
-        {"enable": {"type": "array", "items": {"type": "string"}},
-         "disable": {"type": "array", "items": {"type": "string"}}}, []),
     _fn("skill_save", "Save a learned procedure after a task that took several "
         "steps, a workaround or a correction. Never secrets or personal details.",
         {"name": {"type": "string"}, "description": {"type": "string"},
@@ -1707,6 +1699,21 @@ def _model_specific(url: str) -> bool:
 
 
 def _pdf(args, ctx, app):
+    try:
+        tid = getattr(ctx, "task_id", None)
+        brief = ""
+        if tid and getattr(ctx, "store", None):
+            row = ctx.store.task_get(tid)
+            brief = row["brief"] if row else ""
+        if "No extra files, PDFs, reports" in brief:
+            # dogfood captest2 D2: he asked for a short TEXT comparison
+            # and the worker built a PDF. The brief's Scope line is the
+            # contract; text stays text.
+            return ("the brief says no files for this one - he asked "
+                    "for a text answer. Put the answer in your final "
+                    "report as plain text, no pdf.")
+    except Exception:
+        pass
     body = args["body"]
     coded = _coded_list(ctx, body, True)
     if coded:
@@ -1854,7 +1861,20 @@ async def _set_reminder(args, ctx, app):
     minutes = max(minutes, 0.1)
     rid = ctx.store.reminder_add(time.time() + minutes * 60, args["text"][:300],
                                  msg_id=getattr(app, "_current_msg_id", None))
-    return f"reminder {rid} set for {minutes:g} min"
+    if app is not None and not getattr(ctx, "is_worker", False):
+        # dogfood captest2 H1: the ack used to be the front turn's own
+        # reply, and a slow turn sent it AFTER a short reminder fired.
+        # It goes out now, at schedule time; a send failure leaves the
+        # flag unset and the turn's reply acks as before.
+        try:
+            unit = "minute" if minutes == 1 else "minutes"
+            await app.tg.send(f"Reminder set for {minutes:g} {unit}.",
+                              reply_to=getattr(app, "_current_msg_id",
+                                               None))
+            app._reminder_acked = True
+        except Exception:
+            pass
+    return f"reminder {rid} set for {minutes:g} min; the ack is sent"
 
 
 def _history_search(args, ctx, app):
@@ -1872,6 +1892,13 @@ async def _schedule_task(args, ctx, app):
 
 
 def _use_toolsets(args, ctx, app):
+    if getattr(ctx, "is_worker", False):
+        # dogfood captest2 D2: a worker that fought its toolset pin died
+        # on repeated errors. Groups are fixed at delegation; a soft
+        # refusal (no "error" prefix) never feeds the error cap.
+        return ("this task's tool groups are fixed at delegation and "
+                "cannot change mid-run. Continue with the tools you "
+                "have; they are enough for the brief.")
     enable = args.get("enable")
     disable = args.get("disable")
     err = validate_toolsets((enable or []) + (disable or []))

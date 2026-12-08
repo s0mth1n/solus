@@ -5246,6 +5246,7 @@ class Solus:
                 and _is_live_state(text))
             self._browser_used_turn = False
             self._dup_silence = False
+            self._reminder_acked = False
             self._seen_this_turn = False
             keep_typing = asyncio.create_task(self._typing_loop())
             inner = asyncio.create_task(
@@ -5677,6 +5678,15 @@ class Solus:
                 # "I wasn't able to..." from the front would contradict it
                 self.trace("front_failure_claim_dropped", text=reply[:60])
                 reply = ""
+            if getattr(self, "_reminder_acked", False) and reply:
+                # the tool sent "Reminder set ..." at schedule time: strip
+                # the late copy from the reply. Only the ack SENTENCE
+                # goes - a compound reply keeps its other answers
+                # (captest2 H1, burst regression)
+                stripped = _REMINDER_ACK_LEAD.sub("", reply, count=1).strip()
+                if stripped != reply.strip():
+                    self.trace("reminder_ack_stripped", text=reply[:60])
+                    reply = stripped
             if getattr(self, "_dup_silence", False):
                 reply = ""          # the one dedupe line was already sent
             if delegated and _is_generic_ack(reply):
@@ -5697,7 +5707,8 @@ class Solus:
             elif reply_to and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
                     and reply_to not in self._cancelled_msgs \
-                    and not getattr(self, "_dup_silence", False):
+                    and not getattr(self, "_dup_silence", False) \
+                    and not getattr(self, "_reminder_acked", False):
                 # never end a turn with no task, no reply and no reaction
                 self.trace("silent_turn_guard", msg=reply_to)
                 self._acted.add(reply_to)
@@ -6728,9 +6739,16 @@ class Solus:
             if rows:
                 # the title comes from the live row: a steer may have
                 # retitled the task after this nudge was scheduled
+                line = f"Still on it: {rows[0]['title'][:60]}."
+                sent = self.__dict__.setdefault("_progress_sent", {})
+                if sent.get(task_id) == line:
+                    # captest2 D1: the same line went out twice (two
+                    # nudges armed for one task)
+                    self.trace("progress_nudge_deduped", id=task_id)
+                    return
                 await self.tg.send(
-                    f"Still on it: {rows[0]['title'][:60]}.",
-                    reply_to=self._origin(task_id, pop=False))
+                    line, reply_to=self._origin(task_id, pop=False))
+                sent[task_id] = line
         except asyncio.CancelledError:
             pass
 
@@ -8310,6 +8328,12 @@ def _parse_when(when: str, tz: str):
             due += 86400
         return 86400, due, None
     return None
+
+
+_REMINDER_ACK_LEAD = re.compile(
+    r"^\s*(?:reminder set\b[^.!?]*[.!?]|i'?ll remind you\b[^.!?]*[.!?]|"
+    r"i will remind you\b[^.!?]*[.!?]|okay,? i'?ll remind\b[^.!?]*[.!?])"
+    r"\s*", re.I)
 
 
 _GENERIC_ACKS = re.compile(

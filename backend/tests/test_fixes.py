@@ -7430,10 +7430,12 @@ def test_burst_reminder_plus_question_both_reach_model(tmp_path):
     note = first_users[-1]
     assert note.startswith("[system note: the last bubble bundles 2")
     assert "Cover EVERY one" in note
-    # the reply covers both items and goes out
+    # H1: the ack went out at schedule time; the reply keeps the answer
+    # and its late copy of the ack sentence is stripped
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert texts and "Reminder set" in texts[-1] \
-        and "98220" in texts[-1]
+    assert any(b.startswith("Reminder set for 60 minute") for b in texts)
+    assert texts and "98220" in texts[-1]
+    assert not texts[-1].startswith("Reminder set")
     srv.stop()
 
 
