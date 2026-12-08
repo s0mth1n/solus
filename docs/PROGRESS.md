@@ -36,7 +36,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Write-time supersede: FTS top-5 candidates, one light call, superseded_by + valid_to | queued |
+| 1 | Write-time supersede: FTS top-5 candidates, one light call, superseded_by + valid_to | done (4476b59) |
 | 2 | Dream pass: confirmed rows only, source msg id + verbatim quote, archive never delete | queued |
 | 3 | Markdown entity vault + SQLite rows as WAL/index, single writer CAS | queued |
 | 4 | Git versioning per dream pass, /memory-log, /memory-restore | queued |
