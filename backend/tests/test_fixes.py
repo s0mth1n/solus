@@ -7234,6 +7234,20 @@ def test_worker_missing_status_line_retries_once_then_partial(tmp_path):
     assert len(worker_calls) == 1
 
 
+def test_worker_weak_nudge_reply_never_replaces_the_report(tmp_path):
+    """regression: the first report had the substance, the nudged retry
+    came back thin ('?') - the owner gets the original, marked partial."""
+    original = ("There are 12 items in your workspace folder, counted "
+                "with ls: 9 text files, 2 pdfs and 1 csv.")
+    app, srv = make_app(tmp_path, _status_script([original, "?"]))
+    rows = run(asyncio.wait_for(_run_worker_turn(app), timeout=60))
+    srv.stop()
+    assert rows[0]["status"] == "done"
+    assert "12 items" in rows[0]["result"]
+    assert "unfinished" in rows[0]["result"]
+    assert not rows[0]["result"].startswith("?")
+
+
 def test_worker_status_line_parsed_and_stripped(tmp_path):
     app, srv = make_app(tmp_path, _status_script(
         ["Here is the answer: 42.\nSTATUS: DONE"]))

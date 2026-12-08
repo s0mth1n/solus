@@ -6724,6 +6724,7 @@ class Solus:
             step_n = 0
             verify_nudged = False
             status_nudged = False
+            first_report: str | None = None
             phone_failed = 0
             progress_id: int | None = None   # Q: one edited progress msg
             force_reason = None          # set -> tool-free final report
@@ -6900,6 +6901,7 @@ class Solus:
                         declared0, _ = _split_status(text)
                         if not declared0 and not status_nudged:
                             status_nudged = True
+                            first_report = text
                             self.trace("status_line_nudge", id=task_id)
                             msgs.append({"role": "assistant",
                                          "content": msg["content"] or ""})
@@ -6914,6 +6916,12 @@ class Solus:
                             declared, text = _split_status(text)
                         else:
                             declared = "partial"
+                            if first_report is not None and \
+                                    len((text or "").strip()) <= \
+                                    len(first_report.strip()):
+                                # a weak nudge reply never replaces the
+                                # longer report it was asked to fix
+                                text = first_report
                         if declared == "blocked":
                             status = "failed"
                             text = text or "blocked on every attempt"
