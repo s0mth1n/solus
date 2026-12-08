@@ -592,7 +592,8 @@ class Solus:
         self._spawn(self._probe_model_caps())
         loops = [self._alive_loop(), self._poll_loop(),
                  self._delivery_loop(), self._schedule_loop(),
-                 self._watch_loop(), self._jobs_loop()]
+                 self._watch_loop(), self._jobs_loop(),
+                 self._turn_reaper_loop()]
         if self.cfg.heartbeat_minutes > 0:
             loops.append(self._heartbeat_loop())
         if self.appapi is not None:
@@ -2307,6 +2308,52 @@ class Solus:
             if "disabled" not in str(llm._down_reason.get(p.name, "")):
                 return False            # a transient cool-off, not config
         return True
+
+    async def _turn_reaper_loop(self) -> None:
+        """The watchdog's watchdog, spawned at boot and held for the
+        process's life. The per-turn cap lives inside the turn task; if
+        that task ever vanishes mid-turn (dogfood 12-08: loop idle, turn
+        task gone, drip socket still open, nothing traced), its cap dies
+        with it. The reaper is outside the turn tree, so it cannot be
+        taken down with it: a turn whose watchdog stops refreshing its
+        progress past cap + grace is dropped here, with a trace, and the
+        lock is freed so later turns are not stuck behind a corpse."""
+        while not self._stopping:
+            await asyncio.sleep(15)
+            try:
+                started = getattr(self, "_turn_started", None)
+                if not started:
+                    continue
+                loop = asyncio.get_event_loop()
+                cap = float(getattr(self.cfg, "front_timeout", 240))
+                stale = loop.time() - getattr(self, "_turn_progress",
+                                              started)
+                if stale < cap + 45:
+                    continue
+                tasks = [t for t in list(self._front_tasks) if not t.done()]
+                self.trace("turn_reaper_fired", stale=round(stale),
+                           live_tasks=len(tasks),
+                           scheduled=len(getattr(loop, "_scheduled", [])))
+                for t in tasks:
+                    self._stopped_tasks.add(t)
+                    t.cancel()
+                if self.front_lock.locked() and not tasks:
+                    try:
+                        self.front_lock.release()
+                    except RuntimeError:
+                        pass
+                self._turn_started = None
+                note = ("That turn went silent past its limit, so I "
+                        "dropped it. The model chain may be hung; try "
+                        "again?")
+                try:
+                    self.store.add_message(CHAT_SESSION, "assistant", note)
+                    self._emit_app("reply", text=note)
+                    await self.tg.send(note)
+                except Exception:
+                    pass
+            except Exception:
+                pass
 
     async def _schedule_loop(self) -> None:
         """One scheduler for reminders and schedules: fires whatever is
@@ -4897,6 +4944,12 @@ class Solus:
             # per-turn state is set only while holding the lock: a turn
             # waiting its turn must not re-point the running turn's origin
             self._current_msg_id = reply_to
+            # the turn reaper's heartbeat: refreshed by the watchdog loop
+            # below; if it ever goes stale past the cap, the reaper (a
+            # boot-spawned task the turn tree cannot take down with it)
+            # drops the turn instead of hanging silently (dogfood 12-08)
+            self._turn_started = self._turn_progress = \
+                asyncio.get_event_loop().time()
             _TURN_TEXT.set(text if isinstance(text, str) else "")
             if isinstance(text, str) and not photo_id:
                 pre = self._pre_dup(text, reply_to)
@@ -4944,6 +4997,7 @@ class Solus:
                                              "front_stall_notice", 60))
                 stalled_noted = False
                 while True:
+                    self._turn_progress = loop.time()
                     done, _pending = await asyncio.wait(
                         {inner},
                         timeout=max(0.5, min(30.0,
@@ -5007,6 +5061,7 @@ class Solus:
             finally:
                 keep_typing.cancel()
         finally:
+            self._turn_started = None
             self.front_lock.release()
         self.trace("turn_end")
 

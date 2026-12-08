@@ -786,6 +786,10 @@ class LLM:
                         self._down_until[p.name] = time.time() + 86400
                         self._down_reason[p.name] = \
                             "model retired/removed, disabled 24h"
+                    else:
+                        # any other permanent 4xx: the failure line names
+                        # the request shape, not a provider outage
+                        self._down_reason[p.name] = _req_note(messages, e)
                     last_err = e
                     break
                 except _BadResponse as e:

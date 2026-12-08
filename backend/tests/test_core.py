@@ -947,6 +947,8 @@ def test_front_turn_drip_is_dropped_and_socket_closed(tmp_path):
     note fires, the turn cap drops the turn with the "took too long"
     note, and the cancelled stream actually closes the socket."""
     from test_failure_paths import DripServer
+    import httpx as _hx
+    assert "site-packages" in (_hx.__file__ or ""), _hx.__file__
     drip = DripServer()
     os.environ["K1"] = "test"
     prov = Provider(name="drip", base_url=drip.url, api_key_env="K1",

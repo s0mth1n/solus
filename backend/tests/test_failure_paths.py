@@ -158,6 +158,9 @@ def test_real_drip_stream_is_capped_and_falls_over(tmp_path, monkeypatch):
     """The dogfood repro against a real drip server (no mock on the drip
     path): the wall-clock cap must cancel the stream, close the socket,
     and fall over to the next provider."""
+    # prove the real httpx, not the research-loop stub that buffers whole
+    # bodies and can never exercise a live stream (parent 12-08)
+    assert "site-packages" in (httpx.__file__ or ""), httpx.__file__
     monkeypatch.setattr(L, "_CALL_GRACE", 1)
     drip = DripServer()
     ok_body = {"choices": [{"message": {"content": "second"},
