@@ -286,11 +286,13 @@ def _with_flush_note(messages: list, context: int) -> list:
 
 class AllProvidersDown(Exception):
     def __init__(self, retry_after: float, provider: str = "",
-                 model: str = ""):
+                 model: str = "", reason: str = ""):
         self.retry_after = retry_after
         self.provider = provider
         self.model = model
-        super().__init__(f"all providers unavailable, retry in {retry_after:.0f}s")
+        self.reason = reason
+        super().__init__(f"all providers unavailable, retry in {retry_after:.0f}s"
+                         + (f" ({reason})" if reason else ""))
 
 
 class BudgetPaused(AllProvidersDown):
@@ -775,6 +777,17 @@ class LLM:
                                 "truncated": False, "usage": {},
                                 "empty": True}
                     break
+                except _RequestError as e:
+                    # permanent: the provider is fine, the request is not.
+                    # No same-model retry, no cooldown ladder - advance at
+                    # once, and keep the server's own words for the owner.
+                    if e.status == 404 and _RETIRED_MARK.search(e.body):
+                        # a retired/removed model: bench the entry a day
+                        self._down_until[p.name] = time.time() + 86400
+                        self._down_reason[p.name] = \
+                            "model retired/removed, disabled 24h"
+                    last_err = e
+                    break
                 except _BadResponse as e:
                     if background:
                         self._bg_fail(p)
@@ -792,7 +805,10 @@ class LLM:
         if last_err:
             raise AllProvidersDown(
                 wait, provider=soonest.name if soonest else "",
-                model=soonest.model if soonest else "") from last_err
+                model=soonest.model if soonest else "",
+                reason=str(last_err)[:200]
+                if isinstance(last_err, _RequestError) else ""
+                ) from last_err
         raise AllProvidersDown(
             wait, provider=soonest.name if soonest else "",
             model=soonest.model if soonest else "")
@@ -1070,10 +1086,11 @@ class LLM:
         if r.status_code in (500, 502, 503, 504):
             raise _ServerError(f"{p.name} {r.status_code}")
         if r.status_code == 400:
-            txt = r.text.lower()
-            if "context" in txt or "too long" in txt or "maximum" in txt:
-                raise _ContextTooLong(p.name)
-            raise _BadResponse(f"{p.name} 400: {r.text[:200]}")
+            raise _classify_400(p.name, r.text)
+        if r.status_code in (404, 409, 413, 422):
+            raise _RequestError(
+                f"{p.name} {r.status_code}: {r.text[:200]}",
+                r.status_code, r.text[:200])
         if r.status_code != 200:
             raise _BadResponse(f"{p.name} {r.status_code}: {r.text[:200]}")
 
@@ -1154,11 +1171,12 @@ class LLM:
                 if r.status_code in (500, 502, 503, 504):
                     raise _ServerError(f"{p.name} {r.status_code}")
                 if r.status_code == 400:
-                    txt = text.lower()
-                    if "context" in txt or "too long" in txt \
-                            or "maximum" in txt:
-                        raise _ContextTooLong(p.name)
-                    raise _BadResponse(f"{p.name} 400: {text[:200]}")
+                    raise _classify_400(p.name, text)
+                if r.status_code in (404, 409, 413, 422):
+                    # permanent: never this request on this provider
+                    raise _RequestError(
+                        f"{p.name} {r.status_code}: {text[:200]}",
+                        r.status_code, text[:200])
                 raise _BadResponse(f"{p.name} {r.status_code}: {text[:200]}")
 
             if "text/event-stream" not in r.headers.get(
@@ -1509,6 +1527,39 @@ class _EmptyCompletion(Exception):
 
 class _BadResponse(Exception):
     pass
+
+
+class _RequestError(_BadResponse):
+    """A permanent 4xx: this request can never succeed on this provider
+    (unknown model, unprocessable body, payload too large). Never retried
+    on the same model and never cooled down - the provider is healthy,
+    the request is not (idea: LiteLLM/nanobot NON_FALLBACK kinds)."""
+    def __init__(self, msg: str, status: int = 0, body: str = ""):
+        super().__init__(msg)
+        self.status = status
+        self.body = body
+
+
+_RETIRED_MARK = re.compile(
+    r"not found|no such model|retired|decommissioned", re.I)
+_CONTENT_LEN_MARK = re.compile(
+    r"(token|length|context|window).*(exceed|reduce|too|maximum|limit)|"
+    r"(exceed|reduce|too long|maximum|limit).*(token|length|context|window)",
+    re.I)
+
+
+def _classify_400(pname: str, text: str) -> Exception:
+    """Split a 400: real context overflow vs a permanent request error
+    (content_filter, invalid params). A 400 only maps to _ContextTooLong
+    when the body actually talks about length."""
+    txt = text.lower()
+    if "content_filter" in txt or "content policy" in txt:
+        return _RequestError(f"{pname} 400 content filter: {text[:200]}",
+                             400, text[:200])
+    if ("context" in txt and ("too long" in txt or "maximum" in txt)) \
+            or _CONTENT_LEN_MARK.search(text):
+        return _ContextTooLong(pname)
+    return _RequestError(f"{pname} 400: {text[:200]}", 400, text[:200])
 
 
 class _ContextTooLong(Exception):

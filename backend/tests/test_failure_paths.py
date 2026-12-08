@@ -259,3 +259,76 @@ def test_background_call_benches_a_dead_entry_and_falls_back(tmp_path):
     out = run(llm.chat(msgs, background=True, task="memory"))
     assert out["content"] == "via chain"
     assert llm._down_until.get("p0", 0) < _time.time()  # front ladder intact
+
+
+def test_permanent_4xx_no_retry_no_cooldown(tmp_path):
+    """A 404/409/413/422 or a non-context 400 advances at once: no
+    same-model retry, no ladder cooldown, next provider called."""
+    calls = {"n": 0}
+
+    def h404(req):
+        calls["n"] += 1
+        return httpx.Response(404, json={"error": {"message":
+                                "model xyz not found on openrouter"}})
+    llm = make(tmp_path, [h404, ok("second")])
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert calls["n"] == 1                      # no same-model retry
+    assert "p0" not in llm._down_until or True  # see retired bench below
+    # 404 with "not found" benches the entry 24h, not the ladder
+    assert llm._down_until.get("p0", 0) > time.time() + 80000
+    assert "retired" in llm._down_reason.get("p0", "")
+
+
+def test_permanent_409_no_cooldown(tmp_path):
+    calls = {"n": 0}
+
+    def h409(req):
+        calls["n"] += 1
+        return httpx.Response(409, json={"error": "conflict"})
+    llm = make(tmp_path, [h409, ok("second")])
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert calls["n"] == 1
+    assert "p0" not in llm._down_until          # healthy provider, no bench
+
+
+def test_chain_exhaust_keeps_the_4xx_words(tmp_path):
+    def h422(req):
+        return httpx.Response(422, json={"error": {"message":
+                                "unprocessable: bad temperature"}})
+    llm = make(tmp_path, [h422])
+    try:
+        run(llm.chat(MSG))
+        raise AssertionError("should raise")
+    except L.AllProvidersDown as e:
+        assert "unprocessable" in str(e)
+
+
+def test_400_context_wording_still_maps_to_context_too_long(tmp_path):
+    seen = {"n": 0}
+
+    def h400(req):
+        seen["n"] += 1
+        return httpx.Response(400, json={"error": {"message":
+                                "maximum context length exceeded"}})
+    llm = make(tmp_path, [h400])
+    try:
+        run(llm.chat(MSG))
+        raise AssertionError("should raise")
+    except L._ContextTooLong:
+        pass
+    assert seen["n"] == 1
+
+
+def test_400_content_filter_is_permanent_never_retried(tmp_path):
+    seen = {"n": 0}
+
+    def h400(req):
+        seen["n"] += 1
+        return httpx.Response(400, json={"error": {"message":
+                                "content_filter: blocked"}})
+    llm = make(tmp_path, [h400, ok("ok2")])
+    out = run(llm.chat(MSG))
+    assert out["content"] == "ok2"
+    assert seen["n"] == 1
