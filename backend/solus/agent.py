@@ -6427,7 +6427,27 @@ class Solus:
         t_tool = time.monotonic()
         cid = self._tool_started(fn)
         try:
-            out = await self._front_tool_inner(call)
+            # a tool that never returns must not hold the turn (and the
+            # serial queue) until the whole-turn cap: bound each call and
+            # hand the model an honest error instead (dogfood 12-09)
+            cap_t = max(5.0, min(120.0, float(getattr(
+                self.cfg, "front_timeout", 240)) * 0.5))
+            nm = fn.get("name", "")
+            if nm in _FRONT_PARKS or nm.startswith(("browser_", "phone_",
+                                                    "mcp__")):
+                # these may park on an owner approval card (its own
+                # 10-minute clock governs, the turn watchdog sees the
+                # parked turn): a tool timeout would cut the card off
+                cap_t = None
+            try:
+                out = await asyncio.wait_for(
+                    self._front_tool_inner(call), timeout=cap_t)
+            except asyncio.TimeoutError:
+                self.trace("front_tool_timeout", tool=fn.get("name", "?"),
+                           after=round(cap_t))
+                out = (f"error: {fn.get('name', 'the tool')} did not "
+                       "finish in time; nothing was done. Tell him it "
+                       "failed and offer to retry.")
             ok = not out.startswith(("error", "denied", "no such", "no task"))
         except Exception as e:
             out, ok = f"error: {type(e).__name__}: {e}", False
@@ -10304,6 +10324,11 @@ def _clean(text: str) -> str:
         return ""
     return re.sub(r"\s*—\s*", ", ", text or "").strip()
 
+
+_FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
+                "watch_stop", "skills_admin", "agent_settings",
+                "messaging_admin", "service_set", "delegate_task",
+                "delegate_group", "shell", "commitment"}
 
 _STOP_CUE = re.compile(
     r"(?i)\b(stop|cancel|kill|abort|halt|drop|forget|never ?mind|"

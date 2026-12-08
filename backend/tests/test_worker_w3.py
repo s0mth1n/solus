@@ -196,3 +196,55 @@ def test_words_ride_verbatim_into_the_brief(tmp_path):
     run(app.handle({"text": "fnd flghts to goa for 3 ppl", "message_id": 11}))
     srv.stop()
     assert seen and "fnd flghts to goa for 3 ppl" in seen[0]
+
+
+def test_hung_front_tool_times_out_and_queue_is_released(tmp_path):
+    import asyncio
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("web_search", {"query": "vitamin d dose"})]},
+        {"content": "That failed, want me to retry?"},
+        {"content": "second turn answer"}]})
+    app.cfg.front_timeout = 10      # tool cap becomes 5s
+
+    async def hang(name, args, ctx, app=None):
+        await asyncio.sleep(3600)
+    from solus import tools
+    orig = tools.run_tool
+    tools.run_tool = hang
+    try:
+        run(asyncio.wait_for(app.handle({
+            "text": "remind me to take my vitamins every day at 8am",
+            "message_id": 21}), timeout=40))
+        assert not app.front_lock.locked()
+        run(asyncio.wait_for(app.handle({
+            "text": "hello again there", "message_id": 22}), timeout=20))
+    finally:
+        tools.run_tool = orig
+        srv.stop()
+    texts = " | ".join(str(x) for x in app.tg.sent)
+    assert "retry" in texts or "second turn" in texts
+    assert not app.front_lock.locked()
+
+
+def test_recurring_reminder_parks_on_card_and_is_not_cut_by_tool_cap(tmp_path):
+    import asyncio
+    import json
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app.cfg.front_timeout = 10      # a generic tool is cut at 5s
+
+    async def go():
+        t = asyncio.create_task(app._front_tool({"id": "1", "function": {
+            "name": "set_reminder", "arguments": json.dumps({
+                "text": "take my vitamins", "when": "daily 08:00"})}}))
+        await asyncio.sleep(6)
+        assert not t.done()                  # parked on the card
+        assert app.pending_approvals
+        assert any("okay to run" in str(x).lower() for x in app.tg.sent)
+        rid = next(iter(app.pending_approvals))
+        ap = f"ap:{rid}"
+        await app._callback({"data": ap, "callback_id": "c",
+                             "message_id": 5})
+        return await asyncio.wait_for(t, 10)
+    out = run(go())
+    srv.stop()
+    assert out.startswith("scheduled #"), out
