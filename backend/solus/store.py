@@ -902,6 +902,10 @@ class Store:
             (status, result, json.dumps(files), time.time(), task_id),
         )
         self.db.commit()
+        # a finished task never resumes: its checkpoint dies with it
+        self.db.execute("DELETE FROM kv WHERE k=?",
+                        (f"task_ckpt_{task_id}",))
+        self.db.commit()
 
     def tasks(self, limit: int = 10) -> list:
         return self.db.execute(
@@ -2656,6 +2660,10 @@ class Store:
 
     def kv_set(self, k: str, v: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)", (k, v))
+        self.db.commit()
+
+    def kv_del(self, k: str) -> None:
+        self.db.execute("DELETE FROM kv WHERE k=?", (k,))
         self.db.commit()
 
     def search_cache_get(self, qkey: str, ttl: float) -> str:

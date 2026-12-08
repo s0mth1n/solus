@@ -95,3 +95,11 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 ## Queue order (owner, 12-08)
 
 hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browser P1 (done) -> secrets 1-2 (done) -> prompt survey (done) -> G4 + subagent-pool remainder -> memory rebuild (1-5, 7-8; dogfood T1-T9 verify against it) -> toolset/channels -> backups+recovery -> files -> import -> phone -> voice -> skills -> logging -> UI -> cost. Parity scorecard (dogfood box, ~/solus/docs/PARITY.md): 3/48, 42 untested as of 12-08.
+
+## Beyond parity (owner directive 12-08, benchmark-approved order)
+| # | Item | Status |
+|---|------|--------|
+| B1 | Worker checkpoint resume (tree persisted at 4-step checkpoints + after tool results; boot resumes with one-line note) | done (pending commit) |
+| B2 | Hedged front start + first-byte timeout + example-config per-provider timeouts | queued |
+| B3 | Semantic recall lane (all-MiniLM-L6-v2 ONNX, FTS fallback) | queued |
+| B4 | Grouped delegate: shared kv briefcase + sibling STATUS lines, depth 1 | queued |

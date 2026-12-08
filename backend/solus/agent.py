@@ -2040,6 +2040,20 @@ class Solus:
                               "clean" if clean else "killed"),
                    down_s=(round(time.time() - last) if last else None))
         for t in lost:
+            ck = self.store.kv_get(f"task_ckpt_{t['id']}")
+            if ck:
+                # benchmark 1: a checkpointed task is resumed from its
+                # saved tree instead of parked, with a one-line note
+                self._task_reopen(t["id"])
+                self._start_worker(t["id"], t["title"], t["brief"])
+                try:
+                    await self.tg.send(
+                        f"Picked up your '{t['title'][:60]}' task from "
+                        "where it stopped.")
+                except Exception:
+                    pass            # a note never blocks the resume
+                self.trace("task_resumed_at_boot", id=t["id"])
+                continue
             origin = t["origin_msg"] if "origin_msg" in t.keys() else None
             self._react_stopped(origin)
         dropped = self._pending("get")
@@ -6447,6 +6461,32 @@ class Solus:
         self._progress[task_id] = asyncio.create_task(
             self._progress_nudge(task_id, title))
 
+    def _task_reopen(self, task_id: int) -> None:
+        """An interrupted task with a checkpoint runs again."""
+        self.store.db.execute(
+            "UPDATE tasks SET status='running' WHERE id=?", (task_id,))
+        self.store.db.commit()
+
+    CKPT_MSG_CAP = 4000      # per-message chars in a saved tree
+
+    def _ckpt_save(self, task_id: int, msgs: list) -> None:
+        """Benchmark 1: persist the worker's message tree so a kill
+        resumes from here. Called at each 4-step checkpoint and after a
+        step's tool results. Best-effort: a save failure never breaks a
+        run."""
+        try:
+            slim = []
+            for m in msgs:
+                m2 = dict(m)
+                if isinstance(m2.get("content"), str) \
+                        and len(m2["content"]) > self.CKPT_MSG_CAP:
+                    m2["content"] = m2["content"][:self.CKPT_MSG_CAP]
+                slim.append(m2)
+            self.store.kv_set(f"task_ckpt_{task_id}", json.dumps(slim))
+        except Exception as e:
+            self.trace("ckpt_save_failed", id=task_id,
+                       err=type(e).__name__)
+
     def _result_surfaced(self, tid: int) -> bool:
         """A finished task only blocks a repeat when its answer really
         reached the owner: real text or a file. A done with an empty,
@@ -6904,6 +6944,27 @@ class Solus:
                 {"role": "system", "content": system},
                 {"role": "user", "content": f"Task #{task_id}: {title}\n\n{brief}"},
             ]
+            # benchmark 1: a task with a saved checkpoint (a kill cut it)
+            # resumes from the tree it had, on a FRESH system prompt
+            ck = self.store.kv_get(f"task_ckpt_{task_id}")
+            if ck:
+                try:
+                    saved = json.loads(ck)
+                    from .llm import _sanitize_tool_pairs
+                    saved = [m for m in saved
+                             if m.get("role") != "system"]
+                    if saved:
+                        msgs = [msgs[0]] + _sanitize_tool_pairs(saved)
+                        msgs.append({"role": "user", "content":
+                                     "[resumed after a restart] Pick up "
+                                     "from exactly where this stopped: "
+                                     "steps already done are done, never "
+                                     "redo them; continue with what "
+                                     "remains."})
+                        self.trace("task_resumed_ckpt", id=task_id,
+                                   msgs=len(saved))
+                except (ValueError, TypeError):
+                    pass
             status, text = "failed", "unknown error"
             work_guard = RepeatGuard()
             seen_calls: dict[str, int] = {}
@@ -6980,6 +7041,7 @@ class Solus:
                                      "keep working."})
                         self.trace("plan_checkpoint", id=task_id,
                                    step=steps)
+                        self._ckpt_save(task_id, msgs)
                     self.trace("worker_step_rss", id=task_id, step=steps,
                                rss_mb=_rss_mb(), msgs=len(msgs))
                     try:
@@ -7214,6 +7276,9 @@ class Solus:
                                      "content": out[:16000]})
                         if fname == "file_done" and not _tool_failed(out):
                             delivered_now = True
+                    # benchmark 1: the tree after real tool results is the
+                    # resume point a kill can fall back to
+                    self._ckpt_save(task_id, msgs)
                     if delivered_now and not force_reason \
                             and _single_deliverable(title, brief):
                         # the file is handed over: the turn ends here, in

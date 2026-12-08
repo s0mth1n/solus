@@ -7497,3 +7497,101 @@ def test_group_context_reaches_the_front_untrusted_wrapped(tmp_path):
     body2 = _json.dumps(srv2.requests[0]["messages"])
     assert "recent group chat context" not in body2
     srv2.stop()
+
+
+# ---------- worker checkpoint resume (benchmark 1) ----------
+
+def test_worker_tree_checkpointed_after_tool_results(tmp_path):
+    """benchmark 1: the message tree is persisted after a step's tool
+    results, so a kill has a resume point."""
+    script = {"worker": [
+        {"tool_calls": [("write_file", {"path": "out/a.txt",
+                                        "content": "hello"})]},
+        {"content": "done"},
+    ]}
+    app, srv = make_app(tmp_path, script)
+    saved = []
+    orig = app._ckpt_save
+    def rec(tid, msgs):
+        saved.append([dict(m) for m in msgs])
+        orig(tid, msgs)
+    app._ckpt_save = rec
+
+    async def go():
+        await app.delegate("ckpt task", "do the thing", origin=10)
+        for _ in range(200):
+            r = app.store.db.execute(
+                "SELECT status FROM tasks WHERE id=1").fetchone()
+            if r and r["status"] in ("done", "failed"):
+                break
+            await asyncio.sleep(0.05)
+    run(asyncio.wait_for(go(), 60))
+    assert saved, "no checkpoint was written during the run"
+    assert any(any(m.get("role") == "tool" and "out/a.txt" in
+                   (m.get("content") or "") for m in tree)
+               for tree in saved)
+    srv.stop()
+
+
+def test_killed_worker_resumes_from_checkpoint_at_boot(tmp_path):
+    """benchmark 1: a mid-task kill leaves the checkpoint; boot resumes
+    the task from the saved tree with a one-line pickup note instead of
+    parking it."""
+    import json as _json
+    script = {"worker": [{"content": "final answer after resume"}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        tid = await app.delegate("ckpt task", "do the thing", origin=10)
+        # the kill lands after the checkpoint write: worker task gone,
+        # tree persisted, process ends
+        tree = [{"role": "user", "content": f"Task #{tid}: ckpt task\n\n"
+                                          "do the thing"},
+                {"role": "assistant", "content": "",
+                 "tool_calls": [{"id": "call_0", "type": "function",
+                                 "function": {"name": "write_file",
+                                              "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "call_0",
+                 "content": "wrote out/a.txt with hello"}]
+        app._ckpt_save(tid, tree)
+        for w in list(app.workers.values()):
+            w.cancel()
+        if app.workers:
+            await asyncio.gather(*app.workers.values(),
+                                 return_exceptions=True)
+        app.workers.clear()
+        app.store.tasks_interrupted()
+        await app._boot_recovery()
+        for _ in range(200):
+            if len(srv.requests) >= 2:
+                break
+            await asyncio.sleep(0.05)
+    run(asyncio.wait_for(go(), 60))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Picked up your 'ckpt task' task" in t for t in texts)
+    body = _json.dumps(srv.requests[1]["messages"])
+    assert "wrote out/a.txt with hello" in body   # the tool result survived
+    assert "[resumed after a restart]" in body
+    assert "Task #1: ckpt task" in body           # the original ask intact
+    srv.stop()
+
+
+def test_finished_task_leaves_no_checkpoint(tmp_path):
+    script = {"worker": [
+        {"tool_calls": [("write_file", {"path": "out/b.txt",
+                                        "content": "hi"})]},
+        {"content": "done for real"},
+    ]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        await app.delegate("quick task", "b", origin=11)
+        for _ in range(200):
+            r = app.store.db.execute(
+                "SELECT status FROM tasks WHERE id=1").fetchone()
+            if r["status"] in ("done", "failed"):
+                break
+            await asyncio.sleep(0.05)
+    run(asyncio.wait_for(go(), 60))
+    assert app.store.kv_get("task_ckpt_1") is None
+    srv.stop()
