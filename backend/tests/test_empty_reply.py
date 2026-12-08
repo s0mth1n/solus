@@ -100,3 +100,59 @@ def test_empty_marker_text_is_void():
     for t in ("(empty)", " (Empty). ", "(no reply)", "{}", ""):
         assert is_void_text(t), t
     assert not is_void_text("Empty the dishwasher at 6")
+
+
+def test_empty_completion_mid_turn_retries_before_fallback(tmp_path):
+    """Provider weather between tool calls returns empty completions: the
+    turn retries them instead of ending on the 'Couldn't start that'
+    fallback that contradicts work already done (dogfood: fallback fired
+    mid-turn, then the schedules it denied were already live)."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("schedule_task", {"when": "friday 8am",
+                                           "text": "check the challan"})]},
+        {"content": ""},                  # weather: empty completion
+        {"content": "set for friday 8am"}],
+        "worker": [{"content": "done"}]})
+
+    def cards():
+        return [b for k, b in app.tg.sent if k == "text"
+                and "Okay to run this" in b]
+
+    async def go():
+        asyncio.ensure_future(app.handle(
+            {"text": "remind me friday 8am to check the challan",
+             "message_id": 1}))
+        for _ in range(200):
+            if cards():
+                break
+            await asyncio.sleep(0.05)
+        rid = app._REQ_BASE + app._req_seq
+        await app.handle({"callback_id": "c1", "data": f"ap:{rid}",
+                          "message_id": 9})
+        await asyncio.sleep(4)
+    run(asyncio.wait_for(go(), timeout=30))
+    texts = [b for k, b in app.tg.sent if k == "text"
+             and "Okay to run" not in b]
+    assert any("set for friday 8am" in t for t in texts), texts
+    assert not any("Couldn't start that" in t for t in texts), texts
+    srv.stop()
+
+
+def test_persistent_empty_completions_still_fall_back(tmp_path):
+    """The retry is bounded: a chain of empty completions still ends on
+    the fallback, never on read."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    calls = []
+
+    async def empty_chat(*a, **k):
+        calls.append(1)
+        return {"content": "", "tool_calls": [], "truncated": False}
+    app._chat = empty_chat
+
+    async def go():
+        await app.handle({"text": "ping", "message_id": 2})
+    run(asyncio.wait_for(go(), timeout=30))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Couldn't start that" in t for t in texts), texts
+    assert len(calls) == 3          # initial + two bounded retries
+    srv.stop()

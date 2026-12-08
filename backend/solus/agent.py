@@ -456,9 +456,18 @@ class Solus:
         'Task was destroyed but it is pending' warning. Every background
         task goes through here."""
         t = asyncio.create_task(coro)
-        self._handling.add(t)
-        t.add_done_callback(self._handling.discard)
+        handling = self.__dict__.setdefault("_handling", set())
+        handling.add(t)
+        t.add_done_callback(handling.discard)
         return t
+
+    def _tt(self) -> tuple:
+        """The per-turn bookkeeping maps. Test agents built with
+        object.__new__ skip __init__; the maps start empty on first
+        touch instead of crashing the approval machinery's tests."""
+        d = self.__dict__
+        return (d.setdefault("_turn_tasks", {}),
+                d.setdefault("_turn_text", {}))
 
     def trace(self, event: str, **fields) -> None:
         try:
@@ -3658,9 +3667,10 @@ class Solus:
                    else "text", text=(item.get("text") or "")[:80])
         ids = item.get("_ids") or [item.get("message_id")]
         me = asyncio.current_task()
+        turn_tasks, turn_text = self._tt()
         for i in ids:
-            self._turn_tasks[i] = me
-            self._turn_text[i] = item.get("text") or ""
+            turn_tasks[i] = me
+            turn_text[i] = item.get("text") or ""
         try:
             _t = item.get("text") or ""
             if item.get("callback_id") or _t.startswith("/") \
@@ -3714,9 +3724,10 @@ class Solus:
             except Exception:
                 pass
         finally:
+            turn_tasks, turn_text = self._tt()
             for i in ids:
-                self._turn_tasks.pop(i, None)
-                self._turn_text.pop(i, None)
+                turn_tasks.pop(i, None)
+                turn_text.pop(i, None)
 
     def _pre_restart_claim(self, text: str) -> bool:
         """True once for a message that was pending when the last process
@@ -3938,7 +3949,7 @@ class Solus:
             mid = item.get("message_id")
             targets = []
             subj = _words(text) - _STOP_NOISE
-            pend_ids = [m for m, tt in self._turn_tasks.items()
+            pend_ids = [m for m, tt in self._tt()[0].items()
                         if m != mid and not tt.done()]
             pend_hit = []
             if subj and not everything:
@@ -3949,7 +3960,7 @@ class Solus:
                     # not a task yet: a message with those words is still
                     # being planned or waiting its turn
                     pend_hit = [m for m in pend_ids if subj & _words(
-                        self._turn_text.get(m, ""))]
+                        self._tt()[1].get(m, ""))]
                     if not pend_hit:
                         await self.tg.send("Nothing running for that.")
                         return True
@@ -3972,7 +3983,7 @@ class Solus:
                 self.trace("plain_stop", id=t["id"])
             # turns still planning (no task row yet) and parked turns
             dropped = 0
-            for omid, tt in list(self._turn_tasks.items()):
+            for omid, tt in list(self._tt()[0].items()):
                 if omid != mid and not tt.done() and (
                         everything or omid in pend_hit):
                     self._cancelled_msgs.add(omid)
@@ -4408,7 +4419,7 @@ class Solus:
             # leaves pending_msgs so a restart never replays it into a
             # fresh turn (boot recovery owns orphaned cards)
             me = asyncio.current_task()
-            for i, t in list(self._turn_tasks.items()):
+            for i, t in list(self._tt()[0].items()):
                 if t is me:
                     self._pending("del", i)
             # a parked card must not hold the handle lock: later messages
@@ -5276,6 +5287,7 @@ class Solus:
         interactive = isinstance(user_content, str) \
             and _is_interactive_request(user_content)
         nudged = False
+        empty_retries = 0
         self._browser_used_turn = False
         if page_turn:
             # a page request runs in this turn with the browser tools:
@@ -5335,6 +5347,16 @@ class Solus:
                 msgs.append({"role": "user", "content": _CUT_NOTE})
                 continue
             if not msg["tool_calls"]:
+                if not (msg["content"] or "").strip() \
+                        and not getattr(self, "_delegated_this_turn", False) \
+                        and empty_retries < 2:
+                    # an empty completion is provider weather, not an
+                    # answer: retry before the empty-reply fallback can
+                    # contradict work this turn already did
+                    empty_retries += 1
+                    self.trace("empty_completion_retry", n=empty_retries)
+                    await asyncio.sleep(1.5)
+                    continue
                 if page_turn and interactive \
                         and not getattr(self, "_browser_used_turn", False) \
                         and not (msg["content"] or "").strip().endswith("?"):
