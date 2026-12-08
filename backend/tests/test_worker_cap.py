@@ -101,3 +101,77 @@ def test_llm_concurrency_default_uncapped_and_explicit(tmp_path):
         c.validate()
     c.llm_max_concurrent = -1
     assert LLM(c)._sem._value == 1_000_000        # never a negative semaphore
+
+
+def test_delegate_task_model_pin_reaches_the_worker(tmp_path):
+    """subagent-pool survey 3: delegate_task(model=...) pins the task to
+    that provider entry; the chain stays the fallback (WORKER_PREF)."""
+    import sys, os
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_core import make_app, run
+    from solus.llm import WORKER_PREF
+
+    script = [
+        {"tool_calls": [("delegate_task", {
+            "title": "t", "brief": "b", "model": "p2"})]},
+        {"content": ""},
+        {"content": "STATUS: DONE\nreport"},
+    ]
+    app, srv = make_app(tmp_path, script, two_providers=True)
+    seen = []
+    orig_chat = app._chat
+
+    async def spy(*a, **k):
+        seen.append(WORKER_PREF.get())
+        return await orig_chat(*a, **k)
+    app._chat = spy
+
+    async def go():
+        await app.handle({"text": "do it", "message_id": 1})
+        for _ in range(400):
+            row = app.store.tasks()[0]
+            if row["status"] in ("done", "failed"):
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError("worker never finished")
+    import asyncio
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    assert app.store.tasks()[0]["status"] == "done"
+    assert "p2" in seen            # the worker ran under the pin
+
+
+def test_delegate_task_unknown_model_pin_dropped(tmp_path):
+    import sys, os
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_core import make_app, run
+    from solus.llm import WORKER_PREF
+
+    script = [
+        {"tool_calls": [("delegate_task", {
+            "title": "t", "brief": "b", "model": "no-such-provider"})]},
+        {"content": ""},
+        {"content": "STATUS: DONE\nreport"},
+    ]
+    app, srv = make_app(tmp_path, script, two_providers=True)
+    seen = []
+    orig_chat = app._chat
+
+    async def spy(*a, **k):
+        seen.append(WORKER_PREF.get())
+        return await orig_chat(*a, **k)
+    app._chat = spy
+
+    async def go():
+        await app.handle({"text": "do it", "message_id": 1})
+        for _ in range(400):
+            row = app.store.tasks()[0]
+            if row["status"] in ("done", "failed"):
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError("worker never finished")
+    import asyncio
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    assert app.store.tasks()[0]["status"] == "done"
+    assert "no-such-provider" not in seen   # invented entry dropped

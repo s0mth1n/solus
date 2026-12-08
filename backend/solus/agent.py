@@ -6163,7 +6163,20 @@ class Solus:
                 brief = (f"{brief}\n\nScope: do exactly what he asked and "
                          "nothing else. No extra files, PDFs, reports or "
                          "messages unless he asked for one.")
-            kw = {"toolsets": tsets} if tsets is not None else {}
+            mpin = args.get("model")
+            if mpin is not None:
+                names = {p.name for p in self.cfg.providers}
+                if str(mpin) in names:
+                    mpin = str(mpin)
+                else:
+                    # an entry the model invented is dropped, never failed
+                    self.trace("model_pin_unknown_dropped", name=str(mpin)[:40])
+                    mpin = None
+            kw = {}
+            if tsets is not None:
+                kw["toolsets"] = tsets
+            if mpin is not None:
+                kw["model"] = mpin
             tid = await self.delegate(title, brief,
                                       origin=self._current_msg_id, **kw)
             self._delegated_this_turn = True
@@ -6242,7 +6255,8 @@ class Solus:
                        same_origin_ok: bool = False,
                        max_steps: int | None = None,
                        timeout: float | None = None,
-                       toolsets=None) -> int:
+                       toolsets=None,
+                       model: str | None = None) -> int:
         """origin is the owner's message this task answers; schedule and
         watch tasks have none, so they never quote a stale message.
         One message makes one task: a second delegate call for the same
@@ -6266,6 +6280,10 @@ class Solus:
             title, brief, origin_msg=origin)
         if toolsets is not None:
             self._toolsets_set(task_id, toolsets)
+        if model is not None:
+            # subagent-pool survey 3: a per-task provider pin only lands
+            # on a task this call creates; a deduped task keeps its own
+            self._task_model_set(task_id, model)
         if origin:
             self._origin_task[origin] = task_id
         self.trace("task_origin", id=task_id, origin=origin)
@@ -6538,6 +6556,27 @@ class Solus:
                 self._toolsets_rt_clear(task_id)
                 self._reduced_set(task_id, False)
 
+    def _task_model_get(self, task_id: int):
+        """The delegate-pinned provider entry for a task (None: the
+        subagents config or the plain chain)."""
+        try:
+            raw = json.loads(self.store.kv_get("task_models", "{}"))
+        except ValueError:
+            return None
+        v = raw.get(str(task_id))
+        return str(v) if v is not None else None
+
+    def _task_model_set(self, task_id: int, name: str | None) -> None:
+        try:
+            raw = json.loads(self.store.kv_get("task_models", "{}"))
+        except ValueError:
+            raw = {}
+        if name is None:
+            raw.pop(str(task_id), None)
+        else:
+            raw[str(task_id)] = str(name)
+        self.store.kv_set("task_models", json.dumps(raw))
+
     def _toolsets_get(self, task_id: int):
         """The delegate-pinned tool groups for a task (None: everything)."""
         try:
@@ -6595,7 +6634,7 @@ class Solus:
             from .llm import (WORKER_PREF as _WP, WORKER_LEVEL as _WL,
                               WORKER_MODEL as _WM)
             _sa = self._model_config().get("subagents") or {}
-            _WP.set(_sa.get("model"))
+            _WP.set(self._task_model_get(task_id) or _sa.get("model"))
             _WM.set(_sa.get("model_id") if _sa.get("model") else None)
             _WL.set(_sa.get("reasoning_effort"))
             try:        # the worker's events belong to the owner message

@@ -86,9 +86,12 @@ FRONT_TOOLS = [
         "Start a background task for anything needing research, comparison, "
         "documents, code or multi-step work. Returns immediately. Set "
         "'toolsets' to restrict the task to named tool groups (web, files, "
-        "shell, memory, schedule, skills, tasks).",
+        "shell, memory, schedule, skills, tasks). Set 'model' to pin the "
+        "task to a named provider entry; the chain takes over if it is "
+        "down.",
         {"title": {"type": "string"}, "brief": {"type": "string"},
-         "toolsets": {"type": "array", "items": {"type": "string"}}},
+         "toolsets": {"type": "array", "items": {"type": "string"}},
+         "model": {"type": "string"}},
         ["title", "brief"]),
     _fn("task_status", "Check a running or finished task.",
         {"task_id": {"type": "integer"}}, ["task_id"]),

@@ -70,8 +70,8 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | 1 | Scheduler/reminders/watches: cron name ranges; missed-slot catch-up; one-shot completion; watch baseline; changed-watch visible-text hash | 5 | done (280c650, 6992af3) |
 | 2 | Provider routing: permanent-request 4xx class; retired-model 24h bench; context-length wording gate | 3 | done (168bce5) |
 | 3 | Subagent pool: durable result delivery | 1 | done (813b467) |
-| 3 | Subagent pool: default worker cap 4 + queue notice | 1 | done (this batch) |
-| 3 | Subagent pool: per-task provider pin (delegate_task model arg) | 1 | queued |
+| 3 | Subagent pool: default worker cap 4 + queue notice | 1 | done (d551efa) |
+| 3 | Subagent pool: per-task provider pin (delegate_task model arg) | 1 | done (this batch) |
 | 4 | Channels: group observe mode; forum topics (message_thread_id) | 2 | queued |
 | 5 | Tool set: front toolset gating (use_toolsets, settings off); parameter descriptions | 2 | queued |
 | 6 | Browser: download URL policy (P1) | 1 | done (6af5def) |
