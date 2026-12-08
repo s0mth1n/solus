@@ -50,8 +50,12 @@ class MirrorTG:
         _APP_ORIGIN.set(False)
         if buttons is None:
             self._emit("reply", text=text)
-        return await self._real.send(text, reply_to=reply_to,
-                                     buttons=buttons)
+        mid = await self._real.send(text, reply_to=reply_to,
+                                    buttons=buttons)
+        # the emit already delivered to the app: a falsy real id (NullTG
+        # returns 0) is not a failure. Callers retry on a falsy mid (the
+        # boot notice sent 5 copies to app_outbox this way).
+        return mid if mid else -1
 
     async def send_document(self, path, caption=""):
         self._emit("file", text=caption or None, file=_file(path))
