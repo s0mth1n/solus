@@ -18,4 +18,8 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | research result read as the answer to a later unrelated message | backend/tests/test_worker_w3.py::test_result_for_older_ask_names_its_task (label helper; delivery already reply_to=origin) |
 | quick question during a long turn swallowed and met with "Still on it" | backend/tests/test_behaviour_checks.py::test_d1_quick_question_answered_while_long_turn_runs |
 | model-reworded correction ("no wait, 7pm not 6") left the stale row live | backend/tests/test_c2_regress.py::test_c2_exact_dogfood_texts_correction_cue |
-| duplicate preference rows (bare owner rule + model's longer wording with reason) | backend/tests/test_fact_dedupe.py::test_owner_bare_rule_plus_reason_merges_one_live_row |
+| duplicate preference rows (bare owner rule + model's longer wording with reason) | backend/tests/test_fact_dedupe.py::test_owner_bare_rule_plus_reason_me
+| two jobs sent together lost when the front turn hit its 240s cap ("took way too long", jobs never ran) | backend/tests/test_dropped_turn.py (3 pins: auto-retry, resumable surface + "retry" command, empty-retry) |
+| quick lane never engaged in any dogfood repro: 8s threshold is past the 3-4s people wait | backend/tests/test_behaviour_checks.py::test_d1_quick_lane_real_turn_not_a_fake |
+| stale Android/accessibility pointer for login-needing jobs (no Android app exists) | backend/tests/test_access_manifest.py::test_sb1_login_job_routes_through_manifest_no_android_pointer + backend/tests/test_phone_routing.py |
+| interim line read as a hang: "Still on it - the models are slow right now" named nothing | backend/tests/test_access_manifest.py::test_stall_notice_names_the_work |rges_one_live_row |
