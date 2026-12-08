@@ -356,6 +356,9 @@ def test_provider_weather_waits_out_not_parks(tmp_path):
     asyncio.run(W.drive(st2, down, c2))
     imp2 = W.get(st2, out2["id"])
     assert imp2["status"] == "paused" and "AllProvidersDown" in imp2["error"]
+    # the parked note owns the wait: the raw error's "retry in Ns" would
+    # say it comes back on its own seconds later (dogfood finding)
+    assert "sustained provider outage" in imp2["error"]
 
     # the daily budget is not weather: parks without waiting it out
     st3 = Store(str(tmp_path / "three"))
@@ -367,3 +370,21 @@ def test_provider_weather_waits_out_not_parks(tmp_path):
     asyncio.run(W.drive(st3, poor, c2))
     imp3 = W.get(st3, out3["id"])
     assert imp3["status"] == "paused" and "BudgetPaused" in imp3["error"]
+
+
+def test_import_progress_is_a_registered_outbox_event():
+    from solus.appapi import EVENT_TYPES
+    # drive emitted import_progress all along and AppAPI.emit dropped
+    # every one as an unknown type: the dogfood outbox never showed one
+    assert "import_progress" in EVENT_TYPES
+
+
+def test_drive_emits_progress_events(tmp_path):
+    st = Store(str(tmp_path))
+    out = W.stage(st, ANDROID.encode())
+    W.start(st, out["id"], "Cormac", approve=True)
+    seen = []
+    asyncio.run(W.drive(st, _chat([[]], []), cfg(import_batch_messages=2),
+                        emit=lambda t, **kw: seen.append((t, kw))))
+    statuses = [k.get("status") for t, k in seen if t == "import_progress"]
+    assert "running" in statuses and "done" in statuses, statuses

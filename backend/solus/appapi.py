@@ -40,7 +40,7 @@ PORT = 8787
 EVENT_TYPES = ("reply", "react", "file", "approval", "progress", "proactive",
                "turn_start", "turn_end", "tool_call", "stop", "paused",
                "delta", "approval_resolved", "reasoning", "memory_file",
-               "boundary", "queued")
+               "boundary", "queued", "import_progress")
 MAX_ATTACHMENT = 50 * 1024 * 1024       # agent-side cap per attachment
 MAX_BODY = 4 * MAX_ATTACHMENT           # whole request, base64 included
 MAX_TEXT = 100_000

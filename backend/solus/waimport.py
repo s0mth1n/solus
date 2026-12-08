@@ -572,6 +572,11 @@ async def drive(store, chat, cfg, emit=None, stop: asyncio.Event | None = None
         if not err and stalled:
             _set(store, iid, error=None)     # weather cleared: note off
         if err:
+            if stalled:
+                # parked after a sustained outage: the raw "retry in Ns"
+                # misleads - it stays parked until the owner resumes it
+                err = ("parked after a sustained provider outage; resume "
+                       f"from the import card (last error: {err})")
             _set(store, iid, status="paused", error=err)
             if emit:
                 emit("import_progress", **_prog(store, iid))
