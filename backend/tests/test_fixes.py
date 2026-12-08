@@ -134,7 +134,8 @@ def test_identical_calls_hard_break_forces_final(tmp_path):
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "Goa PDF", "brief": "b"})]}, {"content": "On it."}],
               "worker": [same] * 3 +
-              [{"content": "Could not finish: search kept repeating."}]}
+              [{"content": "STATUS: BLOCKED\n"
+                           "Could not finish: search kept repeating."}]}
     app, srv = make_app(tmp_path, script)
     app.cfg.worker_max_steps = 25
     tools._IMPLS["web_search"] = lambda a, c, ap: "no results"
@@ -189,7 +190,8 @@ def test_error_streak_forces_final(tmp_path):
 def test_rate_limit_waits_do_not_burn_steps(tmp_path):
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "T", "brief": "b"})]}, {"content": "On it."}],
-              "worker": [{"content": "Plain answer, no tools."}]}
+              "worker": [{"content": "STATUS: DONE\n"
+                                     "Plain answer, no tools."}]}
     app, srv = make_app(tmp_path, script)
     app.cfg.worker_max_steps = 2
     _fail_worker_calls(app, 5)
@@ -4311,7 +4313,8 @@ def test_thin_research_answer_bounces_once(tmp_path):
                   "title": "phones",
                   "brief": "research the best phones under 30k"})]},
                         {"content": "On it."}],
-              "worker": [{"content": "Thin."}, {"content": _THICK}]}
+              "worker": [{"content": "STATUS: DONE\nThin."},
+                         {"content": "STATUS: DONE\n" + _THICK}]}
     app, srv = make_app(tmp_path, script)
     _drive(app)
     row = app.store.tasks()[0]
@@ -4330,7 +4333,8 @@ def test_undated_source_survives_one_bounce_and_delivers(tmp_path):
                   "title": "phones",
                   "brief": "research the best phones under 30k"})]},
                         {"content": "On it."}],
-              "worker": [{"content": "Thin."}, {"content": thick}]}
+              "worker": [{"content": "STATUS: DONE\nThin."},
+                         {"content": "STATUS: DONE\n" + thick}]}
     app, srv = make_app(tmp_path, script)
     _drive(app)
     row = app.store.tasks()[0]
@@ -4352,12 +4356,12 @@ def test_broken_pdf_bounces_once_then_fails_honestly(tmp_path):
                       "path": "out/prices.pdf", "content": junk})]},
                   {"tool_calls": [("shell", {
                       "command": "python3 -m pytest -q"})]},
-                  {"content": "Done."},
+                  {"content": "STATUS: DONE\nDone."},
                   {"tool_calls": [("write_file", {
                       "path": "out/prices.pdf", "content": junk})]},
                   {"tool_calls": [("shell", {
                       "command": "python3 -m pytest -q"})]},
-                  {"content": "Done."}]}
+                  {"content": "STATUS: DONE\nDone."}]}
     app, srv = make_app(tmp_path, script)
     _drive(app)
     row = app.store.tasks()[0]
@@ -4510,7 +4514,7 @@ def test_plan_checkpoint_every_four_steps(tmp_path):
               "worker": [wr(i) for i in range(5)] +
               [{"tool_calls": [("shell", {
                     "command": "python3 -m pytest -q"})]},
-               {"content": "Plain answer: done."}]}
+               {"content": "STATUS: DONE\nPlain answer: done."}]}
     app, srv = make_app(tmp_path, script)
     _drive(app)
     wreqs = [r for r in srv.requests
@@ -4608,7 +4612,8 @@ def test_no_progress_message_without_milestones(tmp_path):
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "sum", "brief": "add two numbers"})]},
                         {"content": "On it."}],
-              "worker": [{"content": "Plain answer: four."}]}
+              "worker": [{"content": "STATUS: DONE\n"
+                                     "Plain answer: four."}]}
     app, srv = make_app(tmp_path, script)
     _drive(app)
     assert not any("researching" in b or "writing the PDF" in b
@@ -4897,9 +4902,9 @@ def _wait_done(app):
 
 def _research_script(final1, final2=None):
     worker = [{"tool_calls": [("web_search", {"query": "phone price"})]},
-              {"content": final1}]
+              {"content": "STATUS: DONE\n" + final1}]
     if final2:
-        worker.append({"content": final2})
+        worker.append({"content": "STATUS: DONE\n" + final2})
     return {"front": [{"tool_calls": [("delegate_task", {
                 "title": "phones",
                 "brief": "tell me the phone price"})]},
@@ -6721,7 +6726,8 @@ def test_quick_count_task_drops_stray_pdf(tmp_path):
         {"content": "On it."},
         {"tool_calls": [("pdf", {"title": "Count", "body": "x", "filename": "workspace-file-count.pdf"})]},
         {"tool_calls": [("shell", {"command": "python3 -m pytest -q"})]},
-        {"content": "There are 12 items in your workspace folder."},
+        {"content": "STATUS: DONE\nThere are 12 items in your "
+                    "workspace folder."},
     ]
     app, srv = make_app(tmp_path, script)
     import asyncio

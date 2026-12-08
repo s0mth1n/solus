@@ -6897,10 +6897,8 @@ class Solus:
                         # STATUS line. Missing: one nudge, then it counts
                         # as PARTIAL (the owner never hears a bare done
                         # for an unverified finish).
-                        mstat = re.search(
-                            r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)"
-                            r"\s*$", text or "")
-                        if not mstat and not status_nudged:
+                        declared0, _ = _split_status(text)
+                        if not declared0 and not status_nudged:
                             status_nudged = True
                             self.trace("status_line_nudge", id=task_id)
                             msgs.append({"role": "assistant",
@@ -6912,15 +6910,17 @@ class Solus:
                                          "STATUS: DONE, STATUS: PARTIAL, "
                                          "or STATUS: BLOCKED."})
                             continue
-                        if mstat:
-                            declared = mstat.group(1).lower()
-                            text = (text[:mstat.start()]
-                                    + text[mstat.end():]).strip()
+                        if declared0:
+                            declared, text = _split_status(text)
                         else:
                             declared = "partial"
                         if declared == "blocked":
                             status = "failed"
                             text = text or "blocked on every attempt"
+                            # an honest blockage is the report: the
+                            # no-pdf / no-file retry gates must not send
+                            # the worker back in to pretend otherwise
+                            ctx.declared_blocked = True
                         elif declared == "partial":
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",
@@ -7084,6 +7084,7 @@ class Solus:
                     self.trace("unrequested_pdf_dropped", id=task_id)
                     real = [f for f in real if f not in dropped]
             if status in ("done", "failed") and _wants_pdf(title, brief) \
+                    and not getattr(ctx, "declared_blocked", False) \
                     and not getattr(ctx, "txt_only", False) \
                     and not any(f.lower().endswith(".pdf") for f in real):
                 if not _retry:
@@ -7099,7 +7100,9 @@ class Solus:
                         _retry=True,
                         max_steps=max_steps, timeout=timeout)
                 status, text = "failed", "no pdf was produced"
-            if status == "done" and not real and _wants_file(title, brief) \
+            if status == "done" and not real \
+                    and not getattr(ctx, "declared_blocked", False) \
+                    and _wants_file(title, brief) \
                     and not _wants_pdf(title, brief):
                 if not _retry:
                     self.trace("worker_no_file_retry", id=task_id)
@@ -7284,6 +7287,9 @@ class Solus:
                          "is not."})
             msg = await asyncio.wait_for(self._chat(msgs), timeout=90)
             text = (msg["content"] or "").strip()
+            declared, text = _split_status(text)
+            if declared == "blocked":
+                ctx.declared_blocked = True
         except Exception:
             text = ""
         if reason == "stall":
@@ -8436,6 +8442,16 @@ def _claims(text: str) -> list[str]:
         if (len(v.replace(".", "")) >= 3 or "." in v) and v not in out:
             out.append(v)
     return out
+
+
+def _split_status(text: str) -> tuple[str | None, str]:
+    """One STATUS: DONE|PARTIAL|BLOCKED line ends a worker report
+    (prompt survey #5/#16). Returns (declared, text without the line)."""
+    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)\s*$",
+                  text or "")
+    if not m:
+        return None, text
+    return m.group(1).lower(), (text[:m.start()] + text[m.end():]).strip()
 
 
 def _ground(text: str, ledger: list) -> tuple[list[str], list[str]]:

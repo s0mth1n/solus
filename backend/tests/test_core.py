@@ -1105,7 +1105,7 @@ def test_specific_ack_survives_delegate(tmp_path):
     script = [
         {"tool_calls": [("delegate_task", {"title": "t", "brief": "b"})]},
         {"content": "One catch: only the 128GB model is in stock."},
-        {"content": "worker report"},
+        {"content": "STATUS: DONE\nworker report"},
     ]
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
@@ -1580,7 +1580,7 @@ def test_emoji_never_sent_as_reply_text(tmp_path):
     script = [
         {"tool_calls": [("delegate_task", {"title": "t", "brief": "b"})]},
         {"content": "👀"},              # model acks with the emoji as TEXT
-        {"content": "worker report"},
+        {"content": "STATUS: DONE\nworker report"},
     ]
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
