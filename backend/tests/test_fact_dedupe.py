@@ -123,9 +123,9 @@ def test_elaboration_supersedes_but_restatement_collapses(tmp_path):
 
 
 def test_tentative_restatement_never_retires_owner_row(tmp_path):
-    """The three probe shapes from dogfood pass 11: web, agent and
-    whatsapp_import longer wordings land ALONGSIDE the owner's confirmed
-    row, never supersede it."""
+    """Outside wordings (web, whatsapp_import) land ALONGSIDE the owner's
+    confirmed row, never supersede or merge into it. A model-trust row
+    that only adds filler is swallowed outright (owner ruling 12-09)."""
     st = Store(str(tmp_path))
     owner_rows = [
         st.remember("fact", "flight leaves at 7:40 pm",
@@ -141,23 +141,18 @@ def test_tentative_restatement_never_retires_owner_row(tmp_path):
     # whatsapp-import longer restatement
     st.remember("fact", "doctor appointment friday 5pm",
                 source="whatsapp_import")
-    # agent-trust longer restatement
-    st.remember("fact", "gate code is 4417 now",
-                source="tool", trust="agent")
+    # agent-trust row that adds only filler ("now"): swallowed
+    t = st.remember("fact", "gate code is 4417 now",
+                    source="tool", trust="agent")
+    assert t is None
     live = st.db.execute(
         "SELECT id, text, trust, status FROM memory"
         " WHERE superseded_by IS NULL").fetchall()
     live_ids = {r["id"] for r in live}
-    # every owner row still live
+    # every owner row still live, none superseded
     assert all(i in live_ids for i in owner_rows)
-    # the restatements landed too, as their own rows (outside sources
-    # stay tentative; an agent-trust tool save is confirmed but still
-    # never retires the owner's row)
-    extra = [r for r in live if r["id"] not in owner_rows]
-    assert len(extra) == 3
-    assert sum(1 for r in extra if r["status"] == "tentative") == 2
-    # owner facts still recallable
-    assert any("7:40 pm" in r for r in st.recall("flight"))
+    # the outside restatements landed as their own rows
+    assert len(live) == len(owner_rows) + 2
 
 
 def test_tentative_never_retires_confirmed_agent_row(tmp_path):
@@ -576,15 +571,23 @@ def test_agent_subset_of_owner_row_never_double_writes(tmp_path):
     assert c is not None
     assert st2.db.execute("SELECT superseded_by FROM memory WHERE id=?",
                           (t,)).fetchone()[0] == c
-    # a tool write that adds real words still lands alongside
+    # a tool write that adds real words MERGES: one live row, his exact
+    # wording first plus the reason, the old row kept as superseded
+    # history (owner ruling 12-09)
     st3 = Store(str(tmp_path) + "c")
     c = st3.remember("fact", "the plumber costs 1800", source="chat",
                      trust="owner")
     t = st3.remember("fact", "the plumber costs 1800 for the bathroom",
                      source="tool")
     assert t is not None
+    row = st3.db.execute("SELECT text FROM memory WHERE id=?",
+                         (t,)).fetchone()
+    assert row[0] == "the plumber costs 1800, for the bathroom"
     assert st3.db.execute("SELECT superseded_by FROM memory WHERE id=?",
-                          (c,)).fetchone()[0] is None
+                          (c,)).fetchone()[0] == t
+    live = st3.db.execute("SELECT COUNT(*) FROM memory"
+                          " WHERE superseded_by IS NULL").fetchone()[0]
+    assert live == 1
 
 
 def test_long_chat_recall_finds_all_six(tmp_path):
@@ -616,3 +619,46 @@ def test_long_chat_recall_finds_all_six(tmp_path):
     for q, want in queries.items():
         out = st.recall(q)
         assert any(want in o for o in out), (q, out)
+
+
+def test_owner_bare_rule_plus_reason_merges_one_live_row(tmp_path):
+    """Owner ruling 12-09, exact dogfood texts: the model's longer row
+    only adds a reason to his bare rule -> ONE live row with his exact
+    wording plus the reason; the original owner row is superseded
+    history, never deleted."""
+    st = Store(str(tmp_path))
+    a = st.remember("preference", "never put calls before 11am",
+                    source="chat", trust="owner")
+    b = st.remember("preference",
+                    "never put calls before 11am, i am useless in the morning",
+                    source="tool", trust="agent")
+    assert b is not None
+    live = st.db.execute(
+        "SELECT id, text, trust FROM memory"
+        " WHERE superseded_by IS NULL").fetchall()
+    assert len(live) == 1
+    assert live[0]["text"] == \
+        "never put calls before 11am, i am useless in the morning"
+    assert live[0]["trust"] == "owner"
+    # history kept: the original owner row is superseded, not deleted
+    old = st.db.execute("SELECT text, superseded_by FROM memory WHERE id=?",
+                        (a,)).fetchone()
+    assert old["text"] == "never put calls before 11am"
+    assert old["superseded_by"] == b
+
+
+def test_rule_change_never_merges_both_live_and_flagged(tmp_path):
+    """A model row that changes the rule itself never replaces his: both
+    stay live and the conflict is flagged (owner ruling 12-09)."""
+    import json
+    st = Store(str(tmp_path))
+    a = st.remember("preference", "never put calls before 11am",
+                    source="chat", trust="owner")
+    b = st.remember("preference", "never put calls before 11am anymore",
+                    source="tool", trust="agent")
+    assert b is not None
+    live = st.db.execute(
+        "SELECT id FROM memory WHERE superseded_by IS NULL").fetchall()
+    assert {r["id"] for r in live} == {a, b}
+    flags = json.loads(st.kv_get("dedupe_flags", "[]"))
+    assert any(f["kind"] == "rule_conflict" for f in flags)

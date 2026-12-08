@@ -4509,6 +4509,67 @@ class Solus:
         self._react_pick(msg_id, reacts.STEERING)   # steering absorbed
         return True
 
+    async def _quick_lane(self, item: dict) -> bool:
+        """The front is always free (dogfood BREAK 1): while a long turn
+        runs, a short question is answered now from what Solus knows,
+        by one light call, instead of waiting in line behind it (it was
+        swallowed and met with "still on it"). Anything that needs a tool
+        or asks for work comes back DEFER and takes its normal turn."""
+        t = (item.get("text") or "").strip()
+        if not t or item.get("photo_file_id") or item.get("voice_file_id") \
+                or len(t) > 200 or not _QUICK_Q.search(t) \
+                or _SCHED_CUE.search(t) or _TIME_IMPERATIVE.search(t):
+            return False
+        started = getattr(self, "_turn_started", None)
+        if started is None or not self._handle_lock.locked():
+            return False
+        if asyncio.get_event_loop().time() - started < float(
+                getattr(self.cfg, "quick_lane_after", 8)):
+            return False
+        st = self.store
+        mem = []
+        for m in st.recall(t) + st.memory_dump(15):
+            if f"- {m}" not in mem:
+                mem.append(f"- {m}")
+        running = [r["title"][:60] for r in st.running_tasks()]
+        system = prompts.FRONT.format(today=self._today_str(),
+                                      tz=self.cfg.timezone)
+        system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
+        core = st.kv_get("core_memory", "")
+        if core:
+            system += "\nOwner profile:\n" + core + "\n"
+        system += (
+            "\nA longer piece of work is in progress right now (current "
+            f"turn: {getattr(self, '_live_turn_text', '')[:100]!r}; running "
+            f"tasks: {', '.join(running) or 'none'}). Answer his short "
+            "question directly from what you know and remember, in one "
+            "or two lines. You cannot run tools in this reply. If it needs "
+            "a tool, fresh data, or is a request to do something, reply "
+            "exactly DEFER.\n"
+            "\nMemory you hold right now:\n"
+            + ("\n".join(mem[:20]) or "(empty)") + "\n")
+        msgs = [{"role": "system", "content": system}]
+        msgs += [{"role": r["role"], "content": r["content"]}
+                 for r in st.history(CHAT_SESSION, 6)]
+        msgs.append({"role": "user", "content": t})
+        try:
+            out = await asyncio.wait_for(self.llm.chat(
+                msgs, max_tokens=300, light=True, task="steering"), 25)
+            reply = strip_placeholders((out.get("content") or "").strip())
+        except Exception as e:  # noqa: BLE001
+            self.trace("quick_lane_failed", error=str(e)[:100])
+            return False
+        if not reply or is_void_text(reply) or reply.upper().startswith(
+                "DEFER") or len(reply) > 600:
+            self.trace("quick_lane_deferred")
+            return False
+        reply = scrub_ids(reply)
+        st.add_message(CHAT_SESSION, "user", t)
+        st.add_message(CHAT_SESSION, "assistant", reply)
+        await self.tg.send(reply, reply_to=item.get("message_id"))
+        self.trace("quick_lane_answered", text=t[:60])
+        return True
+
     async def _safe_handle(self, item: dict) -> None:
         self.trace("handle_start", kind="callback" if item.get("callback_id")
                    else "voice" if item.get("voice_file_id")
@@ -4530,6 +4591,10 @@ class Solus:
                 # steer check cannot reorder who owns which task. A turn
                 # parked on an approval card hands the lock back until it
                 # wakes (see _ask_approval).
+                if await self._quick_lane(item):
+                    for i in ids:
+                        self._pending("del", i)
+                    return
                 await self._handle_lock.acquire()
                 _cell = {"held": True}
                 _ltok = _LOCK_HELD.set(_cell)
@@ -5683,6 +5748,7 @@ class Solus:
             self._turn_started = self._turn_progress = \
                 asyncio.get_event_loop().time()
             _TURN_TEXT.set(text if isinstance(text, str) else "")
+            self._live_turn_text = text if isinstance(text, str) else ""
             if isinstance(text, str) and not photo_id:
                 pre = self._pre_dup(text, reply_to)
                 if pre:
@@ -10667,6 +10733,11 @@ _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"
     r"that'?s wrong|it'?s actually)\b")
+
+
+_QUICK_Q = re.compile(
+    r"(?i)(\?\s*$|^\s*(what|when|where|who|which|how (?:many|much|long|far)|"
+    r"is|are|do|does|did|can|could|will|should)\b)")
 
 
 def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:

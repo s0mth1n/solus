@@ -475,6 +475,31 @@ _VAGUE_WORDS = _CHANGE_WORDS | {
     "roughly", "about", "around", "approximately", "approx", "exactly",
     "circa", "just", "only", "total", "currently", "today"}
 
+
+_RULE_CHANGE_WORDS = {"anymore", "not", "never", "no", "instead",
+                      "except", "unless", "but"}
+
+
+def _added_words(new_text: str, owner_text: str) -> str | None:
+    """Raw words of new_text outside the owner's contiguous word span
+    (his wording stays verbatim in a merged row). None when his words
+    are not a contiguous part of the new text."""
+    otoks = re.findall(r"\w+", (owner_text or "").lower())
+    pairs = [(w, "".join(re.findall(r"\w+", w.lower())))
+             for w in (new_text or "").split()]
+    pairs = [pp for pp in pairs if pp[1]]
+    toks = [pp[1] for pp in pairs]
+    if not otoks:
+        return " ".join(pp[0] for pp in pairs)
+    for i in range(0, len(toks) - len(otoks) + 1):
+        if toks[i:i + len(otoks)] == otoks:
+            rest = ([pp[0] for pp in pairs[:i]]
+                    + [pp[0] for pp in pairs[i + len(otoks):]])
+            return " ".join(rest).strip(" ,;.")
+    return None
+
+
+
 # A question's words are rarely the words the fact was told in
 # (dogfood parity K1: "where did we eat" never matches "dinner at
 # Malaka Spice" in FTS). The semantic lane (B3) is the real bridge;
@@ -1471,11 +1496,25 @@ class Store:
                     if len(nt) > len(rt) and rt in nt:
                         # the longer wording carries more (a cancellation,
                         # an elaboration): it wins, the short row is
-                        # superseded, never silently lost - UNLESS the live
-                        # row is the owner's own confirmed fact: a
-                        # tentative outside wording never retires it, it
-                        # lands alongside for the dream pass or the owner
-                        # to resolve
+                        # superseded, never silently lost. The owner's own
+                        # confirmed row is never retired by outside
+                        # wording: a model elaboration that only adds a
+                        # reason MERGES into one live row (his exact
+                        # wording plus the reason, the old row kept as
+                        # superseded history, owner ruling 12-09); one
+                        # that changes the rule itself keeps both live
+                        # and flags the conflict.
+                        if r["trust"] == "owner" and trust not in \
+                                ("web", "peer") and \
+                                source != "whatsapp_import":
+                            res = self._owner_merge(r, text)
+                            if res == "swallow":
+                                return None
+                            if res:
+                                text = res
+                                trust = "owner"
+                                supersede_old = r["id"]
+                            break
                         if r["trust"] == "owner" or \
                                 (status == "tentative"
                                  and r["status"] == "confirmed"):
@@ -1543,8 +1582,20 @@ class Store:
                             # it, never a second live row (dogfood
                             # 12-08 K3, chat path then tool path)
                             return None
-                        # it carries MORE words: it lands alongside for
-                        # the dream pass or the owner to resolve
+                        if r["trust"] == "owner" and trust not in \
+                                ("web", "peer") and \
+                                source != "whatsapp_import":
+                            # more words on his own rule: same merge as
+                            # the substring branch (owner ruling 12-09)
+                            res = self._owner_merge(r, text)
+                            if res == "swallow":
+                                return None
+                            if res:
+                                text = res
+                                trust = "owner"
+                                supersede_old = r["id"]
+                        # outside wording still lands alongside for the
+                        # dream pass or the owner to resolve
                         break
                     supersede_old = r["id"]
                     break
@@ -1608,6 +1659,38 @@ class Store:
         return cur.lastrowid
 
     # ---- people (pass 14.1): one structured row per person ----
+
+    def _flag(self, kind: str, detail: str) -> None:
+        """A dedupe conflict the owner should see (his rule vs a model
+        rewording that changes it): both rows stay live, the flag names
+        them. Nothing is ever silently lost or replaced."""
+        try:
+            flags = json.loads(self.kv_get("dedupe_flags", "[]"))
+        except ValueError:
+            flags = []
+        flags.append({"ts": time.time(), "kind": kind,
+                      "detail": detail[:200]})
+        self.kv_set("dedupe_flags", json.dumps(flags[-50:]))
+
+    def _owner_merge(self, live_row, new_text: str):
+        """The model's longer wording of the owner's own live row
+        (owner ruling 12-09): only a reason added -> one merged live
+        row, his exact wording first; only filler added -> "swallow";
+        the rule itself changed -> flag and keep both live (None)."""
+        added = _added_words(new_text, live_row["text"])
+        if added is None:
+            return None
+        atoks = re.findall(r"\w+", added.lower())
+        if not atoks:
+            return "swallow"
+        aset = set(atoks)
+        if aset & _RULE_CHANGE_WORDS or _value_tokens(atoks):
+            self._flag("rule_conflict",
+                       f"kept both: {live_row['text']!r} vs {new_text!r}")
+            return None
+        if aset <= _VAGUE_WORDS:
+            return "swallow"
+        return live_row["text"].rstrip(".!,;") + ", " + added
 
     def _restatement(self, row, source) -> int | None:
         """An owner restating a tentative fact CONFIRMS it: no new row,
