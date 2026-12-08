@@ -168,7 +168,7 @@ class AppAPI:
                  on_mcp_approve=None, on_approval_pending=None,
                  on_models=None,
                  on_diag=None,
-                 on_session_resume=None, on_session_resumed=None, on_side=None, on_model_config=None, on_provider_models=None,
+                 on_session_resume=None, on_session_resumed=None, on_budget_change=None, on_side=None, on_model_config=None, on_provider_models=None,
                  token: str | None = None, out_dir: str | None = None,
                  host: str = HOST, port: int = PORT, now=time.time):
         self.store = store
@@ -192,6 +192,7 @@ class AppAPI:
         self.on_provider_models = on_provider_models
         self.on_session_resume = on_session_resume
         self.on_session_resumed = on_session_resumed
+        self.on_budget_change = on_budget_change
         self.token = token or load_token(data_dir)
         self.host = host
         self.port = port
@@ -656,6 +657,8 @@ class AppAPI:
                     usage.set_budget(self.store, d.get("usd"), d.get("tokens"))
                 except ValueError as e:
                     raise _Bad(400, str(e))
+                if self.on_budget_change is not None:
+                    self.on_budget_change()
             return await self._json(writer, 200, {
                 "budget": usage.get_budget(self.store),
                 "paused": usage.over_budget(self.store)})
@@ -2163,6 +2166,7 @@ def register(app) -> AppAPI:
         on_provider_models=getattr(app, "app_provider_models", None),
         on_session_resume=getattr(app, "app_session_resume", None),
         on_session_resumed=getattr(app, "app_session_resumed", None),
+        on_budget_change=getattr(app, "app_budget_changed", None),
         port=int(getattr(cfg, "app_port", PORT)))
     api.tz = getattr(cfg, "timezone", None)
     api.import_date_order = getattr(cfg, "import_date_order", "dmy")

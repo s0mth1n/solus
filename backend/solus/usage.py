@@ -194,3 +194,68 @@ def summary(store, days: int = 7) -> dict:
             "warnings": warnings,
             "paused": over_budget(store),
             "by_day": by_day, "by_provider": by_prov, "by_task": by_task}
+
+
+# ---- survey 17: cap blindness warning and the weekly digest ----
+
+def weekday() -> int:
+    """0 = Monday ... 6 = Sunday, in the configured timezone."""
+    return datetime.now(TZ).weekday()
+
+
+def blind_providers(cfg) -> list:
+    """Enabled, usable providers with no price: a USD cap cannot see them."""
+    out = []
+    for p in getattr(cfg, "providers", None) or []:
+        usable = bool(getattr(p, "enabled", True)) and (
+            getattr(p, "keyless", False) or p.api_key())
+        if usable and not (getattr(p, "price_in", 0) or
+                           getattr(p, "price_out", 0)):
+            out.append(p.name)
+    return out
+
+
+def blind_warning(store, cfg) -> str:
+    """One plain line when a USD cap is set and an enabled provider is
+    unpriced; empty otherwise."""
+    if not get_budget(store)["usd"]:
+        return ""
+    names = blind_providers(cfg)
+    if not names:
+        return ""
+    return (f"Heads up: the USD cap can't see {', '.join(names)} (no price "
+            "set), so that spend isn't counted. Set price_in/price_out for "
+            "it, or add a token cap.")
+
+
+def _span(store, start: str, end: str) -> dict:
+    r = store.db.execute(
+        "SELECT COALESCE(SUM(calls),0) c, COALESCE(SUM(prompt),0) p, "
+        "COALESCE(SUM(completion),0) o, COALESCE(SUM(cost),0) usd, "
+        "COALESCE(SUM(unpriced),0) u FROM usage WHERE day >= ? AND day <= ?",
+        (start, end)).fetchone()
+    return {"calls": r["c"], "prompt": r["p"], "completion": r["o"],
+            "cost": r["usd"], "unpriced": r["u"]}
+
+
+def weekly_digest(store) -> str:
+    """Zero-LLM spend digest: the last 7 days vs the 7 before, with the
+    top driver. Empty when both weeks are empty."""
+    this = _span(store, today(6), today())
+    last = _span(store, today(13), today(7))
+    if not this["calls"] and not last["calls"]:
+        return ""
+    rows = _rows(store,
+                 "SELECT provider, SUM(cost) cost, SUM(prompt+completion) "
+                 "tokens FROM usage WHERE day >= ? GROUP BY provider "
+                 "ORDER BY cost DESC, tokens DESC LIMIT 1", (today(6),))
+    top = ""
+    if rows:
+        r = rows[0]
+        top = (f" Top driver: {r['provider']} (${r['cost']:.2f})."
+               if r["cost"] else
+               f" Most used: {r['provider']} ({int(r['tokens']):,} tokens).")
+    note = " USD leaves out unpriced providers." if this["unpriced"] else ""
+    return (f"Weekly spend: {this['calls']} calls, {this['prompt']:,} tokens "
+            f"in, {this['completion']:,} out, ${this['cost']:.2f} this week "
+            f"vs ${last['cost']:.2f} last week.{top}{note}")

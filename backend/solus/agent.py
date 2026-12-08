@@ -342,6 +342,7 @@ def effective_workers(cfg) -> int:
 from . import phone as phone_mod  # noqa: E402
 from . import tts as _tts  # noqa: E402
 from . import rollup as _rollup  # noqa: E402
+from . import usage as _usage  # noqa: E402
 from . import protect  # noqa: E402
 
 
@@ -1326,6 +1327,50 @@ class Solus:
                 meta["reasoning_ms"] = ms      # "Thought for Ns"
         return meta
 
+    def app_budget_changed(self) -> None:
+        """The cap was set from the app: check it can see every provider."""
+        try:
+            self._spawn(self._cap_blind_check())
+        except RuntimeError:
+            pass
+
+    async def _cap_blind_check(self) -> None:
+        """Survey 17: one warning per (cap, unpriced providers) state, at
+        boot and when the cap changes; clears when the state is fixed."""
+        try:
+            text = _usage.blind_warning(self.store, self.cfg)
+            key = ""
+            if text:
+                key = f"{_usage.get_budget(self.store)['usd']}|" + ",".join(
+                    sorted(_usage.blind_providers(self.cfg)))
+            if (self.store.kv_get("cap_blind_warned") or "") == key:
+                return
+            self.store.kv_set("cap_blind_warned", key)
+            if text:
+                self.trace("cap_blind_warning", key=key[:120])
+                self._emit_app("usage", kind="cap_blind", text=text)
+                if await self.tg.send(text):
+                    self.store.add_message(CHAT_SESSION, "assistant", text)
+        except Exception as e:
+            self.trace("cap_blind_error", err=type(e).__name__)
+
+    async def _weekly_digest(self) -> None:
+        """Sundays, from the nightly job: one zero-LLM spend line."""
+        try:
+            day = _usage.today()
+            if _usage.weekday() != 6 \
+                    or self.store.kv_get("weekly_digest") == day:
+                return
+            self.store.kv_set("weekly_digest", day)
+            text = _usage.weekly_digest(self.store)
+            if text:
+                self.trace("weekly_digest")
+                self._emit_app("usage", kind="digest", text=text)
+                if await self.tg.send(text):
+                    self.store.add_message(CHAT_SESSION, "assistant", text)
+        except Exception as e:
+            self.trace("weekly_digest_error", err=type(e).__name__)
+
     def _usage_notice(self, kind: str) -> None:
         """One message per day at 80% of the cap and one at the cap."""
         text = ("Heads up: 80% of today's usage budget is used."
@@ -1958,6 +2003,7 @@ class Solus:
         today = time.strftime("%Y-%m-%d")
         _rollup.flush(self.store)       # survey 16: day counts into kv
         _rollup.prune(self.store)
+        await self._weekly_digest()     # survey 17 (Sundays only)
         try:
             res = self.store.prune(out_dir=os.path.join(
                 self.cfg.data_dir, "out"))
@@ -2118,6 +2164,7 @@ class Solus:
                     self.store.add_message(CHAT_SESSION, "assistant", text)
             except Exception:
                 pass            # the trace still carries the story
+        await self._cap_blind_check()
         prev_exit = ("first" if not last else
                      "clean" if clean else "killed")
         self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
