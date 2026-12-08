@@ -3348,17 +3348,28 @@ class Solus:
             reason = _plain_reason(res["text"])
             if reason.lower().startswith("couldn't finish: "):
                 reason = reason.split(":", 1)[1].strip()
-            await self.tg.send(
-                f"That one failed: {reason}. Say the word and I'll try it "
-                "again.", reply_to=origin)
-            self._react_pick(origin, reacts.FAILED, failure=True)
-            # partial work is still handed over (W1: a step/time cap used
-            # to report "done" and deliver with a 🎉): the files arrive
-            # with the honest line above
             partial = [p for p in _unique_files(res.get("files") or [])
-                       if p]
+                       if p and os.path.exists(p)]
             if partial:
+                # the true state: stopped early, but this much exists
+                # (SB-7: a "failed" line that quotes a done-claim)
+                _why = "" if _FAIL_DONE_CLAIM.search(reason) else (
+                    f" Its last note: {reason}")
+                await self.tg.send(
+                    "That one stopped before it finished - this much "
+                    "came out of it." + _why, reply_to=origin)
+                self._react_pick(origin, reacts.FAILED, failure=True)
                 await self._deliver_files(partial, origin)
+            else:
+                if _FAIL_DONE_CLAIM.search(reason):
+                    # a claim with nothing behind it is dropped, never
+                    # quoted: the report says what is actually true
+                    reason = ("its last note claimed finished work, but "
+                              "no file or answer exists")
+                await self.tg.send(
+                    f"That one failed: {reason}. Say the word and I'll "
+                    "try it again.", reply_to=origin)
+                self._react_pick(origin, reacts.FAILED, failure=True)
             if tid:
                 self.store.task_mark_delivered(tid)
             return
@@ -3737,6 +3748,18 @@ class Solus:
                 continue
             new_id = self.store.remember(r["kind"], fixed, source="chat",
                                          source_message_id=msg_id)
+            if not new_id:
+                # the corrected value row already exists (the model's
+                # remember tool or extraction wrote it this turn and the
+                # insert deduped): supersede against THAT row. The stale
+                # row retires either way (dogfood C2 12-09: "7pm" landed
+                # but the live row still said 6pm).
+                row2 = self.store.db.execute(
+                    "SELECT id FROM memory WHERE superseded_by IS NULL"
+                    " AND instr(lower(text), ?) > 0 AND id != ?"
+                    " ORDER BY id DESC LIMIT 1",
+                    (new_v.lower(), r["id"])).fetchone()
+                new_id = row2["id"] if row2 else None
             if new_id:
                 self.store.supersede(r["id"], new_id)
                 self.trace("correction_swap", old=r["id"], new=new_id,
@@ -4604,6 +4627,23 @@ class Solus:
             self.trace("access_resumed", id=r["id"], label=n["label"][:60])
         return True
 
+    def _quick_now(self, t: str) -> bool:
+        """A short question while a turn runs never waits in the burst
+        window or merges into the running job's turn: it goes straight
+        to _safe_handle, where the side lane re-verifies and answers it
+        (dogfood 12-09 1b: "28C in F" at +4s answered at 184s, after
+        the long turn; SB-4b: the one-liner merged into the hdfc job's
+        burst and was never answered)."""
+        if not t or len(t) > 200:
+            return False
+        started = getattr(self, "_turn_started", None)
+        if started is None or not self._handle_lock.locked():
+            return False
+        if asyncio.get_event_loop().time() - started < float(
+                getattr(self.cfg, "quick_lane_after", 2)):
+            return False     # too young: the burst window ages it in
+        return bool(_QUICK_Q.search(t) or _QUICK_LOOKUP.match(t))
+
     async def _quick_lane(self, item: dict) -> bool:
         """The front is always free (dogfood BREAK 1): while a long turn
         runs, a short question is answered now from what Solus knows,
@@ -4612,7 +4652,8 @@ class Solus:
         or asks for work comes back DEFER and takes its normal turn."""
         t = (item.get("text") or "").strip()
         if not t or item.get("photo_file_id") or item.get("voice_file_id") \
-                or len(t) > 200 or not _QUICK_Q.search(t) \
+                or len(t) > 200 \
+                or not (_QUICK_Q.search(t) or _QUICK_LOOKUP.match(t)) \
                 or _SCHED_CUE.search(t) or _TIME_IMPERATIVE.search(t):
             return False
         started = getattr(self, "_turn_started", None)
@@ -4696,6 +4737,24 @@ class Solus:
                     for i in ids:
                         self._pending("del", i)
                     return
+                if self._handle_lock.locked():
+                    # never silently queued (dogfood 12-09: a second job
+                    # sent mid-turn "vanished" - minutes of nothing, so
+                    # status read "Nothing is running")
+                    _cur = (getattr(self, "_live_turn_text", "")
+                            or "").strip()[:60]
+                    _qline = ("Queued"
+                              + (f" behind: {_cur}" if _cur else "")
+                              + " - it starts as soon as that's done.")
+                    self.store.add_message(CHAT_SESSION, "assistant",
+                                           _qline)
+                    await self.tg.send(
+                        _qline, reply_to=item.get("message_id"))
+                    if item.get("message_id"):
+                        self._react_pick(item["message_id"],
+                                         reacts.QUEUED)
+                    self.trace("turn_queued_noted",
+                               msg=item.get("message_id"))
                 await self._handle_lock.acquire()
                 _cell = {"held": True}
                 _ltok = _LOCK_HELD.set(_cell)
@@ -4802,9 +4861,11 @@ class Solus:
             return
         if not item.get("callback_id") and not item.get("_merged") \
                 and t and not t.startswith("/") and _stitch:
-            if _STOP_PLAIN.match(t) or _AFFIRMATIVE.match(t) or _NO.match(t):
-                # stop and yes/no answer what is live NOW: they never sit
-                # in the debounce window behind other texts
+            if _STOP_PLAIN.match(t) or _AFFIRMATIVE.match(t) \
+                    or _NO.match(t) or self._quick_now(t):
+                # stop, yes/no and a mid-job quick question answer what is
+                # live NOW: they never sit in the debounce window behind
+                # other texts
                 if self._burst_task is not None \
                         and not self._burst_task.done():
                     self._burst_task.cancel()
@@ -4989,7 +5050,9 @@ class Solus:
             if not isinstance(dtext, str) or not dtext.strip():
                 await self.tg.send("Nothing dropped to retry.")
                 return True
-            await self.tg.send("Retrying: " + _clip(dtext, 80))
+            _dt_show = re.sub(r"^\[\d+ messages, handle each\]\n",
+                              "", dtext)
+            await self.tg.send("Retrying: " + _clip(_dt_show, 80))
             self._spawn(self._front_turn(dtext, dropped.get("photo_id"),
                                          dropped.get("message_id"),
                                          _queue=False))
@@ -5888,7 +5951,12 @@ class Solus:
             self._turn_started = self._turn_progress = \
                 asyncio.get_event_loop().time()
             _TURN_TEXT.set(text if isinstance(text, str) else "")
-            self._live_turn_text = text if isinstance(text, str) else ""
+            _lt = text if isinstance(text, str) else ""
+            # the burst label is internal routing, never owner-facing
+            # (SB-4b: "[2 messages, handle each]" leaked into the stall
+            # line, which quotes the live turn)
+            self._live_turn_text = re.sub(
+                r"^\[\d+ messages, handle each\]\n", "", _lt)
             if isinstance(text, str) and not photo_id:
                 pre = self._pre_dup(text, reply_to)
                 if pre:
@@ -8080,6 +8148,29 @@ class Solus:
                             _man = self.store.access_manifest(task_id)
                             _miss = [n for n in _man["needs"]
                                      if n["status"] == "missing"]
+                            if not _miss:
+                                # SB-1 backstop: a worker that ended
+                                # blocked without calling need_access
+                                # still gets the missing access named,
+                                # from its report or the ask itself
+                                # (dogfood 12-09: "blocked on every
+                                # attempt" named nothing)
+                                _row_b = dict(
+                                    self.store.task_get(task_id) or {})
+                                _src = " ".join([
+                                    text or "",
+                                    _row_b.get("title") or "",
+                                    _original_brief(
+                                        _row_b.get("brief") or "")])
+                                _lab = _access_label_from(_src)
+                                if _lab:
+                                    self.store.access_missing(
+                                        task_id, "login", _lab,
+                                        why=_row_b.get("title") or "")
+                                    _man = self.store.access_manifest(
+                                        task_id)
+                                    _miss = [n for n in _man["needs"]
+                                             if n["status"] == "missing"]
                             if _miss:
                                 status = "blocked"
                                 n = _miss[0]
@@ -10263,6 +10354,11 @@ def _chain_open(items: list, in_chain: bool = False) -> bool:
     if _CONTINUES.match(last):
         return True
     if not re.search(r"[.!?][\"')\]]?$", last):
+        # a complete request never holds for a full stop it never
+        # needed (dogfood 12-09: "write a long essay about rivers" sat
+        # in chain_hold for 14s+; while it sat, follow-ups looked lost)
+        if _is_new_request(last) and len(last.split()) >= 4:
+            return False
         return True                     # no terminal punctuation
     if bool(_CHAIN_TAIL.search(last)):
         return True
@@ -10344,7 +10440,12 @@ def _burst_groups(items: list) -> list:
             if _STOP_PLAIN.match(new) or _STATUS_PLAIN.match(new) \
                     or _STOP_PLAIN.match(prev) or _STATUS_PLAIN.match(prev) \
                     or reacts.is_thanks_only(new) \
-                    or reacts.is_thanks_only(prev):
+                    or reacts.is_thanks_only(prev) \
+                    or ((_QUICK_Q.search(new) or _QUICK_LOOKUP.match(new))
+                        and _is_new_request(prev)):
+                # a question is its own turn, never a job's fragment
+                # (SB-4b: the one-liner merged into the hdfc job and no
+                # answer was ever delivered)
                 groups.append([it])
                 continue
             span = (it.get("_burst_ts") or 0) - (g[0].get("_burst_ts") or 0)
@@ -10955,9 +11056,38 @@ _CORRECTION_CUE = re.compile(
     r"that'?s wrong|it'?s actually)\b")
 
 
+def _access_label_from(text: str) -> str | None:
+    """Name the login a blocked job is missing: 'log into my hdfc bank
+    account and download ...' -> 'hdfc bank login'."""
+    m = re.search(
+        r"(?i)\b(?:log ?in|sign ?in)(?:to\b|\s+(?:to|into))?"
+        r"(?:\s+(?:my|the|his))?\s+([a-z0-9][a-z0-9 .&-]{0,28}?)"
+        r"(?=\s+(?:account|app|site|page)\b"
+        r"|\s+(?:and|to|so|then|for)\b|[,.;]|$)", text or "")
+    if not m:
+        return None
+    label = " ".join(m.group(1).split())
+    if len(label) < 2:
+        return None
+    return label + " login"
+
+
+_FAIL_DONE_CLAIM = re.compile(
+    r"(?i)\b(has been created|ready for delivery|is ready to|"
+    r"completed successfully|successfully (?:created|generated|saved))\b")
+
+
 _QUICK_Q = re.compile(
     r"(?i)(\?\s*$|^\s*(what|when|where|who|which|how (?:many|much|long|far)|"
     r"is|are|do|does|did|can|could|will|should)\b)")
+
+
+_QUICK_LOOKUP = re.compile(
+    r"(?i)^\s*(?:\d+(?:[.,]\d+)?\s*[a-z%°$€£₹]*\s+(?:in|to|as)\s+"
+    r"[a-z%°$€£₹]+"                      # a conversion: "28C in F"
+    r"|[\w .&'-]{2,40}\s(?:price|rate|cost|weather|score|capital|"
+    r"population|time now)"             # a bare lookup: "bitcoin price"
+    r")\s*[?.!]*$")
 
 
 _GRANT_CUE = re.compile(

@@ -29,3 +29,9 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | a status ask mid-job was answered by the stall line instead of the task list | backend/tests/test_dg_fixes.py::test_status_in_a_burst_stays_its_own_command |
 | a "current price" answer carried a 2-day-old date stamp as if current | front-prompt freshness rule + backend/tests/test_dg_fixes.py::test_prompt_marks_stale_fast_facts (prompt-level; behavior enforcement open) |rges_one_live_row |
 | planted credential could surface in chat or the raw command path | backend/tests/test_secrets_boundary.py (6 pins: literal scrub, model reply, real Telegram send + raw path, trace log, shape fallback) |
+| second message sent mid-turn was held in chain_hold (complete request without a full stop) and looked dropped; no queued notice | backend/tests/test_no_lost_messages.py (3 msgs 5s apart during a slow turn, all handled) |
+| 1b: quick question answered after the long turn (conversion shape missed the lane gate, burst window held it) | backend/tests/test_dg2_fixes.py::test_1b_quick_question_during_long_turn_answers_from_side_lane |
+| SB-4b: one-liner merged into the hdfc job burst; label '[2 messages, handle each]' leaked into stall line | backend/tests/test_dg2_fixes.py::test_sb4b_one_liner_never_merges_into_a_job_burst |
+| SB-7: failed message quoted a done-claim while the file did not exist | backend/tests/test_dg2_fixes.py::test_sb7_* |
+| SB-1: blocked hdfc job named nothing missing | backend/tests/test_dg2_fixes.py::test_sb1_blocked_job_names_the_missing_login |
+| C2: stale 6pm row stayed live when the 7pm row already existed (remember() dedupe returned None) | backend/tests/test_dg2_fixes.py::test_c2_* |
