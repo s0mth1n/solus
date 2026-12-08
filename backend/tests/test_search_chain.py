@@ -132,7 +132,7 @@ def test_fetch_extract_budget(tmp_path, monkeypatch):
     out = asyncio.run(tools._web_fetch({"url": "http://x/y"}, ctx, app))
     assert "[TRUNCATED - full text saved to" in out
     assert "Page title: Doc" in out
-    saved = list((tmp_path / "fetches").glob("page-*.txt"))
+    saved = list((tmp_path / "previews").glob("page-*.txt"))
     assert len(saved) == 1
     assert len(saved[0].read_text()) > 15000   # full text survived on disk
 

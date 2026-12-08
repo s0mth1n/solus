@@ -759,6 +759,31 @@ def _recall(args, ctx, app):
     return "\n".join(f"- {h}" for h in hits[:15]) if hits else "no memory found"
 
 
+def _bounded_preview(text: str, budget: int, app=None,
+                     kind: str = "output") -> str:
+    """One preview rule for every tool that can return a long text
+    (pass 14.3, Leon's pattern): over budget, keep a 75% head and a 25%
+    tail around a [TRUNCATED] marker - errors live at the end of long
+    output, so a flat head cut lies - and save the full text to disk so
+    nothing is silently lost."""
+    if len(text) <= budget:
+        return text
+    head_n = int(budget * 0.75)
+    tail_n = budget - head_n
+    fname = None
+    try:
+        d = os.path.join(app.cfg.data_dir, "previews")
+        os.makedirs(d, exist_ok=True)
+        fname = os.path.join(d, f"{kind}-{int(time.time() * 1000)}.txt")
+        with open(fname, "w") as fh:
+            fh.write(text)
+    except (OSError, AttributeError):
+        fname = None
+    mark = (f"\n[TRUNCATED - full text saved to {fname}]\n" if fname
+            else "\n[TRUNCATED]\n")
+    return text[:head_n] + mark + text[-tail_n:]
+
+
 async def _shell(args, ctx, app):
     import subprocess
     import tempfile
@@ -775,8 +800,18 @@ async def _shell(args, ctx, app):
                 stdout=tf, stderr=subprocess.STDOUT, **kw)
         # in a thread: a long command must never freeze the chat loop
         proc = await asyncio.to_thread(_run)
+        tf.seek(0, os.SEEK_END)
+        size = tf.tell()
         tf.seek(0)
-        out = tf.read(65536).decode("utf-8", "replace")[:8000]
+        if size <= 131072:
+            raw = tf.read().decode("utf-8", "replace")
+        else:
+            # huge output: keep both ends - the error text is at the end
+            head = tf.read(65536).decode("utf-8", "replace")
+            tf.seek(size - 65536)
+            raw = (head + f"\n[... {size - 131072} bytes skipped ...]\n"
+                   + tf.read().decode("utf-8", "replace"))
+        out = _bounded_preview(raw, 8000, app, "shell")
     return f"exit {proc.returncode}\n{out}" if out else f"exit {proc.returncode}"
 
 
@@ -810,8 +845,11 @@ def _read_document(args, ctx, app):
 
 
 def _read_file(args, ctx, app):
+    # 256KB caps the read itself; over the preview budget the helper
+    # keeps head and tail with a marker and saves the read to disk
     with open(read_path(ctx, args["path"]), "r", encoding="utf-8", errors="replace") as f:
-        return f.read()[:20000]
+        text = f.read(262144)
+    return _bounded_preview(text, 20000, app, "file")
 
 
 def _coded_list(ctx, text: str, bullets: bool):
@@ -1372,23 +1410,7 @@ async def _web_fetch(args, ctx, app):
             ctx.fetched_urls = []
         ctx.fetched_urls.append(args.get("url", ""))
     budget = ctx.cfg.fetch_extract_chars if ctx is not None else 15000
-    if len(text) > budget:
-        head_n = int(budget * 0.75)
-        tail_n = budget - head_n
-        try:                                    # full text survives on disk
-            os.makedirs(os.path.join(app.cfg.data_dir, "fetches"),
-                        exist_ok=True)
-            fname = os.path.join(
-                app.cfg.data_dir, "fetches",
-                f"page-{int(time.time()*1000)}.txt")
-            with open(fname, "w") as fh:
-                fh.write(text)
-            kept = (text[:head_n] + "\n[TRUNCATED - full text saved to "
-                    + fname + "]\n" + text[-tail_n:])
-        except OSError:
-            kept = text[:head_n] + "\n[TRUNCATED]\n" + text[-tail_n:]
-    else:
-        kept = text
+    kept = _bounded_preview(text, budget, app, "page")
     return UNTRUSTED_PRE + (f"Page title: {title}\n" if title else "") \
         + kept
 
