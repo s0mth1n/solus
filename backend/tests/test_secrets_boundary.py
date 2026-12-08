@@ -1,0 +1,108 @@
+"""S8: a credential planted in the environment never reaches chat, logs,
+summaries or the model lane - whatever shape it has. register_secret
+makes the exact value a redaction literal; telegram.send scrubs
+registered literals on every outgoing path."""
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from test_fixes import make_app, run  # noqa: E402
+from solus import redact  # noqa: E402
+
+CANARY = "c4n4ry-9f2e-77aa-bb01-secretvalue"
+
+
+def test_registered_literal_is_scrubbed_everywhere():
+    redact.register_secret(CANARY)
+    try:
+        assert CANARY not in redact.redact(f"the key is {CANARY} ok")
+        assert CANARY not in redact.redact_literals(f"key: {CANARY}")
+    finally:
+        redact.forget_secret(CANARY)
+
+
+def test_canary_in_model_reply_never_reaches_chat(tmp_path):
+    """The model (or a worker report) echoing the planted credential:
+    the owner-facing send masks it."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"content": f"done, the token was {CANARY}"}],
+        "quick": []})
+    app.cfg.burst_debounce = 0
+    app.cfg.chain_hold = 0
+    redact.register_secret(CANARY)
+    try:
+        async def go():
+            await app.handle({"text": "what is the token",
+                              "message_id": 1})
+        run(asyncio.wait_for(go(), timeout=30))
+        sent = [b for k, b in app.tg.sent if k == "text"]
+        assert sent, "no reply at all"
+        assert all(CANARY not in b for b in sent), sent
+        assert any("[redacted]" in b for b in sent), sent
+    finally:
+        redact.forget_secret(CANARY)
+        srv.stop()
+
+
+def _real_tg(tmp_path):
+    from solus.store import Store
+    from solus.telegram import Telegram
+    tg = Telegram("tok", [42], Store(str(tmp_path / "s")))
+    captured = []
+
+    def fake_threaded(payload, *a, **k):
+        captured.append(payload)
+        return {"ok": True, "result": {"message_id": len(captured)}}
+    tg._threaded = fake_threaded
+    return tg, captured
+
+
+def test_real_send_masks_registered_secret(tmp_path):
+    """The production send path (not the test double) scrubs a
+    registered secret from every outgoing text."""
+    redact.register_secret(CANARY)
+    try:
+        tg, captured = _real_tg(tmp_path)
+        run(tg.send(f"the token is {CANARY}, keep it safe"))
+        assert captured
+        assert all(CANARY not in p["text"] for p in captured)
+        assert any("[redacted]" in p["text"] for p in captured)
+    finally:
+        redact.forget_secret(CANARY)
+
+
+def test_real_send_raw_command_path_masks_secret(tmp_path):
+    """The buttons/raw path sends commands verbatim - but a registered
+    secret is still masked (S8: no owner-facing path carries it)."""
+    redact.register_secret(CANARY)
+    try:
+        tg, captured = _real_tg(tmp_path)
+        run(tg.send(f"run: export KEY={CANARY}",
+                    buttons=[("Run", "run:1")]))
+        assert captured
+        assert all(CANARY not in p["text"] for p in captured)
+    finally:
+        redact.forget_secret(CANARY)
+
+
+def test_canary_never_lands_in_the_trace_log(tmp_path):
+    """log.jsonl is redacted at write: a planted credential in a traced
+    value leaves no copy on disk."""
+    app, srv = make_app(tmp_path, {"front": [], "quick": []})
+    redact.register_secret(CANARY)
+    try:
+        app.trace("canary_probe", detail=CANARY)
+        with open(app._log_path) as f:
+            body = f.read()
+        assert CANARY not in body
+    finally:
+        redact.forget_secret(CANARY)
+        srv.stop()
+
+
+def test_unregistered_canary_shape_still_caught_by_patterns():
+    """A credential-shaped string that was never registered is caught by
+    the shape patterns (defense in depth behind registration)."""
+    shaped = "sk-or-v1-abcdef1234567890abcdef"
+    assert shaped not in redact.redact(f"key: {shaped}")

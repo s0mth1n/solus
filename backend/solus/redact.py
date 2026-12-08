@@ -145,6 +145,18 @@ def forget_secret(value: str) -> None:
     _LITERALS.discard(value)
 
 
+def redact_literals(text: str) -> str:
+    """Egress scrub for owner-facing chat (S8): exact registered secrets
+    and private-key blocks only. The prose patterns stay off this path so
+    a legitimate recall reply ("your gate code is 48291") still reads."""
+    if not text:
+        return text
+    for lit in sorted(_LITERALS, key=len, reverse=True):
+        if lit in text:
+            text = text.replace(lit, "[redacted]")
+    return _redact_pem(text)
+
+
 def redact(text: str) -> str:
     if not text:
         return text

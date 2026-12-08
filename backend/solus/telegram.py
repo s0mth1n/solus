@@ -16,6 +16,7 @@ import re as _re
 
 import httpx
 
+from .redact import redact_literals
 from .visible import scrub_ids, strip_placeholders
 
 API = "https://api.telegram.org"
@@ -277,6 +278,9 @@ class Telegram:
         if self.chat_id is None:
             return None
         text = strip_placeholders(text.replace("\x00", ""))   # NUL: rejected
+        # S8: a registered secret (provider key, planted credential) never
+        # reaches the chat, even on the raw command path
+        text = redact_literals(text)
         print(f"[telegram] send chars={len(text)} reply_to={reply_to}",
               flush=True)
         if not buttons and not any(c.isalnum() or c == "?" for c in text):

@@ -97,7 +97,8 @@ class FakeTG:
         self.chat_id = 1
 
     async def send(self, text, reply_to=None, buttons=None):
-        self.sent.append(("text", text))
+        from solus.redact import redact_literals   # mirror Telegram.send
+        self.sent.append(("text", redact_literals(text)))
         return len(self.sent)
 
     async def send_document(self, path, caption=""):

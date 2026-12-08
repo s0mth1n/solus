@@ -28,3 +28,4 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | "stop the weather one, keep bitcoin" stopped the wrong thing / no confirmation | backend/tests/test_dg_fixes.py::test_stop_with_keep_qualifier_stops_only_the_named |
 | a status ask mid-job was answered by the stall line instead of the task list | backend/tests/test_dg_fixes.py::test_status_in_a_burst_stays_its_own_command |
 | a "current price" answer carried a 2-day-old date stamp as if current | front-prompt freshness rule + backend/tests/test_dg_fixes.py::test_prompt_marks_stale_fast_facts (prompt-level; behavior enforcement open) |rges_one_live_row |
+| planted credential could surface in chat or the raw command path | backend/tests/test_secrets_boundary.py (6 pins: literal scrub, model reply, real Telegram send + raw path, trace log, shape fallback) |
