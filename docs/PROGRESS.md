@@ -64,7 +64,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | W2 | No task ids in user-visible text | done (190202a) |
 | W3 | Product/price block out of worker prompt, into a skill | done |
 | W4 | Front told worker cap, queueing, results-arrive-never-poll | done |
-| 17-25 | Worker-tools change list (tests attached to survey) | partial: done_when + delegate param docs shipped; survey attachment with the rest not in hand |
+| 17-25 | Worker-tools change list (tests attached to survey) | done (see PROVENANCE 12-09) |
 
 ## Subsystem surveys (17)
 

@@ -84,3 +84,115 @@ def test_trim_worker_short_transcript_unchanged_shape():
     msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "b"},
             {"role": "assistant", "content": "x"}]
     assert len(_trim_worker(msgs)) == 3
+
+
+def _front_schema(enabled=None):
+    from solus import tools
+
+    class C:
+        pass
+    c = C()
+    c.enabled_toolsets = enabled or tools.front_default_toolsets()
+    c.front_admin_gate = True
+    c.cfg = None
+    return tools.filter_tools(tools.FRONT_TOOLS, c)
+
+
+def test_front_block_under_5k_and_admin_hidden():
+    import json
+    v = _front_schema()
+    names = {t["function"]["name"] for t in v}
+    assert len(json.dumps(v)) < 5000
+    assert not names & {"commitment", "constraint", "memory_file",
+                        "memory_update", "skills_admin", "list_schedules",
+                        "manage_schedule", "watch_stop", "device_status",
+                        "agent_settings", "messaging_admin", "service_set"}
+    assert {"delegate_task", "set_reminder", "watch", "remember"} <= names
+
+
+def test_admin_group_reveals_admin_tools():
+    from solus import tools
+    en = tools.front_default_toolsets() | {"admin", "settings"}
+    names = {t["function"]["name"] for t in _front_schema(en)}
+    assert {"commitment", "manage_schedule", "agent_settings"} <= names
+
+
+def test_every_front_property_has_a_description_or_is_plain():
+    from solus import tools
+    # delegate_task and note_task parameters are all described (survey #17)
+    for t in tools.FRONT_TOOLS:
+        f = t["function"]
+        if f["name"] in ("delegate_task", "note_task"):
+            props = f["parameters"]["properties"]
+            for k, v in props.items():
+                if k in ("task_id", "note"):
+                    continue
+                assert v.get("description"), (f["name"], k)
+        assert f["description"]
+
+
+def test_stop_task_ignores_stop_text_from_a_report(tmp_path):
+    import json
+    from solus.agent import _TURN_TEXT
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    tid = app.store.task_create("Goa trip", "b")
+
+    async def go(turn):
+        import asyncio
+        app.workers[tid] = asyncio.create_task(asyncio.sleep(30))
+        tok = _TURN_TEXT.set(turn)
+        try:
+            return await app._front_tool({"id": "1", "function": {
+                "name": "stop_task",
+                "arguments": json.dumps({"task_id": tid})}})
+        finally:
+            _TURN_TEXT.reset(tok)
+    r1 = run(go("what is the weather like"))
+    assert "not stopped" in r1
+    r2 = run(go("stop the Goa thing"))
+    srv.stop()
+    assert "stopped" in r2 and "not stopped" not in r2
+
+
+def test_note_task_retry_resumes_with_earlier_result(tmp_path):
+    import json
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    tid = app.store.task_create("Hotel options", "find hotels in goa")
+    app.store.task_finish(tid, "done", "Three hotels: A $90, B $120", [])
+    seen = []
+
+    async def fake_delegate(title, brief, origin=None, same_origin_ok=False,
+                            **kw):
+        seen.append((title, brief))
+        return 9
+    app.delegate = fake_delegate
+    r = run(app._front_tool({"id": "1", "function": {
+        "name": "note_task", "arguments": json.dumps({
+            "task_id": tid, "note": "try again with cheaper options",
+            "retry": True})}}))
+    srv.stop()
+    assert "retrying" in r
+    assert "Three hotels: A $90" in seen[0][1]
+    assert "find hotels in goa" in seen[0][1]
+    assert "cheaper options" in seen[0][1]
+
+
+def test_words_ride_verbatim_into_the_brief(tmp_path):
+    import json
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("delegate_task", {
+            "title": "flights", "brief": "find flights to goa",
+            "words": "fnd flghts to goa for 3 ppl"})]},
+        {"content": "ok"}]})
+    seen = []
+
+    async def fake_delegate(title, brief, origin=None, same_origin_ok=False):
+        seen.append(brief)
+        app._origin_task[origin] = 1
+        return 1
+    app.delegate = fake_delegate
+    app._delegated_this_turn = app._seen_this_turn = False
+    app._current_msg_id = None
+    run(app.handle({"text": "fnd flghts to goa for 3 ppl", "message_id": 11}))
+    srv.stop()
+    assert seen and "fnd flghts to goa for 3 ppl" in seen[0]

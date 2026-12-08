@@ -6111,6 +6111,7 @@ class Solus:
         # model enables it with use_toolsets when a turn needs it
         fc.enabled_toolsets = tools.front_default_toolsets()
         fc.disabled_toolsets = None
+        fc.front_admin_gate = True
         steps = self.cfg.front_max_steps
         page_turn = (isinstance(user_content, str)
                      and hasattr(self, "browser_run")
@@ -6498,7 +6499,14 @@ class Solus:
             self.store.kv_set("rerun_offer", "[]")   # new request consumes it
             if len(title) > 60:
                 title = _title_from(title)
-            if cur and not _words(cur) <= _words(brief) \
+            given = str(args.get("words") or "").strip()
+            words = given or cur
+            if given:
+                # his words ride verbatim next to the brief, so a worker
+                # never works from a paraphrase alone (survey #18)
+                if given not in brief:
+                    brief = f"{brief}\n\nHis exact message: {given}".strip()
+            elif cur and not _words(cur) <= _words(brief) \
                     and len(cur) > len(brief) * 0.6:
                 # never let a brief drop part of what he wrote
                 brief = f"{brief}\n\nHis exact message: {cur}".strip()
@@ -6620,12 +6628,39 @@ class Solus:
             if not rows:
                 return "no such task"
             if rows[0]["status"] != "running":
+                if args.get("retry") and rows[0]["status"] in (
+                        "done", "failed", "partial", "blocked"):
+                    # survey #25: a retry keeps the earlier result and the
+                    # original brief instead of starting from nothing
+                    prev = self.store.db.execute(
+                        "SELECT title, brief, result FROM tasks WHERE id=?",
+                        (tid,)).fetchone()
+                    brief = ((_original_brief(prev["brief"]) or prev["title"])
+                             + "\n\nRetry: the first attempt ended "
+                             f"{rows[0]['status']}. Keep every requirement of "
+                             "the original request above and apply this "
+                             "change from the owner: "
+                             + str(args.get("note", ""))
+                             + "\n\nWhat the first attempt reported: "
+                             + (prev["result"] or "")[:3000])
+                    title = prev["title"] if prev["title"].endswith(
+                        "(retry)") else f"{prev['title'][:50]} (retry)"
+                    await self.delegate(title, brief,
+                                        origin=self._current_msg_id)
+                    self.trace("task_retry", of=tid)
+                    return "retrying with the earlier result as context"
                 return f"task {tid} is {rows[0]['status']}, not running"
             self.store.note_add(tid, args.get("note", ""))
             self._react_pick(self._current_msg_id, reacts.STEERING)
             return f"note passed to task {tid}"
         if name == "stop_task":
             tid = int(args.get("task_id", 0))
+            turn = _TURN_TEXT.get() or ""
+            if turn and not _STOP_CUE.search(turn):
+                # only his current message can stop a task, never text
+                # that came from a report, a page or memory (survey #19)
+                return ("not stopped: his current message does not ask to "
+                        "stop it. Leave it running.")
             t = self.workers.get(tid)
             if t and not t.done():
                 t.cancel()
@@ -10268,6 +10303,11 @@ def _clean(text: str) -> str:
     if is_void_text(text):
         return ""
     return re.sub(r"\s*—\s*", ", ", text or "").strip()
+
+
+_STOP_CUE = re.compile(
+    r"(?i)\b(stop|cancel|kill|abort|halt|drop|forget|never ?mind|"
+    r"scrap|end)\b")
 
 
 def _trim_worker(msgs: list) -> list:
