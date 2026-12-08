@@ -7186,3 +7186,53 @@ def test_reply_style_rule_in_prompts():
     assert "give the outcome in one line" in prompts.FRONT
     assert "cause is unclear" in prompts.FRONT
     assert 'a "could not verify" stays "could not verify"' in prompts.WORKER
+
+
+def _status_script(worker_replies):
+    return {"front": [
+                {"tool_calls": [("delegate_task",
+                                 {"title": "t", "brief": "b"})]}],
+            "worker": [{"content": r} for r in worker_replies]}
+
+
+async def _run_worker_turn(app):
+    delivery = asyncio.create_task(app._delivery_loop())
+    try:
+        await app.handle({"text": "do the thing", "message_id": 1})
+        for _ in range(400):
+            rows = app.store.db.execute(
+                "SELECT status, result FROM tasks "
+                "WHERE status IN ('done','failed')").fetchall()
+            if rows:
+                return rows
+            await asyncio.sleep(0.05)
+        raise AssertionError("worker never finished")
+    finally:
+        delivery.cancel()
+
+
+def test_worker_missing_status_line_retries_once_then_partial(tmp_path):
+    """prompt change 5+16: a report with no STATUS line gets one nudge;
+    still missing, the owner hears partial, never a bare done."""
+    app, srv = make_app(tmp_path, _status_script(
+        ["Here is the answer: 42.", "Here is the answer: 42."]))
+    rows = run(asyncio.wait_for(_run_worker_turn(app), timeout=60))
+    srv.stop()
+    assert rows[0]["status"] == "done"
+    assert "unfinished" in rows[0]["result"]
+    # the nudge went out once, and only once
+    worker_calls = [r for r in srv.requests
+                    if any("STATUS line" in (m.get("content") or "")
+                           for m in r["messages"]
+                           if m.get("role") == "user")]
+    assert len(worker_calls) == 1
+
+
+def test_worker_status_line_parsed_and_stripped(tmp_path):
+    app, srv = make_app(tmp_path, _status_script(
+        ["Here is the answer: 42.\nSTATUS: DONE"]))
+    rows = run(asyncio.wait_for(_run_worker_turn(app), timeout=60))
+    srv.stop()
+    assert rows[0]["status"] == "done"
+    assert "STATUS:" not in rows[0]["result"]
+    assert "42" in rows[0]["result"]

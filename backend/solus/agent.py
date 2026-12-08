@@ -2333,60 +2333,78 @@ class Solus:
         every thread's stack (faulthandler) to loopdump.log next to
         log.jsonl so the blocking call is named, and trace a loop_lag
         line. Repeats at most every 30s during one stall."""
+        import traceback
         last_dump = 0.0
+        boot = time.monotonic()
         path = os.path.join(self.cfg.data_dir, "loopdump.log")
         while not self._stopping:
             time.sleep(2)
             hb = self._loop_hb
             now = time.monotonic()
+            started = getattr(self, "_turn_started", None)
+            cap = float(getattr(self.cfg, "front_timeout", 240))
+            hb_age = (now - hb) if hb else -1
+            stale = (now - getattr(self, "_turn_progress", started)) \
+                if started else -1
+            fresh = bool(hb) and hb_age <= self._loop_lag_limit
+            # decision visibility: the run9 build stayed silent and left
+            # no way to tell which condition was false
+            if started or not fresh:
+                self.trace("wd_tick", hb_age=round(hb_age),
+                           fresh=bool(fresh),
+                           stale=round(stale),
+                           started=round(now - started) if started else -1)
             if now - last_dump <= 30:
                 continue
-            fresh = bool(hb) and now - hb <= self._loop_lag_limit
+
+            def _dump_tasks_direct(why):
+                # written FROM the thread: scheduling the dump on the
+                # loop (run9) is useless if the loop never runs those
+                # callbacks
+                try:
+                    with open(path, "a", encoding="utf-8") as f:
+                        f.write(f"\n=== {why} at "
+                                f"{time.strftime('%Y-%m-%d %H:%M:%S')}"
+                                f" ===\n")
+                        loop = getattr(self, "_loop", None)
+                        tasks = asyncio.all_tasks(loop) if loop else []
+                        for t in tasks:
+                            f.write(f"\n--- {t.get_name()} "
+                                    f"done={t.done()} ---\n")
+                            try:
+                                frames = t.get_stack(limit=12)
+                                for fr in frames:
+                                    traceback.print_stack(fr, file=f)
+                            except Exception as e:
+                                f.write(f"(no stack: {e})\n")
+                        f.write("\n=== threads ===\n")
+                        faulthandler.dump_traceback(file=f)
+                except OSError:
+                    pass
+
+            if not hb and now - boot > 30:
+                # the heartbeat task never ran a single step (run9 dcb:
+                # loop responsive, both branches silent) - the scheduler
+                # itself is wedged for task wakeups
+                last_dump = now
+                self.trace("wd_heartbeat_never_ran")
+                _dump_tasks_direct("heartbeat never ran")
+                continue
             if fresh:
                 # turn stale, loop fresh: the turn task is being starved,
                 # not frozen (dogfood run9) - dump each task's await
                 # stack so the starving point is named
-                started = getattr(self, "_turn_started", None)
-                if not started:
-                    continue
-                cap = float(getattr(self.cfg, "front_timeout", 240))
-                stale = now - getattr(self, "_turn_progress", started)
-                if stale <= cap + 45:
+                if not started or stale <= cap + 45:
                     continue
                 last_dump = now
                 self.trace("turn_stale_loop_fresh", stale_s=round(stale))
-                loop = getattr(self, "_loop", None)
-
-                def _dump_tasks():
-                    try:
-                        with open(path, "a", encoding="utf-8") as f:
-                            f.write(f"\n=== turn stale {stale:.0f}s, "
-                                    f"loop fresh, at "
-                                    f"{time.strftime('%Y-%m-%d %H:%M:%S')}"
-                                    f" ===\n")
-                            for t in asyncio.all_tasks():
-                                f.write(f"\n--- {t.get_name()} "
-                                        f"done={t.done()} ---\n")
-                                t.print_stack(file=f, limit=12)
-                    except OSError:
-                        pass
-                try:
-                    if loop is not None:
-                        loop.call_soon_threadsafe(_dump_tasks)
-                except Exception:
-                    pass
+                _dump_tasks_direct(f"turn stale {stale:.0f}s, loop fresh")
                 continue
             if not hb:
                 continue
             last_dump = now
-            self.trace("loop_lag", lag_s=round(now - hb))
-            try:
-                with open(path, "a", encoding="utf-8") as f:
-                    f.write(f"\n=== loop stalled {now - hb:.0f}s at "
-                            f"{time.strftime('%Y-%m-%d %H:%M:%S')} ===\n")
-                    faulthandler.dump_traceback(file=f)
-            except OSError:
-                faulthandler.dump_traceback()
+            self.trace("loop_lag", lag_s=round(hb_age))
+            _dump_tasks_direct(f"loop stalled {hb_age:.0f}s")
 
     async def _turn_reaper_loop(self) -> None:
         """The watchdog's watchdog, spawned at boot and held for the
@@ -6705,6 +6723,7 @@ class Solus:
             verify_step = 0          # last step that verified it
             step_n = 0
             verify_nudged = False
+            status_nudged = False
             phone_failed = 0
             progress_id: int | None = None   # Q: one edited progress msg
             force_reason = None          # set -> tool-free final report
@@ -6874,6 +6893,40 @@ class Solus:
                                          "report what the check showed."})
                             continue
                         status, text = "done", msg["content"]
+                        # prompt survey #5/#16: the report must carry one
+                        # STATUS line. Missing: one nudge, then it counts
+                        # as PARTIAL (the owner never hears a bare done
+                        # for an unverified finish).
+                        mstat = re.search(
+                            r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)"
+                            r"\s*$", text or "")
+                        if not mstat and not status_nudged:
+                            status_nudged = True
+                            self.trace("status_line_nudge", id=task_id)
+                            msgs.append({"role": "assistant",
+                                         "content": msg["content"] or ""})
+                            msgs.append({"role": "user", "content":
+                                         "Your report is missing the "
+                                         "STATUS line. Reply again, "
+                                         "ending with exactly one line: "
+                                         "STATUS: DONE, STATUS: PARTIAL, "
+                                         "or STATUS: BLOCKED."})
+                            continue
+                        if mstat:
+                            declared = mstat.group(1).lower()
+                            text = (text[:mstat.start()]
+                                    + text[mstat.end():]).strip()
+                        else:
+                            declared = "partial"
+                        if declared == "blocked":
+                            status = "failed"
+                            text = text or "blocked on every attempt"
+                        elif declared == "partial":
+                            if not re.search(r"(?i)partial|unfinished|"
+                                             r"could not verify|couldn't",
+                                             text or ""):
+                                text = (text.rstrip()
+                                        + "\n(Part of this is unfinished.)")
                         break
                     msgs.append({"role": "assistant", "content": msg["content"],
                                  "tool_calls": msg["tool_calls"]})
