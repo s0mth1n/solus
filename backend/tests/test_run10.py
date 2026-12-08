@@ -1,0 +1,214 @@
+"""Dogfood run10 repro on the real delegate->worker->delivery path:
+D1 duplicate milestone lines across a retry, D2 pdf scope on a text ask,
+K3 chat+tool dual write."""
+import asyncio
+import os
+
+from solus.store import Store
+from test_core import make_app, run
+
+
+def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path):
+    """Real path: 'short text' ask -> Scope line lands in the stored brief,
+    a stubborn worker's pdf calls are soft-refused, the forced-final
+    delivers honest words and no file entry."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Free LLM providers comparison",
+                          "brief": "compare free LLM providers and give a "
+                                   "short text answer"})]},
+        {"content": "On it."}],
+        "worker": [
+        {"tool_calls": [("web_search", {"query": "free llm providers"})]},
+        {"tool_calls": [("pdf", {"title": "Free LLMs", "body": "x",
+                                 "filename": "llms.pdf"})]},
+        {"tool_calls": [("pdf", {"title": "Free LLMs", "body": "x",
+                                 "filename": "llms.pdf"})]},
+        {"tool_calls": [("pdf", {"title": "Free LLMs", "body": "x",
+                                 "filename": "llms.pdf"})]},
+        {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
+                    "Groq free tier. Shortest path: OpenRouter."}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "compare free LLM providers, "
+                                      "short text please", "message_id": 1})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=90))
+
+    row = app.store.task_get(app.store.tasks()[0]["id"])
+    assert "No extra files" in row["brief"]          # Scope line stored
+    assert not (tmp_path / "out" / "llms.pdf").exists()
+    docs = [p for k, p in app.tg.sent if k in ("doc", "photo")]
+    assert docs == []                                # no file entry at all
+    srv.stop()
+
+
+def test_d1_retry_never_resends_the_same_milestone(tmp_path):
+    """Real path: a worker that comes back empty is bounced once and
+    re-run; the re-run must not send the owner a second identical
+    '..., researching' line."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Free LLM providers comparison",
+                          "brief": "compare free LLM providers and give a "
+                                   "short text answer"})]},
+        {"content": "On it."}],
+        "worker": [
+        {"tool_calls": [("web_search", {"query": "free llm providers"})]},
+        {"content": ""},                      # empty: bounced and re-run
+        {"tool_calls": [("web_search", {"query": "free llm providers 2"})]},
+        {"content": "OpenRouter, Gemini and Groq have free tiers."}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "compare free LLM providers, "
+                                      "short text please", "message_id": 1})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=90))
+
+    lines = [b for k, b in app.tg.sent
+             if k == "text" and "researching" in b]
+    assert lines == ["Free LLM providers comparison, researching"]
+    srv.stop()
+
+
+def test_k3_one_message_one_fact_whatever_the_paths(tmp_path):
+    """Real path: the owner states a fact; the extraction lane returns two
+    wordings and the front model also calls remember - the fact lands
+    once, live."""
+    script = {"front": [
+        {"tool_calls": [("remember", {"kind": "fact",
+                                      "text": "plumber 1800"})]},
+        {"content": "Noted."}],
+        "memory": [
+        {"content": "fact: the plumber costs 1800\n"
+                    "fact: plumber 1800"}]}
+    app, srv = make_app(tmp_path, script)
+    run(app.handle({"text": "the plumber costs 1800, save it",
+                    "message_id": 1}))
+    for _ in range(100):
+        n = app.store.db.execute(
+            "SELECT count(*) c FROM memory WHERE superseded_by IS NULL"
+            ).fetchone()["c"]
+        if n:
+            break
+        import time
+        time.sleep(0.05)
+    import time
+    time.sleep(1.5)          # the async extraction pass lands
+    live = app.store.db.execute(
+        "SELECT id, text, source FROM memory WHERE superseded_by IS NULL"
+        ).fetchall()
+    assert len(live) == 1, [dict(r) for r in live]
+    srv.stop()
+
+
+def test_k3_extraction_variants_from_one_message_stay_one_row(tmp_path):
+    """The extractor's own variants ('costs' / 'charges') are not a
+    subset pair; the same-message guard still keeps one live row."""
+    st = Store(str(tmp_path))
+    a = st.remember("fact", "the plumber costs 1800 today", source="chat",
+                    source_message_id=7)
+    b = st.remember("fact", "the plumber costs 1800 roughly", source="chat",
+                    source_message_id=7)
+    c = st.remember("fact", "plumber 1800", source="tool", trust="agent",
+                    source_message_id=7)
+    live = st.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    assert len(live) == 1, [r["text"] for r in live]
+    # two real facts in one message (same value, distinct subjects)
+    # never merge
+    st.remember("fact", "mom's flight lands 6pm", source="chat",
+                source_message_id=9)
+    st.remember("fact", "dad's flight lands 6pm", source="chat",
+                source_message_id=9)
+    pair = st.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL"
+        " AND text LIKE '%flight%'").fetchall()
+    assert len(pair) == 2, [r["text"] for r in pair]
+    # a different message with a genuinely different fact still lands
+    d = st.remember("fact", "the electrician costs 2400", source="chat",
+                    source_message_id=8)
+    assert d is not None
+
+
+def test_d2_negated_file_word_still_gets_the_scope_line(tmp_path):
+    """'in text, not a pdf' carries a file word only as a negation: the
+    Scope line still lands and the worker's pdf call is refused."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Free LLM providers comparison",
+                          "brief": "compare free LLM providers, in text, "
+                                   "not a pdf"})]},
+        {"content": "On it."}],
+        "worker": [
+        {"tool_calls": [("web_search", {"query": "free llm providers"})]},
+        {"tool_calls": [("pdf", {"title": "Free LLMs", "body": "x",
+                                 "filename": "llms.pdf"})]},
+        {"content": "OpenRouter, Gemini and Groq have free tiers."}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "compare free LLM providers, "
+                                      "in text, not a pdf",
+                              "message_id": 1})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=90))
+
+    row = app.store.task_get(app.store.tasks()[0]["id"])
+    assert "No extra files" in row["brief"]
+    assert not (tmp_path / "out" / "llms.pdf").exists()
+    assert [p for k, p in app.tg.sent if k in ("doc", "photo")] == []
+    srv.stop()
+
+
+def test_empty_file_entry_is_never_emitted(tmp_path):
+    """A falsy path in a delivery produces no file event at all."""
+    from solus import mirror
+    sent = []
+
+    class API:
+        def emit(self, type, **kw):
+            sent.append((type, kw))
+
+    class Real:
+        async def send_document(self, path, caption=""):
+            sent.append(("real_doc", path))
+            return 1
+
+        async def send_photo(self, path, caption="", *a, **k):
+            sent.append(("real_photo", path))
+            return 1
+
+    m = mirror.MirrorTG(Real(), API())
+    run(m.send_document(""))
+    run(m.send_photo(""))
+    assert sent == []

@@ -58,12 +58,17 @@ class MirrorTG:
         return mid if mid else -1
 
     async def send_document(self, path, caption=""):
+        if not path or not os.path.basename(str(path)):
+            # never emit an empty file entry (dogfood run10 D2)
+            return None
         self._emit("file", text=caption or None, file=_file(path))
         if _APP_ORIGIN.get():
             return None
         return await self._real.send_document(path, caption)
 
     async def send_photo(self, path, caption="", *a, **k):
+        if not path or not os.path.basename(str(path)):
+            return None
         self._emit("file", text=caption or None, file=_file(path))
         if _APP_ORIGIN.get():
             return None

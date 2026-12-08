@@ -3157,7 +3157,7 @@ class Solus:
         allow = bool(trow and _TEXT_OK.search(
             f"{trow['title']} {trow['brief'] or ''}"))
         files = [p for p in _unique_files(res["files"])
-                 if not _internal_artifact(p, allow)]
+                 if p and not _internal_artifact(p, allow)]
         if len(files) != len(res["files"]):
             self.trace("internal_files_skipped",
                        n=len(res["files"]) - len(files))
@@ -3269,6 +3269,8 @@ class Solus:
                     f"{_human_error(str(e))}.")
 
         for path in paths:
+            if not path or not str(path).strip():
+                continue            # never an empty file entry (run10 D2)
             size = await self._final_size(path)
             if size is None:
                 await flush()
@@ -3520,12 +3522,22 @@ class Solus:
             body = (out.get("content") or "").strip()
             if not body or body.upper().startswith("NOTHING"):
                 return
+            seen_sets = []
             for line in body.splitlines()[:3]:
                 kind, _, fact = line.partition(":")
                 kind = kind.strip().lower()
                 fact = fact.strip()
                 if kind not in ("fact", "preference", "project") or not fact:
                     continue
+                # one message, one fact: the extractor sometimes words the
+                # same fact two ways in its own batch (run10 K3) - a line
+                # whose tokens sit inside an earlier line's adds nothing
+                from .store import _fact_key as _fk
+                toks = set(_fk(fact).split())
+                if toks and any(toks <= s or s <= toks for s in seen_sets):
+                    self.trace("auto_remember_batch_dup", text=fact[:60])
+                    continue
+                seen_sets.append(toks)
                 # the model only extracts; code checks every line again:
                 # no secrets, and the words must come from his own message
                 # (idea: Mika's MemoryExtractor re-validation)
@@ -6406,7 +6418,10 @@ class Solus:
                 self.trace("brief_split_task_part", before=len(brief),
                            after=len(cleaned))
                 brief = cleaned
-            if not _FILE_WORDS.search(f"{cur} {brief}") \
+            # negated file words are not file asks: "in text, not a pdf"
+            # still wants the no-files Scope line (dogfood run10 D2)
+            fw_probe = _NEG_FILE.sub(" ", f"{cur} {brief}")
+            if not _FILE_WORDS.search(fw_probe) \
                     and "Scope:" not in brief:
                 brief = (f"{brief}\n\nScope: do exactly what he asked and "
                          "nothing else. No extra files, PDFs, reports or "
@@ -7442,7 +7457,8 @@ class Solus:
                             err_streak = 0
                         if not out.startswith("error"):
                             progress_id = await self._milestone(
-                                fname, title, progress_id)
+                                fname, title, progress_id,
+                                task_id=task_id)
                         last_result[ckey] = out
                         if fname in ("browser_open", "web_fetch"):
                             try:
@@ -7699,21 +7715,40 @@ class Solus:
                                                       ""), "verbatim": bool(getattr(ctx, "list_verbatim", False))})
 
     async def _milestone(self, fname: str, title: str,
-                         progress_id: int | None) -> int | None:
+                         progress_id: int | None,
+                         task_id: int | None = None) -> int | None:
         """Q: one progress message, edited in place at milestones
         (researching -> writing the PDF). Final delivery stays a fresh
-        message; tasks with no search/fetch/pdf calls never get one."""
+        message; tasks with no search/fetch/pdf calls never get one.
+        The same line never goes out twice for a task, however many
+        times the worker is re-run (dogfood run10 D1: a bounce re-run
+        starts with progress_id None and re-sent the identical line)."""
+        sent = self.__dict__.setdefault("_milestone_sent", {})
+        key = task_id if task_id is not None else -1
         if fname == "pdf":
             line = f"{title}, writing the PDF"
             if progress_id is not None:
                 try:
                     await self.tg.edit_message(progress_id, line)
+                    sent[key] = line
                     return progress_id
                 except Exception:
                     pass
-            return await self.tg.send(line)
-        if progress_id is None and fname in ("web_search", "web_fetch"):
-            return await self.tg.send(f"{title}, researching")
+            if sent.get(key) == line:
+                self.trace("milestone_deduped", id=task_id)
+                return progress_id
+            mid = await self.tg.send(line)
+            sent[key] = line
+            return mid
+        if fname in ("web_search", "web_fetch"):
+            line = f"{title}, researching"
+            if sent.get(key) == line:
+                self.trace("milestone_deduped", id=task_id)
+                return progress_id
+            if progress_id is None:
+                mid = await self.tg.send(line)
+                sent[key] = line
+                return mid
         return progress_id
 
     async def _forced_final(self, msgs: list, ctx, reason: str,
@@ -9622,6 +9657,10 @@ _PAGE_TURN_NOTE = (
     "unless a browser tool call showed it.]")
 _FILE_WORDS = re.compile(r"\b(pdf|file|report|document|doc|docx|sheet|"
                          r"spreadsheet|slides?|csv|attach\w*)\b", re.I)
+_NEG_FILE = re.compile(
+    r"(?i)\b(no|not|never|without|don'?t|instead of|rather than)\s+"
+    r"(a|an|any|the)?\s*(pdf|files?|reports?|documents?|docs?|docx|"
+    r"sheets?|spreadsheets?|slides?|csv|attachments?)\b")
 _PAGE_ACT = re.compile(
     r"\b(fill(ing)?( out| in)?|submit|log ?in|sign ?(in|up)|register|click|"
     r"book|order|apply|check ?out|open|go to|visit)\b", re.I)

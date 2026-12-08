@@ -434,6 +434,11 @@ _VALUE_TOKEN = re.compile(
     r"|\d{1,2}/\d{1,2}(/\d{2,4})?)$")
 _CHANGE_WORDS = {"moved", "changed", "shifted", "rescheduled",
                  "updated", "now", "actually", "instead"}
+# extraction noise, never fact substance: same-message wording variants
+# that differ only in these are one fact (dogfood run10 K3)
+_VAGUE_WORDS = _CHANGE_WORDS | {
+    "roughly", "about", "around", "approximately", "approx", "exactly",
+    "circa", "just", "only", "total", "currently", "today"}
 
 # A question's words are rarely the words the fact was told in
 # (dogfood parity K1: "where did we eat" never matches "dinner at
@@ -1231,12 +1236,32 @@ class Store:
             nt_len = len(_fact_norm(text))
             supersede_old = 0
             for r in self.db.execute(
-                    "SELECT id, text, trust, status FROM memory WHERE"
+                    "SELECT id, text, trust, status, source_message_id"
+                    " FROM memory WHERE"
                     " kind=? AND superseded_by IS NULL AND ts > ?"
                     " LIMIT 300",
                     (kind, time.time() - 48 * 3600)):
                 rt = _fact_key(r["text"])
                 rt_len = len(_fact_norm(r["text"]))
+                if source_message_id and \
+                        r["source_message_id"] == source_message_id and rt:
+                    # dogfood run10 K3: one message made several rows for
+                    # one fact (chat extraction variants + the remember
+                    # tool) because the wordings dodged every later rule.
+                    # Same message, same value, high overlap, and nothing
+                    # distinguishing but filler adverbs: one fact,
+                    # whoever wrote it first. Distinct subjects in one
+                    # message ("mom's flight 6pm, dad's flight 6pm")
+                    # keep an entity word each and stay two rows.
+                    ns0, rs0 = set(nt.split()), set(rt.split())
+                    diff = ns0 ^ rs0
+                    if ns0 and rs0 and diff and diff <= _VAGUE_WORDS \
+                            and _value_tokens(nt.split()) == \
+                            _value_tokens(rt.split()):
+                        rr = self._restatement(r, source)
+                        if rr:
+                            return rr
+                        return None
                 if rt and set(nt.split()) == set(rt.split()):
                     if source in ("app", "chat") and nt != rt:
                         # same words, his new order: his wording stands
