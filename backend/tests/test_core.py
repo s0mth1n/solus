@@ -588,7 +588,10 @@ def test_step_exhaustion_still_delivers(tmp_path):
     assert "doc" in kinds
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert any("Pick X" in t for t in texts)
-    assert app.store.tasks()[0]["status"] == "done"
+    # the step cap is not completion (W1): the file is handed over, but
+    # the status and the line stay honest
+    assert app.store.tasks()[0]["status"] == "failed"
+    assert any("Couldn't finish" in t for t in texts)
     srv.stop()
 
 
@@ -868,7 +871,8 @@ def test_drifty_loop_capped_and_delivers(tmp_path):
     run(asyncio.wait_for(go(), timeout=60))
     kinds = [k for k, _ in app.tg.sent]
     assert "doc" in kinds
-    assert app.store.tasks()[0]["status"] == "done"
+    # the repeat/error cap is not completion (W1): honest status, file kept
+    assert app.store.tasks()[0]["status"] == "failed"
     # the per-tool cap fired: the model was told to stop and report
     calls = [json.dumps(r) for r in srv.requests]
     assert any("enough material" in c for c in calls)

@@ -2481,7 +2481,7 @@ class Solus:
                 active=0 if fails >= 5 else 1)
             if fails == 3:
                 await self.tg.send(
-                    f"Watch #{w['id']} ({w['url']}) keeps failing "
+                    f"Watch on {w['url']} keeps failing "
                     f"({type(e).__name__}). Retrying with backoff; "
                     "I'll stop it after 5 failures.")
             return
@@ -2500,7 +2500,7 @@ class Solus:
                         next_due=time.time() + every)
                     return
                 await self.tg.send(
-                    f"Watch #{w['id']} fired: {w['url']} now "
+                    f"Watch fired: {w['url']} now "
                     f'contains "{pat}".')
                 self.store.watch_update(w["id"], state="1",
                                         next_due=0, active=0)
@@ -2519,7 +2519,7 @@ class Solus:
                         next_due=time.time() + every)
                     return
                 await self.tg.send(
-                    f"Watch #{w['id']} fired: {w['url']} changed.")
+                    f"Watch fired: {w['url']} changed.")
                 self.store.watch_update(
                     w["id"], state=h, next_due=time.time() + every)
             else:
@@ -2589,7 +2589,7 @@ class Solus:
             self.store.watch_fired(w["id"], now)
             ev = str(verdict.get("evidence") or "")[:160]
             await self.tg.send(
-                f"Watch #{w['id']} fired: {w['pattern']} "
+                f"Watch fired: {w['pattern']} "
                 f"({w['url']})" + (f". {ev}" if ev else ""))
             return
         self.store.watch_update(w["id"], state=f"{1 if met else 0}|{value}",
@@ -2685,7 +2685,7 @@ class Solus:
             now = time.time()
             lines = []
             for t in self.store.tasks(5):
-                line = f"#{t['id']} {t['status']}: {t['title']}"
+                line = f"{t['status']}: {t['title']}"
                 if t["status"] == "running":
                     line += f" ({int((now - t['created']) / 60)}m so far)"
                 lines.append(line)
@@ -2864,6 +2864,13 @@ class Solus:
                 f"That one failed: {reason}. Say the word and I'll try it "
                 "again.", reply_to=origin)
             self._react_pick(origin, reacts.FAILED, failure=True)
+            # partial work is still handed over (W1: a step/time cap used
+            # to report "done" and deliver with a 🎉): the files arrive
+            # with the honest line above
+            partial = [p for p in _unique_files(res.get("files") or [])
+                       if p]
+            if partial:
+                await self._deliver_files(partial, origin)
             return
         line = tools.neutralize_untrusted(
             _first_line(_clean_visible(res["text"])))
@@ -3759,7 +3766,7 @@ class Solus:
                 target = yes[0]
             elif len(yes) > 1:
                 self._pending_steer = {"text": text, "candidates": yes}
-                names = " or ".join(f"#{t['id']} {t['title'][:40]}"
+                names = " or ".join(f"{t['title'][:40]}"
                                     for t in yes)
                 await self.tg.send(f"Which task is that for: {names}?")
                 return True
@@ -4256,7 +4263,7 @@ class Solus:
             else None
         await self.tg.edit_message(
             item["message_id"],
-            f"{what}: {label}." if what else f"Task #{tid}: {label}.")
+            f"{what}: {label}." if what else f"Task: {label}.")
         pend["event"].set()
 
     def _save_inbound(self, name: str, data: bytes) -> str:
@@ -4375,7 +4382,7 @@ class Solus:
                 now = time.time()
                 for r in rows:
                     status = r["status"] if "status" in r.keys() else "running"
-                    line = f"#{r['id']} {status}: {r['title']}"
+                    line = f"{status}: {r['title']}"
                     if status == "running":
                         mins = int((now - r["created"]) / 60)
                         line += f" ({mins}m)" if mins else " (<1m)"
@@ -4415,7 +4422,7 @@ class Solus:
                     else:
                         every = (f"every {r['every_seconds'] // 60}min"
                                  if r["every_seconds"] else "once")
-                    lines.append(f"#{r['id']} {every}, next {when}: "
+                    lines.append(f"{every}, next {when}: "
                                  f"{r['text'][:40]}")
                 await self.tg.send("\n".join(lines))
             return True
@@ -4449,7 +4456,7 @@ class Solus:
             running = self.store.running_tasks()
             if running:
                 line = "Working on: " + ", ".join(
-                    f"#{t['id']} {t['title']}" for t in running)
+                    f"{t['title']}" for t in running)
             else:
                 line = "Idle, just chatting with you."
             await self.tg.send(line)
@@ -4707,7 +4714,7 @@ class Solus:
         if mid:
             await self.tg.edit_message(
                 mid,
-                f"{what}: {why}." if what else f"Task #{task_id}: {why}.")
+                f"{what}: {why}." if what else f"Task: {why}.")
 
     async def stop_all(self) -> int:
         n = 0
@@ -6209,7 +6216,7 @@ class Solus:
                 # the title comes from the live row: a steer may have
                 # retitled the task after this nudge was scheduled
                 await self.tg.send(
-                    f"Still on it: #{task_id} {rows[0]['title'][:60]}.",
+                    f"Still on it: {rows[0]['title'][:60]}.",
                     reply_to=self._origin(task_id, pop=False))
         except asyncio.CancelledError:
             pass
@@ -6274,7 +6281,7 @@ class Solus:
                 self.pending_approvals.pop(k, None)
             await self.results.put({
                 "task_id": task_id, "ok": False,
-                "text": f"#{task_id} ({title}) hit the "
+                "text": f"{title} hit the "
                         f"{cap // 60:.0f}-minute cap and was "
                         "stopped. Ask me to retry with a narrower scope.",
                 "files": []})
@@ -7024,8 +7031,18 @@ class Solus:
             text = ""
         if reason == "stall":
             text = ""      # a model that stalled gets no say in its report
+        if ctx.files and reason == "delivered":
+            return "done", text or "Done."
         if ctx.files:
-            return "done", text or "Done, but I ran long on it."
+            # a cap cut the loop with files present: they are still handed
+            # over, but the outcome says the work stopped, not that it
+            # finished (W1: the step cap used to report "done")
+            why0 = {"repeat": "it kept repeating one step",
+                    "errors": "the tool calls kept failing",
+                    "steps": "it ran out of steps",
+                    "time": "it ran out of time"}[reason]
+            return "failed", (text + "\n\n" if text else "") \
+                + f"Couldn't finish: {why0}."
         # a forced final on a failed list or count ask never states a number
         # it did not verify: rows the tool really read are listed from code, otherwise
         # the model's closing text is kept only when it has no digits

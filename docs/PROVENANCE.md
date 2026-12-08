@@ -55,3 +55,6 @@ Rejected in these surveys: vector DBs and graph engines (footprint), mem0-style 
 - Crypto tool receipts (zeroclaw): overhead without a threat model that needs it.
 - Voice-note replies (kern): no free TTS; ASR inbound only.
 - Closed products (ChatGPT/Grok bots etc.): out of scope per owner instruction.
+
+| 2026-12-08 | honest forced-final status (W1) | worker-tools survey of nanobot + Spacebot failure handling ("partial results or iteration limits do not mean completion") | MIT / MIT (behavior only, no code) | _forced_final returns done only for the delivered reason; caps deliver files with an honest failure line | this commit | tests/test_core.py::test_step_exhaustion_still_delivers, ::test_drifty_loop_capped_and_delivers | done |
+| 2026-12-08 | no task ids in user-visible text (W2) | worker-tools survey (Mika ReportPolicy, Nod "only a checked result") | MIT / MIT (behavior only) | "Still on it", task lists, cap and approval lines name the title, never the id | this commit | grep tg.send strings for #{ = zero | done |
