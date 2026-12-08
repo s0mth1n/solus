@@ -47,7 +47,7 @@ _PATTERNS = [
     # J4 widened: passport/card/account numbers, locker and bare codes,
     # and a long value (10+) counts even without a digit ("correct horse"
     # style passwords); 10 keeps "the pin is important" readable
-    re.compile(r"(?i)(\b(?:password|passcode|passphrase|pin|gate\s*code|"
+    re.compile(r"(?i)((?<![?&])\b(?:password|passcode|passphrase|pin|gate\s*code|"
                r"locker\s*code|passport(?:\s*number)?|card\s*number|"
                r"account\s*number|aadhaar|aadhar|ssn|code)\b"
                r"\s*(?:is|=|:)\s*[\"']?)"

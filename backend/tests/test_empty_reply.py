@@ -122,13 +122,6 @@ def test_empty_completion_mid_turn_retries_before_fallback(tmp_path):
         asyncio.ensure_future(app.handle(
             {"text": "remind me friday 8am to check the challan",
              "message_id": 1}))
-        for _ in range(200):
-            if cards():
-                break
-            await asyncio.sleep(0.05)
-        rid = app._REQ_BASE + app._req_seq
-        await app.handle({"callback_id": "c1", "data": f"ap:{rid}",
-                          "message_id": 9})
         await asyncio.sleep(4)
     run(asyncio.wait_for(go(), timeout=30))
     texts = [b for k, b in app.tg.sent if k == "text"
