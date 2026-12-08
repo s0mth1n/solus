@@ -347,6 +347,7 @@ from . import tts as _tts  # noqa: E402
 from . import rollup as _rollup  # noqa: E402
 from . import usage as _usage  # noqa: E402
 from . import protect  # noqa: E402
+from . import compact as _compact  # noqa: E402
 
 
 def _tool_args_view(name: str, args: str) -> str:
@@ -3758,6 +3759,23 @@ class Solus:
                                       json.dumps(pend[-20:]))
                 except Exception:
                     pass
+
+    def _context_window(self) -> int:
+        """The smallest context among enabled providers that declare one
+        (the worker may be served by any of them); 0 = unknown, no
+        proactive compaction."""
+        try:
+            w = [int(p.context) for p in self.cfg.providers
+                 if p.enabled and getattr(p, "context", 0)]
+        except Exception:
+            return 0
+        return min(w) if w else 0
+
+    async def _summarize_light(self, prompt: str) -> str:
+        out = await self.llm.chat(
+            [{"role": "user", "content": prompt}], max_tokens=700,
+            light=True, task="compression", background=True)
+        return (out.get("content") or "").strip()
 
     async def _roll_summary(self, session: str = CHAT_SESSION,
                             chunk: int | None = None) -> bool:
@@ -7507,6 +7525,7 @@ class Solus:
             progress_id: int | None = None   # Q: one edited progress msg
             force_reason = None          # set -> tool-free final report
             steps = 0
+            last_compact = -99
             down_waits = 0
             err_streak = 0
             page_ver = 0
@@ -7569,6 +7588,24 @@ class Solus:
                         self._ckpt_save(task_id, msgs)
                     self.trace("worker_step_rss", id=task_id, step=steps,
                                rss_mb=_rss_mb(), msgs=len(msgs))
+                    try:
+                        # proactive: a small window is summarised before
+                        # it overflows, not trimmed after the 400
+                        win = self._context_window()
+                        if _compact.needs_compaction(msgs, win) and \
+                                steps - last_compact >= 3:
+                            last_compact = steps
+                            msgs, did = await _compact.compact(
+                                msgs, win, self._summarize_light)
+                            self.trace("worker_compacted", id=task_id,
+                                       step=steps, summarised=did,
+                                       msgs=len(msgs))
+                            if not did and _compact.est_tokens(msgs) \
+                                    > win * _compact.TRIGGER_FRAC:
+                                msgs = _trim_worker(msgs)
+                    except Exception as e:
+                        self.trace("worker_compact_error", id=task_id,
+                                   error=str(e)[:100])
                     try:
                         async with self._worker_sem:   # front keeps a slot
                             msg = await asyncio.wait_for(self._chat(
