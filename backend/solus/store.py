@@ -2633,6 +2633,64 @@ class Store:
                 lines.append(f"- {r['day']}: {r['text']}")
         return "\n".join(lines) + "\n"
 
+    def memory_import(self, markdown: str) -> dict:
+        """Survey 13: the export's own format comes back in - every fact
+        line as a tentative fact (source 'import'), deduped by normalized
+        text, so import(export()) is a no-op on the same install and a
+        full rebuild on an empty one. Daily notes restore as daily notes.
+        Returns staged/skipped/notes counts."""
+        existing = {(r["kind"], " ".join(r["text"].lower().split()))
+                    for r in self.db.execute(
+                        "SELECT kind, text FROM memory"
+                        " WHERE superseded_by IS NULL")}
+        staged = skipped = notes = 0
+        kind = None
+        lines = markdown.splitlines()
+        i = 0
+        while i < len(lines):
+            line = lines[i].rstrip()
+            i += 1
+            if line.startswith("## "):
+                name = line[3:].strip().lower()
+                kind = ("_notes" if name == "daily notes"
+                        else name[:-1] if name.endswith("s") else name)
+                continue
+            if not line.startswith("- "):
+                continue
+            if kind == "_notes":
+                m = re.match(r"- (\d{4}-\d{2}-\d{2}): (.*)", line)
+                if m:
+                    dup = self.db.execute(
+                        "SELECT 1 FROM daily_notes WHERE day=? AND text=?",
+                        (m.group(1), m.group(2))).fetchone()
+                    if not dup:
+                        self.db.execute(
+                            "INSERT INTO daily_notes(day, text, ts)"
+                            " VALUES (?,?,?)",
+                            (m.group(1), m.group(2), time.time()))
+                        notes += 1
+                continue
+            if kind is None:
+                continue
+            text = line[2:].rstrip()
+            # the metadata line trails the fact: pinned/last-used flags
+            # and the created date are export garnish, never re-applied
+            if i < len(lines) and lines[i].startswith("  <"):
+                i += 1
+            norm = " ".join(text.lower().split())
+            if (kind, norm) in existing:
+                skipped += 1
+                continue
+            mid = self.remember(kind, text, status="tentative",
+                                source="import", trust="web")
+            if mid is None:
+                skipped += 1
+                continue
+            existing.add((kind, norm))
+            staged += 1
+        self.db.commit()
+        return {"staged": staged, "skipped": skipped, "notes": notes}
+
     # ---- standing rules (approve once, never asked again) ----
 
     def rule_grant(self, action_key: str) -> None:

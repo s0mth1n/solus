@@ -85,7 +85,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | 10 | Skills: skill_update through draft approval; frontmatter inline lists; docs note | 3 | queued |
 | 11 | Security: history recall redaction; deliverable secret scan | 2 | done (21eb27f) |
 | 12 | Backups: off-host Telegram copy; verify-restore; doctor backup check; restore docs | 4 | done (this batch) |
-| 13 | Import: memory_import(markdown); appapi + Telegram upload route; tentative-facts reuse | 3 | queued (after memory rebuild) |
+| 13 | Import: memory_import(markdown); appapi + Telegram upload route; tentative-facts reuse | 3 | done (this batch) |
 | 14 | UI: /v1/sessions/snooze; skill edit endpoint; attention badge | 3 | queued |
 | 15 | Update/recovery: auto-restore on corrupt DB | 1 | done (this batch) |
 | 15 | Update/recovery: weekly update check | 1 | skipped unless a repo token is configured (repo is private, unauthenticated API 404s) |

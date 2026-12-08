@@ -4480,6 +4480,19 @@ class Solus:
             path = self._save_inbound(name, data)
             text = f"{text}\n[he attached {name}, saved at {path}]".strip()
             extracted = docread.extract_text(path)
+            if extracted.lstrip().startswith("# Solus memory export"):
+                # survey 13: an export file is an import, not a chat turn -
+                # staged as tentative facts with the counts reported back
+                counts = self.store.memory_import(extracted)
+                msg = (f"Memory import: {counts['staged']} staged as "
+                       f"tentative, {counts['skipped']} already known"
+                       + (f", {counts['notes']} daily notes."
+                          if counts["notes"] else "."))
+                self.store.add_message(CHAT_SESSION, "user",
+                                       text or f"[he attached {name}]")
+                self.store.add_message(CHAT_SESSION, "assistant", msg)
+                await self.tg.send(msg, reply_to=item["message_id"])
+                return
             if extracted and not extracted.startswith("("):
                 text += ("\n[file contents, truncated]:\n"
                          + extracted[:4000])

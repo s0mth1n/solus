@@ -995,6 +995,24 @@ class AppAPI:
         if path == "/v1/memory/export" and method == "GET":
             return await self._json(writer, 200, {
                 "ok": True, "markdown": self.store.memory_export()})
+        if path == "/v1/memory/import" and method == "POST":
+            obj = self._parse_json(body)
+            txt = obj.get("text")
+            b64 = obj.get("data_b64")
+            if isinstance(b64, str) and b64:
+                import base64
+                import binascii
+                try:
+                    raw = base64.b64decode(b64, validate=False)
+                except (binascii.Error, ValueError):
+                    raise _Bad(400, "data_b64 is not base64")
+                txt = raw.decode("utf-8", errors="replace")
+            if not isinstance(txt, str) or not txt.strip():
+                raise _Bad(400, "send text or data_b64 (memory export markdown)")
+            counts = self.store.memory_import(txt)
+            self.store.audit_add("app", "memory_import",
+                                 f"staged={counts['staged']}")
+            return await self._json(writer, 200, {"ok": True, **counts})
         if path == "/v1/memory/forget" and method == "POST":
             obj = self._parse_json(body)
             topic = obj.get("topic")
