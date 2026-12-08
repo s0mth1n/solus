@@ -43,9 +43,19 @@ _PATTERNS = [
                r"|secret)\b\s*[:=]\s*[\"']?)[^\s\"']{6,}"),
     # prose secrets: "the gate code is 48291", "wifi password is
     # hunter2"; the value must hold a digit so "the pin is important"
-    # stays readable (dogfood 12-08 M3: gate code in summary rows)
-    re.compile(r"(?i)(\b(?:password|passcode|passphrase|pin|gate\s*code)\b"
-               r"\s*(?:is|=|:)\s*[\"']?)(?=[^\s\"',.]*\d)[^\s\"',.]{4,}"),
+    # stays readable (dogfood 12-08 M3: gate code in summary rows).
+    # J4 widened: passport/card/account numbers, locker and bare codes,
+    # and a long value (10+) counts even without a digit ("correct horse"
+    # style passwords); 10 keeps "the pin is important" readable
+    re.compile(r"(?i)(\b(?:password|passcode|passphrase|pin|gate\s*code|"
+               r"locker\s*code|passport(?:\s*number)?|card\s*number|"
+               r"account\s*number|aadhaar|aadhar|ssn|code)\b"
+               r"\s*(?:is|=|:)\s*[\"']?)"
+               r"(?:(?=[^\s\"',.]*\d)[^\s\"',.]{4,}|[^\s\"',.]{10,})"),
+    # a bare numeric pin: "ATM pin 9241", "pin 48291" (no 'is')
+    re.compile(r"(?i)(\b(?:atm\s*pin|pin|passcode)\b\s+)(\d{4,8})\b"),
+    # payment card numbers: 13-19 digits, spaces or dashes allowed
+    re.compile(r"\b(?:\d[ -]?){12,18}\d\b"),
     # GitHub tokens
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),

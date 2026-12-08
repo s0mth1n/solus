@@ -7595,3 +7595,69 @@ def test_finished_task_leaves_no_checkpoint(tmp_path):
     run(asyncio.wait_for(go(), 60))
     assert app.store.kv_get("task_ckpt_1") is None
     srv.stop()
+
+
+def test_summary_rows_hold_no_secret_shapes(tmp_path):
+    # dogfood parity J4: card numbers, no-digit passwords, bare pins,
+    # locker codes and passport numbers all leaked into summary rows;
+    # write-time redaction now covers every shape
+    st = Store(str(tmp_path))
+    secrets = {
+        "4111 1111 1111 1111": "He shared his card 4111 1111 1111 1111.",
+        "4111111111111111": "card number 4111111111111111 was noted.",
+        "correcthorsebattery": "His wifi password is correcthorsebattery.",
+        "9241": "ATM pin 9241 for the debit card.",
+        "48291": "Arjun's locker code is 48291.",
+        "J8367592": "passport number is J8367592.",
+    }
+    for i, (value, text) in enumerate(secrets.items()):
+        st.chat_summary_set(text, i + 1, session=f"s{i}")
+        stored = json.loads(st.kv_get(st._sum_key(f"s{i}")))["text"]
+        assert value not in stored, (value, stored)
+        vers = st.db.execute(
+            "SELECT text FROM summary_versions WHERE session=?",
+            (f"s{i}",)).fetchall()
+        assert all(value not in v["text"] for v in vers)
+
+
+def test_redact_widened_keeps_plain_prose_readable():
+    from solus.redact import redact
+    safe = ["the pin is important", "meet at 2026-12-08",
+            "call REDACTED", "error code is 500",
+            "standup moved to 7pm", "order 1042 shipped",
+            "the code is open source"]
+    for t in safe:
+        assert redact(t) == t, t
+
+
+def test_save_request_phrased_as_question_still_writes(tmp_path):
+    # dogfood parity K2: "can you remember that ...?" hit the T2
+    # question guard and the fact was dropped in a long chat
+    import asyncio
+    from types import SimpleNamespace
+    a = object.__new__(Solus)
+    a.store = Store(str(tmp_path))
+    a.cfg = SimpleNamespace(auto_memory=True)
+    a.trace = lambda *args, **kw: None
+    a._ar_draining = False
+
+    async def fake_call(text):
+        return {"content": "fact: gym membership renews on the 15th"}
+
+    a._auto_remember_call = fake_call
+    a.llm = SimpleNamespace()
+
+    async def no_chat(*args, **kw):
+        return {"content": "NONE"}
+
+    a.llm.chat = no_chat
+    asyncio.run(a._auto_remember(
+        "can you remember that my gym membership renews on the 15th?",
+        msg_id=1))
+    assert a.store.db.execute(
+        "SELECT COUNT(*) c FROM memory").fetchone()["c"] == 1
+    # a plain question still never writes
+    asyncio.run(a._auto_remember("when does my gym membership renew?",
+                                 msg_id=2))
+    assert a.store.db.execute(
+        "SELECT COUNT(*) c FROM memory").fetchone()["c"] == 1

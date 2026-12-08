@@ -3409,10 +3409,15 @@ class Solus:
         """Index durable facts from the owner's own messages without being
         asked (Instinct-style: memory absorbs, the model does not decide)."""
         q = (text or "").strip()
-        if q.endswith("?") or re.match(
+        save_intent = re.search(
+            r"(?i)\b(remember|note this|save this|keep in mind|"
+            r"don'?t forget|do not forget)\b", q)
+        if not save_intent and (q.endswith("?") or re.match(
                 r"(?i)^(who|what|when|where|which|why|how|whose|whom|is|"
-                r"are|do|does|did|can|could|should|would)\b", q):
-            # a question retrieves, it never writes (dogfood 12-08 T2)
+                r"are|do|does|did|can|could|should|would)\b", q)):
+            # a question retrieves, it never writes (dogfood 12-08 T2) -
+            # unless it is a save request in question clothing: "can you
+            # remember that ...?" still writes (dogfood parity K2)
             return
         if not getattr(self, "_ar_draining", False):
             # failed extractions queue up (congested providers dropped

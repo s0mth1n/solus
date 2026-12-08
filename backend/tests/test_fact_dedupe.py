@@ -585,3 +585,34 @@ def test_agent_subset_of_owner_row_never_double_writes(tmp_path):
     assert t is not None
     assert st3.db.execute("SELECT superseded_by FROM memory WHERE id=?",
                           (c,)).fetchone()[0] is None
+
+
+def test_long_chat_recall_finds_all_six(tmp_path):
+    # dogfood parity K1: six facts planted across a long chat were 5/6 -
+    # 'where did we eat last week' never matched 'dinner at Malaka
+    # Spice' in FTS. The query bridge closes it; the semantic lane
+    # remains the real fix when the model is present.
+    import time
+    st = Store(str(tmp_path))
+    now = time.time()
+    facts = ["Ravi is my accountant", "Project Falcon ships in January",
+             "I prefer aisle seats on flights",
+             "dinner at Malaka Spice on Tuesday",
+             "mom's flight lands at 6pm on Sunday",
+             "gym membership renews on the 15th"]
+    for i, f in enumerate(facts):
+        st.remember("fact", f, source="chat", trust="owner",
+                    ts=now - (30 - i) * 86400)
+    for i in range(120):
+        st.remember("note",
+                    f"random chatter item {i} about weather and work",
+                    source="chat", trust="owner", ts=now - i * 3600)
+    queries = {"who is my accountant": "Ravi",
+               "when does project Falcon ship": "January",
+               "what seat do I prefer on flights": "aisle",
+               "where did we eat last week": "Malaka Spice",
+               "when does mom's flight land": "6pm",
+               "when does my gym membership renew": "15th"}
+    for q, want in queries.items():
+        out = st.recall(q)
+        assert any(want in o for o in out), (q, out)

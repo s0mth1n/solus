@@ -434,6 +434,40 @@ _VALUE_TOKEN = re.compile(
     r"|\d{1,2}/\d{1,2}(/\d{2,4})?)$")
 _CHANGE_WORDS = {"moved", "changed", "shifted", "rescheduled",
                  "updated", "now", "actually", "instead"}
+
+# A question's words are rarely the words the fact was told in
+# (dogfood parity K1: "where did we eat" never matches "dinner at
+# Malaka Spice" in FTS). The semantic lane (B3) is the real bridge;
+# while it is unavailable this small static map bridges the most
+# common question shapes so FTS alone still finds the fact. Free,
+# local, deterministic; grow it from real misses, never wholesale.
+_QUERY_BRIDGE = {
+    "eat": ("dinner", "lunch", "breakfast", "restaurant", "ate", "food",
+            "snack"),
+    "ate": ("dinner", "lunch", "breakfast", "restaurant", "eat", "food"),
+    "food": ("dinner", "lunch", "breakfast", "restaurant", "eat"),
+    "restaurant": ("dinner", "lunch", "eat", "food"),
+    "watch": ("movie", "film", "show", "series", "watched"),
+    "watched": ("movie", "film", "show", "series", "watch"),
+    "movie": ("film", "watch", "watched"),
+    "buy": ("bought", "ordered", "purchased", "purchase"),
+    "bought": ("buy", "ordered", "purchased", "purchase"),
+    "cost": ("price", "paid", "costs", "charge", "charges", "fee"),
+    "price": ("cost", "paid", "costs", "charge", "charges", "fee"),
+    "pay": ("paid", "upi", "rent", "transfer", "payment"),
+    "rent": ("landlord", "pay", "paid", "upi"),
+    "call": ("called", "phone", "rang", "spoke"),
+    "meet": ("meeting", "met", "catch"),
+    "birthday": ("born", "birth"),
+    "doctor": ("appointment", "dentist", "clinic", "hospital"),
+    "gym": ("workout", "membership", "exercise"),
+    "flight": ("lands", "departs", "fly", "flying", "airline"),
+    "trip": ("travel", "itinerary", "vacation", "holiday"),
+    "hotel": ("stay", "staying", "booked", "room"),
+    "car": ("vehicle", "registration", "parking", "service"),
+    "laptop": ("lappy", "computer", "macbook", "charger"),
+    "wifi": ("wi-fi", "router", "broadband", "internet"),
+}
 _ID_NOUNS = {"invoice", "flight", "number", "order", "ticket",
              "booking", "ref", "id", "no", "code", "serial", "seat"}
 
@@ -1753,6 +1787,26 @@ class Store:
                     "ORDER BY id DESC LIMIT ?",
                     [f"%{w}%" for w in words] + [limit],
                 ).fetchall()
+        if not rows and words:
+            # lexical bridge (parity K1): retry over the words facts are
+            # usually told in - 'eat' also queries dinner/restaurant/...
+            bridged = sorted({b for w in words
+                              for b in _QUERY_BRIDGE.get(w.lower(), ())})
+            if bridged:
+                fts_b = " OR ".join(
+                    '"%s"' % b.replace('"', "") for b in bridged[:8])
+                try:
+                    rows = self.db.execute(
+                        "SELECT m.id, m.text, m.status, m.ts, m.trust "
+                        "FROM vault_fts f JOIN memory m ON "
+                        "m.id=CAST(f.ref AS INTEGER) WHERE "
+                        "vault_fts MATCH ? AND f.source='memory' AND "
+                        "m.superseded_by IS NULL "
+                        "ORDER BY bm25(vault_fts), m.id DESC LIMIT ?",
+                        (fts_b, limit),
+                    ).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
         # semantic lane beside FTS (B3): catches the paraphrase FTS
         # cannot - 'where did we eat last week' finds 'dinner at Malaka
         # Spice on Tuesday'. No-op without sqlite-vec + the model.
