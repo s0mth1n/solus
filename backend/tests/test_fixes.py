@@ -1266,10 +1266,10 @@ def test_rapid_fire_five_messages_origins_dups_drops(tmp_path):
     app._is_steer = is_steer
     real_run = app._worker_run
 
-    async def slow_run(tid, title, brief):
+    async def slow_run(tid, title, brief, **kw):
         app._worker_started.add(tid)     # a running worker takes notes live
         await asyncio.sleep(6)
-        await real_run(tid, title, brief)
+        await real_run(tid, title, brief, **kw)
     app._worker_run = slow_run
 
     async def go():
