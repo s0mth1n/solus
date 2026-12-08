@@ -1868,10 +1868,19 @@ def _file_done(args, ctx, app):
             "your final report.")
 
 
+def _gate_id(ctx):
+    """task id for the schedule gate; a worker ctx never counts as the
+    front (so his message cannot approve what a worker schedules)."""
+    tid = getattr(ctx, "task_id", None)
+    if tid is None and getattr(ctx, "is_worker", False):
+        return -1
+    return tid
+
+
 async def _set_reminder(args, ctx, app):
     if args.get("when") and app is not None:
         return await app.schedule_gated(args["when"], args["text"],
-                                        getattr(ctx, "task_id", None))
+                                        _gate_id(ctx))
     try:
         minutes = float(args["minutes"])
     except (KeyError, TypeError, ValueError):
@@ -1908,7 +1917,7 @@ async def _schedule_task(args, ctx, app):
     if app is None:
         return "error: scheduling unavailable"
     return await app.schedule_gated(args["when"], args["text"],
-                                    getattr(ctx, "task_id", None))
+                                    _gate_id(ctx))
 
 
 def _use_toolsets(args, ctx, app):
@@ -2385,7 +2394,7 @@ async def _follow_up(args, ctx, app):
     if app is None:
         return "error: scheduling unavailable"
     return await app.schedule_gated(args["when"], args["text"],
-                                    getattr(ctx, "task_id", None))
+                                    _gate_id(ctx))
 
 
 def _skill_save(args, ctx, app):

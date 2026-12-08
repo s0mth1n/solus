@@ -33,7 +33,7 @@ def test_correction_to_pending_card_amends_it(tmp_path):
         # handle() awaits the turn, and the turn parks on the card:
         # production wraps it in a task (_route), the test does the same
         asyncio.ensure_future(app.handle(
-            {"text": "remind me tomorrow at 9pm to call suresh",
+            {"text": "call suresh tomorrow at 9pm",
              "message_id": 1}))
         for _ in range(200):
             if _cards(app):
@@ -92,7 +92,7 @@ def test_unrelated_message_leaves_the_card_alone(tmp_path):
 
     async def go():
         asyncio.ensure_future(app.handle(
-            {"text": "remind me tomorrow at 9pm to call suresh",
+            {"text": "call suresh tomorrow at 9pm",
              "message_id": 1}))
         for _ in range(200):
             if _cards(app):
@@ -127,7 +127,7 @@ def test_approved_tool_failure_is_spoken(tmp_path):
 
     async def go():
         asyncio.ensure_future(app.handle(
-            {"text": "remind me when pigs fly to check the challan",
+            {"text": "check the challan when pigs fly",
              "message_id": 1}))
         for _ in range(200):
             if _cards(app):

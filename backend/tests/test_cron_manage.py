@@ -26,7 +26,7 @@ def bare_agent(store, granted=True):
     a._current_msg_id = 0
     a.asked = []
 
-    async def ask(cmd, action_key=""):
+    async def ask(cmd, action_key="", **kw):
         a.asked.append((None, cmd))
         return granted
     a._ask_request = ask

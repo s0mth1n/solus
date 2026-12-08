@@ -38,6 +38,9 @@ _TURN_HIST_EVENTS = ("turn_start", "turn_end", "tool_call", "reasoning")
 # wrappers around tool calls) inherit it, so a gate parking several
 # frames down still knows its turn owns the lock
 _LOCK_HELD = contextvars.ContextVar("solus_lock_held", default=None)
+# per-turn cell: set when a parked approval card released front_lock, so
+# the turn's own final release is skipped (the lock is no longer its)
+_PARK_CELL = contextvars.ContextVar("solus_park_cell", default=None)
 _TURN_TEXT: contextvars.ContextVar = contextvars.ContextVar(
     "solus_turn_text", default="")
 _TURN_MSG: contextvars.ContextVar = contextvars.ContextVar(
@@ -3144,9 +3147,18 @@ class Solus:
         (the app API) create ungated jobs, via schedule_from_text."""
         if len(text) > 300:
             return "error: schedule text is capped at 300 characters"
+        owner_asked = task_id is None and _owner_asked_schedule(
+            _TURN_TEXT.get() or "", when, text)
         try:
-            granted = await self._ask_request(
-                f"schedule: {when} -> {text}\n{tools.REDUCED_NOTE}")
+            if owner_asked:
+                # his own message is the approval: "remind me every day
+                # at 8am" needs no tap (owner call 12-09)
+                self.trace("schedule_owner_asked", when=when[:40])
+                granted = True
+            else:
+                granted = await self._ask_request(
+                    f"schedule: {when} -> {text}\n{tools.REDUCED_NOTE}",
+                    **({"park_front": True} if task_id is None else {}))
         except ApprovalTooLong:
             # not the owner's refusal: the card could not fit one message
             return ("error: too long to approve in one message, "
@@ -5099,18 +5111,21 @@ class Solus:
             pass
         return self._REQ_BASE + seq
 
-    async def _ask_request(self, summary: str, action_key: str = "") -> bool:
+    async def _ask_request(self, summary: str, action_key: str = "",
+                           park_front: bool = False) -> bool:
         """Ask the owner to approve one request (a model-created
         schedule, watch action or schedule change). Each gets its own id,
         so two cards in one turn can never answer each other."""
         return await self._ask_approval(self._new_request_id(), summary,
                                         action_key, limit=700,
-                                    label="Request")
+                                        label="Request",
+                                        park_front=park_front)
 
     async def _ask_approval(self, task_id: int, command: str,
                             action_key: str, limit: int = 3900,
                             label: str = "Task", kind: str = "command",
-                            extra: dict | None = None) -> bool:
+                            extra: dict | None = None,
+                            park_front: bool = False) -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
@@ -5175,7 +5190,24 @@ class Solus:
             if cell and cell["held"] and self._handle_lock.locked():
                 cell["held"] = False
                 self._handle_lock.release()
-            await asyncio.wait_for(ev.wait(), timeout=600)
+            cell = _PARK_CELL.get()
+            if park_front and cell is not None and not cell["released"] \
+                    and self.front_lock.locked():
+                # a parked card must not wedge the lane: later messages
+                # run while this turn waits (dogfood 12-09: 10 silent min)
+                cell["released"] = True
+                self.front_lock.release()
+            cancelled = False
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=600)
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
+            finally:
+                if cell is not None and cell["released"] and not cancelled:
+                    # back to the model-facing work: take the lock again
+                    await self.front_lock.acquire()
+                    cell["released"] = False
             granted = bool(pend["granted"])
             if pend.get("superseded"):
                 status = "superseded"
@@ -5428,6 +5460,7 @@ class Solus:
             # below; if it ever goes stale past the cap, the reaper (a
             # boot-spawned task the turn tree cannot take down with it)
             # drops the turn instead of hanging silently (dogfood 12-08)
+            _PARK_CELL.set({"released": False})
             self._turn_started = self._turn_progress = \
                 asyncio.get_event_loop().time()
             _TURN_TEXT.set(text if isinstance(text, str) else "")
@@ -5543,7 +5576,11 @@ class Solus:
                 keep_typing.cancel()
         finally:
             self._turn_started = None
-            self.front_lock.release()
+            cell = _PARK_CELL.get()
+            if cell and cell.get("released"):
+                cell["released"] = False     # a parked card gave it up
+            else:
+                self.front_lock.release()
         self.trace("turn_end")
 
     async def _typing_loop(self) -> None:
@@ -8523,6 +8560,15 @@ def _parse_when(when: str, tz: str):
                 dows = str(_WEEKDAYS[word])
             expr = f"{mm} {hh} * * {dows}"
             return None, cron_next(expr, tz=tz), expr
+    # 'every day at 8am', 'daily 8am', 'everyday 20:30': a daily cron
+    # (the model's natural phrasing for "remind me every day at 8am" used
+    # to read as no time at all, dogfood 12-09)
+    m = re.match(r"(?:every\s*day|each\s*day|daily)\s*(?:at\s+)?(.+)$", w)
+    if m and not re.match(r"daily\s+\d{1,2}[:.h]", w):
+        hm = _clock_to_hm(m.group(1))
+        if hm:
+            expr = f"{hm[1]} {hm[0]} * * *"
+            return None, cron_next(expr, tz=tz), expr
     # a raw 5-field cron expression passes straight through
     if len(w.split()) == 5:
         try:
@@ -10329,6 +10375,24 @@ _FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
                 "watch_stop", "skills_admin", "agent_settings",
                 "messaging_admin", "service_set", "delegate_task",
                 "delegate_group", "shell", "commitment"}
+
+_SCHED_CUE = re.compile(
+    r"(?i)\b(remind me|set (?:a |an )?reminder|reminder|schedule|every "
+    r"(?:day|morning|evening|night|week|weekday|\d+)|daily|each (?:day|"
+    r"morning|week)|in \d+ ?(?:min|minute|hour)s?)\b")
+
+
+def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:
+    """True when his own current message explicitly asks for this
+    reminder or schedule: it carries a schedule cue and shares a content
+    word with the text being scheduled (so a schedule the model invents
+    from a page or a report still gets the card)."""
+    if not turn or not _SCHED_CUE.search(turn):
+        return False
+    tw = _words(text)
+    return bool(tw & _words(turn)) or bool(_words(when) & _words(turn)
+                                           and len(tw) <= 2)
+
 
 _STOP_CUE = re.compile(
     r"(?i)\b(stop|cancel|kill|abort|halt|drop|forget|never ?mind|"

@@ -248,3 +248,58 @@ def test_recurring_reminder_parks_on_card_and_is_not_cut_by_tool_cap(tmp_path):
     out = run(go())
     srv.stop()
     assert out.startswith("scheduled #"), out
+
+
+def test_owner_asked_reminder_needs_no_card(tmp_path):
+    import json
+    from solus.agent import _TURN_TEXT
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+
+    async def go():
+        tok = _TURN_TEXT.set("remind me to take my vitamins every day at 8am")
+        try:
+            return await app._front_tool({"id": "1", "function": {
+                "name": "set_reminder", "arguments": json.dumps({
+                    "text": "take my vitamins",
+                    "when": "every day at 8am"})}})
+        finally:
+            _TURN_TEXT.reset(tok)
+    out = run(go())
+    srv.stop()
+    assert out.startswith("scheduled #"), out
+    assert not app.pending_approvals
+    assert not any("okay to run" in str(x).lower() for x in app.tg.sent)
+    assert app.store.schedules_all()[0]["cron"] == "0 8 * * *"
+
+
+def test_model_made_schedule_still_gets_a_card_and_lane_is_free(tmp_path):
+    import asyncio
+    import json
+    from solus.agent import _TURN_TEXT, _PARK_CELL
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+
+    async def go():
+        await app.front_lock.acquire()           # the turn holds the lane
+        _PARK_CELL.set({"released": False})
+        tok = _TURN_TEXT.set("summarize this page for me")
+        t = asyncio.create_task(app._front_tool({"id": "1", "function": {
+            "name": "schedule_task", "arguments": json.dumps({
+                "text": "email the report to bob",
+                "when": "daily 08:00"})}}))
+        await asyncio.sleep(0.3)
+        assert app.pending_approvals               # card is up
+        assert not app.front_lock.locked()         # lane is free
+        # a follow-up turn can take and release the lane meanwhile
+        await asyncio.wait_for(app.front_lock.acquire(), 1)
+        app.front_lock.release()
+        rid = next(iter(app.pending_approvals))
+        await app._callback({"data": f"ap:{rid}", "callback_id": "c",
+                             "message_id": 7})
+        out = await asyncio.wait_for(t, 5)
+        assert app.front_lock.locked()             # the turn has it again
+        app.front_lock.release()
+        _TURN_TEXT.reset(tok)
+        return out
+    out = run(go())
+    srv.stop()
+    assert out.startswith("scheduled #"), out

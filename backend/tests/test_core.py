@@ -1385,7 +1385,7 @@ def test_worker_follow_up_schedules(tmp_path):
     app, srv = make_app(tmp_path, [])
     asked = []
 
-    async def ask(cmd, action_key=""):
+    async def ask(cmd, action_key="", **kw):
         asked.append((None, cmd))
         return True
     app._ask_request = ask
