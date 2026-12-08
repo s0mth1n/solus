@@ -65,6 +65,37 @@ _PATTERNS = [
     re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b"),
     # common API key shapes: sk-..., nvapi-..., AIza..., xoxb-...
     re.compile(r"\b(?:sk|pk|nvapi|xox[baprs]|AIza)[A-Za-z0-9_-]{15,}\b"),
+    # --- wider set (comparison row 52; shapes from Hermes redact_*) ---
+    # Authorization / proxy / api-key header lines, any scheme
+    re.compile(r"(?i)(\b(?:proxy-)?authorization\s*[:=]\s*[\"']?"
+               r"(?:basic|bearer|token|digest|apikey|hmac)?\s*)"
+               r"[A-Za-z0-9._~+/=:-]{6,}"),
+    re.compile(r"(?i)(\bx-(?:api|auth|access|goog-api)[a-z-]*(?:key|token)"
+               r"\s*[:=]\s*[\"']?)[^\s\"',;]{6,}"),
+    # connection strings: scheme://user:pass@host (any db or broker),
+    # ADO/ODBC style Password=...;, and a bare password query value
+    re.compile(r"(?i)((?:\b(?:server|host|data source|uid|user id)=[^;\r\n]*;"
+               r"\s*)?\b(?:pwd|password|pass)=)[^;\s\"']{1,}(?=[;\s\"']|$)"),
+    re.compile(r"(?i)(\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|"
+               r"redis|rediss|amqps?|mssql|sqlserver|oracle|clickhouse|"
+               r"ftps?|sftp|smtps?|imaps?)://[^\s:/@]*:)[^\s@/]+(?=@)"),
+    # JSON / quoted keys: "api_key": "...", 'client_secret': '...'
+    re.compile(r"(?i)([\"'](?:[a-z0-9_.-]*(?:api[_-]?key|secret|token|"
+               r"password|passwd|private[_-]?key|credential)s?)[\"']\s*:\s*"
+               r"[\"'])[^\"'\r\n]{6,}"),
+    # ENV_STYLE_NAMES=value in dotenv or `export` lines
+    re.compile(r"(\b[A-Z][A-Z0-9_]*(?:API_?KEY|SECRET|TOKEN|PASSWORD|"
+               r"PASSWD|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIALS?)\s*=\s*"
+               r"[\"']?)[^\s\"']{6,}"),
+    # more vendor shapes
+    re.compile(r"\b(?:sk-ant-|sk-or-v1-|sk-proj-|hf_|glpat-|npm_|"
+               r"shpat_|rk_live_|sk_live_|pk_live_|SG\.|ya29\.|"
+               r"dop_v1_|xapp-|AKID|sq0atp-)[A-Za-z0-9._-]{12,}"),
+    # a key cut short for display: sk-or-v1-ab12cd34... or ghp_ab12**** :
+    # prefix + 6 or more chars + an ellipsis or masking
+    re.compile(r"\b(?:sk-ant-|sk-or-v1-|sk-proj-|sk-|hf_|gh[pousr]_|"
+               r"github_pat_|glpat-|nvapi-|gsk_|xox[baprs]-|AIza|AKIA|"
+               r"npm_)[A-Za-z0-9_-]{6,}(?:\.{2,}|\u2026|\*{2,}|x{4,})"),
 ]
 
 
