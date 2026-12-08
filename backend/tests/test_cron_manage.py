@@ -657,3 +657,108 @@ def test_list_schedules_shows_skipped_after_a_deduped_fire(tmp_path):
     assert st.schedule_get(sid)["last_status"] == "skipped (already running)"
     out = _list_schedules({}, ctx_for(st, tmp_path), None)
     assert "last skipped (already running)" in out
+
+
+def test_blocked_config_alerts_once_and_burns_no_tokens(tmp_path):
+    """Pass 15.2: a schedule firing into a dead config marks
+    blocked_config, tells the owner once per episode, and never
+    delegates (no tokens). Recovery clears the episode."""
+    from solus.config import Config, Provider
+    from solus.llm import LLM
+    st = Store(str(tmp_path))
+    sid = st.schedule_add(3600, time.time() - 5, "check the news",
+                          creator="owner", full_tools=True)
+    a = bare_agent(st)
+    a._stopping = False
+    a.cfg.data_dir = str(tmp_path)
+    a._schedule_runs = set()
+    a.trace = lambda *x, **k: None
+    a._in_quiet_hours = lambda: False
+    sent = []
+
+    class TG:
+        async def send(self, text, **kw):
+            sent.append(text)
+    a.tg = TG()
+    # every provider keyless-by-omission: enabled but no key anywhere
+    import os as _os
+    _os.environ.pop("K_BC", None)
+    cfg = Config(telegram_token_env="T", allowed_users=[1],
+                 providers=[Provider(name="p0", base_url="http://x/v1",
+                                     api_key_env="K_BC", model="m")],
+                 data_dir=str(tmp_path))
+    a.llm = LLM(cfg)
+    delegated = []
+
+    async def fresh(title, brief):
+        delegated.append(title)
+        return 5, True
+    a._delegate_fresh = fresh
+
+    async def fire_once():
+        a._stopping = False
+        loop_t = asyncio.create_task(a._schedule_loop())
+        for _ in range(40):
+            await asyncio.sleep(0.05)
+            if st.schedule_get(sid)["last_status"]:
+                break
+        a._stopping = True
+        loop_t.cancel()
+        try:
+            await loop_t
+        except asyncio.CancelledError:
+            pass
+        # let the spawned _run finish
+        for _ in range(40):
+            await asyncio.sleep(0.05)
+            if st.schedule_get(sid)["last_status"]:
+                break
+    run(fire_once())
+    assert st.schedule_get(sid)["last_status"] == "blocked_config"
+    assert not delegated                       # no tokens spent
+    assert len(sent) == 1 and "paused" in sent[0]
+
+    # second fire in the same episode: no second alert
+    st.db.execute("UPDATE schedules SET next_due=?, last_status=NULL",
+                  (time.time() - 5,))
+    st.db.commit()
+    run(fire_once())
+    assert st.schedule_get(sid)["last_status"] == "blocked_config"
+    assert len(sent) == 1                      # still just the one alert
+
+    # a working key ends the episode: the next fire delegates again
+    _os.environ["K_BC"] = "k"
+    st.db.execute("UPDATE schedules SET next_due=?, last_status=NULL",
+                  (time.time() - 5,))
+    st.db.commit()
+    run(fire_once())
+    assert delegated                           # the fire ran for real
+    assert not st.kv_get("sched_cfg_alert")    # episode cleared
+    import os as _os
+    _os.environ.pop("K_BC", None)
+
+
+def test_weekly_backup_zero_llm_snapshot(tmp_path):
+    """Pass 15.3: the backup job copies the store and memory files with
+    no model call, and keeps only the newest 4 snapshots."""
+    st = Store(str(tmp_path))
+    st.remember("fact", "backup me")
+    (tmp_path / "MEMORY.md").write_text("- a durable note\n")
+    a = bare_agent(st)
+    a.cfg.data_dir = str(tmp_path)
+    a.trace = lambda *x, **k: None
+    run(a._backup_run({"name": "weekly_backup"}))
+    d = tmp_path / "backups"
+    dbs = list(d.glob("solus-*.db"))
+    assert len(dbs) == 1
+    import sqlite3
+    con = sqlite3.connect(dbs[0])
+    assert con.execute("SELECT text FROM memory").fetchone()[0] == "backup me"
+    con.close()
+    assert len(list(d.glob("*-MEMORY.md"))) == 1
+    # retention: a fifth snapshot retires the oldest and its memfiles
+    for i in range(4):
+        time.sleep(1.1)
+        run(a._backup_run({"name": "weekly_backup"}))
+    assert len(list(d.glob("solus-*.db"))) == 4
+    assert len(list(d.glob("*-MEMORY.md"))) == 4

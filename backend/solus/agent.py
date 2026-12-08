@@ -1761,6 +1761,8 @@ class Solus:
                 grace_s=grace)
         else:
             self.store.job_delete("nightly_prune")   # off means off
+        self.store.job_upsert("weekly_backup", cron="30 3 * * 0",
+                              grace_s=86400)
 
     def _job_due(self, job: dict, now: float) -> bool:
         """Interval jobs: due when now - last_run >= interval. Cron jobs:
@@ -1798,7 +1800,8 @@ class Solus:
         pattern generalized to a scheduler table): catch-up after
         downtime, coalesced to one run, overlap-guarded by an in-flight
         flag in kv. No APScheduler, no cron units, no second loop."""
-        handlers = {"nightly_prune": self._nightly_run}
+        handlers = {"nightly_prune": self._nightly_run,
+                    "weekly_backup": self._backup_run}
         for job in self.store.jobs_all():   # a crash leaves no live runner
             self.store.kv_set(f"job_inflight:{job['name']}", "")
         while True:
@@ -1824,6 +1827,45 @@ class Solus:
                 self.store.job_mark(job["name"], now)
                 self.trace("job_fire", job=job["name"])
                 self._spawn(self._job_run(job, fn, flag))
+
+    async def _backup_run(self, job: dict) -> None:
+        """Weekly zero-LLM housekeeping (pass 15.3): a consistent copy of
+        the sqlite store and the memory files under data/backups/, kept
+        to the newest 4 snapshots. A fresh read connection, never the
+        guarded live one."""
+        import shutil
+        import sqlite3
+        from . import memfiles
+        try:
+            d = os.path.join(self.cfg.data_dir, "backups")
+            os.makedirs(d, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            dst = os.path.join(d, f"solus-{stamp}.db")
+            src = sqlite3.connect(
+                os.path.join(self.cfg.data_dir, "solus.db"))
+            try:
+                out = sqlite3.connect(dst)
+                try:
+                    src.backup(out)
+                finally:
+                    out.close()
+            finally:
+                src.close()
+            for f in memfiles.FILES.values():
+                p = os.path.join(self.cfg.data_dir, f)
+                if os.path.isfile(p):
+                    shutil.copy2(p, os.path.join(d, f"{stamp}-{f}"))
+            dbs = sorted(f for f in os.listdir(d)
+                         if f.startswith("solus-") and f.endswith(".db"))
+            for old in dbs[:-4]:
+                stem = old[len("solus-"):-len(".db")]
+                os.unlink(os.path.join(d, old))
+                for f in os.listdir(d):
+                    if f.startswith(stem + "-"):   # its memory files too
+                        os.unlink(os.path.join(d, f))
+            self.trace("weekly_backup", file=os.path.basename(dst))
+        except Exception as e:
+            self.trace("weekly_backup_error", err=str(e)[:120])
 
     async def _nightly_run(self, job: dict) -> None:
         """Z: nightly retention prune body, now one job on the scheduler
@@ -2184,6 +2226,26 @@ class Solus:
                 print(f"[reminder] {e}", flush=True)
             await asyncio.sleep(self.cfg.reminder_poll)
 
+    def _schedule_config_dead(self) -> bool:
+        """A scheduled fire must not burn tokens against a config that
+        cannot answer (pass 15.2): nothing enabled with a key at all, or
+        every candidate benched for rejected creds or quota (those
+        cooldowns run for hours, so waiting out the slot is pointless)."""
+        llm = getattr(self, "llm", None)
+        if llm is None:
+            return False                # a bare test object never blocks
+        cand = [p for p in llm.cfg.providers
+                if p.enabled and (p.api_key() or p.keyless)]
+        if not cand:
+            return True
+        now = time.time()
+        for p in cand:
+            if llm._down_until.get(p.name, 0) <= now:
+                return False            # someone can be asked right now
+            if "disabled" not in str(llm._down_reason.get(p.name, "")):
+                return False            # a transient cool-off, not config
+        return True
+
     async def _schedule_loop(self) -> None:
         """One scheduler for reminders and schedules: fires whatever is
         due, then sleeps until the nearest next_run_at (30s cap so a job
@@ -2220,7 +2282,22 @@ class Solus:
                             elif _usage.paused_for(self.store, False):
                                 status = "paused"
                                 self.trace("schedule_paused_budget", id=sid)
+                            elif self._schedule_config_dead():
+                                # one alert per outage episode, no tokens
+                                status = "blocked_config"
+                                self.trace("schedule_blocked_config", id=sid)
+                                if not self.store.kv_get("sched_cfg_alert"):
+                                    self.store.kv_set("sched_cfg_alert", "1")
+                                    await self.tg.send(
+                                        "Scheduled jobs are paused: no "
+                                        "provider can answer (missing or "
+                                        "rejected key). Fix the config; "
+                                        "they resume on their own.")
                             else:
+                                if self.store.kv_get("sched_cfg_alert"):
+                                    # config is live again: the episode ends
+                                    self.store.kv_set("sched_cfg_alert", "")
+                                    self.trace("schedule_config_recovered")
                                 tid, fresh = await self._delegate_fresh(
                                     f"Schedule: {r['text'][:60]}",
                                     r["text"] + "\n\nThis is a scheduled "
