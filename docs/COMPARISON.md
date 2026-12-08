@@ -8,13 +8,13 @@ Solus is a single-owner, chat-first agent: one chat, free models only, no hostin
 
 ## Overall pick
 
-- **Net, Solus is behind the strongest agents on the weighted rows, because the best agent per row is taken from a large field. It is ahead of every agent checked on the free-model and memory-correctness rows, and its gaps are concentrated in safety and everyday tools.** Weighted over 108 relevant rows (total weight 227): Solus ahead 17, tie 127, another agent ahead 83. Scoring a tie as half, Solus gets 35 out of 100 against the best-of-field on each row (a score of 50 would mean even with it). On the 36 weight-3 rows: Solus ahead 3, tie 21, other ahead 12.
-- **Closest peers in kind:** Iva (smixs/iva-agent, Telegram personal assistant) and Bryti (WhatsApp and Telegram colleague agent). Iva is ahead on Google Workspace, voice notes, photos and rollup memory. Bryti is ahead on having WhatsApp. Neither handles free-tier limits, and neither was found to verify what its memory or worker reports claim.
+- **Net, Solus is behind the strongest agents on the weighted rows, because the best agent per row is taken from a large field. It is ahead of every agent checked on the free-model rows, ties Nod on memory correctness, and its gaps are concentrated in safety and everyday tools.** Weighted over 108 relevant rows (total weight 227): Solus ahead 17, tie 127, another agent ahead 83. Scoring a tie as half, Solus gets 35 out of 100 against the best-of-field on each row (a score of 50 would mean even with it). On the 36 weight-3 rows: Solus ahead 3, tie 21, other ahead 12.
+- **Closest peers in kind:** Iva (smixs/iva-agent, Telegram personal assistant) and Bryti (WhatsApp and Telegram colleague agent). Iva is ahead on Google Workspace, voice notes, photos and rollup memory. Bryti is ahead on having WhatsApp. Neither handles free-tier limits.
 - **Nod (n8n-io/nod)** is the closest design peer to Solus: owner-message-only memory with status, source and support quote, vault-injected secrets, container isolation with keys kept in the server process, and published evals. It is ahead on shell isolation and on test evidence; Solus is ahead on free-model operation and lightweight hosting. **OpenHands (SDK)**, Syne and humux have the better shell guards.
 - **Hermes** is still the most complete agent overall, but most of its lead is gateway, ecosystem and multi-user breadth that Solus is not trying to have. On weight-3 rows its real lead over Solus is shell safety, secret redaction, in-loop compaction and tool breadth.
 - **NullClaw** is the best reference for the shell sandbox gap. **Instinct** (observable behaviour only) is ahead on 4 checks Solus fails or lacks: memory write reliability, stale-date handling, watches and mail/calendar tools.
 - Weighted wins by agent (rows where it is ahead of Solus): Hermes 34, Instinct 11, Iva 8, ZeroClaw 7, NullClaw 5, OpenClaw 5, OpenHands 3, Bryti 3, goose 2, Nod 2, NanoClaw 1, AstrBot 1, nanobot 1.
-- Unweighted, for reference, over all {n} rows: Solus ahead {tally['S']}, tie {tally['T']}, other ahead {tally['O']}, not comparable {tally['N']}.
+- Unweighted, for reference, over all 129 rows: Solus ahead 8, tie 58, other ahead 54, not comparable 9.
 
 ## Solus strengths and weaknesses for this job
 
