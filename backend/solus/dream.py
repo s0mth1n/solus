@@ -23,6 +23,7 @@ KV_DAY = "dream_last_day"
 KV_CURSOR = "dream_cursor"      # highest daily_notes.id already reviewed
 MAX_ADD = 5
 MAX_DROP = 5
+MAX_PEOPLE = 5
 MAX_FACT = 240
 KINDS = ("fact", "preference", "project", "note", "lesson")
 
@@ -31,9 +32,13 @@ SYSTEM = (
     "notes and tentative memories, reply with ONLY a JSON object: "
     '{"add": [{"kind": "fact|preference|project|lesson", "text": "..."}], '
     '"drop": [ids of tentative memories that are wrong, stale or '
-    "duplicates]}. Add only durable things the owner said or clearly "
-    "showed. At most 5 adds and 5 drops. Nothing to change: "
-    '{"add": [], "drop": []}.')
+    'duplicates], "people": [{"name": "...", "relation": "...", '
+    '"notes": "..."}]}. Add only durable things the owner said or clearly '
+    "showed. People: one entry per named person who matters to the owner "
+    "(relation like sister, colleague, flatmate; notes one short phrase). "
+    "Skip people already in the known list unless you have something new. "
+    "At most 5 adds, 5 drops, 5 people. Nothing to change: "
+    '{"add": [], "drop": [], "people": []}.')
 
 
 def schema() -> list:
@@ -52,7 +57,7 @@ def _lst(v) -> list:
 
 def parse_proposal(text) -> dict:
     """Tolerant JSON read; anything unusable becomes an empty proposal."""
-    empty = {"add": [], "drop": []}
+    empty = {"add": [], "drop": [], "people": []}
     t = (text or "").strip()
     m = re.search(r"\{.*\}", t, re.S)
     if not m:
@@ -79,7 +84,19 @@ def parse_proposal(text) -> dict:
             drops.append(d)
         elif isinstance(d, str) and d.isdigit() and int(d) >= 1:
             drops.append(int(d))
-    return {"add": adds[:MAX_ADD], "drop": drops[:MAX_DROP]}
+    people = []
+    for p in _lst(obj.get("people")):
+        if not isinstance(p, dict):
+            continue
+        name = " ".join(str(p.get("name") or "").split())[:80]
+        if len(name) < 2:
+            continue
+        people.append({
+            "name": name,
+            "relation": " ".join(str(p.get("relation") or "").split())[:120],
+            "notes": " ".join(str(p.get("notes") or "").split())[:300]})
+    return {"add": adds[:MAX_ADD], "drop": drops[:MAX_DROP],
+            "people": people[:MAX_PEOPLE]}
 
 
 def _tentative(store, limit: int = 40) -> list:
@@ -106,10 +123,13 @@ def _recent_notes(store, days: int = 3, limit: int = 40) -> list:
 def apply_proposal(store, prop: dict, source_message_id=None) -> dict:
     """Append-only: new facts are tentative, tagged agent-trust and tied to
     the newest message seen; stale tentative ones are retired (superseded),
-    never deleted or rewritten, and confirmed or pinned rows are untouched."""
+    never deleted or rewritten, and confirmed or pinned rows are untouched.
+    People merge into the structured people table, agent-trust: an
+    owner-said relation already there is never overwritten."""
     added = dropped = 0
     prop = {"add": list(prop.get("add") or [])[:MAX_ADD],
-            "drop": list(prop.get("drop") or [])[:MAX_DROP]}   # own caps
+            "drop": list(prop.get("drop") or [])[:MAX_DROP],
+            "people": list(prop.get("people") or [])[:MAX_PEOPLE]}
     for a in prop["add"]:
         if store.remember(a["kind"], a["text"], status="tentative",
                           source="dream", trust="agent",
@@ -121,7 +141,13 @@ def apply_proposal(store, prop: dict, source_message_id=None) -> dict:
             "AND pinned=0 AND superseded_by IS NULL", (mid,)).fetchone()
         if row and store.supersede(mid, 0):
             dropped += 1
-    return {"added": added, "dropped": dropped}
+    people = 0
+    for p in prop["people"]:
+        if store.people_upsert(p["name"], p.get("relation") or "",
+                               p.get("notes") or "", trust="agent",
+                               source="dream"):
+            people += 1
+    return {"added": added, "dropped": dropped, "people": people}
 
 
 async def dream(store, chat, today: str | None = None) -> dict:
@@ -143,10 +169,13 @@ async def dream(store, chat, today: str | None = None) -> dict:
         # arrive later the same day still get reviewed
         return {"ran": False, "why": "nothing_to_review"}
     tent = _tentative(store)
+    known = store.people_render(limit=30, chars=1200)
     body = "Daily notes:\n" + "\n".join(
         f"{r['day']}: {r['text']}" for r in notes) \
         + "\n\nTentative memories:\n" + "\n".join(
         f"[{r['id']}] {r['kind']}: {r['text']}" for r in tent)
+    if known:
+        body += "\n\nKnown people:\n" + known
     try:
         reply = await chat([{"role": "system", "content": SYSTEM},
                             {"role": "user", "content": body}])

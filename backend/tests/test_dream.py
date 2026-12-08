@@ -28,7 +28,8 @@ def test_parse_proposal_tolerant():
                          "text": "likes tea in the morning"}]
     assert p["drop"] == [3, 4]
     for bad in ("", None, "no json", "{oops", "[1,2]", '{"add":5}'):
-        assert dr.parse_proposal(bad) == {"add": [], "drop": []}
+        assert dr.parse_proposal(bad) == {"add": [], "drop": [],
+                                          "people": []}
 
 
 def test_parse_caps_and_cleans():
@@ -55,7 +56,7 @@ def test_dream_adds_tentative_and_drops_only_tentative(tmp_path):
                                  ids["stale guess"], 999]})
     chat, calls = chatter(reply)
     r = run(dr.dream(st, chat, today="2026-12-06"))
-    assert r == {"ran": True, "added": 1, "dropped": 1}
+    assert r == {"ran": True, "added": 1, "dropped": 1, "people": 0}
     rows = {x["text"]: x["status"] for x in
             st.db.execute("SELECT text, status FROM memory")}
     assert rows["confirmed thing stays"] == "confirmed"
@@ -104,7 +105,7 @@ def test_garbage_reply_changes_nothing(tmp_path):
     st.daily_note_add("a note")
     chat, _ = chatter("I could not decide.")
     r = run(dr.dream(st, chat, today="d1"))
-    assert r == {"ran": True, "added": 0, "dropped": 0}
+    assert r == {"ran": True, "added": 0, "dropped": 0, "people": 0}
     assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 1
 
 

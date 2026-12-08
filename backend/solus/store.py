@@ -113,6 +113,19 @@ CREATE TABLE IF NOT EXISTS memory (
   superseded_by INTEGER      -- null = live; id of the newer fact; 0 = retired
 );
 
+CREATE TABLE IF NOT EXISTS people (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,        -- one row per person, matched case-insensitively
+  relation TEXT,             -- sister, colleague, flatmate...
+  notes TEXT,                -- merged short notes, newest appended
+  trust TEXT,                -- owner | agent | peer (who vouched for it)
+  source TEXT,               -- dream | chat | import
+  created REAL NOT NULL,
+  updated REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_people_name
+  ON people(name COLLATE NOCASE);
+
 CREATE TABLE IF NOT EXISTS summary_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session TEXT NOT NULL,
@@ -1052,6 +1065,67 @@ class Store:
         if norm and supersede_old:
             self.supersede(supersede_old, cur.lastrowid)
         return cur.lastrowid
+
+    # ---- people (pass 14.1): one structured row per person ----
+
+    _TRUST_RANK = {"peer": 0, "web": 0, "agent": 1, "owner": 2}
+
+    def people_upsert(self, name: str, relation: str = "",
+                      notes: str = "", trust: str = "agent",
+                      source: str = "dream") -> int:
+        """Insert a new person or merge into the existing row: a nonempty
+        new relation wins, a new note is appended (never duplicated),
+        and trust only upgrades. Returns the row id, 0 for no name."""
+        name = " ".join((name or "").split())[:80]
+        if not name:
+            return 0
+        row = self.db.execute(
+            "SELECT * FROM people WHERE name=? COLLATE NOCASE",
+            (name,)).fetchone()
+        now = time.time()
+        trust = trust if trust in self._TRUST_RANK else "agent"
+        if row is None:
+            cur = self.db.execute(
+                "INSERT INTO people(name, relation, notes, trust, source,"
+                " created, updated) VALUES (?,?,?,?,?,?,?)",
+                (name, (relation or "")[:120], (notes or "")[:600],
+                 trust, source, now, now))
+            self.db.commit()
+            return cur.lastrowid
+        rel = (relation or "").strip()[:120] or row["relation"]
+        old = row["notes"] or ""
+        add = (notes or "").strip()[:600]
+        merged = old
+        if add and add.lower() not in old.lower():
+            merged = (old + "; " + add).strip("; ")[:1200]
+        if self._TRUST_RANK.get(row["trust"], 1) \
+                >= self._TRUST_RANK[trust]:
+            trust = row["trust"]            # never a downgrade
+        self.db.execute(
+            "UPDATE people SET relation=?, notes=?, trust=?, updated=?"
+            " WHERE id=?", (rel, merged, trust, now, row["id"]))
+        self.db.commit()
+        return row["id"]
+
+    def people_list(self, limit: int = 100) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM people ORDER BY updated DESC LIMIT ?",
+            (int(limit),))]
+
+    def people_delete(self, pid: int) -> bool:
+        cur = self.db.execute("DELETE FROM people WHERE id=?", (int(pid),))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    def people_render(self, limit: int = 12, chars: int = 800) -> str:
+        """One line per person for the prompt, newest first, hard-capped."""
+        lines = []
+        for r in self.people_list(limit):
+            rel = f" ({r['relation']})" if r["relation"] else ""
+            note = f": {r['notes']}" if r["notes"] else ""
+            lines.append(f"- {r['name']}{rel}{note}")
+        out = "\n".join(lines)
+        return out[:chars].rsplit("\n", 1)[0] if len(out) > chars else out
 
     def supersede(self, old_id: int, new_id: int = 0) -> bool:
         """Retire a fact without deleting it (0 = no successor). Pinned
