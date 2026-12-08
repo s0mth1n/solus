@@ -594,6 +594,7 @@ class Solus:
         from . import modelcaps
         self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
         self._spawn(self._probe_model_caps())
+        self._loop = asyncio.get_running_loop()
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
         loops = [self._alive_loop(), self._poll_loop(),
@@ -2338,9 +2339,44 @@ class Solus:
             time.sleep(2)
             hb = self._loop_hb
             now = time.monotonic()
-            if not hb or now - hb <= self._loop_lag_limit:
-                continue
             if now - last_dump <= 30:
+                continue
+            fresh = bool(hb) and now - hb <= self._loop_lag_limit
+            if fresh:
+                # turn stale, loop fresh: the turn task is being starved,
+                # not frozen (dogfood run9) - dump each task's await
+                # stack so the starving point is named
+                started = getattr(self, "_turn_started", None)
+                if not started:
+                    continue
+                cap = float(getattr(self.cfg, "front_timeout", 240))
+                stale = now - getattr(self, "_turn_progress", started)
+                if stale <= cap + 45:
+                    continue
+                last_dump = now
+                self.trace("turn_stale_loop_fresh", stale_s=round(stale))
+                loop = getattr(self, "_loop", None)
+
+                def _dump_tasks():
+                    try:
+                        with open(path, "a", encoding="utf-8") as f:
+                            f.write(f"\n=== turn stale {stale:.0f}s, "
+                                    f"loop fresh, at "
+                                    f"{time.strftime('%Y-%m-%d %H:%M:%S')}"
+                                    f" ===\n")
+                            for t in asyncio.all_tasks():
+                                f.write(f"\n--- {t.get_name()} "
+                                        f"done={t.done()} ---\n")
+                                t.print_stack(file=f, limit=12)
+                    except OSError:
+                        pass
+                try:
+                    if loop is not None:
+                        loop.call_soon_threadsafe(_dump_tasks)
+                except Exception:
+                    pass
+                continue
+            if not hb:
                 continue
             last_dump = now
             self.trace("loop_lag", lag_s=round(now - hb))

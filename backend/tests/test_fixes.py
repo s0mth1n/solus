@@ -7122,3 +7122,46 @@ def test_long_chat_memory_write_shape(tmp_path):
     assert len([t for t in texts if "B-roll" in t]) == 1
     assert any("dentist" in t for t in texts)
     assert any("tablecraft" in t for t in texts)
+
+
+def test_loop_watchdog_dumps_task_stacks_when_turn_starves(tmp_path):
+    """dogfood run9: the loop stayed fresh (heartbeat fine) while the
+    turn starved 800s past its cap. The watchdog thread now also fires
+    on a stale turn with a fresh loop and dumps per-task stacks."""
+    import threading
+    app, srv = make_app(tmp_path, {"front": ["hi"]})
+    app._loop_lag_limit = 2.0
+    app._loop_hb = time.monotonic()          # loop fresh
+    app._turn_started = time.monotonic() - 300
+    app._turn_progress = time.monotonic() - 300   # turn way past cap
+    app.cfg.front_timeout = 5
+    async def noop():
+        await asyncio.sleep(0.1)
+    app._loop = asyncio.new_event_loop()
+    import threading as _th
+
+    def run_loop():
+        asyncio.set_event_loop(app._loop)
+        app._loop.create_task(app._loop_heartbeat_loop())
+        app._loop.run_forever()
+    lp = _th.Thread(target=run_loop, daemon=True)
+    lp.start()
+    t = threading.Thread(target=app._loop_watchdog_thread, daemon=True)
+    t.start()
+    path = os.path.join(app.cfg.data_dir, "loopdump.log")
+    deadline = time.time() + 10
+    body = ""
+    while time.time() < deadline:
+        if os.path.exists(path):
+            body = open(path).read()
+            if "turn stale" in body:
+                break
+        time.sleep(0.1)
+    app._stopping = True
+    time.sleep(1.2)                      # let the heartbeat task exit
+    app._loop.call_soon_threadsafe(app._loop.stop)
+    t.join(timeout=5)
+    lp.join(timeout=5)
+    assert "turn stale" in body and "loop fresh" in body
+    log = open(app._log_path).read()
+    assert "turn_stale_loop_fresh" in log
