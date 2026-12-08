@@ -239,3 +239,112 @@ def test_streamed_reasoning_shapes_emit_events_and_trace(tmp_path):
     ev, kw = [t for t in tr if t[0] == "llm_stream_keys"][0]
     assert kw["include_reasoning"] is True and kw["shapes"]
     assert "Think" not in repr(kw)
+
+
+# ---------- hedged front start + first-byte timeout (benchmark 2) ----------
+
+def _hedge_llm(tmp_path, fb=18.0):
+    os.environ["K_ONE"] = "x"
+    os.environ["K_TWO"] = "y"
+    cfg = Config(
+        telegram_token_env="T", allowed_users=[1],
+        providers=[
+            Provider(name="one", base_url="http://one.local/v1",
+                     api_key_env="K_ONE", model="m1",
+                     first_byte_timeout=fb),
+            Provider(name="two", base_url="http://two.local/v1",
+                     api_key_env="K_TWO", model="m2",
+                     first_byte_timeout=fb),
+        ],
+        data_dir=str(tmp_path),
+    )
+    return LLM(cfg)
+
+
+def test_hedge_first_valid_byte_wins_loser_cancelled(tmp_path):
+    """benchmark 2: two healthy providers start together; the slow one's
+    answer never lands and its stream is cancelled."""
+    import asyncio
+    import httpx
+
+    async def handler(request):
+        host = request.url.host
+        if host == "one.local":
+            await asyncio.sleep(3)          # slow: must lose the race
+            return httpx.Response(
+                200, text=_sse([{"content": "slow answer"}]),
+                headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200, text=_sse([{"content": "fast "}, {"content": "answer"}]),
+            headers={"content-type": "text/event-stream"})
+    llm = _hedge_llm(tmp_path)
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    deltas = []
+    t0 = __import__("time").monotonic()
+    out = asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                               hedge=True, _on_delta=deltas.append))
+    dt = __import__("time").monotonic() - t0
+    assert out["content"] == "fast answer"
+    assert llm.last_served == "two"
+    assert dt < 2.5                          # never waited on the loser
+    assert "".join(deltas) == "fast answer"  # winner's stream, once, in order
+    # the loser carries no failure mark: it was simply slower
+    assert "two" not in llm._down_until or \
+        llm._down_until.get("two", 0) < __import__("time").time()
+
+
+def test_first_byte_timeout_cuts_a_dead_server(tmp_path):
+    """benchmark 2: a server that accepts and never answers is cut at the
+    first-byte deadline, independent of the whole-call timeout."""
+    import asyncio
+    import httpx
+
+    async def handler(request):
+        await asyncio.sleep(5)              # a dead-server hang
+        return httpx.Response(
+            200, text=_sse([{"content": "too late"}]),
+            headers={"content-type": "text/event-stream"})
+    llm = _hedge_llm(tmp_path, fb=0.4)
+    # one provider only: the first-byte clock applies to solo front calls
+    llm.cfg.providers = llm.cfg.providers[:1]
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    t0 = __import__("time").monotonic()
+    try:
+        asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                             hedge=True, _on_delta=lambda t: None))
+        raised = None
+    except Exception as e:
+        raised = e
+    dt = __import__("time").monotonic() - t0
+    from solus.llm import AllProvidersDown
+    assert isinstance(raised, AllProvidersDown)
+    # two attempts (the chain's one bounded same-model retry), each cut
+    # at the 0.4s first-byte deadline - never the 120s whole-call cap
+    assert dt < 7
+
+
+def test_hedge_both_dead_walks_on_to_the_rest(tmp_path):
+    """benchmark 2: both hedged providers missing the first-byte window
+    cool down and the chain continues with the next provider."""
+    import asyncio
+    import httpx
+    os.environ["K_THREE"] = "z"
+    llm = _hedge_llm(tmp_path, fb=0.3)
+    llm.cfg.providers.append(Provider(
+        name="three", base_url="http://three.local/v1",
+        api_key_env="K_THREE", model="m3", first_byte_timeout=0.3))
+
+    async def handler(request):
+        if request.url.host == "three.local":
+            return httpx.Response(
+                200, text=_sse([{"content": "third answered"}]),
+                headers={"content-type": "text/event-stream"})
+        await asyncio.sleep(5)
+        return httpx.Response(200, text=_sse([{"content": "late"}]),
+                              headers={"content-type": "text/event-stream"})
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    out = asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                               hedge=True, _on_delta=lambda t: None))
+    assert out["content"] == "third answered"
+    assert llm.last_served == "three"
+    assert "one" in llm._down_reason and "two" in llm._down_reason

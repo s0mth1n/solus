@@ -560,12 +560,159 @@ class LLM:
                 lines.append(f"{p.name}: ready ({p.model})")
         return lines
 
+    async def _call_timed(self, p: Provider, send: list,
+                          tools: list | None, max_tokens: int | None,
+                          on_delta=None,
+                          fb: asyncio.Event | None = None) -> dict:
+        """One provider call under two clocks (benchmark 2): the whole-call
+        cap (p.timeout + grace) and a first-byte deadline
+        (p.first_byte_timeout) that cancels a call whose server never
+        starts answering, independent of how long a healthy stream may
+        run."""
+        fb = fb or asyncio.Event()
+        fired = {"fb": False}
+        gate = (self._inflight.setdefault(
+            p.name, asyncio.Semaphore(p.max_inflight))
+            if p.max_inflight else contextlib.nullcontext())
+        await self._pace(p)
+
+        async def _fb_watch(call_task):
+            try:
+                await asyncio.wait_for(fb.wait(), p.first_byte_timeout)
+            except asyncio.TimeoutError:
+                fired["fb"] = True
+                call_task.cancel()
+            except asyncio.CancelledError:
+                pass                    # the call answered; stand down
+
+        async with self._sem, gate:
+            call_task = asyncio.create_task(self._call(
+                p, send, tools, max_tokens, on_delta=on_delta,
+                first_byte=fb))
+            wd = asyncio.create_task(_fb_watch(call_task))
+            try:
+                return await asyncio.wait_for(
+                    call_task, timeout=p.timeout + _CALL_GRACE)
+            except asyncio.CancelledError:
+                if fired["fb"]:
+                    # the first-byte watchdog's cancel reads as a
+                    # CancelledError out of wait_for: re-raise it as the
+                    # timeout it is, so the chain's failover handling
+                    # treats it like any other dead server
+                    raise asyncio.TimeoutError(
+                        f"{p.name}: no first byte in "
+                        f"{p.first_byte_timeout}s")
+                raise
+            finally:
+                wd.cancel()
+
+    def _succeed(self, p: Provider, out: dict, send: list) -> dict:
+        """The success accounting every winning call gets."""
+        self._record_usage(p, out, send)
+        self._empties_seen = 0
+        self._fails.pop(p.name, None)   # success resets the ladder
+        self.__dict__.get("_bg_fails", {}).pop(p.name, None)
+        self._learn_ok(p)
+        self.last_served = p.name
+        self.last_account = p.account or p.api_key_env
+        self.last_usage = _usage_of(out, p)
+        self.last_reasoning = out.get("reasoning") or ""
+        self.last_reasoning_ms = int(out.get("reasoning_ms") or 0)
+        return out
+
+    async def _hedged(self, p1: Provider, p2: Provider, messages: list,
+                      tools: list | None, max_tokens: int | None,
+                      on_delta=None):
+        """Benchmark 2: hedge a front call across the first two healthy
+        providers - both start, the first VALID first byte wins, the
+        loser is cancelled. Deltas buffer until the winner is known, so
+        the app stream never doubles. Returns (out, winner) or None when
+        neither answered in time (both cool down; the caller walks on)."""
+        state = {"winner": None}
+        bufs: dict[str, list] = {p1.name: [], p2.name: []}
+
+        def mk(p):
+            def d(piece):
+                w = state["winner"]
+                if w is None:
+                    bufs[p.name].append(piece)
+                elif w == p.name and on_delta:
+                    try:
+                        on_delta(piece)
+                    except Exception:
+                        pass
+            return d
+
+        fbs: dict[str, asyncio.Event] = {}
+        tasks: dict[str, asyncio.Task] = {}
+        sends: dict[str, list] = {}
+        for p in (p1, p2):
+            win = p.context or DEFAULT_CONTEXT
+            send = _with_flush_note(messages, win)
+            if win:
+                send, _ = _fit_messages(send, tools,
+                                        max_tokens or p.max_tokens, win)
+            sends[p.name] = send
+            fbs[p.name] = asyncio.Event()
+            tasks[p.name] = asyncio.create_task(self._call_timed(
+                p, send, tools, max_tokens, mk(p), fbs[p.name]))
+        deadline = time.monotonic() + max(p1.first_byte_timeout,
+                                          p2.first_byte_timeout) + 2
+        while state["winner"] is None:
+            for name, ev in fbs.items():
+                if ev.is_set() and not tasks[name].done():
+                    state["winner"] = name
+                    break
+            if state["winner"] is None:
+                # a call that FINISHED before the poll also had bytes
+                done_ok = [n for n, t in tasks.items()
+                           if t.done() and not t.cancelled()
+                           and t.exception() is None]
+                if done_ok:
+                    state["winner"] = done_ok[0]
+            if state["winner"] or all(t.done() for t in tasks.values()) \
+                    or time.monotonic() > deadline:
+                break
+            await asyncio.sleep(0.02)
+        w = state["winner"]
+        if w is None:
+            for t in tasks.values():
+                t.cancel()
+            await asyncio.gather(*tasks.values(), return_exceptions=True)
+            for p in (p1, p2):
+                t = tasks[p.name]
+                if t.cancelled() or not t.done() \
+                        or t.exception() is not None:
+                    self._fail(p, "5xx")
+                    self._down_reason[p.name] = "no first byte in time"
+            return None
+        lw = p2.name if w == p1.name else p1.name
+        tasks[lw].cancel()
+        await asyncio.gather(tasks[lw], return_exceptions=True)
+        if on_delta:
+            for piece in bufs[w]:
+                try:
+                    on_delta(piece)
+                except Exception:
+                    pass
+        bufs[w].clear()
+        try:
+            out = await tasks[w]
+        except Exception:
+            return None            # winner died mid-stream: walk the chain
+        if not (out.get("content") or "").strip() \
+                and not out.get("tool_calls"):
+            return None
+        winner = p1 if w == p1.name else p2
+        return self._succeed(winner, out, sends[w]), winner.name
+
     async def chat(self, messages: list, tools: list | None = None,
                    max_tokens: int | None = None,
                    needs_vision: bool = False,
                    light: bool = False,
                    background: bool = False,
                    task: str | None = None,
+                   hedge: bool = False,
                    _on_delta=None) -> dict:
         """task names an auxiliary job (title, compression, memory,
         heartbeat, watch, steering): when the owner set a provider and
@@ -577,18 +724,20 @@ class LLM:
                 aux.get("model_id") or None)
             try:
                 return await self._chat(messages, tools, max_tokens,
-                                        needs_vision, light, background, _on_delta)
+                                        needs_vision, light, background,
+                                        _on_delta, hedge=hedge)
             finally:
                 WORKER_PREF.reset(t1); WORKER_MODEL.reset(t2)
         return await self._chat(messages, tools, max_tokens, needs_vision,
-                                light, background, _on_delta)
+                                light, background, _on_delta, hedge=hedge)
 
     async def _chat(self, messages: list, tools: list | None = None,
                     max_tokens: int | None = None,
                     needs_vision: bool = False,
                     light: bool = False,
                     background: bool = False,
-                    _on_delta=None) -> dict:
+                    _on_delta=None,
+                    hedge: bool = False) -> dict:
         """Return the assistant message dict {content, tool_calls?}. Raises
         AllProvidersDown when every provider is cooling off or failing.
         A reasoning model can spend a small cap on thinking and return an
@@ -653,6 +802,28 @@ class LLM:
             free = [soonest]
         providers = free + [p for p in providers if p not in free]
 
+        if hedge and not background and len(providers) >= 2 \
+                and providers[0].light == providers[1].light:
+            # benchmark 2: the front races its first two healthy
+            # providers of the SAME tier (a light fallback never steals a
+            # complex turn); the first valid first byte serves the turn
+            res = await self._hedged(providers[0], providers[1],
+                                     messages, tools, cap0, _on_delta)
+            if res is not None:
+                return res[0]
+            providers = providers[2:]
+            if not providers:
+                soonest = min(
+                    self.cfg.providers,
+                    key=lambda p: self._down_until.get(p.name, 0),
+                    default=None)
+                wait = max(
+                    (self._down_until.get(soonest.name, 0)
+                     - time.time()), 5) if soonest else 30
+                raise AllProvidersDown(
+                    wait, provider=soonest.name if soonest else "",
+                    model=soonest.model if soonest else "")
+
         last_err: Exception | None = None
         for p in providers:
             boosted = False
@@ -682,10 +853,17 @@ class LLM:
                         # drip-feeding stream resets httpx's read
                         # timeout on every chunk and can hang a turn
                         # forever (dogfood 12-08: 15 min, no watchdog)
-                        out = await asyncio.wait_for(
-                            self._call(p, send, tools, max_tokens,
-                                       on_delta=_on_delta),
-                            timeout=p.timeout + _CALL_GRACE)
+                        if hedge and not background:
+                            # front calls also carry a first-byte
+                            # deadline (benchmark 2)
+                            out = await self._call_timed(
+                                p, send, tools, max_tokens,
+                                on_delta=_on_delta)
+                        else:
+                            out = await asyncio.wait_for(
+                                self._call(p, send, tools, max_tokens,
+                                           on_delta=_on_delta),
+                                timeout=p.timeout + _CALL_GRACE)
                     self._record_usage(p, out, send)
                     self._empties_seen = 0
                     self._fails.pop(p.name, None)   # success resets the ladder
@@ -1053,10 +1231,11 @@ class LLM:
         return out
 
     async def _call(self, p: Provider, messages: list, tools: list | None,
-                    max_tokens: int | None, on_delta=None) -> dict:
+                    max_tokens: int | None, on_delta=None,
+                    first_byte: asyncio.Event | None = None) -> dict:
         if on_delta is not None:
             return await self._call_stream(p, messages, tools, max_tokens,
-                                           on_delta)
+                                           on_delta, first_byte=first_byte)
         messages = self._egress(messages)
         body = {
             "model": self._model_of(p),
@@ -1077,6 +1256,9 @@ class LLM:
             json=body,
             timeout=p.timeout,
         )
+        if r.status_code == 200 and first_byte is not None \
+                and not first_byte.is_set():
+            first_byte.set()              # TTFB: the hedge race reads this
         if r.status_code == 429:
             raise _RateLimited(p.name, retry_after=_retry_after_secs(r))
         if r.status_code == 402:
@@ -1127,7 +1309,8 @@ class LLM:
 
     async def _call_stream(self, p: Provider, messages: list,
                            tools: list | None, max_tokens: int | None,
-                           on_delta) -> dict:
+                           on_delta,
+                           first_byte: asyncio.Event | None = None) -> dict:
         """SSE chat completions: the same request with stream=true, content
         chunks passed to on_delta as they land, the final message assembled
         and returned exactly as _call does."""
@@ -1158,6 +1341,9 @@ class LLM:
                 | {"Content-Type": "application/json"},
                 json=body,
                 timeout=p.timeout) as r:
+            if r.status_code == 200 and first_byte is not None \
+                    and not first_byte.is_set():
+                first_byte.set()          # TTFB: the hedge race reads this
             if r.status_code != 200:
                 text = (await r.aread()).decode("utf-8", "replace")
                 if r.status_code == 429:

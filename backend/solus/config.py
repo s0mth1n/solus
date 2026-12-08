@@ -19,6 +19,7 @@ class Provider:
     cooldown_429: int = 60      # seconds to skip this provider after a 429
     cooldown_5xx: int = 30
     timeout: int = 120
+    first_byte_timeout: int = 18   # front calls: dead-server cutoff (B2)
     light: bool = False         # aux model: internal calls only (AA)
     rpm: int = 0                # free-tier pace limit; 0 = unlimited
     tpm: int = 0                # tokens/minute budget; 0 = unlimited

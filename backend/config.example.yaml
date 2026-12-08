@@ -55,6 +55,10 @@ providers:
     vision: true                           # accepts image input
     rpm: 0                                 # no published cap; pace is learned
     cooldown_429: 60
+    timeout: 120
+    first_byte_timeout: 18
+    timeout: 180                  # whole-call cap, seconds (streams reset httpx's read clock)
+    first_byte_timeout: 20        # front calls: a server that never starts answering is cut here
 
   # WORKERS + BACKGROUND: NIM two-account pool (~80 RPM combined). 429s
   # rotate to the other account and cool down per key, honoring Retry-After.
@@ -69,6 +73,8 @@ providers:
     rpm: 35                                # headroom under the tier
     account: nim-personal                  # quota group: one 40 RPM tier per key
     cooldown_429: 60
+    timeout: 120
+    first_byte_timeout: 18
   - name: nim-skills                       # second account (skills-test key)
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY_2
@@ -78,6 +84,8 @@ providers:
     rpm: 35
     account: nim-skills-test
     cooldown_429: 60
+    timeout: 120
+    first_byte_timeout: 18
   - name: nim-vision                       # photos: proven vision fallback
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY
@@ -97,6 +105,8 @@ providers:
     rpm: 28                                # headroom under the tier
     tpd: 190000
     cooldown_429: 60
+    timeout: 120
+    first_byte_timeout: 18
   - name: zai-45-flash                     # Z.ai GLM-4.5-Flash: 2 in flight max,
     base_url: https://api.z.ai/api/paas/v4 # reasoning model, no RPM cap published
     api_key_env: ZAI_API_KEY

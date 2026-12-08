@@ -5909,7 +5909,8 @@ class Solus:
                 msg = await self._chat(msgs, tools=tools.filter_tools(
                                           base_front_tools, fc),
                                           needs_vision=needs_vision,
-                                          light=light, _stream_app=True)
+                                          light=light, _stream_app=True,
+                                          hedge=True)
                 self.trace("llm_turn", light=light,
                            provider=self.llm.last_served,
                            account=self.llm.last_account,
@@ -5929,7 +5930,7 @@ class Solus:
                         msg = await self.llm.chat(
                             msgs,
                             tools=tools.filter_tools(base_front_tools, fc),
-                            needs_vision=needs_vision)
+                            needs_vision=needs_vision, hedge=True)
                         break
                     except AllProvidersDown as e2:
                         e = e2

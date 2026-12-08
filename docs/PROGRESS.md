@@ -99,7 +99,7 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 ## Beyond parity (owner directive 12-08, benchmark-approved order)
 | # | Item | Status |
 |---|------|--------|
-| B1 | Worker checkpoint resume (tree persisted at 4-step checkpoints + after tool results; boot resumes with one-line note) | done (pending commit) |
-| B2 | Hedged front start + first-byte timeout + example-config per-provider timeouts | queued |
+| B1 | Worker checkpoint resume (tree persisted at 4-step checkpoints + after tool results; boot resumes with one-line note) | done (ed6db0c) |
+| B2 | Hedged front start + first-byte timeout + example-config per-provider timeouts | done (pending commit) |
 | B3 | Semantic recall lane (all-MiniLM-L6-v2 ONNX, FTS fallback) | queued |
 | B4 | Grouped delegate: shared kv briefcase + sibling STATUS lines, depth 1 | queued |
