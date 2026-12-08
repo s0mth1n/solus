@@ -290,7 +290,18 @@ CREATE TABLE IF NOT EXISTS schedules (
   full_tools INTEGER NOT NULL DEFAULT 0,  -- 1: scheduled worker keeps shell/phone
   fires_today INTEGER NOT NULL DEFAULT 0, -- per-day fire cap bookkeeping
   fires_day TEXT NOT NULL DEFAULT '',
-  fired_pending INTEGER NOT NULL DEFAULT 0 -- one-shot fired, run not done
+  fired_pending INTEGER NOT NULL DEFAULT 0, -- one-shot fired, run not done
+  precheck TEXT NOT NULL DEFAULT '',  -- shell gate: no output = skip the run
+  deliver TEXT NOT NULL DEFAULT 'chat' -- chat, or silent (history only)
+);
+
+CREATE TABLE IF NOT EXISTS schedule_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  schedule_id INTEGER NOT NULL,
+  ts REAL NOT NULL,
+  status TEXT NOT NULL,
+  ms INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS kv (
@@ -2863,7 +2874,7 @@ class Store:
         return self.db.execute(
             "SELECT id, every_seconds, next_due, last_run_at, last_status,"
             " cron, delete_after_run, text, active, creator, full_tools,"
-            " fired_pending FROM schedules WHERE id=?", (sid,)).fetchone()
+            " fired_pending, precheck, deliver FROM schedules WHERE id=?", (sid,)).fetchone()
 
     def schedule_count_active(self) -> int:
         return self.db.execute(
@@ -2888,7 +2899,7 @@ class Store:
     def schedules_due(self, now: float) -> list:
         return self.db.execute(
             "SELECT id, every_seconds, cron, delete_after_run, text,"
-            " full_tools, next_due FROM schedules "
+            " full_tools, next_due, precheck, deliver FROM schedules "
             "WHERE active=1 AND fired_pending=0 AND next_due<=?",
             (now,)).fetchall()
 
@@ -2960,6 +2971,32 @@ class Store:
             (next_due, f"missed {missed_hhmm} (down)", sid))
         self.db.commit()
 
+    def schedule_run_add(self, sid: int, status: str, note: str = "",
+                         ms: int = 0) -> None:
+        """One row per fire: what happened and what it said. Pruned to
+        the newest 50 per schedule."""
+        self.db.execute(
+            "INSERT INTO schedule_runs(schedule_id, ts, status, ms, note)"
+            " VALUES (?,?,?,?,?)", (sid, time.time(), status, ms,
+                                    (note or "")[:300]))
+        self.db.execute(
+            "DELETE FROM schedule_runs WHERE schedule_id=? AND id NOT IN"
+            " (SELECT id FROM schedule_runs WHERE schedule_id=?"
+            " ORDER BY id DESC LIMIT 50)", (sid, sid))
+        self.db.commit()
+
+    def schedule_runs(self, sid: int, n: int = 5) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT ts, status, ms, note FROM schedule_runs"
+            " WHERE schedule_id=? ORDER BY id DESC LIMIT ?", (sid, n))]
+
+    def schedule_set_options(self, sid: int, precheck: str = "",
+                             deliver: str = "chat") -> None:
+        self.db.execute(
+            "UPDATE schedules SET precheck=?, deliver=? WHERE id=?",
+            (precheck, deliver, sid))
+        self.db.commit()
+
     def schedule_status(self, sid: int, status: str) -> None:
         self.db.execute("UPDATE schedules SET last_status=? WHERE id=?",
                         (status, sid))
@@ -2989,8 +3026,8 @@ class Store:
         management tools and the /v1/cron API need."""
         return self.db.execute(
             "SELECT id, every_seconds, next_due, last_run_at, last_status,"
-            " cron, delete_after_run, text, active, creator, full_tools"
-            " FROM schedules ORDER BY next_due").fetchall()
+            " cron, delete_after_run, text, active, creator, full_tools,"
+            " precheck, deliver FROM schedules ORDER BY next_due").fetchall()
 
     def schedule_set_active(self, sid: int, active: bool, tz=None) -> bool:
         """Pause or resume a job. Resuming an already-active job is a
