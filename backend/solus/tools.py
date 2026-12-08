@@ -1897,9 +1897,15 @@ async def _set_reminder(args, ctx, app):
         # flag unset and the turn's reply acks as before.
         try:
             unit = "minute" if minutes == 1 else "minutes"
-            await app.tg.send(f"Reminder set for {minutes:g} {unit}.",
-                              reply_to=getattr(app, "_current_msg_id",
-                                               None))
+            from datetime import datetime as _dt
+            from . import usage as _u
+            clock = _dt.fromtimestamp(time.time() + minutes * 60,
+                                      _u.TZ).strftime("%-I:%M %p")
+            what = " ".join(str(args["text"]).split())[:80]
+            # BEHAVIOUR I1: the ack names the fire time and what is sent
+            await app.tg.send(
+                f"Reminder set for {clock} (in {minutes:g} {unit}): {what}",
+                reply_to=getattr(app, "_current_msg_id", None))
             app._reminder_acked = True
         except Exception:
             pass
