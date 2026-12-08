@@ -64,3 +64,43 @@ def test_dated_row_supersedes_earlier_bare_row():
     live = [r["id"] for r in s.db.execute(
         "SELECT id FROM memory WHERE superseded_by IS NULL")]
     assert live == [b]
+
+
+def test_c2_exact_dogfood_texts_correction_cue(tmp_path):
+    """The model rewords the corrected fact and writes it via the remember
+    tool (agent trust): his "no wait, 7pm not 6" still retires the stale
+    row (dogfood C2 @400ac2d)."""
+    import asyncio
+    from solus.agent import _TURN_TEXT
+    from tests.test_fixes import make_app, run
+    app, srv = make_app(tmp_path, {"front": [], "memory": [],
+                                   "supersede": [{"content": "NONE"}]})
+    app.cfg.auto_memory = True
+    old = app.store.remember("fact",
+                             "mom's flight lands at 6pm on sunday, indigo",
+                             source="chat", trust="owner")
+    new = app.store.remember("fact", "mom's flight lands at 7 PM on Sunday.",
+                             source="tool", trust="agent")
+
+    async def go():
+        _TURN_TEXT.set("no wait, 7pm not 6")
+        await app._supersede_check("fact", "mom's flight lands at 7 PM on Sunday.", new)
+    run(asyncio.wait_for(go(), timeout=20))
+    row = app.store.db.execute("SELECT superseded_by FROM memory WHERE id=?",
+                               (old,)).fetchone()
+    assert row["superseded_by"] == new
+    srv.stop()
+
+
+def test_preference_with_and_without_reason_is_one_row():
+    s = Store(tempfile.mkdtemp())
+    s.remember("preference", "never put calls before 11am",
+               source="chat", trust="owner")
+    b = s.remember("preference",
+                   "never put calls before 11am, i am useless in the morning",
+                   source="chat", trust="owner")
+    s.remember("preference", "never put calls before 11am",
+               source="chat", trust="owner")
+    live = [r["id"] for r in s.db.execute(
+        "SELECT id FROM memory WHERE superseded_by IS NULL")]
+    assert live == [b]

@@ -3645,6 +3645,19 @@ class Solus:
                 "SELECT trust FROM memory WHERE id=?",
                 (int(new_id),)).fetchone()
             new_trust = row["trust"] if row else "agent"
+            corr = bool(_CORRECTION_CUE.search(_TURN_TEXT.get() or ""))
+            if corr:
+                # his own "no wait, 7pm not 6" corrects the nearest prior
+                # fact whoever wrote the new row (the model reworded it)
+                from .store import _fact_key as _fk, _value_swap
+                nk = _fk(fact).split()
+                hit = next((c for c in cands
+                            if _value_swap(nk, _fk(c["text"]).split())), None)
+                if hit and self.store.supersede(hit["id"], new_id):
+                    self.trace("supersede_correction", old=hit["id"],
+                               new=new_id)
+                    return
+                new_trust = "owner"
             if new_trust != "owner":
                 # a fact the owner did not vouch for never retires his
                 # own rows; it lands alongside for the dream pass
@@ -10648,6 +10661,12 @@ def _task_label(title: str) -> str:
     next, unrelated message)."""
     t = re.sub(r"\s+", " ", title or "").strip(" .:-")
     return t[:48].rstrip() if len(t) >= 3 else ""
+
+
+_CORRECTION_CUE = re.compile(
+    r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
+    r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"
+    r"that'?s wrong|it'?s actually)\b")
 
 
 def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:
