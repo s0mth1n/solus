@@ -3430,6 +3430,14 @@ class Solus:
             cav = res.get("caveat") or _caveat(res["text"])
             if cav and files and cav.lower() not in line.lower():
                 line = f"{line.rstrip('.')}, but {cav}."
+            try:    # he has moved on since asking: say which ask this is
+                if row and origin and int(origin) < int(
+                        getattr(self, "_last_in_mid", 0) or 0):
+                    lbl = _task_label(row["title"])
+                    if lbl and lbl.lower() not in line.lower()[:80]:
+                        line = f"{lbl}: {line}"
+            except (TypeError, ValueError):
+                pass
             self.store.add_message(CHAT_SESSION, "assistant", line)
             await self.tg.send(line, reply_to=origin)
         await self._deliver_files(files, origin)
@@ -4584,6 +4592,11 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        try:    # newest inbound id: a result for an older ask names its task
+            if t and not item.get("callback_id") and item.get("message_id"):
+                self._last_in_mid = int(item["message_id"])
+        except (TypeError, ValueError):
+            pass
         gc = item.pop("group_context", None)
         if gc:
             # group observe mode: the rolling buffer of unmentioned
@@ -10609,6 +10622,14 @@ _TIME_ASK = re.compile(
     r"(?i)\b(remind|reminder|schedule|ping me|alert me|notify me|nudge|"
     r"wake me|message me|alarm|timer|follow ?up|every|daily|weekly|"
     r"monthly|cron)\b")
+
+
+def _task_label(title: str) -> str:
+    """A short name for a task in a result that arrives after he has sent
+    other messages (dogfood: a research result read as the answer to the
+    next, unrelated message)."""
+    t = re.sub(r"\s+", " ", title or "").strip(" .:-")
+    return t[:48].rstrip() if len(t) >= 3 else ""
 
 
 def _owner_asked_schedule(turn: str, when: str, text: str) -> bool:

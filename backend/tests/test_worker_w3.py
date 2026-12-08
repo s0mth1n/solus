@@ -406,3 +406,12 @@ def test_no_cue_message_gets_no_schedule_and_no_card(tmp_path):
     assert "not scheduled" in str(out), out
     assert not app.pending_approvals
     srv.stop()
+
+
+def test_result_for_older_ask_names_its_task(tmp_path):
+    """dogfood: a research result landed after an unrelated message and
+    read as its answer; a result for an older ask now carries the task."""
+    from solus.agent import _task_label
+    assert _task_label("compare laptop prices") == "compare laptop prices"
+    assert len(_task_label("x" * 200)) <= 48
+    assert _task_label("") == ""

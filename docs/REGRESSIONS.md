@@ -15,3 +15,4 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | bare one-word fact rows ("surat") | auto_remember guard (len<3 words, no digit) |
 | K3 verbatim duplicate when chat extractor, remember tool and worker write in parallel | backend/tests/test_c2_regress.py::test_parallel_writers_make_one_row |
 | "chai break, back in 20" scheduled a reminder silently | backend/tests/test_worker_w3.py::test_no_cue_message_gets_no_schedule_and_no_card |
+| research result read as the answer to a later unrelated message | backend/tests/test_worker_w3.py::test_result_for_older_ask_names_its_task (label helper; delivery already reply_to=origin) |
