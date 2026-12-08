@@ -7030,6 +7030,10 @@ class Solus:
                 if problem and problem.startswith("the pdf "):
                     status, text = "failed", ("couldn't finish: the pdf "
                                               "didn't come out right")
+                    # the failed check judged the artifact itself: it is
+                    # never handed over (unlike a cap, where partial work
+                    # still reaches the owner)
+                    real = []
                 elif problem and isinstance(_retry, str) and _retry.strip() \
                         and len((text or "").strip()) <= len(_retry.strip()):
                     # a final-check retry that comes back no richer must
@@ -7112,7 +7116,10 @@ class Solus:
             text = ""
         if reason == "stall":
             text = ""      # a model that stalled gets no say in its report
-        if ctx.files and reason == "delivered":
+        if ctx.files and reason in ("delivered", "repeat"):
+            # the deliverable exists and is handed over: a repeat break
+            # only stopped redundant regeneration, so the outcome is done
+            # (a steps/time cap still reports honestly, W1)
             return "done", text or "Done."
         if ctx.files:
             # a cap cut the loop with files present: they are still handed
