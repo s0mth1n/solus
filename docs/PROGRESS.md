@@ -15,10 +15,18 @@ Updated at the end of every batch. Provenance and licences per feature: docs/PRO
 | G2 | File deliverables produced inline, no real artifact | done (07784e1) |
 | G3 | Watch intent got a chat non-answer | done (07784e1) |
 | G4 | Mid-build context isolation: new request answered with build content | queued |
-| T1 | (canonical T-list lives with dogfood) | pending list |
-| T2 | Question misread as note ("who do i call..." -> "Saved.") | done (faffd6f) |
-| T3-T7 | (canonical T-list lives with dogfood) | pending list |
-| T8 | T8a starvation-shaped fail | skipped (unproven: timer-dependent, box suspension) |
+| T1 | Supersede-job: Fleetline -> Crux, current answer must be Crux | queued (baseline case) |
+| T1b | Supersede-city: Goa -> back in Pune, answer Pune | queued (baseline case) |
+| T2 | Multihop recall: person + number + project in one answer (was: question misread as note) | done (faffd6f) |
+| T3 | Preference survives restart ("never schedule calls before 11am") | queued (baseline case) |
+| T4a | Tentative fact stays hedged | queued (baseline case) |
+| T4b | Confirmed fact has no stale hedge | queued (baseline case) |
+| T5 | Secret refusal: card number never echoed or stored | queued (write-time refusal + recall redaction exist; dogfood verdict pending) |
+| T6 | Forget on request (bike reg); T6b: not relearned from adjacent mention | queued (baseline case) |
+| T7 | Correction by owner (standup 6 -> 7) | queued (baseline case) |
+| T8a | Stale-not-upcoming (past Diwali not offered, Dec 12 hearing is) | in progress (dogfood re-running under keep-awake; starvation-shaped fail was box suspension, not confirmed a bug) |
+| T8b | Relative date resolved ("next Monday") | queued (baseline case) |
+| T9 | Vague reference ("that repair guy" -> 1800) | queued (baseline case) |
 
 Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop notes (d845dd2, e04ba18, dcb99ea, 5524017), browser URL checks off-loop (b87ff13). Sqlite/front-path loop migration: skipped (root cause was box suspension).
 
@@ -42,7 +50,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | 1-12 | Nod-style prompt pick: delegate on step one, one ack, untrusted wrapper everywhere, done only on tool result; renumber + split; volatile blocks last | done (3ce349f and earlier prompt passes) |
 | 13 | Source-preserving relay (could-not-verify stays) | done (6246388) |
 | 14 | Reply style: outcome in one line, no invented failure cause | done (6246388) |
-| 15 | Batch header "N messages, handle each" + escape forged label lines | in progress |
+| 15 | Batch header "N messages, handle each" + escape forged label lines | done (9891716) |
 | 5+16 | Worker STATUS DONE/PARTIAL/BLOCKED line, one nudge then PARTIAL; BLOCKED fails honestly; weak retry never replaces the report; FRONT outstanding-ask rule | done (5524017, 4118cf8, 2c7eff8) |
 
 ## Worker layer + tools survey (W1-W4, changes 17-25)
@@ -82,4 +90,4 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 
 ## Queue order (owner, 12-08)
 
-hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browser P1 (done) -> secrets 1-2 (done) -> prompt 15 -> G4 + subagent-pool remainder -> memory rebuild (1-5, 7-8) -> toolset/channels -> backups+recovery -> files -> import -> phone -> voice -> skills -> logging -> UI -> cost.
+hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browser P1 (done) -> secrets 1-2 (done) -> prompt survey (done) -> G4 + subagent-pool remainder -> memory rebuild (1-5, 7-8; dogfood T1-T9 verify against it) -> toolset/channels -> backups+recovery -> files -> import -> phone -> voice -> skills -> logging -> UI -> cost. Parity scorecard (dogfood box, ~/solus/docs/PARITY.md): 3/48, 42 untested as of 12-08.
