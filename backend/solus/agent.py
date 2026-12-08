@@ -3684,9 +3684,21 @@ class Solus:
             self.trace("handle_error", error=f"{type(e).__name__}: {e}",
                        tb=traceback.format_exc()[-1500:])
             print(f"[handle] {type(e).__name__}: {e}", flush=True)
+            note = (f"Something broke on my side: "
+                    f"{_human_error(str(e))}. Try again?")
+            # closure in history, not only on the wire: an unanswered
+            # user row is re-acted on by the next turn
             try:
-                await self.tg.send(f"Something broke on my side: "
-                                   f"{_human_error(str(e))}. Try again?")
+                last = self.store.db.execute(
+                    "SELECT role FROM messages WHERE session=? "
+                    "ORDER BY id DESC LIMIT 1",
+                    (CHAT_SESSION,)).fetchone()
+                if last and last["role"] == "user":
+                    self.store.add_message(CHAT_SESSION, "assistant", note)
+            except Exception:
+                pass
+            try:
+                await self.tg.send(note)
             except Exception:
                 pass
         finally:
@@ -4688,10 +4700,15 @@ class Solus:
                     if loop.time() >= deadline:
                         inner.cancel()
                         self.trace("turn_timeout")
-                        await self.tg.send(
-                            "That turn took way too long, so I dropped it. "
-                            "The model chain may be hung; try again?",
-                            reply_to=reply_to)
+                        note = ("That turn took way too long, so I "
+                                "dropped it. The model chain may be "
+                                "hung; try again?")
+                        # saved, not only sent: an unanswered user row in
+                        # history makes the NEXT turn re-act on it (the
+                        # ghost-correction bug)
+                        self.store.add_message(CHAT_SESSION, "assistant",
+                                               note)
+                        await self.tg.send(note, reply_to=reply_to)
                         break
             except asyncio.CancelledError:
                 self._stopped_tasks.add(inner)
