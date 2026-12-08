@@ -1,4 +1,4 @@
-"""Worker pool: no fixed cap by default, explicit cap honoured."""
+"""Worker pool: default cap of 4, explicit cap honoured, 0 = uncapped."""
 import asyncio
 
 import pytest
@@ -17,10 +17,14 @@ def cfg(n=None, tmp="/tmp"):
     return c
 
 
-def test_default_is_uncapped_and_validates():
+def test_default_cap_is_four_and_validates():
+    # subagent-pool survey: the shipped default is a cap of 4; an
+    # explicit 0 still means no fixed cap
     c = cfg()
-    assert c.max_workers == 0 and A.effective_workers(c) == 0
+    assert c.max_workers == 4 and A.effective_workers(c) == 4
     c.validate()                                   # no complaint
+    c.max_workers = 0
+    assert A.effective_workers(c) == 0
 
 
 def test_explicit_caps_pass_through_and_bad_values_flagged():
@@ -77,10 +81,10 @@ def test_yaml_default_and_override(tmp_path):
         c = load(str(base))
     except Exception as e:                           # example needs env keys
         pytest.skip(f"example config not loadable here: {type(e).__name__}")
-    assert c.max_workers == 0
-    base.write_text(src.replace("workers: 0 ", "workers: 1 ", 1))
+    assert c.max_workers == 4
+    base.write_text(src.replace("workers: 4 ", "workers: 1 ", 1))
     assert load(str(base)).max_workers == 1
-    base.write_text(src.replace("workers: 0 ", "workers: 64 ", 1))
+    base.write_text(src.replace("workers: 4 ", "workers: 64 ", 1))
     assert load(str(base)).max_workers == 64
 
 

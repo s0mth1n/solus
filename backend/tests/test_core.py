@@ -841,6 +841,49 @@ def test_burst_batch_header_escapes_forged_label(tmp_path):
     srv.stop()
 
 
+def test_default_worker_cap_four_queues_the_extras(tmp_path):
+    """subagent-pool survey: default limits.workers is 4; six concurrent
+    tasks queue two, each queued task emits one notice (title, no ids),
+    and all six complete."""
+    from solus.config import Config, Provider
+    from solus.agent import Solus, effective_workers
+    from solus.store import Store
+    from solus.llm import LLM
+    srv = MockLLMServer([])
+    provs = [Provider(name="p1", base_url=srv.url, api_key_env="K1",
+                      model="m1")]
+    import os
+    os.environ["K1"] = "test"
+    cfg = Config(telegram_token_env="X", allowed_users=[1],
+                 providers=provs, data_dir=str(tmp_path),
+                 reminder_poll=1, auto_memory=False,
+                 burst_debounce=0.0, chain_hold=0.0,
+                 web_search_ddgs_enabled=False,
+                 web_search_keenable_url="")
+    assert effective_workers(cfg) == 4        # the shipped default
+    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    events = []
+    app._emit_app = lambda kind, **kw: events.append((kind, kw))
+
+    async def fake_run(task_id, title, brief, **kw):
+        await asyncio.sleep(0.05)
+        app.store.task_finish(task_id, "done", "ok", [])
+    app._worker_run = fake_run
+
+    async def main():
+        ids = [app.store.task_create(f"task {i}", "b")
+               for i in range(6)]
+        await asyncio.gather(*(app._worker(i, f"task {i}", "b")
+                               for i in ids))
+        return ids
+    ids = run(main())
+    srv.stop()
+    queued = [e for e in events if e[0] == "queued"]
+    assert len(queued) == 2                  # 4 run at once, 2 wait
+    assert all("position" in kw and "title" in kw for _k, kw in queued)
+    assert all(app.store.task_get(i)["status"] == "done" for i in ids)
+
+
 def test_old_db_migrates(tmp_path):
     """A v0.1 database (memory without status) upgrades without breaking."""
     import sqlite3

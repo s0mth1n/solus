@@ -51,7 +51,7 @@ class Config:
     data_dir: str = "./data"
     telegram_on: bool = False   # opt-in: telegram.enabled must be true
     telegram_transport: str = "polling"   # polling (sandbox/phone) | webhook (Oracle deploy)
-    max_workers: int = 0     # 0 = no fixed cap (queue only when nothing is free)
+    max_workers: int = 4     # subagent-pool survey: default cap 4; 0 = no cap
     pace_start_rpm: int = 20     # calls/min a provider with no rpm set starts at
     pace_floor_rpm: int = 2      # a 429 never pushes the learned pace below this
     pace_down: float = 0.5       # multiply the pace by this after a 429
@@ -301,7 +301,7 @@ def load(path: str) -> Config:
         telegram_transport=str(tg.get("transport", "polling")),
         providers=providers,
         data_dir=paths.get("data", "./data"),
-        max_workers=int(limits.get("workers", 0)),
+        max_workers=int(limits.get("workers", 4)),
         workers_max=int(limits.get("workers_max", 8)),
         pace_start_rpm=int(limits.get("pace_start_rpm", 20)),
         pace_floor_rpm=int(limits.get("pace_floor_rpm", 2)),

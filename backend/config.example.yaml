@@ -137,7 +137,7 @@ providers:
 #   model: nvidia/parakeet-ctc-1.1b-asr   # set to an ASR model your key can call
 
 limits:
-  workers: 0            # 0 = no fixed cap (default). Set 1 or more to cap background tasks;
+  workers: 4            # default cap of 4 background tasks; 0 = no fixed cap. Set 1 or more to cap;
                         # extras queue behind the cap, never fail. If the phone gets hot or
                         # RAM-tight, try 2 (or 1).
   llm_max_concurrent: 0 # simultaneous model calls; 0 = no cap (learned pace guards the rate)
