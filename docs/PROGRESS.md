@@ -43,7 +43,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | 4 | Git versioning per dream pass, /memory-log, /memory-restore | done (ca383c3) |
 | 5 | One derived FTS5 (porter) index, ~600 tok cap, abstain on no score | done |
 | 6 | Prompt order: stable blocks first, volatile recall last | done (3ce349f) |
-| 7 | Cursor-based consolidator, never ingests own output | queued |
+| 7 | Cursor-based consolidator, never ingests own output | done |
 | 8 | Injection scan on memory writes | queued |
 
 ## Prompt survey (16 changes)

@@ -33,7 +33,7 @@ stays idea-only forever, from public docs alone.
 | Git-versioned markdown entity vault; commit per dream run and correction; /memory-log, /memory-restore | HKUDS/nanobot gitstore.py | MIT | idea | ca383c3 | test_vault.py::test_git_commit_log_and_restore, test_git_commit_no_repo_no_git_never_raises | shipped |
 | Frozen stable prompt block per session | Hermes prompt_builder | MIT | idea | - | planned | planned |
 | One derived FTS5 (porter) index over pages, facts, raw messages; keyword-only, abstain on no score | sipeed/picoclaw seahorse-memory; basicmachines-co/basic-memory; OpenClaw keyword fallback | MIT / MIT / MIT | idea | - | solus/vault.py search(), store.py vault_fts_* | done |
-| Cursor-based consolidator never ingests own output | HKUDS/nanobot cursors | MIT | idea | - | planned | planned |
+| Cursor-based consolidator never ingests own output | HKUDS/nanobot cursors | MIT | idea | - | solus/dream.py consolidate() | done |
 | Write-time injection scan on memory writes | Hermes threat scan | MIT | idea | - | planned | planned |
 | Cron name ranges (MON-FRI, JAN-DEC) case-insensitive | subsystem survey 1 #1 | - | own fix | - | planned | planned |
 | Missed-slot catch-up with grace clamp + late status | Hermes missed-fire handling | MIT | idea | - | planned | planned |

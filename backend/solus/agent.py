@@ -1929,6 +1929,14 @@ class Solus:
                         if isinstance(v, (int, float, str))})
             except Exception as e:
                 self.trace("dream_error", err=str(e)[:100])
+            try:
+                if self.cfg.nightly_dream:
+                    self.trace("consolidate_pass", **{
+                        k: v for k, v in (await self.consolidate_pass()
+                                          or {}).items()
+                        if isinstance(v, (int, float, str))})
+            except Exception as e:
+                self.trace("consolidate_error", err=str(e)[:100])
         except Exception as e:
             self.trace("nightly_prune_error", error=str(e)[:120])
 

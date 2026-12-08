@@ -340,3 +340,71 @@ def test_dream_caps_hold_past_five_ops(tmp_path):
     assert r["dropped"] == dr.MAX_DROP == 5
     p = dr.parse_proposal(reply)
     assert len(p["retire"]) == 5 and len(p["drop"]) == 5
+
+
+# ---- memory rebuild step 7: cursor-based consolidator ----
+
+def test_consolidate_extracts_and_moves_cursor(tmp_path):
+    st = Store(str(tmp_path))
+    st.add_message("chat", "user", "my gst filing deadline is the 25th")
+    mid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    st.add_message("chat", "user", "lol nice")
+    reply = json.dumps({"add": [{
+        "kind": "fact", "text": "GST filing deadline is the 25th",
+        "src": mid, "quote": "gst filing deadline is the 25th"}]})
+    chat, _ = chatter(reply)
+    r = run(dr.consolidate(st, chat))
+    assert r["ran"] and r["added"] == 1 and r["seen"] == 2
+    row = st.db.execute(
+        "SELECT status, trust, source, source_message_id FROM memory"
+        ).fetchone()
+    assert row["status"] == "tentative" and row["trust"] == "agent"
+    assert row["source"] == "consolidate"
+    assert row["source_message_id"] == mid
+    # the cursor moved past both messages: a second pass is a no-op,
+    # so nothing is consolidated twice
+    r2 = run(dr.consolidate(st, chatter(reply)[0]))
+    assert r2 == {"ran": False, "why": "nothing_to_consolidate"}
+    assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 1
+
+
+def test_consolidate_failed_call_keeps_cursor(tmp_path):
+    st = Store(str(tmp_path))
+    st.add_message("chat", "user", "mom's flight lands at 6pm friday")
+    r = run(dr.consolidate(st, chatter(RuntimeError("down"))[0]))
+    assert r == {"ran": False, "why": "error"}
+    assert st.kv_get(dr.CON_CURSOR, "0") == "0"     # retried next tick
+
+
+def test_consolidate_never_ingests_own_output(tmp_path):
+    st = Store(str(tmp_path))
+    # the agent's own restatement sits in history as an assistant row
+    st.add_message("chat", "assistant",
+                   "Noted: the gate code is 4417, got it.")
+    aid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    st.add_message("chat", "user", "thanks!")
+    # the input window is owner rows only
+    rows = dr._new_owner_messages(st, 0)
+    assert [r["id"] for r in rows] == [aid + 1]
+    # and even a model that cites the assistant row is refused by the
+    # evidence gate (it verifies against role='user' rows only)
+    reply = json.dumps({"add": [{
+        "kind": "fact", "text": "the gate code is 4417",
+        "src": aid, "quote": "the gate code is 4417"}]})
+    r = run(dr.consolidate(st, chatter(reply)[0]))
+    assert r["ran"] and r["added"] == 0
+    assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 0
+
+
+def test_consolidate_drops_unverifiable_ops(tmp_path):
+    st = Store(str(tmp_path))
+    st.add_message("chat", "user", "see you at dinner")
+    mid = st.db.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    reply = json.dumps({"add": [
+        {"kind": "fact", "text": "dinner is at 8", "src": mid,
+         "quote": "dinner is at 8 o clock"},     # invented quote
+        {"kind": "fact", "text": "ghost", "src": 99999,
+         "quote": "ghost message"}]})             # invented message
+    r = run(dr.consolidate(st, chatter(reply)[0]))
+    assert r["ran"] and r["added"] == 0
+    assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 0

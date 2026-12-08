@@ -174,7 +174,8 @@ def _quote_ok(store, src, quote) -> bool:
     return len(q) >= 4 and q in norm(row["content"])
 
 
-def apply_proposal(store, prop: dict, source_message_id=None) -> dict:
+def apply_proposal(store, prop: dict, source_message_id=None,
+                   source: str = "dream") -> dict:
     """Evidence-gated upkeep: every op must verify against a real owner
     message (src + verbatim quote) or it is dropped untouched. New facts
     are tentative, agent-trust, tied to their verified source message;
@@ -182,7 +183,8 @@ def apply_proposal(store, prop: dict, source_message_id=None) -> dict:
     confirmed rows - both via supersede, so nothing is ever deleted and
     pinned rows are untouched. People merge into the structured people
     table, agent-trust: an owner-said relation already there is never
-    overwritten."""
+    overwritten. `source` marks which pass wrote the rows (dream or
+    consolidate); both are outsider sources in the dedupe trust rules."""
     added = dropped = retired = 0
     prop = {"add": list(prop.get("add") or [])[:MAX_ADD],
             "drop": list(prop.get("drop") or [])[:MAX_DROP],
@@ -193,7 +195,7 @@ def apply_proposal(store, prop: dict, source_message_id=None) -> dict:
                 or not _quote_ok(store, a.get("src"), a.get("quote")):
             continue
         if store.remember(a["kind"], a["text"], status="tentative",
-                          source="dream", trust="agent",
+                          source=source, trust="agent",
                           source_message_id=a["src"]):
             added += 1
     for d in prop["drop"]:
@@ -220,7 +222,7 @@ def apply_proposal(store, prop: dict, source_message_id=None) -> dict:
     for p in prop["people"]:
         if store.people_upsert(p["name"], p.get("relation") or "",
                                p.get("notes") or "", trust="agent",
-                               source="dream"):
+                               source=source):
             people += 1
     return {"added": added, "dropped": dropped, "retired": retired,
             "people": people}
@@ -280,6 +282,60 @@ async def dream(store, chat, today: str | None = None) -> dict:
     store.kv_set(KV_CURSOR, str(notes[-1]["id"]))
     store.kv_set(KV_DAY, today)
     return {"ran": True, **res}
+
+
+# ---- memory rebuild step 7: cursor-based consolidator ----
+
+CON_CURSOR = "consolidate_cursor"   # highest messages.id consolidated
+
+CON_SYSTEM = (
+    "You consolidate the owner's chat messages into durable memory. "
+    "Read the messages and propose ONLY the durable facts: his plans, "
+    "preferences, people, dates, prices and decisions. Small talk, "
+    "questions, requests and one-off errands are not facts. Every op "
+    "needs src (the exact message id) and quote (the words in that "
+    "message the fact comes from, verbatim). Reply with JSON only: "
+    '{"add":[{"kind":"fact|preference|project|note|lesson",'
+    '"text":"...","src":1,"quote":"..."}]}.')
+
+
+def _new_owner_messages(store, cursor: int, limit: int = 80) -> list:
+    """The consolidator's input window: the owner's own messages newer
+    than the cursor. User rows ONLY - assistant rows are the agent's
+    own output, and consolidating them would feed its restatements
+    back in as new facts (the never-ingest-own-output rule; the
+    evidence gate in _quote_ok refuses assistant rows a second time)."""
+    return store.db.execute(
+        "SELECT id, content FROM messages WHERE id > ? AND role='user' "
+        "ORDER BY id LIMIT ?", (cursor, limit)).fetchall()
+
+
+async def consolidate(store, chat, limit: int = 80) -> dict:
+    """Batch sweep over raw owner messages, catching durable facts the
+    per-turn extraction missed. Same evidence discipline as the dream
+    pass: every op carries src + verbatim quote and lands tentative,
+    agent-trust. The cursor moves only after a good pass, so a failed
+    model call is retried and a repeat never double-applies; facts the
+    consolidator wrote are memory rows, never messages, so they can
+    never come back as its own input."""
+    try:
+        cursor = int(store.kv_get(CON_CURSOR, "0") or 0)
+    except ValueError:
+        cursor = 0
+    rows = _new_owner_messages(store, cursor, limit)
+    if not rows:
+        return {"ran": False, "why": "nothing_to_consolidate"}
+    body = "Owner messages:\n" + "\n".join(
+        f"[{r['id']}] {str(r['content'])[:300]}" for r in rows)
+    try:
+        reply = await chat([{"role": "system", "content": CON_SYSTEM},
+                            {"role": "user", "content": body}])
+    except Exception:
+        return {"ran": False, "why": "error"}   # cursor stays, retried
+    res = apply_proposal(store, parse_proposal(reply),
+                         source="consolidate")
+    store.kv_set(CON_CURSOR, str(rows[-1]["id"]))
+    return {"ran": True, "seen": len(rows), **res}
 
 
 # ---- AE: step fold ----
@@ -413,6 +469,9 @@ def register(app):
     async def dream_pass():
         return await dream(app.store, chat)
 
+    async def consolidate_pass():
+        return await consolidate(app.store, chat)
+
     async def probe_pass():
         c = app.cfg
         return await paraphrase_probe(app.store, chat, c.probe_facts,
@@ -420,6 +479,7 @@ def register(app):
 
     app.probe_pass = probe_pass
     app.dream_pass = dream_pass
+    app.consolidate_pass = consolidate_pass
     app.fold_steps = mod.fold_steps
     app.recovery_note = lambda: recovery_note(app.store)
     return app.dream_pass
