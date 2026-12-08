@@ -57,3 +57,30 @@ def test_param_descriptions_present_for_delegate():
     props = f["parameters"]["properties"]
     assert all("description" in v for v in props.values())
     assert "done_when" in props
+
+
+def test_trim_worker_digest_of_dropped_steps():
+    from solus.agent import _trim_worker
+    msgs = [{"role": "system", "content": "s"},
+            {"role": "user", "content": "brief"}]
+    for i in range(20):
+        msgs.append({"role": "assistant", "content": "",
+                     "tool_calls": [{"id": f"c{i}", "function": {
+                         "name": "web_fetch",
+                         "arguments": '{"url": "https://e.example/%d"}' % i}}]})
+        msgs.append({"role": "tool", "tool_call_id": f"c{i}",
+                     "content": "page body " * 300})
+    out = _trim_worker(msgs)
+    assert out[2]["role"] == "user" and "Earlier steps" in out[2]["content"]
+    assert "https://e.example/0" in out[2]["content"]
+    assert len(out[2]["content"]) < 2700
+    produced = {c["id"] for m in out if m.get("tool_calls")
+                for c in m["tool_calls"]}
+    assert all(m["tool_call_id"] in produced for m in out if m["role"] == "tool")
+
+
+def test_trim_worker_short_transcript_unchanged_shape():
+    from solus.agent import _trim_worker
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "b"},
+            {"role": "assistant", "content": "x"}]
+    assert len(_trim_worker(msgs)) == 3

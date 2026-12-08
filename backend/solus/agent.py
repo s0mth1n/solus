@@ -10271,6 +10271,12 @@ def _clean(text: str) -> str:
 
 
 def _trim_worker(msgs: list) -> list:
+    """Shrink a worker transcript that outgrew the context. Keeps the
+    system prompt, the brief and the newest 20 messages with old tool
+    output cut, and replaces what fell off with a deterministic digest of
+    the steps already taken (tool, its argument, first words of the
+    result), so the worker does not redo fetches or lose the thread
+    (survey: context compaction, Hermes cleared-tool-output placeholder)."""
     from .llm import _sanitize_tool_pairs
     out = [msgs[0], msgs[1]]
     for m in msgs[2:]:
@@ -10278,9 +10284,22 @@ def _trim_worker(msgs: list) -> list:
             m = dict(m)
             m["content"] = m["content"][:1000]
         out.append(m)
-    # a bare tail slice can cut between a tool call and its result, and an
-    # orphaned pair 400s every later request: repair the pairing
-    return _sanitize_tool_pairs(out[-20:])
+    tail = _sanitize_tool_pairs(out[-20:])
+    dropped = out[2:-20] if len(out) > 22 else []
+    notes, by_id = [], {}
+    for m in dropped:
+        for c in m.get("tool_calls") or []:
+            f = c.get("function") or {}
+            by_id[c.get("id")] = f"{f.get('name', '?')}({str(f.get('arguments', ''))[:90]})"
+        if m["role"] == "tool" and m.get("tool_call_id") in by_id:
+            res = " ".join(str(m["content"]).split())[:80]
+            notes.append(f"- {by_id[m['tool_call_id']]} -> {res}")
+    if not notes:
+        return tail
+    digest = ("Earlier steps in this task (older tool output was cleared "
+              "to save space; do not repeat them, re-fetch only what you "
+              "still need):\n" + "\n".join(notes)[-2500:])
+    return [out[0], out[1], {"role": "user", "content": digest}] + tail
 
 
 def _one_question(reply: str) -> str:
