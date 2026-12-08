@@ -27,3 +27,33 @@ def test_front_told_cap_and_never_poll(tmp_path):
     srv.stop()
     assert "At most 4 background tasks" in note
     assert "Never poll" in note
+
+
+def test_done_when_reaches_the_brief(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("delegate_task", {
+            "title": "compare phones", "brief": "compare pixel 10 and s26",
+            "done_when": "a table with a price per variant"})]},
+        {"content": "ok"}]})
+    seen = []
+
+    async def fake_delegate(title, brief, origin=None, same_origin_ok=False):
+        seen.append(brief)
+        app._origin_task[origin] = 1
+        return 1
+    app.delegate = fake_delegate
+    app._delegated_this_turn = app._seen_this_turn = False
+    app._current_msg_id = None
+    run(app.handle({"text": "compare pixel 10 and s26 for me please",
+                    "message_id": 9}))
+    srv.stop()
+    assert seen and "Done when: a table with a price per variant" in seen[0]
+
+
+def test_param_descriptions_present_for_delegate():
+    from solus import tools
+    f = [t for t in tools.FRONT_TOOLS
+         if t["function"]["name"] == "delegate_task"][0]["function"]
+    props = f["parameters"]["properties"]
+    assert all("description" in v for v in props.values())
+    assert "done_when" in props

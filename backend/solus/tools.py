@@ -88,10 +88,12 @@ FRONT_TOOLS = [
         "'toolsets' to restrict the task to named tool groups (web, files, "
         "shell, memory, schedule, skills, tasks). Set 'model' to pin the "
         "task to a named provider entry; the chain takes over if it is "
-        "down.",
+        "down. Set 'done_when' to one line saying what a finished result "
+        "must contain.",
         {"title": {"type": "string"}, "brief": {"type": "string"},
          "toolsets": {"type": "array", "items": {"type": "string"}},
-         "model": {"type": "string"}},
+         "model": {"type": "string"},
+         "done_when": {"type": "string"}},
         ["title", "brief"]),
     _fn("delegate_group",
         "Start 2-6 sibling background tasks on one shared goal. Siblings "
@@ -2602,3 +2604,26 @@ _IMPLS = {
     "skill_save": _skill_save,
     "skill_manage": _skill_manage,
 }
+
+
+# parameter descriptions (survey W-tools: parameters had none, so the model
+# guessed their meaning); applied in place so the specs stay compact above
+_PARAM_DOCS = {
+    ("delegate_task", "title"): "short plain-words name, no ids",
+    ("delegate_task", "brief"): "everything the worker needs; his exact asks",
+    ("delegate_task", "toolsets"): "tool groups the task may use",
+    ("delegate_task", "model"): "provider entry name to pin, optional",
+    ("delegate_task", "done_when"): "one line: what the result must contain",
+}
+
+
+def _apply_param_docs():
+    for t in FRONT_TOOLS:
+        f = t["function"]
+        for k, v in f["parameters"].get("properties", {}).items():
+            d = _PARAM_DOCS.get((f["name"], k))
+            if d and "description" not in v:
+                v["description"] = d
+
+
+_apply_param_docs()

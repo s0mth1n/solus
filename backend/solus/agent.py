@@ -6502,6 +6502,9 @@ class Solus:
                     and len(cur) > len(brief) * 0.6:
                 # never let a brief drop part of what he wrote
                 brief = f"{brief}\n\nHis exact message: {cur}".strip()
+            done_when = str(args.get("done_when") or "").strip()[:300]
+            if done_when:
+                brief = f"{brief}\n\nDone when: {done_when}".strip()
             mid = self._current_msg_id
             if mid in self._cancelled_msgs:
                 return "stop: he cancelled this request. Reply with nothing."
