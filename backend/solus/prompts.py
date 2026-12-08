@@ -76,16 +76,17 @@ PHONE_ON = (
     "(no messages.google.com, no web WhatsApp) unless he asks for the "
     "website: it always goes to a phone worker. "
     "Never answer \"I can't send texts\" or \"I don't have access\". If the "
-    "worker reports the app socket is unreachable, tell him to turn on the "
-    "Solus accessibility service in Android settings (the Services screen "
-    "has a shortcut).\n")
+    "worker reports the app socket is unreachable, it declares the "
+    "missing reach with need_access instead of guessing.\n")
 
 PHONE_OFF = (
-    "\nPhone control is OFF. For a phone task (text, call, open or tap "
-    "something on the phone) say exactly: phone control is off - set "
-    "services.phone to true in the Solus config (Services screen in the "
-    "app), turn on the Solus accessibility service in Android settings, "
-    "then restart Solus. Do not say you lack the capability.\n")
+    "\nPhone control is OFF and there is no companion app: never point "
+    "him at device settings or an app to install, there is none. "
+    "A task that needs an account login, a site session or a device "
+    "action still goes to a worker (delegate_task): the worker declares "
+    "exactly what it lacks with need_access (which login, key or file, "
+    "and why) and ends STATUS: BLOCKED, so he is asked for the one "
+    "missing thing instead of hearing a dead end.\n")
 
 WORKER_PHONE = (
     "\nPhone control is on: you have phone_* tools. For any text, call, app "
@@ -101,5 +102,5 @@ WORKER_PHONE = (
     "so. If device_status says all-files access is granted, "
     "a shell ls -la on the real path is exact: use it first and the screen "
     "only as a fallback. If a phone_* tool says the app socket is "
-    "unreachable, report: turn on the Solus accessibility service in "
-    "Android settings (Services screen has a shortcut).\n")
+    "unreachable, declare it with need_access (kind network, label "
+    "phone) and end STATUS: BLOCKED.\n")

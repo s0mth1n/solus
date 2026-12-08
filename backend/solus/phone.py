@@ -47,10 +47,9 @@ MAX_ELEMENTS = 200
 MAX_REPLY = 20000
 
 
-ENABLE_HINT = ("The phone is reachable in principle: tell the owner to turn "
-               "on the Solus accessibility service in Android settings "
-               "(the Services screen in the Solus app has a shortcut), then "
-               "retry. Do not say you lack the capability.")
+ENABLE_HINT = ("The phone surface is unreachable: declare it with "
+               "need_access (kind network, label phone) and stop. There is "
+               "no Android app to point the owner at.")
 
 
 class PhoneError(Exception):

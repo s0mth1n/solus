@@ -104,3 +104,49 @@ def test_preference_with_and_without_reason_is_one_row():
     live = [r["id"] for r in s.db.execute(
         "SELECT id FROM memory WHERE superseded_by IS NULL")]
     assert live == [b]
+
+
+def test_c2_correction_message_lands_the_new_value_row(tmp_path):
+    """dogfood C2 on 3239c20, exact sequence: "mom's flight lands at 6pm
+    on sunday, indigo" then "no wait, 7pm not 6". The correction message
+    carries no fact words, so grounded extraction wrote nothing and both
+    live rows kept saying 6pm. The corrected row must exist and the 6pm
+    row must be superseded history."""
+    import asyncio
+    from tests.test_fixes import make_app, run
+    app, srv = make_app(tmp_path, {
+        "front": [{"content": "noted"}, {"content": "noted, 7pm"}],
+        "memory": [{"content": "fact: mom's flight lands at 6pm on sunday, indigo"},
+                   {"content": "NOTHING"}],
+        "supersede": [{"content": "NONE"}] * 4})
+    app.cfg.auto_memory = True
+
+    async def go():
+        await app.handle({"text": "mom's flight lands at 6pm on sunday, indigo",
+                          "message_id": 1})
+        for _ in range(200):
+            if app.store.db.execute(
+                    "SELECT COUNT(*) FROM memory").fetchone()[0]:
+                break
+            await asyncio.sleep(0.05)
+        await app.handle({"text": "no wait, 7pm not 6", "message_id": 2})
+        for _ in range(200):
+            rows = app.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL"
+            ).fetchall()
+            if any("7pm" in r["text"].lower().replace(" ", "")
+                   for r in rows):
+                break
+            await asyncio.sleep(0.05)
+    run(asyncio.wait_for(go(), timeout=60))
+    live = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    assert len(live) == 1, [r["text"] for r in live]
+    assert "7pm" in live[0]["text"].lower().replace(" ", "")
+    assert "6pm" not in live[0]["text"].lower().replace(" ", "")
+    old = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NOT NULL"
+    ).fetchall()
+    assert any("6pm" in r["text"].replace(" ", "") for r in old), \
+        [r["text"] for r in old]
+    srv.stop()

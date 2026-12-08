@@ -177,6 +177,7 @@ def test_lock_held_past_cap_drops_queued_turn_with_a_note(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "hi"}],
                                    "worker": []})
     app.cfg.front_timeout = 1
+    app.store.kv_set("turn_retried:9", "1")     # pin the give-up branch
 
     async def go():
         await app.front_lock.acquire()
@@ -204,6 +205,7 @@ def test_stall_notice_fires_even_after_a_dripped_delta(tmp_path):
                                    "worker": [{"content": "done"}]})
     app.cfg.front_stall_notice = 0.2
     app.cfg.front_timeout = 1.0
+    app.store.kv_set("turn_retried:8", "1")     # pin the give-up branch
 
     async def go():
         async def drip(*a, **k):
@@ -226,6 +228,7 @@ def test_stalled_turn_says_it_is_alive(tmp_path):
                                    "worker": [{"content": "done"}]})
     app.cfg.front_stall_notice = 0.2
     app.cfg.front_timeout = 1.0
+    app.store.kv_set("turn_retried:5", "1")     # pin the give-up branch
 
     async def go():
         async def slow(*a, **k):

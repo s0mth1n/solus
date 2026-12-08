@@ -21,7 +21,10 @@ def test_front_prompt_phone_on(tmp_path):
     s = _system(app)
     srv.stop()
     assert "Phone control is ON" in s and "delegate_task" in s
-    assert "accessibility service" in s
+    # owner ruling 12-09: no Android app, so no accessibility pointer
+    # anywhere owner-facing; a dead socket routes through need_access
+    assert "accessibility service" not in s
+    assert "need_access" in s
 
 
 def test_front_prompt_phone_off_says_how_to_enable(tmp_path):
@@ -30,7 +33,11 @@ def test_front_prompt_phone_off_says_how_to_enable(tmp_path):
     s = _system(app)
     srv.stop()
     assert "Phone control is OFF" in s
-    assert "services.phone" in s and "accessibility service" in s
+    # no companion app exists: the prompt routes login-needing jobs to a
+    # worker that declares the missing access instead of pointing at
+    # device settings
+    assert "accessibility service" not in s
+    assert "no companion app" in s and "need_access" in s
 
 
 @pytest.mark.parametrize("t", [
@@ -58,8 +65,9 @@ def test_socket_unreachable_error_has_fix():
         run(sock.call("ping"))
     m = str(e.value)
     assert "unreachable" in m
-    assert "accessibility service in Android settings" in m
-    assert "Services screen" in m
+    # owner ruling 12-09: there is no Android app to point at
+    assert "accessibility" not in m and "Android settings" not in m
+    assert "need_access" in m
 
 
 def test_denial_with_phone_on_becomes_delegation(tmp_path):

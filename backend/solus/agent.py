@@ -3710,6 +3710,40 @@ class Solus:
         except Exception as e:
             self.trace("supersede_check_error", error=str(e)[:120])
 
+    async def _correction_swap(self, q: str, msg_id) -> bool:
+        """Apply an explicit correction to the nearest live fact: the new
+        value in his message replaces the old one in the fact text, his
+        old row stays as superseded history (never deleted)."""
+        m_old = re.search(r"(?i)\bnot\s+(\d{1,2}(?::\d{2})?(?:\s?[ap]m)?)\b", q)
+        m_new = re.search(r"(?i)\b(\d{1,2}(?::\d{2})?\s?(?:am|pm))\b", q)
+        if not m_old or not m_new:
+            return False
+        old_v = m_old.group(1).replace(" ", "").lower()
+        new_v = m_new.group(1).replace(" ", "")
+        rows = self.store.db.execute(
+            "SELECT id, kind, text FROM memory"
+            " WHERE superseded_by IS NULL ORDER BY id DESC LIMIT 50"
+        ).fetchall()
+        for r in rows:
+            toks = re.findall(r"\w+", r["text"].lower())
+            hit = next((t for t in toks
+                        if t.startswith(old_v)
+                        and any(c.isdigit() for c in t)), None)
+            if not hit or hit == new_v.lower():
+                continue
+            fixed = re.sub(r"(?i)\b" + re.escape(hit) + r"\b",
+                           new_v, r["text"], count=1)
+            if fixed == r["text"]:
+                continue
+            new_id = self.store.remember(r["kind"], fixed, source="chat",
+                                         source_message_id=msg_id)
+            if new_id:
+                self.store.supersede(r["id"], new_id)
+                self.trace("correction_swap", old=r["id"], new=new_id,
+                           text=fixed[:60])
+                return True
+        return False
+
     async def _auto_remember(self, text: str, msg_id: int | None = None
                              ) -> None:
         """Index durable facts from the owner's own messages without being
@@ -3725,6 +3759,13 @@ class Solus:
             # unless it is a save request in question clothing: "can you
             # remember that ...?" still writes (dogfood parity K2)
             return
+        if _CORRECTION_CUE.search(q):
+            # a "no wait, 7pm not 6" message carries no fact words, so
+            # grounded extraction can never write the corrected row
+            # (dogfood C2 12-09: the 7pm never became a row and both live
+            # rows kept saying 6pm). Code applies the swap; the
+            # extractor still runs for anything else in the message.
+            await self._correction_swap(q, msg_id)
         if not getattr(self, "_ar_draining", False):
             # failed extractions queue up (congested providers dropped
             # them silently before - dogfood 12-08 M1); the next turn's
@@ -4578,7 +4619,7 @@ class Solus:
         if started is None or not self._handle_lock.locked():
             return False
         if asyncio.get_event_loop().time() - started < float(
-                getattr(self.cfg, "quick_lane_after", 8)):
+                getattr(self.cfg, "quick_lane_after", 2)):
             return False
         st = self.store
         mem = []
@@ -4935,6 +4976,23 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        if _RETRY_PLAIN.match(text):
+            self.store.add_message(CHAT_SESSION, "user", text)
+            try:
+                dropped = json.loads(
+                    self.store.kv_get("dropped_turn", "") or "{}")
+            except ValueError:
+                dropped = {}
+            self.store.kv_set("dropped_turn", "")
+            dtext = dropped.get("text")
+            if not isinstance(dtext, str) or not dtext.strip():
+                await self.tg.send("Nothing dropped to retry.")
+                return True
+            await self.tg.send("Retrying: " + _clip(dtext, 80))
+            self._spawn(self._front_turn(dtext, dropped.get("photo_id"),
+                                         dropped.get("message_id"),
+                                         _queue=False))
+            return True
         if _STATUS_PLAIN.match(text):
             running = self.store.running_tasks()
             await self.tg.send(
@@ -5787,13 +5845,7 @@ class Solus:
             # holder is hung. Say so and drop the turn instead of
             # queueing silently forever (dogfood 12-08: 15 min, nothing)
             self.trace("turn_lock_timeout", after=round(cap0))
-            note = ("That turn took way too long, so I dropped it. The "
-                    "model chain may be hung; try again?")
-            try:
-                self.store.add_message(CHAT_SESSION, "assistant", note)
-                await self.tg.send(note, reply_to=reply_to)
-            except Exception:
-                pass
+            await self._turn_dropped(text, photo_id, reply_to)
             return
         try:
             # per-turn state is set only while holding the lock: a turn
@@ -5877,9 +5929,19 @@ class Solus:
                         # reply either way.
                         stalled_noted = True
                         self.trace("turn_stall_notice")
+                        # name what is actually running, never a generic
+                        # overload line (dogfood 12-09: the bare "models
+                        # are slow" read as a hang in every scenario)
+                        _what = (getattr(self, "_live_turn_text", "")
+                                 or "").strip()[:60]
+                        _run = [r["title"][:40]
+                                for r in self.store.running_tasks()]
+                        _bits = ([f"working on: {_what}"] if _what else []) \
+                            + _run
                         await self.tg.send(
-                            "Still on it - the models are slow right "
-                            "now.", reply_to=reply_to)
+                            "Still on it"
+                            + (f" - {'; '.join(_bits)}" if _bits else "")
+                            + ".", reply_to=reply_to)
                         continue
                     if loop.time() >= deadline:
                         inner.cancel()
@@ -5894,15 +5956,10 @@ class Solus:
                                     inner, return_exceptions=True)), 10)
                         except asyncio.TimeoutError:
                             self.trace("turn_cancel_stuck")
-                        note = ("That turn took way too long, so I "
-                                "dropped it. The model chain may be "
-                                "hung; try again?")
                         # saved, not only sent: an unanswered user row in
                         # history makes the NEXT turn re-act on it (the
                         # ghost-correction bug)
-                        self.store.add_message(CHAT_SESSION, "assistant",
-                                               note)
-                        await self.tg.send(note, reply_to=reply_to)
+                        await self._turn_dropped(text, photo_id, reply_to)
                         break
             except asyncio.CancelledError:
                 self._stopped_tasks.add(inner)
@@ -5926,6 +5983,38 @@ class Solus:
             else:
                 self.front_lock.release()
         self.trace("turn_end")
+
+    async def _turn_dropped(self, text, photo_id, reply_to) -> None:
+        """A dropped turn is retried once on its own, then surfaced as
+        resumable - never silently lost (dogfood 12-09: two jobs sent
+        together died behind one 240s cap and nothing came back). The
+        note is saved to history either way so no open user row is left
+        for the next turn to re-act on."""
+        retried = bool(reply_to) and bool(
+            self.store.kv_get(f"turn_retried:{reply_to}"))
+        note = ("That turn took way too long again, so I dropped it. "
+                "Your message is kept - say 'retry' and I run it once "
+                "more.") if retried else (
+                "That turn took way too long, so I dropped it. Retrying "
+                "it now in the background; it answers on its own when "
+                "it lands.")
+        try:
+            self.store.add_message(CHAT_SESSION, "assistant", note)
+            await self.tg.send(note, reply_to=reply_to)
+        except Exception:
+            pass
+        try:
+            self.store.kv_set("dropped_turn", json.dumps({
+                "text": text, "photo_id": photo_id,
+                "message_id": reply_to}))
+        except Exception:
+            pass
+        if not retried and isinstance(text, str) and text.strip():
+            if reply_to:
+                self.store.kv_set(f"turn_retried:{reply_to}", "1")
+            self.trace("turn_retry_queued", msg=reply_to)
+            self._spawn(self._front_turn(text, photo_id, reply_to,
+                                         _queue=False))
 
     async def _typing_loop(self) -> None:
         while True:
@@ -9355,6 +9444,7 @@ _SETTLE_MIN = 10 * 1024 * 1024        # files this big get a settle check
 _STOP_PLAIN = _StopMatch()
 _STOP_NOISE = frozenset("""stop cancel abort halt kill task tasks request
 working please everything doing that this now thing job actually wait hold hey no ok okay just sorry it""".split())
+_RETRY_PLAIN = re.compile(r"^\s*(retry|try again)[?.! ]*$", re.I)
 _STATUS_PLAIN = re.compile(
     r"^\s*(list|status|tasks|task list|what'?s running|what is running|"
     r"running)[?.! ]*$", re.I)

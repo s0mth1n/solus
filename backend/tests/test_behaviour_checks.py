@@ -64,3 +64,39 @@ def test_d1_quick_question_answered_while_long_turn_runs(tmp_path):
     assert early, "the quick question waited for the long turn"
     assert any("Monday at 4pm" in t for t in texts), texts
     srv.stop()
+
+
+def test_d1_quick_lane_real_turn_not_a_fake(tmp_path):
+    """dogfood 1b on 3239c20, exact shape: a long turn, a quick question
+    at +4s ("how much is 28C in F" was met with the stall message and
+    answered after the long reply). The REAL turn machinery runs against
+    the real HTTP mock; only the model is slow. The quick answer must
+    land first."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 5,
+                   "content": "Photosynthesis turns light into chemical "
+                              "energy."}],
+        "quick": [{"content": "28C is 82.4F."}]})
+    app.cfg.burst_debounce = 0
+    app.cfg.chain_hold = 0
+
+    async def go():
+        t1 = asyncio.ensure_future(app._safe_handle(
+            {"text": "explain photosynthesis in detail", "message_id": 1}))
+        await asyncio.sleep(4)          # the dogfood asked at +4s
+        t2 = asyncio.ensure_future(app._safe_handle(
+            {"text": "how much is 28C in F", "message_id": 2}))
+        await asyncio.sleep(1.5)
+        order_mid = [b for k, b in app.tg.sent if k == "text"]
+        await asyncio.gather(t1, t2)
+        return order_mid
+    mid = run(asyncio.wait_for(go(), timeout=40))
+    final = [b for k, b in app.tg.sent if k == "text"]
+    assert any("82.4F" in t for t in mid), \
+        f"quick answer did not land during the long turn: {mid}"
+    qi = next(i for i, t in enumerate(final) if "82.4F" in t)
+    pi = next((i for i, t in enumerate(final) if "Photosynthesis" in t),
+              None)
+    assert pi is not None, f"long reply never landed: {final}"
+    assert qi < pi, final
+    srv.stop()

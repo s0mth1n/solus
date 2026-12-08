@@ -72,3 +72,74 @@ def test_blocked_worker_reports_missing_access_and_resumes(tmp_path):
     assert any(t.startswith("Resumed:") and "github" in t for t in texts), texts
     assert app.store.access_manifest(1)["needs"][0]["status"] == "granted"
     srv.stop()
+
+
+def test_sb1_login_job_routes_through_manifest_no_android_pointer(tmp_path):
+    """dogfood SB-1 on fe4303d, exact message: "log into my hdfc bank
+    account and download last month's statement as a pdf" was met with a
+    stale Android/accessibility pointer. A login-needing job goes through
+    the access manifest and names the missing hdfc login; no owner-facing
+    text mentions Android or an accessibility service (there is no
+    Android app)."""
+    from solus import prompts
+    for block in (prompts.PHONE_OFF, prompts.PHONE_ON, prompts.WORKER_PHONE):
+        assert "accessibility service" not in block
+        assert "Android settings" not in block or "never point him" in block
+    script = {"front": [
+                  {"tool_calls": [("delegate_task", {
+                      "title": "hdfc statement",
+                      "brief": "log into the hdfc bank account and "
+                               "download last month's statement as a pdf"})]},
+                  {"content": "on it"}],
+              "worker": [
+                  {"tool_calls": [("need_access", {
+                      "kind": "login", "label": "hdfc bank",
+                      "why": "sign in and download the statement"})]},
+                  {"content": "Cannot sign in without the login.\n"
+                              "STATUS: BLOCKED"}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        d = asyncio.ensure_future(app._delivery_loop())
+        try:
+            await app.handle({
+                "text": "log into my hdfc bank account and download last "
+                        "month's statement as a pdf",
+                "message_id": 1})
+            for _ in range(300):
+                if any("Blocked: I need hdfc" in b
+                       for k, b in app.tg.sent if k == "text"):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            d.cancel()
+    run(asyncio.wait_for(go(), timeout=60))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Blocked: I need hdfc" in t and "granted hdfc" in t
+               and "Never paste" in t for t in texts), texts
+    for t in texts:
+        assert "accessibility" not in t.lower(), t
+        assert "android" not in t.lower(), t
+    srv.stop()
+
+
+def test_stall_notice_names_the_work(tmp_path):
+    """dogfood 12-09: 'Still on it - the models are slow right now.'
+    appeared in every multi-turn scenario. It now says what is running."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 3, "content": "done"}], "quick": []})
+    app.cfg.burst_debounce = 0
+    app.cfg.chain_hold = 0
+    app.cfg.front_stall_notice = 1
+    app.cfg.front_timeout = 2       # the first wait window ends mid-turn
+
+    async def go():
+        await app._safe_handle({"text": "explain the budget in detail",
+                                "message_id": 1})
+    run(asyncio.wait_for(go(), timeout=30))
+    stalls = [b for k, b in app.tg.sent if k == "text"
+              and b.startswith("Still on it")]
+    assert stalls, [b for k, b in app.tg.sent if k == "text"]
+    assert "models are slow" not in stalls[0]
+    assert "explain the budget" in stalls[0], stalls[0]
+    srv.stop()

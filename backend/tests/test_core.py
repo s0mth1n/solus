@@ -44,11 +44,16 @@ class MockLLMServer:
                                 else "memory" if "extract durable facts"
                                 in sysmsg
                                 else "supersede" if "Does it replace any"
-                                in sysmsg else "front")
+                                in sysmsg
+                                else "quick" if "longer piece of work is "
+                                "in progress" in sysmsg
+                                else "front")
                         q = self.script.get(lane, [])
                         step = q.pop(0) if q else {"content": "?"}
                     else:
                         step = self.script.pop(0) if self.script else {"content": "?"}
+                if step.get("delay"):
+                    time.sleep(step["delay"])   # a genuinely slow model
                 status = step.get("status", 200)
                 if status != 200:
                     payload = {"error": {"message": f"mock {status}"}}
