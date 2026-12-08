@@ -75,9 +75,11 @@ def _fmt_fact(text: str, src: int | None = None,
 
 
 def render(pid: str, kind: str, title: str, facts: list,
-           aliases: list | None = None) -> str:
+           aliases: list | None = None, archived: list | None = None) -> str:
     """The whole page text from its parts. facts are (text, src, day)
-    tuples or plain strings; [[links]] inside fact text are kept."""
+    tuples or plain strings; [[links]] inside fact text are kept.
+    archived bullets sit under their own heading: history stays on the
+    page, out of the live facts."""
     lines = ["---", f"id: {pid}", f"kind: {kind}"]
     for a in (aliases or [])[:8]:
         a = " ".join(str(a).split())[:60]
@@ -91,6 +93,12 @@ def render(pid: str, kind: str, title: str, facts: list,
                                      (list(f) + [None, None, None])[:3]]))
         else:
             lines.append(_fmt_fact(f))
+    if archived:
+        lines += ["", "## Archived", ""]
+        for f in archived:
+            t = " ".join(str(f).split())[:MAX_FACT]
+            if t:
+                lines.append(f"- {t}")
     return "\n".join(lines) + "\n"
 
 
@@ -98,7 +106,7 @@ def parse(text: str) -> dict:
     """Split a page into frontmatter and fact bullets. Tolerant: a page
     the owner edited by hand still reads."""
     out = {"id": "", "kind": "", "aliases": [], "updated": "",
-           "title": "", "facts": [], "links": []}
+           "title": "", "facts": [], "links": [], "archived": []}
     t = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     body = t
     if t.startswith("---\n"):
@@ -114,14 +122,18 @@ def parse(text: str) -> dict:
                 elif k in ("id", "kind", "updated"):
                     out[k] = v
             body = t[end + 5:]
+    in_archive = False
     for ln in body.split("\n"):
         s = ln.strip()
-        if s.startswith("# ") and not out["title"]:
-            out["title"] = s[2:].strip()
+        if s.startswith("#"):
+            if s.startswith("# ") and not out["title"]:
+                out["title"] = s[2:].strip()
+            in_archive = "archived" in s.lower()
             continue
         m = _BULLET(s)
         if m:
-            out["facts"].append(m.group(1))
+            (out["archived"] if in_archive else out["facts"]).append(
+                m.group(1))
             out["links"] += _LINK.findall(s)
     out["links"] = sorted(set(out["links"]))
     return out
@@ -148,12 +160,14 @@ def read(data_dir: str, kind: str, slug: str) -> dict | None:
 
 def write(data_dir: str, kind: str, slug: str, pid: str, title: str,
           facts: list, aliases: list | None = None,
-          revision: int | None = None) -> dict:
+          revision: int | None = None,
+          archived: list | None = None) -> dict:
     """Write a page under the single-writer lock. revision is the value
     read() returned: when the page moved on since, this is a conflict,
     not a silent overwrite. Returns the new revision and path."""
     path = page_path(data_dir, kind, slug)
-    text = render(pid, kind, title, facts, aliases)[:MAX_PAGE_CHARS]
+    text = render(pid, kind, title, facts, aliases,
+                  archived)[:MAX_PAGE_CHARS]
     with _WRITE_LOCK:
         try:
             cur = os.stat(path).st_mtime_ns
@@ -168,6 +182,178 @@ def write(data_dir: str, kind: str, slug: str, pid: str, title: str,
         os.replace(tmp, path)           # atomic on the same filesystem
         rev = os.stat(path).st_mtime_ns
     return {"revision": rev, "path": path, "kind": kind, "slug": slug}
+
+
+def _normf(text: str) -> str:
+    """Fact text without its provenance tag, for dedupe and matching."""
+    t = " ".join(str(text or "").split())
+    return _TAG.sub("", t).strip().casefold()
+
+
+def route(store, kind: str, text: str, ts: float | None = None) -> tuple:
+    """Which page a new memory row belongs to: a known person's page when
+    the fact names them, a known entity page when it names its title,
+    the preferences/projects general pages for those kinds, and the
+    month timeline for everything else."""
+    low = " " + re.sub(r"[^a-z0-9 ]", " ", (text or "").lower()) + " "
+    names, pages = store.vault_route_data()      # memoised on the store
+    for orig, nm in names:
+        nm = re.sub(r"[^a-z0-9 ]", " ", nm).strip()
+        if nm and f" {nm} " in low:
+            return "people", slugify(orig), orig
+    for pkind, pslug, t in pages:
+        if pkind == "people" or pslug == "general":
+            continue
+        t = re.sub(r"[^a-z0-9 ]", " ", t).strip()
+        if t and len(t) > 2 and f" {t} " in low:
+            return pkind, pslug, t
+    if kind == "preference":
+        return "preferences", "general", "Preferences"
+    if kind == "project":
+        return "projects", "general", "Projects"
+    month = time.strftime("%Y-%m", time.localtime(ts or time.time()))
+    return "timeline", month, month
+
+
+def append_fact(store, kind: str, text: str, src: int | None = None,
+                ts: float | None = None) -> str:
+    """Dual-write a new memory row onto its entity page (CAS, one retry).
+    Returns the page slug written, or '' when the fact was already
+    there or the write kept conflicting."""
+    vkind, slug, title = route(store, kind, text, ts)
+    day = time.strftime("%Y-%m-%d", time.localtime(ts or time.time()))
+    norm = " ".join((text or "").split()).strip()
+    if not norm:
+        return ""
+    for _ in (1, 2):
+        cur = read(store.data_dir, vkind, slug)
+        facts = list(cur["facts"]) if cur else []
+        archived = list(cur["archived"]) if cur else []
+        if any(_normf(f) == _normf(norm) for f in facts):
+            return slug                      # already on the page
+        pid = (cur["id"] or slug) if cur else slug
+        ttl = (cur["title"] or title) if cur else title
+        try:
+            w = write(store.data_dir, vkind, slug, pid, ttl,
+                      facts + [(norm, src, day)],
+                      cur["aliases"] if cur else [],
+                      revision=cur["revision"] if cur else None,
+                      archived=archived)
+        except ConflictError:
+            continue
+        store.vault_index_upsert(vkind, slug, ttl, w["revision"])
+        return slug
+    return ""
+
+
+def archive_fact(store, text: str) -> int:
+    """Move bullets matching a retired fact into their page's Archived
+    section: history stays readable, the live list stays true."""
+    target = _normf(text)
+    if not target:
+        return 0
+    n = 0
+    for vkind, slug in list_pages(store.data_dir):
+        for _ in (1, 2):
+            cur = read(store.data_dir, vkind, slug)
+            if not cur:
+                break
+            hits = [f for f in cur["facts"]
+                    if _normf(f) == target
+                    or (len(target) >= 8 and target in _normf(f))]
+            if not hits:
+                break
+            facts = [f for f in cur["facts"] if f not in hits]
+            try:
+                w = write(store.data_dir, vkind, slug,
+                          cur["id"] or slug, cur["title"] or slug, facts,
+                          cur["aliases"], revision=cur["revision"],
+                          archived=cur["archived"] + hits)
+            except ConflictError:
+                continue
+            store.vault_index_upsert(vkind, slug, cur["title"] or slug,
+                                     w["revision"])
+            n += len(hits)
+            break
+    return n
+
+
+def scrub(store, texts: list = None, words: list = None) -> int:
+    """Forget support: remove bullets matching the given fact texts (or
+    containing ALL the given words) from every page, live and archived
+    alike. Returns bullets removed."""
+    targets = {_normf(t) for t in (texts or []) if _normf(t)}
+    words = [w.lower() for w in (words or []) if len(w) > 2]
+
+    def hit(f):
+        nf = _normf(f)
+        return nf in targets or (words and all(w in nf for w in words))
+
+    n = 0
+    for vkind, slug in list_pages(store.data_dir):
+        for _ in (1, 2):
+            cur = read(store.data_dir, vkind, slug)
+            if not cur:
+                break
+            facts = [f for f in cur["facts"] if not hit(f)]
+            archived = [f for f in cur["archived"] if not hit(f)]
+            if len(facts) == len(cur["facts"]) \
+                    and len(archived) == len(cur["archived"]):
+                break
+            n += (len(cur["facts"]) - len(facts)
+                  + len(cur["archived"]) - len(archived))
+            try:
+                w = write(store.data_dir, vkind, slug,
+                          cur["id"] or slug, cur["title"] or slug, facts,
+                          cur["aliases"], revision=cur["revision"],
+                          archived=archived)
+            except ConflictError:
+                continue
+            store.vault_index_upsert(vkind, slug, cur["title"] or slug,
+                                     w["revision"])
+            break
+    return n
+
+
+def page_recall(store, query: str, limit: int = 4) -> list:
+    """Vault-aware recall fallback: when SQLite FTS finds nothing, a page
+    whose title the query names still answers. Live bullets only, with
+    the page's updated date, capped."""
+    words = [w for w in re.findall(r"\w+", (query or "").lower())
+             if len(w) > 2]
+    if not words:
+        return []
+    out = []
+    for pg in store.vault_index_list():
+        hay = re.sub(r"[^a-z0-9 ]", " ", (pg["title"] or "").lower())
+        if not any(w in hay.split() for w in words):
+            continue
+        cur = read(store.data_dir, pg["kind"], pg["slug"])
+        if not cur:
+            continue
+        tag = f" [{cur['updated']}]" if cur["updated"] else ""
+        out += [f + tag for f in cur["facts"][:8]]
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def sync_person(store, name: str) -> bool:
+    """One people row -> its page (after people_upsert)."""
+    for row in store.people_list(500):
+        if row["name"].lower() == (name or "").lower():
+            slug = slugify(row["name"])
+            facts = []
+            if row["relation"]:
+                facts.append(f"relation: {row['relation']}")
+            facts += [s.strip() for s in (row["notes"] or "").split(";")
+                      if s.strip()]
+            w = write(store.data_dir, "people", slug, slug, row["name"],
+                      facts or ["(no notes yet)"])
+            store.vault_index_upsert("people", slug, row["name"],
+                                     w["revision"])
+            return True
+    return False
 
 
 def sync_people(store) -> int:

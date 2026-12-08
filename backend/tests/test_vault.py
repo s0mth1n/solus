@@ -104,3 +104,69 @@ def test_index_roundtrip_and_people_sync(tmp_path):
     assert idx[0]["rev"] == p["revision"] or idx[1]["rev"] == p["revision"]
     assert st.vault_index_drop("people", "ravi") is True
     assert {r["slug"] for r in st.vault_index_list()} == {"asha"}
+
+
+# ---- live wiring: remember/supersede/forget/recall <-> pages ---------
+
+def test_remember_dual_writes_to_pages(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    st.people_upsert("Asha", "sister", trust="owner", source="chat")
+    st.remember("fact", "Asha moved to Pune", source="chat",
+                source_message_id=7)
+    p = vault.read(str(tmp_path), "people", "asha")
+    assert any("moved to Pune" in f and "(src:7," in f
+               for f in p["facts"])
+    st.remember("preference", "likes filter coffee", source="chat")
+    assert any("filter coffee" in f for f in
+               vault.read(str(tmp_path), "preferences", "general")["facts"])
+    st.remember("project", "solus ships the vault", source="chat")
+    assert any("ships the vault" in f for f in
+               vault.read(str(tmp_path), "projects", "general")["facts"])
+    st.remember("fact", "the gate code is 4417", source="chat")
+    month = vault.time.strftime("%Y-%m")
+    tl = vault.read(str(tmp_path), "timeline", month)
+    assert any("gate code" in f for f in tl["facts"])
+    # the index saw every page
+    kinds = {r["kind"] for r in st.vault_index_list()}
+    assert {"people", "preferences", "projects", "timeline"} <= kinds
+
+
+def test_supersede_archives_the_old_bullet(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    old = st.remember("fact", "works at Fleetline", source="chat")
+    new = st.remember("fact", "works at Crux", source="chat")
+    month = vault.time.strftime("%Y-%m")
+    assert any("Fleetline" in f
+               for f in vault.read(str(tmp_path), "timeline", month)["facts"])
+    st.supersede(old, new)
+    p = vault.read(str(tmp_path), "timeline", month)
+    assert not any("Fleetline" in f for f in p["facts"])
+    assert any("Fleetline" in f for f in p["archived"])   # history kept
+
+
+def test_forget_scrubs_pages(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    st.remember("fact", "his bike reg is KA05MJ1234", source="chat")
+    st.remember("fact", "he likes dosa", source="chat")
+    month = vault.time.strftime("%Y-%m")
+    assert any("KA05MJ1234" in f
+               for f in vault.read(str(tmp_path), "timeline", month)["facts"])
+    assert st.forget("bike reg KA05MJ1234") == 1
+    p = vault.read(str(tmp_path), "timeline", month)
+    assert not any("KA05MJ1234" in f
+                   for f in p["facts"] + p["archived"])
+    assert any("dosa" in f for f in p["facts"])           # neighbours kept
+
+
+def test_recall_falls_back_to_named_page(tmp_path):
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    st.people_upsert("Asha", "sister", "lives in Pune",
+                     trust="owner", source="chat")
+    # nothing in SQLite FTS matches "Asha" as a memory fact, but her
+    # page answers
+    hits = st.recall("what about Asha")
+    assert hits and any("Pune" in h for h in hits)

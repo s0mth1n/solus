@@ -1128,6 +1128,14 @@ class Store:
             "INSERT INTO memory_fts(rowid, text) VALUES (?,?)", (cur.lastrowid, text)
         )
         self.db.commit()
+        try:
+            # dual-write: the row is the log, the vault page is the
+            # readable entity (memory rebuild step 3)
+            from . import vault
+            vault.append_fact(self, kind, text, source_message_id,
+                              ts or time.time())
+        except Exception:
+            pass
         if norm and supersede_old:
             self.supersede(supersede_old, cur.lastrowid)
         return cur.lastrowid
@@ -1157,6 +1165,12 @@ class Store:
                 (name, (relation or "")[:120], (notes or "")[:600],
                  trust, source, now, now))
             self.db.commit()
+            self._vault_route_cache = None
+            try:
+                from . import vault
+                vault.sync_person(self, name)
+            except Exception:
+                pass
             return cur.lastrowid
         rel = (relation or "").strip()[:120] or row["relation"]
         old = row["notes"] or ""
@@ -1171,12 +1185,34 @@ class Store:
             "UPDATE people SET relation=?, notes=?, trust=?, updated=?"
             " WHERE id=?", (rel, merged, trust, now, row["id"]))
         self.db.commit()
+        self._vault_route_cache = None
+        try:
+            from . import vault
+            vault.sync_person(self, name)
+        except Exception:
+            pass
         return row["id"]
 
     def people_list(self, limit: int = 100) -> list:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM people ORDER BY updated DESC LIMIT ?",
             (int(limit),))]
+
+    def people_names(self) -> list:
+        """Just the names: the vault router's cheap check."""
+        return [r[0] for r in self.db.execute(
+            "SELECT name FROM people LIMIT 500")]
+
+    def vault_route_data(self) -> tuple:
+        """Memoised routing tables for the vault dual-write; invalidated
+        by people_upsert and vault_index_upsert."""
+        cache = getattr(self, "_vault_route_cache", None)
+        if cache is None:
+            cache = ([(n, n.lower()) for n in self.people_names()],
+                     [(r["kind"], r["slug"], (r["title"] or "").lower())
+                      for r in self.vault_index_list()])
+            self._vault_route_cache = cache
+        return cache
 
     def people_delete(self, pid: int) -> bool:
         cur = self.db.execute("DELETE FROM people WHERE id=?", (int(pid),))
@@ -1197,6 +1233,7 @@ class Store:
             "updated=excluded.updated",
             (kind, slug, (title or "")[:120], int(rev), time.time()))
         self.db.commit()
+        self._vault_route_cache = None
 
     def vault_index_list(self, kind: str | None = None) -> list:
         q = "SELECT kind, slug, title, rev, updated FROM vault_pages"
@@ -1234,11 +1271,19 @@ class Store:
                                   (int(new_id),)).fetchone()
             if row:
                 vt = row["ts"]
+        old = self.db.execute("SELECT text FROM memory WHERE id=?",
+                              (int(old_id),)).fetchone()
         cur = self.db.execute(
             "UPDATE memory SET superseded_by=?, valid_to=? WHERE id=? "
             "AND pinned=0 AND superseded_by IS NULL",
             (int(new_id), vt, int(old_id)))
         self.db.commit()
+        if cur.rowcount > 0 and old:
+            try:
+                from . import vault
+                vault.archive_fact(self, old["text"])
+            except Exception:
+                pass
         return cur.rowcount > 0
 
     def supersede_candidates(self, text: str, exclude_id: int | None = None,
@@ -1335,6 +1380,15 @@ class Store:
             rows = rows[:limit]
             del seen
         if not rows:
+            # vault-aware fallback: a page whose title the query names
+            # still answers when SQLite FTS finds nothing (step 3)
+            try:
+                from . import vault
+                hits = vault.page_recall(self, query, limit)
+                if hits:
+                    return hits
+            except Exception:
+                pass
             return []
         ids = ",".join(str(int(r["id"])) for r in rows)
         self.db.execute(
@@ -1363,9 +1417,11 @@ class Store:
         rows = self.db.execute(
             f"SELECT id FROM memory WHERE {clause} AND pinned=0",
             params).fetchall()
+        texts = []
         for r in rows:
             old = self.db.execute(
                 "SELECT text FROM memory WHERE id=?", (r["id"],)).fetchone()
+            texts.append(old["text"])
             # external-content FTS: remove the index entry with the
             # special delete command, never a plain DELETE
             self.db.execute(
@@ -1373,6 +1429,12 @@ class Store:
                 "VALUES('delete', ?, ?)", (r["id"], old["text"]))
             self.db.execute("DELETE FROM memory WHERE id=?", (r["id"],))
         self.db.commit()
+        if texts:
+            try:
+                from . import vault
+                vault.scrub(self, texts=texts)
+            except Exception:
+                pass
         return len(rows)
 
     # ---- scrub derived copies: summaries, their versions, memory files ----
@@ -1461,6 +1523,11 @@ class Store:
                             rep["memory_file_backups"] += 1
                     except OSError:
                         pass
+        except Exception:
+            pass
+        try:
+            from . import vault
+            rep["vault_pages"] = vault.scrub(self, words=words)
         except Exception:
             pass
         return rep
