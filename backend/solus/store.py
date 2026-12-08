@@ -536,6 +536,23 @@ def _event_shape(words: list):
     return ent, date
 
 
+def _value_swap(a: list, b: list) -> bool:
+    """One fact restated with a new value (C2: "lands 6pm" -> "lands
+    7pm"): the same three or more subject words, each side holds a
+    time/number value, and the values differ. Times lose their am/pm."""
+    def shape(ws):
+        vals = _value_tokens(ws)
+        ent = {w for w in ws if w not in vals and w not in ("am", "pm")
+               and w not in _EVENT_SYN and w not in _VAGUE_WORDS}
+        return ent, {re.sub(r"(am|pm)$", "", v) for v in vals}
+    ea, va = shape(a)
+    eb, vb = shape(b)
+    if not va or not vb or va == vb:
+        return False
+    small, big = (ea, eb) if len(ea) <= len(eb) else (eb, ea)
+    return len(small) >= 3 and small <= big
+
+
 def event_same(a: list, b: list) -> bool:
     """Two dated facts about one thing on one date, worded differently:
     same date tokens, and one entity set contains the other (two or more
@@ -1405,6 +1422,11 @@ class Store:
                     if rr:
                         return rr
                     return None
+                if rt and source in ("app", "chat") \
+                        and r["trust"] != "web" \
+                        and _value_swap(nt.split(), rt.split()):
+                    supersede_old = r["id"]
+                    break
                 if rt and set(nt.split()) == set(rt.split()):
                     if source in ("app", "chat") and nt != rt:
                         # same words, his new order: his wording stands

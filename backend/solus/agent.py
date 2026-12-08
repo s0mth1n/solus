@@ -375,6 +375,16 @@ def _page_text(body: str) -> str:
     return " ".join(text.split())
 
 
+def _keep_owner_currency(fact: str, said: str) -> str:
+    """The extractor writes "$1800" for "1800 rupees": when he never typed
+    a dollar sign and named rupees, the amount goes back to rupees."""
+    if "$" in said or "$" not in fact:
+        return fact
+    if not re.search(r"(?i)rupee|\brs\b|\binr\b|\u20b9", said):
+        return fact
+    return re.sub(r"\$\s?(\d[\d,]*(?:\.\d+)?)", r"\1 rupees", fact)
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -3740,6 +3750,11 @@ class Solus:
                     else:
                         self.trace("auto_remember_rejected", text=fact[:60])
                         continue
+                fact = _keep_owner_currency(fact, text)
+                if len(fact.split()) < 3 and not re.search(r"\d", fact):
+                    # a bare word is not a fact (dogfood: junk row "surat")
+                    self.trace("auto_remember_rejected", text=fact[:60])
+                    continue
                 if not tools.grounded_in(fact, text):
                     self.trace("auto_remember_rejected", text=fact[:60])
                     continue

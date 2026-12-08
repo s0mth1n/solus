@@ -9,3 +9,7 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | A5 two questions where one is the bar | backend/tests/test_a4_a5_c9.py |
 | shell isolation, secret paths, pipe-to-interpreter | backend/tests/test_shell_isolation.py |
 | unknown binary or wrapper must be consent tier | backend/tests/test_shell_isolation.py |
+| C2 changed fact ("6pm" then "7pm via Indigo") left the old row live | backend/tests/test_c2_regress.py |
+| "1800 rupees" stored as "$1800" | backend/tests/test_c2_regress.py |
+| redact mangled ?code= oauth callbacks | backend/tests/test_hermes_core.py |
+| bare one-word fact rows ("surat") | auto_remember guard (len<3 words, no digit) |
