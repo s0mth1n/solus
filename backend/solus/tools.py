@@ -93,6 +93,19 @@ FRONT_TOOLS = [
          "toolsets": {"type": "array", "items": {"type": "string"}},
          "model": {"type": "string"}},
         ["title", "brief"]),
+    _fn("delegate_group",
+        "Start 2-6 sibling background tasks on one shared goal. Siblings "
+        "see each other's titles and one-line status and share a "
+        "briefcase: a key one writes, the others can read. Use this when "
+        "work splits into parallel parts that need each other's findings; "
+        "a single delegate_task is right for anything else.",
+        {"goal": {"type": "string"},
+         "tasks": {"type": "array", "items": {"type": "object", "properties": {
+             "title": {"type": "string"}, "brief": {"type": "string"},
+             "toolsets": {"type": "array", "items": {"type": "string"}},
+             "model": {"type": "string"}},
+             "required": ["title", "brief"]}}},
+        ["goal", "tasks"]),
     _fn("task_status", "Check a running or finished task.",
         {"task_id": {"type": "integer"}}, ["task_id"]),
     _fn("list_tasks", "List recent tasks and their status.", {}, []),
@@ -292,6 +305,15 @@ WORKER_TOOLS = [
          "name": {"type": "string"}, "description": {"type": "string"},
          "body": {"type": "string"}, "find": {"type": "string"},
          "replace": {"type": "string"}}, ["action", "name"]),
+    _fn("briefcase",
+        "The shared key-value case this task's sibling group works from. "
+        "op set: key + value (findings a sibling needs; one-line progress "
+        "goes under key STATUS). op get: key. op del: key. op list: every "
+        "shared key. Every reply ends with your siblings' STATUS lines. "
+        "Only sibling-group tasks have a briefcase.",
+        {"op": {"type": "string", "enum": ["set", "get", "del", "list"]},
+         "key": {"type": "string"}, "value": {"type": "string"}},
+        ["op"]),
 ]
 
 
@@ -333,8 +355,9 @@ TOOLSETS = {
                  "manage_schedule", "watch", "watch_stop"},
     "skills": {"skill_read", "skill_save", "skill_manage", "skills_admin"},
     "settings": {"agent_settings", "messaging_admin", "service_set"},
-    "tasks": {"delegate_task", "task_status", "list_tasks", "stop_task",
-              "note_task", "plan_update"},
+    "tasks": {"delegate_task", "delegate_group", "task_status",
+              "list_tasks", "stop_task", "note_task", "plan_update",
+              "briefcase"},
     # dynamic families match by prefix, not membership
     "browser": set(),
     "phone": set(),
@@ -2424,7 +2447,66 @@ def _memory_update(args, ctx, app):
     return f"profile block updated ({len(nxt)} chars)"
 
 
+def _briefcase(args, ctx, app):
+    """Benchmark B4: the sibling group's shared kv case. Keys live under
+    briefcase:<gid>: in the store; a worker's own STATUS line is keyed
+    per task so siblings never overwrite each other. Every reply lists
+    the siblings' STATUS lines, so a poll doubles as a status board."""
+    tid = getattr(ctx, "task_id", None)
+    gid = ctx.store.kv_get(f"task_group:{tid}") if tid else None
+    if not gid:
+        return ("error: this task has no sibling group, so it has no "
+                "shared briefcase. Keep findings in your final report.")
+    op = str(args.get("op") or "")
+    key = re.sub(r"[^\w .:/-]+", "", str(args.get("key") or ""))[:60].strip()
+    prefix = f"briefcase:{gid}:"
+    if op in ("set", "get") and key.upper() == "STATUS":
+        # your own line: namespaced so siblings never clobber it
+        key = f"STATUS:{tid}"
+    if op == "set":
+        if not key:
+            return "error: briefcase set needs a key"
+        val = str(args.get("value") or "")[:1000]
+        ctx.store.kv_set(prefix + key, val)
+        out = f"set {key}"
+    elif op == "get":
+        if not key:
+            return "error: briefcase get needs a key"
+        v = ctx.store.kv_get(prefix + key)
+        out = v if v is not None else f"(nothing under {key})"
+    elif op == "del":
+        if not key:
+            return "error: briefcase del needs a key"
+        ctx.store.kv_del(prefix + key)
+        out = f"dropped {key}"
+    elif op == "list":
+        rows = ctx.store.db.execute(
+            "SELECT k FROM kv WHERE k LIKE ?", (prefix + "%",)).fetchall()
+        keys = sorted(r[0][len(prefix):] for r in rows
+                      if not r[0][len(prefix):].startswith("STATUS:"))
+        out = "keys: " + ", ".join(keys) if keys else "briefcase empty"
+    else:
+        return "error: op is set, get, del or list"
+    try:
+        roster = json.loads(ctx.store.kv_get(f"group:{gid}", "[]"))
+    except ValueError:
+        roster = []
+    sibs = []
+    for sid in roster:
+        if sid == tid:
+            continue
+        row = ctx.store.task_get(sid)
+        head = (f"#{sid} {row['title']} ({row['status']})"
+                if row else f"#{sid}")
+        note = ctx.store.kv_get(prefix + f"STATUS:{sid}")
+        sibs.append(head + (f": {note}" if note else ""))
+    if sibs:
+        out += "\nsiblings:\n" + "\n".join(sibs)
+    return out
+
+
 _IMPLS = {
+    "briefcase": _briefcase,
     "remember": _remember,
     "memory_file": _memory_file,
     "commitment": _commitment,

@@ -6222,6 +6222,8 @@ class Solus:
             self._last_browser_ts = time.time()
             return redact(await self._browser_call(name, args))
 
+        if name == "delegate_group":
+            return await self._delegate_group(args)
         if name == "delegate_task":
             title = _clean_title(args.get("title") or "")
             brief = args.get("brief", "")
@@ -6448,6 +6450,82 @@ class Solus:
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
         return task_id
+
+    async def _delegate_group(self, args: dict) -> str:
+        """Benchmark B4: 2-6 sibling tasks on one goal, sharing a kv
+        briefcase. Depth stays 1: the tool is front-only, workers never
+        see it. Task rows are created first so every brief can name the
+        full sibling roster before any worker starts."""
+        goal = str(args.get("goal") or "").strip()[:160]
+        items = args.get("tasks")
+        if not goal:
+            return "error: delegate_group needs the shared goal"
+        if not isinstance(items, list) or not 2 <= len(items) <= 6:
+            return ("error: delegate_group takes 2-6 sibling tasks; one "
+                    "part is a plain delegate_task")
+        mid = self._current_msg_id
+        if mid in self._cancelled_msgs:
+            return "stop: he cancelled this request. Reply with nothing."
+        if mid and mid in self._origin_task:
+            # a model double-call re-returns the first group, silently
+            self._delegated_this_turn = True
+            self._seen_this_turn = True
+            self._dup_silence = True
+            return "stop: he was already told. Reply with nothing."
+        members = []
+        for it in items:
+            if not isinstance(it, dict):
+                return "error: every group task needs a title and a brief"
+            title = _clean_title(str(it.get("title") or ""))
+            brief = str(it.get("brief") or "").strip()
+            if not title or not brief:
+                return "error: every group task needs a title and a brief"
+            members.append((title, brief, it))
+        seq = int(self.store.kv_get("group_seq", "0") or 0) + 1
+        self.store.kv_set("group_seq", str(seq))
+        gid = f"g{seq}"
+        ids = [self.store.task_create(t, b, origin_msg=mid)
+               for t, b, _ in members]
+        roster = "\n".join(f"- #{tid} {title}"
+                        for tid, (title, _, _) in zip(ids, members))
+        prov = {p.name for p in self.cfg.providers}
+        briefs = []
+        for tid, (title, brief, it) in zip(ids, members):
+            tsets = it.get("toolsets")
+            if tsets is not None:
+                good = sorted({str(x) for x in tsets
+                               if str(x) in tools.TOOLSETS})
+                if good:
+                    self._toolsets_set(tid, good)
+            mpin = it.get("model")
+            if mpin is not None and str(mpin) in prov:
+                self._task_model_set(tid, str(mpin))
+            gbrief = (
+                f"{brief}\n\nYou are one of {len(ids)} sibling tasks "
+                f"on: {goal}\nSiblings:\n{roster}\nShare what a "
+                "sibling needs through the briefcase tool (op set, key, "
+                "value); post your one-line progress with op set, key "
+                "STATUS. Their STATUS lines come back with every "
+                "briefcase reply. Do exactly your part; the front "
+                "combines the results.")
+            self.store.db.execute("UPDATE tasks SET brief=? WHERE id=?",
+                                  (gbrief, tid))
+            self.store.kv_set(f"task_group:{tid}", gid)
+            briefs.append(gbrief)
+        self.store.db.commit()
+        self.store.kv_set(f"group:{gid}", json.dumps(ids))
+        for tid, (title, _, _), gbrief in zip(ids, members, briefs):
+            self._start_worker(tid, title, gbrief)
+        if mid:
+            self._origin_task[mid] = ids[0]
+            for tid in ids:
+                self._task_msg.setdefault(tid, mid)
+            self._react_pick(mid, reacts.work_group(goal))
+        self._delegated_this_turn = True
+        self._seen_this_turn = True
+        self.trace("delegate_group", gid=gid, tasks=ids)
+        return json.dumps({"group": gid, "task_ids": ids,
+                           "state": "started"})
 
     def _start_worker(self, task_id: int, title: str, brief: str,
                       max_steps: int | None = None,
