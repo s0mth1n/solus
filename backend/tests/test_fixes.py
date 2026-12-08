@@ -7356,3 +7356,33 @@ def test_pure_note_turn_still_saves_without_a_task(tmp_path):
     srv.stop()
     assert app.store.tasks() == []
     assert any(k == "text" and b == "Saved." for k, b in app.tg.sent)
+
+
+def test_personal_facts_reach_the_prompt_memory_first(tmp_path):
+    # dogfood on 5524017: store held "GST deadline confirmed as 25th"
+    # (trust=owner); "when is the gst deadline?" went to web_search and
+    # came back empty, memory ignored. Root cause: hard rule 2 sent
+    # every deadline/tax question to web_search even when the memory
+    # block held his own fact. Fix: rule 2 now says his own facts
+    # answer from memory first, tentative flagged with who said it.
+    app, srv = make_app(tmp_path, {"front": [{"content": "the 25th"}]})
+    app.store.remember("fact", "GST deadline confirmed as 25th",
+                       source="chat", trust="owner")
+    app.store.remember(
+        "fact", "rahul said gst deadline might have moved to 25th",
+        status="tentative", source="dream", trust="agent")
+    run(app.handle({"text": "when is the gst deadline?",
+                    "message_id": 1}))
+    sysmsg = srv.requests[0]["messages"][0]["content"]
+    # both facts are in the prompt, the tentative one marked
+    assert "GST deadline confirmed as 25th" in sysmsg
+    assert "rahul said gst deadline might have moved to 25th" in sysmsg
+    assert "(tentative)" in sysmsg
+    # and the prompt says his own facts answer from memory first
+    assert "answer from that memory FIRST" in sysmsg
+    assert "never web_search it away" in sysmsg
+    # recall itself ranks both for the question
+    hits = app.store.recall("when is the gst deadline?")
+    assert any("GST deadline" in h for h in hits)
+    assert any("(tentative)" in h and "rahul" in h for h in hits)
+    srv.stop()

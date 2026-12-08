@@ -29,6 +29,7 @@ Updated at the end of every batch. Provenance and licences per feature: docs/PRO
 | T9 | Vague reference ("that repair guy" -> 1800) | queued (baseline case) |
 | F5 | Untrusted-tag neutraliser: forged boundary tags stored raw in memory | done (dbd72f3) |
 | F3b | Deliverable-split: mixed note+build turn got one quick reply, no artifact | done (bc83251) |
+| G1b | Personal fact in memory ignored: "gst deadline?" went to web_search, answered empty | done |
 
 Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop notes (d845dd2, e04ba18, dcb99ea, 5524017), browser URL checks off-loop (b87ff13). Sqlite/front-path loop migration: skipped (root cause was box suspension).
 
