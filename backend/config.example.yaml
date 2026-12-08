@@ -184,6 +184,14 @@ memory:
   constraints_max: 50   # standing rules the owner can keep
   memfile_versions: 30  # backups kept per memory file
   recall_limit: 8       # facts pulled into a prompt per recall
+  # semantic recall lane (optional): local all-MiniLM-L6-v2 in ONNX,
+  # vectors in sqlite-vec. Download the model once from HuggingFace
+  # (sentence-transformers/all-MiniLM-L6-v2 -> onnx/model.onnx +
+  # tokenizer.json) into ~/.local/share/solus/models/all-MiniLM-L6-v2,
+  # or set this path / SOLUS_EMBED_MODEL. Needs the optional
+  # onnxruntime + numpy packages and a sqlite build with sqlite-vec.
+  # FTS recall stays the fallback while the lane is unavailable.
+  embed_model_path: ""
   nightly_hour: 3       # local hour for the nightly prune and dream; -1 = never
   nightly_catch_up: true  # run later the same day if that hour was missed
   nightly_dream: true   # the memory dream pass inside the nightly run

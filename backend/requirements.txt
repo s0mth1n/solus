@@ -3,3 +3,8 @@ PyYAML>=6.0
 fpdf2>=2.7
 pypdf>=4.0   # optional: PDF text extraction for read_document / attachments
 ddgs>=9.0    # keyless search (primary provider)
+
+# optional: semantic recall lane (B3) - local MiniLM embeddings.
+# config.example.yaml memory.embed_model_path says how to set it up.
+# onnxruntime>=1.17
+# numpy>=1.24

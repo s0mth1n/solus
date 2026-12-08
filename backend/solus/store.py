@@ -478,6 +478,11 @@ class Store:
             self.recovered_from = aside
             self._open(path)
         self._migrate()
+        # semantic recall lane (B3): sqlite-vec present + the local
+        # MiniLM model loadable. Both optional; FTS stays the fallback
+        # and nothing about recall changes when this is False.
+        self._vec_ok = None
+        self._vec_checked = False
         self._purge_trash()             # startup: expired undo data goes
         self.db.commit()
         # the search index is derived: an empty one (fresh install, an
@@ -1290,6 +1295,7 @@ class Store:
             except Exception:
                 pass
         self.vault_fts_add("memory", str(cur.lastrowid), text)
+        self._vec_add(cur.lastrowid, text)
         return cur.lastrowid
 
     # ---- people (pass 14.1): one structured row per person ----
@@ -1590,6 +1596,105 @@ class Store:
 
     RECALL_LIMIT = 8
 
+    def _vec_ready(self) -> bool:
+        """True only when sqlite-vec is compiled in AND the embedding
+        model is available; probed once per store."""
+        if not self._vec_checked:
+            self._vec_checked = True
+            ok = False
+            try:
+                from . import embedding as embed
+                if embed.available(self.data_dir):
+                    ok = self._vec_table()
+            except Exception:
+                ok = False
+            self._vec_ok = ok
+        return bool(self._vec_ok)
+
+    def _vec_table(self) -> bool:
+        try:
+            from . import embedding as embed
+            self.db.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING "
+                f"vec0(id INTEGER PRIMARY KEY, emb float[{embed.DIMS}])")
+            return True
+        except Exception:
+            return False
+
+    def _vec_add(self, mid: int, text: str) -> None:
+        if not self._vec_ready():
+            return
+        try:
+            from . import embedding as embed
+            vecs = embed.embed([text], self.data_dir)
+            if not vecs:
+                return
+            if not self._vec_table():
+                return
+            import struct
+            packed = struct.pack("<%df" % len(vecs[0]), *vecs[0])
+            self.db.execute(
+                "INSERT OR REPLACE INTO memory_vec(id, emb) VALUES (?,?)",
+                (mid, packed))
+            self.db.commit()
+        except Exception:
+            pass
+
+    def _vec_del(self, mid: int) -> None:
+        if not self._vec_checked or not self._vec_ok:
+            return
+        try:
+            self.db.execute("DELETE FROM memory_vec WHERE id=?", (mid,))
+            self.db.commit()
+        except Exception:
+            pass
+
+    def _vec_candidates(self, packed: bytes, k: int) -> list:
+        """Nearest non-superseded memory rows for a packed query
+        vector: (id, emb) pairs. Isolated so the sqlite-vec MATCH is
+        the only piece the brute-force test double replaces."""
+        return self.db.execute(
+            "SELECT v.id, v.emb FROM memory_vec v JOIN memory m ON "
+            "m.id=v.id WHERE v.emb MATCH ? AND k = ? AND "
+            "m.superseded_by IS NULL",
+            (packed, k)).fetchall()
+
+    def _vec_recall(self, query: str, rows: list, limit: int) -> list:
+        """Append semantic-lane hits the FTS lane missed. Returns the
+        merged row list, capped at limit. Superseded rows never come
+        back; cosine floor keeps loose neighbours out."""
+        if not self._vec_ready() or not query:
+            return rows
+        try:
+            from . import embedding as embed
+            vecs = embed.embed([query], self.data_dir)
+            if not vecs:
+                return rows
+            import struct
+            packed = struct.pack("<%df" % len(vecs[0]), *vecs[0])
+            have = {r["id"] for r in rows}
+            hits = self._vec_candidates(packed, max(limit * 2, 6))
+            extra = []
+            for h in hits:
+                if h["id"] in have:
+                    continue
+                stored = struct.unpack("<%df" % (len(h["emb"]) // 4),
+                                       h["emb"])
+                if embed.cosine(vecs[0], list(stored)) < 0.40:
+                    continue
+                row = self.db.execute(
+                    "SELECT id, text, status, ts, trust FROM memory "
+                    "WHERE id=?", (h["id"],)).fetchone()
+                if row:
+                    extra.append(row)
+                    have.add(h["id"])
+            if extra:
+                rows = list(rows) + extra
+                rows = rows[:limit]
+            return rows
+        except Exception:
+            return rows
+
     def recall(self, query: str, limit: int | None = None, now: float | None = None,
                dated: bool = True) -> list:
         """Facts for a prompt: FTS matches, plus (for a question about a
@@ -1624,6 +1729,10 @@ class Store:
                     "ORDER BY id DESC LIMIT ?",
                     [f"%{w}%" for w in words] + [limit],
                 ).fetchall()
+        # semantic lane beside FTS (B3): catches the paraphrase FTS
+        # cannot - 'where did we eat last week' finds 'dinner at Malaka
+        # Spice on Tuesday'. No-op without sqlite-vec + the model.
+        rows = self._vec_recall(query or "", rows, limit)
         win = self._time_window(query or "", now)
         if win:
             extra = self.db.execute(
@@ -1686,6 +1795,7 @@ class Store:
                 "VALUES('delete', ?, ?)", (r["id"], old["text"]))
             self.db.execute("DELETE FROM memory WHERE id=?", (r["id"],))
             self.vault_fts_del("memory", str(r["id"]))
+            self._vec_del(r["id"])
         self.db.commit()
         if texts:
             try:
@@ -2043,6 +2153,7 @@ class Store:
             (mid, new_text))
         self.db.commit()
         self.vault_fts_add("memory", str(mid), new_text)
+        self._vec_add(mid, new_text)
         return self.memory_get(mid)
 
     def memory_pin(self, mid: int, pinned: bool) -> dict | None:
