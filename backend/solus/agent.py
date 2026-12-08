@@ -1954,6 +1954,12 @@ class Solus:
         lost = self.store.tasks_lost_at_boot()
         self.store.tasks_interrupted()
         try:
+            refired = self.store.schedule_refire_pending(time.time())
+            if refired:
+                self.trace("schedule_refire_pending", n=refired)
+        except Exception:
+            pass
+        try:
             from . import waimport
             if waimport.boot_recover(self.store, self.cfg.import_auto_resume) \
                     and self.cfg.import_auto_resume:
@@ -2297,6 +2303,39 @@ class Solus:
                     if sid in self._schedule_runs:
                         # a recurring fire never overlaps its own previous run
                         continue
+                    late_note = ""
+                    if r["cron"] or r["every_seconds"]:
+                        # missed-slot catch-up: a slot missed by more than
+                        # half a period (clamped 2m..2h, e.g. the process
+                        # was down) is skipped with one line, not run stale
+                        from .cron import cron_next
+                        due = r["next_due"]
+                        period = r["every_seconds"] or max(
+                            60.0, cron_next(r["cron"], due,
+                                            tz=self.cfg.timezone) - due)
+                        late_by = now - due
+                        grace = max(120.0, min(period / 2.0, 7200.0))
+                        if late_by > 120:
+                            late_note = ("late (missed "
+                                         + time.strftime(
+                                             "%H:%M", time.localtime(due))
+                                         + ", ran late)")
+                        if late_by > grace:
+                            missed = time.strftime(
+                                "%H:%M", time.localtime(due))
+                            nxt = (cron_next(r["cron"], now,
+                                             tz=self.cfg.timezone)
+                                   if r["cron"]
+                                   else now + r["every_seconds"])
+                            self.store.schedule_missed(sid, nxt, missed)
+                            self.trace("schedule_missed", id=sid,
+                                       missed=missed)
+                            await self.tg.send(
+                                f"Missed the {missed} run of "
+                                f"\"{r['text'][:60]}\" while I was "
+                                "down; next at "
+                                f"{time.strftime('%H:%M', time.localtime(nxt))}.")
+                            continue
                     if not _is_reminder_text(r["text"]) \
                             and self._in_quiet_hours():
                         # job starts hold for quiet hours; reminders fire
@@ -2308,8 +2347,8 @@ class Solus:
                         continue     # daily fire cap: paused by the store
                     self._schedule_runs.add(sid)
                     self.trace("schedule_fire", id=sid)
-                    async def _run(r=r, sid=sid):
-                        status = "ok"
+                    async def _run(r=r, sid=sid, late_note=late_note):
+                        status = late_note or "ok"
                         try:
                             from . import usage as _usage
                             if _is_reminder_text(r["text"]):
@@ -2361,7 +2400,16 @@ class Solus:
                                        error=str(e)[:120])
                         finally:
                             self._schedule_runs.discard(sid)
-                            self.store.schedule_status(sid, status)
+                            if not r["every_seconds"] and not r["cron"] \
+                                    and not r["delete_after_run"]:
+                                # a one-shot is deactivated when its run
+                                # completes, not when it fires: a restart
+                                # mid-run refires it once instead of
+                                # losing it
+                                self.store.schedule_finish_one_shot(
+                                    sid, status)
+                            else:
+                                self.store.schedule_status(sid, status)
                     self._spawn(_run())
                 wait = self.store.next_job_in(now)
             except Exception as e:

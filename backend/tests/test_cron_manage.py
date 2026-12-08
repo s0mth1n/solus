@@ -11,6 +11,7 @@ from solus.appapi import AppAPI
 from solus.cron import cron_next
 from solus.store import Store
 from solus.tools import ToolContext, run_tool, worker_catalog
+from test_core import make_app, run
 
 
 def run(c):
@@ -762,3 +763,78 @@ def test_weekly_backup_zero_llm_snapshot(tmp_path):
         run(a._backup_run({"name": "weekly_backup"}))
     assert len(list(d.glob("solus-*.db"))) == 4
     assert len(list(d.glob("*-MEMORY.md"))) == 4
+
+
+# ---- missed-slot catch-up and one-shot completion (survey 1 bugs 2/3) ----
+
+def test_one_shot_stays_pending_until_the_run_finishes(tmp_path):
+    st = Store(str(tmp_path))
+    sid = st.schedule_add(None, time.time() - 5, "one shot")
+    assert [r["id"] for r in st.schedules_due(time.time())] == [sid]
+    assert st.schedule_fired(sid, None) is True
+    row = st.schedule_get(sid)
+    # fired but not deactivated: a restart here must not lose the run
+    assert row["active"] == 1 and row["fired_pending"] == 1
+    assert st.schedules_due(time.time()) == []
+    st.schedule_finish_one_shot(sid, "ok")
+    row = st.schedule_get(sid)
+    assert row["active"] == 0 and row["fired_pending"] == 0
+
+
+def test_pending_one_shot_refires_once_on_boot(tmp_path):
+    st = Store(str(tmp_path))
+    sid = st.schedule_add(None, time.time() - 5, "one shot")
+    st.schedule_fired(sid, None)
+    now = time.time()
+    assert st.schedule_refire_pending(now) == 1
+    row = st.schedule_get(sid)
+    assert row["fired_pending"] == 0 and row["next_due"] == now
+    assert row["last_status"] == "refired after restart"
+    assert [r["id"] for r in st.schedules_due(now)] == [sid]
+    # a second boot with nothing pending refires nothing
+    assert st.schedule_refire_pending(now) == 0
+
+
+def test_recurring_missed_beyond_grace_skips_with_one_note(tmp_path):
+    app, srv = make_app(tmp_path, [])
+    now = time.time()
+    # a 5-minute job whose last slot was an hour ago: beyond the
+    # clamp(period/2, 2m, 2h) catch-up grace
+    sid = app.store.schedule_add(300, now - 3600, "stretch the legs")
+
+    async def go():
+        t = asyncio.create_task(app._schedule_loop())
+        await asyncio.sleep(1.0)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+    run(go())
+    row = app.store.schedule_get(sid)
+    assert "missed" in (row["last_status"] or "")
+    assert row["next_due"] > now + 200      # skipped ahead, not run stale
+    notes = [b for k, b in app.tg.sent
+             if k == "text" and "Missed the" in b]
+    assert len(notes) == 1 and "stretch the legs" in notes[0]
+    srv.stop()
+
+
+def test_recurring_late_within_grace_fires_marked_late(tmp_path):
+    app, srv = make_app(tmp_path, [])
+    now = time.time()
+    # a 1-hour job 5 minutes late: inside grace, it runs, marked late
+    sid = app.store.schedule_add(3600, now - 300, "water the plants")
+    fired = []
+
+    async def fake_fire(r, now_):
+        fired.append(r["id"])
+    app._fire_reminder = fake_fire            # reminder-text path runs sync
+
+    async def go():
+        t = asyncio.create_task(app._schedule_loop())
+        await asyncio.sleep(1.0)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+    run(go())
+    row = app.store.schedule_get(sid)
+    # fired: next_due slid forward a full period, not skipped
+    assert row["next_due"] > now + 3500 - 300
+    srv.stop()

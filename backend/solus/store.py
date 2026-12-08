@@ -220,7 +220,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   creator TEXT NOT NULL DEFAULT 'owner',  -- 'owner' or 'task:<id>'
   full_tools INTEGER NOT NULL DEFAULT 0,  -- 1: scheduled worker keeps shell/phone
   fires_today INTEGER NOT NULL DEFAULT 0, -- per-day fire cap bookkeeping
-  fires_day TEXT NOT NULL DEFAULT ''
+  fires_day TEXT NOT NULL DEFAULT '',
+  fired_pending INTEGER NOT NULL DEFAULT 0 -- one-shot fired, run not done
 );
 
 CREATE TABLE IF NOT EXISTS kv (
@@ -2012,8 +2013,8 @@ class Store:
     def schedule_get(self, sid: int):
         return self.db.execute(
             "SELECT id, every_seconds, next_due, last_run_at, last_status,"
-            " cron, delete_after_run, text, active, creator, full_tools"
-            " FROM schedules WHERE id=?", (sid,)).fetchone()
+            " cron, delete_after_run, text, active, creator, full_tools,"
+            " fired_pending FROM schedules WHERE id=?", (sid,)).fetchone()
 
     def schedule_count_active(self) -> int:
         return self.db.execute(
@@ -2038,8 +2039,9 @@ class Store:
     def schedules_due(self, now: float) -> list:
         return self.db.execute(
             "SELECT id, every_seconds, cron, delete_after_run, text,"
-            " full_tools FROM schedules "
-            "WHERE active=1 AND next_due<=?", (now,)).fetchall()
+            " full_tools, next_due FROM schedules "
+            "WHERE active=1 AND fired_pending=0 AND next_due<=?",
+            (now,)).fetchall()
 
     def schedule_fired(self, sid: int, every_seconds,
                        cron: str | None = None, tz=None) -> bool:
@@ -2078,10 +2080,36 @@ class Store:
                 (now + every_seconds, now, sid))
         else:
             self.db.execute(
-                "UPDATE schedules SET active=0, last_run_at=? WHERE id=?",
-                (now, sid))
+                "UPDATE schedules SET fired_pending=1, last_run_at=?"
+                " WHERE id=?", (now, sid))
         self.db.commit()
         return True
+
+    def schedule_finish_one_shot(self, sid: int, status: str) -> None:
+        """A one-shot's run completed: deactivate it for good."""
+        self.db.execute(
+            "UPDATE schedules SET active=0, fired_pending=0,"
+            " last_status=? WHERE id=?", (status, sid))
+        self.db.commit()
+
+    def schedule_refire_pending(self, now: float) -> int:
+        """One-shots that fired but never finished (restart mid-run):
+        refire them once."""
+        n = self.db.execute(
+            "UPDATE schedules SET fired_pending=0, next_due=?,"
+            " last_status=? WHERE fired_pending=1 AND active=1",
+            (now, "refired after restart")).rowcount
+        self.db.commit()
+        return n
+
+    def schedule_missed(self, sid: int, next_due: float,
+                        missed_hhmm: str) -> None:
+        """A recurring slot missed beyond the catch-up grace: skip ahead,
+        no run, one status note."""
+        self.db.execute(
+            "UPDATE schedules SET next_due=?, last_status=? WHERE id=?",
+            (next_due, f"missed {missed_hhmm} (down)", sid))
+        self.db.commit()
 
     def schedule_status(self, sid: int, status: str) -> None:
         self.db.execute("UPDATE schedules SET last_status=? WHERE id=?",
