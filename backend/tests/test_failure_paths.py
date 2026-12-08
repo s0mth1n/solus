@@ -3,6 +3,7 @@ one, and when all fail the caller gets one typed error, fast."""
 import asyncio
 import json
 import os
+import time
 
 import httpx
 import pytest
@@ -83,6 +84,26 @@ def test_connect_error_and_timeout_fall_over(tmp_path):
         raise httpx.ReadTimeout("timeout")
     llm = make(tmp_path, [boom, slow, ok("third")])
     assert run(llm.chat(MSG))["content"] == "third"
+
+
+def test_hung_stream_is_capped_and_falls_over(tmp_path, monkeypatch):
+    """A drip-feeding stream resets httpx's read timeout on every chunk,
+    so one hung provider request held a front turn 15+ min with no error
+    and no watchdog (dogfood 12-08: turn_start, one chain_hold, nothing
+    after). The wall-clock cap (p.timeout + _CALL_GRACE) cancels the
+    request and the chain moves on."""
+    monkeypatch.setattr(L, "_CALL_GRACE", 1)
+
+    async def hang(req):
+        await asyncio.Event().wait()     # never answered
+        return httpx.Response(200)       # pragma: no cover
+    llm = make(tmp_path, [hang, sse_ok("second")])
+    for p in llm.cfg.providers:
+        p.timeout = 1
+    t0 = time.monotonic()
+    out = run(llm.chat(MSG, _on_delta=lambda *a: None))
+    assert out["content"] == "second"
+    assert time.monotonic() - t0 < 20
 
 
 def test_all_providers_failing_raises_one_typed_error(tmp_path):

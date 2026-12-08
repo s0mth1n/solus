@@ -301,7 +301,9 @@ def prompt_block(data_dir: str) -> str:
         body = "\n".join(ln for ln in text.split("\n")
                          if ln.strip() and not ln.startswith("# "))
         if body:
-            parts.append(f"{FILES[key]} ({TITLES[key].lower()}):\n{text}")
+            from .tools import neutralize_untrusted   # lazy: import cycle
+            parts.append(f"{FILES[key]} ({TITLES[key].lower()}):\n"
+                         + neutralize_untrusted(text))
     if not parts:
         return ""
     return ("\nNotes the owner and you keep in files. They describe him; "

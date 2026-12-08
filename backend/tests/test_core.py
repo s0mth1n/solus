@@ -671,6 +671,24 @@ def test_boot_recovery_announces_interrupted(tmp_path):
     srv.stop()
 
 
+def test_boot_recovery_enumerates_every_interrupted_input(tmp_path):
+    # a stitched mega-chain held several thoughts; the boot notice closes
+    # every interrupted input, not just the chain title (dogfood 12-08:
+    # only the chain-held fragment was announced)
+    app, srv = make_app(tmp_path, [])
+    brief = ("find a walnut dining set under 40k\n"
+             "note this\n"
+             "upload the two halves tomorrow")
+    app.store.task_create("find a walnut dining set under 40k", brief)
+    run(app._boot_recovery())
+    text = next(t for k, t in app.tg.sent
+                if k == "text" and "cut off" in t)
+    assert "find a walnut dining set under 40k" in text
+    assert "note this" in text
+    assert "upload the two halves tomorrow" in text
+    srv.stop()
+
+
 def test_tool_output_redacted(tmp_path):
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)

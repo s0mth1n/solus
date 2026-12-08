@@ -676,8 +676,14 @@ class LLM:
                                     pass
                     await self._pace(p)
                     async with self._sem, gate:
-                        out = await self._call(p, send, tools, max_tokens,
-                                           on_delta=_on_delta)
+                        # one wall-clock cap per provider call: a
+                        # drip-feeding stream resets httpx's read
+                        # timeout on every chunk and can hang a turn
+                        # forever (dogfood 12-08: 15 min, no watchdog)
+                        out = await asyncio.wait_for(
+                            self._call(p, send, tools, max_tokens,
+                                       on_delta=_on_delta),
+                            timeout=p.timeout + _CALL_GRACE)
                     self._record_usage(p, out, send)
                     self._empties_seen = 0
                     self._fails.pop(p.name, None)   # success resets the ladder
@@ -1481,6 +1487,7 @@ def is_void_text(text) -> bool:
 # a capped light call is raised to a floor that covers reasoning tokens,
 # otherwise a reasoning model returns an empty completion
 _REASONING_FLOOR = 1024
+_CALL_GRACE = 30      # wall-clock grace over p.timeout for a whole call
 
 # set only around the front chat's own streamed calls: the reasoning
 # callback (batched, redacted by the agent) and the permission to apply the

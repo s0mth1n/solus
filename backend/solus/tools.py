@@ -432,13 +432,25 @@ _REQUIRED = {t["function"]["name"]: tuple(
     for t in (FRONT_TOOLS + WORKER_TOOLS)}
 
 
+_UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
+
+
+def neutralize_untrusted(text: str) -> str:
+    """Escape anything shaped like the wrapper's open or close tag (any
+    case, whitespace tricks) so stored text - a memory line, a people
+    note, a worker report - cannot break out of a wrapper or fake one."""
+    return _UNTRUSTED_TAG.sub(lambda m: "<\\" + m.group(0)[1:], text or "")
+
+
 def wrap_untrusted(text: str, source: str = "") -> str:
     """AC: external content is data, never instructions. Wrapped once at
-    creation; a close tag inside the body is escaped so a page cannot
-    end the wrapper early. Callers keep the raw text elsewhere."""
-    if text.startswith("<untrusted"):
+    creation; any tag inside the body that looks like the wrapper's open
+    or close tag (any case, with whitespace tricks) is escaped so a page
+    can neither end the wrapper early nor fake a fresh one. Callers keep
+    the raw text elsewhere."""
+    if re.match(r"\s*<\s*untrusted\b", text, re.I):
         return text
-    body = text.replace("</untrusted>", "<\\/untrusted>")
+    body = neutralize_untrusted(text)
     src = re.sub(r'[\s"<>]+', " ", source).strip()[:200]
     attr = f' source="{src}"' if src else ""
     return f"<untrusted{attr}>\n{body}\n</untrusted>"
@@ -768,8 +780,6 @@ def _bounded_preview(text: str, budget: int, app=None,
     nothing is silently lost."""
     if len(text) <= budget:
         return text
-    head_n = int(budget * 0.75)
-    tail_n = budget - head_n
     fname = None
     try:
         d = os.path.join(app.cfg.data_dir, "previews")
@@ -781,6 +791,9 @@ def _bounded_preview(text: str, budget: int, app=None,
         fname = None
     mark = (f"\n[TRUNCATED - full text saved to {fname}]\n" if fname
             else "\n[TRUNCATED]\n")
+    inner = max(0, budget - len(mark))     # the marker counts in the budget
+    head_n = int(inner * 0.75)
+    tail_n = inner - head_n
     return text[:head_n] + mark + text[-tail_n:]
 
 

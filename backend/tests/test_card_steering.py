@@ -168,6 +168,56 @@ def test_failed_turn_closes_the_loop(tmp_path):
     srv.stop()
 
 
+def test_lock_held_past_cap_drops_queued_turn_with_a_note(tmp_path):
+    """The model serializer is hung (a drip-fed provider stream held it):
+    a new turn must not queue in silence forever (dogfood 12-08: turn_start,
+    one chain_hold, then 15 min of nothing). Past one whole turn cap it
+    drops with a note, and the note is saved so no open user row gets
+    re-acted on by the next turn."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "hi"}],
+                                   "worker": []})
+    app.cfg.front_timeout = 1
+
+    async def go():
+        await app.front_lock.acquire()
+        try:
+            await app.handle({"text": "summarize the plan for tomorrow",
+                              "message_id": 9})
+        finally:
+            app.front_lock.release()
+    run(asyncio.wait_for(go(), timeout=20))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("took way too long" in t for t in texts), texts
+    last = app.store.db.execute(
+        "SELECT role, content FROM messages WHERE session='chat' "
+        "ORDER BY id DESC LIMIT 1").fetchone()
+    assert last["role"] == "assistant"
+    assert "took way too long" in last["content"]
+    srv.stop()
+
+
+def test_stall_notice_fires_even_after_a_dripped_delta(tmp_path):
+    """A drip-feeding provider resets the read timeout on every chunk, so
+    the stall note must not be suppressed by a seen delta (dogfood 12-08:
+    15 min of drips, no note). The hard deadline still governs after."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "late"}],
+                                   "worker": [{"content": "done"}]})
+    app.cfg.front_stall_notice = 0.2
+    app.cfg.front_timeout = 1.0
+
+    async def go():
+        async def drip(*a, **k):
+            app._seen_this_turn = True     # a chunk landed, then nothing
+            await asyncio.sleep(5)
+        app._front_turn_inner = drip
+        await app.handle({"text": "ping", "message_id": 8})
+    run(asyncio.wait_for(go(), timeout=20))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Still on it" in t for t in texts), texts
+    assert any("took way too long" in t for t in texts), texts
+    srv.stop()
+
+
 def test_stalled_turn_says_it_is_alive(tmp_path):
     """Provider weather reads as a dead phone: a turn with no visible
     output past front_stall_notice says so once; the hard deadline still
