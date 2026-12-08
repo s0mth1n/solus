@@ -64,3 +64,16 @@ or point SOLUS_DEVANAGARI_FONT at a copy. The file is used only if its
 sha256 is 385e78e6359a9d88a0f243d53b1209d7548361ba2194e2b9ec779bcaa7e8949d
 (`sha256sum` it). Without the font, PDFs build with Helvetica and
 non-Latin-1 characters are mapped or dropped, with one log line.
+
+## Voice replies (optional)
+
+A voice note you send gets a voice note back (a long answer is a spoken
+one-liner plus the full text). `/voice on|off|always` changes it. Speech
+needs one of:
+
+- `pip install edge-tts` on the host (free, no account; Solus never
+  installs or downloads it), or
+- a `"tts": {...}` provider block in config (OpenAI-compatible
+  `/audio/speech`), only if you already hold a key.
+
+With neither, replies stay text and `/voice` says so.

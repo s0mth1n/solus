@@ -74,6 +74,14 @@ class MirrorTG:
             return None
         return await self._real.send_photo(path, caption, *a, **k)
 
+    async def send_voice(self, audio, ext="ogg", caption="", reply_to=None):
+        if (reply_to is not None and reply_to < 0) or _APP_ORIGIN.get():
+            return False        # app turns are answered in text
+        ok = await self._real.send_voice(audio, ext, caption, reply_to)
+        if ok:
+            self._emit("reply", text=caption)   # the app shows the words
+        return ok
+
     async def react(self, message_id, emoji="\U0001f440"):
         # the reaction belongs to the owner's message, never to an agent
         # bubble: name it by its /v1/history id

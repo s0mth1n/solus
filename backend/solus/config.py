@@ -108,6 +108,7 @@ class Config:
     reminder_poll: int = 20
     timezone: str = "Asia/Calcutta"
     asr: Provider | None = None
+    tts: Provider | None = None    # optional keyed /audio/speech (survey 8)
     heartbeat_minutes: int = 0  # 0 = off; periodic self-review, speaks only if useful
     album_debounce: float = 1.5  # merge window for photo albums
     loop_guard: bool = False  # debug: warn when DB work runs
@@ -356,6 +357,7 @@ def load(path: str) -> Config:
         reminder_poll=int(limits.get("reminder_poll", 20)),
         timezone=raw.get("timezone", "Asia/Calcutta"),
         asr=(Provider(**raw["asr"]) if raw.get("asr") else None),
+        tts=(Provider(**raw["tts"]) if raw.get("tts") else None),
         heartbeat_minutes=int(raw.get("heartbeat_minutes", 0)),
         album_debounce=float(raw.get("album_debounce", 1.5)),
         loop_guard=bool(raw.get("loop_guard", False)),

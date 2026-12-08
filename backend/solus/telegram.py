@@ -338,6 +338,21 @@ class Telegram:
                 files={"document": (os.path.basename(path), f)},
             )
 
+    async def send_voice(self, audio: bytes, ext: str = "ogg",
+                         caption: str = "",
+                         reply_to: int | None = None) -> bool:
+        """A voice note (ogg/opus or mp3). Caption = the first line."""
+        if self.chat_id is None or not audio:
+            return False
+        data = self._threaded({"chat_id": str(self.chat_id),
+                               "caption": caption[:1000]})
+        if reply_to:
+            data["reply_to_message_id"] = str(reply_to)
+        res = await self._post_quiet(
+            "sendVoice", data=data,
+            files={"voice": (f"voice.{ext}", audio)})
+        return bool(res)
+
     async def send_photo(self, path: str, caption: str = "",
                          reply_to: int | None = None) -> None:
         if self.chat_id is None:
@@ -700,6 +715,9 @@ class NullTG:
 
     async def send_photo(self, path, caption="", *a, **k):
         pass
+
+    async def send_voice(self, audio, ext="ogg", caption="", reply_to=None):
+        return False        # app-only: the text reply is the reply
 
     async def send_album(self, paths, caption="", reply_to=None):
         return True

@@ -340,6 +340,7 @@ def effective_workers(cfg) -> int:
 
 
 from . import phone as phone_mod  # noqa: E402
+from . import tts as _tts  # noqa: E402
 from . import protect  # noqa: E402
 
 
@@ -427,6 +428,7 @@ class Solus:
         except Exception:
             pass
         self._acted: set = set()     # messages that got a reply or reaction
+        self._voice_in: set = set()  # message ids that arrived as voice notes
         self._turn_text: dict = {}
         _lmc = getattr(cfg, "llm_max_concurrent", 0)
         # workers leave one model slot for the front chat; 0 = no cap
@@ -893,6 +895,7 @@ class Solus:
          "Restore a memory page from history", False),
         ("/audit", "/audit", "Audit log", False),
         ("/style", "/style", "Reload the voice file", False),
+        ("/voice", "/voice on|off|always", "Voice note replies", False),
         ("/pair", "/pair <code>", "Pair a Telegram account", False),
         ("/approve", "/approve <id> [always]", "Approve a pending gate",
          False),
@@ -4619,7 +4622,41 @@ class Solus:
         if not text.strip():
             await self.tg.send("Got nothing from that voice note. Type it?")
             return
+        self._voice_in.add(item["message_id"])
         await self._front_turn(text, reply_to=item["message_id"])
+
+    async def _speak_reply(self, reply: str, reply_to) -> bool:
+        """Survey 8: a voice note in gets a voice note out. True when the
+        whole reply went out (voice with the words as caption, or a spoken
+        one-liner followed by the full text); False means send the text as
+        usual, including on any TTS failure."""
+        try:
+            if not reply_to or reply_to < 0 \
+                    or not hasattr(self.tg, "send_voice"):
+                return False
+            mode = self.store.kv_get("voice_out")
+            how = _tts.policy(mode, reply_to in self._voice_in, reply)
+            if how == "text":
+                return False
+            spoken = reply.strip() if how == "voice" else _tts.one_liner(reply)
+            got = await _tts.synthesize(spoken, self.cfg, trace=self.trace)
+            if not got:
+                return False
+            audio, ext = got
+            first = reply.strip().split("\n", 1)[0]
+            ok = await self.tg.send_voice(
+                audio, ext, caption=first if how == "voice+text" else
+                reply.strip(), reply_to=reply_to)
+            if not ok:
+                self.trace("tts_send_failed")
+                return False
+            if how == "voice+text":
+                await self.tg.send(reply, reply_to=None)
+            self.trace("voice_reply", mode=how, chars=len(reply))
+            return True
+        except Exception as e:
+            self.trace("tts_failed", error=f"{type(e).__name__}: {e}"[:160])
+            return False
 
     async def _transcribe(self, ogg: bytes) -> str:
         import httpx
@@ -4819,6 +4856,18 @@ class Solus:
                         line += f" (took {mins}m)" if mins else " (took <1m)"
                     lines.append(line)
                 await self.tg.send("\n".join(lines))
+            return True
+        if cmd == "/voice":
+            parts = text.split()
+            arg = parts[1].lower() if len(parts) > 1 else ""
+            if arg in ("on", "off", "always"):
+                self.store.kv_set("voice_out", arg)
+            cur = self.store.kv_get("voice_out") or "on"
+            await self.tg.send(
+                f"Voice replies: {cur}." + (
+                    "" if _tts.engine(self.cfg) else " No speech engine is "
+                    "set up on this host, so replies stay text (see "
+                    "HOSTING.md).") + " /voice on|off|always")
             return True
         if cmd == "/style":
             self._soul(force=True)
@@ -5795,7 +5844,8 @@ class Solus:
             if reply:
                 if reply_to:
                     self._acted.add(reply_to)
-                await self.tg.send(reply, reply_to=reply_to)
+                if not await self._speak_reply(reply, reply_to):
+                    await self.tg.send(reply, reply_to=reply_to)
             elif reply_to and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
                     and reply_to not in self._cancelled_msgs \

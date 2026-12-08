@@ -80,7 +80,7 @@ Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop not
 | 6 | Browser: download URL policy (P1) | 1 | done (6af5def) |
 | 6 | Browser: occlusion filter; shadow DOM recursion | 2 | queued |
 | 7 | Phone control: notifications read; camera snap; contacts/calllog/sms/location reads; _MCP_DENY last line | 4 | queued (after phone_mcp list=true on the real path) |
-| 8 | Voice: tts.py (Edge TTS); voice-out policy + /voice; sendVoice; silent text fallback | 4 | queued |
+| 8 | Voice: tts.py (keyed /audio/speech or optional edge-tts package, not a hand-rolled client); voice-out policy + /voice; sendVoice; silent text fallback | 4 | done 4/4 |
 | 9 | Files: xlsx row output; Noto Devanagari TTF; scanned-PDF honesty | 3 | done (this batch) |
 | 10 | Skills: skill_update through draft approval; frontmatter inline lists; docs note | 3 | queued |
 | 11 | Security: history recall redaction; deliverable secret scan | 2 | done (21eb27f) |
