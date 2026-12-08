@@ -1,0 +1,47 @@
+# Deploy on a headless Linux VPS (1 CPU / 2 GB)
+
+Solus is one process: Telegram long polling in, free model providers out.
+No app, no phone, no inbound port. This doc only prepares a host; it does
+not sign up for or host anything.
+
+## 1. Host packages
+    sudo apt-get install -y python3 python3-venv git bubblewrap
+`bubblewrap` gives each shell command a read-only host and no network. If
+it is missing, Solus runs the shell with plain limits and says so in
+`doctor`.
+
+## 2. Install
+    sudo useradd -r -m -d /var/lib/solus solus
+    sudo git clone https://github.com/s0mth1n/solus /opt/solus
+    sudo python3 -m venv /opt/solus/venv
+    sudo /opt/solus/venv/bin/pip install -r /opt/solus/backend/requirements.txt
+    sudo mkdir -p /etc/solus && sudo cp /opt/solus/backend/config.example.yaml /etc/solus/config.yaml
+
+## 3. Keys and config
+    sudo cp /opt/solus/deploy/solus.env.example /etc/solus/solus.env
+    sudo chmod 600 /etc/solus/solus.env && sudo chown solus /etc/solus/solus.env
+Edit `/etc/solus/solus.env`: the BotFather token and the provider keys
+(env names are in config.yaml `api_key_env`). In `/etc/solus/config.yaml`
+set `data_dir: /var/lib/solus/data`, `telegram.enabled: true`, your
+numeric Telegram id in `allowed_users`, `limits.workers: 2` for this
+host size, and `deployment: vps`.
+
+## 4. Check, then run
+    sudo -u solus env $(cat /etc/solus/solus.env | xargs) /opt/solus/venv/bin/python -m solus --check /etc/solus/config.yaml
+`--check` exits 0 and prints "ok" when config parses, the token and at
+least one provider key are set, the data dir is writable, and bubblewrap
+state is known. Any problem prints one line and exits 1.
+
+    sudo cp /opt/solus/deploy/solus.service /etc/systemd/system/
+    sudo systemctl daemon-reload && sudo systemctl enable --now solus
+    journalctl -u solus -f          # logs; "solus up" means polling started
+
+systemd restarts it on a crash (5 s) and refuses to start when `--check`
+fails. `MemoryMax=1500M` keeps the host responsive.
+
+## 5. Use it
+Message the bot on Telegram from an allowed account. Chat, memory,
+workers with reports, reminders and tools all run in this one process.
+Update: `sudo -u solus git -C /opt/solus pull && sudo systemctl restart solus`.
+Backups: data/backups (weekly, also sent to you in Telegram). Restore
+steps are in HOSTING.md.

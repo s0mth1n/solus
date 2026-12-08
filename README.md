@@ -1,8 +1,8 @@
 # solus
 
-Solus: a personal agent. Pure chat: Telegram is the only live
-interfaces. Runs always-on on a free hosted sandbox (target: Oracle A1,
-1 core / 2 GB design envelope). Free model providers only (NVIDIA NIM,
+Solus: a personal agent. Pure chat: Telegram is the only interface.
+Runs always-on on a headless Linux VPS (1 core / 2 GB design envelope);
+run steps are in docs/DEPLOY-VPS.md. Free model providers only (NVIDIA NIM,
 OpenRouter free tiers), zero cost, everything configurable in
 config.yaml.
 

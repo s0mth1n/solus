@@ -34,8 +34,45 @@ def acquire_lock(data_dir: str):
     return fd
 
 
+def check(cfg_path: str) -> int:
+    """Preflight for a deploy (systemd ExecStartPre): one line per problem,
+    exit 1 on any, "ok" and exit 0 otherwise. No network, no side effects
+    beyond making the data dir."""
+    problems = []
+    try:
+        cfg = config_mod.load(cfg_path)
+    except Exception as e:  # noqa: BLE001
+        print(f"config: {type(e).__name__}: {str(e)[:160]}")
+        return 1
+    if cfg.telegram_on and not cfg.telegram_token:
+        problems.append(f"missing env {cfg.telegram_token_env} (Telegram token)")
+    if not cfg.telegram_on:
+        problems.append("telegram is off: set telegram.enabled or SOLUS_TG_ENABLED=1")
+    if not cfg.any_usable():
+        problems.append("no provider has its key in the environment")
+    try:
+        os.makedirs(cfg.data_dir, exist_ok=True)
+        probe = os.path.join(cfg.data_dir, ".write-test")
+        open(probe, "w").close()
+        os.remove(probe)
+    except OSError as e:
+        problems.append(f"data dir not writable: {cfg.data_dir} ({e.strerror})")
+    try:
+        from . import shellrun
+        if not shellrun.bwrap_available():
+            print("note: bubblewrap unavailable, shell runs without the sandbox")
+    except Exception:  # noqa: BLE001
+        pass
+    for p in problems:
+        print(p)
+    if not problems:
+        print("ok")
+    return 1 if problems else 0
+
+
 async def amain() -> None:
-    cfg_path = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    cfg_path = args[0] if args else "config.yaml"
     cfg = config_mod.load(cfg_path)
 
     if cfg.telegram_on and not cfg.telegram_token:
@@ -100,4 +137,7 @@ async def amain() -> None:
 
 
 if __name__ == "__main__":
+    if "--check" in sys.argv:
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(check(_a[0] if _a else "config.yaml"))
     asyncio.run(amain())

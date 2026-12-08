@@ -1,0 +1,26 @@
+[Unit]
+Description=Solus agent (Telegram)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=solus
+WorkingDirectory=/opt/solus/backend
+EnvironmentFile=/etc/solus/solus.env
+ExecStartPre=/opt/solus/venv/bin/python -m solus --check /etc/solus/config.yaml
+ExecStart=/opt/solus/venv/bin/python -m solus /etc/solus/config.yaml
+Restart=always
+RestartSec=5
+# one core / 2 GB host: keep the agent from taking the whole box
+MemoryMax=1500M
+TasksMax=256
+# hardening that does not get in the way of the bwrap shell
+NoNewPrivileges=false
+ProtectSystem=full
+ReadWritePaths=/var/lib/solus
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

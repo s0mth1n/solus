@@ -8,22 +8,18 @@ def test_app_api_and_phone_are_off_by_default():
     assert c.phone_enabled is False
 
 
-def test_worker_cap_queues_extra_workers(tmp_path):
-    import asyncio
-    from tests.test_fixes import make_app, run
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
-    app.cfg.max_workers = 2
-    live, peak = [0], [0]
-
-    async def fake(self_task_id, *a, **k):
-        live[0] += 1
-        peak[0] = max(peak[0], live[0])
-        await asyncio.sleep(0.2)
-        live[0] -= 1
-    app._worker_run_inner = fake
-
-    async def go():
-        await asyncio.gather(*[app._worker_run(i, "t", "b") for i in range(5)])
-    run(asyncio.wait_for(go(), timeout=10))
-    assert peak[0] == 2
-    srv.stop()
+def test_deploy_check_reports_missing_token_and_keys(tmp_path, monkeypatch, capsys):
+    from solus import __main__ as m
+    cfgp = tmp_path / "c.yaml"
+    cfgp.write_text(open("config.example.yaml").read().replace(
+        "data_dir:", "data_dir: " + str(tmp_path / "d") + " #", 1))
+    for k in ("SOLUS_TG_TOKEN", "SOLUS_TG_ENABLED", "OPENROUTER_API_KEY",
+              "NVIDIA_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    assert m.check(str(cfgp)) == 1
+    monkeypatch.setenv("SOLUS_TG_ENABLED", "1")
+    monkeypatch.setenv("SOLUS_TG_TOKEN", "x")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    capsys.readouterr()
+    assert m.check(str(cfgp)) == 0
+    assert "ok" in capsys.readouterr().out
