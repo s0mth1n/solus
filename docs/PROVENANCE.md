@@ -43,8 +43,8 @@ stays idea-only forever, from public docs alone.
 | Durable result delivery (delivered flag + boot sweep re-deliver) | OpenClaw announce; Hermes admission recovery | MIT | idea | - | planned | planned |
 | Group observe mode (rolling in-memory buffer, untrusted-wrapped) | Hermes observe_unmentioned_group_messages | MIT | idea | - | planned | planned |
 | Front toolset gating (use_toolsets, settings group off by default) | Nod tool loading; PicoClaw BM25 tool search | Apache-2.0 / MIT | idea | - | planned | planned |
-| Worker STATUS DONE/PARTIAL/BLOCKED line, code-validated with one retry | Mika ReportPolicy; Spacebot set_status; OpenClaw child-end | Apache-2.0 / MIT / MIT | idea | - | planned (prompt survey #5, addendum #16) | planned |
-| Worker report wrapper (keep claim with source, could-not-verify stays) | nanobot subagent_announce; Spacebot retrigger | MIT | idea | - | planned (prompt survey #4, #13) | planned |
+| Worker STATUS DONE/PARTIAL/BLOCKED line, code-validated with one retry | Mika ReportPolicy; Spacebot set_status; OpenClaw child-end | Apache-2.0 / MIT / MIT | idea | 5524017, 4118cf8, 2c7eff8 | test_fixes.py::test_worker_status_line_parsed_and_stripped, ::test_worker_missing_status_line_retries_once_then_partial, ::test_worker_weak_nudge_reply_never_replaces_the_report | shipped |
+| Worker report wrapper (keep claim with source, could-not-verify stays) | nanobot subagent_announce; Spacebot retrigger | MIT | idea | 6246388 | prompt rule + relay test (prompt survey #13) | shipped |
 
 Rejected in these surveys: vector DBs and graph engines (footprint), mem0-style ADD-only accumulation, whole-MEMORY.md single-call rewrites (nanobot PR 2717 lost facts), LiteLLM latency/cost strategies and credential pools, webhook/stream triggers, shell jobs, per-job model pin UI, progressive stream-editing to Telegram, ASCII table boxing, /sethome, clarify tools (he prefers fill-gaps), execute_code/Code Mode, Mika teams/critic loops, forked-context children, memory eating its own summaries, embeddings by default.
 
