@@ -3578,6 +3578,12 @@ class Solus:
             return
         notes = []
         low = text.lower()
+        roundup_led = bool(led) and all(
+            _AGGREGATOR_HINT.search((e.get("place") or "") + " "
+                                    + (e.get("text") or "")[:200])
+            or _BLOG_HINT.search(e.get("place") or "") for e in led)
+        if roundup_led:
+            led = []        # a roundup never verifies a name or a figure
         if "unverified" not in low:
             if led:
                 gaps, srcs = _ground(text, led)
@@ -3597,8 +3603,9 @@ class Solus:
                 notes.append("Unverified: " + ", ".join(gaps[:8])
                              + " - not found in anything this job read.")
             urls = srcs or re.findall(r"https?://[^\s)\]>\"'<]+", text)
-            if urls and all(_AGGREGATOR_HINT.search(u) or _BLOG_HINT.search(u)
-                            for u in urls):
+            if roundup_led or (urls and all(
+                    _AGGREGATOR_HINT.search(u) or _BLOG_HINT.search(u)
+                    for u in urls)):
                 notes.append("These figures come from third-party blogs and "
                              "roundups, not the provider's own docs.")
         if not notes:
@@ -11950,7 +11957,8 @@ def _clean_visible(text: str) -> str:
     paths run instead of sending it to the owner."""
     if is_void_text(text):
         return ""
-    text = _flatten_tables(_second_person(strip_placeholders(text).rstrip()))
+    text = _flatten_tables(_strip_status_tokens(
+        _second_person(strip_placeholders(text).rstrip())))
     # a pasted "Task: ..." echo is the worker's brief, not a result
     text = re.sub(r"(?im)^\s*task:[^\n]*\n+", "", text)
     # "PostgreSQL PostgreSQL is ..." - a word said twice in a row
@@ -12868,6 +12876,23 @@ _DANGLE = re.compile(
     r"(?i)[\s,;:-]+(write|make|create|save|build|draft|put|give|send|a|an|"
     r"the|one|of|to|and|or|for|with|me|my|in|on|as|"
     r"into|about|that|which|some|up|\d+)$")
+
+
+_STATUS_TOKEN = re.compile(
+    r"(?i)\s*\bSTATUS\s*:\s*(?:DONE|PARTIAL|BLOCKED)\b\.?")
+_INTERNAL_PREFIX = re.compile(
+    r"(?im)^\s*(?:need[ _]?access|access_missing|blocked[ _]reason)"
+    r"\s*:\s*")
+
+
+def _strip_status_tokens(text: str) -> str:
+    """A worker's own bookkeeping never reaches him: dogfood r1-409
+    showed a chat reply ending "... no credit card. STATUS: DONE"."""
+    if not text or ("STATUS" not in text.upper() and "access" not in text.lower()):
+        return text
+    out = _STATUS_TOKEN.sub("", text)
+    out = _INTERNAL_PREFIX.sub("", out)
+    return out
 
 
 def _flatten_tables(text: str) -> str:

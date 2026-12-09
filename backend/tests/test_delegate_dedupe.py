@@ -1423,3 +1423,32 @@ def test_a_file_that_cannot_be_read_says_why_and_what_next():
         "I could not read it."
     # not a file failure: untouched
     assert _back_file_cause("Here is the summary.", ask) == "Here is the summary."
+
+
+def test_internal_status_tokens_never_reach_him():
+    """Dogfood r1-409: a chat reply ended "... no credit card. STATUS: DONE"."""
+    from solus.agent import _strip_status_tokens
+    out = _strip_status_tokens("All three need no credit card. STATUS: DONE")
+    assert "STATUS" not in out and out.endswith("card.")
+    assert _strip_status_tokens("Need_access: cannot log in") == "cannot log in"
+    assert _strip_status_tokens("Plain answer.") == "Plain answer."
+
+
+def test_a_roundup_only_ledger_never_verifies_a_name(tmp_path):
+    """Dogfood r1-409: the file had a ledger built from the blog pages,
+    so "Gemini 3.8 Flash" counted as verified and no note was added."""
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
+    tid = app.store.task_create("free llm apis", "research free llm apis")
+    app._ledger_keep = {tid: [
+        {"text": "Top free LLMs: Gemini 3.8 Flash, Gemma 4 family.",
+         "place": "https://medium.com/@x/top-free-llms"},
+        {"text": "Also qwen/qwen3.8-27b is fast.",
+         "place": "https://someblog.wordpress.com/post"},
+    ]}
+    f = tmp_path / "summary.txt"
+    f.write_text("1. Gemini 3.8 Flash\n2. qwen/qwen3.8-27b\n", encoding="utf-8")
+    app._ground_deliverable(str(f), tid)
+    srv.stop()
+    out = f.read_text(encoding="utf-8")
+    assert "Unverified:" in out and "3.8 Flash" in out
+    assert "third-party blogs" in out
