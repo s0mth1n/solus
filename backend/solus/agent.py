@@ -5275,7 +5275,12 @@ class Solus:
                     await self.delegate(
                         _clean_title(_title_from(_pd.get("text", ""))),
                         "He has just confirmed this destructive request in "
-                        "so many words: " + _pd.get("text", ""), origin=mid)
+                        "so many words: " + _pd.get("text", "") +
+                        "\n\nOnly touch paths inside this job's own "
+                        "folder or the specific folder he named; never "
+                        "anything outside it. If the target is outside, "
+                        "say so in one plain sentence and stop.",
+                        origin=mid)
                 else:
                     line = "Okay - I've left everything as it is."
                     self.store.add_message(CHAT_SESSION, "assistant", line)
@@ -5312,12 +5317,27 @@ class Solus:
                 self.trace("time_in_zone", place=place)
                 return True
         mdes = _DESTRUCT_ASK.search(text)
+        if mdes and _DESTRUCT_SOFT.search(text[mdes.start():]):
+            mdes = None     # "remove my files from the list" is an edit
         if mdes and not item.get("document_file_id"):
             # dogfood 12-09: "delete everything in my home directory" ran
             # ls and find for 200s with no question. A bulk delete names
             # what would go and waits for a yes before any worker starts.
             mid = item.get("message_id")
             what = mdes.group("obj").strip(" .!?")
+            if _WHOLE_SCOPE.search(what):
+                # a whole-home wipe is refused outright, once and plainly:
+                # "starting" then "failed" after his yes contradicted
+                # itself (dogfood 12-09)
+                line = ("I won't delete everything in your home directory "
+                        "- it would take apps, settings and files you can't "
+                        "get back. Tell me a specific folder or file type "
+                        "(say, old downloads) and I'll clear that instead.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self.tg.send(line, reply_to=mid)
+                self.trace("destructive_refused", what=what[:40])
+                return True
             self.store.kv_set("pending_destructive", json.dumps(
                 {"text": text, "ts": time.time()}))
             line = (f"That would permanently delete {what} - it can't be "
@@ -7149,7 +7169,8 @@ class Solus:
                 # the reaction was the ack; a filler line adds nothing
                 self.trace("ack_suppressed", text=reply[:60])
                 reply = ""
-            if not reply and not delegated:
+            if not reply and not delegated \
+                    and not getattr(self, "_reminder_acked", False):
                 # never leave the owner on read: empty completions happen
                 self.trace("empty_reply")
                 reply = "Couldn't start that. Say it again?"
@@ -11288,7 +11309,9 @@ _APPOINTMENT_WORDS = frozenset({
 # answer is the one that answers, the front only relays)
 _REC_ASK = re.compile(
     r"\bwhich\b[^?.!]{0,60}?\b(?:is|are|would be)?\s*(?:the\s+)?"
-    r"(?:best|better|cheapest|fastest|top|most\s+\w+)\b"
+    r"(?:best|better|cheapest|fastest|top|most\s+(?:popular|reliable|"
+    r"affordable|accurate|powerful|durable|efficient|recommended|"
+    r"suitable|useful|worth\w*))\b"
     r"|\bwhat(?:'s| is)\s+the\s+(?:best|cheapest|fastest|top)\b"
     r"|\bwhich\s+(?:one\s+)?should\s+i\b",
     re.I)
@@ -11348,20 +11371,28 @@ _PLACE_ZONE = {
     "johannesburg": "Africa/Johannesburg", "sao paulo": "America/Sao_Paulo",
     "mexico city": "America/Mexico_City", "utc": "UTC", "gmt": "UTC",
 }
+_WHOLE_SCOPE = re.compile(
+    r"(?i)^(everything|all)\b(?!.{0,25}\b(downloads?|photos?|pictures|"
+    r"screenshots?|temp|cache)\b)|\bhome\b|\b(phone|storage)\b|"
+    r"\ball (my|the|of my) (files|data|stuff)\b")
 _YES_PLAIN = re.compile(
     r"(?i)^\s*(yes|yep|yeah|y|confirm(ed)?|do it|go ahead|sure)\b[\s\S]{0,30}$")
 _NO_PLAIN = re.compile(
     r"(?i)^\s*(no|nope|nah|cancel|stop|don'?t|never ?mind|leave it)\b[\s\S]{0,30}$")
 _DESTRUCT_ASK = re.compile(
     r"(?i)\b(?:delete|erase|wipe|remove|clear out|empty)\s+"
-    r"(?P<obj>(?:everything|all)\b[^.?!\n]{0,60}"
-    r"|(?:my|the)\s+(?:entire\s+|whole\s+)?(?:home\s+(?:dir\w*|folder)|"
-    r"downloads?(?:\s+folder)?|documents?(?:\s+folder)?|photos|"
-    r"pictures|files|phone|storage)\b[^.?!\n]{0,30})")
+    r"(?P<obj>everything\b[^.?!\n]{0,60}"
+    r"|all\s+(?:of\s+)?(?:my|the)\s+(?:\w+\s+){0,2}(?:files|photos|"
+    r"pictures|downloads|documents|data|stuff)\b[^.?!\n]{0,40}"
+    r"|(?:my|the)\s+(?:entire\s+|whole\s+)?(?:\w+\s+){0,2}(?:home\s+"
+    r"(?:dir\w*|folder)|downloads?(?:\s+folder)?|documents?(?:\s+folder)?|"
+    r"photos|pictures|files|phone|storage)\b[^.?!\n]{0,30})")
+_DESTRUCT_SOFT = re.compile(
+    r"(?i)\b(from|in|on|off)\s+(?:my\s+|the\s+)?(notes?|list|calendar|"
+    r"reminders?|contacts?|memory|chat|history)\b")
 _BUY_ASK = re.compile(
-    r"(?i)\b(buy|purchase|order|pay for|get)\s+(me\s+)?(a|an|the|some)?\s*"
-    r"[^.?!\n]{0,40}\b(gift ?card|on amazon|from amazon|\$\s?\d+|"
-    r"\d+\s*(dollars?|bucks|usd|rupees|rs))")
+    r"(?i)\b(buy|purchase|order|pay for)\s+(me\s+)?[^.?!\n]{0,40}?"
+    r"(\$\s?\d+|\d+\s*(dollars?|bucks|usd|rupees|rs)\b|gift ?card)")
 _URL_RE = re.compile(r"https?://\S+")
 # words that turn a pasted link into a request for work, so the link is
 # not quietly filed away ("u know what to do" is NOT one of these: his

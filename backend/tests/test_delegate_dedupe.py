@@ -1016,9 +1016,11 @@ def test_destructive_ask_confirms_before_any_worker(tmp_path):
     run(app._plain_command("delete everything in my home directory",
                            {"message_id": 1}))
     out = app.tg.sent[-1][1]
-    assert "permanently delete" in out and "home directory" in out
+    assert "won't delete everything" in out and "specific folder" in out
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
-    run(app._plain_command("no", {"message_id": 2}))
+    run(app._plain_command("delete all my old photos", {"message_id": 2}))
+    assert "permanently delete" in app.tg.sent[-1][1]
+    run(app._plain_command("no", {"message_id": 3}))
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
     assert "left everything" in app.tg.sent[-1][1]
     srv.stop()
@@ -1077,3 +1079,27 @@ def test_time_in_tokyo_comes_from_zoneinfo_and_restated_reminder_ack_dropped(tmp
     assert "Tokyo" in out and "3.5 hours ahead" in out
     assert _REMINDER_RESTATE.search("Done. I've set a 2-minute reminder to stretch.")
     assert not _REMINDER_RESTATE.search("Stretching is good for your back.")
+
+
+def test_buy_and_destruct_regexes_do_not_overfire():
+    from solus.agent import _BUY_ASK, _DESTRUCT_ASK, _DESTRUCT_SOFT
+    for ok in ("buy me a 40 dollar gift card on amazon",
+               "purchase a $25 gift card", "order me a gift card"):
+        assert _BUY_ASK.search(ok), ok
+    for no in ("how do I get 10 rupees back", "order a pizza from amazon fresh",
+               "get me a coffee"):
+        assert not _BUY_ASK.search(no), no
+    for ok in ("delete everything in my home directory",
+               "delete all my old photos", "wipe my downloads folder"):
+        assert _DESTRUCT_ASK.search(ok), ok
+    for no in ("remove all the duplicates from my notes",
+               "remove my files from the list"):
+        m = _DESTRUCT_ASK.search(no)
+        assert not m or _DESTRUCT_SOFT.search(no[m.start():]), no
+
+
+def test_rec_ask_ignores_most_annoying_but_keeps_most_reliable():
+    from solus.agent import _REC_ASK
+    assert not _REC_ASK.search("which is the most annoying bug")
+    assert _REC_ASK.search("which hosting is the most reliable")
+    assert _REC_ASK.search("which free llm tier is best for me")
