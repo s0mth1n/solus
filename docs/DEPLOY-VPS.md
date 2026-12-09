@@ -16,6 +16,13 @@ the agent down with it:
     sudo mkswap /swapfile && sudo swapon /swapfile
     echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
+No browser on the Nano: an idle headless Chromium alone measures ~230 MB
+(plus ~180 MB per isolated context, 12-09 PSS bench), which leaves no
+safe room beside the agent. browser_contexts_max derives 0 from the
+RAM and browser tools decline cleanly; jobs that need page interaction
+report blocked naming the missing browser. Do not install Chromium
+here.
+
 ## 2. Install
     sudo useradd -r -m -d /var/lib/solus solus
     sudo git clone https://github.com/s0mth1n/solus /opt/solus

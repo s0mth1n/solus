@@ -36,6 +36,41 @@ DEFAULT_ENDPOINT = "http://127.0.0.1:9222"
 MAX_TEXT = 12000
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+# measured 12-09 (google-chrome headless, PSS over the process tree,
+# one real wikipedia page per context): idle browser with one blank
+# page ~230 MB; each extra context ~180 MB (221 MB for the first,
+# amortizing to ~130 MB at 10). The host keeps 700 MB for Solus + OS.
+_BROWSER_IDLE_MB = 230
+_BROWSER_CTX_MB = 180
+_HOST_RESERVE_MB = 700
+_CONTEXTS_HARD_MAX = 6
+
+
+def contexts_budget(mem_total_mb: int, knob: int = 0) -> int:
+    """How many isolated browser contexts this host can carry. knob > 0
+    is an explicit cap; 0 derives it from RAM. 0 means no browser at
+    all: on a 512 MB Nano even the idle browser (~230 MB) plus Solus
+    does not fit safely, so browser tools decline instead of OOMing
+    every job."""
+    if knob > 0:
+        return min(knob, _CONTEXTS_HARD_MAX)
+    budget = mem_total_mb - _HOST_RESERVE_MB
+    if budget < _BROWSER_IDLE_MB:
+        return 0
+    return min(1 + (budget - _BROWSER_IDLE_MB) // _BROWSER_CTX_MB,
+               _CONTEXTS_HARD_MAX)
+
+
+def _mem_total_mb() -> int:
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemTotal"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError):
+        pass
+    return 2048
+
 
 class BrowserError(Exception):
     pass
@@ -1259,4 +1294,16 @@ def register(app) -> None:
                               os.path.join(data_dir, "downloads")]),
         mode)
     app.browser_tools = tools(app_only=(mode == "app"))
-    app.browser_run = lambda name, args, out_dir=".": run(name, args, app.browser, out_dir)
+
+    def _run(name, args, out_dir="."):
+        knob = int(getattr(cfg, "browser_contexts_max", 0) or 0)
+        if contexts_budget(_mem_total_mb(), knob) == 0:
+            # no safe RAM for a headless Chromium here (the Nano): a
+            # launch would OOM every job on the box
+            return ("error: no browser on this host - not enough RAM "
+                    "for a safe headless Chromium (an idle one alone "
+                    "takes ~230 MB). Do the job without page "
+                    "interaction, or report it blocked naming the "
+                    "missing browser.")
+        return run(name, args, app.browser, out_dir)
+    app.browser_run = _run

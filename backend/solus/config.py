@@ -134,6 +134,10 @@ class Config:
                                        # the host's RAM so one job's shell can
                                        # never OOM the box (Nano 512: 96-128)
     shell_env_pass: tuple = ()         # extra env names a command may see
+    browser_contexts_max: int = 0      # 0 = derive from host RAM (measured:
+                                       # ~230 MB idle + ~180 MB/context, 700 MB
+                                       # reserved); explicit >0 caps it. 0
+                                       # effective = no browser (the Nano)
     reminder_poll: int = 20
     timezone: str = "Asia/Calcutta"
     asr: Provider | None = None
@@ -387,6 +391,7 @@ def load(path: str) -> Config:
         shell_sandbox=bool(limits.get("shell_sandbox", True)),
         shell_mem_mb=int(limits.get("shell_mem_mb", 256)),
         shell_env_pass=tuple(limits.get("shell_env_pass") or ()),
+        browser_contexts_max=int(limits.get("browser_contexts_max", 0)),
         reminder_poll=int(limits.get("reminder_poll", 20)),
         timezone=raw.get("timezone", "Asia/Calcutta"),
         asr=(Provider(**raw["asr"]) if raw.get("asr") else None),
