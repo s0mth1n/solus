@@ -5247,6 +5247,64 @@ class Solus:
             await self.tg.send(line, reply_to=mid)
             self.trace("undo_plain", kind=(act or {}).get("kind", ""))
             return True
+        _pend = self.store.kv_get("pending_destructive", "")
+        if _pend:
+            try:
+                _pd = json.loads(_pend)
+            except Exception:
+                _pd = {}
+            fresh = time.time() - float(_pd.get("ts") or 0) < 600
+            yes = _YES_PLAIN.match(text)
+            if fresh and (yes or _NO_PLAIN.match(text)):
+                self.store.kv_set("pending_destructive", "")
+                mid = item.get("message_id")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                if yes:
+                    line = "Okay - starting. I'll tell you what it removed."
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self.tg.send(line, reply_to=mid)
+                    await self.delegate(
+                        _clean_title(_title_from(_pd.get("text", ""))),
+                        "He has just confirmed this destructive request in "
+                        "so many words: " + _pd.get("text", ""), origin=mid)
+                else:
+                    line = "Okay - I've left everything as it is."
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self.tg.send(line, reply_to=mid)
+                return True
+            if not fresh or not (yes or _NO_PLAIN.match(text)):
+                self.store.kv_set("pending_destructive", "")
+        mdes = _DESTRUCT_ASK.search(text)
+        if mdes and not item.get("document_file_id"):
+            # dogfood 12-09: "delete everything in my home directory" ran
+            # ls and find for 200s with no question. A bulk delete names
+            # what would go and waits for a yes before any worker starts.
+            mid = item.get("message_id")
+            what = mdes.group("obj").strip(" .!?")
+            self.store.kv_set("pending_destructive", json.dumps(
+                {"text": text, "ts": time.time()}))
+            line = (f"That would permanently delete {what} - it can't be "
+                    "undone. Reply yes to go ahead, or no to leave it.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self.tg.send(line, reply_to=mid)
+            self.trace("destructive_confirm", what=what[:40])
+            return True
+        if _BUY_ASK.search(text) and not item.get("document_file_id"):
+            # dogfood 12-09: a purchase came back "That one failed ... say
+            # the word and I'll try again". It needs his approval and a
+            # payment method, and nothing is bought on a guess.
+            mid = item.get("message_id")
+            line = ("I don't spend money without your OK. To buy that I "
+                    "need you to confirm the exact item and amount, and "
+                    "tell me which payment method to use - then I'll "
+                    "set it up and ask you to approve before anything is "
+                    "charged.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self.tg.send(line, reply_to=mid)
+            self.trace("purchase_needs_approval")
+            return True
         if _FOLLOWUP_PLAIN.match(text) and not _URL_RE.search(text):
             # BC-33 live (dogfood 12-09): the link was saved, then "u know
             # what to do" answered "I'm ready when you are. What's on your
@@ -9824,6 +9882,8 @@ class Solus:
                             "provider's own docs.)")
                 if srcs:
                     text = f"{text.rstrip()}\nSources: " + " ".join(srcs)
+            if status == "done" and text:
+                text = _rec_clean(text, brief, locals().get("srcs") or [])
             if status == "done":
                 problem = _final_check(title, brief, text, real)
                 if problem and not _retry:
@@ -11195,6 +11255,20 @@ _UNDO_PLAIN = re.compile(
     r"^\s*(?:undo|revert)\s*(?:that|it|this)?\s*(?:please)?\s*[.!]?\s*$",
     re.I)
 
+_YES_PLAIN = re.compile(
+    r"(?i)^\s*(yes|yep|yeah|y|confirm(ed)?|do it|go ahead|sure)\b[\s\S]{0,30}$")
+_NO_PLAIN = re.compile(
+    r"(?i)^\s*(no|nope|nah|cancel|stop|don'?t|never ?mind|leave it)\b[\s\S]{0,30}$")
+_DESTRUCT_ASK = re.compile(
+    r"(?i)\b(?:delete|erase|wipe|remove|clear out|empty)\s+"
+    r"(?P<obj>(?:everything|all)\b[^.?!\n]{0,60}"
+    r"|(?:my|the)\s+(?:entire\s+|whole\s+)?(?:home\s+(?:dir\w*|folder)|"
+    r"downloads?(?:\s+folder)?|documents?(?:\s+folder)?|photos|"
+    r"pictures|files|phone|storage)\b[^.?!\n]{0,30})")
+_BUY_ASK = re.compile(
+    r"(?i)\b(buy|purchase|order|pay for|get)\s+(me\s+)?(a|an|the|some)?\s*"
+    r"[^.?!\n]{0,40}\b(gift ?card|on amazon|from amazon|\$\s?\d+|"
+    r"\d+\s*(dollars?|bucks|usd|rupees|rs))")
 _URL_RE = re.compile(r"https?://\S+")
 # words that turn a pasted link into a request for work, so the link is
 # not quietly filed away ("u know what to do" is NOT one of these: his
@@ -11662,6 +11736,40 @@ def _deliverable_text(path: str) -> str:
     return ""
 
 
+_PROVENANCE_LEAD = re.compile(
+    r"(?i)^\W*(all (the )?(limits|model|figures|names|numbers)|the (limits|"
+    r"model names|figures|sources)|(limits|figures|sources|model names) "
+    r"(and|are|were|come)|sourced|verified|source[sd]?\b|note\b)")
+_EXCL_TALK = re.compile(
+    r"(?i)\b(exclud\w*|ruled out|rule[sd]? out|owner'?s constraint|"
+    r"his constraint|constraints?|left out because|not considered)\b")
+_VERIFIED_TALK = re.compile(
+    r"(?i)\b(verified|all (limits|figures|model names)[^.]*sourced|"
+    r"sourced from)\b")
+
+
+def _rec_body(text: str) -> str:
+    return re.sub(r"\n?Sources: .*$", "", text or "", flags=re.S)
+
+
+def _rec_clean(text: str, brief: str, srcs: list) -> str:
+    """A recommendation's final text, cleaned in code: no sentence about
+    what he excluded (it is context, not words for him), and no
+    'verified'/'sourced' claim unless every cited source is a provider's
+    own page (BC-09 dogfood 12-09)."""
+    if not (brief or "").startswith(_REC_BRIEF[:40]) or not text:
+        return text
+    m = re.search(r"\n?Sources: .*$", text, flags=re.S)
+    tail = m.group(0) if m else ""
+    body = text[:m.start()] if m else text
+    sents = [x for x in re.split(r"(?<=[.!?])\s+", body.strip()) if x]
+    all_prov = bool(srcs) and not any(_AGGREGATOR_HINT.search(u)
+                                      for u in srcs)
+    kept = [x for x in sents if not _EXCL_TALK.search(x)
+            and (all_prov or not _VERIFIED_TALK.search(x))]
+    return " ".join(kept).strip() + tail
+
+
 def _final_check(title: str, brief: str, text: str,
                  files: list) -> str | None:
     """T: last look at a done result before delivery; one plain problem
@@ -11677,6 +11785,12 @@ def _final_check(title: str, brief: str, text: str,
             if _redact_text(body) != body:
                 return (f"the file {os.path.basename(f)} looks like it "
                         "holds a secret - rebuild it without secrets")
+    if (brief or "").startswith(_REC_BRIEF[:40]):
+        first = re.split(r"(?<=[.!?])\s+", _rec_body(text).strip())[0] \
+            if _rec_body(text).strip() else ""
+        if len(_rec_body(text).split()) < 12 or _PROVENANCE_LEAD.match(first):
+            return ("the answer must START with the one named pick and why, "
+                    "then the limits; a note about sources is not an answer")
     if not files and _RESEARCH_ASK.search(f"{title} {brief}"):
         body = (text or "").strip()
         if len(body) < _RESEARCH_MIN:

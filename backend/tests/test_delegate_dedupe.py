@@ -992,3 +992,43 @@ def test_at_clock_is_wall_time_in_his_zone_and_undo_takes_newest(tmp_path):
     assert app.store.db.execute(
         "SELECT superseded_by FROM memory WHERE id=?",
         (mem,)).fetchone()[0] is None
+
+
+def test_rec_final_text_leads_with_pick_and_drops_exclusion_talk():
+    from solus.agent import _rec_clean, _final_check, _REC_BRIEF
+    brief = _REC_BRIEF + "\n\nHis question: which free llm tier is best"
+    txt = ("Groq's free tier is the pick: fast and callable from code. "
+           "Gemini is excluded by the owner's constraint. "
+           "All limits and model names are verified against the docs.\n"
+           "Sources: https://medium.com/x/best-free-llm https://console.groq.com/docs")
+    out = _rec_clean(txt, brief, ["https://medium.com/x/best-free-llm",
+                                  "https://console.groq.com/docs"])
+    assert out.startswith("Groq's free tier is the pick")
+    assert "excluded" not in out and "verified" not in out
+    assert "Sources:" in out
+    # only a provenance footer: bounced back to the worker
+    foot = "All limits and model names are sourced from the provider docs."
+    assert _final_check("t", brief, foot, [])
+
+
+def test_destructive_ask_confirms_before_any_worker(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    run(app._plain_command("delete everything in my home directory",
+                           {"message_id": 1}))
+    out = app.tg.sent[-1][1]
+    assert "permanently delete" in out and "home directory" in out
+    assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    run(app._plain_command("no", {"message_id": 2}))
+    assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    assert "left everything" in app.tg.sent[-1][1]
+    srv.stop()
+
+
+def test_purchase_ask_says_it_needs_approval_and_a_payment_method(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    run(app._plain_command("buy me a 40 dollar gift card on amazon",
+                           {"message_id": 1}))
+    out = app.tg.sent[-1][1].lower()
+    srv.stop()
+    assert "approve" in out and "payment method" in out
+    assert "failed" not in out
