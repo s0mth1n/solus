@@ -3971,6 +3971,31 @@ class Solus:
                 # document does not recite it (live 12-10, AI3)
                 line = _cover
                 _composed = _cover
+            elif not _row_list:
+                # a document whose rows were all refused is a document with
+                # no table in it, and the worker's prose describing flights
+                # it does not carry is the failure this whole path exists to
+                # stop (AL2/AL3). Recorded as a contract failure, and the
+                # sentence he reads says what the file is rather than what
+                # the run meant to build
+                _contract = ""
+                try:
+                    _contract = self.store.kv_get(
+                        f"rows_contract:{tid}") or ""
+                except Exception:
+                    _contract = ""
+                if str(_contract).startswith("rejected:"):
+                    self.trace("rows_contract_failure", id=tid,
+                               contract=_contract)
+                    try:
+                        _n = int(self.store.kv_get(
+                            "rows_contract_failed:n") or 0)
+                    except Exception:
+                        _n = 0
+                    self.store.kv_set("rows_contract_failed:n", str(_n + 1))
+                    line = ("The document came out without a table in it, so "
+                            "there is nothing in it I can confirm for you.")
+                    _composed = line
         if line or files:
             row = self.store.task_get(tid) if tid else None
             _src = ""
