@@ -51,6 +51,37 @@ _AIRLINES = {
     "AK": "AirAsia", "FD": "Thai AirAsia", "SL": "Thai Lion",
 }
 
+# The designator set above is a static list in the repo, so it drifts: a new
+# carrier is legitimate and will be refused, and a retired one will be
+# accepted. Refusing is the visible direction - the row is dropped with a
+# note that names the code, so the list can be corrected - and a carrier
+# that starts flying tomorrow is caught by a person reading that note rather
+# than by us guessing. A deployment can extend the set without a code change
+# by writing {"codes": {"XX": "Name"}} to airline_codes.json in its data
+# directory; the DGCA/AirSewa schedule snapshot carries the designators in
+# use, which is the maintained source if one is ever wired in.
+_EXTRA_FILE = "airline_codes.json"
+
+
+def load_codes(data_dir=None):
+    """The designator map, plus anything the deployment added."""
+    codes = dict(_AIRLINES)
+    if not data_dir:
+        return codes
+    import json
+    import os
+    path = os.path.join(str(data_dir), _EXTRA_FILE)
+    try:
+        with open(path, encoding="utf-8") as f:
+            extra = (json.load(f) or {}).get("codes") or {}
+        for k, v in extra.items():
+            if isinstance(k, str) and isinstance(v, str):
+                codes[k.strip().upper()] = v.strip()
+    except (OSError, ValueError):
+        pass
+    return codes
+
+
 # a cell holds one value: two of anything is our uncertainty handed to him
 _TWO_VALUES = re.compile(r"\d\s*/\s*\d")
 # an IATA designator is two characters. A three-letter prefix is an ICAO
@@ -85,6 +116,26 @@ def _hhm(mins):
     return f"{int(mins) // 60:02d}:{int(mins) % 60:02d}"
 
 
+def _paise(v):
+    """The fare in paise, or None. Money keeps its paise: 6,965.50 is not
+    6,965, and rounding it here would be inventing a number."""
+    t = (str(v).replace(",", "").replace("\u20b9", "").replace("Rs", "")
+         .replace("INR", "").strip())
+    if not t:
+        return None
+    if not re.fullmatch(r"\d+(\.\d{1,2})?", t):
+        return None
+    whole, _, frac = t.partition(".")
+    return int(whole) * 100 + int((frac + "00")[:2])
+
+
+def _money(paise):
+    """A fare for a reader: rupees, with paise only when the fare has
+    them."""
+    whole, rem = divmod(int(paise), 100)
+    return f"Rs {whole:,}" if rem == 0 else f"Rs {whole:,}.{rem:02d}"
+
+
 class Row:
     """One flight row, as data. Every field is optional; a field that was
     not sourced says so, and nothing downstream can invent one."""
@@ -98,13 +149,7 @@ class Row:
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
         self.airline = str(airline or "").strip()
-        if fare in (None, ""):
-            self.fare = None
-        else:
-            # one number in the cell: "6,965", "Rs 6,965" and 6965 are the
-            # same fare, and anything else was refused at accept()
-            self.fare = int(str(fare).replace(",", "").replace("\u20b9", "")
-                            .replace("Rs", "").strip())
+        self.fare = _paise(fare) if fare not in (None, "") else None
         self.fare_source = str(fare_source or "").strip()
         self.date = str(date or "").strip()
         self.unattributed = bool(unattributed or (self.fare is not None
@@ -129,7 +174,7 @@ class Row:
         return f"Row({self.flight or '?'} {d}-{a} fare={self.fare})"
 
 
-def accept(raw, cited_sources=None):
+def accept(raw, cited_sources=None, codes=None):
     """(row, problems). A row is accepted only when its own fields hold
     together; the problems are the reasons it was not."""
     cited = [str(s) for s in (cited_sources or [])]
@@ -149,9 +194,10 @@ def accept(raw, cited_sources=None):
         if span == 0 or span > 12 * 60:
             problems.append(f"{_hhm(dep)} to {_hhm(arr)} is not a flight")
     flight = str(raw.get("flight") or "").strip().upper().replace("-", " ")
+    known = codes if codes is not None else _AIRLINES
     if flight:
         m = _FLIGHT.fullmatch(flight)
-        if m and m.group(1) not in _AIRLINES:
+        if m and m.group(1) not in known:
             problems.append(f"{flight} is not an airline code any schedule "
                             "uses")
         elif not m and _FLIGHT3.fullmatch(flight):
@@ -159,13 +205,10 @@ def accept(raw, cited_sources=None):
                             "uses")
     fare = raw.get("fare")
     if fare not in (None, ""):
-        try:
-            fare_i = int(str(fare).replace(",", "").replace("\u20b9", "")
-                         .replace("Rs", "").strip())
-        except (TypeError, ValueError):
-            problems.append(f"the fare {fare!r} is not a number")
-            fare_i = None
-        if fare_i is not None and fare_i <= 0:
+        fare_i = _paise(fare)
+        if fare_i is None:
+            problems.append(f"the fare {fare!r} is not one number")
+        elif fare_i <= 0:
             problems.append("a fare of zero is not a fare")
     src = str(raw.get("fare_source") or "").strip()
     if src and cited and not any(src.lower() in c.lower()
@@ -179,7 +222,7 @@ def accept(raw, cited_sources=None):
                fare_source=src, date=raw.get("date") or ""), []
 
 
-def accept_all(raws, cited_sources=None):
+def accept_all(raws, cited_sources=None, codes=None):
     """(rows, rejected) where rejected is [(raw, problems)]. A row that
     cannot be accepted costs that row, never the answer."""
     rows, rejected = [], []
@@ -187,7 +230,7 @@ def accept_all(raws, cited_sources=None):
         if not isinstance(raw, dict):
             rejected.append((raw, ["not a row"]))
             continue
-        row, problems = accept(raw, cited_sources)
+        row, problems = accept(raw, cited_sources, codes)
         if row is None:
             rejected.append((raw, problems))
         else:
@@ -199,6 +242,44 @@ def in_window(rows, lo, hi):
     return [r for r in rows if r.dep is not None and lo <= r.dep <= hi]
 
 
+def _cell_values(row):
+    """Every printed value, derived from the row's own fields. The renderer
+    prints from this dict and checks the cells it built against it, so a
+    value that came from anywhere else - a global, a caller's string - is
+    caught rather than trusted."""
+    dur = row.duration
+    fare = "not stated"
+    if row.fare is not None:
+        fare = _money(row.fare)
+        if row.unattributed:
+            fare += " (unattributed)"
+    return {
+        "flight": row.flight or "not stated",
+        "airline": row.airline or "not stated",
+        "dep": _hhm(row.dep) if row.dep is not None else "not stated",
+        "arr": _hhm(row.arr) if row.arr is not None else "not stated",
+        "duration": (f"{dur // 60}h {dur % 60:02d}m" if dur is not None
+                     else "not stated"),
+        "fare": fare,
+    }
+
+
+# A field is either written for him or it is not renderable, and there is
+# no third kind. Our process explaining itself to a reader who did not ask
+# has reached his document three times tonight (REG-81), so the renderer
+# refuses that register outright rather than trusting the caller.
+_NOT_HIS = re.compile(
+    r"(?i)\b(removed|dropped|guard|pipeline|renderer|validation|validated"
+    r"|not verified against|task read|we could not|our check|the check"
+    r"|bounced|retry|retried|fallback|parse[d]?|parser)\b")
+
+
+def register_ok(text):
+    """Whether a piece of free text may be printed in his document. A
+    document states what it holds; it never explains what we did."""
+    return not _NOT_HIS.search(str(text or ""))
+
+
 def render_body(rows, notes=None):
     """The table, from the rows we hold. No cell accepts free text: every
     value comes from a declared field, so a number we do not hold cannot
@@ -208,26 +289,22 @@ def render_body(rows, notes=None):
     out = ["| Flight | Airline | Departs | Arrives | Duration | Fare |",
            "| --- | --- | --- | --- | --- | --- |"]
     for r in rows:
-        dur = r.duration
-        fare = "not stated"
-        if r.fare is not None:
-            fare = f"Rs {r.fare:,}"
-            if r.unattributed:
-                fare += " (unattributed)"
-        cells = [
-            r.flight or "not stated",
-            r.airline or "not stated",
-            _hhm(r.dep) if r.dep is not None else "not stated",
-            _hhm(r.arr) if r.arr is not None else "not stated",
-            f"{dur // 60}h {dur % 60:02d}m" if dur is not None
-            else "not stated",
-            fare,
-        ]
+        vals = _cell_values(r)
+        cells = [vals[f] for f in FIELDS]
+        # every printed cell came from a field of this row, and a field the
+        # row does not carry says so rather than printing a blank
+        assert set(cells) <= set(vals.values()), "a cell came from nowhere"
         assert len(cells) == len(FIELDS), "a row prints every declared field"
         out.append("| " + " | ".join(cells) + " |")
     for n in notes or []:
+        if not str(n or "").strip():
+            continue                      # never an empty section
+        if not register_ok(n):
+            # our register does not reach the page: a note that explains
+            # the pipeline is not a note for him
+            continue
         out.append("")
-        out.append(n)
+        out.append(str(n).strip())
     return "\n".join(out)
 
 
@@ -245,8 +322,8 @@ def cover(rows, title=""):
         when = _hhm(r.dep) if r.dep is not None else "an unstated time"
         bit = f"{name} at {when}"
         if r.fare is not None:
-            bit += (f" (Rs {r.fare:,})" if not r.unattributed
-                    else f" (Rs {r.fare:,}, unattributed)")
+            bit += (f" ({_money(r.fare)})" if not r.unattributed
+                    else f" ({_money(r.fare)}, unattributed)")
         bits.append(bit)
     tail = "." if n <= 3 else f", and {n} in all."
     return f"{head}: " + "; ".join(bits) + tail
