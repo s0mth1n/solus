@@ -9816,6 +9816,11 @@ class Solus:
                 if gaps:
                     text = f"{text.rstrip()} (unconfirmed: " \
                            f"{', '.join(gaps[:6])})"
+                if srcs and all(_AGGREGATOR_HINT.search(u) for u in srcs) \
+                        and "unverified" not in text.lower():
+                    text = (f"{text.rstrip()} (Limits are unverified: only "
+                            "third-party roundups were reachable, not the "
+                            "provider's own docs.)")
                 if srcs:
                     text = f"{text.rstrip()}\nSources: " + " ".join(srcs)
             if status == "done":
@@ -11165,7 +11170,14 @@ _REC_BRIEF = (
     "at most two short lines on why. Every name, tier, limit or price must "
     "come from a web_search or web_fetch in this run; say plainly what you "
     "could not check. No menu and no clarifying question: if a detail is "
-    "missing, take the sensible reading and say which.")
+    "missing, take the sensible reading and say which. Limits and tiers "
+    "come from the provider's own docs or pricing page, never from a "
+    "roundup blog or aggregator: if you could only reach aggregators, "
+    "state the limits as unverified.")
+_AGGREGATOR_HINT = re.compile(
+    r"(?i)(medium\.com|dev\.to|reddit\.com|substack|blogspot|wordpress|"
+    r"github\.com/.*(awesome|free-llm)|free-?llm|top-?\d+|best-?free|"
+    r"roundup|alternatives|compare)")
 _HOSTED_RULE = (
     " This is a hosted service, tier or API question: local runtimes that "
     "run on his own machine (Ollama, LM Studio, llama.cpp) are out of scope "

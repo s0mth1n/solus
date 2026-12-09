@@ -956,3 +956,10 @@ def test_routed_brief_carries_his_ruled_out_providers(tmp_path):
     srv.stop()
     assert "gemini" in cons.lower()
     assert any("gemini" in (r["brief"] or "").lower() for r in rows)
+
+
+def test_rec_brief_demands_provider_docs_over_aggregators():
+    from solus.agent import _REC_BRIEF, _AGGREGATOR_HINT
+    assert "provider's own docs" in _REC_BRIEF and "unverified" in _REC_BRIEF
+    assert _AGGREGATOR_HINT.search("https://medium.com/x/best-free-llm-apis")
+    assert not _AGGREGATOR_HINT.search("https://console.groq.com/docs/rate-limits")
