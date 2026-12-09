@@ -5855,6 +5855,36 @@ def test_a_superlative_with_nothing_behind_it_escalates(tmp_path,
     assert app.store.tasks(), "no worker took the ask"
 
 
+def test_a_second_worker_finding_a_new_figure_is_added_not_lost(tmp_path):
+    """the fold compares, never discards: two workers phrasing the same
+    fare fold silently, and a figure only the second one found is added to
+    the same message with no second send."""
+    app, srv = make_app(tmp_path, {})
+    t1 = app.store.task_create("Pune to Delhi flights", "b", origin_msg=91)
+    t2 = app.store.task_create("Pune Delhi again", "b", origin_msg=91)
+    t3 = app.store.task_create("Pune Delhi third", "b", origin_msg=91)
+
+    async def go():
+        await app._deliver({"task_id": t1, "ok": True,
+                            "text": "6E 521 at 08:30 for Rs 4,999.",
+                            "files": []})
+        await app._deliver({"task_id": t2, "ok": True,
+                            "text": "6E 521 leaves 08:30, fare 4,999.",
+                            "files": []})
+        await app._deliver({"task_id": t3, "ok": True,
+                            "text": "6E 902 at 19:40 for Rs 6,965.",
+                            "files": []})
+    run(go())
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    # the same figures fold silently: one message for that ask
+    assert len(texts) == 1, texts
+    edits = [b for k, b in app.tg.sent if k == "edit"]
+    assert edits, app.tg.sent
+    assert "Also found on a second look" in edits[-1], edits
+    assert "6,965" in edits[-1] or "6965" in edits[-1], edits
+
+
 def test_a_two_worker_ask_delivers_once(tmp_path):
     """the real shape of the duplicate: one ask, two workers, two
     deliveries 38 seconds apart."""

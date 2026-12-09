@@ -3408,13 +3408,12 @@ class Solus:
             if _prev.endswith(":ok") and _prev.split(":")[0] != str(
                     res.get("task_id")):
                 # one ask, one delivery: the first worker to finish speaks
-                # for the ask, and a second worker's result is folded in
-                # rather than sent as its own message (live 12-09: two
-                # pune-delhi pdfs 38 seconds apart, both valid)
-                self.trace("delivery_folded", id=res.get("task_id"),
-                           origin=origin0, first=_prev.split(":")[0],
-                           files=len(res.get("files") or []),
-                           text_len=len(str(res.get("text") or "")))
+                # for the ask. A later worker's result is folded in, and a
+                # figure the first one did not have is added to that same
+                # message rather than dropped or sent again (live 12-09:
+                # two pune-delhi pdfs 38 seconds apart; and a second worker
+                # finding a cheaper fare must not vanish)
+                await self._fold_later_result(origin0, res)
                 try:
                     self.store.task_mark_delivered(res.get("task_id"))
                 except Exception:
@@ -3437,6 +3436,35 @@ class Solus:
                 pass
             if tok is not None:
                 _TURN_HIST.reset(tok)
+
+    async def _fold_later_result(self, origin, res: dict) -> None:
+        """Compare, never discard: if the later result carries a figure the
+        delivered message does not, one short line naming it is appended to
+        that same message. Two workers phrasing the same fare differently
+        fold silently; 7,219 and 6,965 do not."""
+        import json as _json
+        try:
+            rec = _json.loads(str(self.store.kv_get(f"ask_said:{origin}")
+                                  or "{}"))
+        except ValueError:
+            rec = {}
+        said = [str(x) for x in (rec.get("figs") or [])]
+        new = [f for f in _doc_numbers(str(res.get("text") or ""))
+               if f not in said]
+        self.trace("delivery_folded", id=res.get("task_id"), origin=origin,
+                   first=rec.get("tid"), new_figs=new[:6],
+                   files=len(res.get("files") or []))
+        mid = rec.get("mid")
+        if not new or not mid:
+            return
+        line = ("Also found on a second look: " + ", ".join(new[:4])
+                + ".")
+        try:
+            await self.tg.edit_message(mid, f"{rec.get('text') or ''}\n\n{line}")
+            self.trace("fold_line_added", origin=origin, mid=mid,
+                       figs=new[:4])
+        except Exception as e:
+            self.trace("fold_line_failed", err=type(e).__name__)
 
     def _resolve_deliverable(self, path: str, tid: int | None) -> str:
         """A file the worker named, as a real path on disk: as given when
@@ -3827,7 +3855,17 @@ class Solus:
                        files=len(files), answer=bool(answer),
                        report=bool(report))
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=origin)
+            _mid = await self.tg.send(line, reply_to=origin)
+            # what the ask already said, so a second worker's result can be
+            # compared against it instead of discarded (live 12-09)
+            try:
+                import json as _json
+                self.store.kv_set(
+                    f"ask_said:{origin}", _json.dumps(
+                        {"tid": tid, "mid": _mid, "text": line,
+                         "figs": _doc_numbers(line)}))
+            except Exception:
+                pass
             self.trace("deliver_step", id=tid, step="sent",
                        len=len(line or ""))
         for _p in files:
@@ -13552,6 +13590,70 @@ def _doc_numbers(text: str) -> list[str]:
             if v not in out:
                 out.append(v)
     return out
+
+
+_ROW_TIME = re.compile(r"\b(\d{1,2})[:.](\d{2})\b")
+_ROW_FARE = re.compile(r"(?:\u20b9|rs\.?|inr)\s?([\d,]+)", re.I)
+
+
+def _rows(text: str) -> list[dict]:
+    """Table rows a document states: a flight number, its times and its
+    fare on one line. Only rows that carry all three count, so prose and
+    headings are ignored."""
+    out = []
+    for ln in (text or "").splitlines():
+        m = _FLIGHT_NO.search(ln)
+        if not m or m.group(1) not in _AIRLINE_BY_CODE:
+            continue
+        times = [(int(h) * 60 + int(mi)) for h, mi in _ROW_TIME.findall(ln)]
+        fare = _ROW_FARE.search(ln)
+        if len(times) < 2 or not fare:
+            continue
+        out.append({"flight": f"{m.group(1)} {m.group(2)}",
+                    "dep": times[0], "arr": times[1],
+                    "fare": int(fare.group(1).replace(",", "")),
+                    "line": ln.strip()[:80]})
+    return out
+
+
+def _row_problems(text: str) -> list[str]:
+    """Rows checked against themselves: the figure check asks whether a
+    number was read, these ask whether the row it was read from makes
+    sense, so a mis-assembled row passes the first and fails these (live
+    12-09: an arrival used as a departure, six flights given one fare)."""
+    rows = _rows(text)
+    if not rows:
+        return []
+    out = []
+    for r in rows:
+        wrap = (r["arr"] - r["dep"]) % 1440
+        # an overnight sector is real (22:00 to 00:20): it is fine when the
+        # arrival lands within eight hours of midnight. A row that reads
+        # backwards by hours is an arrival used as a departure.
+        if r["arr"] == r["dep"] or (r["arr"] < r["dep"] and wrap > 8 * 60):
+            out.append(f"{r['flight']} has an arrival at or before its "
+                       f"departure ({r['line']})")
+    seen = {}
+    for r in rows:
+        key = (r["dep"], r["arr"], r["fare"])
+        prev = seen.get(r["flight"])
+        if prev is None:
+            seen[r["flight"]] = key
+        elif prev != key:
+            out.append(f"{r['flight']} appears twice with different times "
+                       "or fares")
+    fares = {}
+    for r in rows:
+        fares.setdefault(r["fare"], set()).add(r["flight"])
+    for fare, flights in fares.items():
+        if len(flights) >= 3:
+            out.append(f"{len(flights)} different flights share one fare "
+                       f"({fare}) - that is a mis-read column, not a price")
+    vals = sorted(r["fare"] for r in rows)
+    if len(vals) >= 3 and vals[0] > 0 and vals[-1] > 3 * vals[0]:
+        out.append(f"a fare of {vals[-1]} sits far outside this document's "
+                   f"own band ({vals[0]} to {vals[-1]})")
+    return out[:6]
 
 
 def _absent_from(text: str, source: str) -> list[str]:

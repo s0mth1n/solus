@@ -2109,6 +2109,18 @@ def _pdf(args, ctx, app):
     _led = [e for e in (getattr(ctx, "ledger", None) or [])
             if isinstance(e, dict)]
     _src = "\n".join(str(e.get("text") or "") for e in _led)
+    from .agent import _row_problems as _rowp
+    _rp = _rowp(body)
+    if _rp and not getattr(ctx, "doc_rows_bounced", False):
+        # rows checked against themselves, before the figure check: a
+        # mis-assembled row can carry numbers that were all read (live
+        # 12-09: an arrival used as a departure, six flights one fare)
+        ctx.doc_rows_bounced = True
+        ctx.trace("doc_rows_incoherent", n=len(_rp), head=_rp[:3])
+        return ("error: this document's table does not hold together: "
+                + "; ".join(_rp[:3]) + ". Fix the rows before building: an "
+                "arrival after its departure, one flight number once, and a "
+                "fare that belongs to its own flight.")
     if _src.strip() and not getattr(ctx, "doc_figures_bounced", False):
         _absent_n = _absent(body, _src)
         if _absent_n:

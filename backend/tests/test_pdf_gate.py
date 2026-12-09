@@ -273,3 +273,31 @@ def test_a_document_may_not_state_figures_the_task_never_read(tmp_path):
                     ctx2, app2)
     srv2.stop()
     assert ok.startswith("built "), ok
+
+
+def test_a_document_whose_rows_do_not_hold_together_is_refused(tmp_path):
+    """live 12-09: a row used an arrival as its departure (23:25 QP1804
+    is the arrival of the 21:00 row) and one document gave six different
+    Air India flights a single fare. Every number in those rows had been
+    read, so only a check on the rows themselves catches them."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
+                   "text": "QP1804 21:00 23:25 Rs 7,219; AI2404 05:10 07:40 "
+                           "Rs 29,650; AI1838 08:45 11:05 Rs 29,650; "
+                           "AI1804 22:00 00:20 Rs 29,650"}]
+    out = tools._pdf({"title": "Pune to Delhi", "filename": "rows.pdf",
+                      "body": "QP1804 23:25 21:00 Rs 7,219\n"
+                              "AI2404 05:10 07:40 Rs 29,650\n"
+                              "AI1838 08:45 11:05 Rs 29,650\n"
+                              "AI1804 22:00 00:20 Rs 29,650\n"},
+                     ctx, app)
+    srv.stop()
+    assert out.startswith("error:") and "does not hold together" in out, out
+    assert "QP 1804" in out or "QP1804" in out, out
+    assert not (tmp_path / "out" / "rows.pdf").exists()
