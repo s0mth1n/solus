@@ -7398,6 +7398,10 @@ class Solus:
         check is not sent; the reply says so plainly instead."""
         if not reply or getattr(self, "_searched_this_turn", True):
             return reply
+        if not _LIMIT_CONTEXT.search((_TURN_TEXT.get() or "") + " " + reply):
+            # "per day", "$5" in a reminder or an expense are his own
+            # facts, not a provider's limits (review risk 2)
+            return reply
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
         bad = [s for s in sents if _LIMIT_CLAIM.search(s)]
         if not bad:
@@ -10944,6 +10948,11 @@ _CLAIM_CANCEL = re.compile(
     r"\b(?:cancell?ed|deleted|removed)\b", re.I)
 
 
+_LIMIT_CONTEXT = re.compile(
+    r"(?i)\b(api|tiers?|free tier|provider|llm|model|plan|quota|rate.?limits?|"
+    r"groq|openai|anthropic|claude|gpt|gemini|mistral|openrouter|together|"
+    r"hugging ?face|cohere|cloudflare|subscription|hosted|chatgpt|copilot|"
+    r"perplexity|unlimited|daily cap|usage cap|free plan)\b")
 _LIMIT_CLAIM = re.compile(
     r"\b(quota|rate.?limits?|requests? per (?:minute|day|month)|"
     r"resets? (?:daily|monthly|weekly|hourly|every)|tokens? per "
@@ -11407,7 +11416,7 @@ _LINK_ASK = re.compile(
     r"\b(summar\w*|explain|compare|download|transcribe|translate|read|"
     r"watch|find|check|open|play|save|add|note|remember|send|forward|"
     r"upload|analy[sz]e|review|describe|what'?s this|what is this|"
-    r"tell me)\b", re.I)
+    r"tell me|look|see|wdyt)\b", re.I)
 
 
 def _bare_link(text: str):
@@ -11462,7 +11471,9 @@ def _move_due(when_s: str, current_due: float, tz: str):
         if 1 <= hh <= 6:
             hh24 = hh + 12
         elif hh == 12:
-            hh24 = 12            # 'to 12' reads as noon either way
+            # 'to 12' on a late-evening item means midnight; on anything
+            # earlier it means noon
+            hh24 = 0 if _tz_dt(current_due, tz).hour >= 18 else 12
         else:
             hh24 = hh if _tz_dt(current_due, tz).hour < 12 else hh + 12
         due = _tz_dt(now, tz).replace(

@@ -1103,3 +1103,23 @@ def test_rec_ask_ignores_most_annoying_but_keeps_most_reliable():
     assert not _REC_ASK.search("which is the most annoying bug")
     assert _REC_ASK.search("which hosting is the most reliable")
     assert _REC_ASK.search("which free llm tier is best for me")
+
+
+def test_small_items_link_words_midnight_and_limit_scope(tmp_path):
+    import time as _t
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solus.agent import _LINK_ASK, _move_due, _LIMIT_CONTEXT
+    for w in ("look at this", "see this", "wdyt"):
+        assert _LINK_ASK.search(w), w
+    tz = "Asia/Calcutta"
+    z = ZoneInfo(tz)
+    def at(h):
+        d = datetime.now(z).replace(hour=h, minute=0, second=0, microsecond=0)
+        return d.timestamp()
+    eve = _move_due("12", at(22), tz)
+    noon = _move_due("12", at(9), tz)
+    assert datetime.fromtimestamp(eve, z).hour == 0
+    assert datetime.fromtimestamp(noon, z).hour == 12
+    assert not _LIMIT_CONTEXT.search("rent is 500 per month, due $5 per day")
+    assert _LIMIT_CONTEXT.search("what is the groq free tier limit per day")
