@@ -8923,3 +8923,24 @@ def test_a_contract_refusal_is_not_offered_a_second_attempt(tmp_path):
     ctx.fetched_urls = []
     second = run(tools.run_tool("pdf", dict(call), ctx))
     assert second.startswith("already refused")
+
+
+def test_an_audit_line_the_worker_wrote_as_prose_is_stripped(tmp_path):
+    """AP2: "Every figure below is one the table states" arrived as content
+    over a table that was not there. The renderer cannot question content, so
+    the check sits where the content arrives."""
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    body = ("No flights depart Pune at exactly 9:00 AM. Every figure below is "
+            "one the table states. The closest option is 6E 2375 at 07:25.")
+    out = run(tools.run_tool("pdf", {"title": "Flights", "filename": "p",
+                                     "kind": "prose", "body": body,
+                                     "sources": ["https://ixigo.com/f"]},
+                             ctx))
+    assert not out.startswith("error"), out
+    import subprocess
+    txt = subprocess.run(["pdftotext", ctx.files[-1], "-"],
+                         capture_output=True, text=True).stdout
+    assert "Every figure below" not in txt
+    assert "6E 2375 at 07:25" in txt        # the real sentence survives

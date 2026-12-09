@@ -1834,6 +1834,33 @@ async def _web_search_inner(args, ctx, app):
 _FETCH_DEADLINE = 25.0          # whole call, retries included
 
 
+# sentences that talk about how a document was checked rather than about
+# what it says. They reach us as prose from the worker as well as from our own
+# marks, so they are checked at the boundary where content arrives: fixing the
+# renderer fixed one producer and left the other (live 12-10, AP2)
+_AUDIT_PROSE = re.compile(
+    r"(?i)\b(every (?:figure|number|row) (?:below|here|above) is one the "
+    r"(?:table|rows?) (?:states|holds)|not found in anything this job read|"
+    r"unverified:? \d|could not be verified against anything|"
+    r"the table states every figure)\b")
+
+
+def _strip_audit_prose(body: str) -> tuple:
+    """(body with audit sentences removed, how many). A sentence about our
+    checking is ours, whichever producer wrote it."""
+    out, n = [], 0
+    for para in str(body or "").split("\n"):
+        if not _AUDIT_PROSE.search(para):
+            out.append(para)
+            continue
+        parts = re.split(r"(?<=[.!?])\s+", para)
+        kept = [x for x in parts if not _AUDIT_PROSE.search(x)]
+        n += len(parts) - len(kept)
+        if kept:
+            out.append(" ".join(kept))
+    return "\n".join(out), n
+
+
 def _page_text_put(ctx, url: str, text: str) -> str:
     """Keep the fetched page text, content addressed, and remember which text
     this URL produced. The row then points at text that can be found again
@@ -2401,6 +2428,15 @@ def _pdf(args, ctx, app):
                 "renderer in the shell.")
     body = args.get("body") or ""
     _b = _Bounce(ctx)
+    body, _naudit = _strip_audit_prose(body)
+    if _naudit:
+        # the worker writes these into the body as content, so the renderer
+        # never sees them: the check has to be where the content arrives
+        try:
+            ctx.trace("audit_prose_stripped", n=_naudit)
+        except Exception:
+            pass
+        args = dict(args, body=body)
     _marks = []          # what the document says it could not verify
     from .agent import _body_is_empty as _empty
     # a rows-only document has no body by design: the rows are the content
