@@ -301,6 +301,42 @@ def test_bare_hour_means_today_pm_while_it_is_ahead(tmp_path):
         ag.time = real
 
 
+def test_a_bare_hour_follows_the_faked_date_not_the_real_one():
+    """the bare-hour parse used two clocks: the weekday read the fake, the
+    day arithmetic read datetime.now(). That passes while the real date
+    equals the faked one and fails at midnight, so this case forces them
+    apart by a date nothing else in the run will be."""
+    import time as _t
+    from solus import agent as ag
+    from solus.agent import _parse_when
+
+    class FakeTime:
+        def __init__(self, epoch):
+            self.epoch = epoch
+        def time(self):
+            return self.epoch
+        def localtime(self, *a):
+            return _t.localtime(*(a or (self.epoch,)))
+        def mktime(self, tup):
+            return _t.mktime(tup)
+
+    real = ag.time
+    try:
+        # a date deliberately far from today: if any part of the parse
+        # reads the real clock, the day it returns will not be this one
+        ag.time = FakeTime(_t.mktime((2026, 3, 14, 10, 0, 0, 0, 0, -1)))
+        every, due, cron = _parse_when("at 4", "Asia/Calcutta")
+        assert every is None and cron is None
+        assert _t.localtime(due).tm_mday == 14, _t.localtime(due)
+        assert _t.localtime(due).tm_mon == 3, _t.localtime(due)
+        assert _t.localtime(due).tm_hour == 16, _t.localtime(due)
+        # and a weekday rule from the same fake
+        every, due2, cron2 = _parse_when("every monday 9am", "Asia/Calcutta")
+        assert cron2, (every, due2, cron2)
+    finally:
+        ag.time = real
+
+
 def test_cancel_appointment_says_the_limit_not_nothing_running(tmp_path):
     """M5 (captest12): 'cancel my dentist appointment' answered 'Nothing
     running for that.' - an appointment is not a task; the reply must
