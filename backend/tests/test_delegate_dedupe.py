@@ -1148,3 +1148,25 @@ def test_dogfood_batch_notes_pronouns_offers_purchase(tmp_path):
                     "message_id": 1}))
     assert not any("broke on my side" in b for _, b in app.tg.sent)
     srv.stop()
+
+
+def test_compare_without_live_facts_stays_with_front_and_text_is_clean(tmp_path):
+    from solus.agent import (_REC_ASK, _REC_BROAD, _LIVE_FACT, _clean_visible,
+                             _cut_sentence, _CRASH_ERROR)
+    assert _REC_BROAD.search("compare postgres and sqlite")
+    assert not _LIVE_FACT.search("compare postgres and sqlite")
+    assert _LIVE_FACT.search("compare the pricing of notion and obsidian")
+    assert not _REC_ASK.search("compare postgres and sqlite")
+    assert _clean_visible("PostgreSQL PostgreSQL is a database.") == \
+        "PostgreSQL is a database."
+    assert not _clean_visible("Task: remove dups\nNo notes found.").startswith("Task")
+    long = "First sentence is here. " + "word " * 120 + "became a global, thing"
+    cut = _cut_sentence(long, 100)
+    assert cut.endswith(".") and not cut.endswith("global,")
+    assert not _CRASH_ERROR.search("I could not locate any notes files to dedupe")
+    assert _CRASH_ERROR.search("Stopped by 3 tool errors in a row")
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    app.store.remember("fact", "He writes in Markdown and uses Linux",
+                       source="chat", trust="owner")
+    assert "Markdown" in app._brief_profile()
+    srv.stop()

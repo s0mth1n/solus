@@ -3428,7 +3428,7 @@ class Solus:
                     # quoted: the report says what is actually true
                     reason = ("its last note claimed finished work, but "
                               "no file or answer exists")
-                if len(reason.split()) >= 6 and not _REAL_ERROR.search(reason):
+                if len(reason.split()) >= 5 and not _CRASH_ERROR.search(reason):
                     # a report that ended without an error is a result
                     # (what was done, or nothing to do), never "failed"
                     # with a retry offer (dogfood 12-09, downloads)
@@ -5423,7 +5423,9 @@ class Solus:
             await self.tg.send(line, reply_to=mid)
             self.trace("link_saved", url=link[:60])
             return True
-        if _REC_ASK.search(text) and not _FILE_WORDS.search(text) \
+        if (_REC_ASK.search(text)
+                or (_REC_BROAD.search(text) and _LIVE_FACT.search(text))) \
+                and not _FILE_WORDS.search(text) \
                 and not item.get("document_file_id") \
                 and not item.get("photo_file_id") \
                 and not self._pre_dup(text, item.get("message_id")):
@@ -5435,6 +5437,9 @@ class Solus:
             brief = _REC_BRIEF + ("\n\nHis question: " + text)
             if _HOSTED_ASK.search(text):
                 brief += _HOSTED_RULE
+            _prof = self._brief_profile()
+            if _prof:
+                brief += "\n\n" + _prof
             _cons = self._brief_constraints()
             if _cons:
                 # the front model had his exclusions, the worker did not,
@@ -7259,6 +7264,30 @@ class Solus:
     _FORBID_RE = re.compile(
         r"(?i)\b(don'?t use|do not use|never use|avoid|stop using|"
         r"don'?t want|never recommend|not interested in|no longer use)\b")
+
+    def _brief_profile(self, limit: int = 6) -> str:
+        """What he has said about himself, for the one-line "why it fits
+        you" at the end of a pick. Only these facts, never invented."""
+        try:
+            rows = self.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL AND "
+                "kind IN ('fact','preference','project') ORDER BY id DESC "
+                "LIMIT 40").fetchall()
+        except Exception:
+            return ""
+        lines = []
+        for r in rows:
+            t = (r["text"] or "").strip()
+            if not t or t.startswith("link:") or self._FORBID_RE.search(t):
+                continue
+            lines.append(t[:140])
+            if len(lines) >= limit:
+                break
+        if not lines:
+            return ""
+        return ("About him (his own words; end the answer with ONE line on "
+                "why the pick fits him, using only these, nothing "
+                "invented):\n- " + "\n- ".join(lines))
 
     def _brief_constraints(self, limit: int = 6) -> str:
         """The standing constraints that bear on a recommendation, in
@@ -11375,9 +11404,14 @@ _REC_ASK = re.compile(
     r"suitable|useful|worth\w*))\b"
     r"|\bwhat(?:'s| is)\s+the\s+(?:best|cheapest|fastest|top)\b"
     r"|\bwhich\s+(?:one\s+)?should\s+i\b"
-    r"|\bcompare\s+\w[^.?!\n]{1,60}?\s+(?:and|vs\.?|versus|with)\s+\w"
-    r"|\brecommend\s+(?:me\s+)?(?:an?|the|some)\s+\w",
-    re.I)
+    , re.I)
+_REC_BROAD = re.compile(
+    r"\bcompare\s+\w[^.?!\n]{1,60}?\s+(?:and|vs\.?|versus|with)\s+\w"
+    r"|\brecommend\s+(?:me\s+)?(?:an?|the|some)\s+\w", re.I)
+_LIVE_FACT = re.compile(
+    r"(?i)\b(price|prices|pricing|cost|costs|cheapest|how much|limits?|quota|"
+    r"free tier|latest|newest|current|version|release|2026|this year|"
+    r"deal|discount|in stock|available)\b")
 _HOSTED_ASK = re.compile(
     r"\b(hosted|api|api key|tier|free tier|subscription|saas|cloud)\b",
     re.I)
@@ -11438,6 +11472,11 @@ _WHOLE_SCOPE = re.compile(
     r"(?i)^(everything|all)\b(?!.{0,25}\b(downloads?|photos?|pictures|"
     r"screenshots?|temp|cache)\b)|\bhome\b|\b(phone|storage)\b|"
     r"\ball (my|the|of my) (files|data|stuff)\b")
+_CRASH_ERROR = re.compile(
+    r"(?i)\b(stopped by|ran out of|tool errors?|traceback|exception|"
+    r"timed? ?out|rate.?limit|quota|api key|unauthori[sz]ed|network|"
+    r"crash\w*|killed|memoryerror|context|the pdf|come out right|"
+    r"something broke|no file was produced|not actually do that)\b")
 _REAL_ERROR = re.compile(
     r"(?i)\b(errors?|exception|didn'?t|did not|\bnot\b|stopped|kept|"
     r"tool errors?|steps?|wrong|pdf|traceback|cannot|can't|can not|couldn't|could "
@@ -11647,6 +11686,10 @@ def _clean_visible(text: str) -> str:
     if is_void_text(text):
         return ""
     text = _second_person(strip_placeholders(text).rstrip())
+    # a pasted "Task: ..." echo is the worker's brief, not a result
+    text = re.sub(r"(?im)^\s*task:[^\n]*\n+", "", text)
+    # "PostgreSQL PostgreSQL is ..." - a word said twice in a row
+    text = re.sub(r"(?i)\b(\w{4,})\s+\1\b", r"\1", text)
     if not text:
         return ""
     # a url is not a file path: keep it whole while the path scrubber
@@ -12199,6 +12242,23 @@ _SENT_SPLIT = re.compile(r"(?<=[.!?])(?<!\b\d\.)(?<!\b\d\d\.)\s+|\n+")
 _INLINE_ITEM = re.compile(r"(?:^|\s)\d{1,2}[.)]\s+\S")
 
 
+def _cut_sentence(text: str, cap: int) -> str:
+    """Shorten prose to cap chars at a sentence end, never mid-clause and
+    never with a trailing ellipsis (dogfood 12-09: a worker result ended
+    "became a global,")."""
+    if len(text) <= cap:
+        return text
+    head = text[:cap]
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", head)]
+    if ends and ends[-1] > cap * 0.3:
+        return head[:ends[-1]].strip()
+    cut = max(head.rfind(", "), head.rfind("; "), head.rfind(" - "))
+    if cut > cap * 0.3:
+        return head[:cut].rstrip(" ,;-") + "."
+    sp = head.rfind(" ")
+    return (head[:sp] if sp > 0 else head).rstrip(" ,;-") + "."
+
+
 def _cut_at_item(text: str, cap: int) -> str:
     """Shorten a list to cap chars at an item edge, never mid-item."""
     if len(text) <= cap:
@@ -12239,7 +12299,7 @@ def _report_reply(text: str) -> str:
         if out and len(out) + len(x) + 1 > cap:
             break
         out = f"{out}\n{x}" if is_list and out else f"{out} {x}".strip()
-    out = _cut_at_item(out, cap) if is_list else out[:cap]
+    out = _cut_at_item(out, cap) if is_list else _cut_sentence(out, cap)
     if len(out.split()) < 5 or _is_generic_ack(out) \
             or out.lower().rstrip(".!") in ("done", "ok", "okay", "finished"):
         return ""
@@ -12275,7 +12335,7 @@ def _answer_reply(text: str) -> str:
     out = ("\n" if is_list else " ").join(keep).strip()
     if is_list:
         out = re.sub(r"(?i)\bcurrently\s+", "", out, count=1)
-    out = _cut_at_item(out, 2000) if is_list else out[:400]
+    out = _cut_at_item(out, 2000) if is_list else _cut_sentence(out, 400)
     return out[:1].upper() + out[1:]
 
 
