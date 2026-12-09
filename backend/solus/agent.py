@@ -7042,6 +7042,7 @@ class Solus:
                 reply = self._back_reminder_claim(reply)
                 reply = self._back_unverified_limits(reply)
                 reply = self._back_expired_offers(reply)
+                reply = self._back_price_asof(reply)
                 reply = self._back_rule_clash(reply, text)
                 reply = self._strip_injected(reply)
             failed = getattr(self, "_approved_tool_failure", None)
@@ -7299,7 +7300,13 @@ class Solus:
                 "sentence on when the other side is better. No lists, no "
                 "question back, no file. Give no price, version, limit or "
                 "claim about features you are not sure of; if a fact "
-                "would need checking, leave it out. Never say 'the user'; "
+                "would need checking, leave it out. If your pick depends "
+                "on something you do not know about him (hardware, "
+                "scale, budget), say the assumption in the why sentence, "
+                "never assume silently, and with nothing to go on default "
+                "to the lighter, simpler option for one personal user. "
+                "Do not assume any device or operating system. "
+                "Never say 'the user'; "
                 "he is 'you'.")
         prof = self._brief_profile()
         if prof:
@@ -7329,24 +7336,34 @@ class Solus:
         return ""
 
     def _what_i_did(self) -> str:
-        """What actually happened for him lately, from the task table and
-        the action log."""
+        """What actually happened for him lately: the asks that were
+        answered (from the session log), the reminders and notes
+        logged, and anything still running. The age is the real one."""
         db = self.store.db
         now = time.time()
-        lines = []
+        lines, oldest = [], now
         try:
-            rows = db.execute(
-                "SELECT title, status, result, finished FROM tasks WHERE "
-                "created > ? AND status IN ('done','failed') "
-                "ORDER BY id DESC LIMIT 5", (now - 4 * 3600,)).fetchall()
+            msgs = db.execute(
+                "SELECT role, content, ts FROM messages WHERE session=? AND "
+                "ts > ? ORDER BY id", (CHAT_SESSION, now - 4 * 3600)
+            ).fetchall()
         except Exception:
-            rows = []
-        for r in rows:
-            res = _clean_visible((r["result"] or "").strip())
-            res = _cut_sentence(res.split("\n")[0], 120) if res else ""
-            ok = "done" if r["status"] == "done" else "could not finish"
-            lines.append(f"{_flip_pronouns(_clip(r['title'], 70))}: {ok}"
-                         + (f" - {res}" if res else ""))
+            msgs = []
+        pairs, pend = [], None
+        for m in msgs:
+            if m["role"] == "user":
+                pend = m
+            elif m["role"] == "assistant" and pend is not None:
+                pairs.append((pend, m))
+                pend = None
+        for u, a in pairs[-5:]:
+            if _DID_ASK.match(u["content"] or ""):
+                continue
+            ans = _clean_visible((a["content"] or "").strip())
+            ans = _cut_sentence(re.split(r"(?<=[.!?])\s", ans)[0], 100)
+            lines.append("you asked \"" + _clip(_flip_pronouns(
+                (u["content"] or "").strip()), 50) + "\" - " + (ans or "answered"))
+            oldest = min(oldest, float(u["ts"] or now))
         try:
             acts = db.execute(
                 "SELECT ts, kind FROM actions WHERE ts > ? AND undone=0 "
@@ -7357,12 +7374,23 @@ class Solus:
                 "memory": "saved a note", "constraint": "saved a standing rule",
                 "memory_edit": "edited a note", "reminder_move": "moved a reminder",
                 "schedule_move": "moved a reminder"}
-        for a in acts:
-            if a["kind"] in nice:
-                lines.append(nice[a["kind"]] + " (" + self._ago(a["ts"]) + ")")
+        for x in acts:
+            if x["kind"] in nice:
+                lines.append(nice[x["kind"]] + " (" + self._ago(x["ts"]) + ")")
+                oldest = min(oldest, float(x["ts"] or now))
+        try:
+            run_ = [r["title"] for r in self.store.running_tasks()]
+        except Exception:
+            run_ = []
+        for t in run_[:3]:
+            lines.append("still working on: " + _flip_pronouns(_clip(t, 60)))
         if not lines:
             return "Nothing yet in the last few hours."
-        return "In the last few hours:\n- " + "\n- ".join(lines)
+        age = now - oldest
+        when = ("in the last few minutes" if age < 15 * 60 else
+                "in the last hour" if age < 3600 else
+                "in the last few hours")
+        return f"Here is what I did {when}:\n- " + "\n- ".join(lines)
 
     def _brief_profile(self, limit: int = 6) -> str:
         """What he has said about himself, for the one-line "why it fits
@@ -7592,6 +7620,20 @@ class Solus:
         note = ("One offer I found ended on " + ended[0] +
                 ", so it is not available now.")
         return (" ".join(out) + " " + note).strip()
+
+    def _back_price_asof(self, reply: str) -> str:
+        """A price stated after a search this turn carries its as-of
+        date (live 12-09: front-path price answers had none)."""
+        if not reply or not getattr(self, "_searched_this_turn", False):
+            return reply
+        if "as of" in reply.lower() or not re.search(
+                r"[\u20b9$]\s?\d|\bRs\.?\s?\d|\b(rupees|dollars)\b", reply):
+            return reply
+        tag = f"(Prices as of {self._local_now().strftime('%-d %b %Y')}.)"
+        if "\nSources:" in reply:
+            head, tail = reply.split("\nSources:", 1)
+            return f"{head.rstrip()} {tag}\nSources:{tail}"
+        return f"{reply.rstrip()} {tag}"
 
     def _back_rule_clash(self, reply: str, text: str) -> str:
         """N8 (captest13): with "never book calls on Fridays" stored, a
@@ -10149,7 +10191,15 @@ class Solus:
                         + problem + ". Fix that and finish.",
                         _retry=text or True,
                         max_steps=max_steps, timeout=timeout)
-                if problem and problem.startswith("the pdf "):
+                if problem and problem.startswith("your answer is only a note") \
+                        and _only_provenance(text):
+                    status = "failed"
+                    text = ("I could not make the file." if (
+                        _wants_file(title, brief) or _wants_pdf(title, brief)
+                        or re.search(r"(?i)\bfile\b", brief or ""))
+                        else "I could not put the answer together.")
+                    real = []
+                elif problem and problem.startswith("the pdf "):
                     status, text = "failed", ("couldn't finish: the pdf "
                                               "didn't come out right")
                     # the failed check judged the artifact itself: it is
@@ -12155,6 +12205,24 @@ def _rec_clean(text: str, brief: str, srcs: list) -> str:
     return " ".join(kept).strip() + tail
 
 
+_PROV_SENT = re.compile(
+    r"(?i)\b(sourced from|sources? (?:are|is|include|used|cited)|each "
+    r"(?:entry|item|row|section) (?:includes?|lists?|has|contains?)|based on|"
+    r"according to|(?:limits?|figures?|numbers?|names?|tiers?) (?:are|were|come) "
+    r"(?:from|sourced)|verified (?:against|with|from)|all (?:limits|figures|"
+    r"model names))\b")
+
+
+def _only_provenance(text: str) -> bool:
+    """A reply that is only a note about where things came from: no
+    entries, no pick, no figures of its own."""
+    body = _rec_body(text).strip()
+    sents = [x for x in re.split(r"(?<=[.!?])\s+", body) if x.strip()]
+    if not sents or len(sents) > 3:
+        return False
+    return all(_PROV_SENT.search(x) for x in sents)
+
+
 def _final_check(title: str, brief: str, text: str,
                  files: list) -> str | None:
     """T: last look at a done result before delivery; one plain problem
@@ -12170,6 +12238,10 @@ def _final_check(title: str, brief: str, text: str,
             if _redact_text(body) != body:
                 return (f"the file {os.path.basename(f)} looks like it "
                         "holds a secret - rebuild it without secrets")
+    if not files and _only_provenance(text):
+        return ("your answer is only a note about sources: write the "
+                "actual entries (names, limits, one line each) as the "
+                "answer, then finish")
     if (brief or "").startswith(_REC_BRIEF[:40]):
         first = re.split(r"(?<=[.!?])\s+", _rec_body(text).strip())[0] \
             if _rec_body(text).strip() else ""
@@ -12580,7 +12652,23 @@ _DANGLING = re.compile(
     r"include|including|includes|incl)$", re.I)
 
 
+_DANGLE = re.compile(
+    r"(?i)[\s,;:-]+(a|an|the|one|of|to|and|or|for|with|me|my|in|on|as|"
+    r"into|about|that|which|some|up|\d+)$")
+
+
 def _clean_title(title: str) -> str:
+    """The title, never ending on a dangling word ("write me a one")."""
+    t = _clean_title_raw(title)
+    for _ in range(6):
+        n = _DANGLE.sub("", t)
+        if n == t or not n.strip():
+            break
+        t = n
+    return t
+
+
+def _clean_title_raw(title: str) -> str:
     """A short noun-phrase title: no leading verbs (also, list, make,
     compare...), no trailing 'as a PDF', no 'include ...' clause, never
     cut mid-phrase."""

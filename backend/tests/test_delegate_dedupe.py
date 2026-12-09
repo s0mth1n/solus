@@ -1197,3 +1197,27 @@ def test_compare_direct_pick_first_and_what_did_you_do(tmp_path):
     said = app.tg.sent[-1][1]
     srv.stop()
     assert "set a reminder" in said and "Nothing yet" not in said
+
+
+def test_provenance_only_title_tail_asof_and_what_did(tmp_path):
+    import time as _t
+    from solus.agent import _only_provenance, _clean_title
+    assert _only_provenance("Each entry includes its free-tier limits and is "
+                            "sourced from InferenceHub and DEV.to.")
+    assert not _only_provenance("Groq: 30 requests per minute. Sourced from the docs.")
+    assert not _clean_title("research the 3 best free hosted llm apis and write me a one").lower().endswith(" one")
+    app, srv = make_app(tmp_path, {"front": [{"content": "Pick SQLite. x. y."}]})
+    app._searched_this_turn = True
+    out = app._back_price_asof("Obsidian Sync is $4 a month.")
+    assert "Prices as of" in out
+    app._searched_this_turn = False
+    assert "Prices as of" not in app._back_price_asof("Obsidian Sync is $4 a month.")
+    app.store.add_message("owner", "user", "x") if False else None
+    from solus.agent import CHAT_SESSION
+    app.store.add_message(CHAT_SESSION, "user", "which wifi is it")
+    app.store.add_message(CHAT_SESSION, "assistant", "I can't share wifi passwords. Ask the owner.")
+    app.store.reminder_add(_t.time() + 600, "stretch")
+    said = app._what_i_did()
+    srv.stop()
+    assert "which wifi is it" in said and "set a reminder" in said
+    assert "last few minutes" in said
