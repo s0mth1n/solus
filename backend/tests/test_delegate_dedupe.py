@@ -1930,3 +1930,32 @@ def test_the_unverified_line_names_models_not_paths_or_duplicates():
     assert len([g for g in out if "gemini" in g.lower()]) == 1, out
     assert len([g for g in out if "gpt" in g.lower()]) == 1, out
     assert "poolside/laguna-s-2.1:free" in out
+
+
+def test_a_compound_message_supersedes_and_writes_one_row(tmp_path):
+    """Dogfood 12-09: "move the tablecraft shoot to monday and remind me to
+    bring the lights" left three live rows for one fact."""
+    d = tmp_path / "compound"
+    d.mkdir(parents=True, exist_ok=True)
+    app, srv = make_app(d, {"front": [{"content": "ok"}] * 12,
+                            "memory": [{"content": "fact: tablecraft shoot "
+                                                   "scheduled for Monday"}] * 12})
+    app.store.remember("fact",
+                       "the tablecraft shoot is on Sunday 13 Dec 2026",
+                       source="chat", log_action=False)
+
+    async def go():
+        await app.handle({"text": "move the tablecraft shoot to monday and "
+                                  "remind me to bring the lights",
+                          "message_id": 1})
+        await asyncio.sleep(0.6)
+
+    run(go())
+    srv.stop()
+    live = _live_day_rows(app, "tablecraft")
+    assert len(live) == 1, [r["text"] for r in live]
+    assert "Monday 14 Dec 2026" in live[0]["text"], live[0]["text"]
+    sup = app.store.db.execute(
+        "SELECT count(*) c FROM memory WHERE superseded_by IS NOT NULL AND "
+        "instr(lower(text), 'tablecraft') > 0").fetchone()["c"]
+    assert sup >= 1, "the Sunday row was not superseded"

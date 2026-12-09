@@ -4120,6 +4120,9 @@ class Solus:
                     else:
                         self.trace("auto_remember_rejected", text=fact[:60])
                         continue
+                if _day_fact_duplicate(self.store, fact):
+                    self.trace("auto_remember_day_dup", text=fact[:60])
+                    continue
                 if kind == "preference" and _day_only_preference(fact):
                     self.trace("auto_remember_day_pref_rejected",
                                text=fact[:60])
@@ -5426,9 +5429,8 @@ class Solus:
         computed, never recalled (dogfood 12-09: five contradictory rows
         and two statements that never landed)."""
         q = (text or "").strip()
-        if re.search(r"(?i)\bremind me\b|\bset (?:a |an )?reminder\b|"
-                     r"\bevery\b|\beach\b", q):
-            return None         # a reminder, not a fact about a date
+        if re.search(r"(?i)\bevery\b|\beach\b", q):
+            return None         # a recurring ask, not a fact about a date
         m = _MOVE_DAY.search(q) or _DAY_STATEMENT.search(q)
         if not m:
             return None
@@ -5437,6 +5439,10 @@ class Solus:
                          " ".join(m.group(1).split())).strip(" .,'")
         day = m.group(2).lower()
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
+            return None
+        if re.search(r"(?i)\bremind", subject):
+            # the reminder itself is a schedule, not a day fact; a move
+            # that happens to mention a reminder is still a day fact
             return None
         if subject.split()[0].lower() in ("he", "she", "i", "they", "we",
                                           "you", "it", "there"):
@@ -6885,6 +6891,14 @@ class Solus:
             if len(items) >= 2:
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.kv_set("rerun_offer", "[]")
+                if isinstance(text, str):
+                    # the day part of a compound message goes through the
+                    # same writer, so "move X to monday and remind me ..."
+                    # retires the old row exactly as a bare move does
+                    try:
+                        self._day_fact(text, reply_to)
+                    except Exception:
+                        pass
                 for it in items[:8]:
                     brief = f"{it}\n\nPart of his request: {lead}" \
                         if lead else it
@@ -14324,6 +14338,31 @@ def _pure_day_statement(text: str) -> bool:
     if not t or "?" in t or len(t.split()) > 12:
         return False
     return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t))
+
+
+def _day_fact_duplicate(store, fact: str) -> bool:
+    """True when a fact line only restates a day already stored for the same
+    subject, so one move does not leave two wordings of one fact (dogfood
+    12-09: the dated row plus "tablecraft shoot scheduled for Monday")."""
+    f = fact or ""
+    if not (_DAY_ANY.search(f) or _DATE_ANY.search(f)):
+        return False
+    key = _row_subject_key(f)
+    if not key:
+        return False
+    try:
+        rows = store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL"
+            " ORDER BY id DESC LIMIT 200").fetchall()
+    except Exception:
+        return False
+    for r in rows:
+        body = r["text"] or ""
+        if not (_DAY_ANY.search(body) or _DATE_ANY.search(body)):
+            continue
+        if _row_subject_key(body) == key:
+            return True
+    return False
 
 
 def _day_only_preference(fact: str) -> bool:
