@@ -1718,3 +1718,35 @@ def test_a_booking_ask_is_a_question_not_a_research_job():
     # a real booking job with a named carrier is not intercepted
     assert _book_order_ask("book me a flight to delhi on friday") is False
     assert _book_order_ask("order a new laptop from amazon") is False
+
+
+def test_an_invented_contact_detail_never_reaches_the_owner():
+    import re
+    from solus.agent import _cut_unbacked_contacts
+    reply = ("Bank Street Cafe & Bistro is at 11 Bank St, Galashiels TD1 1EN, "
+             "with phone 01896 208735 and email kemalxxbodrum@hotmail.com. "
+             "It opens at 8am.")
+    ev = "no listings found"
+    out, cut = _cut_unbacked_contacts(reply, ev, "book a table at the "
+                                      "bank street cafe")
+    assert cut >= 1
+    assert "01896" not in out and "@" not in out and "11 Bank St" not in out
+    assert "8am" in out
+    # a value a tool result really returned is kept
+    ev2 = "Phone: 01896 208735\nAddress: 11 Bank St, Galashiels"
+    out2, cut2 = _cut_unbacked_contacts(
+        "The cafe's number is 01896 208735.", ev2, "")
+    assert cut2 == 0 and "01896 208735" in out2
+    # his own number and address are never stripped
+    own = "call me on REDACTED, i am at 12 Koregaon Park Road"
+    out3, cut3 = _cut_unbacked_contacts(
+        "I will call REDACTED and send it to 12 Koregaon Park Road.",
+        "", own)
+    assert cut3 == 0, out3
+    # a date is not a phone number
+    out4, cut4 = _cut_unbacked_contacts("It moved to 2026-12-13.", "", "")
+    assert cut4 == 0 and "2026-12-13" in out4
+    # nothing left but the invented detail: say what was checked instead
+    out5, cut5 = _cut_unbacked_contacts(
+        "Call them on 01896 208735.", "", "")
+    assert cut5 == 1 and "01896" not in out5 and "could not confirm" in out5

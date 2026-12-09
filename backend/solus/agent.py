@@ -10051,6 +10051,20 @@ class Solus:
                                          "report what the check showed."})
                             continue
                         status, text = "done", msg["content"]
+                        # a contact detail no source in this run produced
+                        # is cut before it can reach the owner
+                        _ev = "\n".join(m.get("content") or ""
+                                        for m in msgs
+                                        if m.get("role") == "tool")
+                        text, _cut = _cut_unbacked_contacts(
+                            text or "", _ev,
+                            (getattr(self, "_live_turn_text",
+                                     "") or "") + "\n"
+                            + (brief or ""))
+                        if _cut:
+                            self.trace("contact_detail_cut", n=_cut,
+                                       id=task_id)
+                            msg = dict(msg, content=text)
                         # prompt survey #5/#16: the report must carry one
                         # STATUS line. Missing: one nudge, then it counts
                         # as PARTIAL (the owner never hears a bare done
@@ -12241,6 +12255,87 @@ def _book_order_line(text: str) -> str:
                 "time, and I'll look it up.")
     return ("Which place do you mean? Tell me the restaurant, the area, the "
             "day and the time, and I'll look it up.")
+
+
+_CONTACT_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_CONTACT_PHONE = re.compile(
+    r"(?<![\d-])(?:\+\d{1,3}[\s-]?)?(?:\(\d{2,5}\)[\s-]?|\d{2,5}[\s-])"
+    r"\d{3,6}(?:[\s-]\d{2,6})?(?![\d-])")
+_CONTACT_STREET = re.compile(
+    r"\b\d{1,5}[a-z]?\s+(?:[A-Z][\w'.-]+\s+){1,4}"
+    r"(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Boulevard|Blvd|Drive|Dr|"
+    r"Way|Place|Square|Close|Crescent|Terrace|Highway|Hwy)\b\.?", re.I)
+_DATE_LIKE = re.compile(r"^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$")
+
+
+def _norm_ev(t: str) -> str:
+    return re.sub(r"\s+", " ", (t or "").lower()).strip()
+
+
+def _contacts_in(sentence: str) -> list:
+    """Every phone number, email address and street address in a sentence.
+    A date or a plain range is never a phone number."""
+    out = [m.group(0) for m in _CONTACT_EMAIL.finditer(sentence or "")]
+    for m in _CONTACT_PHONE.finditer(sentence or ""):
+        v = m.group(0).strip()
+        if _DATE_LIKE.match(v):
+            continue
+        if len(re.sub(r"\D", "", v)) < 7:
+            continue
+        out.append(v)
+    out += [m.group(0) for m in _CONTACT_STREET.finditer(sentence or "")]
+    return out
+
+
+def _contact_backed(detail: str, ev: str, own: str) -> bool:
+    """A detail counts as backed when the run's tool results or the owner's
+    own words carry it. The two false-positive shapes that would make this
+    guard worse than the bug: his own number or address, and a value a
+    tool really returned."""
+    d = _norm_ev(detail)
+    if not d:
+        return True
+    for src in (ev, own):
+        if d and d in src:
+            return True
+    digits = re.sub(r"\D", "", d)
+    if len(digits) >= 7 and (digits in re.sub(r"\D", "", ev)
+                             or digits in re.sub(r"\D", "", own)):
+        return True
+    if _CONTACT_STREET.fullmatch(detail.strip()):
+        # an address survives a rewording ("11 Bank St" vs "11 Bank Street")
+        house = re.match(r"\d{1,5}", d)
+        word = re.search(r"[a-z][\w'.-]{2,}", d)
+        if house and word:
+            h, w = house.group(0), word.group(0)
+            for src in (ev, own):
+                if h in src and w in src:
+                    return True
+    return False
+
+
+def _cut_unbacked_contacts(text: str, evidence: str = "",
+                           owner_text: str = "") -> tuple:
+    """Cut every sentence carrying a contact detail no source in this run
+    produced. Nothing is softened into a warning: the detail is gone
+    (dogfood 12-09: a Pune owner was given a Galashiels cafe's phone and
+    email for a table booking)."""
+    t = text or ""
+    if not t:
+        return t, 0
+    ev, own = _norm_ev(evidence), _norm_ev(owner_text)
+    kept, cut = [], 0
+    for part in re.split(r"(?<=[.!?])\s+", t):
+        det = _contacts_in(part)
+        if det and not all(_contact_backed(d, ev, own) for d in det):
+            cut += 1
+            continue
+        kept.append(part)
+    out = " ".join(kept).strip()
+    if cut and not out:
+        out = ("I could not confirm a phone number, email or address for "
+               "that from the sources I could reach.")
+    return out, cut
 
 
 _DELEGABLE_WORK = re.compile(
