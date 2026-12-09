@@ -2235,12 +2235,14 @@ def _pdf(args, ctx, app):
             ctx.trace("rows_with_unknown_code_dropped", n=len(_gone),
                       head=_gone[:2])
             args = dict(args, body=body)
-            _marks.append("A row " + " and one ".join(_gone[:2])
-                          + " named an airline code no schedule uses, so it "
-                          "was removed.")
+            # written for him, not about us: a document says what it
+            # contains, never what the pipeline did to it (live 12-10,
+            # REG-81: a guard's own reasoning was printed in his file)
+            _marks.append("The " + " and ".join(_gone[:2])
+                          + " row could not be confirmed and is not listed.")
         else:
-            _marks.append("Not verified against anything this task read: "
-                          + _rp[0] + ".")
+            _marks.append("One row does not hold together, so treat it with "
+                          "care before you book.")
     if _src.strip() and not getattr(ctx, "doc_figures_bounced", False):
         # the ask's own words are allowed: a document that says honestly
         # "no flights depart exactly at 9:00 AM IST" names the hour he

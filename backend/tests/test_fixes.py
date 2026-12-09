@@ -8694,7 +8694,9 @@ def test_the_document_is_read_back_against_its_own_rows():
     body = rows + "\nThe cheapest fare is Rs 6,619 on the same flight."
     out, note, fatal = _read_back(body, ["9:00"])
     assert not fatal and "6,619" not in out and "9,454" in out, out
-    assert "does not carry" in note, note
+    # the note is written for him: it states what the document contains,
+    # never what a guard did (REG-81)
+    assert note and "removed" not in note and "table states" in note, note
     # a sentence quoting a figure the rows do carry is left alone
     ok = rows + "\nThe cheapest fare is Rs 9,454 on Akasa."
     out2, note2, fatal2 = _read_back(ok, ["9:00"])
@@ -8717,7 +8719,7 @@ def test_a_schedule_span_is_not_a_row():
             "00:15-22:00 local time")
     out, note, fatal = _read_back(body, ["9:00"])
     assert "00:15-22:00" not in out and "08:50" in out, out
-    assert "span" in note and not fatal, note
+    assert note and "span" not in note and not fatal, note
     # a real row that crosses midnight is a row: the span rule is about a
     # range that cannot be a flight, not about two times
     night = "| QP1802 | 23:50 | 01:20 | 1h 30m | 9,454 |"
@@ -8753,7 +8755,8 @@ def test_an_invented_designator_costs_the_row_once_the_budget_is_spent(tmp_path)
     txt = subprocess.run(["pdftotext", ctx.files[-1], "-"],
                          capture_output=True, text=True).stdout
     assert "AKJ1802" not in txt and "Akasa" not in txt, txt
-    assert "QP1802" in txt and "no schedule uses" in txt, txt
+    assert "QP1802" in txt, txt
+    assert "could not be confirmed" in txt, txt
     srv.stop()
 
 

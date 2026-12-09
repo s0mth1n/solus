@@ -14205,14 +14205,14 @@ def _read_back(body: str, asks: list[str]) -> tuple:
     kept = "\n".join(out)
     if not any(_row_shaped(ln) for ln in out):
         return body, "", True
+    # the note is written for him, not about us: it states what the
+    # document contains, never what a guard did. A guard's reasoning in his
+    # file is our process explaining itself to a reader who did not ask
+    # (live 12-10, REG-81)
     note = ""
-    if dropped:
-        note += ("A sentence that quoted a figure the table does not carry "
-                 "was removed, so every number here is one the rows state. ")
-    if span:
-        note += ("A line describing a schedule span rather than a departure "
-                 "was removed: a span is not a flight.")
-    return kept, note.strip(), False
+    if dropped or span:
+        note = "Every figure below is one the table states."
+    return kept, note, False
 
 
 _WINDOW_CLAIM = re.compile(
