@@ -3397,7 +3397,9 @@ class Solus:
                 # wanted, every time a file ask reaches delivery
                 self.trace("delivery_scan", id=tid, registered=len(_have),
                            scanned=len(_extra), wants_pdf=bool(_pdfask),
-                           ok=bool(res.get("ok")))
+                           ok=bool(res.get("ok")),
+                           dir=f"out/w{tid}",
+                           found=[os.path.basename(x) for x in _extra][:5])
                 if _extra:
                     res = dict(res, files=_have + _extra)
                     self.trace("scratch_files_delivered", id=tid,
@@ -10008,7 +10010,11 @@ class Solus:
         out = []
         for root, dirs, names in os.walk(scratch):
             depth = root[len(scratch):].count(os.sep)
-            if depth >= 3:
+            # an abs-path write lands under <scratch>/rootfs/... after the
+            # reroute, which is deeper than the old 3-level prune reached:
+            # the scan looked in the wrong place for exactly the files it
+            # was added to find (live 12-09, runs 2/3/5)
+            if depth >= 6:
                 dirs[:] = []
                 continue
             dirs[:] = [d for d in dirs if not d.startswith((".", "~"))]

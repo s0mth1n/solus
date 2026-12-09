@@ -2702,3 +2702,28 @@ def test_a_file_ask_attaches_the_file_whether_or_not_there_is_prose(tmp_path):
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert any(d.endswith("registered.pdf") for d in docs), docs
     assert any(d.endswith("loose.pdf") for d in docs), docs
+
+
+def test_the_scan_finds_a_file_written_to_an_absolute_path(tmp_path):
+    """an abs-path write lands under <scratch>/rootfs/... after the
+    reroute, deeper than the scan used to walk, so the file it was added
+    to find was the one it could not see (live 12-09, runs 2/3/5)."""
+    import os
+    from pypdf import PdfWriter
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    deep = os.path.join(app.cfg.data_dir, "out", f"w{tid}", "rootfs",
+                        "data", "out", f"w{tid}")
+    os.makedirs(deep, exist_ok=True)
+    w = PdfWriter()
+    for _ in range(20):
+        w.add_blank_page(width=200, height=200)
+    with open(os.path.join(deep, "abs_flight.pdf"), "wb") as fh:
+        w.write(fh)
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "I compiled the options into a PDF.",
+                      "files": []}))
+    srv.stop()
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert any(d.endswith("abs_flight.pdf") for d in docs), docs
