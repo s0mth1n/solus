@@ -13082,6 +13082,10 @@ def _clean_visible(text: str) -> str:
         return ""
     text = _flatten_tables(_strip_status_tokens(
         _second_person(strip_placeholders(text).rstrip())))
+    # markdown emphasis is markup for a renderer he does not have: a
+    # header built as "**Compiled ...**" reaches him as literal stars, and
+    # an empty pair reads "****" (live 12-09)
+    text = re.sub(r"\*{2,}", "", text)
     # a pasted "Task: ..." echo is the worker's brief, not a result
     text = re.sub(r"(?im)^\s*task:[^\n]*\n+", "", text)
     # "PostgreSQL PostgreSQL is ..." - a word said twice in a row

@@ -599,3 +599,18 @@ def test_a_folded_result_ships_its_file_and_formats_its_figure(tmp_path):
     assert any("6,965" in b for b in edits), edits
     assert not any("6965" in b for b in edits), edits
     assert docs, app.tg.sent
+
+
+def test_markdown_stars_never_reach_the_channel(tmp_path):
+    """live 12-09: a send went out headed "**** Compiled Pune-Delhi flight
+    options departing " - markdown emphasis on a plain-text channel, and an
+    empty pair came out as four literal stars."""
+    from solus.agent import _clean_visible
+    out = _clean_visible("**** Compiled Pune-Delhi flight options departing "
+                         "at 9am\n\n**Cheapest:** 6E 521 at Rs 7,481")
+    assert "*" not in out, out
+    assert "Compiled Pune-Delhi flight options departing" in out, out
+    assert "Cheapest:" in out and "6E 521" in out, out
+    # an ordinary line with no markup is untouched
+    assert _clean_visible("6E 521 at 08:30 for Rs 7,481.") == \
+        "6E 521 at 08:30 for Rs 7,481."
