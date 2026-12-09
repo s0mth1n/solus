@@ -9060,6 +9060,14 @@ class Solus:
         if dropped:
             self.trace("rows_answer_dropped", n=len(dropped),
                        head=dropped[:2])
+            try:
+                prev = int(self.store.kv_get("rows_answer_dropped:n") or 0)
+            except Exception:
+                prev = 0
+            self.store.kv_set("rows_answer_dropped:n", str(prev + 1))
+            self.store.kv_set("rows_answer_dropped:last", json.dumps(
+                {"n": len(dropped), "head": dropped[:2],
+                 "at": time.strftime("%Y-%m-%dT%H:%M:%S")}))
         return (body or reply), dropped
 
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
@@ -14019,6 +14027,15 @@ def _cover_from_rows(raw) -> str:
         # that described a flight the file did not contain (live 12-10)
         return ("The file carries no rows I can check, so I am not going to "
                 "describe its contents to you.")
+    # a row the store holds in the row type's own shape is composed by the
+    # row type: one composer, so the sentence and the document cannot read
+    # the same row differently
+    if all(isinstance(r, dict) and ("airline" in r or "fare_source" in r
+                                    or "unattributed" in r) for r in rows):
+        try:
+            return rowsmod.cover([rowsmod.Row.from_dict(r) for r in rows])
+        except Exception:
+            pass
     bits = []
     for r in rows[:3]:
         try:

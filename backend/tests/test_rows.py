@@ -1,6 +1,7 @@
 """The document is rendered from rows we hold, so it cannot contain what we
 do not hold. These are the cases that bit us one lane at a time."""
 
+import json
 import subprocess
 
 from solus import docgen
@@ -87,9 +88,10 @@ def test_money_keeps_its_paise_and_says_when_it_has_none():
     """A fare is money: 6,965.50 is not 6,965, and a whole-rupee fare prints
     without a decimal. Rounding here would be inventing a number."""
     rows, _ = R.accept_all([
-        {"dep": "07:25", "arr": "09:35", "fare": "6,965.50",
-         "fare_source": "ixigo"},
-        {"dep": "06:00", "arr": "08:10", "fare": "15,625.00",
+        {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+         "airline": "IndiGo", "fare": "6,965.50", "fare_source": "ixigo"},
+        {"dep": "06:00", "arr": "08:10", "flight": "QP 1802",
+         "airline": "Akasa Air", "fare": "15,625.00",
          "fare_source": "ixigo"},
     ], ["https://www.ixigo.com/x"])
     body = R.render_body(rows)
@@ -213,6 +215,10 @@ def test_a_reply_cannot_state_a_flight_the_rows_do_not_hold():
         def kv_get(key):
             return json.dumps(rows) if key.startswith("doc_rows:") else ""
 
+        @staticmethod
+        def kv_set(key, value):
+            return None
+
     class _Agent:
         store = _Store()
 
@@ -247,6 +253,10 @@ def test_a_reply_from_an_earlier_day_says_which_day_it_answers_from():
         def kv_get(key):
             return json.dumps(rows) if key.startswith("doc_rows:") else ""
 
+        @staticmethod
+        def kv_set(key, value):
+            return None
+
     class _Agent:
         store = _Store()
 
@@ -258,3 +268,67 @@ def test_a_reply_from_an_earlier_day_says_which_day_it_answers_from():
         _Agent(), "6E 2375 is still the cheapest at Rs 6,965.50.")
     assert "2026-12-09" in out
     assert out.startswith("From the rows gathered on 2026-12-09")
+
+
+def _ctx(store):
+    class _Ctx:
+        task_id = "t9"
+
+        def __init__(self):
+            self.store = store
+
+        @staticmethod
+        def trace(*a, **k):
+            return None
+
+    return _Ctx()
+
+
+class _KV:
+    def __init__(self):
+        self.d = {}
+
+    def kv_set(self, k, v):
+        self.d[k] = v
+
+    def kv_get(self, k):
+        return self.d.get(k)
+
+
+def test_a_row_that_cannot_identify_a_flight_never_reaches_the_store():
+    """REG-89: eight rows with two numbers each and no flight and no carrier
+    were held and described. A store that holds what it is handed is a
+    scratch pad, not a boundary."""
+    from solus.tools import _doc_rows_state
+
+    kv = _KV()
+    body = ("| Departs | Arrives | Duration |\n| --- | --- | --- |\n"
+            "| 07:30 | 09:35 | 2h 05m |\n| 08:50 | 11:15 | 2h 25m |\n")
+    out = _doc_rows_state(_ctx(kv), body, ["https://www.ixigo.com/flights"])
+    assert kv.kv_get("doc_rows:t9") == "[]"
+    assert kv.kv_get("rows_contract:t9").startswith("rejected:")
+    assert out == body            # a document with no rows is recorded as one
+
+
+def test_the_delivered_body_is_rendered_from_the_accepted_rows():
+    """The document goes through the renderer: what is built is the rows we
+    hold, not the worker's markdown."""
+    from solus.tools import _doc_rows_state
+
+    kv = _KV()
+    body = ("Flights for the morning.\n\n"
+            "| Flight | Airline | Departs | Arrives | Fare |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 6E 2375 | IndiGo | 07:25 | 09:35 | 6,965 |\n"
+            "| QP 1802 | Akasa Air | 08:50 | 11:15 | 9,454 |\n")
+    out = _doc_rows_state(_ctx(kv), body, ["https://www.ixigo.com/flights"])
+    assert kv.kv_get("rows_contract:t9") == "rows:2"
+    held = json.loads(kv.kv_get("doc_rows:t9"))
+    assert [r["flight"] for r in held] == ["6E 2375", "QP 1802"]
+    assert held[0]["fare"] == 696500        # money is held in paise
+    assert out.startswith("| Flight | Airline | Departs | Arrives |")
+    assert "Flights for the morning." not in out
+    assert "2h 10m" in out                  # computed, not read from the page
+    sentence = R.cover([R.Row.from_dict(r) for r in held])
+    assert sentence.startswith("2 flights: 6E 2375 at 07:25"), sentence
+    assert "unattributed" in sentence     # the table has no per-row source

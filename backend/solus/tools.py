@@ -2117,6 +2117,59 @@ class _Bounce:
         return msg
 
 
+def _doc_rows_state(ctx, body, sources, date=""):
+    """The document's body, with the row set it carries accepted and stored
+    as the task's state.
+
+    A row that cannot identify a flight never reaches the store, because a
+    store that holds anything a caller hands it is a scratch pad rather than
+    a boundary (REG-89, live 12-10: eight rows with no flight and no carrier
+    sat in the store and in the sentence above them). The body that goes on
+    to be rendered is then built from the accepted rows, so a delivered
+    document cannot contain what the rows do not hold.
+
+    What the run did is recorded either way (`rows_contract:<task>`): a run
+    that delivers prose where rows were expected is a failure of the row
+    contract, and a fallback that always fires is the path wearing the new
+    path's name (live 12-10).
+    """
+    tid = getattr(ctx, "task_id", None)
+    store = getattr(ctx, "store", None)
+    if not tid or store is None:
+        return body
+    from .agent import _doc_rows as _drws
+    from . import rows as _rowsmod
+    raws = []
+    for r in _drws(body):
+        raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
+                     "flight": r.get("flight"),
+                     "airline": r.get("carrier"),
+                     "fare": r.get("fare") or None,
+                     "date": date})
+    acc, rej = _rowsmod.accept_all(raws, list(sources or []))
+    if acc:
+        out = _rowsmod.render_body(acc)
+        store.kv_set(f"doc_rows:{tid}",
+                     json.dumps([r.to_dict() for r in acc][:12]))
+        contract = (f"rows:{len(acc)}" if not rej
+                    else f"rows:{len(acc)}/dropped:{len(rej)}")
+    else:
+        out = body
+        store.kv_set(f"doc_rows:{tid}", "[]")
+        contract = (f"rejected:{len(rej)}" if rej else "no-table")
+    store.kv_set(f"rows_contract:{tid}", contract)
+    try:
+        ctx.trace("rows_contract", id=tid, contract=contract,
+                  rows=len(acc), rejected=len(rej))
+    except Exception:
+        pass
+    # the sources ride with the rows: anything that answers for this task
+    # afterwards reads what the document cited rather than going back out to
+    # the web for a second set of flights
+    store.kv_set(f"doc_sources:{tid}", json.dumps(list(sources or [])[:8]))
+    return out
+
+
 def _pdf(args, ctx, app):
     from . import docgen as _dg
     try:
@@ -2351,6 +2404,13 @@ def _pdf(args, ctx, app):
             return _b(_msg)
         _marks.append("This document names a source without an address for "
                       "it, so its figures cannot be checked.")
+    # the row set first, then the per-row annotations: the labels have to
+    # land on the rows the owner reads, and a body replaced after them would
+    # drop every label we added (live 12-10)
+    args = dict(args, body=_doc_rows_state(
+        ctx, args["body"], list(args.get("sources") or []),
+        date=args.get("date") or ""))
+    body = args["body"]
     from .agent import (_ask_hour_mismatch as _askm,
                         _ask_times as _asktimes,
                         _rows_outside_window as _outside,
@@ -2471,21 +2531,6 @@ def _pdf(args, ctx, app):
     path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
     # the reroot may point into a scratch folder nothing created yet
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    try:
-        # the rows this document carries, for the covering sentence the
-        # owner reads: the message describes the document, not the run
-        _tid0 = getattr(ctx, "task_id", None)
-        if _tid0 and getattr(ctx, "store", None):
-            from .agent import _doc_rows as _drws0
-            ctx.store.kv_set(f"doc_rows:{_tid0}",
-                             json.dumps(_drws0(args["body"])[:12]))
-            # the sources ride with the rows: anything that answers for
-            # this task afterwards reads what the document cited rather
-            # than going back out to the web for a second set of flights
-            ctx.store.kv_set(f"doc_sources:{_tid0}",
-                             json.dumps(list(args.get("sources") or [])[:8]))
-    except Exception:
-        pass
     from . import docgen    # lazy: fpdf2/Pillow are optional on-device
     docgen.build_pdf(args["title"], args["body"], path,
                      pick=args.get("pick") or None,

@@ -168,6 +168,38 @@ class Row:
         return (self.dep is not None and self.arr is not None
                 and self.arr < self.dep)
 
+    @classmethod
+    def from_dict(cls, d):
+        """The Row a stored row came back as. Money is already in paise in
+        the store, so it is taken as it stands rather than parsed again as
+        rupees."""
+        r = cls(dep=d.get("dep"), arr=d.get("arr"),
+                flight=d.get("flight"), airline=d.get("airline"),
+                fare_source=d.get("fare_source"), date=d.get("date"))
+        f = d.get("fare")
+        if f in (None, ""):
+            r.fare = None
+        else:
+            try:
+                r.fare = int(f)          # the store holds paise
+            except (TypeError, ValueError):
+                r.fare = _paise(f)       # a caller handed rupees
+        if r.fare is None and f not in (None, ""):
+            r.fare = None
+        r.unattributed = bool(d.get("unattributed")
+                              or (r.fare is not None and not r.fare_source))
+        return r
+
+    def to_dict(self):
+        """The row as the task's state stores it. Times are minutes from
+        midnight, money is in paise: a stored row that went through accept
+        can be read back into the same Row without a second reading of the
+        page it came from."""
+        return {"dep": self.dep, "arr": self.arr, "flight": self.flight,
+                "airline": self.airline, "fare": self.fare,
+                "fare_source": self.fare_source, "date": self.date,
+                "unattributed": self.unattributed}
+
     def __repr__(self):
         d = _hhm(self.dep) if self.dep is not None else "--"
         a = _hhm(self.arr) if self.arr is not None else "--"
@@ -210,6 +242,14 @@ def accept(raw, cited_sources=None, codes=None):
             problems.append(f"the fare {fare!r} is not one number")
         elif fare_i <= 0:
             problems.append("a fare of zero is not a fare")
+    # REG-89 (live 12-10): eight rows reached the store with no flight and
+    # no carrier, holding only two numbers each. A row that cannot say what
+    # it is about is not a row, and a check that only asks whether a field
+    # is obviously wrong lets one through. This asks what the row can
+    # identify, which is the property the document needs.
+    if not flight and not str(raw.get("airline") or "").strip():
+        problems.append("the row names neither a flight nor an airline, so "
+                        "it does not identify one")
     src = str(raw.get("fare_source") or "").strip()
     if src and cited and not any(src.lower() in c.lower()
                                  or c.lower() in src.lower() for c in cited):
@@ -306,6 +346,9 @@ def answer_check(text, rows, today=None):
     for r in rows:
         # a row arrives either as the Row type or as the dict the task's
         # state stores it as, and both have to answer the same question
+        if isinstance(r, dict) and ("airline" in r or "fare_source" in r
+                                    or "unattributed" in r):
+            r = Row.from_dict(r)        # a stored row, money already in paise
         if isinstance(r, Row):
             f, d = r.flight, r.date
             vals = _cell_values(r).values()
