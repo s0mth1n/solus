@@ -854,3 +854,55 @@ def test_every_outgoing_string_passes_one_choke_point():
     # a normal sentence is untouched
     assert outgoing_text("6E 521 departs 08:30 for Rs 7,481.") == \
         "6E 521 departs 08:30 for Rs 7,481."
+
+
+def test_a_backwards_pointing_message_is_appended_not_sent_alone():
+    """live 12-10: "It is now ready for delivery to you." and "that,
+    researching" only mean anything next to the message they point at, so
+    they are appended to it rather than sent as fragments."""
+    import asyncio
+    from solus.telegram import Telegram
+
+    class T(Telegram):
+        def __init__(self):
+            self.chat_id = 1
+            self.thread_id = None
+            self.sent = []
+            self.edits = []
+
+        async def _post_quiet(self, method, json=None):
+            self.sent.append(json.get("text"))
+            return {"message_id": len(self.sent)}
+
+        async def edit_message(self, mid, text):
+            self.edits.append((mid, text))
+
+    async def go():
+        x = T()
+        await x.send("6E 521 departs 08:30 for Rs 7,481.")
+        await x.send("that, researching")
+        await x.send("It is now ready for delivery to you.")
+        return x
+
+    x = asyncio.run(asyncio.wait_for(go(), timeout=30))
+    assert len(x.sent) == 1, x.sent
+    assert len(x.edits) == 2, x.edits
+    assert "Researching" in x.edits[0][1], x.edits
+    assert "ready for delivery" in x.edits[1][1], x.edits
+
+
+def test_a_partly_invalid_toolset_list_is_ignored_whole():
+    """live 12-10: a front call of ["web", "file"] dropped the unknown
+    "file", kept ["web"], and pinned the task to web only, so write_file
+    and pdf answered "off for this task" and a PDF ask became impossible.
+    ["web_search"] - every name invalid - fell back to the defaults and
+    worked, which is why the same code passed sometimes."""
+    from solus.agent import _groups_needed
+    from solus import tools as _t
+    # the group is called files; "file" is not a group
+    assert "files" in _t.TOOLSETS and "file" not in _t.TOOLSETS
+    # a document ask needs the files group whatever the model pinned
+    assert "files" in _groups_needed("send them to me as a PDF", False)
+    assert "files" in _groups_needed("put it in a docx", False)
+    # a plain research ask does not
+    assert _groups_needed("find flights from pune to delhi", False) == set()

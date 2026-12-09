@@ -9642,12 +9642,21 @@ class Solus:
                 return "stop: he was told. Reply with nothing."
             tsets = args.get("toolsets")
             if tsets is not None:
-                # an unknown group name is dropped, never a failed delegate
                 good = sorted({str(s) for s in tsets
                                if str(s) in tools.TOOLSETS})
                 if len(good) != len(set(map(str, tsets))):
-                    self.trace("toolsets_unknown_dropped",
-                               names=[str(s) for s in tsets][:8])
+                    # a partly-valid list is not a valid list: dropping the
+                    # unknown names and keeping the rest silently pinned a
+                    # task to fewer groups than it needed, so write_file and
+                    # pdf answered "off for this task" and the job became
+                    # impossible with nothing erroring (live 12-10: a front
+                    # call of ["web", "file"] pinned the task to web only,
+                    # while ["web_search"] - all invalid - fell back to the
+                    # defaults and worked)
+                    self.trace("toolsets_unknown_whole_list_ignored",
+                               names=[str(s) for s in tsets][:8],
+                               kept=sorted(set(map(str, tsets)) - set(good)))
+                    good = []
                 tsets = good or None
             if tsets is not None:
                 need = _groups_needed(f"{cur} {title} {brief}",
@@ -15781,6 +15790,13 @@ def _groups_needed(text: str, phone_on: bool) -> set:
     if phone_on and (_PHONE_STORAGE.search(text or "")
                      or _is_phone_request(text)):
         return {"phone", "files"}
+    # a brief that asks for a document cannot be done with the web group
+    # alone: nothing in the system noticed a task pinned away from the
+    # tools it needed (live 12-10: "send them to me as a PDF" with files
+    # off, four refusals, then a final with no file)
+    if re.search(r"(?i)\b(?:pdf|document|docx|slide|presentation|"
+                 r"spreadsheet|xlsx)\b", text or ""):
+        return {"files"}
     return set()
 
 

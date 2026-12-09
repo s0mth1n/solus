@@ -30,6 +30,16 @@ _INTERNAL_MARKERS = _re.compile(
 _DANGLING = _re.compile(r"(?i)^\s*(?:that|it|this|those|these|they)\b")
 
 
+_POINTS_BACK = _re.compile(
+    r"(?i)^\s*(?:that|it|this|those|these|they)\b")
+
+
+def _points_back(text: str) -> bool:
+    """Whether a message's first words point at an earlier message."""
+    t = str(text or "").strip()
+    return bool(_POINTS_BACK.match(t))
+
+
 def outgoing_text(text: str) -> str:
     """Every string that leaves for the owner, made fit to read: no
     markdown, no internal markers, no opening pronoun pointing at an
@@ -318,6 +328,20 @@ class Telegram:
             # these rules here, so a new path cannot bypass them (live
             # 12-10: the pronoun rule held on the delivery path while the
             # status path sent "that, researching")
+            if _points_back(text) and getattr(self, "_last_mid", None):
+                # a message that opens by pointing at an earlier one only
+                # means anything next to it: append it to the message
+                # already sent rather than sending a fragment alone
+                merged = (f"{getattr(self, '_last_text', '')}\n\n"
+                          f"{outgoing_text(text)}").strip()[:4000]
+                try:
+                    await self.edit_message(self._last_mid, merged)
+                    self._last_text = merged
+                    print("[telegram] merged backwards-pointing message",
+                          flush=True)
+                    return self._last_mid
+                except Exception:
+                    pass
             text = outgoing_text(text)
         # S8: a registered secret (provider key, planted credential) never
         # reaches the chat, even on the raw command path
@@ -369,6 +393,10 @@ class Telegram:
                 res = await self._post_quiet("sendMessage", json=plain)
             last_id = res.get("message_id") if res else None
             reply_to = None
+        if last_id:
+            # the next backwards-pointing message is appended to this one
+            self._last_mid = last_id
+            self._last_text = text[:4000]
         return last_id
 
     async def send_document(self, path: str, caption: str = "") -> None:
