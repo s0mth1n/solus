@@ -3243,15 +3243,16 @@ class Solus:
         sid, replaced = self.store.schedule_replace(
             every, due, text, cron=cron, creator=creator,
             full_tools=full_tools)
-        local = time.strftime("%a %d %b, %H:%M", time.localtime(due))
+        local = _tz_dt(due, self.cfg.timezone).strftime(
+            "%a %d %b, %H:%M")
         if cron:
             kind = f"cron {cron}"
         else:
             kind = f"every {every // 60} min" if every else "once"
         moved = ""
         if replaced:
-            old_local = time.strftime("%H:%M",
-                                      time.localtime(replaced[0]["next_due"]))
+            old_local = _tz_dt(replaced[0]["next_due"],
+                               self.cfg.timezone).strftime("%H:%M")
             moved = f"; the earlier {old_local} one is cancelled"
         return f"scheduled #{sid} ({kind}), first fire {local}{moved}"
 
@@ -3265,6 +3266,14 @@ class Solus:
         if len(text) > 300:
             return "error: schedule text is capped at 300 characters"
         _turn = _TURN_TEXT.get() or ""
+        if task_id is None:
+            # the clock phrase in HIS message wins over the model's own
+            # arithmetic ("in 12 hours 30 minutes" for "at 6pm", live 12-09)
+            _tw = _when_from_turn(_turn)
+            if _tw and _tw != when and not re.match(
+                    r"(?i)\s*(every|daily|\*|\d+\s+\S+\s+\S+\s+\S+)", when):
+                self.trace("when_from_turn", model=when[:40], used=_tw)
+                when = _tw
         if task_id is None and _turn and not (_TIME_ASK.search(_turn)
                                                or _TIME_IMPERATIVE.search(_turn)):
             # no reminder cue in his message: no schedule and no card
@@ -7273,10 +7282,12 @@ class Solus:
                 else:
                     line = "That reminder is already gone."
             elif kind == "schedule":
-                row = self.store.schedule_get(ref) or {}
-                self.store.schedule_delete(ref)
-                line = ("Undone - I removed the scheduled task '"
-                        + _clip(row.get("text", ""), 60) + "'.")
+                row = self.store.schedule_get(ref)
+                if row and self.store.schedule_delete(ref):
+                    line = ("Undone - I removed the scheduled task '"
+                            + _clip(row["text"], 60) + "'.")
+                else:
+                    line = "That reminder is already gone."
             elif kind == "memory":
                 row = self.store.db.execute(
                     "SELECT text FROM memory WHERE id=?", (ref,)).fetchone()
@@ -10614,6 +10625,28 @@ def _clock_to_hm(text: str):
 
 _WEEKDAYS = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4,
              "friday": 5, "saturday": 6, "sunday": 0}
+
+
+_TURN_CLOCK = r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})"
+
+
+def _when_from_turn(turn: str):
+    """The clock phrase he actually wrote, for _parse_when: 'tomorrow
+    9am', 'friday 8:30pm', 'at 6pm'. None when he gave a relative offset,
+    a recurrence, or no clock."""
+    t = (turn or "").lower()
+    if not t or re.search(r"\b(every|daily|each|in\s+\d+\s*(min|hour|hr|day))",
+                          t):
+        return None
+    m = re.search(r"\b(day after tomorrow|tomorrow|(?:next\s+)?(?:monday|"
+                  r"tuesday|wednesday|thursday|friday|saturday|sunday))\s+"
+                  r"(?:at\s+)?" + _TURN_CLOCK, t)
+    if m:
+        return f"{m.group(1)} {m.group(2).replace(' ', '')}"
+    m = re.search(r"\bat\s+" + _TURN_CLOCK, t)
+    if m:
+        return "at " + m.group(1).replace(" ", "")
+    return None
 
 
 def _parse_when(when: str, tz: str):

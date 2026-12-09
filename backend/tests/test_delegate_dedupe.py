@@ -1032,3 +1032,36 @@ def test_purchase_ask_says_it_needs_approval_and_a_payment_method(tmp_path):
     srv.stop()
     assert "approve" in out and "payment method" in out
     assert "failed" not in out
+
+
+def test_model_made_reminder_uses_his_clock_and_undo_removes_it(tmp_path):
+    """Live 12-09: remember, then a model-made reminder (the path is
+    schedule_gated -> schedule_replace, not reminder_add). The model sent
+    'in 12 hours 30 minutes' for 'at 6pm'; undo hit the memory row."""
+    import time as _t
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solus import agent as ag
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    app.cfg.timezone = "Asia/Calcutta"
+    mem = app.store.remember("preference", "Dont use gemini key",
+                             source="chat", trust="owner")
+    tok = ag._TURN_TEXT.set("remind me to water the plants at 6pm")
+    try:
+        out = run(app.schedule_gated("in 12 hours 30 minutes",
+                                     "water the plants", None))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    row = app.store.db.execute(
+        "SELECT id, next_due FROM schedules ORDER BY id DESC").fetchone()
+    d = datetime.fromtimestamp(row["next_due"], ZoneInfo("Asia/Calcutta"))
+    assert (d.hour, d.minute) == (18, 0)
+    assert "18:00" in out
+    run(app._plain_command("undo that", {"message_id": 5}))
+    assert "water the plants" in app.tg.sent[-1][1]
+    assert app.store.db.execute(
+        "SELECT 1 FROM schedules WHERE id=?", (row["id"],)).fetchone() is None
+    assert app.store.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?",
+        (mem,)).fetchone()[0] is None
+    srv.stop()

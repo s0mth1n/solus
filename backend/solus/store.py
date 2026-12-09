@@ -3217,6 +3217,10 @@ class Store:
             self.db.execute("UPDATE schedules SET active=0 WHERE id=?",
                             (r["id"],))
         self.db.commit()
+        # N10: undo must see this one; schedule_replace is the path every
+        # model-created reminder takes, and it was never logged, so "undo
+        # that" took an older memory row instead (live 12-09)
+        self.action_log("schedule", sid)
         return sid, cancelled
 
     def schedule_get(self, sid: int):
