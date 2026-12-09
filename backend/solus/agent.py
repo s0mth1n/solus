@@ -5429,6 +5429,7 @@ class Solus:
         computed, never recalled (dogfood 12-09: five contradictory rows
         and two statements that never landed)."""
         q = (text or "").strip()
+        self._day_note = ""
         if re.search(r"(?i)\bevery\b|\beach\b", q):
             return None         # a recurring ask, not a fact about a date
         m = _MOVE_DAY.search(q) or _DAY_STATEMENT.search(q)
@@ -5484,6 +5485,14 @@ class Solus:
             if not (same or short):
                 continue
             if _DAY_ANY.search(low) or _DATE_ANY.search(low):
+                if short and not self._day_note:
+                    # he named a different subject: say which row went,
+                    # or a silent deletion looks like nothing happened
+                    _dropped = re.sub(r"(?i)\s+(?:is|are|was|were)\s+",
+                                      " on ", body.strip()).rstrip(" .")
+                    self._day_note = (
+                        f" That replaces {_dropped}, so I keep the "
+                        f"{day.title()} one.")
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         self.trace("day_fact", text=line[:60])
@@ -5504,8 +5513,9 @@ class Solus:
         if isinstance(text, str) and _MOVE_DAY.search(text):
             mid = item.get("message_id")
             line = self._day_fact(text, mid)
-            if line:
-                out = ("Noted - " + line + ".")
+            _also = re.search(r"(?i)\bremind", text or "")
+            if line and not _also:
+                out = ("Noted - " + line + "." + (self._day_note or ""))
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
                 await self.tg.send(out, reply_to=mid)
@@ -7248,7 +7258,8 @@ class Solus:
                 # a day statement is answered with the one line that was
                 # stored, never with the model's account of how many
                 # dates it thinks it kept
-                out = "Noted - " + _day_line + "."
+                out = ("Noted - " + _day_line + "."
+                       + (getattr(self, "_day_note", "") or ""))
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
                 await self.tg.send(out, reply_to=reply_to)
@@ -7340,8 +7351,10 @@ class Solus:
             # dogfood on 4df74ef: the note rode every multi-item reply)
             self._approved_tool_failure = None
             if failed and (not reply or not _FAIL_WORDS.search(reply)):
-                note = f"One thing did not go through: {failed}."
-                reply = f"{reply}\n\n{note}" if reply else note
+                _f = _owner_safe_failure(failed)
+                if _f:
+                    note = f"One thing did not go through: {_f}."
+                    reply = f"{reply}\n\n{note}" if reply else note
             delegated = getattr(self, "_delegated_this_turn", False)
             if not delegated and isinstance(text, str) and not photo_id \
                     and _is_new_request(text) and _TASKLISTY.search(reply) \
@@ -14338,6 +14351,25 @@ def _pure_day_statement(text: str) -> bool:
     if not t or "?" in t or len(t.split()) > 12:
         return False
     return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t))
+
+
+_INTERNAL_NOTE = re.compile(
+    r"(?i)\b(?:ask him|tell him|don'?t guess|do not guess|use this|"
+    r"call the tool|the owner|he wants|prompt|re-?run the)\b")
+
+
+def _owner_safe_failure(failed: str) -> str:
+    """A tool failure as he should read it: the reason only. An
+    instruction to the agent lives after a dash or a semicolon and never
+    reaches him (dogfood 12-09: "no time given - ask him what time, don't
+    guess one.." was printed to him)."""
+    t = re.sub(r"(?i)^\s*error:\s*", "", (failed or "").strip())
+    for sep in (" - ", " \u2014 ", "; "):
+        if sep in t:
+            t = t.split(sep, 1)[0]
+    if _INTERNAL_NOTE.search(t):
+        return ""
+    return t.strip().rstrip(".")
 
 
 def _day_fact_duplicate(store, fact: str) -> bool:

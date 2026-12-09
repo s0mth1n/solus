@@ -1959,3 +1959,78 @@ def test_a_compound_message_supersedes_and_writes_one_row(tmp_path):
         "SELECT count(*) c FROM memory WHERE superseded_by IS NOT NULL AND "
         "instr(lower(text), 'tablecraft') > 0").fetchone()["c"]
     assert sup >= 1, "the Sunday row was not superseded"
+
+
+def test_a_cue_retire_says_which_subject_it_dropped(tmp_path):
+    app = _drive(tmp_path, ["the board meeting is on monday",
+                            "actually move the meeting to tuesday"], "cue_say")
+    live = _live_day_rows(app, "meeting")
+    assert len(live) == 1, [r["text"] for r in live]
+    sent = " ".join(_texts(app))
+    assert "board meeting" in sent.lower(), sent
+    assert "replaces" in sent.lower(), sent
+    # the no-cue case keeps both rows and never claims a replacement
+    app2 = _drive(tmp_path, ["the board meeting is on monday",
+                             "the meeting is on tuesday"], "no_cue_say")
+    sent2 = " ".join(_texts(app2))
+    assert "replaces" not in sent2.lower(), sent2
+    assert sent.lower() != sent2.lower()
+
+
+def test_a_compound_move_still_lets_the_reminder_through(tmp_path):
+    """Live 12-09 on 2631984: the move branch swallowed the whole message,
+    so "move X to monday and remind me to bring the lights" recorded the
+    day and scheduled nothing."""
+    import time as _t
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solus import agent as ag
+    d = tmp_path / "compound2"
+    d.mkdir(parents=True, exist_ok=True)
+    app, srv = make_app(d, {"front": [{"content": "ok"}] * 8,
+                           "memory": [{"content": "NOTHING"}] * 8})
+    app.cfg.timezone = "Asia/Calcutta"
+    app.store.remember("fact",
+                       "the tablecraft shoot is on Sunday 13 Dec 2026",
+                       source="chat", log_action=False)
+    text = ("move the tablecraft shoot to monday and remind me to bring "
+            "the lights")
+    # the move branch records the day but must NOT claim the whole message
+    handled = run(app._plain_command(text, {"message_id": 1}))
+    assert handled is False, "the move branch swallowed the reminder"
+    live = _live_day_rows(app, "tablecraft")
+    assert len(live) == 1 and "Monday 14 Dec 2026" in live[0]["text"], \
+        [r["text"] for r in live]
+    # the reminder half the model would place still lands on that day
+    tok = ag._TURN_TEXT.set(text)
+    try:
+        run(app.schedule_gated("monday 5:45pm", "bring the lights", None))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    row = app.store.db.execute(
+        "SELECT text, next_due FROM schedules ORDER BY id DESC").fetchone()
+    srv.stop()
+    assert row and "lights" in row["text"].lower(), row["text"] if row else None
+    when = datetime.fromtimestamp(row["next_due"], ZoneInfo("Asia/Calcutta"))
+    assert (when.day, when.month, when.hour) == (14, 12, 17), when
+
+
+def test_a_tool_failure_note_never_carries_an_instruction(tmp_path):
+    from solus.agent import _owner_safe_failure
+    bad = "error: no time given - ask him what time, don't guess one."
+    assert _owner_safe_failure(bad) == "no time given", _owner_safe_failure(bad)
+    assert "ask him" not in _owner_safe_failure(bad)
+    assert not _owner_safe_failure("error: could not read the time.").endswith(".")
+    app, srv = make_app(tmp_path, {"front": [{"content": "What time on "
+                                                         "Friday?"}]})
+    app._approved_tool_failure = bad
+
+    async def go():
+        await app.handle({"text": "remind me on friday to call the plumber",
+                          "message_id": 1})
+        await asyncio.sleep(0.4)
+
+    run(go())
+    srv.stop()
+    sent = " ".join(_texts(app))
+    assert "ask him" not in sent and ".." not in sent, sent
