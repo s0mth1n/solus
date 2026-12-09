@@ -10078,6 +10078,9 @@ class Solus:
                 if not _retry:
                     self.trace("worker_no_pdf_retry", id=task_id,
                                prior=status)
+                    # a bounce resumes from the tree this run built, never
+                    # from scratch: save it first (latency)
+                    self._ckpt_save(task_id, msgs)
                     return await self._worker_run(
                         task_id, title,
                         brief + "\n\nYour last attempt ended without a "
@@ -10100,6 +10103,9 @@ class Solus:
                     and not _wants_pdf(title, brief):
                 if not _retry:
                     self.trace("worker_no_file_retry", id=task_id)
+                    # a bounce resumes from the tree this run built, never
+                    # from scratch: save it first (latency)
+                    self._ckpt_save(task_id, msgs)
                     return await self._worker_run(
                         task_id, title,
                         brief + "\n\nYour last attempt ended without the "
@@ -10168,6 +10174,9 @@ class Solus:
                 if gaps and not _retry:
                     self.trace("grounding_bounce", id=task_id,
                                n=len(gaps))
+                    # a bounce resumes from the tree this run built, never
+                    # from scratch: save it first (latency)
+                    self._ckpt_save(task_id, msgs)
                     return await self._worker_run(
                         task_id, title,
                         brief + "\n\nGrounding check: these figures in "
@@ -10205,6 +10214,9 @@ class Solus:
                 problem = _final_check(title, brief, text, real)
                 if problem and not _retry:
                     self.trace("final_check_bounce", id=task_id)
+                    # a bounce resumes from the tree this run built, never
+                    # from scratch: save it first (latency)
+                    self._ckpt_save(task_id, msgs)
                     return await self._worker_run(
                         task_id, title,
                         brief + "\n\nFinal check on your last attempt: "
