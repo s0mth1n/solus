@@ -485,3 +485,19 @@ def test_task_label_strips_the_for_me_phrase(tmp_path):
                        "for me")
     assert "for me" not in out.lower()
     assert "free llm tier" in out.lower()
+
+
+def test_scaffold_refs_never_open_an_owner_reply(tmp_path):
+    """captest15 BC-22: the draft opened with 'Based on the task brief' -
+    the owner never sees a brief, so the clause is always our plumbing."""
+    from solus.agent import _drop_scaffold_ref
+    assert _drop_scaffold_ref(
+        "Based on the task brief, here's a draft:") == "Here's a draft:"
+    assert _drop_scaffold_ref("per the brief, Subject: Hi") \
+        == "Subject: Hi"
+    assert _drop_scaffold_ref("According to the task brief: nothing.") \
+        == "Nothing."
+    assert _drop_scaffold_ref("Tokyo.") == "Tokyo."
+    # a mid-text mention is left alone: gutting a sentence risks worse
+    keep = "Here is the draft. It follows the brief you sent."
+    assert _drop_scaffold_ref(keep) == keep

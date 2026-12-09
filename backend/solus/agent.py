@@ -6642,7 +6642,7 @@ class Solus:
                 return
             if isinstance(text, str):
                 reply = _drop_false_secret_refusal(reply, text)
-            reply = _reflow_draft(reply)
+            reply = _reflow_draft(_drop_scaffold_ref(reply))
             failed = getattr(self, "_approved_tool_failure", None)
             # consume it: surfaced or not, it belongs to THIS turn's tool
             # call - left set it leaks into every later reply (parent
@@ -10092,6 +10092,28 @@ _TIME_IN_TEXT = re.compile(
     r"|\b\d{1,2}:\d{2}\b"
     r"|\b(?:noon|midnight|morning|afternoon|evening|tonight)\b"
     r"|\bin\s+\d+\s*(?:min(?:ute)?|hour|hr|day|week)s?\b)")
+
+
+_SCAFFOLD_LEAD = re.compile(
+    r"(?i)^\s*(?:based on|as per|per|according to|following|from) "
+    r"the (?:task )?brief[,:]?\s*")
+
+
+def _drop_scaffold_ref(reply):
+    """'Based on the task brief, ...' opening a reply is internal
+    scaffolding leaking into owner-visible text (captest15 BC-22: the
+    draft opened with it). The owner never sees a task brief, so a
+    leading clause that names one is always our plumbing. Only the
+    leading clause goes; a mid-text mention is left alone rather than
+    risk gutting a legitimate sentence."""
+    if not isinstance(reply, str):
+        return reply
+    out = _SCAFFOLD_LEAD.sub("", reply)
+    if out != reply:
+        out = out.lstrip()
+        if out:
+            out = out[0].upper() + out[1:]
+    return out
 
 
 def _reflow_draft(reply):
