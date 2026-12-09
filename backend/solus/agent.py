@@ -5444,6 +5444,16 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        if isinstance(text, str) and _book_order_ask(text):
+            # a booking or ordering ask is an action ask: one short
+            # question, never a research essay with an invented venue
+            mid = item.get("message_id")
+            out = _book_order_line(text)
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self.tg.send(out, reply_to=mid)
+            self.trace("book_order_ask", text=out[:60])
+            return True
         if isinstance(text, str) and _MOVE_DAY.search(text):
             mid = item.get("message_id")
             line = self._day_fact(text, mid)
@@ -12193,6 +12203,46 @@ _INSTALL_CMD = re.compile(
 # refused in chat (dogfood 12-09: the front once refused the hdfc job;
 # 6 work messages queued for 15 minutes). Questions and reminder cues
 # stay on the front path.
+_BOOK_ORDER_ASK = re.compile(
+    r"(?i)\b(?:book|reserve|reservation|table for|order|pick up|get me)\b"
+    r"[^.?!]{0,60}?\b(?:table|coffee|food|lunch|dinner|breakfast|brunch|"
+    r"drink|drinks|meal|pizza|restaurant|cafe|caf\u00e9|dish|burger|"
+    r"sandwich|beer|tea)\b"
+    r"|\b(?:table|coffee|food|lunch|dinner|breakfast|meal|pizza|dish)\b"
+    r"[^.?!]{0,40}?\b(?:to order|booked|reserved)\b")
+_BOOK_NOT = re.compile(
+    r"(?i)\b(flight|flights|hotel|train|bus|ticket|tickets|cab|uber|ola|"
+    r"movie|show|appointment|doctor|dentist)\b")
+_PLACE_AFTER_AT = re.compile(
+    r"(?i)\b(?:at|from|in)\s+(?:the\s+|a\s+)?([a-z0-9][\w'& -]{2,40})")
+
+
+def _book_order_ask(text: str) -> bool:
+    """A booking or ordering ask is an action ask, never a research job
+    (dogfood 12-09: "book a table at the bank street cafe" came back with a
+    cafe in Galashiels, its phone and its email, to a Pune owner)."""
+    t = text or ""
+    return bool(_BOOK_ORDER_ASK.search(t) and not _BOOK_NOT.search(t))
+
+
+def _book_order_line(text: str) -> str:
+    """One short question for a booking or ordering ask. Nothing is looked
+    up here and no venue, phone or email is ever named."""
+    t = text or ""
+    if re.search(r"(?i)\b(order|pick up|get me)\b", t) and not \
+            re.search(r"(?i)\b(book|reserve|table)\b", t):
+        return ("What do you want to order, and where from? Give me the "
+                "place or the area and I'll look it up.")
+    m = _PLACE_AFTER_AT.search(t)
+    place = (m.group(1).strip(" .!?,") if m else "")
+    if place:
+        return (f"Which {place} do you mean? I don't have it saved and I "
+                "won't guess the city. Tell me the area, the day and the "
+                "time, and I'll look it up.")
+    return ("Which place do you mean? Tell me the restaurant, the area, the "
+            "day and the time, and I'll look it up.")
+
+
 _DELEGABLE_WORK = re.compile(
     r"(?i)^\s*(?:(?:please|pls|plz|hey|hi|solus|can you|could you|"
     r"would you|i need you to|i want you to)\s+[:,]?)*"
@@ -12212,7 +12262,8 @@ def _clear_work(text: str) -> bool:
                 and not _TIME_IMPERATIVE.search(t)
                 and not re.search(r"(?i),\s*(?:and\s+)?then\b|"
                                   r"\band then\b", t)
-                and _DELEGABLE_WORK.match(t))
+                and _DELEGABLE_WORK.match(t)
+                and not _book_order_ask(t))
 _NEW_WORK = re.compile(
     r"\b(explain|research|compare|find|plan|write|make|build|create|draft|"
     r"summari[sz]e|list|pdf|report|brief|look up|tell me about|check|"

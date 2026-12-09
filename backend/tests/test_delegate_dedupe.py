@@ -1701,3 +1701,20 @@ def test_a_day_choice_is_not_saved_as_a_preference(tmp_path):
                  "prefers aisle seats",
                  "prefers the tablecraft shoot on Sunday"):
         assert _day_only_preference(real) is False, real
+
+
+def test_a_booking_ask_is_a_question_not_a_research_job():
+    import re
+    from solus.agent import _book_order_ask, _book_order_line, _clear_work
+    book = "book a table at the bank street cafe"
+    coffee = "order a coffee, i am at the bank"
+    for t in (book, coffee):
+        assert _book_order_ask(t) is True, t
+        assert _clear_work(t) is False, t
+        line = _book_order_line(t)
+        assert "?" in line and len(line.split()) < 40, line
+        assert not re.search(r"@|\b\d{6,}\b|\b\d{5}\b", line), line
+    assert "bank street cafe" in _book_order_line(book).lower()
+    # a real booking job with a named carrier is not intercepted
+    assert _book_order_ask("book me a flight to delhi on friday") is False
+    assert _book_order_ask("order a new laptop from amazon") is False
