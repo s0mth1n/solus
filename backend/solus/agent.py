@@ -7656,12 +7656,9 @@ class Solus:
                                                 "") or "").strip(), 60)
                         _run = [_clip(r["title"], 40)
                                 for r in self.store.running_tasks()]
-                        _bits = ([f"working on: {_what}"] if _what else []) \
-                            + _run
                         await self.tg.send(
-                            "Still on it"
-                            + (f" - {'; '.join(_bits)}" if _bits else "")
-                            + ".", reply_to=reply_to)
+                            _stall_line(_run[0] if _run else _what),
+                            reply_to=reply_to)
                         continue
                     if loop.time() >= deadline:
                         inner.cancel()
@@ -13890,6 +13887,17 @@ def _doc_safe_answer(prose: str, doc_text: str, regen=None) -> tuple:
         if again.strip() and not _absent_from(again, doc_text):
             return again, absent
     return (_DOC_ONLY_LINE, absent)
+
+
+def _stall_line(name: str = "") -> str:
+    """One sentence for a turn that is taking longer than usual. Two
+    fragments joined by a semicolon read as a machine talking to itself
+    (live 12-09: "Still on it - working on: find flights ...; Flights Pune
+    to Delhi 9am IST PDF.")."""
+    n = re.sub(r"\s+", " ", str(name or "")).strip(" .;-,")
+    if n:
+        return f"Still on it - {n} is taking longer than usual."
+    return "Still on it - this is taking longer than usual."
 
 
 _DANGLING_OPEN = re.compile(r"(?i)^\s*(?:that|it|this|those|these|they)\b")

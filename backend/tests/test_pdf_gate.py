@@ -693,3 +693,16 @@ def test_an_ask_that_wanted_a_document_gets_one_built_from_its_answer(tmp_path):
     srv.stop()
     assert kept, "no document was built for an ask that wanted one"
     assert kept[0].endswith(".pdf") and os.path.getsize(kept[0]) > 800
+
+
+def test_the_stall_line_is_one_sentence():
+    """live 12-09: "Still on it - working on: find flights from pune to
+    delhi at 9am IST and send them...; Flights Pune to Delhi 9am IST PDF."
+    - two fragments joined by a semicolon."""
+    from solus.agent import _stall_line
+    line = _stall_line("Flights Pune to Delhi 9am IST PDF")
+    assert ";" not in line, line
+    assert line.count(".") == 1 and line.endswith("."), line
+    assert "Flights Pune to Delhi 9am IST PDF" in line, line
+    bare = _stall_line("")
+    assert ";" not in bare and bare.endswith("."), bare
