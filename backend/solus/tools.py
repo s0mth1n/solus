@@ -1947,6 +1947,15 @@ def _model_specific(url: str) -> bool:
 
 
 def _pdf(args, ctx, app):
+    from . import docgen as _dg
+    if not _dg.available():
+        # pinned: there is no renderer on this box, and hunting for one in
+        # the shell is what made the same task produce three formats
+        ctx.trace("pdf_renderer_missing")
+        return ("no pdf renderer on this box: write the document with "
+                "write_file as a .txt file, and say in your final report "
+                "that it is text rather than a pdf. Do not look for a "
+                "renderer in the shell.")
     try:
         tid = getattr(ctx, "task_id", None)
         brief = ""

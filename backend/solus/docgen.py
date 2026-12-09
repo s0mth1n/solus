@@ -10,8 +10,23 @@ from __future__ import annotations
 import re
 import time
 
-from fpdf import FPDF
-from fpdf.fonts import FontFace
+try:
+    from fpdf import FPDF
+    from fpdf.fonts import FontFace
+    _HAVE = True
+except Exception:      # no renderer on this box: a known condition
+    FPDF = object      # type: ignore[assignment]
+    FontFace = None    # type: ignore[assignment]
+    _HAVE = False
+
+
+def available() -> bool:
+    """Whether this box can build a PDF at all. Checked once at startup so
+    a missing renderer is a known condition, not a hunt through the
+    filesystem in the middle of a task (live 12-09: one head produced a
+    real PDF, markdown under a .pdf name and a bare .txt, because the
+    worker was searching for a renderer that was either there or not)."""
+    return _HAVE
 
 INK = (33, 37, 41)
 ACCENT = (21, 101, 192)

@@ -647,6 +647,11 @@ class Solus:
             except Exception as e:
                 self.trace("appapi_early_start_failed", err=type(e).__name__)
         self._jobs_spec()
+        try:        # the renderer is a known condition, checked once
+            from . import docgen as _dg
+            self.trace("pdf_renderer", available=bool(_dg.available()))
+        except Exception as e:
+            self.trace("pdf_renderer_check_failed", err=type(e).__name__)
         await self._boot_recovery()
         self._validate_skills()
         from . import modelcaps

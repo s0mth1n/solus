@@ -3232,3 +3232,21 @@ def test_an_answer_must_name_a_departure_near_the_time_he_asked_for():
     assert _back_asked_time(hedge, ask) == (hedge, False)
     # an ask with no time is never touched
     assert _back_asked_time(near, "flights from pune to delhi") == (near, False)
+
+def test_a_missing_renderer_is_a_known_condition_not_a_hunt(tmp_path, monkeypatch):
+    """live 12-09: one head produced a real PDF, markdown under a .pdf name
+    and a bare .txt, because the worker was hunting the filesystem for a
+    renderer mid-task. The renderer is pinned and checked once."""
+    from types import SimpleNamespace
+    from solus import docgen, tools as T
+    assert docgen.available() is True          # fpdf2 on this box
+    monkeypatch.setattr(docgen, "_HAVE", False)
+    assert docgen.available() is False
+    seen = []
+    ctx = SimpleNamespace(
+        files=[], searches=1, fetches=1, task_id=None, store=None,
+        trace=lambda ev, **k: seen.append(ev), is_worker=True,
+        data_path=lambda p=".": str(tmp_path / p))
+    msg = T._pdf({"title": "t", "body": "b", "filename": "x.pdf"}, ctx, None)
+    assert "no pdf renderer" in msg and ".txt" in msg, msg
+    assert "pdf_renderer_missing" in seen, seen
