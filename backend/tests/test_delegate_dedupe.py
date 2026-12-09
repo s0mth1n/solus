@@ -3250,3 +3250,17 @@ def test_a_missing_renderer_is_a_known_condition_not_a_hunt(tmp_path, monkeypatc
     msg = T._pdf({"title": "t", "body": "b", "filename": "x.pdf"}, ctx, None)
     assert "no pdf renderer" in msg and ".txt" in msg, msg
     assert "pdf_renderer_missing" in seen, seen
+
+def test_our_machinery_never_speaks_to_him():
+    """live 12-09, B2: the report carried "The front agent can attach
+    ..." - a worker's note about our own plumbing, in his message."""
+    from solus.agent import _strip_internal_wording
+    out = _strip_internal_wording(
+        "The fares are from ixigo. The front agent can attach the PDF to "
+        "this reply. Times are local.")
+    assert "front agent" not in out.lower(), out
+    assert "fares are from ixigo" in out.lower() and "times are local" in out.lower()
+    # ordinary text is untouched
+    for good in ("The worker strike cancelled two flights.",
+                 "A front agent at the desk helped."):
+        assert _strip_internal_wording(good) == good, good

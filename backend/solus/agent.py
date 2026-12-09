@@ -3385,9 +3385,13 @@ class Solus:
         # the parent's side of a done turn was invisible in the log for a
         # whole evening of theories: delivery announces itself
         try:
+            # what came IN, not what will be delivered: the post-assembly
+            # count is deliver_set's job, so a skipped file is never
+            # reported as a delivery (live 12-09: deliver_in said ok true
+            # files 1 while the only file was dropped)
             self.trace("deliver_in", id=res.get("task_id"),
                        ok=bool(res.get("ok")),
-                       files=len(res.get("files") or []),
+                       files_in=len(res.get("files") or []),
                        text_len=len(str(res.get("text") or "")))
         except Exception:
             pass
@@ -7836,6 +7840,10 @@ class Solus:
             if isinstance(text, str):
                 reply = _drop_false_secret_refusal(reply, text)
             reply = _reflow_draft(_drop_scaffold_ref(reply))
+            _stripped = _strip_internal_wording(reply)
+            if _stripped != reply:
+                self.trace("internal_wording_stripped")
+                reply = _stripped
             if isinstance(text, str):
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
@@ -13683,6 +13691,25 @@ _AIRLINE_BY_CODE = {
 }
 _AIRLINE_NAMES = sorted({v for v in _AIRLINE_BY_CODE.values()},
                         key=len, reverse=True)
+
+
+_INTERNAL_WORDING = re.compile(
+    r"(?i)\b(?:the\s+)?(?:front\s+agent|front\s+turn|worker|sub-?agent|"
+    r"my\s+worker)\b[^.!?\n]{0,80}\b(?:can|will|should|would|may)\b")
+
+
+def _strip_internal_wording(text: str) -> str:
+    """Nothing a worker writes for itself reaches the owner: "The front
+    agent can attach ..." is our machinery talking (live 12-09, B2)."""
+    if not text or not _INTERNAL_WORDING.search(text):
+        return text
+    keep = []
+    for part in re.split(r"(?<=[.!?])\s+", text):
+        if _INTERNAL_WORDING.search(part):
+            continue
+        keep.append(part)
+    out = " ".join(k.strip() for k in keep if k.strip()).strip()
+    return out or text
 
 
 def _fix_airline_labels(text: str) -> tuple:
