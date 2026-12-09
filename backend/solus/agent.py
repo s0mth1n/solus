@@ -3882,7 +3882,9 @@ class Solus:
                     # echoing the ask back (live 12-09: an abs-path write
                     # job answered with its own title fragment)
                     _names = ", ".join(os.path.basename(f) for f in files)
-                    line = f"Done - {_names} (in the job's folder)."
+                    # what was made, not where we put it: a folder he
+                    # cannot see tells him nothing (live 12-10)
+                    line = f"Done - {_names}."
                 else:
                     line = _polish_delivery(line, row["title"] if row else "",
                                             bool(files))
@@ -14059,8 +14061,12 @@ def _row_problems(text: str, source: str = "") -> list[str]:
     for r in rows:
         groups.setdefault(r.get("stops"), []).append(
             (r["flight"], (r["arr"] - r["dep"]) % 1440))
-    for blocks in groups.values():
-        if len(blocks) < 2:
+    for stops, blocks in groups.items():
+        if len(blocks) < 2 or (stops or 0) > 0:
+            # a one-stop sector's length depends on its routing, so it is
+            # no evidence about another one-stop: an 8h 35m connection
+            # beside a 10h 00m one is plausible, and refusing it refuses
+            # every connecting flight (live 12-10, AD3)
             continue
         # the block times in one document are evidence about each other: a
         # row whose sector is far shorter than its neighbours' has an
