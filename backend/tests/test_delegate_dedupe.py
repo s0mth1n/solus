@@ -317,3 +317,26 @@ def test_status_and_cancel_know_about_watches(tmp_path):
     assert "Nothing" not in out
     assert "Stopped watching" in out
     assert app.store.watch_list() == []
+
+
+def test_pdf_tool_refuses_when_brief_asks_for_no_document(tmp_path):
+    """Captest12 (parent 12-09): a 'short ranked summary' research ask
+    still produced a pdf. The pdf tool itself now refuses when the
+    brief names no document, mirroring the delivery path's _wants_pdf."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {"front": []})
+    tid = app.store.task_create("ranked summary of standing desks",
+                             "Give me a short ranked summary of the "
+                             "best standing desks.")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    out = run(tools.run_tool("pdf", {"title": "Desks", "body": "## hi", "filename": "desks.pdf"},
+                             ctx))
+    assert "does not ask for a pdf" in out
+    tid2 = app.store.task_create("pdf guide to standing desks",
+                              "Make me a pdf guide to standing desks.")
+    ctx.task_id = tid2
+    out2 = run(tools.run_tool("pdf", {"title": "Desks", "body": "## hi", "filename": "desks.pdf"},
+                              ctx))
+    srv.stop()
+    assert "does not ask" not in out2

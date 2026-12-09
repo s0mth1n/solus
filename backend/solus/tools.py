@@ -1863,6 +1863,16 @@ def _pdf(args, ctx, app):
             return ("the brief says no files for this one - he asked "
                     "for a text answer. Put the answer in your final "
                     "report as plain text, no pdf.")
+        if brief:
+            # captest12 (parent 12-09): a "short ranked summary" ask
+            # still ended in a pdf. The prompt rules said no; the gate
+            # belongs here. _wants_pdf is the same contract the delivery
+            # path uses, so the tool and the delivery agree.
+            from .agent import _wants_pdf
+            if not _wants_pdf(row["title"] if row else "", brief):
+                return ("the brief does not ask for a pdf or document - "
+                        "he gets exactly what he asked for. Put the "
+                        "answer in your final report as plain text.")
         if brief and re.search(r"(?i)\.\s*(txt|md|csv|json|py|html)\b",
                                brief) and not re.search(
                 r"(?i)\bpdf\b|document|docx|slide|presentation", brief):
