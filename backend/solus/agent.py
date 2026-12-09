@@ -3369,6 +3369,14 @@ class Solus:
                 # an empty/generic failure text never hides what the job's
                 # own tools last said (D902)
                 reason = self._task_last_outcome(tid) or reason
+            elif tid and re.match(r"(?i)ran out of (steps|time)\b",
+                                  reason):
+                # a cap line says how it stopped, not what happened: the
+                # last real tool outcome goes with it (live 12-09: a
+                # MemoryError job read as only "ran out of steps")
+                _out = self._task_last_outcome(tid)
+                if _out and _out.lower() not in reason.lower():
+                    reason = f"{reason}. Its last step said: {_out}"
             partial = [p for p in _unique_files(res.get("files") or [])
                        if p and os.path.exists(p)]
             if partial:
@@ -8144,6 +8152,10 @@ class Solus:
         job reported 'something broke on my side' when its shell had the
         real outcome). Error rows first, then the last tool result."""
         try:
+            self._flush_task_events()   # rows buffer per loop; read them now
+        except Exception:
+            pass
+        try:
             evs = self.store.task_events(task_id, 400)
         except Exception:
             return ""
@@ -8155,7 +8167,21 @@ class Solus:
                 if " -> " in d:
                     d = d.split(" -> ", 1)[1].strip()
                 if d and d not in ("(args hidden)",):
+                    if want == "tool" and e["ok"] and not re.search(
+                            r"(?i)error|traceback|failed|exit [1-9]", d):
+                        # a bookkeeping result (plan_update) is not the
+                        # outcome; keep looking for a real one, and fall
+                        # back to it below when nothing real exists
+                        continue
                     return _plain_reason(d)
+        for e in reversed(evs):     # nothing failure-looking: last tool
+            if e["kind"] != "tool":
+                continue
+            d = (e["detail"] or "").strip()
+            if " -> " in d:
+                d = d.split(" -> ", 1)[1].strip()
+            if d and d not in ("(args hidden)",):
+                return _plain_reason(d)
         return ""
 
     def _task_registered_files(self, task_id: int) -> list:
@@ -9186,6 +9212,8 @@ class Solus:
             text = ""
         if reason == "stall":
             text = ""      # a model that stalled gets no say in its report
+        if text and (len(text) < 15 or _is_generic_ack(text)):
+            text = ""      # a capped model's one-word junk is not a report
         if ctx.files and reason in ("delivered", "repeat"):
             # the deliverable exists and is handed over: a repeat break
             # only stopped redundant regeneration, so the outcome is done
@@ -9909,6 +9937,14 @@ _RAW_ERR = re.compile(
 
 def _human_error(raw: str) -> str:
     """One plain sentence plus what to do; the raw error stays in logs."""
+    # a traceback's own exception line is the outcome: the sandbox note
+    # "(no network)" on every shell result must not misread a real
+    # MemoryError as a network drop (live memjob 12-09)
+    m = (re.findall(r"(?m)^\s*([A-Za-z_][\w.]*(?:Error|Exception)\b"
+                    r"[^\n]{0,80})$", raw or "")
+         if "Traceback" in (raw or "") else [])
+    if m:
+        return m[-1].strip()[:120]
     r = (raw or "").lower()
     if "401" in r or "403" in r or "api key" in r or "unauthorized" in r:
         return "a model key stopped working; check the keys in .env and "             "restart me"

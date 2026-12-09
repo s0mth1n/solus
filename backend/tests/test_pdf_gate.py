@@ -115,3 +115,33 @@ def test_marker_word_in_name_is_not_a_multi_ask(tmp_path):
     texts = _texts(app)
     assert any("Done - report.txt" in t for t in texts)
     assert not any("stopped before" in t for t in texts)
+
+
+def test_cap_failure_names_the_last_real_outcome(tmp_path):
+    # live memjob 12-09: a shell MemoryError then bookkeeping steps hit the
+    # cap and the reply was only "ran out of steps" - it must carry the
+    # MemoryError
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task",
+                             {"title": "Allocate 500 MB and report",
+                              "brief": "run a python command that allocates "
+                                       "500 MB and report what happens"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("shell",
+                             {"command": "python3 -c "
+                                         "'bytearray(500*1024*1024)'"})]},
+            {"tool_calls": [("shell", {"command": "echo check"})]},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    app.cfg.worker_max_steps = 2
+    app.cfg.shell_mem_mb = 384
+    run(_drain(app, lambda: any(
+        "ran out of steps" in t.lower() for t in _texts(app))))
+    srv.stop()
+    texts = _texts(app)
+    fail = [t for t in texts if "ran out of steps" in t.lower()]
+    assert fail and "MemoryError" in fail[0]
