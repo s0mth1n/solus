@@ -907,6 +907,8 @@ def _write_root(ctx, path: str) -> str:
     root = ctx.data_path(".")
     out_root = ctx.data_path("out")
     try:
+        if os.path.commonpath([scr, path]) == scr:
+            return path      # already rerooted into this scratch
         if os.path.commonpath([out_root, path]) == out_root:
             return os.path.join(scr, os.path.relpath(path, out_root))
         if os.path.commonpath([root, path]) == root:

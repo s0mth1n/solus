@@ -176,4 +176,5 @@ def test_write_file_absolute_path_reroots_like_shell(tmp_path):
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert docs and docs[0].endswith("todo.txt")
     assert open(docs[0]).read() == "buy milk"
-    assert "/rootfs/data/todo.txt" in docs[0].replace("\\", "/")
+    norm = docs[0].replace("\\", "/")
+    assert "/w1/rootfs/data/todo.txt" in norm and "/w1/w1/" not in norm
