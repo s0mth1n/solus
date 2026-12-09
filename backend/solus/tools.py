@@ -2296,8 +2296,10 @@ def _pdf(args, ctx, app):
     _b = _Bounce(ctx)
     _marks = []          # what the document says it could not verify
     from .agent import _body_is_empty as _empty
-    _why = _empty(str(args.get("title") or ""), str(body or ""),
-                  tid, getattr(ctx, "store", None))
+    # a rows-only document has no body by design: the rows are the content
+    _why = ("" if args.get("rows") else
+            _empty(str(args.get("title") or ""), str(body or ""),
+                   tid, getattr(ctx, "store", None)))
     if _why:
         # a document whose whole body is its own title is a failed build,
         # not a success: the live B2 pdf was 1397 bytes of "Flights from
@@ -2474,6 +2476,15 @@ def _pdf(args, ctx, app):
     # the row set first, then the per-row annotations: the labels have to
     # land on the rows the owner reads, and a body replaced after them would
     # drop every label we added (live 12-10)
+    if args.get("rows") and not (args.get("sources") or []):
+        # a fare with no page behind it is a number we cannot stand behind,
+        # and the unattributed marker is honest but it is not a source
+        # (live 12-10, AN1: three fares printed with no citation at all)
+        if any(isinstance(r, dict) and str(r.get("fare") or "").strip()
+               for r in args["rows"]):
+            return ("error: these rows carry fares and the document cites no "
+                    "source. Pass the page URLs in sources, or send the rows "
+                    "without the fares.")
     if not (args.get("body") or "").strip() and not args.get("rows"):
         return ("error: pdf needs either a body or rows. Send rows with one "
                 "object per row, each carrying the source text it came from, "

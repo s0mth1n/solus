@@ -425,3 +425,32 @@ def test_the_title_says_what_the_rows_contain():
     # and a title with no time claim is not touched at all
     plain = "Flights Pune to Delhi, 10 December 2026"
     assert R.title_with_window(plain, rows) == plain
+
+
+def test_a_fare_with_no_cited_source_is_not_built_into_a_document():
+    """AN1 printed three fares with nothing behind them but the unattributed
+    marker. A fare needs the page it came from."""
+    from solus import tools
+
+    class _Cfg:
+        data_dir = "/tmp"
+
+    class _Ctx:
+        task_id = "t9"
+        cfg = _Cfg()
+        files = []
+        multi = False
+
+        def __init__(self):
+            self.store = _KV()
+
+        @staticmethod
+        def trace(*a, **k):
+            return None
+
+    out = tools._pdf({"title": "Flights", "filename": "f",
+                      "rows": [{"dep": "07:25", "arr": "09:35",
+                                "flight": "6E 2375", "airline": "IndiGo",
+                                "fare": "6,965", "span": "6E 2375 07:25 "
+                                "09:35 6,965"}]}, _Ctx(), None)
+    assert out.startswith("error") and "source" in out

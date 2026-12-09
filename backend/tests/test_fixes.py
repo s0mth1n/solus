@@ -8821,3 +8821,29 @@ def test_a_later_turn_reads_the_artefact_it_delivered(tmp_path):
     app.store.db.commit()
     assert app._artefact_block() == ""
     srv.stop()
+
+
+def test_a_rows_only_call_builds_the_table_it_was_given(tmp_path):
+    """The row path end to end: rows in, rendered table out, no body
+    needed, and the span held with the row."""
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi 9am",
+                                "flights pune delhi 9am as a pdf")
+    ctx.task_id = tid
+    span = "6E 2375 IndiGo 07:25 09:35 6,965"
+    out = run(tools.run_tool("pdf", {
+        "title": "Flights Pune to Delhi, 10 December 2026 - 9am",
+        "filename": "f",
+        "sources": ["https://www.ixigo.com/flights"],
+        "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                  "airline": "IndiGo", "fare": "6,965",
+                  "fare_source": "ixigo", "span": span}]}, ctx))
+    assert not out.startswith("error"), out
+    import subprocess
+    txt = subprocess.run(["pdftotext", ctx.files[-1], "-"],
+                         capture_output=True, text=True).stdout
+    assert "6E 2375" in txt and "2h 10m" in txt     # computed from the row
+    assert "nothing at 09:00" in txt                 # the title read the rows
+    held = json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))
+    assert held[0]["span"] == span
+    assert ctx.store.kv_get(f"rows_contract:{tid}") == "worker:rows:1"
