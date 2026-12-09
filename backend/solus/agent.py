@@ -6821,6 +6821,14 @@ class Solus:
         core = self.store.kv_get("core_memory", "")
         system = prompts.FRONT.format(
             today=self._today_str(), tz=self.cfg.timezone)
+        # BC-22 (captest15): the small front model cannot count weekdays
+        # ahead ("Dec 18, 2026 is a Friday" - it is not). Hand it the
+        # next two weeks outright.
+        from datetime import timedelta
+        _now = self._local_now()
+        system += "\nWeekdays ahead: " + ", ".join(
+            (_now + timedelta(days=d)).strftime("%b %d = %a")
+            for d in range(1, 15)) + "\n"
         system += (prompts.PHONE_ON if self.cfg.phone_enabled
                    else prompts.PHONE_OFF)
         system += self._worker_note()

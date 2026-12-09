@@ -340,3 +340,18 @@ def test_pdf_tool_refuses_when_brief_asks_for_no_document(tmp_path):
                               ctx))
     srv.stop()
     assert "does not ask" not in out2
+
+
+def test_front_prompt_carries_the_next_two_weeks_weekdays(tmp_path):
+    """BC-22 (captest15): the front answered with a wrong weekday
+    ('Dec 18, 2026 is a Friday'). The system prompt now hands it the
+    weekday of each of the next 14 days so it never counts."""
+    from datetime import timedelta
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    msgs = app._front_messages("hello")
+    srv.stop()
+    system = msgs[0]["content"]
+    assert "Weekdays ahead:" in system
+    for d in (1, 7, 14):
+        day = app._local_now() + timedelta(days=d)
+        assert day.strftime("%b %d = %a") in system
