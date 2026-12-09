@@ -4,6 +4,8 @@ model double-call still returns the first task."""
 import sys, os
 
 sys.path.insert(0, os.path.dirname(__file__))
+import asyncio
+
 from test_core import make_app, run  # noqa: E402
 from test_pdf_gate import _drain, _texts  # noqa: E402
 
@@ -146,3 +148,39 @@ def test_email_delegate_steered_to_a_draft(tmp_path):
     assert any("draft" in t.lower() for t in _texts(app))
     assert not any("i've sent" in t.lower() or "i have sent" in t.lower()
                    for t in _texts(app))
+
+
+def test_retried_reminder_failure_not_surfaced(tmp_path):
+    # live g1 12-09: set_reminder failed on one date form, the retry with
+    # another form succeeded, and the reply still carried "One thing did
+    # not go through"
+    script = {
+        "front": [
+            {"tool_calls": [("set_reminder",
+                             {"text": "Tablecraft on Friday",
+                              "when": "Friday 2026-12-11"})]},
+            {"tool_calls": [("set_reminder",
+                             {"text": "Tablecraft on Friday",
+                              "when": "friday 8am"})]},
+            {"content": "Reminder set for Friday at 8am about tablecraft."},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "remind me about tablecraft on "
+                                      "friday", "message_id": 1})
+            for _ in range(400):
+                if any("reminder set" in t.lower() for t in _texts(app)):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no delivery: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    assert any("reminder set" in t.lower() for t in _texts(app))
+    assert not any("did not go through" in t.lower() for t in _texts(app))

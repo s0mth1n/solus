@@ -3291,6 +3291,10 @@ class Solus:
             # rely on the model mentioning the tool error
             self._approved_tool_failure = out[len("error: "):].split(". ")[0]
         if out.startswith("scheduled"):
+            # a retry that landed: the earlier failure is settled, the
+            # reply must not carry it (live g1 12-09: "Reminder set..."
+            # followed by "One thing did not go through")
+            self._approved_tool_failure = None
             out += (" It runs with reduced tools (not read-only: it can "
                     "still read/write files and fetch pages; no shell, "
                     "phone, browser, MCP, memory or skill writes).")
