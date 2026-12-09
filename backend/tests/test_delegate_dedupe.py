@@ -702,3 +702,58 @@ def test_bc09_decision_ask_never_builds_a_pdf(tmp_path):
                                      "filename": "tiers.pdf"}, ctx))
     srv.stop()
     assert "no files" in out or "does not ask for a pdf" in out
+
+
+def test_move_finds_a_schedule_set_by_the_real_reminder_path(tmp_path):
+    """BC-04 live (dogfood 12-09): "remind me ... at 9am tomorrow" writes
+    a SCHEDULE row, so "move the morning one to 11" searched the reminders
+    table, found nothing (reminder_move_none n=0 with two items waiting)
+    and fell through to the model. Both tables are targets now, and the
+    move writes to the table the row lives in."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    # the live rows came from set_reminder's schedule path ("tomorrow 9am"
+    # -> "scheduled #1 (once)"): every_seconds NULL, delete_after_run 1.
+    # Built through the store because that tool path parks on an owner
+    # card in the harness.
+    app.store.schedule_add(None, _at(app, 9), "Call the bank",
+                           delete_after_run=True)
+    app.store.schedule_add(None, _at(app, 10), "Submit the form",
+                           delete_after_run=True)
+    assert app.store.reminders_upcoming(10) == []     # both are schedules
+    assert len(app.store.db.execute(
+        "SELECT id FROM schedules WHERE active=1").fetchall()) == 2
+
+    run(app._plain_command("move the morning one to 11", {"message_id": 1}))
+    out = app.tg.sent[-1][1]
+    assert "Which one?" in out
+    assert "Call the bank" in out and "Submit the form" in out
+    rows = app.store.db.execute(
+        "SELECT next_due FROM schedules WHERE active=1").fetchall()
+    assert sorted(_hour_in(app, r["next_due"]).hour for r in rows) == [9, 10]
+
+    app.store.db.execute("DELETE FROM schedules WHERE text='Submit the form'")
+    app.store.db.commit()
+    app.tg.sent.clear()
+    run(app._plain_command("move the morning one to 11", {"message_id": 2}))
+    out = app.tg.sent[-1][1]
+    assert "Call the bank" in out and "11:00 AM" in out
+    row = app.store.db.execute(
+        "SELECT next_due FROM schedules WHERE active=1").fetchone()
+    assert _hour_in(app, row["next_due"]).hour == 11
+    srv.stop()
+
+
+def test_link_followup_resolves_to_the_saved_link(tmp_path):
+    """BC-33 live (dogfood 12-09): the link was saved, then "u know what
+    to do" answered "I'm ready when you are. What's on your mind?" - the
+    link was lost. The follow-up resolves to it and asks what he wants."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "I'm ready when you are."}]})
+    run(app._plain_command("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                           {"message_id": 1}))
+    app.tg.sent.clear()
+    run(app._plain_command("u know what to do", {"message_id": 2}))
+    srv.stop()
+    out = app.tg.sent[-1][1]
+    assert "youtube.com/watch?v=dQw4w9WgXcQ" in out
+    assert "gist" in out

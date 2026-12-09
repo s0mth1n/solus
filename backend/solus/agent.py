@@ -5229,6 +5229,26 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        if _FOLLOWUP_PLAIN.match(text) and not _URL_RE.search(text):
+            # BC-33 live (dogfood 12-09): the link was saved, then "u know
+            # what to do" answered "I'm ready when you are. What's on your
+            # mind?" - the link was lost. A bare follow-up resolves to the
+            # link he just sent and asks what he wants done with it.
+            row = self.store.db.execute(
+                "SELECT text, ts FROM memory WHERE superseded_by IS NULL "
+                "AND text LIKE 'link: %' ORDER BY ts DESC LIMIT 1"
+            ).fetchone()
+            if row and time.time() - (row["ts"] or 0) < 6 * 3600:
+                mid = item.get("message_id")
+                line = ("That link you sent - "
+                        + _clip(row["text"][6:].strip(), 70)
+                        + ". Want the gist of it, or just keep it saved?")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self.tg.send(line, reply_to=mid)
+                self.trace("link_followup_resolved",
+                           url=row["text"][6:][:60])
+                return True
         link = _bare_link(text)
         if link and not item.get("document_file_id"):
             # BC-33 (captest15): a shared link with "u know what to do"
@@ -5313,7 +5333,20 @@ class Solus:
             when_s = mresched.group(2).strip()
             _buckets = {"morning": (5, 12), "afternoon": (12, 17),
                         "evening": (17, 21)}
-            cands = self.store.reminders_upcoming(10)
+            # live 12-09: set_reminder with "tomorrow 9am" writes a
+            # SCHEDULE row, not a reminders row, so a move looked at the
+            # reminders table alone and found nothing (reminder_move_none
+            # n=0 with two live items waiting). Both tables are targets.
+            cands = [dict(r, _kind="reminder")
+                     for r in self.store.reminders_upcoming(20)]
+            try:
+                cands += [{"id": r["id"], "text": r["text"],
+                           "due": r["next_due"], "_kind": "schedule"}
+                          for r in self.store.db.execute(
+                              "SELECT id, text, next_due FROM schedules "
+                              "WHERE active=1").fetchall()]
+            except Exception:
+                pass
             dl = desc.lower()
             if dl in _buckets or dl == "night":
                 # the hour is read in the OWNER's zone: the live box runs
@@ -5349,9 +5382,14 @@ class Solus:
                     if due is None:
                         # an unparseable target: the model asks instead
                         return False
-                    self.store.db.execute(
-                        "UPDATE reminders SET due=? WHERE id=?",
-                        (due, row["id"]))
+                    if row.get("_kind") == "schedule":
+                        self.store.db.execute(
+                            "UPDATE schedules SET next_due=? WHERE id=?",
+                            (due, row["id"]))
+                    else:
+                        self.store.db.execute(
+                            "UPDATE reminders SET due=? WHERE id=?",
+                            (due, row["id"]))
                     self.store.db.commit()
                     line = ("Done - '" + _clip(row["text"], 40)
                             + "' now fires "
@@ -10788,6 +10826,12 @@ _URL_RE = re.compile(r"https?://\S+")
 # words that turn a pasted link into a request for work, so the link is
 # not quietly filed away ("u know what to do" is NOT one of these: his
 # rule is that a bare link is saved, analysis comes on an explicit ask)
+# a bare "you know what to do" carries no subject: it resolves against
+# the last thing he sent (never against an approval - "go ahead" is not
+# in here on purpose)
+_FOLLOWUP_PLAIN = re.compile(
+    r"^\s*(?:(?:u|you)\s+know\s+what\s+to\s+do|do\s+your\s+thing|"
+    r"you\s+know\s+the\s+drill)\b[.!]?\s*$", re.I)
 _LINK_ASK = re.compile(
     r"\b(summar\w*|explain|compare|download|transcribe|translate|read|"
     r"watch|find|check|open|play|save|add|note|remember|send|forward|"
