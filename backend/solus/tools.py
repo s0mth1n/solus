@@ -2312,6 +2312,28 @@ def _pdf(args, ctx, app):
         if extra:
             body = body.rstrip() + "\n\n" + extra
             args = dict(args, body=body)
+    _srcline = [ln for ln in (body or "").splitlines()
+                if re.match(r"(?i)^\s*[-*]?\s*sources?\s*:", ln)]
+    _has_addr = bool(re.search(r"https?://\S+", body or "")) \
+        or bool(args.get("sources"))
+    _has_stamp = bool(re.search(
+        r"(?i)\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|"
+        r"dec)\w*\s+\d{4}\b[^\n]*\b\d{1,2}:\d{2}", body or ""))
+    if _srcline and not _has_addr and not _has_stamp:
+        # a named source with no address is worse than a wrong one: a wrong
+        # address fails visibly, and "fetched and reviewed" is our process,
+        # not evidence (live 12-10)
+        _url = (getattr(ctx, "fetched_urls", []) or [""])[0]
+        _msg = ("error: this document names a source but carries no address "
+                "for it, so none of its figures can be checked. Put the "
+                "page's own URL on that line"
+                + (f" ({_url})" if _url else
+                   ", or its exact title plus the time you fetched it")
+                + ". A source that cannot be found is not a source.")
+        if not _b.spent:
+            return _b(_msg)
+        _marks.append("This document names a source without an address for "
+                      "it, so its figures cannot be checked.")
     from .agent import (_ask_hour_mismatch as _askm,
                         _ask_times as _asktimes)
     _mis = _askm(body, _asktimes(f"{brief or ''} "

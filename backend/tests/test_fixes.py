@@ -8286,3 +8286,32 @@ def test_a_document_that_misses_the_asked_hour_says_so(tmp_path):
     from solus.agent import _ask_hour_mismatch
     assert _ask_hour_mismatch("| 6E 6431 | 09:05 | 11:15 | 2h 10m | "
                               "Rs 7,219 |", ["9:00"]) == ""
+
+
+def test_a_source_line_without_an_address_is_not_evidence(tmp_path):
+    """Live 12-10: the source note read "ixigo Pune-Delhi flight schedule
+    (11 Dec 2026) - fetched and reviewed", which gives a reader no way to
+    check a figure. A named source needs an address, or its exact title
+    plus the fetch time."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Flights Pune to Delhi 9am IST",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.fetched_urls = ["https://www.ixigo.com/flights/pune-delhi"]
+    ctx.ledger = [{"id": 1, "kind": "web_fetch", "place": "pnq del",
+                   "text": "IndiGo 6E 6431 09:05 11:15 2h 10m Rs 7,219"}]
+    bare = {"title": "Flights Pune to Delhi", "filename": "s.pdf",
+            "body": "| 6E 6431 | 09:05 | 11:15 | 2h 10m | Rs 7,219 |\n\n"
+                    "Sources: ixigo Pune-Delhi schedule (11 Dec 2026) - "
+                    "fetched and reviewed.\n"}
+    out = tools._pdf(bare, ctx, app)
+    assert out.startswith("error") and "ixigo.com" in out, out
+    # with the address on the line, it builds
+    good = dict(bare, body=bare["body"].replace(
+        "ixigo Pune-Delhi schedule (11 Dec 2026)",
+        "https://www.ixigo.com/flights/pune-delhi"))
+    assert not tools._pdf(good, ctx, app).startswith("error")
+    srv.stop()
