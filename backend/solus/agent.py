@@ -13642,6 +13642,38 @@ def _rows(text: str) -> list[dict]:
     return out
 
 
+def _body_is_empty(title: str, body: str, tid=None, store=None) -> str:
+    """Why a document body is not a document, or "" when it is one. A body
+    that is only the title, or the ask text itself, is a failed build: the
+    live B2 pdf was the title twice, 1397 bytes, shipped as a success with
+    no flight, time or fare in it (12-09)."""
+    flat = re.sub(r"\s+", " ", body or "").strip()
+    tflat = re.sub(r"\s+", " ", title or "").strip()
+    if not flat:
+        return "the body is empty"
+    rest = flat
+    if tflat:
+        rest = re.sub(re.escape(tflat), " ", rest, flags=re.I).strip(" :-|.,")
+    if not re.sub(r"[^\w]+", "", rest):
+        # one word of substance is enough: a single row is a document,
+        # its own title is not (a length bar bounced a one-row body)
+        return "it holds nothing but its own title"
+    if tid and store is not None:
+        try:
+            row = store.task_get(tid) or {}
+            try:
+                _t, _b = row["title"], row["brief"]
+            except (TypeError, IndexError, KeyError):
+                _t, _b = row.get("title"), row.get("brief")
+            ask = re.sub(r"\s+", " ", f"{_t or ''} {_b or ''}").strip().lower()
+            if ask and (flat.lower() == ask or (
+                    len(flat) > 12 and flat.lower() in ask)):
+                return "it is the ask itself, not the answer to it"
+        except Exception:
+            pass
+    return ""
+
+
 def _row_problems(text: str, source: str = "") -> list[str]:
     """Rows checked against themselves: the figure check asks whether a
     number was read, these ask whether the row it was read from makes

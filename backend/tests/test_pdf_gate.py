@@ -412,3 +412,35 @@ def test_a_real_wide_band_document_builds(tmp_path):
                      ctx, app)
     srv.stop()
     assert out.startswith("built "), out
+
+
+def test_a_document_that_is_only_its_title_is_not_built(tmp_path):
+    """live 12-09, B2: a 1397-byte pdf whose whole body was the title
+    twice, delivered with a success line while the answer that held the
+    flights went out as text. An empty body has no rows, so the row
+    checks had nothing to catch."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create(
+        "Pune to Delhi flights", "send me that as a PDF")
+    for body in ("Flights from Pune to Delhi",
+                 "Flights from Pune to Delhi\nFlights from Pune to Delhi",
+                 "send me that as a PDF",
+                 ""):
+        ctx = tools.ToolContext(app.cfg, app.store)
+        ctx.task_id = tid
+        out = tools._pdf({"title": "Flights from Pune to Delhi",
+                          "filename": "empty.pdf", "body": body}, ctx, app)
+        assert out.startswith("error:") and "no content" in out, (body, out)
+    assert not (tmp_path / "out" / "empty.pdf").exists()
+    # the same title with the findings under it builds
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
+                   "text": "6E 521 08:30 10:40 Rs 7,219"}]
+    ok = tools._pdf({"title": "Flights from Pune to Delhi",
+                     "filename": "real.pdf",
+                     "body": "6E 521 08:30 10:40 Rs 7,219\n"}, ctx, app)
+    srv.stop()
+    assert ok.startswith("built "), ok

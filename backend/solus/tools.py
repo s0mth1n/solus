@@ -2105,6 +2105,18 @@ def _pdf(args, ctx, app):
                 "that it is text rather than a pdf. Do not look for a "
                 "renderer in the shell.")
     body = args["body"]
+    from .agent import _body_is_empty as _empty
+    _why = _empty(str(args.get("title") or ""), str(body or ""),
+                  tid, getattr(ctx, "store", None))
+    if _why:
+        # a document whose whole body is its own title is a failed build,
+        # not a success: the live B2 pdf was 1397 bytes of "Flights from
+        # Pune to Delhi" twice, delivered with a success line (12-09)
+        ctx.trace("pdf_body_empty", why=_why)
+        return ("error: this document has no content in it: " + _why
+                + ". The body must be the findings themselves - every "
+                "flight, time and fare as a row, or the answer you were "
+                "given. Write those into the body and build it again.")
     from .agent import _absent_from as _absent
     _led = [e for e in (getattr(ctx, "ledger", None) or [])
             if isinstance(e, dict)]
