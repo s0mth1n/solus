@@ -1754,3 +1754,41 @@ def test_an_invented_contact_detail_never_reaches_the_owner():
     clean = "Here is the answer: 42.\nSTATUS: DONE"
     out6, cut6 = _cut_unbacked_contacts(clean, "", "")
     assert cut6 == 0 and out6 == clean
+
+
+def test_seven_statements_leave_one_live_row_and_one_date_in_the_reply(tmp_path):
+    """Dogfood 12-09: seven statements about one shoot left nine live rows
+    and replies that said "I have both dates noted" and "I have all three
+    dates saved"."""
+    import re
+    app, srv = make_app(tmp_path, {"front": [{"content": "I have both dates "
+                                                         "noted."}] * 12})
+    days = ("monday", "tuesday", "wednesday", "thursday", "friday",
+            "saturday", "sunday")
+    # the extractor's own undated rows land first, as they do live
+    for d in days:
+        app.store.remember("fact", f"the tablecraft shoot is on {d}",
+                           source="chat", log_action=False)
+
+    async def go():
+        for i, day in enumerate(days):
+            await app.handle({"text": f"the tablecraft shoot is on {day}",
+                              "message_id": 1})
+            await asyncio.sleep(0.05)
+
+    run(go())
+    srv.stop()
+    live = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL AND "
+        "instr(lower(text), 'tablecraft') > 0").fetchall()
+    assert len(live) == 1, [r["text"] for r in live]
+    assert "Sunday" in live[0]["text"] and "13 Dec 2026" in live[0]["text"]
+    # older rows are superseded, never deleted
+    hist = app.store.db.execute(
+        "SELECT count(*) c FROM memory WHERE superseded_by IS NOT NULL AND "
+        "instr(lower(text), 'tablecraft') > 0").fetchone()["c"]
+    assert hist >= 6, hist
+    sent = " ".join(_texts(app))
+    assert not re.search(r"(?i)\b(both|all (?:two|three|four)|two|three)\s+"
+                         r"dates?\b", sent), sent
+    assert "Sunday 13 Dec 2026" in sent

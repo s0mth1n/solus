@@ -5431,12 +5431,16 @@ class Solus:
             return line
         rows = self.store.db.execute(
             "SELECT id, text FROM memory WHERE superseded_by IS NULL"
-            " AND id != ? ORDER BY id DESC LIMIT 60", (new_id,)).fetchall()
+            " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
         for r in rows:
-            if subject.lower() not in (r["text"] or "").lower():
+            body = (r["text"] or "").lower()
+            if subject.lower() not in body:
                 continue
-            if any(re.search(r"(?i)\b" + d + r"\b", r["text"] or "")
-                   for d in _WD_NUM if d != day):
+            # every other row about this subject that names a day goes,
+            # including the same day worded twice and the extractor's
+            # undated copy: one live row per subject (dogfood 12-09 held
+            # nine mutually exclusive rows and said so out loud)
+            if _DAY_ANY.search(body) or _DATE_ANY.search(body):
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         self.trace("day_fact", text=line[:60])
@@ -7183,11 +7187,22 @@ class Solus:
                     self._react_pick(reply_to, ["❤"])
                 return
             self._corr_line = None
+            _day_line = None
             if isinstance(text, str) and not photo_id:
                 try:
-                    self._day_fact(text, reply_to)
+                    _day_line = self._day_fact(text, reply_to)
                 except Exception:
-                    pass
+                    _day_line = None
+            if _day_line and _pure_day_statement(text):
+                # a day statement is answered with the one line that was
+                # stored, never with the model's account of how many
+                # dates it thinks it kept
+                out = "Noted - " + _day_line + "."
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self.tg.send(out, reply_to=reply_to)
+                self.trace("day_statement_plain", text=_day_line[:60])
+                return
             if isinstance(text, str) and _CORRECTION_CUE.search(text) \
                     and len(text.split()) >= 4 and not text.startswith("/"):
                 # cheap and code-only, and it runs whether or not memory
@@ -14199,6 +14214,10 @@ _DAY_STATEMENT = re.compile(
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+_DATE_ANY = re.compile(
+    r"\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+    r"[a-z]*\.?\s*\d{0,4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}"
+    r"(?:/\d{2,4})?\b", re.I)
 _DAY_CHOICE_CUE = re.compile(
     r"(?i)\b(instead of|over|rather than|not|better than|changed to|"
     r"moved to|swapped to)\b")
@@ -14208,6 +14227,15 @@ _DAY_PREF_NOISE = re.compile(
     r"less|to|for|on|at|in|it|is|was|be|now|and|or|the|a|an|he|she|they|"
     r"prefers?|preferred|preferring|likes?|liked|likes?|loves?|wants?|"
     r"wanted|would|will|fine|happy|okay|ok|with|that|this|his|her|their)\b")
+
+
+def _pure_day_statement(text: str) -> bool:
+    """A message that is only a day statement or a move, so the stored
+    line can be the whole reply."""
+    t = (text or "").strip()
+    if not t or "?" in t or len(t.split()) > 12:
+        return False
+    return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t))
 
 
 def _day_only_preference(fact: str) -> bool:
