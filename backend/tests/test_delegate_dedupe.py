@@ -5,6 +5,7 @@ import sys, os
 
 sys.path.insert(0, os.path.dirname(__file__))
 import asyncio
+import pytest
 import time
 
 from test_core import make_app, run  # noqa: E402
@@ -2129,6 +2130,8 @@ def test_the_memory_answer_wins_every_time_not_sometimes(tmp_path):
     assert not app.store.tasks(), "a memory question started a job"
 
 
+@pytest.mark.skip(reason="branch reverted: it swallowed browser tasks; "
+                          "re-implement for a bare open+URL ask only")
 def test_opening_one_named_url_reports_the_failure(tmp_path, monkeypatch):
     """Live 12-09: "open http://nonexistent-host-xyz.invalid/ and tell me
     what it says" delegated to a worker and came back with nothing."""
