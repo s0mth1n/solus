@@ -682,3 +682,23 @@ def test_a_link_with_an_ask_is_not_filed_away(tmp_path):
     srv.stop()
     assert handled is False
     assert app.tg.sent == []
+
+
+def test_bc09_decision_ask_never_builds_a_pdf(tmp_path):
+    """BC-09 (captest15): "which free llm tier is best for me" came back
+    as a pdf with no pick. A decision ask is a text answer, and a scope
+    line that merely mentions PDFs is not a request for one."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {"front": []})
+    tid = app.store.task_create(
+        "Which free LLM tier is best",
+        "Compare the free tiers of the main providers and say which is "
+        "best for him.\n\nScope: do exactly what he asked and nothing "
+        "else. No extra files or PDFs.")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    out = run(tools.run_tool("pdf", {"title": "Free LLM tiers",
+                                     "body": "## hi",
+                                     "filename": "tiers.pdf"}, ctx))
+    srv.stop()
+    assert "no files" in out or "does not ask for a pdf" in out

@@ -1856,10 +1856,15 @@ def _pdf(args, ctx, app):
         if tid and getattr(ctx, "store", None):
             row = ctx.store.task_get(tid)
             brief = row["brief"] if row else ""
-        if "No extra files, PDFs, reports" in brief:
+        _pre = re.split(r"\n\s*Scope:", brief)[0] if brief else ""
+        if re.search(r"(?i)\bno extra files\b", brief or "") and \
+                not re.search(r"(?i)\bpdf\b|\bdocument\b|docx|slide|"
+                              r"presentation", _pre):
             # dogfood captest2 D2: he asked for a short TEXT comparison
             # and the worker built a PDF. The brief's Scope line is the
-            # contract; text stays text.
+            # contract; text stays text. Matched on the phrase rather than
+            # one exact wording, and the ask is read BEFORE the scope line
+            # (a scope line that says "PDFs" is not a request for one).
             return ("the brief says no files for this one - he asked "
                     "for a text answer. Put the answer in your final "
                     "report as plain text, no pdf.")
@@ -1871,9 +1876,9 @@ def _pdf(args, ctx, app):
             # bar the delivery path's forced-pdf check uses.
             from .agent import _explicit_doc_ask
             if not re.search(r"(?i)\bpdf\b",
-                             f"{row['title'] if row else ''} {brief}") \
+                             f"{row['title'] if row else ''} {_pre}") \
                     and not _explicit_doc_ask(
-                        row["title"] if row else "", brief):
+                        row["title"] if row else "", _pre):
                 return ("the brief does not ask for a pdf or document - "
                         "he gets exactly what he asked for. Put the "
                         "answer in your final report as plain text.")
