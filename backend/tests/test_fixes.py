@@ -5750,6 +5750,38 @@ def test_a_note_on_distinctive_terms_is_no_note():
     assert note.startswith("OFF-TOPIC"), note
 
 
+_B3_PROSE = ("IndiGo 6E 175, departs 09:05, arrives 11:55, 1h 50m, "
+             "Rs 7,201. Air India AI 665, 09:15 to 12:10, Rs 7,500.")
+_B3_DOC = ("Morning departures. 6E 521 departs 08:30, arrives 10:20, "
+           "1h 50m. Fares from Rs 4,999.")
+
+
+def test_an_answer_never_states_a_number_its_own_document_lacks():
+    """live 12-09 gap 4 on b1a1445 B3: the answer named 6E 175 at 09:05
+    for Rs 7,201 and AI 665 at 09:15 for Rs 7,500, and the pdf the same
+    run delivered held neither flight. Two different ways to be wrong are
+    in the fixture: a carrier against the wrong number, and a time that is
+    not the one he asked for."""
+    from solus.agent import _absent_from, _doc_safe_answer
+    absent = _absent_from(_B3_PROSE, _B3_DOC)
+    assert "6E 175" in absent and "AI 665" in absent, absent
+    assert "9:05" in absent and "7:50" not in absent, absent
+    shipped, why = _doc_safe_answer(_B3_PROSE, _B3_DOC)
+    assert why, why
+    # no number from the prose survives, and it is not an error
+    assert not _absent_from(shipped, _B3_DOC), shipped
+    assert "error" not in shipped.lower() and shipped.strip(), shipped
+    # the mirror case: a prose built from the document passes untouched
+    good = "6E 521 leaves at 8:30 and fares start at Rs 4,999."
+    assert _doc_safe_answer(good, _B3_DOC) == (good, [])
+    # a time is matched on its value, not its spacing or am/pm form
+    assert _absent_from("the 8:30 departure", _B3_DOC) == []
+    assert _absent_from("the 08:30 departure", _B3_DOC) == []
+    # a time said in words is not a number claim at all
+    assert _absent_from("the nearest morning departure is at half eight",
+                        _B3_DOC) == []
+
+
 def test_a_quantified_or_compared_plural_stays_plural():
     """one-request-one-label singularises the last word, and it was doing
     that to plurals that are the point of the ask (live 12-09)."""

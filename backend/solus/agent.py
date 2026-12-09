@@ -13404,6 +13404,91 @@ def _claims(text: str) -> list[str]:
     return out
 
 
+_CLOCK = re.compile(r"\b\d{1,2}[:.]\d{2}\s*(?:am|pm)?\b", re.I)
+_DURATION = re.compile(r"\b\d+\s*h(?:ours?|rs?)?\s*\d{0,2}\s*m?\b|"
+                       r"\b\d+\s*m(?:in)?\b", re.I)
+_FLIGHT_NO = re.compile(r"\b([A-Z0-9]{2})\s?(\d{2,4})\b")
+
+
+def _clock_value(raw: str) -> str:
+    """One canonical form for a clock time, so 09:05 and 9:05 AM and
+    09.05 are the same value: the document prints times in its own
+    spacing and an answer must match on the value, not the string."""
+    t = (raw or "").strip().lower().rstrip(".").replace(".", ":")
+    m = re.match(r"(\d{1,2}):(\d{2})\s*(am|pm)?$", t)
+    if not m:
+        return re.sub(r"\s+", "", t)
+    h, mi, ap = int(m.group(1)), m.group(2), m.group(3)
+    if ap == "pm" and h < 12:
+        h += 12
+    elif ap == "am" and h == 12:
+        h = 0
+    return f"{h}:{mi}"
+
+
+def _doc_numbers(text: str) -> list[str]:
+    """Every number a surface states that the owner could repeat to
+    someone: fares, flight numbers, clock times and sector lengths. The
+    old claim reader saw only 3+ digit figures, so 09:05 and a 1h50m
+    sector sailed past it (live 12-09, B3)."""
+    body = re.sub(r"https?://\S+", " ", text or "")
+    out = []
+    for v in _claims(body):
+        if v not in out:
+            out.append(v)
+    for m in _CLOCK.finditer(body):
+        v = _clock_value(m.group(0))
+        if v not in out:
+            out.append(v)
+    for m in _DURATION.finditer(body):
+        v = re.sub(r"\s+", "", m.group(0).lower())
+        if v not in out:
+            out.append(v)
+    for m in _FLIGHT_NO.finditer(body):
+        if m.group(1) in _AIRLINE_BY_CODE:
+            v = f"{m.group(1)} {m.group(2)}"
+            if v not in out:
+                out.append(v)
+    return out
+
+
+def _absent_from(text: str, source: str) -> list[str]:
+    """Numbers the text states that the source does not: the answer and
+    the document must come from the same rows."""
+    src = re.sub(r"\s+", "", (source or "").lower())
+    src_nums = set(_doc_numbers(source))
+    out = []
+    for v in _doc_numbers(text):
+        if v in src_nums:
+            continue
+        if re.sub(r"\s+", "", v.lower()) in src:
+            continue
+        out.append(v)
+    return out
+
+
+def _doc_safe_answer(prose: str, doc_text: str) -> tuple[str, list]:
+    """The prose with every sentence that states a number the document
+    does not carry removed, and a line that only points at the document
+    when nothing survives. A mismatch never becomes an error and never
+    becomes a wrong number (live 12-09, gap 4)."""
+    absent = _absent_from(prose, doc_text)
+    if not absent:
+        return prose, []
+    keep = []
+    for part in re.split(r"(?<=[.!?])\s+|\n+", prose or ""):
+        if not part.strip():
+            continue
+        if _absent_from(part, doc_text):
+            continue
+        keep.append(part.strip())
+    body = " ".join(keep).strip()
+    if not body:
+        body = ("The figures I could stand behind are in the file below; "
+                "I have nothing to add that it does not say.")
+    return body, absent
+
+
 def _split_status(text: str) -> tuple[str | None, str]:
     """One STATUS: DONE|PARTIAL|BLOCKED line ends a worker report
     (prompt survey #5/#16). Returns (declared, text without the line).
