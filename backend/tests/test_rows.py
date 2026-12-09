@@ -295,46 +295,41 @@ class _KV:
         return self.d.get(k)
 
 
-def test_a_row_that_cannot_identify_a_flight_never_reaches_the_store():
-    """REG-89: eight rows with two numbers each and no flight and no carrier
-    were held and described. A store that holds what it is handed is a
-    scratch pad, not a boundary."""
+def test_a_table_in_the_body_is_never_read_back_as_rows():
+    """The parser is not a row source: a markdown table carries no span and
+    no URL, so nothing it produced could ever be traced (live 12-10, AO1:
+    five rows, every span empty, five rows describing three flights)."""
     from solus.tools import _doc_rows_state
 
     kv = _KV()
     body = ("| Departs | Arrives | Duration |\n| --- | --- | --- |\n"
             "| 07:30 | 09:35 | 2h 05m |\n| 08:50 | 11:15 | 2h 25m |\n")
     out = _doc_rows_state(_ctx(kv), body, ["https://www.ixigo.com/flights"])
-    assert kv.kv_get("doc_rows:t9") == "[]"
-    assert kv.kv_get("rows_contract:t9").startswith("rejected:")
-    assert out == body            # a document with no rows is recorded as one
+    assert kv.kv_get("doc_rows:t9") == "[]"          # nothing held
+    assert kv.kv_get("rows_contract:t9") == "prose-table:2"
+    assert kv.kv_get("rows_prose_table:n") == "1"
+    assert out == body                               # the body is untouched
 
 
-def test_the_delivered_body_is_rendered_from_the_accepted_rows():
-    """The document goes through the renderer: what is built is the rows we
-    hold, not the worker's markdown."""
+def test_the_delivered_body_is_rendered_from_the_rows_the_worker_sent():
+    """The document goes through the renderer, and the rows it renders are
+    the worker's data - the body is not a row source at all."""
     from solus.tools import _doc_rows_state
 
     kv = _KV()
-    body = ("Flights for the morning.\n\n"
-            "| Flight | Airline | Departs | Arrives | Fare |\n"
-            "| --- | --- | --- | --- | --- |\n"
-            "| 6E 2375 | IndiGo | 07:25 | 09:35 | 6,965 |\n"
-            "| QP 1802 | Akasa Air | 08:50 | 11:15 | 9,454 |\n")
-    out = _doc_rows_state(_ctx(kv), body, ["https://www.ixigo.com/flights"])
-    # the rows were parsed back out of the worker's prose: the fallback,
-    # recorded as such rather than counted as the row path working
-    assert kv.kv_get("rows_contract:t9") == "prose-table:2"
-    assert kv.kv_get("rows_prose_table:n") == "1"   # the fallback is counted
+    span = "6E 2375 IndiGo 07:25 09:35 6,965"
+    out = _doc_rows_state(
+        _ctx(kv), "Flights for the morning.", ["https://www.ixigo.com/x"],
+        rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+               "airline": "IndiGo", "fare": "6,965", "fare_source": "ixigo",
+               "span": span}])
+    assert kv.kv_get("rows_contract:t9") == "worker:rows:1"
     held = json.loads(kv.kv_get("doc_rows:t9"))
-    assert [r["flight"] for r in held] == ["6E 2375", "QP 1802"]
     assert held[0]["fare"] == 696500        # money is held in paise
+    assert held[0]["span"] == span
     assert out.startswith("| Flight | Airline | Departs | Arrives |")
     assert "Flights for the morning." not in out
-    assert "2h 10m" in out                  # computed, not read from the page
-    sentence = R.cover([R.Row.from_dict(r) for r in held])
-    assert sentence.startswith("2 flights: 6E 2375 at 07:25"), sentence
-    assert "unattributed" in sentence     # the table has no per-row source
+    assert "2h 10m" in out                  # computed, not read from a page
 
 
 def test_a_row_is_checked_against_the_one_span_it_came_from():
@@ -425,3 +420,20 @@ def test_the_title_says_what_the_rows_contain():
     # and a title with no time claim is not touched at all
     plain = "Flights Pune to Delhi, 10 December 2026"
     assert R.title_with_window(plain, rows) == plain
+
+
+def test_the_window_marker_sits_in_the_departure_cell():
+    """A marker in the last cell is read as a claim about whatever that cell
+    holds: beside a fare it says the fare is outside the hour, which a fare
+    cannot be (live 12-10, AM1/AO1)."""
+    from solus.agent import _rows_outside_window
+
+    body = ("| Flight | Airline | Departs | Arrives | Fare |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 6E 672 | IndiGo | 20:40 | 22:55 | Rs 12,273 |\n")
+    out, n = _rows_outside_window(body, ["9:00"])
+    assert n == 1
+    cells = [c.strip() for c in out.splitlines()[2].strip().strip("|")
+             .split("|")]
+    assert "outside the hour asked for" in cells[2]     # the departure
+    assert "outside the hour asked for" not in cells[-1]  # never the fare

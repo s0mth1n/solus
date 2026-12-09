@@ -278,8 +278,13 @@ WORKER_TOOLS = [
         ["query"]),
     _fn("web_fetch", "Fetch a page and return readable text.",
         {"url": {"type": "string"}}, ["url"]),
-    _fn("pdf", "Build a polished PDF brief. Body uses ## headings, - bullets "
-        "(**bold** ok), pipe tables. Set 'pick' only when the request asks "
+    _fn("pdf", "Build a polished PDF brief. Set kind='table' for a table of "
+        "flights, fares or options and send it as 'rows' - never as a pipe "
+        "table in the body, which is a table document without rows and is "
+        "refused. Set kind='prose' for a document that is not a table "
+        "(a brief, a comparison, a summary); its body uses ## headings, - "
+        "bullets (**bold** ok) and pipe tables. Set 'pick' only when the "
+        "request asks "
         "for a recommendation or a best option. Sources must be real URLs "
         "with fetch dates. For a table of flights or fares, send 'rows' "
         "instead of writing the table into the body: one object per row with "
@@ -288,6 +293,7 @@ WORKER_TOOLS = [
         "was read from. A row without its span fails, so copy the source "
         "text, do not summarise it.",
         {"title": {"type": "string"}, "body": {"type": "string"},
+         "kind": {"type": "string", "enum": ["table", "prose"]},
          "pick": {"type": "string"}, "filename": {"type": "string"},
          "rows": {"type": "array", "items": {
              "type": "object",
@@ -2177,12 +2183,29 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                          "date": r.get("date") or date,
                          "span": r.get("span")})
     else:
-        for r in _drws(body):
-            raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
-                         "flight": r.get("flight"),
-                         "airline": r.get("carrier"),
-                         "fare": r.get("fare") or None,
-                         "date": date})
+        # the parser is not a row source. A table in the body is the worker's
+        # prose, and reading rows back out of it is how the row path became a
+        # library: a markdown table carries no span and no URL, so nothing it
+        # produces can ever be traced (live 12-10, AO1)
+        _n_parsed = len(_drws(body))
+        if _n_parsed:
+            try:
+                _n = int(store.kv_get("rows_prose_table:n") or 0)
+            except Exception:
+                _n = 0
+            store.kv_set("rows_prose_table:n", str(_n + 1))
+            store.kv_set(f"rows_contract:{tid}",
+                         f"prose-table:{_n_parsed}")
+            try:
+                ctx.trace("rows_prose_table", id=tid, rows=_n_parsed)
+            except Exception:
+                pass
+        else:
+            store.kv_set(f"rows_contract:{tid}", "no-table")
+        store.kv_set(f"doc_rows:{tid}", "[]")
+        store.kv_set(f"doc_sources:{tid}",
+                     json.dumps(list(sources or [])[:8]))
+        return body
     acc, rej = [], []
     for _raw in raws:
         if _raw.get("_no_span"):
@@ -2499,6 +2522,17 @@ def _pdf(args, ctx, app):
         return ("error: pdf needs either a body or rows. Send rows with one "
                 "object per row, each carrying the source text it came from, "
                 "or a body written as sections and tables.")
+    _kind = str(args.get("kind") or "").strip().lower()
+    if not _kind:
+        # the kind is declared by the caller, never inferred from what came
+        # back: a tool that decides "no rows arrived, so this must be prose"
+        # has rebuilt the fallback and given it a better name (live 12-10)
+        _kind = "table" if args.get("rows") else "prose"
+    if _kind == "table" and not args.get("rows"):
+        return ("error: this is a table document and no rows came with it. "
+                "Send one object per row, each with the source text it was "
+                "read from; if the source does not support rows, say so in "
+                "your report instead of writing the table into the body.")
     _state = _doc_rows_state(
         ctx, args.get("body") or "", list(args.get("sources") or []),
         date=args.get("date") or "", rows=args.get("rows"))

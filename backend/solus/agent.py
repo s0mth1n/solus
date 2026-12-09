@@ -14131,10 +14131,18 @@ def _rows_outside_window(body: str, asks: list[str]) -> tuple:
 
 
 def _label_outside(line: str) -> str:
-    """The label goes into the row's last cell: a table that gains a cell
-    per row is a broken table."""
+    """The label sits in the departure's own cell. A table that gains a cell
+    per row is a broken table, and a label in the last cell reads as a claim
+    about whatever that cell holds - "(outside the hour asked for)" beside a
+    fare says the fare is outside the hour, which a fare cannot be
+    (live 12-10, AM1/AO1)."""
     cells = line.split("|")
     if len(cells) >= 3:
+        for i in range(1, len(cells) - 1):
+            if _ROW_TIME.search(cells[i]):
+                cells[i] = cells[i].rstrip() + " (outside the hour asked " \
+                    "for) "
+                return "|".join(cells)
         cells[-2] = cells[-2].rstrip() + " (outside the hour asked for) "
         return "|".join(cells)
     return line.rstrip() + " (outside the hour asked for)"

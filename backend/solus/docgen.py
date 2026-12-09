@@ -190,10 +190,13 @@ def build_pdf(title: str, body: str, out_path: str,
     doc.set_auto_page_break(True, margin=18)
     doc.add_page()
 
-    # title
+    # title, left aligned: fpdf's multi_cell default is justified, which
+    # stretched the heading to full width with wide gaps between every word
+    # and made the extracted text read as one fragment per line (live 12-10,
+    # AO1)
     doc.set_font(family, "B", 18)
     doc.set_text_color(*INK)
-    _mc(doc, 0, 9, title)
+    _mc(doc, 0, 9, title, align="L")
     doc.ln(2)
     doc.set_draw_color(*ACCENT)
     doc.set_line_width(0.8)

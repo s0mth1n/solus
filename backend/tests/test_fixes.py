@@ -8867,3 +8867,29 @@ def test_an_uncited_fare_is_marked_and_the_row_survives(tmp_path):
     assert held[0]["flight"] == "6E 2375"       # the row survives
     assert held[0]["unattributed"] is True      # its fare is marked
     assert ctx.store.kv_get("fare_uncited:n") == "1"
+
+
+def test_a_pipe_table_with_no_rows_is_a_prose_table_and_a_table_document_is_refused(tmp_path):
+    """The three-part acceptance test for the parser leaving the path: the
+    table is recorded as prose-table, no rows are held, and a table document
+    with no rows is refused."""
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    body = ("Flights for the morning.\n\n"
+            "| Flight | Airline | Departs | Arrives |\n"
+            "| --- | --- | --- | --- |\n"
+            "| 6E 2375 | IndiGo | 07:25 | 09:35 |\n")
+    out = run(tools.run_tool("pdf", {"title": "Flights", "filename": "p",
+                                     "kind": "prose", "body": body,
+                                     "sources": ["https://ixigo.com/f"]},
+                             ctx))
+    assert not out.startswith("error"), out
+    assert ctx.store.kv_get(f"doc_rows:{tid}") == "[]"
+    assert ctx.store.kv_get(f"rows_contract:{tid}").startswith("prose-table:")
+    # and the same call declared as a table document has no document at all
+    out = run(tools.run_tool("pdf", {"title": "Flights", "filename": "t",
+                                     "kind": "table", "body": body,
+                                     "sources": ["https://ixigo.com/f"]},
+                             ctx))
+    assert out.startswith("error") and "no rows" in out
