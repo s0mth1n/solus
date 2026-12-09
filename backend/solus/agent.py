@@ -13703,6 +13703,26 @@ _ROW_TIME = re.compile(r"\b(\d{1,2})[:.](\d{2})\b")
 _ROW_FARE = re.compile(r"(?:\u20b9|rs\.?|inr)\s?([\d,]+)", re.I)
 
 
+def _row_fare(line: str):
+    """The fare on a row, or None. A rendered table prints the price as a
+    bare cell ("| 6,882 |") with no currency word, so a fare regex that
+    needs "Rs" or a rupee sign made every row check blind on exactly the
+    documents he reads (live 12-10: one flight printed twice with two
+    fares, and the "one flight number once" rule never fired)."""
+    m = _ROW_FARE.search(line)
+    if m:
+        return int(m.group(1).replace(",", ""))
+    if "|" not in line:
+        return None
+    for cell in line.strip().strip("|").split("|"):
+        c = re.sub(r"(?i)\s*\((?:after|before|with)\s+discount\)", "",
+                   cell).strip()
+        m = re.fullmatch(r"[\u20b9rs.\s]*([\d,]{3,7})", c, re.I)
+        if m:
+            return int(m.group(1).replace(",", ""))
+    return None
+
+
 def _rows(text: str) -> list[dict]:
     """Table rows a document states: a flight number, its times and its
     fare on one line. Only rows that carry all three count, so prose and
@@ -13713,14 +13733,37 @@ def _rows(text: str) -> list[dict]:
         if not m or m.group(1) not in _AIRLINE_BY_CODE:
             continue
         times = [(int(h) * 60 + int(mi)) for h, mi in _ROW_TIME.findall(ln)]
-        fare = _ROW_FARE.search(ln)
+        fare = _row_fare(ln)
         if len(times) < 2 or not fare:
             continue
         out.append({"flight": f"{m.group(1)} {m.group(2)}",
                     "dep": times[0], "arr": times[1],
-                    "fare": int(fare.group(1).replace(",", "")),
+                    "fare": fare,
                     "line": ln.strip()[:80]})
     return out
+
+
+def _same_flight_row(seg: str, r: dict, carrier: str) -> bool:
+    """Whether a line of what the task read is the row for this flight.
+    Keyed on carrier plus departure plus arrival, because the fare tables
+    we actually fetch carry a price with no flight number (Adani OneApp)
+    or a flight number with no price (HappyFares): a flight-number key
+    would never fire on either (live 12-09). A flight number, when the
+    source has one, is a stronger key and is accepted alone."""
+    flat = re.sub(r"\s+", "", seg or "").lower()
+    if not flat:
+        return False
+    num = r["flight"].split()[-1]
+    if num and num in flat:
+        return True
+    if carrier and carrier.replace(" ", "").lower() not in flat:
+        return False
+    for mins in (r["dep"], r["arr"]):
+        h, m = mins // 60, mins % 60
+        if not any(form in flat for form in
+                   (f"{h:02d}:{m:02d}", f"{h}:{m:02d}")):
+            return False
+    return True
 
 
 def _duplicate_cells(text: str) -> list[str]:
@@ -13830,6 +13873,15 @@ def _row_problems(text: str, source: str = "") -> list[str]:
                 f"{far[0]}'s sector is {far[1] // 60}h {far[1] % 60:02d}m "
                 f"where the other rows show {other // 60}h {other % 60:02d}m "
                 f"- that arrival is invented, not read")
+    if source:
+        for r in rows:
+            m = re.search(r"(?i)\(\s*(after|before|with)\s+discount\s*\)",
+                          r["line"])
+            if m and not re.search(re.escape(m.group(0)), source, re.I):
+                # a qualifier that reads as if it came from the page and
+                # did not: it explains away a wrong number (live 12-10)
+                out.append(f"{r['flight']}'s fare carries \"{m.group(0)}\", "
+                           "which nothing this task read says")
     fares = {}
     for r in rows:
         fares.setdefault(r["fare"], set()).add(r["flight"])
@@ -13848,9 +13900,10 @@ def _row_problems(text: str, source: str = "") -> list[str]:
         # against the 08:40 one, and the guard passed it because the
         # number appeared somewhere in the rows)
         for r in rows:
-            _num = r["flight"].split()[-1]
-            _lines = [ln for ln in re.split(r"[\n;]", str(source))
-                      if _num in ln.replace(" ", "") or _num in ln]
+            _code = r["flight"].split()[0]
+            _carrier = _AIRLINE_BY_CODE.get(_code, "") or ""
+            _lines = [seg for seg in re.split(r"[\n;]", str(source))
+                      if _same_flight_row(seg, r, _carrier)]
             if not _lines:
                 continue
             _here = [int(n.replace(",", "")) for ln in _lines

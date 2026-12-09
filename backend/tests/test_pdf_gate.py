@@ -747,11 +747,60 @@ def test_a_fare_must_belong_to_the_flight_it_is_printed_beside(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.task_id = tid
     ctx.searches = 1
+    # the fare table we actually fetch carries a price with no flight
+    # number: the pairing key has to be carrier plus the times
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
-                   "text": "6E 6851 08:40 10:50 Rs 18,431; "
-                           "6E 521 05:05 07:15 Rs 14,404"}]
+                   "text": "| IndiGo | 08:40 Pune | 10:50 New Delhi | "
+                           "02h 10m | \u20b918,431 | Book Now |\n"
+                           "| IndiGo | 05:05 Pune | 07:15 New Delhi | "
+                           "02h 10m | \u20b914,404 | Book Now |"}]
     out = tools._pdf({"title": "Flights", "filename": "pair.pdf",
                       "body": "6E 6851 08:40 10:50 Rs 14,404\n"}, ctx, app)
     srv.stop()
     assert out.startswith("error:") and "priced 14404" in out, out
     assert "18431" in out, out
+
+
+def test_a_fare_is_paired_by_flight_number_when_the_source_has_one(tmp_path):
+    """the second key: when the row we read carries a flight number, that
+    pairs the fare even if the times are printed in another column order."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "6E 6851 08:40 10:50 Rs 18,431; "
+                           "6E 521 05:05 07:15 Rs 14,404"}]
+    out = tools._pdf({"title": "Flights", "filename": "pair2.pdf",
+                      "body": "6E 6851 08:40 10:50 Rs 14,404\n"}, ctx, app)
+    srv.stop()
+    assert out.startswith("error:") and "priced 14404" in out, out
+    assert "18431" in out, out
+
+
+def test_a_row_in_a_rendered_table_is_not_invisible(tmp_path):
+    """live 12-10: the same flight printed twice with two fares, and the
+    guard's own rule ("one flight number once") never fired, because a
+    rendered table prints the price as a bare cell and the fare regex
+    required "Rs" or a rupee sign, so every row check was blind on exactly
+    the documents he reads."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "IndiGo 07:25 09:35 1h 50m 6,882; "
+                           "IndiGo 07:30 09:40 1h 50m 6,965"}]
+    out = tools._pdf({"title": "Flights", "filename": "dup2.pdf",
+                      "body": "| IndiGo | 6E 2375 | 07:25 | 09:35 | 1h 50m "
+                              "| 6,882 |\n"
+                              "| IndiGo | 6E 2375 | 07:30 | 09:40 | 1h 50m "
+                              "| 6,965 |\n"}, ctx, app)
+    srv.stop()
+    assert out.startswith("error:") and "appears twice" in out, out
