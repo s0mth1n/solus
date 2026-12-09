@@ -1552,3 +1552,39 @@ def test_the_page_action_regex_covers_login_phrasings():
     assert f("sign in to gmail and read my mail")
     assert f("log in and check my balance")
     assert not f("what is a login page")
+
+
+def test_an_empty_reply_on_a_real_ask_starts_the_work(tmp_path):
+    """IC-M1: "i need the visa form filled, the fee paid and a call
+    booked with the consulate, do what you can" got "Couldn't start
+    that. Say it again?"."""
+    app, srv = make_app(tmp_path, {"front": [{"content": ""}] * 10,
+                                   "worker": [{"content": "done"}] * 4})
+
+    async def go():
+        await app.handle({"text": "i need the visa form filled, the fee paid "
+                                  "and a call booked with the consulate, do "
+                                  "what you can", "message_id": 1})
+        await asyncio.sleep(1)
+
+    run(go())
+    srv.stop()
+    sent = " ".join(_texts(app)).lower()
+    assert "say it again" not in sent, sent
+    assert app.store.tasks(), "no job started for a real ask"
+
+
+def test_next_weekday_matches_the_calendar_for_every_day():
+    """Dogfood 12-09: "sunday" resolved to 14 Dec 2026, a Monday."""
+    from datetime import date
+    from solus.agent import _next_weekday_on
+    anchor = date(2026, 12, 9)      # a Wednesday
+    want = {"wednesday": "16 Dec 2026", "thursday": "10 Dec 2026",
+            "friday": "11 Dec 2026", "saturday": "12 Dec 2026",
+            "sunday": "13 Dec 2026", "monday": "14 Dec 2026",
+            "tuesday": "15 Dec 2026"}
+    for day, expect in want.items():
+        got = _next_weekday_on(day, anchor)
+        assert got == expect, (day, got, expect)
+        assert date(2026, 12, int(got.split()[0])).strftime("%A").lower() \
+            == day

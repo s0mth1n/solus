@@ -3936,10 +3936,7 @@ class Solus:
         return False
 
     def _next_weekday(self, word: str) -> str:
-        from datetime import timedelta
-        now = self._local_now()
-        delta = (_WEEKDAYS[word] - now.weekday()) % 7 or 7
-        return (now.date() + timedelta(days=delta)).strftime("%-d %b %Y")
+        return _next_weekday_on(word, self._local_now().date())
 
     def _day_correction(self, q: str, msg_id) -> bool:
         """"i meant sunday not saturday for the tablecraft shoot" with
@@ -3981,8 +3978,21 @@ class Solus:
         text = f"the {subject} is on {new_day.title()} {when}"
         self._corr_text = (q or "").strip()
         if self.cfg.auto_memory:
-            self.store.remember("fact", text, source="chat", log_action=True,
-                                source_message_id=msg_id)
+            new_id = self.store.remember("fact", text, source="chat",
+                                         log_action=True,
+                                         source_message_id=msg_id)
+            # a live row for the same subject on another day contradicts
+            # this one: it retires now (dogfood 12-09 left both in place)
+            if new_id and subject:
+                for r2 in rows:
+                    if r2["id"] == new_id or not r2["text"]:
+                        continue
+                    if subject.lower() in (r2["text"] or "").lower() \
+                            and any(re.search(r"(?i)\b" + d + r"\b",
+                                              r2["text"])
+                                    for d in _WD_NUM if d != new_day):
+                        self.store.supersede(r2["id"], new_id)
+                        self.trace("correction_supersede_old", old=r2["id"])
             self._corr_line = (f"Noted - {text}. I had nothing stored for "
                                "it before, so this is the first note.")
         else:
@@ -7371,11 +7381,25 @@ class Solus:
                 # the reaction was the ack; a filler line adds nothing
                 self.trace("ack_suppressed", text=reply[:60])
                 reply = ""
-            if not reply and not delegated \
+            if (not reply or not reply.strip(" ?.!\u2026")) and not delegated \
                     and not getattr(self, "_reminder_acked", False):
                 # never leave the owner on read: empty completions happen
-                self.trace("empty_reply")
-                reply = "Couldn't start that. Say it again?"
+                if isinstance(text, str) and not photo_id \
+                        and len(text.split()) >= 4 \
+                        and _WORK_ASK.search(text):
+                    # IC-M1: an empty completion on a real ask starts the
+                    # work; asking him to repeat it is not a reason
+                    self.trace("empty_reply_delegated", text=text[:60])
+                    tid = await self.delegate(_title_from(text), text,
+                                              origin=reply_to)
+                    if tid != -1:
+                        self._delegated_this_turn = True
+                        delegated = True
+                        reply = ""
+                if not reply and not delegated:
+                    self.trace("empty_reply")
+                    reply = ("That one came back empty and nothing ran. "
+                             "Say it once more and I'll run it.")
             if reply and not delegated:
                 # a login the job needs is answered with the hand-over,
                 # whatever else is running (dogfood run9-ic8: under load
@@ -12329,14 +12353,18 @@ def _ground(text: str, ledger: list) -> tuple[list[str], list[str]]:
 
 
 _MODEL_TOKEN = re.compile(
-    r"(?i)\b(?:gpt|claude|gemini|llama|mistral|qwen|deepseek|grok|command|"
-    r"phi|yi|kimi|glm|ernie|sonar|o[134])\b[\w.-]*"
+    r"(?i)\b(?:gpt|claude|gemini|llama|mistral|qwen|deepseek|grok|command-r|"
+    r"phi|yi|kimi|glm|ernie|sonar|o[134])-?[\w.-]*\d[\w.-]*"
     r"|\b\d+(?:\.\d+)?\s*(?:flash|pro|turbo|mini|plus|ultra|lite|max|"
     r"haiku|sonnet|opus)\b")
 
 
-_MODEL_SLUG = re.compile(r"(?i)\b[a-z0-9][\w.-]{1,30}/[a-z0-9][\w.-]{1,40}"
-                         r"(?::[a-z0-9][\w.-]{1,20})?")
+_MODEL_SLUG = re.compile(
+    r"(?i)\b(?:(?:meta-llama|mistralai|qwen|google|openai|anthropic|"
+    r"microsoft|nvidia|deepseek|cohere|groq|together|perplexity)"
+    r"/[a-z0-9][\w.-]{1,40}(?::[a-z0-9][\w.-]{1,20})?"
+    r"|[a-z0-9][\w.-]{1,30}/[a-z0-9][\w.-]*\d[\w.-]{0,40}"
+    r"(?::[a-z0-9][\w.-]{1,20})?)")
 _BLOG_HINT = re.compile(
     r"(?i)(blog|medium\.com|dev\.to|reddit|substack|wordpress|blogspot|"
     r"hashnode|ghost\.io|tumblr|quora|linkedin|news|roundup|review|top-?\d|"
@@ -12497,6 +12525,24 @@ def _back_file_cause(reply: str, ask: str) -> str:
         return reply
     paths = re.findall(r"(?:~|/)[^\s,)'\"]+", ask or "")
     if not paths:
+        # "summarize the file q3-final.pdf": the name is in the reply,
+        # not a path in the ask
+        paths = re.findall(r"[\w.-]+\.(?:pdf|txt|md|csv|xlsx?|docx?|json|"
+                           r"png|jpe?g)\b", reply or "")
+        if paths:
+            found = None
+            for base in (".", "out", "data"):
+                try:
+                    if os.path.exists(os.path.join(base, paths[0])):
+                        found = paths[0]
+                        break
+                except OSError:
+                    continue
+            if found:
+                return reply     # it is here after all
+            return (f"There is no file called {paths[0]} in my working "
+                    "folder. Send it here as an attachment, or tell me "
+                    "where it is and I will read it from there.")
         return reply
     p = os.path.expanduser(paths[0].rstrip(".,;:"))
     if not os.path.exists(p):
@@ -13890,6 +13936,26 @@ def _task_label(title: str) -> str:
     next, unrelated message)."""
     t = re.sub(r"\s+", " ", title or "").strip(" .:-")
     return t[:48].rstrip() if len(t) >= 3 else ""
+
+
+_WORK_ASK = re.compile(
+    r"(?i)\b(do what (?:you|u) can|handle it|take care of|sort out|"
+    r"fill|submit|book|pay|draft|write|make|send|find|research|set up|"
+    r"arrange|organi[sz]e|renew|apply)\b")
+
+
+_WD_NUM = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+           "friday": 4, "saturday": 5, "sunday": 6}
+
+
+def _next_weekday_on(word: str, today) -> str:
+    """The next date for a weekday, computed from the calendar, never
+    recalled (_WEEKDAYS is a cron map where sunday is 0, so it must not
+    be used for date arithmetic: dogfood 12-09 said Sunday 14 Dec, which
+    is a Monday)."""
+    from datetime import timedelta
+    delta = (_WD_NUM[word] - today.weekday()) % 7 or 7
+    return (today + timedelta(days=delta)).strftime("%-d %b %Y")
 
 
 _CORR_CLAIM = re.compile(
