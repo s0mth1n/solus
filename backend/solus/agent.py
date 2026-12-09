@@ -7563,9 +7563,15 @@ class Solus:
                            after=len(cleaned))
                 brief = cleaned
             # negated file words are not file asks: "in text, not a pdf"
-            # still wants the no-files Scope line (dogfood run10 D2)
-            fw_probe = _NEG_FILE.sub(" ", f"{cur} {brief}")
+            # still wants the no-files Scope line (dogfood run10 D2).
+            # The OWNER's words decide, never the front's brief: it
+            # inflates "a short ranked summary" into "a research report"
+            # and a file word in the brief then suppresses the Scope
+            # line (captest15 live: the pdf came back)
+            fw_probe = _NEG_FILE.sub(" ", cur or "")
             if not _FILE_WORDS.search(fw_probe) \
+                    and not _OUT_PATH_ASK.search(fw_probe) \
+                    and not _FILE_ASK.search(fw_probe) \
                     and "Scope:" not in brief:
                 brief = (f"{brief}\n\nScope: do exactly what he asked and "
                          "nothing else. No extra files, PDFs, reports or "
@@ -10031,6 +10037,19 @@ def _parse_when(when: str, tz: str):
         if due <= time.time():
             due += 86400
         return None, due, None
+    # a bare hour: 'at 4', '6'. While that hour's pm is still ahead
+    # today it means today pm, and the reply says so (captest15 tweak);
+    # once it has passed the ask is a question, never a guess
+    m = re.match(r"(?:at\s+)?(\d{1,2})\s*$", w)
+    if m:
+        hh = int(m.group(1))
+        if 1 <= hh <= 12:
+            now = time.localtime()
+            due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
+                               hh % 12 + 12, 0, 0, 0, 0, -1))
+            if due > time.time():
+                return None, due, None
+        return None
     m = re.match(r"daily\s+(\d{1,2})[:.h](\d{2})?", w)
     if m:
         hh, mm = int(m.group(1)), int(m.group(2) or 0)
@@ -10062,23 +10081,32 @@ _TIME_IN_TEXT = re.compile(
 
 
 def _reflow_draft(reply):
-    """A draft the small front model collapsed onto one line gets its
-    real line breaks back (parent dogfood on 4df74ef: the E1 draft read
-    as one run-on line with a stray comma before the signature). Only a
-    reply that lost every newline and still smells like an email draft
-    is touched; anything already formatted is returned as-is."""
-    if not isinstance(reply, str) or "\n" in reply:
+    """An email draft from the small front model gets real structure:
+    markdown bold stripped (captest15 live E1: ** split across
+    'Subject:'), subject/greeting/body/sign-off/signature each on their
+    own lines, the stray comma before the signature dropped. Triggered
+    only when the reply really is a draft (a subject line plus a
+    sign-off or signature marker); anything else is returned as-is."""
+    if not isinstance(reply, str):
         return reply
-    if not re.search(r"(?i)\bsubject:", reply):
+    if not re.search(r"(?i)\*?\*?subject\*?\*?:", reply):
         return reply
-    if not re.search(r"(?i)(\b(?:hi|dear|hello|hey)\s+\S"
-                     r"|\[your name\]"
-                     r"|\b(?:best|regards|sincerely)\b)", reply):
+    if not re.search(r"(?i)(\[your name\]"
+                     r"|\b(?:best|thanks|thank you|regards|cheers|"
+                     r"sincerely)\b)", reply):
         return reply
-    out = reply
-    out = re.sub(r"\s*(?i:subject:)", "\n\nSubject:", out, count=1)
-    out = re.sub(r"\s+(?=(?:Hi|Dear|Hello|Hey)\s+\S)", "\n\n",
-                 out, count=1)
+    out = reply.replace("**", "")
+    # Subject: on its own line, its value kept on the same line
+    out = re.sub(r"(?i)\s*subject:\s*", "\n\nSubject: ", out, count=1)
+    # greeting after the subject value gets its own line
+    out = re.sub(r"(?i)(Subject: [^\n]*?)\s+(?=(?:Hi|Dear|Hello|Hey)"
+                 r"\s+\S)", r"\1\n\n", out, count=1)
+    # "Hi Imran, The invoice..." -> greeting line, then the body
+    out = re.sub(r"\b((?:Hi|Dear|Hello|Hey) [A-Z][\w']+), (?=[A-Z])",
+                 r"\1,\n\n", out, count=1)
+    # an inlined '---' separator is a line break the model flattened
+    out = re.sub(r"\s*---+\s*", "\n\n", out)
+    # sign-off and signature each start a line
     out = re.sub(
         r"\s+(?=(?:Best|Thanks|Thank you|Regards|Cheers|Sincerely)"
         r"(?:\s|,|$))", "\n\n", out, count=1)
@@ -10086,7 +10114,8 @@ def _reflow_draft(reply):
     # stray comma, break before the signature
     out = re.sub(r"\.,\s+(?=\*?\[)", ".\n\n", out)
     out = re.sub(r"\s+(?=\*?\[Your name\])", "\n\n", out)
-    return out.lstrip("\n")
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip("\n")
 
 
 _FAIL_WORDS = re.compile(
@@ -11132,6 +11161,11 @@ def _clean_title(title: str) -> str:
     t2 = _TITLE_VERB.sub("", t)
     if t2 != t:
         t2 = re.sub(r"^\s*(the|a|an|some)\s+", "", t2, flags=re.I)
+    # "research for me: X" -> "X": the audience phrase is not the topic
+    # (captest15 live: milestones led with "For me:")
+    t2 = re.sub(r"(?i)^\s*for\s+(?:me|him)\b\s*[:,]?\s*", "", t2)
+    t = re.sub(r"(?i)\s+for\s+(?:me|him)\b\s*[.!?]?\s*$", "", t2)
+    t2 = t
     t = re.sub(r"^\s*compare\s+", "", t2, flags=re.I)
     if cmp_ and " vs" not in t.lower():
         t = re.sub(r"\s+(and|with|against|versus)\s+", " vs ", t, count=1,

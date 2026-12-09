@@ -224,6 +224,15 @@ def test_collapsed_draft_gets_its_line_breaks_back(tmp_path):
     formatted = "Subject: Hi\n\nHi Imran,\n\nBody.\n\n*[Your name]*"
     assert _reflow_draft(formatted) == formatted
     assert _reflow_draft("Tokyo.") == "Tokyo."
+    # captest15 live E1: bold markers, a blank line after the subject,
+    # greeting/body and sign-off run onto single lines
+    live = ("Here's a draft:\n\n**Subject:** Invoice sent\n\nHi "
+            "Imran, The invoice has gone out. Let me know if you need "
+            "anything else. Cheers --- *[Your name]*")
+    out = _reflow_draft(live)
+    assert "**" not in out
+    assert "Subject: Invoice sent\n\nHi Imran,\n\nThe invoice" in out
+    assert "\n\nCheers\n\n*[Your name]*" in out
     chat = "The subject: field of your mail already says Invoice."
     assert _reflow_draft(chat) == chat
 
@@ -236,8 +245,40 @@ def test_at_6pm_is_a_one_off_not_a_daily(tmp_path):
     for w in ("at 6pm", "6pm", "6.30 pm", "18:30"):
         every, due, cron = _parse_when(w, "Asia/Calcutta")
         assert every is None and cron is None and due, w
-    for w in ("6", "at 6"):
+    for w in ("at 23", "at 0"):
         assert _parse_when(w, "Asia/Calcutta") is None, w
+
+
+def test_bare_hour_means_today_pm_while_it_is_ahead(tmp_path):
+    """Captest15 tweak: 'at 4' with 4pm still ahead means 4pm today,
+    said out loud - never a question. Once it has passed, ask."""
+    import time as _t
+    from solus import agent as ag
+    from solus.agent import _parse_when
+
+    class FakeTime:
+        def __init__(self, epoch):
+            self.epoch = epoch
+        def time(self):
+            return self.epoch
+        def localtime(self, *a):
+            return _t.localtime(*(a or (self.epoch,)))
+        def mktime(self, tup):
+            return _t.mktime(tup)
+
+    real = ag.time
+    try:
+        # 2026-12-09 10:00 local: 4pm is ahead
+        ag.time = FakeTime(_t.mktime((2026, 12, 9, 10, 0, 0, 0, 0, -1)))
+        every, due, cron = _parse_when("at 4", "Asia/Calcutta")
+        assert every is None and cron is None
+        assert _t.localtime(due).tm_hour == 16
+        assert _t.localtime(due).tm_mday == 9
+        # 2026-12-09 18:00 local: 4pm has passed - ask, never guess
+        ag.time = FakeTime(_t.mktime((2026, 12, 9, 18, 0, 0, 0, 0, -1)))
+        assert _parse_when("at 4", "Asia/Calcutta") is None
+    finally:
+        ag.time = real
 
 
 def test_cancel_appointment_says_the_limit_not_nothing_running(tmp_path):
@@ -387,3 +428,60 @@ def test_remove_the_beta_one_edits_the_note(tmp_path):
         "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
     assert [r["text"] for r in live] == ["alpha 12k, gamma 18k"]
     assert app.store.running_tasks() == []
+
+
+def test_scope_line_keys_on_the_owners_words_not_the_brief(tmp_path):
+    """Captest15 live: a 'short ranked summary' ask still produced a
+    pdf because the front's brief said 'research report' and the file
+    word in the BRIEF suppressed the no-files Scope line. The owner's
+    words decide; the pdf tool then refuses."""
+    from solus import tools as _tools
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task",
+                             {"title": "research report on standing desks",
+                              "brief": "Research and write a report on "
+                                       "the best standing desks."})]},
+            {"content": "On it."},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "give me a short ranked summary "
+                                      "of standing desks",
+                              "message_id": 1})
+            for _ in range(400):
+                if app.store.tasks():
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no task: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    tasks = app.store.tasks()
+    assert tasks, "no task created"
+    tid = tasks[0]["id"]
+    brief = app.store.task_get(tid)["brief"]
+    assert "Scope: do exactly what he asked" in brief
+    ctx = _tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    out = run(_tools.run_tool(
+        "pdf", {"title": "Desks", "body": "## hi", "filename": "d.pdf"},
+        ctx))
+    assert "no files" in out or "does not ask for a pdf" in out
+
+
+def test_task_label_strips_the_for_me_phrase(tmp_path):
+    """Captest15 live: milestones led with 'For me:' - the owner's own
+    'research for me:' phrase was lifted into the topic label. The
+    audience phrase is never the topic."""
+    from solus.agent import _clean_title
+    out = _clean_title("research for me: which free llm tier is best "
+                       "for me")
+    assert "for me" not in out.lower()
+    assert "free llm tier" in out.lower()

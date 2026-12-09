@@ -1864,12 +1864,16 @@ def _pdf(args, ctx, app):
                     "for a text answer. Put the answer in your final "
                     "report as plain text, no pdf.")
         if brief:
-            # captest12 (parent 12-09): a "short ranked summary" ask
-            # still ended in a pdf. The prompt rules said no; the gate
-            # belongs here. _wants_pdf is the same contract the delivery
-            # path uses, so the tool and the delivery agree.
-            from .agent import _wants_pdf
-            if not _wants_pdf(row["title"] if row else "", brief):
+            # captest12 + captest15 live: a "short ranked summary" ask
+            # still ended in a pdf, because the front's brief says
+            # "report"/"comparison" and _wants_pdf reads those as file
+            # asks. Only an explicit document ask builds one - the same
+            # bar the delivery path's forced-pdf check uses.
+            from .agent import _explicit_doc_ask
+            if not re.search(r"(?i)\bpdf\b",
+                             f"{row['title'] if row else ''} {brief}") \
+                    and not _explicit_doc_ask(
+                        row["title"] if row else "", brief):
                 return ("the brief does not ask for a pdf or document - "
                         "he gets exactly what he asked for. Put the "
                         "answer in your final report as plain text.")
