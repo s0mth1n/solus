@@ -5750,6 +5750,21 @@ def test_a_note_on_distinctive_terms_is_no_note():
     assert note.startswith("OFF-TOPIC"), note
 
 
+def test_a_quantified_or_compared_plural_stays_plural():
+    """one-request-one-label singularises the last word, and it was doing
+    that to plurals that are the point of the ask (live 12-09)."""
+    from solus.agent import _canonical_title
+    for t in ("Sort all my photos", "Delete duplicate files",
+              "Rename these images"):
+        assert _canonical_title(t) == t, _canonical_title(t)
+    # the leading verb still goes; the plural it governs stays
+    assert _canonical_title("Compare free LLM providers") == (
+        "Free LLM providers")
+    # the one-request-one-label case the rule was written for still holds
+    assert _canonical_title("Send flight PDFs") == "Flight PDF"
+    assert _canonical_title("Generate flight PDF") == "Flight PDF"
+
+
 def test_a_trailing_output_constraint_is_not_the_title():
     """a constraint on the output is not the subject of the work: the ack
     read as his sentence with a gerund glued on (live 12-09)."""

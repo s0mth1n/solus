@@ -15266,6 +15266,14 @@ _TITLE_LEAD = re.compile(
 _TITLE_ART = re.compile(r"(?i)\b(?:a|an|the)\b\s*")
 
 
+_PLURAL_KEEP = re.compile(
+    r"(?i)\b(?:all|every|each|these|those|both|many|several|any|none|no|"
+    r"compare|compares|comparing|comparison|vs|versus|sort|sorts|sorting|"
+    r"delete|deletes|delete|remove|removes|dedupe|dedup|duplicate|duplicates|"
+    r"merge|merges|archive|archives|clean|cleans|rename|renames|move|moves|"
+    r"copy|copies|list|lists|find|finds|group|groups|organise|organize)\b")
+
+
 def _canonical_title(title: str) -> str:
     """One request, one label. The front picks its own words for the same
     ask - live 12-09 the same input produced "Generate flight PDF" three
@@ -15277,7 +15285,11 @@ def _canonical_title(title: str) -> str:
     t = _clean_title(title or "")
     t = _TITLE_LEAD.sub("", t)
     t = re.sub(r"(?i)^\s*(?:a|an|the)\s+", "", t)
-    t = re.sub(r"\b([A-Za-z]{2,}[^s])s\b(?=\s*$)", r"\1", t)
+    # a plural that is quantified, enumerated, compared or the object of a
+    # bulk verb is the point of the ask: "Sort all my photos" must not
+    # become "Sort all my photo" (live 12-09)
+    if not (_PLURAL_KEEP.search(t) or _PLURAL_KEEP.search(title or "")):
+        t = re.sub(r"\b([A-Za-z]{2,}[^s])s\b(?=\s*$)", r"\1", t)
     t = re.sub(r"\s{2,}", " ", t).strip(" ,.-:")
     if not t:
         return _clean_title(title or "")
