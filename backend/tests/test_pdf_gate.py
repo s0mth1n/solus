@@ -801,13 +801,17 @@ def test_a_row_in_a_rendered_table_is_not_invisible(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.task_id = tid
     ctx.searches = 1
+    # the sector lengths are the rows' own (2h 10m from 07:25 to 09:35),
+    # so the only defect here is the flight printed twice with two fares:
+    # a fixture whose duration contradicted its times would now be refused
+    # for that instead (live 12-10, the duration invariant)
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
-                   "text": "6E 2375 IndiGo 07:25 09:35 1h 50m 6,882; "
-                           "6E 2375 IndiGo 07:30 09:40 1h 50m 6,965"}]
+                   "text": "6E 2375 IndiGo 07:25 09:35 2h 10m 6,882; "
+                           "6E 2375 IndiGo 07:30 09:40 2h 10m 6,965"}]
     out = tools._pdf({"title": "Flights", "filename": "dup2.pdf",
-                      "body": "| IndiGo | 6E 2375 | 07:25 | 09:35 | 1h 50m "
+                      "body": "| IndiGo | 6E 2375 | 07:25 | 09:35 | 2h 10m "
                               "| 6,882 |\n"
-                              "| IndiGo | 6E 2375 | 07:30 | 09:40 | 1h 50m "
+                              "| IndiGo | 6E 2375 | 07:30 | 09:40 | 2h 10m "
                               "| 6,965 |\n"}, ctx, app)
     srv.stop()
     # the duplicate row is pruned and the document ships without it,

@@ -56,6 +56,16 @@ def _strip_md(text: str) -> str:
                   text)
 
 
+def _plain_if_unbalanced(line: str) -> str:
+    """A line whose emphasis markers do not pair cannot be rendered as
+    emphasis, so the converter prints the markers themselves: a prices
+    disclaimer reached the page as "**Prices are ...**" (live 12-10).
+    When they do not pair, print the words and drop the markers."""
+    if line.count("**") % 2 or line.count("__") % 2:
+        return _strip_md(line).replace("**", "").replace("__", "")
+    return line
+
+
 _SUBS = {
     "\u2013": "-", "\u2014": " - ", "\u2012": "-", "\u2015": " - ",
     "\u2018": "'", "\u2019": "'", "\u201a": ",", "\u201b": "'",
@@ -188,7 +198,7 @@ def build_pdf(title: str, body: str, out_path: str,
     lines = body.split("\n")
     i = 0
     while i < len(lines):
-        line = lines[i].rstrip()
+        line = _plain_if_unbalanced(lines[i].rstrip())
         if not line:
             doc.ln(3)
             i += 1

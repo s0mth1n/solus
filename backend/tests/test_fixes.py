@@ -8102,3 +8102,56 @@ def test_prose_that_names_a_flight_is_not_a_row():
     row = ("| 6E 6431 | IndiGo | 09:05 | 11:15 | 2h 10m | Non-stop | "
            "Rs 7,219 |")
     assert [r["flight"] for r in _rows(row)] == ["6E 6431"]
+
+
+def test_a_row_whose_duration_contradicts_its_own_times_is_refused():
+    """Live 12-10 (AD1): 07:30 to 09:40 printed as 2h 20m and 08:40 to
+    10:50 printed as 2h 15m. Two of five rows carried a duration that
+    belongs to another flight, and the row's own three fields prove it
+    with no page access at all."""
+    from solus.agent import _row_problems
+    ad1 = ("| IndiGo | 07:40 | 09:55 | 2h 15m | Rs 7,219 |\n"
+           "| SpiceJet | 07:30 | 09:40 | 2h 20m | Rs 6,619 |\n"
+           "| Air India | 08:40 | 10:50 | 2h 15m | Rs 7,899 |\n"
+           "| Air India | 08:45 | 11:10 | 2h 25m | Rs 8,099 |\n"
+           "| Akasa | 08:50 | 11:15 | 2h 25m | Rs 7,219 |\n")
+    why = _row_problems(ad1)
+    assert len(why) == 2, why
+    assert "SpiceJet" in why[0] and "2h 10m" in why[0], why[0]
+    assert "Air India" in why[1] and "2h 10m" in why[1], why[1]
+    # rows whose three fields agree are not refused, and an overnight
+    # sector still reads as its own length
+    assert _row_problems("| 6E 6431 | 12:10 | 14:25 | 2h 15m | "
+                         "Rs 12,273 |") == []
+    assert _row_problems("| AI 175 | 15:30 | 01:55 (+1) | 10h 25m | "
+                         "Rs 62,400 |") == []
+
+
+def test_a_whole_rupee_fare_written_out_to_the_paise_is_still_a_fare():
+    """aggregators print 15,625.00 for a whole rupee fare. Only real paise
+    make a fare unread, otherwise every row of a real page is pruned and
+    the document loses its flight numbers (live 12-10, the 051a98b
+    regression)."""
+    from solus.agent import _row_problems, _rows
+    row = "| 6E 6861 | 08:40 | 10:50 | 2h 10m | Rs 15,625.00 |"
+    assert [r["flight"] for r in _rows(row)] == ["6E 6861"]
+    assert not any("paise" in w for w in _row_problems(row))
+    paise = "| 6E 6191 | 08:50 | 11:15 | 2h 25m | Rs 5,683.09 |"
+    assert any("paise" in w for w in _row_problems(paise))
+
+
+def test_unbalanced_emphasis_prints_its_words_not_its_markers(tmp_path):
+    """Live 12-10: a prices disclaimer reached the page with its markers
+    visible. Emphasis that does not pair cannot be rendered, so the words
+    are printed without it."""
+    import subprocess
+    from solus import docgen
+    out = str(tmp_path / "d.pdf")
+    docgen.build_pdf("T", "Fares from the page.\n\n"
+                     "**Prices are subject to change and are not verified "
+                     "on the page\n\n**Balanced bold** stays.\n",
+                     out, log=lambda *a: None)
+    txt = subprocess.run(["pdftotext", "-layout", out, "-"],
+                         capture_output=True, text=True).stdout
+    assert "*" not in txt, txt
+    assert "Prices are subject to change" in txt

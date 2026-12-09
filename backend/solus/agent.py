@@ -13719,7 +13719,7 @@ def _row_fare(line: str):
     fares, and the "one flight number once" rule never fired)."""
     m = _ROW_FARE.search(line)
     if m:
-        if re.match(r"\.\d", line[m.end():m.end() + 3]):
+        if re.match(r"\.\d*[1-9]", line[m.end():m.end() + 4]):
             # a fare with paise in it is not a fare: no Indian domestic
             # fare carries decimals, so that shape is a converted or
             # estimated figure, not one read off a fare table (live
@@ -13737,7 +13737,7 @@ def _row_fare(line: str):
     return None
 
 
-_PAISE = re.compile(r"(?:\u20b9|rs\.?|inr)\s?\d[\d,]*\.\d{1,2}\b",
+_PAISE = re.compile(r"(?:\u20b9|rs\.?|inr)\s?\d[\d,]*\.\d*[1-9]\d?\b",
                     re.I)
 _STOP_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4}
 
@@ -13760,6 +13760,18 @@ def _row_stops(line: str):
 
 
 _SENTENCE = re.compile(r"[.!?]\s+[A-Z]")
+_ROW_DUR = re.compile(r"(?i)\b(\d{1,2})\s*h(?:ours?|rs?)?\s*(\d{1,2})?\s*m?"
+                      r"|\b(\d{1,3})\s*m(?:in)?\b")
+
+
+def _row_duration(line: str):
+    """The sector length a row states, in minutes, or None."""
+    for m in _ROW_DUR.finditer(line or ""):
+        if m.group(1) is not None:
+            return int(m.group(1)) * 60 + int(m.group(2) or 0)
+        if m.group(3) is not None:
+            return int(m.group(3))
+    return None
 
 
 _ROW_FILLER = frozenset("""am pm ist hrs hr h m min mins rs inr nonstop
@@ -13992,8 +14004,9 @@ def _row_problems(text: str, source: str = "") -> list[str]:
                    "does - that figure came from a conversion or an "
                    "estimate, not from a fare table. Use the whole-rupee "
                    "fare for that flight, or leave the row out")
-    if not rows:
-        return out
+    # no early return when there are no parsed rows: the row-shape checks
+    # below run on lines, and a document whose rows carry no flight number
+    # is exactly where a mis-attached duration hides (live 12-10, AD1)
     for r in rows:
         wrap = (r["arr"] - r["dep"]) % 1440
         # an overnight sector is real (22:00 to 00:20, and a long-haul
@@ -14007,6 +14020,32 @@ def _row_problems(text: str, source: str = "") -> list[str]:
                                     and wrap > 18 * 60 and not _nextday):
             out.append(f"{r['flight']} has an arrival at or before its "
                        f"departure ({r['line']})")
+    for ln in (text or "").splitlines():
+        # the row's own two times and its own duration must agree: they are
+        # three fields of one row, and when they disagree one of them
+        # belongs to another flight. Checkable with no page at all, and it
+        # caught two of five rows live (12-10, AD1). Runs on lines, not on
+        # parsed rows, because the live rows carried no flight number
+        if not _row_shaped(ln):
+            continue
+        ts = [(int(h) * 60 + int(mi)) for h, mi in _ROW_TIME.findall(ln)]
+        stated = _row_duration(ln)
+        if len(ts) < 2 or stated is None:
+            continue
+        block = (ts[1] - ts[0]) % 1440
+        if abs(block - stated) > 2:
+            fm = _FLIGHT_NO.search(ln)
+            name = (f"{fm.group(1)} {fm.group(2)}" if fm and
+                    fm.group(1) in _AIRLINE_BY_CODE
+                    else (ln.strip().strip("|").split("|")[0].strip()[:30]
+                          if "|" in ln else
+                          re.sub(r"\s+", " ", ln.strip())[:30]))
+            out.append(
+                f"{name}: {ts[0] // 60:02d}:{ts[0] % 60:02d} to "
+                f"{ts[1] // 60:02d}:{ts[1] % 60:02d} is "
+                f"{block // 60}h {block % 60:02d}m, but the row states "
+                f"{stated // 60}h {stated % 60:02d}m - one of those three "
+                "belongs to another flight. Correct the row or leave it out")
     seen = {}
     for r in rows:
         key = (r["dep"], r["arr"], r["fare"])
