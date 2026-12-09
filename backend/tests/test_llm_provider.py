@@ -407,3 +407,85 @@ def test_hedge_both_dead_walks_on_to_the_rest(tmp_path):
     assert out["content"] == "third answered"
     assert llm.last_served == "three"
     assert "one" in llm._down_reason and "two" in llm._down_reason
+
+
+def test_hedge_empty_winner_keeps_the_loser_in_the_chain(tmp_path):
+    """A hedge race whose winner answers EMPTY failed alone: the
+    cancelled loser stays in the chain. Live 12-09: nim-main streamed
+    17k reasoning chars and no content, the race consumed nim-skills
+    too, and a trivial front turn fell to the 120b vision model (45s)."""
+    import asyncio
+    import httpx
+    os.environ["K_THREE"] = "z"
+    cfg = Config(
+        telegram_token_env="T", allowed_users=[1],
+        providers=[
+            Provider(name="one", base_url="http://one.local/v1",
+                     api_key_env="K_ONE", model="m1"),
+            Provider(name="two", base_url="http://two.local/v1",
+                     api_key_env="K_TWO", model="m2"),
+            Provider(name="three", base_url="http://three.local/v1",
+                     api_key_env="K_THREE", model="m3"),
+        ],
+        data_dir=str(tmp_path),
+    )
+    llm = LLM(cfg)
+    llm.cfg.hedge_delay_s = 5
+    hits = []
+
+    async def handler(request):
+        hits.append(request.url.host)
+        if request.url.host == "one.local":
+            return httpx.Response(
+                200, text=_sse([{"content": ""}]),
+                headers={"content-type": "text/event-stream"})
+        if request.url.host == "two.local":
+            return httpx.Response(
+                200, text=_sse([{"content": "second"}]),
+                headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200, text=_sse([{"content": "third"}]),
+            headers={"content-type": "text/event-stream"})
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    out = asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                               hedge=True, _on_delta=lambda t: None))
+    assert out["content"] == "second"      # the race's loser serves
+    assert "three.local" not in hits
+
+
+def test_light_turn_suppresses_reasoning(tmp_path):
+    """A simple-tier (light) front call sends reasoning_effort none to a
+    provider that offers it: nemotron's thinking-ON default drowned a
+    one-line question in 27s of reasoning_content (live 12-09); with
+    none it answers in 0.3s. A non-light call leaves the default alone."""
+    import asyncio
+    import httpx
+    import json as _json
+    from solus.llm import FRONT_REASONING
+    cfg = Config(
+        telegram_token_env="T", allowed_users=[1],
+        providers=[Provider(name="one", base_url="http://one.local/v1",
+                            api_key_env="K_ONE", model="m1",
+                            reasoning_levels=["none", "low", "high"])],
+        data_dir=str(tmp_path),
+    )
+    llm = LLM(cfg)
+    bodies = []
+
+    async def handler(request):
+        bodies.append(_json.loads(request.content))
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "paris"},
+                                    "finish_reason": "stop"}],
+                       "usage": {"total_tokens": 3}})
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    tok = FRONT_REASONING.set(lambda t: None)
+    try:
+        asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                             light=True))
+        asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                             light=False))
+    finally:
+        FRONT_REASONING.reset(tok)
+    assert bodies[0].get("reasoning_effort") == "none"
+    assert "reasoning_effort" not in bodies[1]

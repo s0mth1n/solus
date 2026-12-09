@@ -646,8 +646,12 @@ class LLM:
         first VALID first byte wins, the loser is cancelled. Deltas buffer
         until the winner is known, so the app stream never doubles.
         Returns (out, winner) or None when neither answered in time (the
-        starters cool down; the caller walks on)."""
+        starters cool down; the caller walks on). When the race picked a
+        winner that then failed (died mid-stream or answered empty), the
+        loser is innocent - _hedge_failed names the winner so the caller
+        skips only it instead of both."""
         state = {"winner": None}
+        self._hedge_failed = None
         bufs: dict[str, list] = {}
 
         def mk(p):
@@ -739,9 +743,11 @@ class LLM:
         try:
             out = await tasks[w]
         except Exception:
+            self._hedge_failed = w
             return None            # winner died mid-stream: walk the chain
         if not (out.get("content") or "").strip() \
                 and not out.get("tool_calls"):
+            self._hedge_failed = w
             return None
         winner = p1 if w == p1.name else p2
         return self._succeed(winner, out, sends[w]), winner.name
@@ -759,17 +765,22 @@ class LLM:
         model id for it, that entry is tried first with that model id,
         the rest of the chain follows."""
         aux = (self.__dict__.get("_aux") or {}).get(task) if task else None
-        if aux and WORKER_PREF.get() is None:
-            t1, t2 = WORKER_PREF.set(aux["provider"]), WORKER_MODEL.set(
-                aux.get("model_id") or None)
-            try:
-                return await self._chat(messages, tools, max_tokens,
-                                        needs_vision, light, background,
-                                        _on_delta, hedge=hedge)
-            finally:
-                WORKER_PREF.reset(t1); WORKER_MODEL.reset(t2)
-        return await self._chat(messages, tools, max_tokens, needs_vision,
-                                light, background, _on_delta, hedge=hedge)
+        tok = LIGHT_TURN.set(light)
+        try:
+            if aux and WORKER_PREF.get() is None:
+                t1, t2 = WORKER_PREF.set(aux["provider"]), WORKER_MODEL.set(
+                    aux.get("model_id") or None)
+                try:
+                    return await self._chat(messages, tools, max_tokens,
+                                            needs_vision, light, background,
+                                            _on_delta, hedge=hedge)
+                finally:
+                    WORKER_PREF.reset(t1); WORKER_MODEL.reset(t2)
+            return await self._chat(messages, tools, max_tokens,
+                                    needs_vision, light, background,
+                                    _on_delta, hedge=hedge)
+        finally:
+            LIGHT_TURN.reset(tok)
 
     async def _chat(self, messages: list, tools: list | None = None,
                     max_tokens: int | None = None,
@@ -851,7 +862,13 @@ class LLM:
                                      messages, tools, cap0, _on_delta)
             if res is not None:
                 return res[0]
-            providers = providers[2:]
+            failed = getattr(self, "_hedge_failed", None)
+            if failed:
+                # the race's winner failed alone (empty answer, died
+                # mid-stream): the cancelled loser stays in the chain
+                providers = [p for p in providers if p.name != failed]
+            else:
+                providers = providers[2:]
             if not providers:
                 soonest = min(
                     self.cfg.providers,
@@ -926,9 +943,13 @@ class LLM:
                         last_err = rl
                         break
                     ra = getattr(rl, "retry_after", 0)
-                    if attempt == 0 and ra <= 5:
+                    if attempt == 0 and ra <= 5 and not LIGHT_TURN.get():
                         # transient 429: one bounded same-model retry
-                        # (2-5s) before cooling down and advancing
+                        # (2-5s) before cooling down and advancing. A
+                        # simple-tier turn never waits it out: the next
+                        # provider answers faster than the retry window
+                        # (live 12-09: zai overload 429s on the light
+                        # lane cost a retry + a second 429 every turn)
                         await asyncio.sleep(2 + random.random() * 3)
                         continue
                     wait = self._fail(p, "429", server_wait=ra)
@@ -1229,6 +1250,20 @@ class LLM:
             body["reasoning_effort"] = lvl
             if "openrouter" in (p.base_url or "").lower():
                 body["reasoning"] = {"effort": lvl}
+        elif LIGHT_TURN.get() and "none" in (p.reasoning_levels or []):
+            # a simple-tier turn never buys reasoning: nemotron's default
+            # is thinking-ON, and it can drown a one-line question in
+            # 10-30s of reasoning_content before the first content byte
+            # (live 12-09: 17k thinking chars / 27s on "when did the
+            # berlin wall fall?"; reasoning_effort "none" answers in
+            # 0.3s, verified against NIM)
+            body["reasoning_effort"] = "none"
+        elif LIGHT_TURN.get() and "api.z.ai" in (p.base_url or ""):
+            # GLM-4.5's documented thinking switch; the flash reserves
+            # stream 70-200 reasoning chunks for a one-line answer
+            # otherwise (live dogfood 12-09). NOT yet verified live:
+            # z.ai was 429-saturated at probe time
+            body["thinking"] = {"type": "disabled"}
 
     def _record_usage(self, p: Provider, out: dict, sent=None) -> None:
         u = out.get("usage") or {}
@@ -1787,6 +1822,8 @@ WORKER_LEVEL: contextvars.ContextVar = contextvars.ContextVar(
     "worker_level", default=None)      # sub-agent reasoning effort
 FRONT_REASONING: contextvars.ContextVar = contextvars.ContextVar(
     "solus_front_reasoning", default=None)
+LIGHT_TURN: contextvars.ContextVar = contextvars.ContextVar(
+    "solus_light_turn", default=False)   # a simple-tier (light) chat call
 
 
 class _EmptyCompletion(Exception):

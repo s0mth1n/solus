@@ -56,6 +56,7 @@ providers:
     context: 131072                        # trim oldest turns beyond this
     rpm: 35                                # headroom under the tier
     account: nim-personal                  # quota group: one 40 RPM tier per key
+    reasoning_levels: [none, low, medium, high]  # thinking ON by default; the simple tier sends none (12-09: 0.3s vs 27s)
     cooldown_429: 60
     timeout: 90
     first_byte_timeout: 12
@@ -67,6 +68,7 @@ providers:
     context: 131072
     rpm: 35
     account: nim-skills-test
+    reasoning_levels: [none, low, medium, high]
     cooldown_429: 60
     timeout: 90
     first_byte_timeout: 12

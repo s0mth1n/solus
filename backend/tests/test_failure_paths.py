@@ -479,3 +479,54 @@ def test_fast_blip_still_retries_in_place(tmp_path, monkeypatch):
     out = run(llm.chat(MSG))
     assert out["content"] == "second"
     assert calls["n"] == 2                  # fast blip: one retry, move on
+
+
+def test_light_lane_429_fails_over_at_once(tmp_path):
+    """A simple-tier (light) call never waits out a 429 retry window:
+    the next provider answers faster (live 12-09: zai overload 429s on
+    the light lane cost a 2-5s retry plus a second 429 every turn)."""
+    calls = {"n": 0}
+
+    def h429(req):
+        calls["n"] += 1
+        return httpx.Response(429, json={"error": {
+            "code": "1305", "message": "temporarily overloaded"}})
+
+    llm = make(tmp_path, [h429, ok("via chain")])
+    out = run(llm.chat(MSG, light=True))
+    assert out["content"] == "via chain"
+    assert calls["n"] == 1                  # no in-place retry, light lane
+
+
+def test_light_turn_disables_zai_thinking(tmp_path):
+    """GLM-4.5's documented thinking switch goes out on light calls to
+    z.ai-shaped providers; heavier calls leave the default alone."""
+    import json as _json
+    from solus.llm import FRONT_REASONING
+    bodies = []
+
+    def hcap(req):
+        bodies.append(_json.loads(req.content))
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "paris"},
+                         "finish_reason": "stop"}],
+            "usage": {"total_tokens": 3}})
+
+    os.environ["K_ZAIB"] = "k"
+    from solus.config import Config, Provider
+    cfg = Config(telegram_token_env="T", allowed_users=[1],
+                 providers=[Provider(
+                     name="zai", base_url="https://api.z.ai/api/paas/v4",
+                     api_key_env="K_ZAIB", model="glm-4.5-flash")],
+                 data_dir=str(tmp_path))
+    llm2 = LLM(cfg)
+    llm2._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: hcap(req)))
+    tok = FRONT_REASONING.set(lambda t: None)
+    try:
+        run(llm2.chat(MSG, light=True))
+        run(llm2.chat(MSG, light=False))
+    finally:
+        FRONT_REASONING.reset(tok)
+    assert bodies[0].get("thinking") == {"type": "disabled"}
+    assert "thinking" not in bodies[1]
