@@ -148,6 +148,8 @@ limits:
   history: 30
   shell_timeout: 120
   shell_mem_mb: 128                          # per-command RAM ceiling: one job's shell can never OOM the Nano (512 MB)
+  worker_process_mode: auto                  # on: every job is its own process (cwd its scratch, scrubbed env, pgroup kill on timeout); auto: on from ~1.5 GB RAM, off on the Nano
+  worker_mem_mb: 384                         # per-job process RAM ceiling in subprocess mode
   reminder_poll: 20
 
 # Optional: periodic self-review. Solus wakes, looks at tasks/reminders, and

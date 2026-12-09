@@ -755,6 +755,14 @@ class Store:
     def _open(self, path: str) -> None:
         raw = sqlite3.connect(path, check_same_thread=False)
         raw.row_factory = sqlite3.Row
+        try:
+            # worker subprocesses share this file: WAL so readers never
+            # block the writer, a busy timeout so a locked write retries
+            # instead of erroring the job
+            raw.execute("PRAGMA journal_mode=WAL")
+            raw.execute("PRAGMA busy_timeout=3000")
+        except sqlite3.Error:
+            pass
         self.db = _GuardedDB(raw, self)
         self.db.executescript(SCHEMA)
 

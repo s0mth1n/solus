@@ -17,6 +17,8 @@ import json
 import os
 import re
 import secrets
+import signal
+import sys
 import threading
 import time
 import types
@@ -317,6 +319,17 @@ def is_risky_shell(command: str) -> bool:
 
 
 UNCAPPED = 1_000_000     # semaphore size that stands for "no fixed cap"
+
+
+def _mem_total_mb() -> int:
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemTotal"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError):
+        pass
+    return 0
 
 
 def _sem(n: int) -> asyncio.Semaphore:
@@ -7817,9 +7830,14 @@ class Solus:
                     kw["max_steps"] = max_steps
                 if timeout is not None:
                     kw["timeout"] = cap
-                await asyncio.wait_for(
-                    self._worker_run(task_id, title, brief, **kw),
-                    timeout=cap + grace)
+                if self._worker_proc_on():
+                    # one job, one process: cwd its scratch, scrubbed
+                    # env, own session, pgroup kill on timeout
+                    coro = self._worker_subprocess(task_id, title, brief,
+                                                   max_steps=max_steps)
+                else:
+                    coro = self._worker_run(task_id, title, brief, **kw)
+                await asyncio.wait_for(coro, timeout=cap + grace)
         except asyncio.TimeoutError:
             self.trace("task_timeout", id=task_id, title=title)
             cur = self.store.task_get(task_id)
@@ -7874,6 +7892,138 @@ class Solus:
                 self._toolsets_set(task_id, None)
                 self._toolsets_rt_clear(task_id)
                 self._reduced_set(task_id, False)
+
+    def _worker_proc_on(self) -> bool:
+        """limits.worker_process_mode: on always, off never, auto when the
+        host can afford the extra process (~1.5 GB: the Nano stays
+        in-process)."""
+        mode = str(getattr(self.cfg, "worker_process_mode", "auto")).lower()
+        if mode == "on":
+            return True
+        if mode == "off":
+            return False
+        return _mem_total_mb() >= 1536
+
+    async def _worker_subprocess(self, task_id: int, title: str, brief: str,
+                                 max_steps: int = None) -> None:
+        """Run one job as its own python process. The child speaks the
+        same worker loop; its Telegram side effects arrive here as stdout
+        JSON lines and go through our tg, so reporting is unchanged."""
+        from . import config as configmod
+        from . import shellrun
+        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        os.makedirs(scratch, exist_ok=True)
+        env = shellrun.scrub_env()
+        for p in self.cfg.providers:
+            v = p.api_key()
+            if v:
+                env[p.api_key_env] = v   # the model keys the loop needs
+        env[self.cfg.telegram_token_env] = "worker-no-token"
+        env["SOLUS_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
+        env["PYTHONPATH"] = os.pathsep.join(   # the child imports solus
+            p for p in dict.fromkeys(sys.path) if p)
+        if max_steps is not None:
+            env["SOLUS_WORKER_MAX_STEPS"] = str(max_steps)
+        mem_mb = int(getattr(self.cfg, "worker_mem_mb", 384) or 384)
+
+        def _limits() -> None:
+            import resource
+            for which, soft in ((resource.RLIMIT_AS, mem_mb * 1024 * 1024),
+                                (resource.RLIMIT_CPU, 24 * 3600),
+                                (resource.RLIMIT_FSIZE, 256 * 1024 * 1024)):
+                try:
+                    cur, hard = resource.getrlimit(which)
+                    if hard != resource.RLIM_INFINITY:
+                        soft = min(soft, hard)
+                    resource.setrlimit(which, (soft, hard))
+                except (ValueError, OSError):
+                    pass
+            os.setsid()   # own group: the timeout kill gets its children too
+
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "solus.workerd", str(task_id),
+            cwd=scratch, env=env,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            preexec_fn=_limits)
+        self.trace("worker_proc_start", id=task_id, pid=proc.pid)
+        try:
+            while True:
+                line = await proc.stdout.readline()
+                if not line:
+                    break
+                try:
+                    evt = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                await self._relay_worker_event(task_id, evt)
+            try:
+                await asyncio.wait_for(proc.wait(), 30)
+            except asyncio.TimeoutError:
+                pass
+        finally:
+            if proc.returncode is None:
+                # cancelled (job timeout) or the child hung after closing
+                # stdout: kill the whole group so its shell children go too
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                await proc.wait()
+            err = (await proc.stderr.read()).decode("utf-8", "replace")
+            if err.strip():
+                self.trace("worker_proc_stderr", id=task_id,
+                           tail=err[-500:])
+        row = self.store.task_get(task_id)
+        if row is not None and row["status"] == "running":
+            # the child died before finishing (OOM kill, crash): fail it
+            # honestly through the same path a timeout uses
+            self.store.task_finish(task_id, "failed",
+                                   "the job's process died mid-run", [])
+            self._emit_app("task_status", id=task_id, status="failed")
+            await self.results.put({
+                "task_id": task_id, "ok": False,
+                "text": f"{title} stopped: its process died mid-run. "
+                        "Ask me to retry it.",
+                "files": []})
+
+    def _worker_cfg_path(self, configmod) -> str:
+        path = getattr(self.cfg, "_loaded_from", None)
+        if path and os.path.exists(path):
+            return path
+        # the running config never came from a file (tests, embedded):
+        # write the minimal yaml the child needs - env NAMES, never keys
+        return configmod.dump_for_worker(
+            self.cfg, os.path.join(self.cfg.data_dir, "worker_config.yaml"))
+
+    async def _relay_worker_event(self, task_id: int, evt: dict) -> None:
+        kind = evt.get("kind")
+        try:
+            if kind == "send":
+                await self.tg.send(evt.get("text") or "",
+                                   reply_to=evt.get("reply_to"))
+            elif kind == "doc":
+                await self.tg.send_document(evt.get("path") or "",
+                                            caption=evt.get("caption") or "")
+            elif kind == "photo":
+                await self.tg.send_photo(evt.get("path") or "",
+                                         caption=evt.get("caption") or "")
+            elif kind == "react":
+                await self.tg.react(evt.get("message_id"),
+                                    evt.get("emoji") or "\U0001f440")
+            elif kind == "edit":
+                await self.tg.edit_message(evt.get("message_id"),
+                                           evt.get("text") or "")
+            elif kind == "result":
+                res = evt.get("res")
+                if isinstance(res, dict) and res.get("task_id") is not None:
+                    await self.results.put(res)
+            elif kind in ("crash", "exit"):
+                self.trace("worker_proc_" + kind, id=task_id,
+                           **{k: v for k, v in evt.items() if k != "kind"})
+        except Exception as e:
+            self.trace("worker_relay_error", id=task_id, error=str(e)[:200])
 
     def _task_model_get(self, task_id: int):
         """The delegate-pinned provider entry for a task (None: the

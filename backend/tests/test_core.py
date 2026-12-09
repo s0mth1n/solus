@@ -138,6 +138,10 @@ def make_cfg(tmp_path, providers, **kw):
     # engine-mock tests hit their own fake, never the real ddgs/keenable
     kw.setdefault("web_search_ddgs_enabled", False)
     kw.setdefault("web_search_keenable_url", "")
+    # in-process workers by default in tests: the subprocess mode has its
+    # own suite (test_worker_process.py); these tests patch and order
+    # _worker_run, which a child process would bypass
+    kw.setdefault("worker_process_mode", "off")
     return Config(
         telegram_token_env="X", allowed_users=[1], providers=providers,
         data_dir=str(tmp_path), max_workers=2, reminder_poll=1,

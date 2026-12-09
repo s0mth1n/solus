@@ -138,6 +138,12 @@ class Config:
                                        # ~230 MB idle + ~180 MB/context, 700 MB
                                        # reserved); explicit >0 caps it. 0
                                        # effective = no browser (the Nano)
+    worker_process_mode: str = "auto"  # auto/off/on: a job runs as its own
+                                       # subprocess (cwd = its scratch, scrubbed
+                                       # env, own session + rlimits, pgroup kill
+                                       # on timeout). auto = on at >= ~1.5 GB
+                                       # RAM, off on the Nano (512 MB)
+    worker_mem_mb: int = 384           # RLIMIT_AS for the worker subprocess
     reminder_poll: int = 20
     timezone: str = "Asia/Calcutta"
     asr: Provider | None = None
@@ -392,6 +398,8 @@ def load(path: str) -> Config:
         shell_mem_mb=int(limits.get("shell_mem_mb", 256)),
         shell_env_pass=tuple(limits.get("shell_env_pass") or ()),
         browser_contexts_max=int(limits.get("browser_contexts_max", 0)),
+        worker_process_mode=str(limits.get("worker_process_mode", "auto")),
+        worker_mem_mb=int(limits.get("worker_mem_mb", 384)),
         reminder_poll=int(limits.get("reminder_poll", 20)),
         timezone=raw.get("timezone", "Asia/Calcutta"),
         asr=(Provider(**raw["asr"]) if raw.get("asr") else None),
@@ -439,4 +447,38 @@ def load(path: str) -> Config:
     except (OSError, ValueError):
         pass
     cfg.validate()
+    cfg._loaded_from = os.path.abspath(path)   # worker subprocesses reload it
     return cfg
+
+
+def dump_for_worker(cfg: "Config", path: str) -> str:
+    """Write the minimal yaml a worker subprocess needs when the running
+    config was not loaded from a file (tests, embedded): data dir, the
+    provider chain (names, urls, env NAMES - never key values) and the
+    worker knobs."""
+    lines = ["paths:",
+             f"  data: {cfg.data_dir}",
+             "telegram:",
+             "  enabled: true",
+             f"  token_env: {cfg.telegram_token_env}",
+             "  allowed_users: [1]",
+             "providers:"]
+    for p in cfg.providers:
+        lines.append(f"  - name: {p.name}")
+        lines.append(f"    base_url: {p.base_url}")
+        lines.append(f"    api_key_env: {p.api_key_env}")
+        lines.append(f"    model: {p.model}")
+        if p.max_tokens:
+            lines.append(f"    max_tokens: {p.max_tokens}")
+        if p.rpm:
+            lines.append(f"    rpm: {p.rpm}")
+        if p.account:
+            lines.append(f"    account: {p.account}")
+        if not p.enabled:
+            lines.append("    enabled: false")
+    lines += ["limits:",
+              f"  worker_max_steps: {cfg.worker_max_steps}",
+              f"  worker_timeout: {cfg.worker_timeout}"]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return path
