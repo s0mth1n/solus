@@ -9259,6 +9259,18 @@ class Solus:
         message (a model double-call) returns the first task. A toolsets
         pin only lands on a task this call creates; a deduped existing
         task keeps its own groups."""
+        _turn = (getattr(self, "_live_turn_text", "") or "").strip()
+        if _turn:
+            # a new ask never inherits a clock time from the one before it
+            # (live 12-09: "flights, send me a PDF" opened as "Flights at
+            # 9am IST in PDF", carrying the previous ask's time)
+            title, _c1 = _drop_inherited_time(title, _turn)
+            brief, _c2 = _drop_inherited_time(brief, _turn)
+            if _c1 or _c2:
+                self.trace("inherited_time_dropped", title=title[:60],
+                           n=_c1 + _c2)
+                if not (title or "").strip():
+                    title = _clean_title(_title_from(_turn)) or "task"
         if origin in self._cancelled_msgs:
             return -1
         if origin and not same_origin_ok:
@@ -14528,6 +14540,41 @@ def _claims_running(text: str) -> bool:
     'Nothing is running' and 'it finished already' are not claims."""
     m = _RUNNING_CLAIM.search(text or "")
     return bool(m) and not _NEGATED.search(text[:m.start() + 20])
+
+
+_CLOCK_TIME = re.compile(
+    r"(?i)(?<![\w:])(?:\d{1,2}(?::\d{2})?\s?(?:am|pm)|\d{1,2}:\d{2})"
+    r"(?:\s?(?:ist|gmt|utc|est|edt|pst|pdt|cet|bst|sgt|aest))?(?![\w:])")
+
+
+def _norm_time(s: str) -> str:
+    return re.sub(r"[\s.]", "", (s or "").lower())
+
+
+def _drop_inherited_time(text: str, turn: str) -> tuple:
+    """Cut every clock time the owner's current message never said. A
+    title or brief carrying one is quoting an earlier ask, not this one:
+    "flights, send me a PDF" became "Flights at 9am IST in PDF" on the
+    strength of the message before it."""
+    t = text or ""
+    if not t:
+        return t, 0
+    own = _norm_time(turn)
+    cut = 0
+
+    def _sub(m):
+        nonlocal cut
+        if _norm_time(m.group(0)) in own:
+            return m.group(0)
+        cut += 1
+        return ""
+
+    out = _CLOCK_TIME.sub(_sub, t)
+    if not cut:
+        return t, 0
+    out = re.sub(r"(?i)\s*\bat\s*(?=(?:in|for|on)\b|$)", " ", out)
+    out = re.sub(r"\s{2,}", " ", out).strip(" ,-")
+    return out, cut
 
 
 def _title_from(text: str) -> str:

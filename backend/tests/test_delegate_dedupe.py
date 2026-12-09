@@ -2385,3 +2385,23 @@ def test_a_generic_failure_names_the_work_instead_of_a_shrug(tmp_path):
     assert "something broke on my side" not in out.lower(), out
     assert "summarise the file solus66.log" in out, out
     assert "try it again" in out.lower(), out
+
+
+def test_a_new_ask_never_inherits_the_previous_asks_time(tmp_path):
+    from solus.agent import _drop_inherited_time
+    assert _drop_inherited_time(
+        "Flights at 9am IST in PDF", "flights, send me a PDF") == \
+        ("Flights in PDF", 1)
+    # positive control: the time he did say stays exactly as it was
+    assert _drop_inherited_time(
+        "Flights at 9am IST in PDF",
+        "flights at 9am IST, send me a PDF")[1] == 0
+    app, srv = make_app(tmp_path, [])
+    app._start_worker = lambda *a, **k: None      # no job: only the record
+    app._live_turn_text = "flights, send me a PDF"
+    run(app.delegate("Flights at 9am IST in PDF",
+                     "at 9am IST, send me a PDF", origin=None))
+    row = app.store.task_get(1)
+    srv.stop()
+    assert "9am" not in row["title"].lower(), row["title"]
+    assert "9am" not in (row["brief"] or "").lower(), row["brief"]
