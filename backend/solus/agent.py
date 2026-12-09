@@ -3579,6 +3579,7 @@ class Solus:
         except OSError:
             return
         if not text.strip():
+            self.trace("deliverable_ground_empty", id=task_id, path=str(path)[-40:])
             return
         notes = []
         low = text.lower()
@@ -3614,6 +3615,9 @@ class Solus:
                 notes.append("These figures come from third-party blogs and "
                              "roundups, not the provider's own docs.")
         if not notes:
+            self.trace("deliverable_ground_none", id=task_id,
+                       ledger=len(led), has_unverified="unverified" in low,
+                       urls=len(re.findall(r"https?://", text)))
             return
         try:
             with open(path, "a", encoding="utf-8") as fh:
@@ -12497,16 +12501,20 @@ def _file_gist(path: str) -> str:
             text = fh.read(20000)
     except OSError:
         return ""
-    items = []
-    for ln in text.splitlines():
-        ln = re.sub(r"^[\s#>*\-\d.)]+", "", ln).strip()
+    bullets, prose = [], []
+    for raw in text.splitlines():
+        ln = re.sub(r"^[\s#>*\-\d.)]+", "", raw).strip()
         if len(ln) < 8 or _FILE_TALK.search(ln) or ln.lower().startswith(
                 ("unverified:", "these figures")):
             continue
-        items.append(ln)
-        if len(items) == 3:
-            break
-    return "; ".join(items)[:110].rstrip(" ,;")
+        if re.match(r"^[\s#>*\-\d.)]", raw):
+            bullets.append(ln)
+        elif ln.endswith((".", ";", ":")) and len(ln.split()) >= 4:
+            prose.append(ln)      # a sentence, not a heading
+    items = [x.rstrip(" .;:,") for x in (bullets or prose)[:3]]
+    while items and len("; ".join(items)) > 110:
+        items.pop()          # never cut an item in half
+    return "; ".join(items)
 
 
 _BARE_DONE = re.compile(r"(?i)\b(done|ready|created|finished)\.?$")
@@ -13409,8 +13417,12 @@ _PAGE_ACT = re.compile(
     r"book|order|apply|check ?out|open|go to|visit)\b", re.I)
 _PAGE_OBJ = re.compile(
     r"\b(form|page|site|website|web ?page|login|account|app|checkout|"
-    r"cart|mail|email|inbox|gmail|bank|banking|statement|balance|"
-    r"portal|dashboard)\b|https?://|www\.|\.(com|org|net|in|io)\b", re.I)
+    r"cart|mail|email|inbox|gmail|statement|balance)\b"
+    # a place noun needs a possessive or an online qualifier, or "book a
+    # table at the bank street cafe" becomes a login job
+    r"|\b(?:my|the online|online)\s+(?:bank|banking|bank account|"
+    r"dashboard|portal)\b|https?://|www\.|\.(com|org|net|in|io)\b",
+    re.I)
 _DONE_CLAIM = re.compile(
     r"\b(filled|submitted|clicked|opened|logged in|signed in|signed up|"
     r"registered|booked|ordered|completed|entered|selected|done|all set|"

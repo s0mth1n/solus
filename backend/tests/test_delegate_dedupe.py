@@ -1588,3 +1588,36 @@ def test_next_weekday_matches_the_calendar_for_every_day():
         assert got == expect, (day, got, expect)
         assert date(2026, 12, int(got.split()[0])).strftime("%A").lower() \
             == day
+
+
+def test_the_whats_inside_line_is_a_short_item_list(tmp_path):
+    """Dogfood 12-09: the gist listed headings and a sentence and ended
+    "toss.."."""
+    from solus.agent import _file_gist
+    f = tmp_path / "c.txt"
+    f.write_text("Moving house checklist\n\n"
+                 "This guide covers the two weeks before the move.\n\n"
+                 "- Book the van two weeks ahead\n"
+                 "- Cancel the broadband on the day you leave.\n"
+                 "- Pack the kitchen last; toss anything expired.\n",
+                 encoding="utf-8")
+    g = _file_gist(str(f))
+    assert g.startswith("Book the van"), g
+    assert "Moving house checklist" not in g and "guide covers" not in g
+    assert len(g) <= 110 and not g.endswith((".", ".."))
+    # every item it does show is a whole one, never cut mid-word
+    full = {"Book the van two weeks ahead",
+            "Cancel the broadband on the day you leave",
+            "Pack the kitchen last; toss anything expired"}
+    assert set(g.split("; ")) <= full, g
+
+
+def test_a_place_noun_does_not_make_an_ordinary_ask_a_login_job():
+    """"book a table at the bank street cafe" and "order a coffee, i'm at
+    the bank" must never start a login job."""
+    from solus.agent import _is_page_action_request as f
+    assert not f("book a table at the bank street cafe")
+    assert not f("order a coffee, i'm at the bank")
+    assert not f("check my email for the invoice")
+    assert f("log into my bank account and tell me my balance")
+    assert f("login to gmail and read my mail")
