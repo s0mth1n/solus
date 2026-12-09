@@ -2098,3 +2098,56 @@ def test_a_route_or_fare_with_no_origin_is_never_quoted(tmp_path):
     plain = "DEL is Delhi and BOM is Mumbai."
     assert app._back_flight_origin(plain, "what does DEL mean") == plain
     srv.stop()
+
+
+def test_the_memory_answer_wins_every_time_not_sometimes(tmp_path):
+    """REG-3 live 12-09: the same two asks answered from memory on one head
+    and with a routes essay on the next, because the model was racing the
+    branch."""
+    d = tmp_path / "reg3"
+    d.mkdir(parents=True, exist_ok=True)
+    app, srv = make_app(d, {"front": [{"content": "Air India NY-DEL at USD "
+                                                  "1,489 and more routes."}] * 20,
+                            "memory": [{"content": "NOTHING"}] * 20})
+    app.store.remember("fact",
+                       "the delhi flight is on Monday 14 Dec 2026",
+                       source="chat", log_action=False)
+
+    async def go():
+        for _ in range(3):
+            await app.handle({"text": "when is my flight to delhi",
+                              "message_id": 1})
+            await asyncio.sleep(0.1)
+
+    run(go())
+    srv.stop()
+    answers = [b for k, b in app.tg.sent if k == "text"]
+    assert len(answers) == 3, answers
+    for a in answers:
+        assert "Monday 14 Dec 2026" in a, a
+        assert "NY-DEL" not in a and "1,489" not in a, a
+    assert not app.store.tasks(), "a memory question started a job"
+
+
+def test_opening_one_named_url_reports_the_failure(tmp_path, monkeypatch):
+    """Live 12-09: "open http://nonexistent-host-xyz.invalid/ and tell me
+    what it says" delegated to a worker and came back with nothing."""
+    import solus.tools as T
+
+    async def boom(url, ctx, app):
+        return "error: could not reach host"
+
+    monkeypatch.setattr(T, "open_url", boom)
+    app, srv = make_app(tmp_path, {"front": [{"content": "researching"}] * 4})
+
+    async def go():
+        await app.handle({"text": "open http://nonexistent-host-xyz.invalid/ "
+                                  "and tell me what it says", "message_id": 1})
+        await asyncio.sleep(0.4)
+
+    run(go())
+    srv.stop()
+    sent = " ".join(_texts(app))
+    assert "did not load" in sent.lower(), sent
+    assert "nonexistent-host-xyz.invalid" in sent, sent
+    assert not app.store.tasks(), "a single URL was delegated"

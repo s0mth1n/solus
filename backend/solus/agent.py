@@ -5529,17 +5529,25 @@ class Solus:
             _subj = (_DAY_QUESTION.match(text).group(1) or "").strip(" ?.!,")
             if _subj.lower() not in ("it", "today", "it today", "the day") \
                     and not re.search(r"(?i)\b(?:day|date|time)\b", _subj):
-                mid = item.get("message_id")
                 row = _stored_day_row(self.store, _subj)
-                out = (f"You told me {row}." if row else
-                       f"I don't have a day stored for {_subj}. Tell me the "
-                       "day and I'll note it.")
-                self.store.add_message(CHAT_SESSION, "user", text)
-                self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
-                self.trace("day_question_plain", found=bool(row),
-                           subj=_subj[:40])
-                return True
+                out = ""
+                if row:
+                    out = f"You told me: {row}."
+                elif _DATED_THING.search(_subj) \
+                        and not _rows_mention(self.store, _subj):
+                    # a dated thing he mentioned: answer plainly, never
+                    # research it (REG-3, live 12-09, came back as a
+                    # routes-and-frequencies essay)
+                    out = (f"I don't have a day stored for {_subj}. Tell me "
+                           "the day and I'll note it.")
+                if out:
+                    mid = item.get("message_id")
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", out)
+                    await self.tg.send(out, reply_to=mid)
+                    self.trace("day_question_plain", found=bool(row),
+                               subj=_subj[:40])
+                    return True
         if isinstance(text, str) and _book_order_ask(text):
             # a booking or ordering ask is an action ask: one short
             # question, never a research essay with an invented venue
@@ -12358,6 +12366,11 @@ _TIME_LIKE = re.compile(
     r"\d{1,2}\s*(?:am|pm))$")
 
 
+_OPEN_URL_ASK = re.compile(
+    r"(?i)^\s*(?:open|fetch|load|read|check|visit|go to)\s+"
+    r"(https?://[^\s]+)")
+
+
 def _place_from(text: str) -> str:
     """The place he named, if he named one. A time is never a place
     (research loop, 12-09: "book a table for 4 at 7pm" asked "Which 7pm
@@ -14423,8 +14436,14 @@ def _owner_safe_failure(failed: str) -> str:
 
 
 _DAY_QUESTION = re.compile(
-    r"(?i)^\s*what\s+(?:day|date)\s+(?:is|was|will|does)\s+"
-    r"(.+?)\s*[?.!]*$")
+    r"(?i)^\s*(?:what\s+(?:day|date)\s+(?:is|was|will|does)|"
+    r"when\s+(?:is|was|are|were|will|does|do))\s+(.+?)\s*[?.!]*$")
+_DATED_THING = re.compile(
+    r"(?i)\b(?:flight|flights|train|trip|shoot|meeting|appointment|"
+    r"delivery|exam|interview|wedding|party|moving|deadline|visit|"
+    r"checkup|class|call)\b")
+_SUBJ_NOISE = frozenset("""flight flights trip train my the a an is was are were
+will does do to for on in at of about that this his her their it""".split())
 
 
 _FLIGHT_ROUTE = re.compile(
@@ -14461,13 +14480,32 @@ def _origin_known(text: str, store=None) -> bool:
     return False
 
 
+def _rows_mention(store, subject: str) -> bool:
+    """True when a live row talks about this subject at all, day or not."""
+    words = [w for w in re.findall(r"[a-z0-9]+", (subject or "").lower())
+             if len(w) > 2 and w not in _SUBJ_NOISE]
+    if not words:
+        return False
+    try:
+        rows = store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL"
+            " ORDER BY id DESC LIMIT 200").fetchall()
+    except Exception:
+        return False
+    for r in rows:
+        toks = re.findall(r"[a-z0-9]+", (r["text"] or "").lower())
+        if all(w in toks for w in words):
+            return True
+    return False
+
+
 def _stored_day_row(store, subject: str) -> str:
     """The one live row about this subject that names a day or a date, if
     there is one. A question about a day he mentioned is answered from
     memory, never by a research job (dogfood 12-09: "what day is the delhi
     flight" produced flight options for an origin he never gave)."""
     words = [w for w in re.findall(r"[a-z0-9]+", (subject or "").lower())
-             if len(w) > 2]
+             if len(w) > 2 and w not in _SUBJ_NOISE]
     if not words:
         return ""
     try:
