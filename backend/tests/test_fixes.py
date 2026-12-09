@@ -8155,3 +8155,62 @@ def test_unbalanced_emphasis_prints_its_words_not_its_markers(tmp_path):
                          capture_output=True, text=True).stdout
     assert "*" not in txt, txt
     assert "Prices are subject to change" in txt
+
+
+def test_the_document_figure_check_counts_money_not_clock_times(tmp_path):
+    """Live 12-10: doc_figures_unread ['12:30','8:15'] refused a Pune to
+    Delhi document whose longest sector was 2h 25m. A clock time is not a
+    figure: a row's times are matched against the source row, and its
+    duration against its own times."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Flights Pune to Delhi 9am IST",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "IndiGo 6E 6431 departs 12:30 arrives 14:45 "
+                           "Rs 12,273"}]
+    out = tools._pdf({"title": "Flights Pune to Delhi",
+                      "filename": "f.pdf",
+                      "body": "| 6E 6431 | 12:30 | 14:45 | 2h 15m | "
+                              "Rs 12,273 |\n"}, ctx, app)
+    srv.stop()
+    assert not out.startswith("error"), out
+    # an invented fare is still refused
+    ctx2 = tools.ToolContext(app.cfg, app.store)
+    ctx2.task_id = tid
+    ctx2.searches = 1
+    ctx2.ledger = ctx.ledger
+    out2 = tools._pdf({"title": "Flights Pune to Delhi",
+                       "filename": "g.pdf",
+                       "body": "| 6E 6431 | 12:30 | 14:45 | 2h 15m | "
+                               "Rs 29,650 |\n"}, ctx2, app)
+    # an invented fare is still refused, by the row guard or the figure
+    # guard, whichever sees it first
+    assert out2.startswith("error") and "29650" in out2.replace(",", ""), out2
+
+
+def test_the_last_bounce_says_it_is_the_last(tmp_path):
+    """a bounce that read like every other one sent the worker back to
+    searching, and the run was still going five minutes later (live
+    12-10). The second bounce names itself as the last attempt."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Flights Pune to Delhi 9am IST",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "IndiGo 6E 6431 12:30 14:45 2h 15m Rs 12,273"}]
+    args = {"title": "Flights Pune to Delhi", "filename": "h.pdf",
+            "body": "| 6E 6431 | 12:30 | 14:45 | 2h 15m | Rs 29,650 |\n"}
+    first = tools._pdf(args, ctx, app)
+    assert first.startswith("error") and "last attempt" not in first, first
+    second = tools._pdf(args, ctx, app)
+    assert "last attempt" in second, second
+    # the third call builds: the cap never costs the document
+    assert not tools._pdf(args, ctx, app).startswith("error")
+    srv.stop()

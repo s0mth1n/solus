@@ -2106,6 +2106,14 @@ class _Bounce:
                            why=str(msg)[:80])
         except Exception:
             pass
+        if self.ctx.doc_bounces >= self.CAP:
+            # the last bounce names itself as the last: a bounce that reads
+            # like every other one sent the worker back to searching, and
+            # the run was still going five minutes later (live 12-10)
+            return (str(msg).rstrip() + " This is the last attempt on this "
+                    "document: call pdf once more with the rows you can "
+                    "verify. Anything you cannot verify is left out and the "
+                    "document says so in one line.")
         return msg
 
 
@@ -2229,7 +2237,10 @@ def _pdf(args, ctx, app):
             _n = int(_h) % 12 + (12 if _ap.lower() == "pm" else 0)
             _ask_hours.append(f"{_n}:{_mi or '00'}")
         _ask_src = "\n".join([_src, brief or "", " ".join(_ask_hours)])
-        _absent_n = _absent(body, _ask_src)
+        # money and flight numbers only: a clock time is the row model's
+        # to verify, and counting it refused every flight document (live
+        # 12-10: doc_figures_unread ['12:30', '8:15'])
+        _absent_n = _absent(body, _ask_src, money_only=True)
         if _absent_n:
             # the document's own figures, not just the answer's: a pdf
             # priced 29,650 on a route every other run put at 7,219-8,097

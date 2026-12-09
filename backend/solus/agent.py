@@ -14158,13 +14158,31 @@ def _row_problems(text: str, source: str = "") -> list[str]:
     return out[:6]
 
 
-def _absent_from(text: str, source: str) -> list[str]:
+def _money_and_flights(text: str) -> list[str]:
+    """The figures a document must have read: money and flight numbers.
+    A clock time is not a figure, and neither is a sector length: a row's
+    times are matched against the source row and its duration against its
+    own times, so a document-level check that counts them refuses every
+    flight document it is given (live 12-10: doc_figures_unread
+    ['12:30', '8:15'] on a Pune to Delhi flight, on a run that then never
+    converged)."""
+    out = list(_claims(text))
+    for m in _FLIGHT_NO.finditer(text or ""):
+        if m.group(1) in _AIRLINE_BY_CODE:
+            v = f"{m.group(1)} {m.group(2)}"
+            if v not in out:
+                out.append(v)
+    return out
+
+
+def _absent_from(text: str, source: str, money_only: bool = False) -> list[str]:
     """Numbers the text states that the source does not: the answer and
     the document must come from the same rows."""
     src = re.sub(r"\s+", "", (source or "").lower())
-    src_nums = set(_doc_numbers(source))
+    _nums = _money_and_flights if money_only else _doc_numbers
+    src_nums = set(_nums(source))
     out = []
-    for v in _doc_numbers(text):
+    for v in _nums(text):
         if v in src_nums:
             continue
         if re.sub(r"\s+", "", v.lower()) in src:
