@@ -5,6 +5,7 @@ import sys, os
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_core import make_app, run  # noqa: E402
+from test_pdf_gate import _drain, _texts  # noqa: E402
 
 
 def _app(tmp_path):
@@ -121,3 +122,27 @@ def test_front_write_after_delegate_blocked(tmp_path):
     out = run(app._front_tool_inner(call))
     assert "delegated" in out, out
     srv.stop()
+
+
+def test_email_delegate_steered_to_a_draft(tmp_path):
+    # captest16 E1: three prompt rules lost to first-move-delegate; the
+    # tool itself refuses an email-send delegation and steers the front
+    # to write the draft
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task",
+                             {"title": "Email Imran about invoice",
+                              "brief": "Send an email to Imran telling him "
+                                       "the invoice went out"})]},
+            {"content": "Here's a draft you can send: Subject: Invoice "
+                        "sent - the invoice went out today."},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    run(_drain(app, lambda: any(
+        "draft" in t.lower() for t in _texts(app))))
+    srv.stop()
+    assert not app.store.tasks()                      # no task was created
+    assert any("draft" in t.lower() for t in _texts(app))
+    assert not any("i've sent" in t.lower() or "i have sent" in t.lower()
+                   for t in _texts(app))

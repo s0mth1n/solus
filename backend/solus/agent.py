@@ -7308,6 +7308,21 @@ class Solus:
         if name == "delegate_task":
             title = _clean_title(args.get("title") or "")
             brief = args.get("brief", "")
+            if re.search(r"(?i)\be[ -]?mail\b", f"{title} {brief}") \
+                    and re.search(r"(?i)\b(send|draft|write|let .{0,20}know|"
+                                  r"tell|inform|notify|mail)\b",
+                                  f"{title} {brief}"):
+                # no email account exists at any layer: a delegated email
+                # task can only wander and fail (captest16 E1 live: three
+                # prompt rules lost to first-move-delegate). The tool
+                # itself steers the front to write the draft.
+                self.trace("delegate_email_steered")
+                return ("not delegated: Solus has no email account and no "
+                        "send tool, so a worker cannot send it either. "
+                        "Write the email draft YOURSELF in your reply now "
+                        "- subject and body, plainly marked as a draft he "
+                        "can copy and send - and never claim anything was "
+                        "sent.")
             if not title or title.strip().lower() == "task":
                 # never ship the literal fallback: derive from his words
                 title = _clean_title(_title_from(brief or _TURN_TEXT.get()
