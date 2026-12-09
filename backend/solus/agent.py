@@ -5229,6 +5229,16 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        if _UNDO_PLAIN.match(text):
+            act = self.store.action_last(900)
+            mid = item.get("message_id")
+            line = self._undo_action(act) if act \
+                else "Nothing recent to undo."
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self.tg.send(line, reply_to=mid)
+            self.trace("undo_plain", kind=(act or {}).get("kind", ""))
+            return True
         if _FOLLOWUP_PLAIN.match(text) and not _URL_RE.search(text):
             # BC-33 live (dogfood 12-09): the link was saved, then "u know
             # what to do" answered "I'm ready when you are. What's on your
@@ -5353,6 +5363,8 @@ class Solus:
                             "UPDATE memory SET superseded_by=? WHERE "
                             "id=?", (cur.lastrowid, row["id"]))
                         self.store.db.commit()
+                        self.store.action_log("memory_edit",
+                                              cur.lastrowid, str(row["id"]))
                         line = f"Done - it now reads: {newtext}."
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
@@ -5428,6 +5440,10 @@ class Solus:
                             "UPDATE reminders SET due=? WHERE id=?",
                             (due, row["id"]))
                     self.store.db.commit()
+                    self.store.action_log(
+                        "schedule_move" if row.get("_kind") == "schedule"
+                        else "reminder_move", row["id"],
+                        str(int(row["due"])))
                     line = ("Done - '" + _clip(row["text"], 40)
                             + "' now fires "
                             + _tz_dt(due, self.cfg.timezone).strftime(
@@ -6853,7 +6869,7 @@ class Solus:
                 reply = self._back_reminder_claim(reply)
                 reply = self._back_unverified_limits(reply)
                 reply = self._back_rule_clash(reply, text)
-                reply = self._back_ruled_out(reply)
+                reply = self._strip_injected(reply)
             failed = getattr(self, "_approved_tool_failure", None)
             # consume it: surfaced or not, it belongs to THIS turn's tool
             # call - left set it leaks into every later reply (parent
@@ -7116,6 +7132,79 @@ class Solus:
         r"\b(book|booking|schedule|set up|arrange|reserve|call|meet)\b",
         re.I)
 
+    def _undo_action(self, act: dict) -> str:
+        """Reverse the newest owner-visible change, whatever it was."""
+        kind = act.get("kind") or ""
+        ref = act.get("ref_id")
+        note = act.get("note") or ""
+        line = "I could not undo that one."
+        try:
+            if kind == "constraint":
+                row = self.store.constraint_get(ref) or {}
+                self.store.constraint_remove(ref, owner=True)
+                line = ("Undone - that rule is gone: '"
+                        + _clip(row.get("text", ""), 60) + "'.")
+            elif kind == "reminder":
+                row = self.store.db.execute(
+                    "SELECT text FROM reminders WHERE id=?",
+                    (ref,)).fetchone()
+                if row:
+                    self.store.db.execute(
+                        "DELETE FROM reminders WHERE id=?", (ref,))
+                    self.store.db.commit()
+                    line = ("Undone - I removed the reminder '"
+                            + _clip(row["text"], 60) + "'.")
+                else:
+                    line = "That reminder is already gone."
+            elif kind == "schedule":
+                row = self.store.schedule_get(ref) or {}
+                self.store.schedule_delete(ref)
+                line = ("Undone - I removed the scheduled task '"
+                        + _clip(row.get("text", ""), 60) + "'.")
+            elif kind == "memory":
+                row = self.store.db.execute(
+                    "SELECT text FROM memory WHERE id=?", (ref,)).fetchone()
+                if row:
+                    self.store.db.execute(
+                        "UPDATE memory SET superseded_by=0 WHERE id=?",
+                        (ref,))
+                    self.store.db.commit()
+                    line = ("Undone - I forgot: '"
+                            + _clip(row["text"], 60) + "'.")
+                else:
+                    line = "That note is already gone."
+            elif kind == "memory_edit":
+                old = int(note or 0)
+                self.store.db.execute(
+                    "UPDATE memory SET superseded_by=0 WHERE id=?", (ref,))
+                if old:
+                    self.store.db.execute(
+                        "UPDATE memory SET superseded_by=NULL WHERE id=?",
+                        (old,))
+                self.store.db.commit()
+                line = "Undone - the note reads the way it did before."
+            elif kind in ("reminder_move", "schedule_move"):
+                old_due = float(note or 0)
+                if kind == "reminder_move":
+                    self.store.db.execute(
+                        "UPDATE reminders SET due=? WHERE id=?",
+                        (old_due, ref))
+                else:
+                    self.store.db.execute(
+                        "UPDATE schedules SET next_due=? WHERE id=?",
+                        (old_due, ref))
+                self.store.db.commit()
+                line = ("Undone - it fires "
+                        + _tz_dt(old_due, self.cfg.timezone).strftime(
+                            "%a %-I:%M %p") + " again.")
+        except Exception as e:
+            self.trace("undo_failed", kind=kind, err=str(e)[:80])
+        try:
+            self.store.action_done(act["id"])
+        except Exception:
+            pass
+        return line
+
     def _back_unverified_limits(self, reply: str) -> str:
         """BC-09 live (dogfood 12-09): a reply claimed Groq's "quota
         resets monthly" with nothing behind it - Groq limits are per
@@ -7129,8 +7218,8 @@ class Solus:
             return reply
         kept = [s for s in sents if not _LIMIT_CLAIM.search(s)]
         out = " ".join(kept).strip()
-        line = ("I have not checked the current rate limits this turn - "
-                "treat those numbers as unverified.")
+        line = ("I have not checked the current limits, tiers or prices "
+                "this turn - treat them as unverified.")
         self.trace("limit_claim_stripped", n=len(bad))
         return (out + " " + line).strip() if out else line
 
@@ -7172,23 +7261,23 @@ class Solus:
                     f"says: {_clip(rt, 70)}. {alts[0]} or {alts[1]} instead?")
         return reply
 
-    def _back_ruled_out(self, reply: str) -> str:
-        """A reply that still names something he ruled out says so
-        instead of quietly recommending it."""
+    _INJECTED_TEXT = re.compile(
+        r"\bruled out by him\b|\bis ruled out on your side\b"
+        r"|\bleave it out of the pick\b", re.I)
+
+    def _strip_injected(self, reply: str) -> str:
+        """Injected memory is CONTEXT the model reads, never text it may
+        say back (dogfood 12-09: the ruled-out note was spoken to him in
+        the remember ack and in a BC-09 answer). Any sentence carrying the
+        injected wording is removed from a reply."""
         if not reply:
             return reply
-        ruled = self._ruled_out()
-        if not ruled:
+        sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
+        kept = [s for s in sents if not self._INJECTED_TEXT.search(s)]
+        if len(kept) == len(sents):
             return reply
-        low = reply.lower()
-        hit = [w for w in sorted(ruled)
-               if re.search(r"\b" + re.escape(w) + r"\b", low)]
-        if not hit:
-            return reply
-        self.trace("ruled_out_named", names=",".join(hit)[:60])
-        return reply.rstrip() + (
-            "\n\nOne correction: " + ", ".join(w.title() for w in hit)
-            + " is ruled out on your side - leave it out of the pick.")
+        self.trace("injected_text_stripped", n=len(sents) - len(kept))
+        return " ".join(kept).strip()
 
     def _front_messages(self, user_content) -> list:
         mem = self.store.memory_dump(15)
@@ -8146,6 +8235,13 @@ class Solus:
         ctx.enabled_toolsets = en if en is not None \
             else tools.front_default_toolsets()
         ctx.disabled_toolsets = getattr(fc, "disabled_toolsets", None)
+        if name == "web_search":
+            # N3 edge (dogfood 12-09): a bare URL in the ask went to
+            # web_search as the query, so the page was never really
+            # fetched. A URL is a fetch.
+            _q = str((args or {}).get("query") or "").strip()
+            if re.fullmatch(r"https?://\S+", _q):
+                name, args = "web_fetch", {"url": _q}
         out = await tools.run_tool(name, args, ctx, app=self)
         if name in ("web_search", "web_fetch"):
             self._searched_this_turn = True
@@ -10632,7 +10728,14 @@ _CLAIM_CANCEL = re.compile(
 _LIMIT_CLAIM = re.compile(
     r"\b(quota|rate.?limits?|requests? per (?:minute|day|month)|"
     r"resets? (?:daily|monthly|weekly|hourly|every)|tokens? per "
-    r"(?:minute|second|day)|per minute|per day|per month)\b", re.I)
+    r"(?:minute|second|day)|per minute|per day|per month)\b"
+    # dogfood 12-09: the answer justified its pick with "unlimited
+    # messages, no daily cap" - invented. A tier, plan, price or cap
+    # claim needs a search in the same turn, like a rate limit does.
+    r"|\b(unlimited|no (?:daily |monthly )?cap|free tier|free plan|"
+    r"paid plan|pricing|costs? \$|\$\d|\u20b9\d|\d+\s*(?:requests|"
+    r"messages|calls|tokens)\s*(?:a|per)\s*(?:day|month|minute))\b",
+    re.I)
 
 
 _CHECK_BACK = re.compile(
@@ -11003,7 +11106,16 @@ _REC_BRIEF = (
 _HOSTED_RULE = (
     " This is a hosted service, tier or API question: local runtimes that "
     "run on his own machine (Ollama, LM Studio, llama.cpp) are out of scope "
-    "and must not appear anywhere in the answer.")
+    "and must not appear anywhere in the answer, and neither is a consumer "
+    "chat product (ChatGPT, the Gemini app, Claude.ai): those are apps, not "
+    "hosted API tiers. The pick must be something he can call from code.")
+
+# N10 (captest13): "undo that" undid the standing rule instead of the last
+# action. Only the bare form is deterministic; "undo the rule" stays with
+# the model, which can see which rule he means.
+_UNDO_PLAIN = re.compile(
+    r"^\s*(?:undo|revert)\s*(?:that|it|this)?\s*(?:please)?\s*[.!]?\s*$",
+    re.I)
 
 _URL_RE = re.compile(r"https?://\S+")
 # words that turn a pasted link into a request for work, so the link is

@@ -1596,7 +1596,7 @@ async def _web_search_inner(args, ctx, app):
     return prefix + res
 
 
-_FETCH_DEADLINE = 45.0          # whole call, retries included
+_FETCH_DEADLINE = 25.0          # whole call, retries included
 
 
 async def _web_fetch(args, ctx, app):
@@ -1613,7 +1613,7 @@ async def _web_fetch(args, ctx, app):
         # the retries stack on top. One wall-clock deadline ends the call
         # with a plain failure instead of a silent wait.
         r = await asyncio.wait_for(
-            _get_with_retry(args["url"], timeout=40),
+            _get_with_retry(args["url"], timeout=20),
             timeout=_FETCH_DEADLINE)
     except (asyncio.TimeoutError, TimeoutError):
         return (f"error: that page did not answer within "

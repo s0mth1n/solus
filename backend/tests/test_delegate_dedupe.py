@@ -774,8 +774,11 @@ def test_ruled_out_providers_are_injected_and_never_led_with(tmp_path):
         "which free llm tier is best for me")[0]["content"]
     srv.stop()
     assert "Ruled out by him" in system and "gemini" in system
-    out = app._back_ruled_out("Gemini AI Studio is the best free tier.")
-    assert out.endswith("leave it out of the pick.")
+    # the injected wording is context, never something he can be told
+    leaked = ("Gemini is the pick. Ruled out by him: gemini - leave it "
+              "out of the pick.")
+    assert app._strip_injected(leaked) == "Gemini is the pick."
+    assert app._strip_injected("Groq is the pick.") == "Groq is the pick."
 
 
 def test_front_prompt_names_one_pick_and_sources_model_facts(tmp_path):
@@ -818,7 +821,7 @@ def test_a_rate_limit_claim_without_a_search_is_not_sent(tmp_path):
     srv.stop()
     assert "resets monthly" not in out
     assert "Ollama runs locally." in out
-    assert "not checked the current rate limits" in out
+    assert "not checked the current limits" in out
     # a searched turn keeps its claim
     app._searched_this_turn = True
     assert app._back_unverified_limits(
@@ -842,3 +845,68 @@ def test_a_which_is_best_ask_goes_to_a_pick_shaped_task(tmp_path):
     assert "ONE named pick" in brief
     assert "Ollama" in brief and "out of scope" in brief
     assert "web_search" in brief
+
+
+def test_undo_that_reverses_the_last_action_not_a_standing_rule(tmp_path):
+    """N10 (captest13): "undo that" undid the standing rule instead of the
+    last action, and said "Got it" first. It now reverses the newest thing
+    he can see, and says which."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    app.store.constraint_add("never book calls on Fridays")
+    rid = app.store.reminder_add(time.time() + 3600, "call the bank")
+    run(app._plain_command("undo that", {"message_id": 1}))
+    out = app.tg.sent[-1][1]
+    srv.stop()
+    assert "got it" not in out.lower()
+    assert "call the bank" in out
+    assert app.store.db.execute(
+        "SELECT 1 FROM reminders WHERE id=?", (rid,)).fetchone() is None
+    assert any("Fridays" in c["text"] for c in app.store.constraints())
+
+    # a second undo takes the rule back
+    app.tg.sent.clear()
+    run(app._plain_command("undo that", {"message_id": 2}))
+    out2 = app.tg.sent[-1][1]
+    assert "rule is gone" in out2
+    assert app.store.constraints() == []
+
+    # and with nothing left to undo it says so
+    app.tg.sent.clear()
+    run(app._plain_command("undo that", {"message_id": 3}))
+    assert app.tg.sent[-1][1] == "Nothing recent to undo."
+
+
+def test_an_unchecked_tier_or_cap_claim_is_not_sent(tmp_path):
+    """BC-09 live (dogfood 12-09): the pick was justified with "unlimited
+    messages, no daily cap" and nothing was searched that turn."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    app._searched_this_turn = False
+    out = app._back_unverified_limits(
+        "ChatGPT is the pick. It has unlimited messages, no daily cap.")
+    srv.stop()
+    assert "unlimited" not in out and "daily cap" not in out
+    assert "ChatGPT is the pick." in out
+    assert "not checked the current limits" in out
+
+
+def test_a_bare_url_in_the_ask_is_fetched_not_searched(tmp_path, monkeypatch):
+    """N3 edge (dogfood 12-09): a URL in the ask went to web_search as the
+    query, so the page was never really fetched."""
+    import json as _json
+    from solus import tools
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    seen = {}
+
+    async def fake_run(name, args, ctx, app=None):
+        seen["name"], seen["args"] = name, args
+        return "ok"
+
+    monkeypatch.setattr(tools, "run_tool", fake_run)
+    app._delegated_this_turn = False
+    app._seen_this_turn = False
+    run(app._front_tool_inner({"function": {
+        "name": "web_search",
+        "arguments": _json.dumps({"query": "https://example.com/a"})}}))
+    srv.stop()
+    assert seen["name"] == "web_fetch"
+    assert seen["args"] == {"url": "https://example.com/a"}
