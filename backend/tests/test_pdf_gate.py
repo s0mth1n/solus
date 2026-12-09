@@ -804,3 +804,34 @@ def test_a_row_in_a_rendered_table_is_not_invisible(tmp_path):
                               "| 6,965 |\n"}, ctx, app)
     srv.stop()
     assert out.startswith("error:") and "appears twice" in out, out
+
+
+def test_a_text_file_is_not_a_route_around_the_table_rules(tmp_path):
+    """live 12-10: a .txt shipped a 1h 35m non-stop Pune-Delhi and a row
+    departing 09:00 and arriving 05:09. Every table rule lived on the pdf
+    tool, so a wrong-format delivery was a route around all of them."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "6E 521 09:00 10:35 Rs 7,481"}]
+    out = tools._write_file({"path": "out/flights.txt",
+                             "content": "6E 521 09:00 05:09 Rs 7,481\n"},
+                            ctx, app)
+    assert out.startswith("error:") and "hold together" in out, out
+    assert not (tmp_path / "out" / "flights.txt").exists()
+    # the positive control: a coherent table writes fine
+    ctx2 = tools.ToolContext(app.cfg, app.store)
+    ctx2.task_id = tid
+    ctx2.searches = 1
+    ctx2.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                    "text": "6E 521 09:00 10:35 Rs 7,481"}]
+    ok = tools._write_file({"path": "out/good.txt",
+                            "content": "6E 521 09:00 10:35 Rs 7,481\n"},
+                           ctx2, app)
+    srv.stop()
+    assert ok.startswith("wrote "), ok

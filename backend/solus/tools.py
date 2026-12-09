@@ -1202,6 +1202,31 @@ def _write_file(args, ctx, app):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     content = _coded_list(ctx, args["content"], False) or args["content"]
     low = path.lower()
+    from .agent import (_duplicate_cells as _dupc2,
+                        _row_problems as _rowp2, _rows as _rows2)
+    _led2 = [e for e in (getattr(ctx, "ledger", None) or [])
+             if isinstance(e, dict)]
+    _src2 = "\n".join(str(e.get("text") or "") for e in _led2)
+    _dups2 = _dupc2(str(content))
+    if _dups2 and not getattr(ctx, "doc_dupe_bounced", False):
+        # the table rules run on the assembled table, before it is
+        # rendered to any format: a .txt was a route around all of them
+        # (live 12-10: a 1h 35m Pune-Delhi non-stop and a row arriving
+        # before it departed, both delivered unchecked as text)
+        ctx.doc_dupe_bounced = True
+        ctx.trace("file_duplicate_cells", n=len(_dups2), head=_dups2[:2])
+        return ("error: this table repeats a time in two columns: "
+                + "; ".join(_dups2[:2]) + ". Each field belongs in one "
+                "column: fix the row and write it again.")
+    if _rows2(str(content)) and not getattr(ctx, "doc_rows_bounced", False):
+        _rp2 = _rowp2(str(content), _src2)
+        if _rp2:
+            ctx.doc_rows_bounced = True
+            ctx.trace("file_rows_incoherent", n=len(_rp2), head=_rp2[:3])
+            return ("error: this file's table does not hold together: "
+                    + "; ".join(_rp2[:3]) + ". Fix the rows before writing "
+                    "it: an arrival after its departure, one flight number "
+                    "once, and a fare that belongs to its own flight.")
     if low.endswith(".pdf"):
         # a text file with a .pdf name is a lie the owner pays for: it was
         # held back as a stub and he was told the pdf did not come out
