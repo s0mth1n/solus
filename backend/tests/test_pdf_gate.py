@@ -720,6 +720,13 @@ def test_an_error_never_blames_the_shape_of_his_ask():
         out = _human_error(raw)
         assert "narrower" not in out.lower(), (raw, out)
         assert "too long" not in out.lower(), (raw, out)
+        # positive: an unrelated failure still says something, and what it
+        # says is the honest generic rather than nothing at all
+        assert out.strip(), (raw, out)
+        # the network one is a real class it can name; the others are not
+        _ok = ("something broke on my side",
+               "The network dropped; try again in a moment")
+        assert out in _ok, (raw, out)
         from solus.agent import _stopped_line
         line = _stopped_line("Flights Pune Delhi 9am IST", out)
         assert line[0].isupper(), (raw, line)
