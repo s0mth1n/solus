@@ -2341,6 +2341,13 @@ def _pdf(args, ctx, app):
     _asks = _asktimes(f"{brief or ''} {args.get('title') or ''}")
     # the window is an input: a claim that redefines it goes, and a row
     # outside it is labelled rather than shipped as if it were the answer
+    from .agent import _strip_relative_times as _norel
+    body, _nrel = _norel(body)
+    if _nrel:
+        # a countdown scraped off a page is not a schedule: it goes stale
+        # the moment it is written (live 12-10, AG2)
+        ctx.trace("relative_time_dropped", n=_nrel)
+        args = dict(args, body=body)
     body, _nwide = _nowiden(body)
     if _nwide:
         ctx.trace("widened_window_claim_dropped", n=_nwide)

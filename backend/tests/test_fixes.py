@@ -8452,3 +8452,25 @@ def test_the_covering_sentence_needs_no_flight_number_and_never_falls_back_to_pr
     assert "SpiceJet at 07:30 (Rs 6,619)" in line, line
     empty = _cover_from_rows("[]")
     assert "no rows I can check" in empty, empty
+
+
+def test_a_countdown_is_not_a_schedule_and_a_fake_code_is_not_a_flight():
+    """Live 12-10 (AG2): "Scheduled departure 06:55 Pune -> 09:00 New Delhi
+    (EST. DEPART IN 9h 28m)" pasted a scraped countdown into a document,
+    and "AKJ620C" printed as evidence from a playback page."""
+    from solus.agent import (_strip_relative_times, _unknown_codes,
+                             _row_problems, _ask_hour_mismatch)
+    line = ("Scheduled departure 06:55 Pune -> 09:00 New Delhi "
+            "(EST. DEPART IN 9h 28m)")
+    kept, n = _strip_relative_times(line)
+    assert n == 1 and "DEPART IN" not in kept and "06:55" in kept, kept
+    assert _unknown_codes("Flight history AKJ620C on 09DEC26 shows 09:00 "
+                          "IST Departed") == ["AKJ620C"]
+    # real codes and aircraft types are not flagged
+    assert _unknown_codes("6E-6861 IndiGo A321neo B737 MAX 8 AI-1838") == []
+    assert any("invented identifier" in w for w in
+               _row_problems("| AKJ620C | Akasa | 09:00 | 11:15 | 2h 15m | "
+                             "Rs 7,219 |"))
+    # a sentence about "no flight below" needs something below
+    assert "no table of flights" in _ask_hour_mismatch("No table here.",
+                                                       ["9:00"])

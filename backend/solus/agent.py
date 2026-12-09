@@ -13905,12 +13905,57 @@ def _ask_hour_mismatch(body: str, asks: list[str]) -> str:
             inside += 1
     if inside:
         return ""
+    if not any(_row_shaped(ln) for ln in (body or "").splitlines()):
+        return ("The file has no table of flights in it, so there is nothing "
+                "to compare with the hour you asked for.")
     named = " or ".join(sorted({f"{int(a.split(':')[0]) % 12 or 12} "
                                 f"{'AM' if int(a.split(':')[0]) < 12 else 'PM'}"
                                 for a in asks or [] if ":" in a}))
     return (f"No flight below departs within {ASK_WINDOW_MINUTES} minutes of "
             f"{named}, which is what you asked for: these are the nearest "
             "options the page states, and each is marked as outside it.")
+
+
+_RELATIVE_TIME = re.compile(
+    r"(?i)\(?\s*(?:est\.?\s*)?(?:depart(?:s|ure)?|arriv(?:e|es|al))?\s*in\s+"
+    r"\d+\s*(?:h|hr|hrs|hour|hours|m|min|mins|minute|minutes)\b[^)\n]*\)?"
+    r"|\b\d+\s*(?:h|hr|hrs|hours?|mins?|minutes?)\s+from\s+now\b")
+
+
+def _strip_relative_times(body: str) -> tuple:
+    """(body without countdown text, how many phrases went). "EST. DEPART
+    IN 9h 28m" is scraped relative time: it goes stale the moment it is
+    written and it is not a schedule (live 12-10, AG2)."""
+    out, n = [], 0
+    for ln in (body or "").splitlines():
+        new = _RELATIVE_TIME.sub(" ", ln)
+        if new != ln:
+            n += 1
+            ln = re.sub(r"\(\s*\)", "", new).replace("  ", " ").rstrip(" |")
+        out.append(ln)
+    return "\n".join(out), n
+
+
+_AIRCRAFT = re.compile(r"\b[A-Z]\d{3}[A-Za-z]*\b")
+_UNKNOWN_CODE = re.compile(r"\b([A-Z]{2,3})\s?-?(\d{2,4}[A-Z]?)\b")
+
+
+def _unknown_codes(text: str) -> list[str]:
+    """Flight-number-shaped tokens whose letter prefix is not an airline
+    code any schedule uses: "AKJ620C" is a fabricated identifier that
+    looks real, which is worse than a blank cell (live 12-10, AG2)."""
+    out = []
+    for m in _UNKNOWN_CODE.finditer(text or ""):
+        code = m.group(1)
+        if code in _AIRLINE_BY_CODE:
+            continue
+        if _AIRCRAFT.fullmatch(m.group(0)) or re.fullmatch(r"[A-Z]\d{3}.*",
+                                                           m.group(0)):
+            continue
+        tok = m.group(0)
+        if tok not in out:
+            out.append(tok)
+    return out
 
 
 _WIDEN = re.compile(
@@ -14305,6 +14350,11 @@ def _row_problems(text: str, source: str = "") -> list[str]:
             out.append(f"the range {m.group(1)} to {m.group(2)} has its "
                        "floor above its ceiling, so one of the two is "
                        "wrong. Correct it or leave the range out")
+    for tok in _unknown_codes(text or ""):
+        out.append(f"{tok} is not an airline code any schedule uses, so it "
+                   "is an invented identifier rather than a flight number. "
+                   "Use the number the page states, or leave the field out "
+                   "and say the page did not state it")
     for ln in (text or "").splitlines():
         if re.search(r"\|\s*(?:\.\.\.|\u2026)\s*\|", ln) or \
                 re.search(r"\b[A-Z0-9]{2}[- ]?(?:\.\.\.|\u2026)", ln):
