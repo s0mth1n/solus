@@ -5978,6 +5978,13 @@ class Solus:
                 # run while this turn waits (dogfood 12-09: 10 silent min)
                 cell["released"] = True
                 self.front_lock.release()
+            if park_front:
+                # the turn now waits on this card: say so right away
+                # instead of going silent for the card's lifetime (M6
+                # dogfood 12-09: 10 silent minutes read as a hang)
+                await self.tg.send(
+                    "Waiting for your OK on that card. Anything else "
+                    "you send meanwhile is handled.", reply_to=mid)
             cancelled = False
             try:
                 await asyncio.wait_for(ev.wait(), timeout=600)

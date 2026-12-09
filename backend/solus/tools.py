@@ -2041,11 +2041,20 @@ def _gate_id(ctx):
 
 
 async def _set_reminder(args, ctx, app):
-    if args.get("when") and app is not None:
-        return await app.schedule_gated(args["when"], args["text"],
+    # a model that fills absent args with the string "None"/"null" means
+    # no value, not the literal text (dogfood 12-09: minutes="None")
+    when = args.get("when")
+    if isinstance(when, str) and when.strip().lower() in ("none", "null"):
+        when = None
+    minutes = args.get("minutes")
+    if isinstance(minutes, str) and minutes.strip().lower() \
+            in ("none", "null"):
+        minutes = None
+    if when and app is not None:
+        return await app.schedule_gated(when, args["text"],
                                         _gate_id(ctx))
     try:
-        minutes = float(args["minutes"])
+        minutes = float(minutes)
     except (KeyError, TypeError, ValueError):
         return "error: give minutes as a number, or a 'when' like 'tomorrow 9am'"
     if not (minutes == minutes) or minutes < 0 or minutes > 60 * 24 * 366:

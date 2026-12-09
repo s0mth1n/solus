@@ -134,3 +134,22 @@ def test_remember_dedup_and_tentative_flag(tmp_path):
     st.remember("note", "Maybe moving to Goa", status="tentative")
     assert len(st.memory_dump()) == 2
     assert st.recall("Goa", dated=False) == ["Maybe moving to Goa (tentative)"]
+
+
+def test_set_reminder_coerces_none_strings(tmp_path):
+    # a model that fills absent args with the string "None" means no
+    # value (dogfood 12-09: set_reminder arrived with minutes="None")
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    out = run(tools.run_tool("set_reminder",
+                             {"minutes": "None", "text": "t"}, ctx, app=app))
+    assert out.startswith("error"), out
+    out = run(tools.run_tool("set_reminder",
+                             {"when": "None", "minutes": "null",
+                              "text": "t"}, ctx, app=app))
+    assert out.startswith("error"), out
+    out = run(tools.run_tool("set_reminder",
+                             {"when": "None", "minutes": 2, "text": "t"},
+                             ctx, app=app))
+    assert "set for 2 min" in out
+    srv.stop()

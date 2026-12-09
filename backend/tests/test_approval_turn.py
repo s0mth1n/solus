@@ -84,3 +84,48 @@ def test_card_timeout_closes_without_turn_kill(tmp_path):
     assert not any("way too long" in t for t in texts)
     assert app.pending_approvals == {}
     srv.stop()
+
+
+def test_parked_card_frees_the_lane_for_a_followup(tmp_path):
+    """M6 (dogfood 12-09): a reminder parked on its approval card held the
+    lane for the card's full 600s - every follow-up queued behind it and
+    the card timed out "denied". The park must hand the lane back."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("set_reminder", {
+            "when": "tomorrow 6pm",
+            "text": "check back about the visa docs"})]},
+        {"content": "the card is up"},
+        {"content": "a follow-up answer"},
+    ]})
+    app.cfg.front_timeout = 30
+
+    async def go():
+        t1 = asyncio.ensure_future(app._safe_handle({
+            "text": "if i don't send you the visa docs tonight, check "
+                    "back with me tomorrow evening",
+            "message_id": 1}))
+        for _ in range(200):                       # wait for the card
+            if any("Okay to run this" in b for k, b in app.tg.sent
+                   if k == "text"):
+                break
+            await asyncio.sleep(0.05)
+        assert app.pending_approvals, "the reminder never reached a card"
+        # the follow-up must be answered while the card waits, never
+        # queued behind it
+        t2 = asyncio.ensure_future(app._safe_handle({
+            "text": "what do you think about the backup plan?",
+            "message_id": 2}))
+        await asyncio.wait_for(t2, timeout=15)
+        rid = app._REQ_BASE + app._req_seq
+        await app.handle({"callback_id": "cb1", "data": f"ap:{rid}",
+                          "message_id": 99})
+        await asyncio.wait_for(t1, timeout=15)
+    run(go())
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("follow-up answer" in t or "card is up" in t for t in texts)
+    # the parked turn says it waits instead of going silent on the card
+    assert any("Waiting for your OK" in t for t in texts)
+    assert not any("Queued:" in t for t in texts)
+    assert not any("way too long" in t for t in texts)
+    assert app.pending_approvals == {}
+    srv.stop()
