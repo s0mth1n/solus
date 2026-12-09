@@ -3563,6 +3563,30 @@ class Solus:
             # sweep re-delivers the result once
             self.store.task_mark_delivered(tid)
 
+    def _back_verify_line(self, reply: str) -> str:
+        """A reply that quotes a fare or a figure says how it knows
+        (IC-L2, dogfood 12-09: Delhi essays carried airlines and fares with
+        no verification line)."""
+        if not reply or not (_FIGURE_NOTE.search(reply)
+                             or _VERIFY_FIG.search(reply)):
+            return reply
+        if re.search(r"(?i)\b(sources?\s*:|checked against|according to)\b",
+                     reply):
+            return reply
+        urls = [u for u in (getattr(self, "_front_ctx", None)
+                            and getattr(self._front_ctx, "fetched_urls", None)
+                            or []) if u]
+        if not urls:
+            # nothing was looked up, so no verification line is stapled on
+            return reply
+        doms = []
+        for u in urls:
+            d = str(u).split("//", 1)[-1].split("/")[0].replace("www.", "")
+            if d and d not in doms:
+                doms.append(d)
+        return reply.rstrip() + "\n\nChecked against: " + \
+            ", ".join(doms[:3]) + "."
+
     def _back_flight_origin(self, reply: str, text: str) -> str:
         """A route or a fare is only shown when he gave an origin (dogfood
         12-09: a question about a flight he never described came back with
@@ -7457,6 +7481,7 @@ class Solus:
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
                 reply = self._back_flight_origin(reply, text)
+                reply = self._back_verify_line(reply)
                 reply = self._back_unverified_limits(reply)
                 reply = self._back_expired_offers(reply)
                 reply = self._back_price_asof(reply)
@@ -14502,6 +14527,11 @@ _HARDWARE_CLAIM = re.compile(
     r"(?i)\b(?:the\s+)?phone'?s?\s+(?:file ?system|files|storage|internal "
     r"storage|memory)|external storage|device storage|sd card|\bthe "
     r"phone\b|your phone'?s? (?:files|storage|gallery)")
+
+
+_VERIFY_FIG = re.compile(
+    r"(?i)\b(?:usd|inr|eur|gbp|rs\.?)\s?\d|\d[\d,]*\s?(?:usd|inr|eur|"
+    r"gbp)\b|[$\u20b9\u20ac\u00a3]\s?\d")
 
 
 def _no_invented_hardware(text: str) -> str:

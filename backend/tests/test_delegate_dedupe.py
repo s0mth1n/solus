@@ -2268,3 +2268,20 @@ def test_a_reply_never_claims_the_phone_filesystem(tmp_path):
     assert "solus66.log" in out
     plain = "I searched the folder I work in and found nothing."
     assert _no_invented_hardware(plain) == plain
+
+
+def test_a_reply_with_a_fare_says_how_it_knows(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    reply = "Air India DEL-BOM is USD 120."
+    out = app._back_verify_line(reply)
+    # nothing was looked up: no line at all
+    assert out == reply, out
+    class Ctx:
+        fetched_urls = ["https://www.airindia.com/fares", "https://x.test/a"]
+    app._front_ctx = Ctx()
+    out2 = app._back_verify_line(reply)
+    assert "Checked against: airindia.com" in out2, out2
+    # a reply with no figure gets no line
+    plain = "The page loaded and says hello."
+    assert app._back_verify_line(plain) == plain
+    srv.stop()
