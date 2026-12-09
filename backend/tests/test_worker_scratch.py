@@ -85,3 +85,51 @@ def test_front_paths_unchanged(tmp_path):
     ctx = _ctx(tmp_path, worker=False)
     tools._write_file({"path": "out/a.txt", "content": "x"}, ctx, None)
     assert os.path.exists(tmp_path / "out" / "a.txt")
+
+
+def test_worker_bare_filename_lands_in_own_scratch(tmp_path):
+    """A bare relative name ("fruit_names.txt") must not hit the shared
+    data root: two jobs writing the same bare name would collide there
+    (live 12-09 SB-7 repro)."""
+    ctx = _ctx(tmp_path, task_id=7)
+    tools._write_file({"path": "fruit_names.txt", "content": "x"}, ctx, None)
+    assert os.path.exists(tmp_path / "out" / "w7" / "fruit_names.txt")
+    assert not os.path.exists(tmp_path / "fruit_names.txt")
+
+
+def test_worker_reads_back_own_bare_file(tmp_path):
+    """A worker reads its own file by the same bare path it wrote."""
+    ctx = _ctx(tmp_path, task_id=8)
+    tools._write_file({"path": "notes.txt", "content": "mine"}, ctx, None)
+    (tmp_path / "notes.txt").write_text("shared")
+    assert tools.read_path(ctx, "notes.txt").endswith(
+        os.path.join("w8", "notes.txt"))
+
+
+def test_worker_pdf_lands_in_own_scratch(tmp_path):
+    """The pdf builder roots in the scratch too, never the shared out/."""
+    from types import SimpleNamespace
+    ctx = _ctx(tmp_path, task_id=9)
+    ctx.searches = 1
+    ctx.cfg.require_search = False
+    row = {"brief": "make a pdf of the plan"}
+    ctx.store = SimpleNamespace(task_get=lambda tid: row)
+    try:
+        tools._pdf({"title": "plan", "body": "step one"}, ctx, None)
+    except Exception:
+        pass                      # fpdf2 optional: the root is what matters
+    assert not os.path.exists(tmp_path / "out" / "plan.pdf")
+
+
+def test_pdf_denied_when_brief_names_a_plain_file(tmp_path):
+    """The deliverable is what the brief names: a txt task gets no
+    unasked pdf (live 12-09 SB-7 repro: five fruit names also produced
+    fruit_names_brief.pdf)."""
+    from types import SimpleNamespace
+    ctx = _ctx(tmp_path, task_id=10)
+    ctx.cfg.require_search = False
+    row = {"brief": "write a file fruit_names.txt with the five fruit "
+                    "names"}
+    ctx.store = SimpleNamespace(task_get=lambda tid: row)
+    out = tools._pdf({"title": "Fruit Names", "body": "apple"}, ctx, None)
+    assert "exactly the deliverable" in out

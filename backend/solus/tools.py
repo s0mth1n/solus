@@ -895,6 +895,26 @@ def _scratch(ctx) -> str | None:
 _WDIR = re.compile(r"w\d+([/\\]|$)")
 
 
+def _write_root(ctx, path: str) -> str:
+    """A worker's writes land in its per-task scratch (S7), whether the
+    path names out/... or is a bare relative name that would otherwise
+    hit the shared data root (live 12-09 SB-7 repro: a bare
+    fruit_names.txt escaped out/w1 and landed in the data root)."""
+    scr = _scratch(ctx)
+    if scr is None:
+        return path
+    root = ctx.data_path(".")
+    out_root = ctx.data_path("out")
+    try:
+        if os.path.commonpath([out_root, path]) == out_root:
+            return os.path.join(scr, os.path.relpath(path, out_root))
+        if os.path.commonpath([root, path]) == root:
+            return os.path.join(scr, os.path.relpath(path, root))
+    except ValueError:
+        pass
+    return path
+
+
 def _scratch_guard(ctx, path: str) -> str | None:
     """Deny a worker any path inside ANOTHER worker's scratch; returns the
     denial text or None."""
@@ -963,14 +983,32 @@ def _shared_access(ctx) -> bool:
 def read_path(ctx, p: str) -> str:
     """A path the read tools may open: the data folder, or shared storage
     when the app reported all-files access (the same condition the
-    folder shortcut uses). Writes always stay in the data folder."""
+    folder shortcut uses). Writes always stay in the data folder.
+    A worker's relative paths resolve in its per-task scratch first, so
+    it reads back its own files by the same path it wrote them."""
     p = str(p or "")
     if p.startswith("/") and _shared_access(ctx):
         full = os.path.abspath(p)
         for root in SHARED_ROOTS:
             if full == root or full.startswith(root + "/"):
                 return full
-    return ctx.data_path(p)
+    full = ctx.data_path(p)
+    scr = _scratch(ctx)
+    if scr is not None and not p.startswith("/"):
+        root = ctx.data_path(".")
+        out_root = ctx.data_path("out")
+        try:
+            if os.path.commonpath([out_root, full]) == out_root:
+                alt = os.path.join(scr, os.path.relpath(full, out_root))
+            elif os.path.commonpath([root, full]) == root:
+                alt = os.path.join(scr, os.path.relpath(full, root))
+            else:
+                alt = None
+            if alt and os.path.exists(alt):
+                return alt
+        except ValueError:
+            pass
+    return full
 
 
 def _read_document(args, ctx, app):
@@ -1033,16 +1071,7 @@ def _write_file(args, ctx, app):
     deny = _scratch_guard(ctx, path)
     if deny:
         return deny
-    scr = _scratch(ctx)
-    if scr is not None:
-        out_root = ctx.data_path("out")
-        try:
-            if os.path.commonpath([out_root, path]) == out_root:
-                # a worker's own writes live in its per-task scratch (S7)
-                path = os.path.join(
-                    scr, os.path.relpath(path, out_root))
-        except ValueError:
-            pass
+    path = _write_root(ctx, path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     content = _coded_list(ctx, args["content"], False) or args["content"]
     with open(path, "w", encoding="utf-8") as f:
@@ -1804,6 +1833,16 @@ def _pdf(args, ctx, app):
             return ("the brief says no files for this one - he asked "
                     "for a text answer. Put the answer in your final "
                     "report as plain text, no pdf.")
+        if brief and re.search(r"(?i)\.\s*(txt|md|csv|json|py|html)\b",
+                               brief) and not re.search(
+                r"(?i)\bpdf\b|document|docx|slide|presentation", brief):
+            # live 12-09 SB-7 repro: "write fruit_names.txt with the
+            # five fruit names" also built an unasked
+            # fruit_names_brief.pdf. He gets exactly the deliverable
+            # the brief names.
+            return ("the brief asks for a plain file, not a pdf - he "
+                    "gets exactly the deliverable he named. Anything "
+                    "extra goes in your final report as text.")
     except Exception:
         pass
     body = args["body"]
@@ -1906,7 +1945,7 @@ def _pdf(args, ctx, app):
     name = re.sub(r"[^A-Za-z0-9_.-]+", "-", args["filename"])
     name = re.sub(r"(?i)\.(txt|md|docx?|pdf)$", "", name)  # no double ext
     name += ".pdf"
-    path = ctx.data_path(os.path.join("out", name))
+    path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
     from . import docgen    # lazy: fpdf2/Pillow are optional on-device
     docgen.build_pdf(args["title"], args["body"], path,
                      pick=args.get("pick") or None,
