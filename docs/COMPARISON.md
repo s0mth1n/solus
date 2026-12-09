@@ -466,3 +466,14 @@ From PARITY.md dogfood results and the owner's steer; these are behaviours, not 
 - Nothing here changes a matrix verdict; these are mechanisms under or beside the rows. Where a row exists (evals, steering, goals, backups), the find is the specific trick the row's evidence did not mention.
 - PalmClaw and Yuralume remain ideas-only per their licences; nothing new was taken from them in this pass. Bryti and NilesAI are AGPL-3.0: ideas only while Solus is MIT.
 - Skimmed and found already covered by rows or the copy-candidates table: OpenCrabs reaction-sentiment steering, LobsterAI stale-delivery guard, MicroClaw shadow-git checkpoints and dream guardrails, NanoClaw mount security and circuit breaker, Moltis env_clear sandbox, OpenManus stuck nudge, QwenPaw per-model limiter, picoclaw credential refs, OpenHands stuck detector and condenser, Rook HEARTBEAT.md quiet-proactive rules, humux permission engine, mai belief doc, goose permission judge.
+
+## Closed with a sha (12-09 live batch)
+
+Each line names the head that carries the fix. A row that says only "fixed" is the thing that made three regressions hard to date.
+
+- REG-4, a reply claiming the phone's filesystem and external storage: 28c2c67.
+- REG-5, one named URL delegated and gone quiet: 28c2c67.
+- REG-6, a correction cue stored inside the subject (two contradictory live rows): 88ca805, with the correction announcement in the same head.
+- The flight-origin guard's acronym over-fire, and the doubled "on" in the replace line: 4546dfc.
+- The verification line on a reply that quotes a fare or a figure: 7931336.
+- A list's one-liner naming its contents rather than the advice around it (IC-Q3), and the hardware-swap stutter: this commit.

@@ -2285,3 +2285,32 @@ def test_a_reply_with_a_fare_says_how_it_knows(tmp_path):
     plain = "The page loaded and says hello."
     assert app._back_verify_line(plain) == plain
     srv.stop()
+
+
+def test_a_packing_list_summary_names_the_items_not_the_advice(tmp_path):
+    """IC-Q3 on 6352cb6: the file was a correct list, but the one-liner
+    described the practical notes instead of the list contents."""
+    from solus.agent import _file_gist
+    f = tmp_path / "packing.md"
+    f.write_text("# Weekend in Goa\n\n## Notes\n\n- Pack light, it is hot\n"
+                 "- Check the weather before you go\n\n## What to bring\n\n"
+                 "- Sunscreen SPF 50\n- Two t-shirts\n- Phone charger\n"
+                 "- Swimming shorts\n", encoding="utf-8")
+    gist = _file_gist(str(f))
+    assert "Sunscreen" in gist or "sunscreen" in gist, gist
+    assert "charger" in gist.lower(), gist
+    assert "Pack light" not in gist and "Check the weather" not in gist, gist
+
+
+def test_the_hardware_swap_does_not_stutter():
+    from solus.agent import _no_invented_hardware
+    out = _no_invented_hardware(
+        "I searched the phone's filesystem and external storage for it.")
+    assert out == "I searched the files I can read for it.", out
+    out2 = _no_invented_hardware(
+        "I searched the phone's filesystem, external storage and the sd "
+        "card for it.")
+    assert "the files I can read and the" not in out2.lower(), out2
+    assert out2.lower().count("files i can read") == 1, out2
+    keep = "I looked in the files I can read."
+    assert _no_invented_hardware(keep) == keep

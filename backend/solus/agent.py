@@ -12979,10 +12979,19 @@ def _clean_gaps(gaps: list) -> list:
     return out
 
 
+_IMPERATIVE_ITEM = re.compile(
+    r"(?i)^(?:pack|bring|carry|check|remember|don'?t|do not|make|keep|"
+    r"avoid|book|buy|take|wear|plan|leave|arrive|confirm|download|charge|"
+    r"print|note|consider|try|use|prefer|aim|stick|go|start|finish)\b")
+
+
 def _file_gist(path: str) -> str:
     """One short line on what is inside a delivered file, taken from the
     file itself (dogfood run9-ic8: a delivered checklist got only
-    "Short checklist file for moving house, done.")."""
+    "Short checklist file for moving house, done."). A file with an items
+    section (what to bring, packing list, checklist) is summarised from
+    that section, so the line names what the file holds rather than the
+    advice around it (IC-Q3, dogfood 12-09)."""
     if not path or not str(path).lower().endswith((".txt", ".md", ".csv")):
         return ""
     try:
@@ -12990,20 +12999,42 @@ def _file_gist(path: str) -> str:
             text = fh.read(20000)
     except OSError:
         return ""
-    bullets, prose = [], []
+    bullets, prose, sections = [], [], []
+    head = ""
     for raw in text.splitlines():
+        if raw.lstrip().startswith("#"):
+            head = re.sub(r"^[\s#>*]+", "", raw).strip()
+            sections.append((head, []))
+            continue          # a heading names the section, not an item
         ln = re.sub(r"^[\s#>*\-\d.)]+", "", raw).strip()
         if len(ln) < 8 or _FILE_TALK.search(ln) or ln.lower().startswith(
                 ("unverified:", "these figures")):
             continue
         if re.match(r"^[\s#>*\-\d.)]", raw):
             bullets.append(ln)
+            if sections:
+                sections[-1][1].append(ln)
         elif ln.endswith((".", ";", ":")) and len(ln.split()) >= 4:
             prose.append(ln)      # a sentence, not a heading
-    items = [x.rstrip(" .;:,") for x in (bullets or prose)[:3]]
+    items = []
+    for name, rows in sections:
+        if rows and _ITEMS_HEAD.search(name or ""):
+            items = rows
+            break
+    if not items:
+        items = bullets
+    items = [x.rstrip(" .;:,") for x in items[:3]]
     while items and len("; ".join(items)) > 110:
-        items.pop()          # never cut an item in half
-    return "; ".join(items)
+        items.pop()           # never cut an item in half
+    if items:
+        return "; ".join(items)
+    prose = [x.rstrip(" .;:,") for x in prose[:3]]
+    return "; ".join(prose)
+
+
+_ITEMS_HEAD = re.compile(
+    r"(?i)\b(?:what to (?:bring|pack|take)|items?|packing list|checklist|"
+    r"list|contents|bring|pack)\b")
 
 
 _BARE_DONE = re.compile(r"(?i)\b(done|ready|created|finished)\.?$")
@@ -14534,6 +14565,11 @@ _VERIFY_FIG = re.compile(
     r"gbp)\b|[$\u20b9\u20ac\u00a3]\s?\d")
 
 
+_HARDWARE_RUN = re.compile(
+    r"(?i)\bthe\s+phone'?s?\s+(?:file ?system|files|storage|internal "
+    r"storage|memory)(?:\s*(?:,|and)\s*(?:external|device)\s+storage)?")
+
+
 def _no_invented_hardware(text: str) -> str:
     """It is a headless box: a reply that searched "the phone's filesystem
     and external storage" invented the machine it is on (REG-4, dogfood
@@ -14541,7 +14577,13 @@ def _no_invented_hardware(text: str) -> str:
     t = text or ""
     if not _HARDWARE_CLAIM.search(t):
         return t
-    out = _HARDWARE_CLAIM.sub("the files I can read", t)
+    # the whole run first, so "the phone's filesystem and external
+    # storage" becomes one phrase and not a stutter
+    out = _HARDWARE_RUN.sub("the files I can read", t)
+    out = _HARDWARE_CLAIM.sub("the files I can read", out)
+    out = re.sub(
+        r"(?i)(the files I can read)(?:\s*(?:,|and)\s*(?:the\s+)?\1)+",
+        r"\1", out)
     return re.sub(r"\s{2,}", " ", out)
 
 
