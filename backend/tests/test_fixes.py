@@ -8847,3 +8847,23 @@ def test_a_rows_only_call_builds_the_table_it_was_given(tmp_path):
     held = json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))
     assert held[0]["span"] == span
     assert ctx.store.kv_get(f"rows_contract:{tid}") == "worker:rows:1"
+
+
+def test_an_uncited_fare_is_marked_and_the_row_survives(tmp_path):
+    """Refuse at the smallest unit that is wrong: a fare with no page is
+    printed unattributed and asked about, and the flight it belongs to stays
+    in the document (live 12-10, AN1)."""
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    out = run(tools.run_tool("pdf", {
+        "title": "Flights Pune to Delhi", "filename": "f",
+        "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                  "airline": "IndiGo", "fare": "6,965",
+                  "span": "6E 2375 07:25 09:35 6,965"}]}, ctx))
+    assert not out.startswith("error"), out
+    assert "pass the page URLs" in out          # asked, not refused
+    held = json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))
+    assert held[0]["flight"] == "6E 2375"       # the row survives
+    assert held[0]["unattributed"] is True      # its fare is marked
+    assert ctx.store.kv_get("fare_uncited:n") == "1"

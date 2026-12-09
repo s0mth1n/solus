@@ -2476,15 +2476,14 @@ def _pdf(args, ctx, app):
     # the row set first, then the per-row annotations: the labels have to
     # land on the rows the owner reads, and a body replaced after them would
     # drop every label we added (live 12-10)
-    if args.get("rows") and not (args.get("sources") or []):
-        # a fare with no page behind it is a number we cannot stand behind,
-        # and the unattributed marker is honest but it is not a source
-        # (live 12-10, AN1: three fares printed with no citation at all)
-        if any(isinstance(r, dict) and str(r.get("fare") or "").strip()
-               for r in args["rows"]):
-            return ("error: these rows carry fares and the document cites no "
-                    "source. Pass the page URLs in sources, or send the rows "
-                    "without the fares.")
+    # a fare with no page behind it is printed as unattributed, and the row
+    # survives: refuse at the smallest unit that is wrong. A wrong field
+    # loses the field, a wrong row loses the row, a wrong document loses the
+    # document - refusing a row for one field throws away the three that were
+    # right and leaves the document emptier than the source (live 12-10, AN1)
+    _uncited = bool(args.get("rows")) and not (args.get("sources") or []) \
+        and any(isinstance(r, dict) and str(r.get("fare") or "").strip()
+                for r in args["rows"])
     if not (args.get("body") or "").strip() and not args.get("rows"):
         return ("error: pdf needs either a body or rows. Send rows with one "
                 "object per row, each carrying the source text it came from, "
@@ -2648,6 +2647,20 @@ def _pdf(args, ctx, app):
     ctx.files.append(path)
     note = (" (removed 'choose X if/for' branch lines; the pick is the "
             "single recommendation)" if dropped else "")
+    if _uncited:
+        # ask, do not refuse: the rows are good, the fares have no page
+        try:
+            _n = int(ctx.store.kv_get("fare_uncited:n") or 0)
+        except Exception:
+            _n = 0
+        try:
+            ctx.store.kv_set("fare_uncited:n", str(_n + 1))
+            ctx.trace("fare_uncited", id=getattr(ctx, "task_id", None))
+        except Exception:
+            pass
+        note += (" The fares in it have no source page cited, so they are "
+                 "printed unattributed: pass the page URLs in sources and "
+                 "build it again if you have them.")
     return (f"built {os.path.basename(path)} ({os.path.getsize(path)} B){note}. "
             "This file is the deliverable: STOP calling tools and write "
             "the final report now. Never mention paths in the report.")
