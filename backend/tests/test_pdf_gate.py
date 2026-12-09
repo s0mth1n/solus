@@ -444,3 +444,46 @@ def test_a_document_that_is_only_its_title_is_not_built(tmp_path):
                      "body": "6E 521 08:30 10:40 Rs 7,219\n"}, ctx, app)
     srv.stop()
     assert ok.startswith("built "), ok
+
+
+def test_a_failure_after_the_ask_was_answered_is_not_a_second_message(tmp_path):
+    """live 12-09, 38d2d47 B1: deliver_in id 1 ok:true, then 49 seconds
+    later id 2 ok:false with "I attempted to build a PDF ... all three
+    attempts failed". The user saw two contradictory messages about one
+    question."""
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi", origin_msg=42)
+
+    async def go():
+        await app._deliver({"ok": True, "task_id": tid,
+                            "text": "6E 521 departs 08:30 and arrives 10:40, "
+                                    "Rs 7,219."})
+        first = len(app.tg.sent)
+        assert first == 1, app.tg.sent
+        await app._deliver({"ok": False, "task_id": tid,
+                            "text": "I attempted to build a PDF with flight "
+                                    "options but all three attempts failed."})
+
+    asyncio.run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    assert len(app.tg.sent) == 1, app.tg.sent
+    assert "all three attempts failed" not in " ".join(
+        b for k, b in app.tg.sent)
+
+
+def test_a_failure_for_an_unanswered_ask_still_reaches_the_user(tmp_path):
+    """the positive control: suppression must not swallow the only message
+    an ask ever gets."""
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi", origin_msg=43)
+
+    async def go():
+        await app._deliver({"ok": False, "task_id": tid,
+                            "text": "I attempted to build a PDF but all three "
+                                    "attempts failed."})
+
+    asyncio.run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    assert any("attempts failed" in b for k, b in app.tg.sent), app.tg.sent

@@ -3660,6 +3660,15 @@ class Solus:
                 if tid:
                     self.store.task_mark_delivered(tid)
                 return
+            if tid and origin and self.store.kv_get(f"ask_said:{origin}"):
+                # one ask, one message: this ask has already been answered,
+                # so a failure for it is not a second message. Live 12-09:
+                # "That one failed: I attempted to build a PDF..." arrived
+                # 49 seconds after the answer that had already shipped.
+                self.trace("late_failure_suppressed", id=tid,
+                           len=len(str(res.get("text") or "")))
+                self.store.task_mark_delivered(tid)
+                return
             reason = _plain_reason(res["text"])
             if reason.lower().startswith("couldn't finish: "):
                 reason = reason.split(":", 1)[1].strip()
