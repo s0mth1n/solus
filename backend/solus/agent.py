@@ -5209,6 +5209,65 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        medit = _NOTE_EDIT.match(text)
+        if medit:
+            # BC-06 (captest15): "remove the beta one" after a dictated
+            # note became a device-investigation research task and the
+            # note kept its beta row. A note edit edits the note.
+            kw = medit.group(1).strip()
+            rows = self.store.db.execute(
+                "SELECT id, kind, text FROM memory WHERE superseded_by "
+                "IS NULL").fetchall()
+            hits = [r for r in rows
+                    if re.search(r"\b" + re.escape(kw) + r"\b",
+                                 r["text"], re.I)]
+            mid = item.get("message_id")
+            if hits:
+                if len(hits) > 1:
+                    line = ("That word is in a few notes: " + "; ".join(
+                        _clip(r["text"], 50) for r in hits[:4])
+                        + ". Which one?")
+                else:
+                    row = hits[0]
+                    segs = [sg.strip() for sg in
+                            re.split(r"[,;]", row["text"]) if sg.strip()]
+                    kept = [sg for sg in segs if not re.search(
+                        r"\b" + re.escape(kw) + r"\b", sg, re.I)]
+                    if len(segs) <= 1 or not kept:
+                        # the whole note was that one thing: retire it
+                        self.store.db.execute(
+                            "UPDATE memory SET superseded_by=0 WHERE "
+                            "id=?", (row["id"],))
+                        self.store.db.commit()
+                        line = "Removed it - that note is gone."
+                    else:
+                        newtext = ", ".join(kept)
+                        # store.remember() would read the shorter edit
+                        # as a bare restatement of the longer row and
+                        # keep the old one - an edit is a correction,
+                        # so it is written directly
+                        import time as _time
+                        cur = self.store.db.execute(
+                            "INSERT INTO memory(kind, status, text, ts,"
+                            " source, trust, source_message_id) VALUES "
+                            "(?,?,?,?,?,?,?)",
+                            (row["kind"], "confirmed", newtext,
+                             _time.time(), "chat", "owner", mid))
+                        self.store.db.execute(
+                            "INSERT INTO memory_fts(rowid, text) VALUES "
+                            "(?,?)", (cur.lastrowid, newtext))
+                        self.store.db.execute(
+                            "UPDATE memory SET superseded_by=? WHERE "
+                            "id=?", (cur.lastrowid, row["id"]))
+                        self.store.db.commit()
+                        line = f"Done - it now reads: {newtext}."
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self.tg.send(line, reply_to=mid)
+                self.trace("note_edited", kw=kw[:30])
+                return True
+            # no note holds that word: fall through to the model, which
+            # can still answer "remove what, exactly?"
         if _RETRY_PLAIN.match(text):
             self.store.add_message(CHAT_SESSION, "user", text)
             try:
@@ -10316,6 +10375,13 @@ working please everything doing that this now thing job actually wait hold hey n
 _APPOINTMENT_WORDS = frozenset({
     "appointment", "dentist", "doctor", "therapist", "reservation",
     "booking", "flight", "hotel", "table", "haircut", "checkup"})
+_NOTE_EDIT = re.compile(
+    r"^\s*(?:remove|delete|drop)\s+(?:the\s+)?([\w][\w .-]*?)\s+"
+    r"(?:one|row|line|entry|item|part|bit)\b"
+    r"(?:\s+from\s+(?:the|my|your)\s+(?:note|notes|list))?[.!]?\s*$"
+    r"|^\s*(?:remove|delete|drop)\s+(?:the\s+)?([\w][\w .-]*?)"
+    r"\s+from\s+(?:the|my|your)\s+(?:note|notes|list)\s*[.!]?\s*$",
+    re.I)
 _RETRY_PLAIN = re.compile(r"^\s*(retry|try again)[?.! ]*$", re.I)
 _STATUS_PLAIN = re.compile(
     r"^\s*(list|status|tasks|task list|what'?s running|what is running|"

@@ -355,3 +355,35 @@ def test_front_prompt_carries_the_next_two_weeks_weekdays(tmp_path):
     for d in (1, 7, 14):
         day = app._local_now() + timedelta(days=d)
         assert day.strftime("%b %d = %a") in system
+
+
+def test_remove_the_beta_one_edits_the_note(tmp_path):
+    """BC-06 (captest15): after 'note: alpha 12k, beta 15k, gamma 18k',
+    'remove the beta one' became a research task and the note kept its
+    beta row. A note edit edits the note - no task, no research."""
+    script = {"front": [{"content": "unused"}]}
+    app, srv = make_app(tmp_path, script)
+    app.store.remember("note", "alpha 12k, beta 15k, gamma 18k",
+                       status="confirmed", source="tool", trust="owner")
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "remove the beta one",
+                              "message_id": 1})
+            for _ in range(400):
+                if _texts(app):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError("no reply")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    out = " ".join(_texts(app))
+    assert "alpha 12k, gamma 18k" in out
+    live = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    assert [r["text"] for r in live] == ["alpha 12k, gamma 18k"]
+    assert app.store.running_tasks() == []
