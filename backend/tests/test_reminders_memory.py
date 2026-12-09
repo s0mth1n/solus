@@ -193,3 +193,57 @@ def test_no_time_reminder_gets_the_default_not_a_borrowed_time(tmp_path):
         srv.stop()
     r = app.store.reminders_upcoming(5)[0]
     assert abs(r["due"] - now - 1200) < 120
+
+
+def _said(app):
+    return " ".join(b for k, b in app.tg.sent if k == "text")
+
+
+def test_promised_check_back_gets_a_real_reminder(tmp_path):
+    """dogfood 12-09: "if I don't send you the visa docs tonight, check
+    back tomorrow evening" got "I'll check back tomorrow evening" and no
+    schedule row - a promise with nothing behind it. The promise now
+    creates the reminder it names."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "I'll check back tomorrow evening."}]})
+    run(app.handle({"text": "if I don't send you the visa docs tonight, "
+                            "check back tomorrow evening",
+                    "message_id": 1}))
+    srv.stop()
+    assert "check back" in _said(app).lower()
+    rows = app.store.reminders_upcoming(10)
+    assert len(rows) == 1
+    dt = datetime.fromtimestamp(rows[0]["due"], ZoneInfo(app.cfg.timezone))
+    assert dt.hour == 18                       # evening, in the owner's zone
+    assert rows[0]["due"] > time.time()
+    assert "visa" in rows[0]["text"].lower()
+
+
+def test_unbacked_check_back_promise_is_never_made(tmp_path):
+    """A promise with no day in it cannot be scheduled, so it is not made:
+    the promise comes out of the reply and one honest line asks for the
+    time instead."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "Got it. I'll follow up on that."}]})
+    run(app.handle({"text": "the visa thing is still open",
+                    "message_id": 1}))
+    srv.stop()
+    out = _said(app)
+    assert "follow up" not in out.lower()
+    assert "give me a day and time" in out.lower()
+    assert app.store.reminders_upcoming(10) == []
+
+
+def test_a_real_reminder_behind_the_promise_keeps_the_reply(tmp_path):
+    """When the turn already scheduled the reminder, the promised
+    check-back stands as written."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    app._turn_reminder_wm = 0
+    app.store.reminder_add(time.time() + 3600, "visa docs")
+    out = app._back_check_back_promise(
+        "I'll check back tomorrow morning.", "check back tomorrow morning")
+    srv.stop()
+    assert out == "I'll check back tomorrow morning."
+    assert len(app.store.reminders_upcoming(10)) == 1   # no duplicate row
