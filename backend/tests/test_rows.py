@@ -131,3 +131,62 @@ def test_a_note_in_our_register_never_reaches_his_document():
     assert "\n\n\n" not in body, body       # no empty section either
     assert not R.register_ok("the parser dropped it")
     assert R.register_ok("Fares are from ixigo on 10 December 2026.")
+
+
+def test_a_midnight_arrival_carries_the_day_it_lands_on():
+    """23:50 to 01:20 on a page dated one day is a true pair that reads
+    backwards. The arrival says which day it lands on."""
+    rows, rejected = R.accept_all([
+        {"dep": "23:50", "arr": "01:20", "flight": "AI 1838",
+         "airline": "Air India"},
+        {"dep": "08:50", "arr": "11:15", "flight": "QP 1802",
+         "airline": "Akasa Air"},
+    ], ["https://www.ixigo.com/flights"])
+    assert not rejected
+    body = R.render_body(rows)
+    assert "01:20 +1" in body
+    assert "11:15 +1" not in body
+    assert "| 1h 30m |" in body
+
+
+def test_a_header_word_is_never_split_by_the_layout():
+    """The column floor is the widest unbreakable word, so our own layout
+    cannot break "Duration" into "Duratio / n"."""
+    long_name = ("SpiceJet Regional Connect International Airways Limited of "
+                 "India Private Limited Domestic Operations")
+    rows, rejected = R.accept_all([
+        {"dep": "12:05", "arr": "14:20", "flight": "SG 8196",
+         "airline": long_name},
+        {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+         "airline": "IndiGo", "fare": "6,965", "fare_source": "ixigo"},
+    ], ["https://www.ixigo.com/flights"])
+    assert not rejected
+    table = [[c.strip() for c in ln.strip().strip("|").split("|")]
+             for ln in R.render_body(rows).splitlines() if ln.startswith("|")]
+    table = [r for r in table if not set("".join(r)) <= set("-: ")]
+
+    class _Doc:
+        @staticmethod
+        def get_string_width(text):
+            return len(text) * 1.7
+
+    widths = docgen._col_widths(_Doc, table)
+    head = table[0]
+    for i, name in enumerate(head):
+        assert widths[i] >= _Doc.get_string_width(name), name
+    # and the long name still has to wrap rather than widen the page
+    airline = head.index("Airline")
+    assert widths[airline] < _Doc.get_string_width(long_name)
+
+
+def test_a_designator_outside_the_domestic_set_leaves_a_trace():
+    """Accepted, not refused - the map is not a register of truth, but a
+    retired code accepted in silence is the direction that hurts."""
+    rows, rejected = R.accept_all([
+        {"dep": "07:25", "arr": "09:35", "flight": "EK 500",
+         "airline": "Emirates"},
+        {"dep": "08:50", "arr": "11:15", "flight": "QP 1802",
+         "airline": "Akasa Air"},
+    ], ["https://www.ixigo.com/flights"])
+    assert not rejected
+    assert R.rare_designators(rows) == ["EK 500"]

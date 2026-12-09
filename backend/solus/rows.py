@@ -238,6 +238,26 @@ def accept_all(raws, cited_sources=None, codes=None):
     return rows, rejected
 
 
+# the designators the Indian domestic schedule uses. A row accepted from
+# outside this set is not refused - it is legitimate, and the map is not a
+# register of truth - but it leaves a trace, because a retired carrier
+# accepted silently is the dangerous direction of a static list.
+_CORE = frozenset({"6E", "AI", "IX", "QP", "SG", "UK", "I5", "G8", "9I",
+                   "S5"})
+
+
+def rare_designators(rows):
+    """The designators on these rows that are outside the domestic core, so
+    a caller can note them: not a refusal, just something a later reader can
+    see when a code in our map is no longer current."""
+    out = []
+    for r in rows:
+        m = _FLIGHT.fullmatch(r.flight or "")
+        if m and m.group(1) not in _CORE and r.flight not in out:
+            out.append(r.flight)
+    return out
+
+
 def in_window(rows, lo, hi):
     return [r for r in rows if r.dep is not None and lo <= r.dep <= hi]
 
@@ -253,11 +273,17 @@ def _cell_values(row):
         fare = _money(row.fare)
         if row.unattributed:
             fare += " (unattributed)"
+    arr = _hhm(row.arr) if row.arr is not None else "not stated"
+    if row.overnight():
+        # 23:50 to 01:20 on a page dated one day reads as an arrival before
+        # its departure. The pair is individually true and jointly
+        # misleading, so the arrival carries the day it lands on.
+        arr += " +1"
     return {
         "flight": row.flight or "not stated",
         "airline": row.airline or "not stated",
         "dep": _hhm(row.dep) if row.dep is not None else "not stated",
-        "arr": _hhm(row.arr) if row.arr is not None else "not stated",
+        "arr": arr,
         "duration": (f"{dur // 60}h {dur % 60:02d}m" if dur is not None
                      else "not stated"),
         "fare": fare,

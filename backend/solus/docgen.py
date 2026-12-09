@@ -301,6 +301,28 @@ def _is_table_start(lines: list[str], i: int) -> bool:
         and set(nxt) <= set("|-: ")
 
 
+def _col_widths(doc, rows) -> list[float]:
+    """Column weights, in millimetres of wanted text, so the ratio between
+    columns is the ratio between what they need to print.
+
+    The floor is the widest unbreakable word in the column, not its longest
+    cell: a column narrower than its own header splits the header mid-word
+    ("Duratio / n"), which is a break our layout caused and the language did
+    not. The cap stops one long airline name from starving the clock columns.
+    """
+    ncol = len(rows[0])
+    pad = 3.0
+    cap = 85.0
+    widths = []
+    for c in range(ncol):
+        cells = [str(r[c]) for r in rows]
+        word = max((doc.get_string_width(w) for cell in cells
+                    for w in cell.split()), default=0.0)
+        whole = max((doc.get_string_width(cell) for cell in cells), default=0.0)
+        widths.append(max(word + pad, min(cap, whole + pad)))
+    return widths
+
+
 def _render_table(doc, lines: list[str], i: int) -> int:
     family = getattr(doc, "family", "helvetica")
     rows = []
@@ -315,9 +337,7 @@ def _render_table(doc, lines: list[str], i: int) -> int:
     doc.set_text_color(*INK)
     ncol = max(len(r) for r in rows)
     rows = [r + [""] * (ncol - len(r)) for r in rows]
-    # width by content so cells wrap by phrase, not one word per line
-    widths = [max(8, min(45, max(len(r[c]) for r in rows)))
-              for c in range(ncol)]
+    widths = _col_widths(doc, rows)
     with doc.table(
             col_widths=widths,
             first_row_as_headings=True,
