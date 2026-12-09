@@ -1332,3 +1332,41 @@ def test_a_delivered_text_file_is_grounded_inside_the_file(tmp_path):
     out = f.read_text(encoding="utf-8")
     assert "Unverified:" in out and "Hydrogen" in out
     assert "Groq" not in out.split("Unverified:")[1]
+
+
+def test_clean_title_keeps_the_subject_and_never_stubs():
+    """12-09: "write me a one" cleaned to "One"; the leading-verb strip
+    ate the subject, not just the verb."""
+    from solus.agent import _clean_title
+    assert _clean_title("write me a one") == "write me a one"
+    assert _clean_title("make a deserts table") == "Deserts table"
+    assert _clean_title("write me a one page summary file") == \
+        "One page summary file"
+    assert _clean_title("research the 3 best free hosted llm apis and write") \
+        == "3 best free hosted llm apis"
+    assert _clean_title("summary file") == "summary file"
+
+
+def test_a_bounce_resumes_from_the_saved_tree(tmp_path):
+    """Latency: the retry after a bounce resumes the run's tree (trace
+    task_resumed_ckpt) instead of starting the job again."""
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}] * 6})
+    events = []
+    orig = app.trace
+
+    def spy(ev, **kw):
+        events.append(ev)
+        return orig(ev, **kw)
+
+    app.trace = spy
+
+    async def go():
+        await app.delegate("write a summary file",
+                           "write me a one page summary file about free "
+                           "llm apis", origin=5)
+        await asyncio.sleep(2)
+
+    run(go())
+    srv.stop()
+    assert "worker_no_file_retry" in events, events
+    assert "task_resumed_ckpt" in events, events

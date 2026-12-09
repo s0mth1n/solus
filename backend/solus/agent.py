@@ -12813,13 +12813,18 @@ def _flatten_tables(text: str) -> str:
 
 
 def _clean_title(title: str) -> str:
-    """The title, never ending on a dangling word ("write me a one")."""
-    t = _clean_title_raw(title)
+    """The title, never ending on a dangling word ("write me a one"),
+    and never collapsed to a one-word stub: under two words the cleaned
+    title is used as it came, and if that is a stub too, his own words."""
+    raw = _clean_title_raw(title) or (title or "").strip()
+    t = raw
     for _ in range(6):
         n = _DANGLE.sub("", t)
         if n == t or not n.strip():
             break
         t = n
+    if len(t.split()) < 2:
+        return raw if len(raw.split()) >= 2 else (title or "").strip()
     return t
 
 
@@ -12832,7 +12837,10 @@ def _clean_title_raw(title: str) -> str:
                          re.I))
     t2 = _TITLE_VERB.sub("", t)
     if t2 != t:
-        t2 = re.sub(r"^\s*(the|a|an|some)\s+", "", t2, flags=re.I)
+        if len(t2.split()) < 2:
+            t2 = t      # the strip ate the subject, not just the verb
+        else:
+            t2 = re.sub(r"^\s*(the|a|an|some)\s+", "", t2, flags=re.I)
     # "research for me: X" -> "X": the audience phrase is not the topic
     # (captest15 live: milestones led with "For me:")
     t2 = re.sub(r"(?i)^\s*for\s+(?:me|him)\b\s*[:,]?\s*", "", t2)
