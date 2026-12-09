@@ -5756,6 +5756,79 @@ _B3_DOC = ("Morning departures. 6E 521 departs 08:30, arrives 10:20, "
            "1h 50m. Fares from Rs 4,999.")
 
 
+def test_one_ask_never_delivers_twice(tmp_path):
+    """live 12-09: one ask ran two workers and each delivered, two valid
+    pdfs 38 seconds apart. The first worker to finish speaks for the ask;
+    a later one is folded in."""
+    app, srv = make_app(tmp_path, {})
+    t1 = app.store.task_create("Pune to Delhi flights", "b", origin_msg=77)
+    t2 = app.store.task_create("Pune Delhi flights again", "b", origin_msg=77)
+
+    async def go():
+        await app._deliver({"task_id": t1, "ok": True,
+                            "text": "first answer", "files": []})
+        await app._deliver({"task_id": t2, "ok": True,
+                            "text": "second answer", "files": []})
+    run(go())
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert len(texts) == 1, texts
+    assert "second answer" not in texts[0], texts
+
+    # a failure first is not a delivery: the good result still lands
+    app2, srv2 = make_app(tmp_path / "b", {})
+    t3 = app2.store.task_create("Pune to Delhi flights", "b", origin_msg=88)
+    t4 = app2.store.task_create("Pune Delhi again", "b", origin_msg=88)
+
+    async def go2():
+        await app2._deliver({"task_id": t3, "ok": False,
+                             "text": "something broke on my side",
+                             "files": []})
+        await app2._deliver({"task_id": t4, "ok": True,
+                             "text": "the real answer", "files": []})
+    run(go2())
+    srv2.stop()
+    texts2 = [b for k, b in app2.tg.sent if k == "text"]
+    assert len(texts2) == 2, texts2      # the failure, then the result
+    assert "Pune Delhi again" in texts2[-1], texts2
+
+
+def test_a_two_worker_ask_delivers_once(tmp_path):
+    """the real shape of the duplicate: one ask, two workers, two
+    deliveries 38 seconds apart."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task", {"title": "Pune to Delhi flights",
+                                           "brief": "find flights"})]},
+        {"tool_calls": [("delegate_task", {"title": "Pune Delhi fares",
+                                           "brief": "find fares"})]},
+        {"content": "On it."}],
+        "worker": [{"content": "6E 521 at 08:30, Rs 4,999."},
+                   {"content": "6E 521 at 08:30, Rs 4,999."}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "flights from pune to delhi",
+                              "message_id": 5})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and all(r["status"] in ("done", "failed")
+                                for r in rows):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.6)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=90))
+    srv.stop()
+    tasks = app.store.tasks()
+    assert len(tasks) == 2 and all(t["status"] == "done" for t in tasks), \
+        tasks                              # both workers finished
+    delivered = [b for k, b in app.tg.sent if k == "text"]
+    assert len(delivered) == 1, delivered  # and the ask spoke once
+
+
 def test_an_answer_never_states_a_number_its_own_document_lacks():
     """live 12-09 gap 4 on b1a1445 B3: the answer named 6E 175 at 09:05
     for Rs 7,201 and AI 665 at 09:15 for Rs 7,500, and the pdf the same

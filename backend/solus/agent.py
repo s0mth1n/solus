@@ -3396,14 +3396,39 @@ class Solus:
         except Exception:
             pass
         tok = None
+        origin0 = None
         try:
             tid0 = res.get("task_id")
-            tok = _TURN_HIST.set(self._hist_of(
-                self.store.task_origin(tid0) if tid0 else None))
+            origin0 = self.store.task_origin(tid0) if tid0 else None
+            tok = _TURN_HIST.set(self._hist_of(origin0))
         except Exception:
             tok = None
+        if origin0 is not None:
+            _prev = str(self.store.kv_get(f"ask_delivered:{origin0}") or "")
+            if _prev.endswith(":ok") and _prev.split(":")[0] != str(
+                    res.get("task_id")):
+                # one ask, one delivery: the first worker to finish speaks
+                # for the ask, and a second worker's result is folded in
+                # rather than sent as its own message (live 12-09: two
+                # pune-delhi pdfs 38 seconds apart, both valid)
+                self.trace("delivery_folded", id=res.get("task_id"),
+                           origin=origin0, first=_prev.split(":")[0],
+                           files=len(res.get("files") or []),
+                           text_len=len(str(res.get("text") or "")))
+                try:
+                    self.store.task_mark_delivered(res.get("task_id"))
+                except Exception:
+                    pass
+                if tok is not None:
+                    _TURN_HIST.reset(tok)
+                return
         try:
             await self._deliver_inner(res)
+            if origin0 is not None:
+                # the record the next worker's result is judged against
+                self.store.kv_set(
+                    f"ask_delivered:{origin0}",
+                    f"{res.get('task_id')}:{'ok' if res.get('ok') else 'fail'}")
         finally:
             try:
                 self._close_turn_if_done(
