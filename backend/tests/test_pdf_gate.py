@@ -339,3 +339,27 @@ def test_a_workers_answer_gets_the_same_two_corrections(tmp_path):
     assert "IndiGo 6E 6671" in body, body
     assert "Air India Express" not in body, body
     assert "closest are at" in body, body
+
+
+def test_a_uniformly_inflated_document_is_refused_against_the_rows(tmp_path):
+    """live 12-09, B2: a pdf priced AI9805 at 16,776 with a band up to
+    32,388 on a route every other head held at 7,219 to 8,097. Every
+    number was inside the document's own band, so a check that compared
+    the document with itself passed it."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
+                   "text": "Pune to Delhi: IndiGo 6E 521 at Rs 7,219; "
+                           "Air India AI 806 at Rs 8,097"}]
+    out = tools._pdf({"title": "Pune to Delhi", "filename": "infl.pdf",
+                      "body": "AI9805 05:10 07:40 Rs 16,776\n"
+                              "AI416 08:45 11:05 Rs 32,388\n"},
+                     ctx, app)
+    srv.stop()
+    assert out.startswith("error:") and "does not hold together" in out, out
+    assert "twice" in out, out
