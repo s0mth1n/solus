@@ -3136,6 +3136,18 @@ def test_our_own_sentence_is_never_filed_as_his_fact(tmp_path):
         _Store("Noted - your delhi flight is on Monday 14 Dec 2026.",
                "remember my delhi flight is on monday 14 dec"), fact)
     assert not _from_own_reply(_Store("", fact), fact)
+    # the half that was still broken: his message was on the same subject,
+    # so a similarity score over every content word passed on its own and
+    # our question was filed as his fact (live 12-09)
+    assert _from_own_reply(_Store(
+        own, "what flights are there from pune to delhi tomorrow"), own)
+    assert _from_own_reply(_Store(
+        own, "book me a flight to delhi on friday please"), own)
+    # his own note still gets through, including one our model tidied up
+    assert not _from_own_reply(_Store(
+        "Noted - pune to delhi on Monday 14 Dec 2026.",
+        "remember pune to delhi on monday 14 dec"),
+        "pune to delhi on Monday 14 Dec 2026")
 
 def test_an_answer_about_another_route_fails_honestly():
     """live 12-09, 0 of 15: a Pune-Delhi ask came back as Vietnam Airlines

@@ -767,6 +767,41 @@ def _strip_imperative(text: str) -> str:
     return out or str(text or "").strip()
 
 
+_SOFT_TERMS = frozenset(
+    "tell tells told say says said ask asks asked give gives given need "
+    "needs want wants know knows think thinks help helps please thanks "
+    "here there then than just only also again once about around much "
+    "many some more most very really quite your yours mine ours".split())
+
+
+def _distinctive_words(text: str) -> list:
+    """The words that carry a fact: places, nouns, names. A bare number is
+    left out because our own normalisation turns "14 dec" into a date with
+    a year he never typed, and that is not an invention."""
+    out = []
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if len(w) < 4 or w.isdigit():
+            continue
+        if w in _FACT_STOP or w in _SOFT_TERMS:
+            continue
+        out.append(w)
+    return out
+
+
+def _his_words_cover(fact: str, his: str, need: float = 0.75) -> bool:
+    """True when the fact's distinctive words are in what he actually
+    typed. A similarity score over every content word is not enough: an
+    on-topic message about the same subject overlaps enough words to pass
+    on its own, so our own question got filed as his fact (live 12-09)."""
+    words = _distinctive_words(fact)
+    if not words or not (his or "").strip():
+        return False
+    src = set(re.findall(r"[a-z0-9]+", his.lower()))
+    src |= {w[:4] for w in src}
+    hit = sum(1 for w in words if w in src or w[:4] in src)
+    return hit / len(words) >= need
+
+
 def _from_own_reply(store, text: str) -> bool:
     """True when the fact is a sentence the agent itself wrote and the
     owner never said. A memory row holding our own question is poison:
@@ -785,7 +820,7 @@ def _from_own_reply(store, text: str) -> bool:
     if not mine or not grounded_in(text, mine, need=0.8):
         return False
     his = _last("user")
-    return not (his and grounded_in(text, his, need=0.6))
+    return not _his_words_cover(text, his)
 
 
 def _remember(args, ctx, app):
