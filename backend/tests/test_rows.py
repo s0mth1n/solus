@@ -324,7 +324,8 @@ def test_the_delivered_body_is_rendered_from_the_accepted_rows():
     out = _doc_rows_state(_ctx(kv), body, ["https://www.ixigo.com/flights"])
     # the rows were parsed back out of the worker's prose: the fallback,
     # recorded as such rather than counted as the row path working
-    assert kv.kv_get("rows_contract:t9") == "parsed:rows:2"
+    assert kv.kv_get("rows_contract:t9") == "prose-table:2"
+    assert kv.kv_get("rows_prose_table:n") == "1"   # the fallback is counted
     held = json.loads(kv.kv_get("doc_rows:t9"))
     assert [r["flight"] for r in held] == ["6E 2375", "QP 1802"]
     assert held[0]["fare"] == 696500        # money is held in paise
@@ -402,3 +403,25 @@ def test_no_row_surviving_the_schema_builds_no_document():
                                  "flight": "6E 2375", "airline": "IndiGo"}])
     assert out is None
     assert kv.kv_get("rows_contract:t9") == "rejected:1"
+
+
+def test_the_title_says_what_the_rows_contain():
+    """AM1/AM2: a heading claiming a 9am departure over rows between 00:10
+    and 05:10 is text about the rows written without reading them."""
+    rows, _ = R.accept_all([
+        {"dep": "00:10", "arr": "02:20", "flight": "6E 521",
+         "airline": "IndiGo"},
+        {"dep": "05:10", "arr": "07:20", "flight": "AI 2470",
+         "airline": "Air India"},
+    ])
+    out = R.title_with_window(
+        "Flights Pune to Delhi, 10 December 2026 - 9am IST Departure", rows)
+    assert "nothing at 09:00" in out and "00:10 to 05:10" in out
+    assert "9am" not in out
+    assert out.startswith("Flights Pune to Delhi, 10 December 2026")
+    # a title a row can answer is left alone
+    same = "Flights Pune to Delhi - 5am"
+    assert R.title_with_window(same, rows) == same
+    # and a title with no time claim is not touched at all
+    plain = "Flights Pune to Delhi, 10 December 2026"
+    assert R.title_with_window(plain, rows) == plain

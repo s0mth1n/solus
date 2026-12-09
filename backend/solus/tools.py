@@ -2199,12 +2199,25 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         out = _rowsmod.render_body(acc)
         store.kv_set(f"doc_rows:{tid}",
                      json.dumps([r.to_dict() for r in acc][:12]))
-        # where the rows came from is part of the record: a table the
-        # worker wrote as prose and we parsed back is the fallback, and a
-        # fallback nobody counts is the path wearing the new path's name
-        _from = "worker" if rows else "parsed"
-        contract = (f"{_from}:rows:{len(acc)}" if not rej
-                    else f"{_from}:rows:{len(acc)}/dropped:{len(rej)}")
+        if rows:
+            contract = (f"worker:rows:{len(acc)}" if not rej
+                        else f"worker:rows:{len(acc)}/dropped:{len(rej)}")
+        else:
+            # a table the worker wrote as prose and we parsed back is the
+            # fallback, recorded as a failure of the row contract and
+            # counted: a fallback nobody counts is the path wearing the new
+            # path's name
+            contract = (f"prose-table:{len(acc)}" if not rej
+                        else f"prose-table:{len(acc)}/dropped:{len(rej)}")
+            try:
+                _n = int(store.kv_get("rows_prose_table:n") or 0)
+            except Exception:
+                _n = 0
+            store.kv_set("rows_prose_table:n", str(_n + 1))
+            try:
+                ctx.trace("rows_prose_table", id=tid, rows=len(acc))
+            except Exception:
+                pass
     else:
         out = body
         store.kv_set(f"doc_rows:{tid}", "[]")
@@ -2597,6 +2610,22 @@ def _pdf(args, ctx, app):
     # the reroot may point into a scratch folder nothing created yet
     os.makedirs(os.path.dirname(path), exist_ok=True)
     from . import docgen    # lazy: fpdf2/Pillow are optional on-device
+    # the title says what the rows contain: a heading claiming 9am over rows
+    # between 00:10 and 05:10 is text about the rows written without reading
+    # them (live 12-10, AM1/AM2)
+    try:
+        from . import rows as _rowsmod2
+        _held = [r for r in (ctx.store.kv_get(f"doc_rows:{tid}")
+                             and json.loads(ctx.store.kv_get(
+                                 f"doc_rows:{tid}")) or [])]
+    except Exception:
+        _held = []
+    if _held:
+        try:
+            args = dict(args, title=_rowsmod2.title_with_window(
+                args["title"], [_rowsmod2.Row.from_dict(r) for r in _held]))
+        except Exception:
+            pass
     docgen.build_pdf(args["title"], args["body"], path,
                      pick=args.get("pick") or None,
                      sources=args.get("sources") or None,

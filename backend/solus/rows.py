@@ -513,3 +513,45 @@ def cover(rows, title=""):
         bits.append(bit)
     tail = "." if n <= 3 else f", and {n} in all."
     return f"{head}: " + "; ".join(bits) + tail
+
+_CLOCK_IN_TEXT = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b",
+                           re.IGNORECASE)
+
+
+def title_with_window(title, rows, window=90):
+    """The title, saying what the rows contain rather than what was asked.
+
+    A title claiming a 9am departure over rows between 00:10 and 05:10 is
+    text about the rows written without reading them (live 12-10, AM1/AM2).
+    The route and the date are the ask's, so they stay; a time in the title
+    that no row can answer is replaced by the window the rows actually
+    cover, so the page says plainly that nothing was found at that hour.
+    """
+    rows = [r for r in rows or [] if getattr(r, "dep", None) is not None]
+    if not rows or not title:
+        return title
+    times = [r.dep for r in rows]
+    first, last = min(times), max(times)
+    span = f"{_hhm(first)} to {_hhm(last)}"
+    asked = []
+    for h, mi, ap in _CLOCK_IN_TEXT.findall(str(title)):
+        hour = int(h) % 12 + (12 if ap.lower() == "pm" else 0)
+        asked.append(hour * 60 + int(mi or 0))
+    hit = [t for t in asked
+           if any(abs(((r.dep - t + 720) % 1440) - 720) <= window
+                  for r in rows)]
+    if not asked or hit:
+        return str(title)
+    stripped = _CLOCK_IN_TEXT.sub("", str(title))
+    stripped = re.sub(r"\s{2,}", " ", stripped)
+    # a word left dangling by the time it described ("... - IST Departure")
+    # is the remains of the claim, not part of the title
+    stripped = re.sub(r"(?i)[\s\-,\u2013]+(?:ist\s+)?(?:departures?|"
+                      r"arrivals?|flights?)\s*$", "", stripped)
+    stripped = stripped.strip(" -,\u2013")
+    say = ", ".join(_hhm(t) for t in asked[:2])
+    if len(rows) == 1:
+        tail = f"nothing at {say}; the one flight is at {_hhm(first)}"
+    else:
+        tail = f"nothing at {say}; the options run {span}"
+    return f"{stripped} - {tail}" if stripped else tail[:1].upper() + tail[1:]
