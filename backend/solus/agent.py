@@ -9222,6 +9222,18 @@ class Solus:
             _q = str((args or {}).get("query") or "").strip()
             if re.fullmatch(r"https?://\S+", _q):
                 name, args = "web_fetch", {"url": _q}
+        if name in ("web_search", "web_fetch") \
+                and _no_origin_flight(_TURN_TEXT.get() or "", self.store):
+            # the guard has to sit where the search is issued, not only on
+            # the reply: a search hands the model real airlines, flight
+            # numbers and times, and it attaches them to an origin it
+            # invented (live 12-09, "what flights at 9am IST" came back
+            # with an Istanbul-Zurich route he never mentioned)
+            self.trace("no_origin_search_refused",
+                       q=str((args or {}).get("query") or "")[:60])
+            return ("not searched: his message asks about flights but names "
+                    "no city he is flying from. Ask him which city he is "
+                    "flying from, in one sentence, and stop this turn.")
         out = await tools.run_tool(name, args, ctx, app=self)
         if name in ("web_search", "web_fetch"):
             self._searched_this_turn = True
@@ -9285,6 +9297,14 @@ class Solus:
                 if pnorm and pnorm == re.sub(r"[^a-z0-9]+", "",
                                              title.lower()):
                     self.trace("task_deduped_origin", id=prev, origin=origin)
+                    return prev
+                if prow is not None and _same_ask(title, prow["title"] or ""):
+                    # one message makes one task, however the ask is
+                    # worded: live 12-09 "flights, send me a PDF" started
+                    # two research workers with near-identical labels
+                    # ("Flights, send me PDF" and "flights PDF")
+                    self.trace("task_folded_same_origin", id=prev,
+                               origin=origin, title=title[:60])
                     return prev
         title = _clean_title(title)
         norm = re.sub(r"[^a-z0-9]+", "", title.lower())
@@ -12830,7 +12850,10 @@ def _local_file_read(text: str) -> str:
     m = _BARE_LOCAL_FILE.search(t)
     if not m:
         return ""
-    if _LOCAL_FILE_WRITE.search(t):
+    # test the write words on the message with the filename taken out: a
+    # file called draft.md or build.log is not a request to write one
+    rest = t[:m.start()] + " " + t[m.end():]
+    if _LOCAL_FILE_WRITE.search(rest):
         return ""              # a file to make or change, not to read
     if not _LOCAL_FILE_READ.search(t):
         return ""
@@ -12862,10 +12885,13 @@ def _file_read_answer(name: str, body: str, text: str) -> str:
         if err or warn:
             bits = []
             if err:
-                bits.append(f"{err} line{'s' if err != 1 else ''} mention "
+                bits.append(f"{err} line{'s' if err != 1 else ''} "
+                            f"{'mentions' if err == 1 else 'mention'} "
                             "an error or a failure")
             if warn:
-                bits.append(f"{warn} mention a warning")
+                bits.append(f"{warn} "
+                            f"{'mentions' if warn == 1 else 'mention'} "
+                            "a warning")
             out.append(" and ".join(bits) + ".")
         else:
             out.append("No line mentions an error or a warning.")
@@ -14577,6 +14603,16 @@ def _drop_inherited_time(text: str, turn: str) -> tuple:
     return out, cut
 
 
+def _same_ask(a: str, b: str) -> bool:
+    """Two wordings of one request: every distinctive word of one appears
+    in the other. Used to keep one message to one task - a second worker
+    for the same ask can never be told apart from the first."""
+    wa, wb = _words(a or ""), _words(b or "")
+    if not wa or not wb:
+        return False
+    return wa <= wb or wb <= wa
+
+
 def _title_from(text: str) -> str:
     t = re.sub(r"\s+", " ", text).strip()
     return (t[:60].rsplit(" ", 1)[0] if len(t) > 60 else t) or "task"
@@ -14822,6 +14858,14 @@ _KNOWN_AIRPORTS = frozenset(
     "LAX ORD SEA BOS IAD DCA ATL DFW DEN LAS MIA YYZ YVR LHR LGW CDG FRA AMS "
     "DUB MAD BCN FCO DXB AUH DOH SIN HKG NRT HND ICN BKK KUL SYD MEL AKL CPT "
     "JNB NBO CAI".split())
+
+
+def _no_origin_flight(text: str, store=None) -> bool:
+    """A flight question with no origin: no search may run for it. A search
+    gives the model real airlines and times to hang on an origin it made
+    up, which reads checked and is the worst kind of wrong answer."""
+    t = text or ""
+    return bool(_FLIGHT_WORD.search(t)) and not _origin_known(t, store)
 
 
 def _origin_known(text: str, store=None) -> bool:

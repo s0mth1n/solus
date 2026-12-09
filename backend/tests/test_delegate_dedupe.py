@@ -2353,6 +2353,16 @@ def test_a_named_local_file_is_read_here_never_researched(tmp_path):
     assert not app.store.tasks(), app.store.tasks()
 
 
+def test_a_single_error_is_counted_in_the_singular(tmp_path):
+    from solus.agent import _file_read_answer
+    out = _file_read_answer("incident.log",
+                            "boot\nERROR disk full\nWARN slow\n",
+                            "summarize incident.log")
+    assert "1 line mentions an error or a failure" in out, out
+    assert "1 mentions a warning" in out, out
+    assert "1 line mention an" not in out, out
+
+
 def test_a_missing_local_file_is_reported_not_researched(tmp_path):
     app = _drive(tmp_path, ["summarize the file solus66.log"], "missingfile")
     out = " ".join(_texts(app))
@@ -2373,6 +2383,11 @@ def test_a_local_file_ask_is_never_fast_delegated(tmp_path):
     assert not _local_file_read("compare the two plans")
     assert not _local_file_read("flights, send me a PDF")
     assert not _clear_work("summarize the file solus66.log")
+    # a filename that happens to hold a write verb is still a file to read
+    assert _local_file_read("read draft.md") == "draft.md"
+    assert _local_file_read("explain build.log to me") == "build.log"
+    assert _local_file_read("what's in make.txt") == "make.txt"
+    assert not _local_file_read("delete the file old.json")
 
 
 def test_a_generic_failure_names_the_work_instead_of_a_shrug(tmp_path):
@@ -2405,3 +2420,52 @@ def test_a_new_ask_never_inherits_the_previous_asks_time(tmp_path):
     srv.stop()
     assert "9am" not in row["title"].lower(), row["title"]
     assert "9am" not in (row["brief"] or "").lower(), row["brief"]
+
+
+def test_one_message_starts_one_worker_however_it_is_worded(tmp_path):
+    from solus.agent import _same_ask
+    assert _same_ask("Flights, send me PDF", "flights PDF")
+    # positive controls: two different asks in one message stay two
+    assert not _same_ask("Flights, send me PDF", "Goa itinerary")
+    assert not _same_ask("write the goa itinerary", "email it to bob")
+    app, srv = make_app(tmp_path, [])
+    app._start_worker = lambda *a, **k: None
+    run(app.delegate("Flights, send me PDF", "flights, send me a PDF",
+                     origin=7))
+    second = run(app.delegate("flights PDF", "flights, send me a PDF",
+                              origin=7))
+    rows = app.store.db.execute("SELECT id FROM tasks").fetchall()
+    srv.stop()
+    assert len(rows) == 1, [r["id"] for r in rows]
+    assert second == rows[0]["id"]
+
+
+def test_a_flight_ask_with_no_origin_never_searches(tmp_path, monkeypatch):
+    """live 12-09: "what flights at 9am IST" ran a web search and came back
+    with an invented Istanbul-Zurich route. The guard has to sit where the
+    search is issued, not only on the reply."""
+    import json as _json
+    from solus import tools
+    from solus.agent import _TURN_TEXT
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    called = []
+
+    async def fake_run(name, args, ctx, app=None):
+        called.append(name)
+        return "ok"
+
+    monkeypatch.setattr(tools, "run_tool", fake_run)
+    app._delegated_this_turn = False
+    app._seen_this_turn = False
+    _TURN_TEXT.set("what flights at 9am IST")
+    out = run(app._front_tool_inner({"function": {
+        "name": "web_search",
+        "arguments": _json.dumps({"query": "flights 9am IST"})}}))
+    # positive control: the same call once he has named an origin
+    _TURN_TEXT.set("flights from pune to delhi at 9am IST")
+    run(app._front_tool_inner({"function": {
+        "name": "web_search",
+        "arguments": _json.dumps({"query": "flights pune delhi"})}}))
+    srv.stop()
+    assert called == ["web_search"], called
+    assert "no city he is flying from" in out, out
