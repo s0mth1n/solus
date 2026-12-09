@@ -5469,6 +5469,12 @@ class Solus:
         subject = re.sub(r"(?i)\s+(?:is|was|are|will be|scheduled|set|"
                          r"moved|pushed|now)$", "",
                          " ".join(m.group(1).split())).strip(" .,'")
+        # the correction cue is not part of the subject: "actually the
+        # tablecraft shoot" is "the tablecraft shoot" (REG-6, dogfood
+        # 12-09: two contradictory live rows because the cue changed the key)
+        subject = re.sub(
+            r"(?i)^(?:(?:actually|no,?\s*wait|wait|sorry|correction|and|oh|"
+            r"ok(?:ay)?|um|so|well)\b[\s,]*)+", "", subject).strip(" .,'")
         day = m.group(2).lower()
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
@@ -5516,6 +5522,17 @@ class Solus:
             if not (same or short):
                 continue
             if _DAY_ANY.search(low) or _DATE_ANY.search(low):
+                if same and cue and not self._day_note:
+                    # a correction is announced: "I had Monday 14 Dec,
+                    # now Sunday 13 Dec" (IC-C3, dogfood 12-09)
+                    _old = re.search(
+                        r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
+                        r"saturday|sunday)\s+(\d{1,2}\s+[a-z]{3}\s+\d{4})",
+                        body)
+                    if _old:
+                        self._day_note = (
+                            f" I had {_old.group(1).title()} {_old.group(2)}, "
+                            f"now {day.title()} {when}.")
                 if short and not self._day_note:
                     # he named a different subject: say which row went,
                     # or a silent deletion looks like nothing happened

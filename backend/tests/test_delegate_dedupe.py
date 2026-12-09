@@ -2201,3 +2201,30 @@ def test_a_how_to_with_no_sources_carries_no_unverified_footer(tmp_path):
     srv.stop()
     out = f.read_text(encoding="utf-8")
     assert "Unverified" not in out, out
+
+
+def test_a_correction_cue_is_not_part_of_the_subject_and_is_announced(tmp_path):
+    """REG-6 + IC-C3 on 6352cb6: "actually the tablecraft shoot is on
+    sunday" stored the cue in the subject, kept two contradictory rows and
+    announced nothing."""
+    d = tmp_path / "reg6"
+    d.mkdir(parents=True, exist_ok=True)
+    app, srv = make_app(d, {"front": [{"content": "ok"}] * 8,
+                           "memory": [{"content": "NOTHING"}] * 8})
+
+    async def go():
+        for t in ("the tablecraft shoot is on monday",
+                  "actually the tablecraft shoot is on sunday"):
+            await app.handle({"text": t, "message_id": 1})
+            await asyncio.sleep(0.1)
+
+    run(go())
+    srv.stop()
+    live = _live_day_rows(app, "tablecraft")
+    assert len(live) == 1, [r["text"] for r in live]
+    assert "Sunday 13 Dec 2026" in live[0]["text"], live[0]["text"]
+    assert "actually" not in live[0]["text"].lower(), live[0]["text"]
+    sent = " ".join(_texts(app))
+    assert "I had Monday 14 Dec 2026" in sent, sent
+    assert "now Sunday 13 Dec 2026" in sent, sent
+    assert "actually" not in sent.lower(), sent
