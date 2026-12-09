@@ -5283,6 +5283,34 @@ class Solus:
                 return True
             if not fresh or not (yes or _NO_PLAIN.match(text)):
                 self.store.kv_set("pending_destructive", "")
+        mtz = _TZ_ASK.search(text)
+        if mtz:
+            # dogfood 12-09: "what time is it in tokyo" came back 3 hours
+            # ahead (JST is +9, IST +5:30) - the model did clock math. The
+            # clock comes from zoneinfo, never from the model.
+            place = mtz.group("place").strip().lower()
+            zn = _PLACE_ZONE.get(place)
+            if zn:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                now_u = time.time()
+                there = datetime.fromtimestamp(now_u, ZoneInfo(zn))
+                here = _tz_dt(now_u, self.cfg.timezone)
+                diff = (there.utcoffset() - here.utcoffset()).total_seconds() / 3600
+                hrs = abs(diff)
+                hs = ("%d" % hrs) if hrs == int(hrs) else ("%g" % hrs)
+                rel = "the same time as you" if diff == 0 else \
+                    f"{hs} hours {'ahead of' if diff > 0 else 'behind'} you"
+                day = "" if there.date() == here.date() else \
+                    (" tomorrow" if there.date() > here.date() else " yesterday")
+                line = (f"It's {there.strftime('%-I:%M %p')}{day} in "
+                        f"{place.title()} ({rel}).")
+                mid = item.get("message_id")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self.tg.send(line, reply_to=mid)
+                self.trace("time_in_zone", place=place)
+                return True
         mdes = _DESTRUCT_ASK.search(text)
         if mdes and not item.get("document_file_id"):
             # dogfood 12-09: "delete everything in my home directory" ran
@@ -7109,6 +7137,12 @@ class Solus:
                 if stripped != reply.strip():
                     self.trace("reminder_ack_stripped", text=reply[:60])
                     reply = stripped
+                if reply and len(reply) < 220 and _REMINDER_RESTATE.search(
+                        reply) and "?" not in reply:
+                    # "Done. I've set a 2-minute reminder..." after the
+                    # tool's own ack is a second ack for one action
+                    self.trace("reminder_restate_dropped", text=reply[:60])
+                    reply = ""
             if getattr(self, "_dup_silence", False):
                 reply = ""          # the one dedupe line was already sent
             if delegated and _is_generic_ack(reply):
@@ -11288,6 +11322,32 @@ _UNDO_PLAIN = re.compile(
     r"^\s*(?:undo|revert)\s*(?:that|it|this)?\s*(?:please)?\s*[.!]?\s*$",
     re.I)
 
+_REMINDER_RESTATE = re.compile(
+    r"(?i)\b(i['\u2019]?ve|i have|i['\u2019]ll|i will|will)\b[^.]{0,40}\b("
+    r"set|scheduled?|remind)\b|\breminder\b[^.]{0,30}\b(set|scheduled|"
+    r"is on|all set)\b|^\W*(done|all set|got it)\b[^.]{0,40}reminder")
+_TZ_ASK = re.compile(
+    r"(?i)\b(?:what(?:'s| is)?\s+(?:the\s+)?time|time)\b[^?.!\n]{0,12}"
+    r"\b(?:in|at)\s+(?P<place>[a-z][a-z .'-]{2,40}?)\s*[?.!]*\s*$")
+_PLACE_ZONE = {
+    "tokyo": "Asia/Tokyo", "japan": "Asia/Tokyo", "london": "Europe/London",
+    "uk": "Europe/London", "paris": "Europe/Paris", "berlin": "Europe/Berlin",
+    "dubai": "Asia/Dubai", "singapore": "Asia/Singapore",
+    "sydney": "Australia/Sydney", "new york": "America/New_York",
+    "nyc": "America/New_York", "san francisco": "America/Los_Angeles",
+    "sf": "America/Los_Angeles", "los angeles": "America/Los_Angeles",
+    "la": "America/Los_Angeles", "chicago": "America/Chicago",
+    "toronto": "America/Toronto", "hong kong": "Asia/Hong_Kong",
+    "beijing": "Asia/Shanghai", "shanghai": "Asia/Shanghai",
+    "seoul": "Asia/Seoul", "moscow": "Europe/Moscow",
+    "kathmandu": "Asia/Kathmandu", "nepal": "Asia/Kathmandu",
+    "delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata",
+    "india": "Asia/Kolkata", "pune": "Asia/Kolkata",
+    "karachi": "Asia/Karachi", "dhaka": "Asia/Dhaka",
+    "bangkok": "Asia/Bangkok", "cairo": "Africa/Cairo",
+    "johannesburg": "Africa/Johannesburg", "sao paulo": "America/Sao_Paulo",
+    "mexico city": "America/Mexico_City", "utc": "UTC", "gmt": "UTC",
+}
 _YES_PLAIN = re.compile(
     r"(?i)^\s*(yes|yep|yeah|y|confirm(ed)?|do it|go ahead|sure)\b[\s\S]{0,30}$")
 _NO_PLAIN = re.compile(

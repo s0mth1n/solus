@@ -1065,3 +1065,15 @@ def test_model_made_reminder_uses_his_clock_and_undo_removes_it(tmp_path):
         "SELECT superseded_by FROM memory WHERE id=?",
         (mem,)).fetchone()[0] is None
     srv.stop()
+
+
+def test_time_in_tokyo_comes_from_zoneinfo_and_restated_reminder_ack_dropped(tmp_path):
+    from solus.agent import _REMINDER_RESTATE
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    app.cfg.timezone = "Asia/Calcutta"
+    run(app._plain_command("what time is it in tokyo", {"message_id": 1}))
+    out = app.tg.sent[-1][1]
+    srv.stop()
+    assert "Tokyo" in out and "3.5 hours ahead" in out
+    assert _REMINDER_RESTATE.search("Done. I've set a 2-minute reminder to stretch.")
+    assert not _REMINDER_RESTATE.search("Stretching is good for your back.")
