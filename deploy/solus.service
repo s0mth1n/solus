@@ -12,8 +12,9 @@ ExecStartPre=/opt/solus/venv/bin/python -m solus --check /etc/solus/config.yaml
 ExecStart=/opt/solus/venv/bin/python -m solus /etc/solus/config.yaml
 Restart=always
 RestartSec=5
-# one core / 2 GB host: keep the agent from taking the whole box
-MemoryMax=1500M
+# Nano host (one core / 512 MB): keep the agent from taking the whole
+# box; the 1 GB swapfile in DEPLOY-VPS.md absorbs the spikes
+MemoryMax=350M
 TasksMax=256
 # hardening that does not get in the way of the bwrap shell
 NoNewPrivileges=false

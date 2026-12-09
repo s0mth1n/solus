@@ -1,4 +1,4 @@
-# Deploy on a headless Linux VPS (1 CPU / 2 GB)
+# Deploy on a headless Linux VPS (Nano: 1 CPU / 512 MB)
 
 Solus is one process: Telegram long polling in, free model providers out.
 No app, no phone, no inbound port. This doc only prepares a host; it does
@@ -9,6 +9,12 @@ not sign up for or host anything.
 `bubblewrap` gives each shell command a read-only host and no network. If
 it is missing, Solus runs the shell with plain limits and says so in
 `doctor`.
+
+On 512 MB the host needs swap, or a pip install or a memory spike takes
+the agent down with it:
+    sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile
+    sudo mkswap /swapfile && sudo swapon /swapfile
+    echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 ## 2. Install
     sudo useradd -r -m -d /var/lib/solus solus
@@ -24,7 +30,8 @@ Edit `/etc/solus/solus.env`: the BotFather token and the provider keys
 (env names are in config.yaml `api_key_env`). In `/etc/solus/config.yaml`
 set `data_dir: /var/lib/solus/data`, `telegram.enabled: true`, your
 numeric Telegram id in `allowed_users`, `limits.workers: 2` for this
-host size, and `deployment: vps`.
+host size (in-process workers; the providers do the heavy lifting), and
+`deployment: vps`.
 
 ## 4. Check, then run
     sudo -u solus env $(cat /etc/solus/solus.env | xargs) /opt/solus/venv/bin/python -m solus --check /etc/solus/config.yaml
@@ -37,7 +44,8 @@ state is known. Any problem prints one line and exits 1.
     journalctl -u solus -f          # logs; "solus up" means polling started
 
 systemd restarts it on a crash (5 s) and refuses to start when `--check`
-fails. `MemoryMax=1500M` keeps the host responsive.
+fails. `MemoryMax=350M` plus the 1 GB swap keeps a 512 MB host
+responsive; the agent idles around 150-250 MB.
 
 ## 5. Use it
 Message the bot on Telegram from an allowed account. Chat, memory,
