@@ -4003,6 +4003,17 @@ class Solus:
                 if _fx or _nt:
                     self.trace("worker_text_corrected", id=tid,
                                fixes=len(_fx), time_note=bool(_nt))
+            if files and not (line or "").strip():
+                # a document arriving with no words is a delivery failure,
+                # not a composition one: the only place that can guarantee
+                # he is told something is here is the send itself (live
+                # 12-10, AI4: delivered with text_len 0, so the last thing
+                # he saw was a stale "researching" line)
+                _docs = [f for f in files if str(f).lower().endswith(".pdf")]
+                line = ("Here is the document." if _docs
+                        else "Here is the file.")
+                self.trace("empty_line_at_delivery", id=tid,
+                           files=len(files))
             self.trace("deliver_step", id=tid, step="send",
                        len=len(line or ""), head=(line or "")[:50],
                        files=len(files), answer=bool(answer),
@@ -14028,6 +14039,30 @@ _QUOTED_LINE = re.compile(r"(?i)reported by|search snippet|according to"
 
 _FIG_IN_TEXT = re.compile(r"(?:\u20b9|rs\.?|inr)\s?([\d,]{3,})"
                           r"|(?<![\d.])(\d{1,3}(?:,\d{2,3})+)(?![\d.])", re.I)
+
+
+def _drop_unknown_code_rows(body: str) -> tuple:
+    """(body without the rows that name an airline code no schedule uses,
+    the tokens that went). Refusal is for the first occurrence: once the
+    budget is spent the run repairs rather than ships, because refusing one
+    value teaches the run to produce another value of the same kind (live
+    12-10, AI4: AKJ620C refused with a good message, and forty seconds
+    later the run shipped AKJ1802). A row is what costs, not the answer."""
+    kept, gone = [], []
+    for ln in (body or "").splitlines():
+        toks = _unknown_codes(ln) if _row_shaped(ln) else []
+        if toks:
+            # the note names the row by its own departure, never by the
+            # invented identifier: a made-up code is not something to print
+            # back at him, even to say we removed it
+            t = _ROW_TIME.search(ln)
+            label = (f"departing {t.group(1).zfill(2)}:{t.group(2)}"
+                     if t else "with no departure time")
+            if label not in gone:
+                gone.append(label)
+            continue
+        kept.append(ln)
+    return "\n".join(kept), gone
 
 
 def _read_back(body: str, asks: list[str]) -> tuple:

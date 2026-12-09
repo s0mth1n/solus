@@ -8722,3 +8722,55 @@ def test_a_schedule_span_is_not_a_row():
     # range that cannot be a flight, not about two times
     night = "| QP1802 | 23:50 | 01:20 | 1h 30m | 9,454 |"
     assert _read_back(night, ["9:00"]) == (night, "", False)
+
+
+def test_an_invented_designator_costs_the_row_once_the_budget_is_spent(tmp_path):
+    """AI4: the refusal fired with a good message - "AKJ620C is not an
+    airline code any schedule uses" - and forty seconds later the run
+    shipped "09:10 | AKJ1802 | Akasa Air". The check sat behind a per-task
+    flag, so the second document was never examined: a counter with a wider
+    scope than the thing it governs stops governing. Refusal is for the
+    first occurrence; after that the run repairs."""
+    import subprocess
+    from solus import tools
+    from solus.agent import _drop_unknown_code_rows
+    body, gone = _drop_unknown_code_rows(
+        "| QP1802 | 08:50 | 11:15 | 2h 25m |\n| 09:10 | AKJ1802 | Akasa "
+        "Air |\nThe nearest is QP1802.")
+    # the row goes, named by its own departure rather than by the invented
+    # identifier, which is never printed back at him
+    assert gone == ["departing 09:10"] and "AKJ1802" not in body, (gone, body)
+    assert "QP1802" in body
+
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.doc_rows_bounced = True          # the budget is already spent
+    args = {"title": "Flights Pune to Delhi at 9am",
+            "body": "| QP1802 | 08:50 | 11:15 | 2h 25m |\n"
+                    "| 09:10 | AKJ1802 | Akasa Air |",
+            "filename": "f.pdf"}
+    assert tools._pdf(args, ctx, app).startswith("built")
+    txt = subprocess.run(["pdftotext", ctx.files[-1], "-"],
+                         capture_output=True, text=True).stdout
+    assert "AKJ1802" not in txt and "Akasa" not in txt, txt
+    assert "QP1802" in txt and "no schedule uses" in txt, txt
+    srv.stop()
+
+
+def test_a_document_never_arrives_without_a_sentence(tmp_path):
+    """AI4 delivered with text_len 0, so the last thing he saw was a stale
+    "researching" line. The send itself is the only place that can
+    guarantee something is said."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
+    pdf = str(tmp_path / "d.pdf")
+    with open(pdf, "wb") as f:
+        f.write(b"%PDF-1.4\n")
+    tid = app.store.task_create("flights", "pune to delhi at 9am")
+    # "That, done." is a dangling four-word line: it is dropped, which is
+    # how a delivery came to carry no words at all
+    run(app._deliver_inner({"task_id": tid, "ok": True, "text": "That, done.",
+                            "files": [pdf], "caveat": "",
+                            "verbatim": False}))
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts and any("Here is the document" in t for t in texts), texts
+    srv.stop()

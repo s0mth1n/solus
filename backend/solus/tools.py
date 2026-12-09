@@ -2212,11 +2212,11 @@ def _pdf(args, ctx, app):
         args = dict(args, body=body)
     from .agent import _row_problems as _rowp
     _rp = _rowp(body, _src)
-    if _rp and not getattr(ctx, "doc_rows_bounced", False):
+    if _rp:
         # rows checked against themselves, before the figure check: a
         # mis-assembled row can carry numbers that were all read (live
         # 12-09: an arrival used as a departure, six flights one fare)
-        if not _b.spent:
+        if not getattr(ctx, "doc_rows_bounced", False) and not _b.spent:
             ctx.doc_rows_bounced = True
             ctx.trace("doc_rows_incoherent", n=len(_rp), head=_rp[:3])
             return _b("error: this document's table does not hold together: "
@@ -2224,8 +2224,23 @@ def _pdf(args, ctx, app):
                       "building: an arrival after its departure, one flight "
                       "number once, and a fare that belongs to its own "
                       "flight.")
-        _marks.append("Not verified against anything this task read: "
-                      + _rp[0] + ".")
+        # the budget is spent, and a spent budget must not mean we stop
+        # looking: this check used to sit behind the flag, so a second
+        # document with the same defect shipped unexamined (live 12-10,
+        # AI4). Refusal told the worker what to do and it came back with a
+        # different value of the same kind, so the run repairs
+        from .agent import _drop_unknown_code_rows as _dropcodes
+        body, _gone = _dropcodes(body)
+        if _gone:
+            ctx.trace("rows_with_unknown_code_dropped", n=len(_gone),
+                      head=_gone[:2])
+            args = dict(args, body=body)
+            _marks.append("A row " + " and one ".join(_gone[:2])
+                          + " named an airline code no schedule uses, so it "
+                          "was removed.")
+        else:
+            _marks.append("Not verified against anything this task read: "
+                          + _rp[0] + ".")
     if _src.strip() and not getattr(ctx, "doc_figures_bounced", False):
         # the ask's own words are allowed: a document that says honestly
         # "no flights depart exactly at 9:00 AM IST" names the hour he
