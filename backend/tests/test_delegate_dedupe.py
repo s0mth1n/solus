@@ -1221,3 +1221,10 @@ def test_provenance_only_title_tail_asof_and_what_did(tmp_path):
     srv.stop()
     assert "which wifi is it" in said and "set a reminder" in said
     assert "last few minutes" in said
+
+
+def test_doubled_word_collapse_is_narrow():
+    from solus.agent import _clean_visible
+    assert _clean_visible("PostgreSQL PostgreSQL is a database.") == "PostgreSQL is a database."
+    assert _clean_visible("It was very very good.") == "It was very very good."
+    assert _clean_visible('He said "Hello Hello" twice.') == 'He said "Hello Hello" twice.'

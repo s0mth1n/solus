@@ -11846,7 +11846,10 @@ def _clean_visible(text: str) -> str:
     # a pasted "Task: ..." echo is the worker's brief, not a result
     text = re.sub(r"(?im)^\s*task:[^\n]*\n+", "", text)
     # "PostgreSQL PostgreSQL is ..." - a word said twice in a row
-    text = re.sub(r"(?i)\b(\w{4,})\s+\1\b", r"\1", text)
+    # only a capitalised word repeated exactly, outside quotes: his own
+    # "very very good" and quoted text stay as written
+    text = re.sub(r"(?<![\"'\u201c])\b([A-Z]\w{3,})\s+\1\b(?![\"'\u201d])",
+                  r"\1", text)
     if not text:
         return ""
     # a url is not a file path: keep it whole while the path scrubber
