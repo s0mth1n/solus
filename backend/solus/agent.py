@@ -13841,6 +13841,25 @@ def _row_problems(text: str, source: str = "") -> list[str]:
     money = sorted({int(n.replace(",", "")) for n in re.findall(
         r"(?:rs\.?|inr|\u20b9)\s*([\d,]{3,9})", source or "", re.I)
         if n.replace(",", "").isdigit()})
+    if source:
+        # membership of the number is not membership of the pair: a fare is
+        # only sourced when it is the fare of the flight it is printed
+        # beside (live 12-09: 14,404 was the 05:05 flight's fare, printed
+        # against the 08:40 one, and the guard passed it because the
+        # number appeared somewhere in the rows)
+        for r in rows:
+            _num = r["flight"].split()[-1]
+            _lines = [ln for ln in re.split(r"[\n;]", str(source))
+                      if _num in ln.replace(" ", "") or _num in ln]
+            if not _lines:
+                continue
+            _here = [int(n.replace(",", "")) for ln in _lines
+                     for n in re.findall(r"(?:rs\.?|inr|\u20b9)\s*"
+                                         r"([\d,]{3,9})", ln, re.I)]
+            if _here and r["fare"] not in _here:
+                out.append(
+                    f"{r['flight']} is priced {r['fare']} but the row for "
+                    f"that flight states {', '.join(str(h) for h in _here[:3])}")
     if money:
         # membership, not distance: every fare the document states has to
         # be a fare a read row states. A ratio guard passes a near-miss

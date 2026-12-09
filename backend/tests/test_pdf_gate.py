@@ -733,3 +733,25 @@ def test_an_error_never_blames_the_shape_of_his_ask():
     # a real context-limit error still says what happened
     real = _human_error("This model's maximum context length is 8192 tokens")
     assert "context" in real.lower(), real
+
+
+def test_a_fare_must_belong_to_the_flight_it_is_printed_beside(tmp_path):
+    """live 12-09: 14,404 was a real fare off the fetched page, but it was
+    the 05:05 flight's. It was printed against the 08:40 flight and the
+    guard passed it, because the number did appear in the rows. Membership
+    of the number is not membership of the pair."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "6E 6851 08:40 10:50 Rs 18,431; "
+                           "6E 521 05:05 07:15 Rs 14,404"}]
+    out = tools._pdf({"title": "Flights", "filename": "pair.pdf",
+                      "body": "6E 6851 08:40 10:50 Rs 14,404\n"}, ctx, app)
+    srv.stop()
+    assert out.startswith("error:") and "priced 14404" in out, out
+    assert "18431" in out, out
