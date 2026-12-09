@@ -230,6 +230,16 @@ CREATE TABLE IF NOT EXISTS memory (
   valid_to REAL              -- ts the fact stopped being true (history)
 );
 
+CREATE TABLE IF NOT EXISTS actions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  kind TEXT NOT NULL,        -- memory | memory_edit | constraint | reminder
+                             -- | schedule | reminder_move | schedule_move
+  ref_id INTEGER,
+  note TEXT,
+  undone INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS people (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,        -- one row per person, matched case-insensitively
@@ -1481,7 +1491,14 @@ class Store:
         extractor, the remember tool and a worker wrote the same fact in
         parallel and each saw no duplicate (dogfood K3 under a long chat)."""
         with getattr(self.db, "_lock", threading.RLock()):
-            return self._remember(*a, **kw)
+            before = self.db.execute(
+                "SELECT COALESCE(MAX(id),0) FROM memory").fetchone()[0]
+            rid = self._remember(*a, **kw)
+        if rid and rid > before:
+            # N10: "undo that" must be able to take back the last thing he
+            # can see, so every new fact is logged as an action
+            self.action_log("memory", rid)
+        return rid
 
     def _remember(self, kind: str, text: str, status: str = "confirmed",
                   source: str | None = None, trust: str | None = None,
@@ -3163,7 +3180,9 @@ class Store:
              1 if delete_after_run else 0, creator,
              1 if full_tools else 0))
         self.db.commit()
-        return int(cur.lastrowid)
+        sid = int(cur.lastrowid)
+        self.action_log("schedule", sid)
+        return sid
 
     def schedule_replace(self, every_seconds, next_due: float, text: str,
                          cron: str | None = None, creator: str = "owner",
@@ -3818,6 +3837,30 @@ class Store:
             "NULL AND due <= ? ORDER BY due", (now,)).fetchall()
         return [self._commit_row(r) for r in rows]
 
+    # ---- action log: the last thing the owner can undo ----
+
+    def action_log(self, kind: str, ref_id: int | None = None,
+                   note: str = "") -> int:
+        cur = self.db.execute(
+            "INSERT INTO actions(ts, kind, ref_id, note) VALUES (?,?,?,?)",
+            (time.time(), kind, ref_id, str(note)[:200]))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def action_last(self, within: float = 900.0) -> dict | None:
+        r = self.db.execute(
+            "SELECT * FROM actions WHERE undone=0 ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if not r:
+            return None
+        if time.time() - float(r["ts"] or 0) > within:
+            return None
+        return dict(r)
+
+    def action_done(self, aid: int) -> None:
+        self.db.execute("UPDATE actions SET undone=1 WHERE id=?", (aid,))
+        self.db.commit()
+
     # ---- standing constraints: the owner's own words, never summarised ----
 
     MAX_CONSTRAINT_TEXT = 300
@@ -3843,6 +3886,7 @@ class Store:
             "INSERT INTO constraints(text, origin, created_at) "
             "VALUES (?,?,?)", (text, origin, time.time()))
         self.db.commit()
+        self.action_log("constraint", cur.lastrowid)
         return self.constraint_get(cur.lastrowid)
 
     def constraint_get(self, cid: int) -> dict | None:
@@ -4016,7 +4060,9 @@ class Store:
             "INSERT INTO reminders(due, text, msg_id) VALUES (?,?,?)",
             (due, text, msg_id))
         self.db.commit()
-        return int(cur.lastrowid)
+        rid = int(cur.lastrowid)
+        self.action_log("reminder", rid)
+        return rid
 
     def reminders_find(self, query: str) -> list:
         words = [w for w in query.split() if len(w) > 2][:3]
