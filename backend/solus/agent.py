@@ -13663,7 +13663,7 @@ def _claims(text: str) -> list[str]:
 _CLOCK = re.compile(r"\b\d{1,2}[:.]\d{2}\s*(?:am|pm)?\b", re.I)
 _DURATION = re.compile(r"\b\d+\s*h(?:ours?|rs?)?\s*\d{0,2}\s*m?\b|"
                        r"\b\d+\s*m(?:in)?\b", re.I)
-_FLIGHT_NO = re.compile(r"\b([A-Z0-9]{2})\s?(\d{2,4})\b")
+_FLIGHT_NO = re.compile(r"\b([A-Z0-9]{2})[\s-]?(\d{2,4})\b")
 
 
 def _clock_value(raw: str) -> str:
@@ -13914,14 +13914,30 @@ def _row_problems(text: str, source: str = "") -> list[str]:
             _lines = [seg for seg in re.split(r"[\n;]", str(source))
                       if _same_flight_row(seg, r, _carrier)]
             if not _lines:
+                # unable to evaluate is a refusal, not a pass: a document
+                # that looks verified is worse than no document (live
+                # 12-10: 6E6431 priced 13,290 while the page's row for it
+                # states 12,273, and the check stayed silent because it
+                # found no row to compare against)
+                out.append(f"no row found for {r['flight']} in anything "
+                           f"this task read, so its fare of {r['fare']} "
+                           f"cannot be verified - leave that row out or use "
+                           f"a row that was read")
                 continue
             _here = [int(n.replace(",", "")) for ln in _lines
                      for n in re.findall(r"(?:rs\.?|inr|\u20b9)\s*"
                                          r"([\d,]{3,9})", ln, re.I)]
             if _here and r["fare"] not in _here:
+                # the correction, not just the complaint: the right value
+                # is in the message, so a retry can reprint the row instead
+                # of deleting the column (live 12-10: a bounce made the
+                # model drop prices and then flight numbers, which is a
+                # worse answer than the one it replaced)
                 out.append(
                     f"{r['flight']} is priced {r['fare']} but the row for "
-                    f"that flight states {', '.join(str(h) for h in _here[:3])}")
+                    f"that flight states {', '.join(str(h) for h in _here[:3])}"
+                    f" - reprint this row with that fare, keeping its flight "
+                    f"number and times as they are")
     if money:
         # membership, not distance: every fare the document states has to
         # be a fare a read row states. A ratio guard passes a near-miss

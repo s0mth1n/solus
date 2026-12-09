@@ -759,6 +759,9 @@ def test_a_fare_must_belong_to_the_flight_it_is_printed_beside(tmp_path):
     srv.stop()
     assert out.startswith("error:") and "priced 14404" in out, out
     assert "18431" in out, out
+    # the bounce carries the correction, so a retry can reprint the row
+    # instead of deleting the column
+    assert "reprint this row" in out, out
 
 
 def test_a_fare_is_paired_by_flight_number_when_the_source_has_one(tmp_path):
@@ -906,3 +909,56 @@ def test_a_partly_invalid_toolset_list_is_ignored_whole():
     assert "files" in _groups_needed("put it in a docx", False)
     # a plain research ask does not
     assert _groups_needed("find flights from pune to delhi", False) == set()
+
+
+def test_a_priced_table_still_builds_when_the_fares_come_from_another_page(
+        tmp_path):
+    """the positive control for the pair check, in the direction that
+    matters: the schedule page prints flight numbers and no prices, the
+    fare page prints prices and no flight numbers. A row priced from the
+    fare page's own carrier-plus-times row is correct and must build - a
+    guard that suppresses the price column instead of checking it trades
+    one defect for a thinner answer (live 12-10)."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [
+        {"id": 1, "kind": "web_fetch", "place": "happyfares",
+         "text": "| 6E-6861 | IndiGo | 8:40 AM | 10:50 AM | 2h 10m | "
+                 "A321neo | Direct |"},
+        {"id": 2, "kind": "web_fetch", "place": "adani",
+         "text": "| IndiGo | 08:40 Pune | 10:50 New Delhi | 02h 10m | "
+                 "\u20b918,431 | Book Now |"},
+    ]
+    out = tools._pdf({"title": "Pune to Delhi", "filename": "priced.pdf",
+                      "body": "6E 6861 08:40 10:50 Rs 18,431\n"}, ctx, app)
+    srv.stop()
+    assert out.startswith("built "), out
+
+
+def test_a_row_the_check_cannot_match_is_refused_not_passed(tmp_path):
+    """live 12-10: 6E6431 was priced 13,290 while the page's row for it
+    states 12,273, and the pair check stayed silent because it found no
+    row to compare against. Unable to evaluate is a refusal, not a pass."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_fetch", "place": "ixigo",
+                   "text": "| IndiGo | 22:50 Pune | 01:00 New Delhi | "
+                           "02h 10m | \u20b913,290 |\n"
+                           "| IndiGo | 12:10 Pune | 14:25 New Delhi | "
+                           "02h 15m | \u20b912,273 |"}]
+    out = tools._pdf({"title": "Flights", "filename": "unmatched.pdf",
+                      "body": "6E6431 12:10 14:25 Rs 13,290\n"}, ctx, app)
+    srv.stop()
+    assert out.startswith("error:"), out
+    assert ("priced 13290" in out) or ("cannot be verified" in out), out
+    assert "6E 6431" in out or "6E6431" in out, out
