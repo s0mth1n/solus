@@ -12867,9 +12867,9 @@ def _back_file_cause(reply: str, ask: str) -> str:
                     continue
             if found:
                 return reply     # it is here after all
-            return (f"There is no file called {paths[0]} here. Send it as "
-                    "an attachment, or tell me where it is and I will read "
-                    "it from there.")
+            return (f"There is no file called {paths[0]} in the folder I "
+                    "work in. Send it as an attachment, or tell me where it "
+                    "is and I will read it from there.")
         return reply
     p = os.path.expanduser(paths[0].rstrip(".,;:"))
     if not os.path.exists(p):

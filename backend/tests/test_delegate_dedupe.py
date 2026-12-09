@@ -1686,7 +1686,7 @@ def test_o_series_names_and_more_file_types_are_covered():
     assert toks == ["o1", "o3-mini"], toks
     for name in ("notes.log", "run.py", "conf.yaml", "page.html"):
         out = _back_file_cause(f"I could not open {name}.", f"summarize {name}")
-        assert f"There is no file called {name} here" in out, out
+        assert f"There is no file called {name} in the folder I work in" in out, out
         assert "attachment" in out
 
 
