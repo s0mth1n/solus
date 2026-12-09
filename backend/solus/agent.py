@@ -3492,6 +3492,11 @@ class Solus:
             return
         line = tools.neutralize_untrusted(
             _first_line(_clean_visible(res["text"])))
+        if line and _NULL_TEXT.match(line):
+            # a missing value is not a sentence: "null" reached him as the
+            # whole message in 2 of 5 runs (live 12-09)
+            self.trace("null_text_dropped", id=tid)
+            line = ""
         if _ERR_LEAK.search(line or ""):
             line = ""
             self.trace("error_text_dropped", id=tid)
@@ -12042,6 +12047,8 @@ def _plain_reason(raw: str) -> str:
     """A failure reason for the owner: plain text passes through,
     exception-looking text becomes one human sentence."""
     r = (raw or "").strip().rstrip(".")
+    if _NULL_TEXT.match(r):
+        return "the job came back with nothing to say"
     if not r:
         return "something broke on my side"
     if _RAW_ERR.search(r):
@@ -13492,6 +13499,10 @@ def _wants_pdf(title: str, brief: str) -> bool:
     return bool(_DOC_WORDS.search(t))
 
 
+_NULL_TEXT = re.compile(
+    r"(?i)^\s*(?:null|none|undefined|nil|nan|n/?a|-+)\s*$")
+
+
 _NO_ARTEFACT_CLAIM = re.compile(
     r"(?i)\b(?:no|not any|without (?:a|an))\s+(?:pdf|file|document|"
     r"attachment|output)\b|\b(?:pdf|file|document)\s+(?:was|is|has)\s+"
@@ -13514,11 +13525,18 @@ def _internal_artifact(path: str, allow_text: bool = False) -> bool:
     m = re.match(r"([a-z]+)", low)
     stem = m.group(1) if m else ""
     if _INTERNAL_NAME.match(base):
+        if re.search(r"task[_-]?\d+", low):
+            return True     # a per-task bookkeeping file is never the work
         return not allow_text or stem in _BOOKKEEPING
-    if re.search(r"(^|[_-])(report|notes?|scratch|tmp|log|debug|blocked|"
-                 r"blocker|reason|status)([_-]|\.)|task[_-]?\d+", low):
-        # a text file the owner asked for by name may be called notes.txt
-        return not (allow_text and stem in ("report", "notes", "note"))
+    if re.search(r"(^|[_-])(scratch|tmp|log|debug|blocked|blocker|reason|"
+                 r"status)([_-]|\.)", low):
+        # the worker's own bookkeeping is never the work, whatever he asked
+        # for (a block note must never be sent as the answer)
+        return True
+    if re.search(r"(^|[_-])(report|notes?)([_-]|\.)|task[_-]?\d+", low):
+        # a text file he asked for is a deliverable whatever it is called:
+        # "final_report.txt" was dropped because the word sat mid-name
+        return not allow_text
     if low.endswith((".log", ".tmp")):
         return True
     return low.endswith((".txt", ".json", ".md")) and not allow_text

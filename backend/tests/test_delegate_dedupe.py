@@ -2613,3 +2613,92 @@ def test_a_failure_with_a_file_on_disk_never_claims_nothing_was_made(tmp_path):
     texts = " ".join(b for k, b in app.tg.sent if k == "text")
     assert "no pdf was produced" not in texts, texts
     assert "stopped before it finished" in texts, texts
+
+
+def test_a_missing_value_is_never_the_whole_message(tmp_path):
+    """live 12-09: the entire message was the word "null" in 2 of 5 runs."""
+    import os
+    from solus.agent import _NULL_TEXT, _plain_reason
+    assert _NULL_TEXT.match("null") and _NULL_TEXT.match(" None ")
+    assert not _NULL_TEXT.match("null and void")
+    assert _plain_reason("null") == "the job came back with nothing to say"
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    from pypdf import PdfWriter
+    txt = os.path.join(app.cfg.data_dir, "out", f"w{tid}", "flight_list.pdf")
+    os.makedirs(os.path.dirname(txt), exist_ok=True)
+    _w = PdfWriter()
+    for _ in range(20):
+        _w.add_blank_page(width=200, height=200)
+    with open(txt, "wb") as fh:
+        _w.write(fh)
+    run(app._deliver({"task_id": tid, "ok": True, "text": "null",
+                      "files": []}))
+    tid2 = app.store.task_create("flight PDF 2", "flights, send me a PDF",
+                                 origin_msg=4)
+    run(app._deliver({"task_id": tid2, "ok": False, "text": "null",
+                      "files": []}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert not any(t.strip().lower() == "null" for t in texts), texts
+    assert any("flight_list.pdf" in t for t in texts), texts
+
+
+def test_a_deliverable_is_never_swallowed_for_its_name(tmp_path):
+    """live 12-09: "flight_report.pdf" was dropped as bookkeeping. The
+    question is what else the name rule swallows, so every name a
+    deliverable could plausibly carry is pinned in both directions."""
+    from solus.agent import _internal_artifact
+    # a document is a deliverable whatever it is called
+    for n in ("flight_report.pdf", "summary.pdf", "output.pdf", "final.pdf",
+              "draft.pdf", "results.csv", "report.docx", "summary.docx",
+              "final.xlsx"):
+        assert not _internal_artifact(n, False), n
+    # a text file he asked for is a deliverable whatever it is called
+    for n in ("summary.txt", "final_report.txt", "output.txt", "notes.txt",
+              "draft.txt", "notes.md", "data.json"):
+        assert not _internal_artifact(n, True), n
+    # the worker's own bookkeeping stays internal in both directions
+    for n in ("temp.txt", "scratch.txt", "log.txt", "report_task_1.txt"):
+        assert _internal_artifact(n, True), n
+    # a text file he did not ask for stays internal
+    for n in ("summary.txt", "final_report.txt", "notes.md"):
+        assert _internal_artifact(n, False), n
+
+
+def test_a_file_ask_attaches_the_file_whether_or_not_there_is_prose(tmp_path):
+    """live 12-09: three of five runs answered with a sentence about the
+    work and attached nothing. Prose describes the file, it never replaces
+    it - registered or not."""
+    import os
+    from pypdf import PdfWriter
+    app, srv = make_app(tmp_path, [])
+    prose = ("I compiled flight options departing at IST into a PDF "
+             "document.")
+
+    def _pdf(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        w = PdfWriter()
+        for _ in range(20):
+            w.add_blank_page(width=200, height=200)
+        with open(path, "wb") as fh:
+            w.write(fh)
+
+    # 1. prose plus a registered file
+    tid1 = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                 origin_msg=3)
+    reg = os.path.join(app.cfg.data_dir, "out", f"w{tid1}", "registered.pdf")
+    _pdf(reg)
+    run(app._deliver({"task_id": tid1, "ok": True, "text": prose,
+                      "files": [reg]}))
+    # 2. prose plus a file on disk the worker never registered
+    tid2 = app.store.task_create("flight PDF 2", "flights, send me a PDF",
+                                 origin_msg=4)
+    _pdf(os.path.join(app.cfg.data_dir, "out", f"w{tid2}", "loose.pdf"))
+    run(app._deliver({"task_id": tid2, "ok": True, "text": prose,
+                      "files": []}))
+    srv.stop()
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert any(d.endswith("registered.pdf") for d in docs), docs
+    assert any(d.endswith("loose.pdf") for d in docs), docs
