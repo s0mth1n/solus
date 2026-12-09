@@ -351,7 +351,10 @@ def load(path: str) -> Config:
                      in ("1", "true", "yes")),
         telegram_transport=str(tg.get("transport", "polling")),
         providers=providers,
-        data_dir=paths.get("data", "./data"),
+        # absolute: a worker subprocess runs with cwd = the job scratch,
+        # so a relative data dir would re-resolve against the scratch and
+        # double it (live 12-09: out/w1/w1/rootfs)
+        data_dir=os.path.abspath(paths.get("data", "./data")),
         max_workers=int(limits.get("workers", 4)),
         workers_max=int(limits.get("workers_max", 8)),
         pace_start_rpm=int(limits.get("pace_start_rpm", 20)),
@@ -468,7 +471,7 @@ def dump_for_worker(cfg: "Config", path: str) -> str:
     provider chain (names, urls, env NAMES - never key values) and the
     worker knobs."""
     lines = ["paths:",
-             f"  data: {cfg.data_dir}",
+             f"  data: {os.path.abspath(cfg.data_dir)}",
              "telegram:",
              "  enabled: true",
              f"  token_env: {cfg.telegram_token_env}",

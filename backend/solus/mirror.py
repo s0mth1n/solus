@@ -103,5 +103,7 @@ class MirrorTG:
 
 
 def _file(path: str) -> dict:
+    import mimetypes
     name = os.path.basename(path)
-    return {"name": name, "mime": "", "url": "/v1/file/" + name}
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return {"name": name, "mime": mime, "url": "/v1/file/" + name}

@@ -6165,6 +6165,7 @@ class Solus:
                 isinstance(text, str) and self.cfg.phone_enabled
                 and _is_live_state(text))
             self._browser_used_turn = False
+            self._front_wrote_file = False
             self._dup_silence = False
             self._reminder_acked = False
             self._seen_this_turn = False
@@ -6555,11 +6556,14 @@ class Solus:
                         self._delegated_this_turn = True
                         delegated = True
             if not delegated and isinstance(text, str) and not photo_id \
-                    and not direct and _BUILD_FILE.search(text):
+                    and not direct and _BUILD_FILE.search(text) \
+                    and not getattr(self, "_front_wrote_file", False):
                 # dogfood F3b: a turn mixing a note with a deliverable got
                 # "Saved both." - the note may stand, the file ask owes a
                 # real build. Delegate the deliverable lines, drop the
-                # reply's false file claim.
+                # reply's false file claim. A turn that already wrote the
+                # file itself never re-delegates the same build (12-09:
+                # the front ran the write AND the split re-ran it).
                 lines = [ln for ln in text.split("\n")
                          if _BUILD_FILE.search(ln)]
                 task_text = "\n".join(lines) if lines else text
@@ -7232,6 +7236,18 @@ class Solus:
         name = call["function"]["name"]
         if name == "device_status":
             self._front_live_tool = True    # battery etc: a real read
+        if name in ("write_file", "pdf"):
+            # the front built the deliverable itself this turn: a later
+            # split must not delegate the same build a second time
+            self._front_wrote_file = True
+        elif name == "shell":
+            try:
+                _sc = json.loads(call["function"].get("arguments")
+                                 or "{}").get("command", "")
+            except (ValueError, AttributeError):
+                _sc = ""
+            if ">" in _sc:
+                self._front_wrote_file = True
         if getattr(self, "_delegated_this_turn", False) \
                 and name != "delegate_task":
             # the front is now poking at the running task's world: whatever

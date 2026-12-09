@@ -383,3 +383,22 @@ def test_failed_job_reason_falls_back_to_last_tool_outcome(tmp_path):
     tid2 = app.store.task_create("empty", "nothing ran")
     assert app._task_last_outcome(tid2) == ""
     srv.stop()
+
+
+def test_config_data_dir_is_absolute(tmp_path):
+    """A worker subprocess runs with cwd = the scratch: a relative data
+    dir would re-resolve against it and double the scratch (out/w1/w1)."""
+    p = tmp_path / "rel.yaml"
+    os.environ["SOLUS_TG_TOKEN_TEST"] = "test"
+    p.write_text("paths:\n  data: ./rel_data\n"
+                     "telegram:\n  enabled: true\n"
+                     "  token_env: SOLUS_TG_TOKEN_TEST\n"
+                     "  allowed_users: [1]\nproviders:\n"
+                     "  - name: p1\n    base_url: http://x/v1\n"
+                     "    api_key_env: K1\n    model: m1\n")
+    os.environ["K1"] = "test"
+    cfg = configmod.load(str(p))
+    assert os.path.isabs(cfg.data_dir), cfg.data_dir
+    out = configmod.dump_for_worker(cfg, str(tmp_path / "w.yaml"))
+    cfg2 = configmod.load(out)
+    assert os.path.isabs(cfg2.data_dir), cfg2.data_dir
