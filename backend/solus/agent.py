@@ -7920,7 +7920,12 @@ class Solus:
         """limits.worker_process_mode: on always, off never, auto when the
         host can afford the extra process (~1.5 GB: the Nano stays
         in-process)."""
-        mode = str(getattr(self.cfg, "worker_process_mode", "auto")).lower()
+        mode = getattr(self.cfg, "worker_process_mode", "auto")
+        if mode is True:
+            mode = "on"
+        elif mode is False:
+            mode = "off"
+        mode = str(mode).lower()
         if mode == "on":
             return True
         if mode == "off":
@@ -7943,8 +7948,10 @@ class Solus:
                 env[p.api_key_env] = v   # the model keys the loop needs
         env[self.cfg.telegram_token_env] = "worker-no-token"
         env["SOLUS_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
-        env["PYTHONPATH"] = os.pathsep.join(   # the child imports solus
-            p for p in dict.fromkeys(sys.path) if p)
+        pkg_root = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
+        env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(
+            [pkg_root] + [os.path.abspath(p) for p in sys.path if p]))
         if max_steps is not None:
             env["SOLUS_WORKER_MAX_STEPS"] = str(max_steps)
         mem_mb = int(getattr(self.cfg, "worker_mem_mb", 384) or 384)
@@ -8047,6 +8054,30 @@ class Solus:
                            **{k: v for k, v in evt.items() if k != "kind"})
         except Exception as e:
             self.trace("worker_relay_error", id=task_id, error=str(e)[:200])
+
+    def _task_registered_files(self, task_id: int) -> list:
+        """Files this task's file_done calls already registered, resolved
+        on disk. A no-file/pdf retry re-runs with a fresh ctx, so the
+        registered list is rebuilt from the task's event rows (shared
+        store: the same rows a worker subprocess wrote)."""
+        out = []
+        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        for e in self.store.task_events(task_id, 400):
+            if e["kind"] != "file" or not e["ok"] or e["name"] != "file_done":
+                continue
+            p = (e["detail"] or "").strip()
+            if not p:
+                continue
+            cands = [p] if os.path.isabs(p) else [
+                os.path.join(self.cfg.data_dir, p),
+                os.path.join(scratch, os.path.basename(p)),
+                os.path.join(scratch, p),
+                os.path.join(self.cfg.data_dir, "out", os.path.basename(p)),
+            ]
+            hit = next((c for c in cands if os.path.isfile(c)), None)
+            if hit and hit not in out:
+                out.append(hit)
+        return out
 
     def _task_model_get(self, task_id: int):
         """The delegate-pinned provider entry for a task (None: the
@@ -8712,8 +8743,13 @@ class Solus:
                         "won't list or count anything from it. I can try "
                         "again.")
             allow_text = bool(_TEXT_OK.search(f"{title} {brief}"))
+            delivered = getattr(ctx, "delivered", None) or set()
             real = [f for f in ctx.files
-                    if not _internal_artifact(f, allow_text)]
+                    if f in delivered or not _internal_artifact(f, allow_text)]
+            if not real:
+                # a retry runs with a fresh ctx: what an earlier attempt
+                # registered with file_done lives in the task's events
+                real = self._task_registered_files(task_id)
             if real and ((_QUICK_ASK.search(f"{title} {brief}")
                           or getattr(ctx, "list_rows", None)) \
                          and not _explicit_doc_ask(title, brief)

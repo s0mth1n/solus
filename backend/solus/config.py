@@ -291,6 +291,16 @@ def _tg_users(tg: dict) -> list[int]:
     return ids
 
 
+def _proc_mode(v) -> str:
+    # yaml parses an unquoted `on`/`off` as a bool: map it back so
+    # worker_process_mode: off is honored instead of falling to auto
+    if v is True:
+        return "on"
+    if v is False:
+        return "off"
+    return str(v).lower()
+
+
 def load(path: str) -> Config:
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
@@ -398,7 +408,8 @@ def load(path: str) -> Config:
         shell_mem_mb=int(limits.get("shell_mem_mb", 256)),
         shell_env_pass=tuple(limits.get("shell_env_pass") or ()),
         browser_contexts_max=int(limits.get("browser_contexts_max", 0)),
-        worker_process_mode=str(limits.get("worker_process_mode", "auto")),
+        worker_process_mode=_proc_mode(limits.get("worker_process_mode",
+                                                  "auto")),
         worker_mem_mb=int(limits.get("worker_mem_mb", 384)),
         reminder_poll=int(limits.get("reminder_poll", 20)),
         timezone=raw.get("timezone", "Asia/Calcutta"),

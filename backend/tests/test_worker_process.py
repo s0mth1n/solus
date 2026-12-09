@@ -127,3 +127,91 @@ def test_worker_process_mode_auto_derivation(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_mod, "_mem_total_mb", lambda: 512)
     assert app._worker_proc_on()
     srv.stop()
+
+
+def test_worker_subprocess_file_done_registers(tmp_path):
+    """file_done in a subprocess worker must register for delivery and the
+    task must end done - regression for the live fold where process-mode
+    jobs ended failed with files present in the scratch."""
+    script = {"worker": [
+        {"tool_calls": [("write_file", {"path": "out/notes.txt",
+                                        "content": "from the child"})]},
+        {"tool_calls": [("file_done", {"path": "out/notes.txt"})]},
+        {"content": "notes.txt is written and marked for delivery, it says hi"}]}
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("write notes file",
+                                "write out/notes.txt and send me the file")
+
+    async def go():
+        await app._worker_subprocess(tid, "write notes file",
+                                     "write out/notes.txt and send me the file")
+        return await asyncio.wait_for(app.results.get(), 10)
+
+    res = run(go())
+    assert res["ok"], res
+    assert res["files"], res
+    assert app.store.task_get(tid)["status"] == "done"
+    srv.stop()
+
+
+def test_file_done_survives_the_artifact_filter(tmp_path):
+    """An asked-for file with a report-y name and no 'txt' in the ask:
+    _internal_artifact must not drop what file_done registered, and the
+    no-file retry must not fire (live: file delivered then failed)."""
+    script = {"worker": [
+        {"tool_calls": [("write_file", {"path": "job_report.txt",
+                                        "content": "ALPHA"})]},
+        {"tool_calls": [("file_done", {"path": "job_report.txt"})]},
+        {"content": "the report file is written and marked for delivery"}]}
+    brief = "save ALPHA to a file and send it to me"
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("save alpha", brief)
+
+    async def go():
+        await app._worker_subprocess(tid, "save alpha", brief)
+        return await asyncio.wait_for(app.results.get(), 10)
+
+    res = run(go())
+    assert res["ok"], res
+    assert res["files"], res
+    assert any(f.endswith("job_report.txt") for f in res["files"])
+    assert app.store.task_get(tid)["status"] == "done"
+    srv.stop()
+
+
+def test_registered_files_recovered_from_task_events(tmp_path):
+    """A retry's fresh ctx has no files; the file_done rows in the shared
+    store still resolve to the file in the task scratch."""
+    app, srv = _proc_app(tmp_path, {"worker": []})
+    tid = app.store.task_create("t", "b")
+    scratch = tmp_path / "out" / f"w{tid}"
+    scratch.mkdir(parents=True)
+    (scratch / "job_report.txt").write_text("ALPHA")
+    app.store.task_event_add(tid, "file", "file_done", True, "job_report.txt")
+    got = app._task_registered_files(tid)
+    assert got == [str(scratch / "job_report.txt")], got
+    srv.stop()
+
+
+def test_worker_process_mode_yaml_bools(tmp_path):
+    """Unquoted on/off in yaml are booleans: map them, never fall to auto."""
+    import textwrap
+    for raw, want in (("off", "off"), ("on", "on"), ("auto", "auto")):
+        p = tmp_path / f"cfg_{raw}.yaml"
+        p.write_text(textwrap.dedent(f"""\
+            paths:
+              data: {tmp_path}
+            telegram:
+              enabled: true
+              token_env: SOLUS_TG_TOKEN_TEST
+              allowed_users: [1]
+            providers:
+              - name: p1
+                base_url: http://127.0.0.1:1/v1
+                api_key_env: K1
+                model: m1
+            limits:
+              worker_process_mode: {raw}
+        """))
+        cfg = configmod.load(str(p))
+        assert cfg.worker_process_mode == want, (raw, cfg.worker_process_mode)

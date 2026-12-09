@@ -475,6 +475,7 @@ class ToolContext:
         self.cfg = cfg
         self.store = store
         self.files: list[str] = []
+        self.delivered: set[str] = set()   # paths file_done marked: always deliver
         self.searches = 0            # web_search / web_fetch attempts
         self.search_bounced = False
         self.enabled_toolsets = None    # None: every group on
@@ -1946,6 +1947,8 @@ def _pdf(args, ctx, app):
     name = re.sub(r"(?i)\.(txt|md|docx?|pdf)$", "", name)  # no double ext
     name += ".pdf"
     path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
+    # the reroot may point into a scratch folder nothing created yet
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     from . import docgen    # lazy: fpdf2/Pillow are optional on-device
     docgen.build_pdf(args["title"], args["body"], path,
                      pick=args.get("pick") or None,
@@ -1976,6 +1979,10 @@ def _file_done(args, ctx, app):
         return "error: no such file"
     if path not in ctx.files:
         ctx.files.append(path)
+    d = getattr(ctx, "delivered", None)   # an explicit mark beats the
+    if d is None:                         # artifact filter
+        d = ctx.delivered = set()
+    d.add(path)
     return (f"will deliver {os.path.basename(path)}. "
             "If the brief is now fulfilled, STOP calling tools and write "
             "your final report.")
