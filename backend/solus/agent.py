@@ -3298,6 +3298,15 @@ class Solus:
             out += (" It runs with reduced tools (not read-only: it can "
                     "still read/write files and fetch pages; no shell, "
                     "phone, browser, MCP, memory or skill writes).")
+            owner_text = _TURN_TEXT.get() or ""
+            if owner_text and not _TIME_IN_TEXT.search(owner_text):
+                # parent dogfood on 4df74ef: G1 set "4pm today" out of
+                # thin air and never said so - an unnamed assumption is
+                # a silent one
+                out += (" He never gave a time himself: if you picked "
+                        "one, your reply must name it and invite a "
+                        "correction ('set for Friday 4pm - say the word "
+                        "to move it'). Never assume a time silently.")
         return out
 
     async def _task_outcome(self, tid: int) -> str:
@@ -6526,7 +6535,12 @@ class Solus:
                 return
             if isinstance(text, str):
                 reply = _drop_false_secret_refusal(reply, text)
+            reply = _reflow_draft(reply)
             failed = getattr(self, "_approved_tool_failure", None)
+            # consume it: surfaced or not, it belongs to THIS turn's tool
+            # call - left set it leaks into every later reply (parent
+            # dogfood on 4df74ef: the note rode every multi-item reply)
+            self._approved_tool_failure = None
             if failed and (not reply or not _FAIL_WORDS.search(reply)):
                 note = f"One thing did not go through: {failed}."
                 reply = f"{reply}\n\n{note}" if reply else note
@@ -9925,6 +9939,41 @@ _REMINDER_ACK_LEAD = re.compile(
 _GENERIC_ACKS = re.compile(
     r"^(on it|got it|will do|working on it|sure|okay|ok|yep|"
     r"leave it to me|consider it done)[.!\s]*$", re.I)
+
+
+_TIME_IN_TEXT = re.compile(
+    r"(?i)(\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
+    r"|\b\d{1,2}:\d{2}\b"
+    r"|\b(?:noon|midnight|morning|afternoon|evening|tonight)\b"
+    r"|\bin\s+\d+\s*(?:min(?:ute)?|hour|hr|day|week)s?\b)")
+
+
+def _reflow_draft(reply):
+    """A draft the small front model collapsed onto one line gets its
+    real line breaks back (parent dogfood on 4df74ef: the E1 draft read
+    as one run-on line with a stray comma before the signature). Only a
+    reply that lost every newline and still smells like an email draft
+    is touched; anything already formatted is returned as-is."""
+    if not isinstance(reply, str) or "\n" in reply:
+        return reply
+    if not re.search(r"(?i)\bsubject:", reply):
+        return reply
+    if not re.search(r"(?i)(\b(?:hi|dear|hello|hey)\s+\S"
+                     r"|\[your name\]"
+                     r"|\b(?:best|regards|sincerely)\b)", reply):
+        return reply
+    out = reply
+    out = re.sub(r"\s*(?i:subject:)", "\n\nSubject:", out, count=1)
+    out = re.sub(r"\s+(?=(?:Hi|Dear|Hello|Hey)\s+\S)", "\n\n",
+                 out, count=1)
+    out = re.sub(
+        r"\s+(?=(?:Best|Thanks|Thank you|Regards|Cheers|Sincerely)"
+        r"(?:\s|,|$))", "\n\n", out, count=1)
+    # the collapsed ",\n*[Your name]*" surfaces as "., *[" : drop the
+    # stray comma, break before the signature
+    out = re.sub(r"\.,\s+(?=\*?\[)", ".\n\n", out)
+    out = re.sub(r"\s+(?=\*?\[Your name\])", "\n\n", out)
+    return out.lstrip("\n")
 
 
 _FAIL_WORDS = re.compile(

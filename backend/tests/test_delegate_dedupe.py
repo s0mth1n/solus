@@ -184,3 +184,45 @@ def test_retried_reminder_failure_not_surfaced(tmp_path):
     srv.stop()
     assert any("reminder set" in t.lower() for t in _texts(app))
     assert not any("did not go through" in t.lower() for t in _texts(app))
+
+
+
+def test_scheduled_time_picked_by_model_must_be_named(tmp_path):
+    """Parent dogfood on 4df74ef: G1 assumed '4pm today' without saying
+    so. An owner message with no time makes the scheduled result carry
+    the naming steer; one with a time does not."""
+    from solus import agent as ag
+    app, srv = make_app(tmp_path, {"front": []})
+    tok = ag._TURN_TEXT.set("remind me about tablecraft on friday")
+    try:
+        out = run(app.schedule_gated("friday 4pm", "tablecraft", None))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    assert out.startswith("scheduled")
+    assert "never gave a time" in out
+    tok = ag._TURN_TEXT.set("remind me about tablecraft friday 8am")
+    try:
+        out = run(app.schedule_gated("friday 8am", "tablecraft", None))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+        srv.stop()
+    assert out.startswith("scheduled")
+    assert "never gave a time" not in out
+
+
+def test_collapsed_draft_gets_its_line_breaks_back(tmp_path):
+    """Parent dogfood on 4df74ef: the E1 draft read as one run-on line
+    with a stray comma before the signature."""
+    from solus.agent import _reflow_draft
+    collapsed = ("Here's a draft you can send: Subject: Invoice sent "
+                 "Hi Imran, The invoice has gone out. Let me know if "
+                 "you need anything else., *[Your name]*")
+    out = _reflow_draft(collapsed)
+    assert "Subject: Invoice sent\n\nHi Imran," in out
+    assert "anything else.\n\n*[Your name]*" in out
+    assert ".," not in out
+    formatted = "Subject: Hi\n\nHi Imran,\n\nBody.\n\n*[Your name]*"
+    assert _reflow_draft(formatted) == formatted
+    assert _reflow_draft("Tokyo.") == "Tokyo."
+    chat = "The subject: field of your mail already says Invoice."
+    assert _reflow_draft(chat) == chat
