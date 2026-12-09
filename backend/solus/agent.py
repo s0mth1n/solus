@@ -5300,13 +5300,19 @@ class Solus:
             cands = self.store.reminders_upcoming(10)
             dl = desc.lower()
             if dl in _buckets or dl == "night":
+                # the hour is read in the OWNER's zone: the live box runs
+                # UTC, so a 9am reminder read as 3am and "the morning
+                # one" matched nothing (dogfood 12-09, both BC-04 cases
+                # fell through to the model and it guessed)
                 def _in_bucket(due):
-                    h = time.localtime(due).tm_hour
+                    h = _tz_dt(due, self.cfg.timezone).hour
                     if dl == "night":
                         return h >= 21 or h < 5
                     lo, hi = _buckets[dl]
                     return lo <= h < hi
                 hits = [r for r in cands if _in_bucket(r["due"])]
+            elif dl in ("it", "that", "this", "the one"):
+                hits = list(cands)
             else:
                 hits = [r for r in cands if re.search(
                     r"\b" + re.escape(desc) + r"\b", r["text"], re.I)]
@@ -5315,8 +5321,8 @@ class Solus:
                 if len(hits) > 1:
                     line = ('A few fit "' + desc + '": ' + "; ".join(
                         "'" + _clip(r["text"], 40) + "' at "
-                        + time.strftime("%a %-I:%M %p",
-                                        time.localtime(r["due"]))
+                        + _tz_dt(r["due"], self.cfg.timezone).strftime(
+                            "%a %-I:%M %p")
                         for r in hits[:4]) + ". Which one?")
                     self.trace("reminder_move_ambiguous",
                                desc=desc[:30], n=len(hits))
@@ -5333,14 +5339,16 @@ class Solus:
                     self.store.db.commit()
                     line = ("Done - '" + _clip(row["text"], 40)
                             + "' now fires "
-                            + time.strftime("%a %-I:%M %p",
-                                            time.localtime(due)) + ".")
+                            + _tz_dt(due, self.cfg.timezone).strftime(
+                                "%a %-I:%M %p") + ".")
                     self.trace("reminder_moved", desc=desc[:30])
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self.tg.send(line, reply_to=mid)
                 return True
             # nothing matches: fall through, the model asks which one
+            self.trace("reminder_move_none", desc=desc[:30],
+                       n=len(cands))
         if _RETRY_PLAIN.match(text):
             self.store.add_message(CHAT_SESSION, "user", text)
             try:
@@ -10583,16 +10591,28 @@ _RESCHED_PLAIN = re.compile(
     re.I)
 
 
+def _tz_dt(ts: float, tz: str):
+    """Wall clock for an epoch in the owner's zone, never the process
+    one: the live box runs UTC and read a 9am reminder as 3am."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try:
+        zone = ZoneInfo(str(tz)) if tz else None
+    except Exception:
+        zone = None
+    return datetime.fromtimestamp(ts, zone)
+
+
 def _move_due(when_s: str, current_due: float, tz: str):
     """Target epoch for a reschedule, or None when the target is not a
     clock time. A bare hour keeps the moved item's meridiem for 7-12
     (moving a morning item 'to 11' means 11:00, not 23:00) and means pm
     for 1-6 (the owner's 'at 4' -> 4pm ruling); the reply always names
-    the time it picked."""
+    the time it picked. Every hour is read and built in the owner's
+    timezone, so the answer does not depend on the box's TZ."""
     w = when_s.strip().lower()
     m = re.fullmatch(r"(\d{1,2})", w)
     now = time.time()
-    lt = time.localtime()
     if m:
         hh = int(m.group(1))
         if not (1 <= hh <= 12):
@@ -10602,10 +10622,9 @@ def _move_due(when_s: str, current_due: float, tz: str):
         elif hh == 12:
             hh24 = 12            # 'to 12' reads as noon either way
         else:
-            hh24 = hh if time.localtime(current_due).tm_hour < 12 \
-                else hh + 12
-        due = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday,
-                           hh24, 0, 0, 0, 0, -1))
+            hh24 = hh if _tz_dt(current_due, tz).hour < 12 else hh + 12
+        due = _tz_dt(now, tz).replace(
+            hour=hh24, minute=0, second=0, microsecond=0).timestamp()
         if due <= now:
             due += 86400
         return due

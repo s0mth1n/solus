@@ -11,6 +11,24 @@ from test_core import make_app, run  # noqa: E402
 from test_pdf_gate import _drain, _texts  # noqa: E402
 
 
+def _at(app, hh, mm=0):
+    """Epoch for hh:mm in the app's configured zone (tomorrow if past)."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo(app.cfg.timezone)
+    now = datetime.now(zone)
+    d = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if d <= now:
+        d += timedelta(days=1)
+    return d.timestamp()
+
+
+def _hour_in(app, ts):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(ts, ZoneInfo(app.cfg.timezone))
+
+
 def _app(tmp_path):
     # enough worker-lane entries for every task the test starts
     return make_app(tmp_path, {"worker": [{"content": "done"}] * 8})
@@ -508,13 +526,8 @@ def test_move_the_morning_one_asks_or_names_never_guesses(tmp_path):
     """BC-04 (captest15): 'move the morning one to 11' with two morning
     reminders got a silent guess - it named nothing and asked nothing."""
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
-    now = time.time()
-    today8 = time.mktime(time.localtime(now)[:3] + (8, 0, 0, 0, 0, -1))
-    today930 = time.mktime(time.localtime(now)[:3] + (9, 30, 0, 0, 0, -1))
-    if today8 <= now:
-        today8 += 86400
-    if today930 <= now:
-        today930 += 86400
+    today8 = _at(app, 8)
+    today930 = _at(app, 9, 30)
     app.store.reminder_add(today8, "call surat")
     app.store.reminder_add(today930, "standup")
 
@@ -562,30 +575,66 @@ def test_move_the_morning_one_asks_or_names_never_guesses(tmp_path):
     out = " ".join(_texts(app))
     assert "call surat" in out and "11:00 AM" in out
     r = app.store.reminders_upcoming(10)[0]
-    lt = time.localtime(r["due"])
-    assert (lt.tm_hour, lt.tm_min) == (11, 0)
+    lt = _hour_in(app, r["due"])
+    assert (lt.hour, lt.minute) == (11, 0)
 
 
 def test_move_a_named_reminder_keeps_its_meridiem(tmp_path):
     """BC-04 follow-through: 'move the visa one to 4' on an evening item
     means 4pm (the owner's bare-hour ruling); 'to 9:30' is exact."""
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
-    now = time.time()
-    tonight = time.mktime(time.localtime(now)[:3] + (20, 0, 0, 0, 0, -1))
-    if tonight <= now:
-        tonight += 86400
-    app.store.reminder_add(tonight, "visa docs")
+    app.store.reminder_add(_at(app, 20), "visa docs")
     run(app._plain_command("move the visa one to 4",
                            {"message_id": 1}))
     r = app.store.reminders_upcoming(10)[0]
-    assert time.localtime(r["due"]).tm_hour == 16
+    assert _hour_in(app, r["due"]).hour == 16
     assert "4:00 PM" in app.tg.sent[-1][1]
     run(app._plain_command("move the visa one to 9:30",
                            {"message_id": 2}))
     r = app.store.reminders_upcoming(10)[0]
-    lt = time.localtime(r["due"])
-    assert (lt.tm_hour, lt.tm_min) == (9, 30)
+    lt = _hour_in(app, r["due"])
+    assert (lt.hour, lt.minute) == (9, 30)
     srv.stop()
+
+
+def test_move_the_morning_one_on_a_utc_box(tmp_path):
+    """BC-04 live (dogfood 12-09): the live box runs UTC while the owner
+    is Asia/Calcutta, so a 9am reminder read as 3am, "the morning one"
+    matched nothing and BOTH live cases fell through to the model - one
+    guessed ("Moved the 9 am reminder to 11 am"), the other refused.
+    Hours are read and built in the owner's zone now."""
+    old_tz = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    time.tzset()
+    try:
+        app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+        app.store.reminder_add(_at(app, 9), "call the bank")
+        app.store.reminder_add(_at(app, 10), "submit the form")
+
+        run(app._plain_command("move the morning one to 11",
+                               {"message_id": 1}))
+        out = app.tg.sent[-1][1]
+        assert "Which one?" in out
+        assert "call the bank" in out and "submit the form" in out
+        assert len(app.store.reminders_upcoming(10)) == 2   # nothing moved
+
+        app.store.db.execute(
+            "DELETE FROM reminders WHERE text='submit the form'")
+        app.store.db.commit()
+        app.tg.sent.clear()
+        run(app._plain_command("move the morning one to 11",
+                               {"message_id": 2}))
+        out = app.tg.sent[-1][1]
+        assert "call the bank" in out and "11:00 AM" in out
+        r = app.store.reminders_upcoming(10)[0]
+        assert _hour_in(app, r["due"]).hour == 11
+        srv.stop()
+    finally:
+        if old_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old_tz
+        time.tzset()
 
 
 def test_text_tool_call_parsing():
