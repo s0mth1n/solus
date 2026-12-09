@@ -5309,6 +5309,11 @@ class Solus:
             brief = _REC_BRIEF + ("\n\nHis question: " + text)
             if _HOSTED_ASK.search(text):
                 brief += _HOSTED_RULE
+            _cons = self._brief_constraints()
+            if _cons:
+                # the front model had his exclusions, the worker did not,
+                # and routing made the answer worse (BC-09 dogfood 12-09)
+                brief += "\n\n" + _cons
             self.store.add_message(CHAT_SESSION, "user", text)
             line = "Checking which one is best - one pick, coming up."
             self.store.add_message(CHAT_SESSION, "assistant", line)
@@ -7114,6 +7119,38 @@ class Solus:
         r"\b(?:don'?t|do not|never)\s+use\s+(?:the\s+)?"
         r"([a-z0-9][a-z0-9 .+-]{1,24}?)\s+"
         r"(?:key|api|provider|model|account|tier)\b", re.I)
+
+    _FORBID_RE = re.compile(
+        r"(?i)\b(don'?t use|do not use|never use|avoid|stop using|"
+        r"don'?t want|never recommend|not interested in|no longer use)\b")
+
+    def _brief_constraints(self, limit: int = 6) -> str:
+        """The standing constraints that bear on a recommendation, in
+        the worker's own brief: the providers he ruled out plus any
+        memory line that forbids a candidate."""
+        lines = []
+        ruled = sorted(self._ruled_out())
+        if ruled:
+            lines.append("He has ruled these out: none of them may be the "
+                         "pick or appear as an option - " +
+                         ", ".join(ruled) + ".")
+        try:
+            rows = self.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL"
+                " ORDER BY id DESC LIMIT 200").fetchall()
+        except Exception:
+            rows = []
+        for r in rows:
+            t = (r["text"] or "").strip()
+            if t and self._FORBID_RE.search(t) \
+                    and not any(t[:60] in x for x in lines):
+                lines.append("From his own memory: " + t[:160])
+            if len(lines) > limit:
+                break
+        if not lines:
+            return ""
+        return ("His standing constraints, in his words - honour them and "
+                "do not argue with them:\n- " + "\n- ".join(lines))
 
     def _ruled_out(self) -> set:
         """Providers he told us to leave alone ("Dont use gemini key",
@@ -9763,6 +9800,8 @@ class Solus:
             keep[task_id] = led       # a bounced retry still sees run 1
             if status == "done" and not real and led:
                 gaps, srcs = _ground(text, led)
+                gaps = gaps + [g for g in _name_gaps(text, led)
+                               if g not in gaps]
                 if gaps and not _retry:
                     self.trace("grounding_bounce", id=task_id,
                                n=len(gaps))
@@ -11286,7 +11325,19 @@ def _clean_visible(text: str) -> str:
     text = strip_placeholders(text).rstrip()
     if not text:
         return ""
+    # a url is not a file path: keep it whole while the path scrubber
+    # runs, or "https://free-llm-api.dev/x" becomes "https:/x" (dogfood
+    # 12-09, the Sources line printed a link with the host scrubbed off)
+    _urls = []
+
+    def _stash(m):
+        _urls.append(m.group(0))
+        return "\x00%d\x00" % (len(_urls) - 1)
+
+    text = _URL_RE.sub(_stash, text)
     text = _PATH_TOKEN.sub(lambda m: m.group(1), text)
+    for _i, _u in enumerate(_urls):
+        text = text.replace("\x00%d\x00" % _i, _u)
     text = _TOOL_NAME.sub(lambda m: "the screen" if m.group(0).startswith(
         ("phone_", "browser_")) else "a tool", text)
     return scrub_ids(text)
@@ -11524,6 +11575,30 @@ def _ground(text: str, ledger: list) -> tuple[list[str], list[str]]:
             if p and p not in sources:
                 sources.append(p)
     return unmatched, sources[:6]
+
+
+_MODEL_TOKEN = re.compile(
+    r"(?i)\b(?:gpt|claude|gemini|llama|mistral|qwen|deepseek|grok|command|"
+    r"phi|yi|kimi|glm|ernie|sonar|o[134])\b[\w.-]*"
+    r"|\b\d+(?:\.\d+)?\s*(?:flash|pro|turbo|mini|plus|ultra|lite|max|"
+    r"haiku|sonnet|opus)\b")
+
+
+def _name_gaps(text: str, ledger: list) -> list[str]:
+    """Model names and version tags in the answer that appear nowhere in
+    anything read this turn. "Gemini 4 Hydrogen" and "3.8 Flash" are the
+    model filling in from memory (BC-09 dogfood 12-09)."""
+    blob = " ".join((e.get("text") or "") for e in ledger).lower()
+    if not blob:
+        return []
+    out = []
+    for m in _MODEL_TOKEN.finditer(text or ""):
+        tok = m.group(0).strip()
+        if len(tok) < 4:
+            continue
+        if tok.lower() not in blob and tok not in out:
+            out.append(tok)
+    return out[:4]
 
 
 _REASON_WORDS = re.compile(

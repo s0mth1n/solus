@@ -928,3 +928,31 @@ def test_undo_reaches_back_past_fifteen_minutes_and_says_how_old(tmp_path):
     assert "40 minutes ago" in out
     assert app.store.db.execute(
         "SELECT 1 FROM reminders WHERE id=?", (rid,)).fetchone() is None
+
+
+def test_urls_survive_the_path_scrubber(tmp_path):
+    """BC-09 dogfood 12-09: the Sources line printed
+    "https:/free-llm-api" - the path scrubber ate the host off a url."""
+    from solus.agent import _clean_visible
+    for url in ("https://free-llm-api.dev/docs/limits",
+                "https://example.com/a/b/c",
+                "http://free-llm-api.io/v1/tiers"):
+        assert url in _clean_visible("Sources: " + url)
+    # a real host path is still scrubbed
+    assert "/home/sandbox/" not in _clean_visible(
+        "saved to /home/sandbox/solus/data/report.pdf")
+
+
+def test_routed_brief_carries_his_ruled_out_providers(tmp_path):
+    """BC-09 dogfood 12-09: the pick-shaped worker brief did not carry his
+    exclusions, so the worker picked Gemini."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    app.store.remember("preference", "Dont use gemini key",
+                       source="chat", trust="owner")
+    cons = app._brief_constraints()
+    run(app._plain_command("which free llm tier is best for me",
+                           {"message_id": 1}))
+    rows = app.store.db.execute("SELECT brief FROM tasks").fetchall()
+    srv.stop()
+    assert "gemini" in cons.lower()
+    assert any("gemini" in (r["brief"] or "").lower() for r in rows)
