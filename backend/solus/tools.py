@@ -2088,6 +2088,28 @@ _REMIND_CUE = re.compile(
     r"(?i)\b(?:remind|reminder|reminders|nudge|alert me|ping me|"
     r"wake me|check back|check in with me|follow up with me|"
     r"don'?t let me forget|do not let me forget|make sure i)\b")
+_REMIND_TIME = re.compile(
+    r"(?i)\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|"
+    r"\d{1,2}(?::\d{2})?\s*(?:am|pm)|"
+    r"in\s+\d+\s*(?:min|minute|hour|hr|day|week)s?|"
+    r"tomorrow|tonight|this evening|this morning|next week|next month)\b")
+_REMIND_DO = re.compile(
+    r"(?i)\b(?:tell me|call|ping|text|email|message|ask me|nudge|check|"
+    r"send|book|buy|pay|submit|collect|pick up|remind)\b")
+
+
+def _reminder_asked(text: str) -> bool:
+    """Did he ask for a reminder? A cue word is the plain case; a clock
+    time or "in N minutes" or "tomorrow" together with something to do is
+    a reminder request too ("6pm call mom", "tell me at 6 to call mom"),
+    and a word list alone would refuse those, which looks like being
+    ignored. A reminder with no cue and no time is still refused."""
+    t = text or ""
+    if _REMIND_CUE.search(t):
+        return True
+    return bool(_REMIND_TIME.search(t) and _REMIND_DO.search(t))
+
+
 _TASK_ID_IN_TEXT = re.compile(
     r"(?i)\s*[-–—]?\s*\b(?:task\s*(?:id\s*|#\s*)?\d+|"
     r"\(task\s*\d+\))\b")
@@ -2111,7 +2133,7 @@ async def _set_reminder(args, ctx, app):
     if app is not None and not getattr(ctx, "is_worker", False):
         from . import agent as _ag
         _own = (_ag._TURN_TEXT.get() or "").strip()
-        if _own and not _REMIND_CUE.search(_own):
+        if _own and not _reminder_asked(_own):
             return ("error: his message asks for no reminder - do not set "
                     "one, and do not mention a reminder in your reply")
     if isinstance(args.get("text"), str):

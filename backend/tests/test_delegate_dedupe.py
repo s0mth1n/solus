@@ -2531,3 +2531,34 @@ def test_a_reminder_needs_his_own_reminder_words(tmp_path):
     assert _REMIND_CUE.search("nudge me at 6pm")
     assert not _REMIND_CUE.search("flights, send me a PDF")
     assert not _REMIND_CUE.search("check the file solus66.log")
+
+
+def test_a_reminder_he_asked_for_in_other_words_is_still_set(tmp_path):
+    """A word list alone refuses the asks where the time carries the
+    request, and being ignored is worse than being reminded unasked."""
+    from solus.tools import _reminder_asked
+    for ask in ("tell me at 6 to call mom", "6pm call mom",
+                "ping me at 5 about the visa", "at 6 remind me",
+                "remind at 6"):
+        assert _reminder_asked(ask), ask
+    for no in ("flights, send me a PDF", "check the file solus66.log",
+               "compare the two plans"):
+        assert not _reminder_asked(no), no
+
+
+def test_the_same_request_always_gets_the_same_label(tmp_path):
+    """live 12-09: the same input gave "Generate flight PDF" three times
+    and "Send flight PDFs" twice, so the label depended on the model."""
+    from solus.agent import _canonical_title
+    assert _canonical_title("Generate flight PDF") == "Flight PDF"
+    assert _canonical_title("Send flight PDFs") == "Flight PDF"
+    assert _canonical_title("flight PDF") == "flight PDF"   # case kept
+    assert _canonical_title("Goa PDF") == "Goa PDF"
+    app, srv = make_app(tmp_path, [])
+    app._start_worker = lambda *a, **k: None
+    run(app.delegate("Generate flight PDF", "b", origin=21))
+    run(app.delegate("Send flight PDFs", "b2", origin=22))
+    titles = [r["title"] for r in app.store.db.execute(
+        "SELECT title FROM tasks ORDER BY id").fetchall()]
+    srv.stop()
+    assert titles == ["Flight PDF", "Flight PDF"], titles

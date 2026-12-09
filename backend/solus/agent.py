@@ -9323,7 +9323,9 @@ class Solus:
                                              title.lower()):
                     self.trace("task_deduped_origin", id=prev, origin=origin)
                     return prev
-                if prow is not None and _same_ask(title, prow["title"] or ""):
+                _id_key = self.__dict__.setdefault("_origin_ask", {})
+                if prow is not None and _same_ask(
+                        title, _id_key.get(origin) or ""):
                     # one message makes one task, however the ask is
                     # worded: live 12-09 "flights, send me a PDF" started
                     # two research workers with near-identical labels
@@ -9331,7 +9333,7 @@ class Solus:
                     self.trace("task_folded_same_origin", id=prev,
                                origin=origin, title=title[:60])
                     return prev
-        title = _clean_title(title)
+        title = _canonical_title(title)
         norm = re.sub(r"[^a-z0-9]+", "", title.lower())
         bnorm = re.sub(r"\s+", " ", (brief or "").strip().lower())
         for t in self.store.running_tasks():
@@ -9352,6 +9354,10 @@ class Solus:
             self._task_model_set(task_id, model)
         if origin:
             self._origin_task[origin] = task_id
+            # the identity keeps the verb the label drops: "find flights"
+            # and "send flights" are different asks, and a silent merge is
+            # worse than the duplicate it would prevent
+            self.__dict__.setdefault("_origin_ask", {})[origin] = title
         self.trace("task_origin", id=task_id, origin=origin)
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
@@ -14628,11 +14634,57 @@ def _drop_inherited_time(text: str, turn: str) -> tuple:
     return out, cut
 
 
+_TITLE_LEAD = re.compile(
+    r"(?i)^\s*(?:(?:please|pls|plz|can you|could you|would you|"
+    r"i want you to|i need you to)\s+)?"
+    r"(?:generate|create|build|make|prepare|produce|draft|write|send|"
+    r"give me|get me|research|find|put together)\b(?:\s+me\b)?[\s,:-]*")
+_TITLE_ART = re.compile(r"(?i)\b(?:a|an|the)\b\s*")
+
+
+def _canonical_title(title: str) -> str:
+    """One request, one label. The front picks its own words for the same
+    ask - live 12-09 the same input produced "Generate flight PDF" three
+    times and "Send flight PDFs" twice - so two things are normalised: the
+    leading verb goes, and the last word loses a simple plural. Nothing
+    else is touched, because a label that rewrites the middle of a phrase
+    says something he did not ("compare the new price" became "compare
+    new price")."""
+    t = _clean_title(title or "")
+    t = _TITLE_LEAD.sub("", t)
+    t = re.sub(r"(?i)^\s*(?:a|an|the)\s+", "", t)
+    t = re.sub(r"\b([A-Za-z]{2,}[^s])s\b(?=\s*$)", r"\1", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" ,.-:")
+    if not t:
+        return _clean_title(title or "")
+    # keep the case he and the front already used: a label is quoted back
+    # to him ("Stopped: slow task", "Task #1: ckpt task")
+    return (t[0].upper() + t[1:]) if (title or "")[:1].isupper() else t
+
+
+_ASK_STOP = frozenset("""the a an me my for and please pls to of in on at
+it this that with about""".split())
+
+
+def _ask_key(s: str) -> set:
+    """Words that carry what is being asked, verbs included: the label may
+    drop the verb, the identity must not, or "find flights" and "send
+    flights" become one task and the merge is silent."""
+    out = set()
+    for w in re.findall(r"[a-z0-9]{3,}", (s or "").lower()):
+        if w in _ASK_STOP:
+            continue
+        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        out.add(w)
+    return out
+
+
 def _same_ask(a: str, b: str) -> bool:
     """Two wordings of one request: every distinctive word of one appears
     in the other. Used to keep one message to one task - a second worker
     for the same ask can never be told apart from the first."""
-    wa, wb = _words(a or ""), _words(b or "")
+    wa, wb = _ask_key(a), _ask_key(b)
     if not wa or not wb:
         return False
     return wa <= wb or wb <= wa
