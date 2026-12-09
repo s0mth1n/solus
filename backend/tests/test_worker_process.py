@@ -215,3 +215,46 @@ def test_worker_process_mode_yaml_bools(tmp_path):
         """))
         cfg = configmod.load(str(p))
         assert cfg.worker_process_mode == want, (raw, cfg.worker_process_mode)
+
+
+def test_shell_created_file_counts_without_file_done(tmp_path):
+    """D910: a file made by shell redirect, never registered with
+    file_done, still counts when the brief names a file: no no-file
+    retry, the job ends done and the file is delivered."""
+    script = {"worker": [
+        {"tool_calls": [("shell", {"command": "printf 'ALPHA\\n' > data.csv && ls"})]},
+        {"content": "created data.csv with ALPHA in it"}]}
+    brief = "save ALPHA to a csv file and send it to me"
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("save alpha csv", brief)
+
+    async def go():
+        await app._worker_subprocess(tid, "save alpha csv", brief)
+        return await asyncio.wait_for(app.results.get(), 10)
+
+    res = run(go())
+    assert res["ok"], res
+    assert app.store.task_get(tid)["status"] == "done"
+    assert any(f.endswith("data.csv") for f in res["files"]), res
+    srv.stop()
+
+
+def test_scratch_scan_never_admits_unasked_files(tmp_path):
+    """The scratch fallback only runs when the ask names a file: a file
+    the worker made on its own initiative for a plain chat question is
+    not picked up and delivered (D901 stays fixed)."""
+    script = {"worker": [
+        {"tool_calls": [("shell", {"command": "printf 'x' > extra.csv"})]},
+        {"content": "the answer is 42"}]}
+    brief = "what is the answer? tell me in chat"
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("plain question", brief)
+
+    async def go():
+        await app._worker_subprocess(tid, "plain question", brief)
+        return await asyncio.wait_for(app.results.get(), 10)
+
+    res = run(go())
+    assert res["ok"], res
+    assert not any(f.endswith("extra.csv") for f in res.get("files") or []), res
+    srv.stop()

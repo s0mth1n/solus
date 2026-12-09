@@ -8085,6 +8085,36 @@ class Solus:
                 out.append(hit)
         return out
 
+    def _task_scratch_files(self, task_id: int, allow_text: bool = False,
+                            limit: int = 50) -> list:
+        """Files a task actually left behind in its scratch, whether or
+        not the worker registered them: a shell redirect ("> notes.txt")
+        never calls file_done. Only consulted when the ask names a file,
+        so an unrequested PDF a worker made on its own initiative stays
+        undelivered (D901). Internal artifacts, dotfiles, empty files and
+        the worker's bookkeeping never count."""
+        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        out = []
+        for root, dirs, names in os.walk(scratch):
+            depth = root[len(scratch):].count(os.sep)
+            if depth >= 3:
+                dirs[:] = []
+                continue
+            dirs[:] = [d for d in dirs if not d.startswith((".", "~"))]
+            for n in names:
+                p = os.path.join(root, n)
+                try:
+                    if not os.path.isfile(p) or os.path.getsize(p) == 0:
+                        continue
+                except OSError:
+                    continue
+                if _internal_artifact(p, allow_text) or p in out:
+                    continue
+                out.append(p)
+                if len(out) >= limit:
+                    return out
+        return out
+
     def _task_model_get(self, task_id: int):
         """The delegate-pinned provider entry for a task (None: the
         subagents config or the plain chain)."""
@@ -8756,6 +8786,11 @@ class Solus:
                 # a retry runs with a fresh ctx: what an earlier attempt
                 # registered with file_done lives in the task's events
                 real = self._task_registered_files(task_id)
+            if not real and (_wants_file(title, brief)
+                             or _wants_pdf(title, brief)):
+                # a file the worker made by shell redirect or by hand in
+                # its scratch is as real as a registered one (D910)
+                real = self._task_scratch_files(task_id, allow_text)
             if real and ((_QUICK_ASK.search(f"{title} {brief}")
                           or getattr(ctx, "list_rows", None)) \
                          and not _explicit_doc_ask(title, brief)
