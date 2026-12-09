@@ -2562,3 +2562,54 @@ def test_the_same_request_always_gets_the_same_label(tmp_path):
         "SELECT title FROM tasks ORDER BY id").fetchall()]
     srv.stop()
     assert titles == ["Flight PDF", "Flight PDF"], titles
+
+
+def test_a_produced_file_that_never_registered_is_still_delivered(tmp_path):
+    """live 12-09: the worker wrote december-2026-flight-schedule.pdf and
+    nothing was sent, 0 of 5 runs, because delivery trusted the
+    registration list instead of the disk."""
+    import os
+    from pypdf import PdfWriter
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    scr = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
+    os.makedirs(scr, exist_ok=True)
+    pdf = os.path.join(scr, "december-2026-flight-schedule.pdf")
+    w = PdfWriter()
+    for _ in range(20):                      # over the 1KB stub floor
+        w.add_blank_page(width=200, height=200)
+    with open(pdf, "wb") as fh:
+        w.write(fh)
+    run(app._deliver({"task_id": tid, "ok": True, "text": "done",
+                      "files": []}))
+    srv.stop()
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    texts = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert docs, [k for k, _ in app.tg.sent]
+    assert "december-2026-flight-schedule.pdf" in " ".join(docs), docs
+    assert "Couldn't finish" not in texts, texts
+
+
+def test_a_failure_with_a_file_on_disk_never_claims_nothing_was_made(tmp_path):
+    """live 12-09: "That one failed: no pdf was produced" with three files
+    on disk. A claim about an artefact is only allowed when the list is
+    empty."""
+    import os
+    from pypdf import PdfWriter
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    scr = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
+    os.makedirs(scr, exist_ok=True)
+    w = PdfWriter()
+    for _ in range(20):
+        w.add_blank_page(width=200, height=200)
+    with open(os.path.join(scr, "flight_report.pdf"), "wb") as fh:
+        w.write(fh)
+    run(app._deliver({"task_id": tid, "ok": False,
+                      "text": "no pdf was produced", "files": []}))
+    srv.stop()
+    texts = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "no pdf was produced" not in texts, texts
+    assert "stopped before it finished" in texts, texts

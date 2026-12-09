@@ -3369,6 +3369,39 @@ class Solus:
     async def _deliver_inner(self, res: dict) -> None:
         tid = res.get("task_id")
         origin = self._origin(tid)
+        # the disk is the source of truth at the moment of delivery: a file
+        # the worker produced but never registered (a shell redirect never
+        # calls file_done) is delivered, not dropped (live 12-09: a flight
+        # PDF existed on disk and was never sent, 0 of 5 runs)
+        if tid:
+            _trow0 = self.store.task_get(tid)
+            _ask0 = (f"{_trow0['title']} {_trow0['brief'] or ''}"
+                     if _trow0 else "")
+            # only when nothing was registered: the scan fills a hole, it
+            # never adds a second copy of a file the worker already named
+            if _ask0 and not (res.get("files") or []) \
+                    and (_wants_file(_trow0["title"] or "",
+                                     _trow0["brief"] or "")
+                         or _wants_pdf(_trow0["title"] or "",
+                                       _trow0["brief"] or "")):
+                _have = list(res.get("files") or [])
+                _pdfask = _wants_pdf(_trow0["title"] or "",
+                                     _trow0["brief"] or "")
+                _extra = [p for p in self._task_scratch_files(
+                    tid, _text_ok(_ask0),
+                    exts=(".pdf",) if _pdfask else None)
+                    if p not in _have
+                    and (not p.lower().endswith(".pdf") or _pdf_ok(p))]
+                # the log has to explain the next drop instead of leaving
+                # it to inference: registered, scanned, and what the ask
+                # wanted, every time a file ask reaches delivery
+                self.trace("delivery_scan", id=tid, registered=len(_have),
+                           scanned=len(_extra), wants_pdf=bool(_pdfask),
+                           ok=bool(res.get("ok")))
+                if _extra:
+                    res = dict(res, files=_have + _extra)
+                    self.trace("scratch_files_delivered", id=tid,
+                               n=len(_extra))
         if tid and res.get("ok") and self.store.kv_get(f"task_silent:{tid}"):
             # a schedule set to silent: the result is in its run history
             # (/runs <id>); only a failure reaches the chat
@@ -3415,7 +3448,8 @@ class Solus:
             if partial:
                 # the true state: stopped early, but this much exists
                 # (SB-7: a "failed" line that quotes a done-claim)
-                _why = "" if _FAIL_DONE_CLAIM.search(reason) else (
+                _why = "" if (_FAIL_DONE_CLAIM.search(reason)
+                              or _NO_ARTEFACT_CLAIM.search(reason)) else (
                     f" Its last note: {reason}")
                 await self.tg.send(
                     "That one stopped before it finished - this much "
@@ -3486,6 +3520,11 @@ class Solus:
                           "text and no file. Write the actual answer as "
                           "your final message, or produce the file."))
                 return
+            self.trace("empty_delivery", id=tid,
+                       registered=len(res.get("files") or []),
+                       line_empty=not line,
+                       generic=bool(line and _is_generic_ack(line)),
+                       bounced=bool(self.store.kv_get(f"empty_bounce:{tid}")))
             line = ("Couldn't finish: the work came back with no answer "
                     "and no file. Say the word and I'll try another way.")
             self.store.add_message(CHAT_SESSION, "assistant", line)
@@ -13453,6 +13492,12 @@ def _wants_pdf(title: str, brief: str) -> bool:
     return bool(_DOC_WORDS.search(t))
 
 
+_NO_ARTEFACT_CLAIM = re.compile(
+    r"(?i)\b(?:no|not any|without (?:a|an))\s+(?:pdf|file|document|"
+    r"attachment|output)\b|\b(?:pdf|file|document)\s+(?:was|is|has)\s+"
+    r"not\s+(?:produced|created|generated|written)\b")
+
+
 def _internal_artifact(path: str, allow_text: bool = False) -> bool:
     """Scratch and report files the worker writes for itself are never
     sent; only what the owner asked for is. A file he asked for is not
@@ -13462,6 +13507,10 @@ def _internal_artifact(path: str, allow_text: bool = False) -> bool:
     low = base.lower()
     if base.startswith((".", "~")):
         return True
+    if low.endswith((".pdf", ".docx", ".xlsx", ".pptx", ".csv")):
+        # a document is a deliverable whatever it is called: "flight_report
+        # .pdf" on disk was dropped as bookkeeping (live 12-09, run 4)
+        return False
     m = re.match(r"([a-z]+)", low)
     stem = m.group(1) if m else ""
     if _INTERNAL_NAME.match(base):
