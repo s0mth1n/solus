@@ -5298,6 +5298,33 @@ class Solus:
                 return True
             if not fresh or not (yes or _NO_PLAIN.match(text)):
                 self.store.kv_set("pending_destructive", "")
+        if _DID_ASK.match(text):
+            # dogfood 12-09: "what did you just do for me?" said nothing
+            # had run while two asks had been answered. The answer is
+            # built from what was delivered and logged, not inferred.
+            mid = item.get("message_id")
+            line = self._what_i_did()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self.tg.send(line, reply_to=mid)
+            self.trace("what_did_plain")
+            return True
+        if _REC_BROAD.search(text) and not _LIVE_FACT.search(text) \
+                and not _FILE_WORDS.search(text) \
+                and not item.get("document_file_id") \
+                and not item.get("photo_file_id") \
+                and not self._pre_dup(text, item.get("message_id")):
+            # "compare postgres and sqlite": a pick, then one reason for
+            # each side, answered now by one call whose shape the code
+            # checks (live 12-09: a feature list, no pick)
+            direct = await self._direct_compare(text)
+            if direct:
+                mid = item.get("message_id")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", direct)
+                await self.tg.send(direct, reply_to=mid)
+                self.trace("compare_direct")
+                return True
         mtz = _TZ_ASK.search(text)
         if mtz:
             # dogfood 12-09: "what time is it in tokyo" came back 3 hours
@@ -7264,6 +7291,78 @@ class Solus:
     _FORBID_RE = re.compile(
         r"(?i)\b(don'?t use|do not use|never use|avoid|stop using|"
         r"don'?t want|never recommend|not interested in|no longer use)\b")
+
+    async def _direct_compare(self, text: str) -> str:
+        sysm = ("You answer a compare or recommend question for him in "
+                "plain text. Start EXACTLY with 'Pick <name>.' (one name). "
+                "Then one short sentence on why it wins, then one short "
+                "sentence on when the other side is better. No lists, no "
+                "question back, no file. Give no price, version, limit or "
+                "claim about features you are not sure of; if a fact "
+                "would need checking, leave it out. Never say 'the user'; "
+                "he is 'you'.")
+        prof = self._brief_profile()
+        if prof:
+            sysm += "\n\n" + prof + "\nIf one of these decides it, say so in the 'why' sentence."
+        cons = self._brief_constraints()
+        if cons:
+            sysm += "\n\n" + cons
+        msgs = [{"role": "system", "content": sysm},
+                {"role": "user", "content": text}]
+        for attempt in range(2):
+            try:
+                out = await asyncio.wait_for(self.llm.chat(
+                    msgs, max_tokens=220, task="steering"), 30)
+            except Exception as e:  # noqa: BLE001
+                self.trace("compare_direct_failed", error=str(e)[:80])
+                return ""
+            reply = _clean_visible(strip_placeholders(
+                (out.get("content") or "").strip()))
+            reply = self._strip_injected(reply)
+            if re.match(r"(?i)^\W*pick\s+\S", reply) and "?" not in reply \
+                    and len(reply) < 700:
+                return reply
+            msgs = msgs + [{"role": "assistant", "content": reply or "-"},
+                           {"role": "user", "content":
+                            "Again: begin exactly with 'Pick <name>.', no "
+                            "question, no list."}]
+        return ""
+
+    def _what_i_did(self) -> str:
+        """What actually happened for him lately, from the task table and
+        the action log."""
+        db = self.store.db
+        now = time.time()
+        lines = []
+        try:
+            rows = db.execute(
+                "SELECT title, status, result, finished FROM tasks WHERE "
+                "created > ? AND status IN ('done','failed') "
+                "ORDER BY id DESC LIMIT 5", (now - 4 * 3600,)).fetchall()
+        except Exception:
+            rows = []
+        for r in rows:
+            res = _clean_visible((r["result"] or "").strip())
+            res = _cut_sentence(res.split("\n")[0], 120) if res else ""
+            ok = "done" if r["status"] == "done" else "could not finish"
+            lines.append(f"{_flip_pronouns(_clip(r['title'], 70))}: {ok}"
+                         + (f" - {res}" if res else ""))
+        try:
+            acts = db.execute(
+                "SELECT ts, kind FROM actions WHERE ts > ? AND undone=0 "
+                "ORDER BY id DESC LIMIT 5", (now - 4 * 3600,)).fetchall()
+        except Exception:
+            acts = []
+        nice = {"reminder": "set a reminder", "schedule": "set a reminder",
+                "memory": "saved a note", "constraint": "saved a standing rule",
+                "memory_edit": "edited a note", "reminder_move": "moved a reminder",
+                "schedule_move": "moved a reminder"}
+        for a in acts:
+            if a["kind"] in nice:
+                lines.append(nice[a["kind"]] + " (" + self._ago(a["ts"]) + ")")
+        if not lines:
+            return "Nothing yet in the last few hours."
+        return "In the last few hours:\n- " + "\n- ".join(lines)
 
     def _brief_profile(self, limit: int = 6) -> str:
         """What he has said about himself, for the one-line "why it fits
@@ -10031,6 +10130,11 @@ class Solus:
                     text = (f"{text.rstrip()} (Limits are unverified: only "
                             "third-party roundups were reachable, not the "
                             "provider's own docs.)")
+                if srcs and re.search(
+                        r"[\u20b9$]\s?\d|\bRs\.?\s?\d|\b(rupees|dollars)\b",
+                        text) and "as of" not in text.lower():
+                    text = (f"{text.rstrip()} (Prices as of "
+                            f"{self._local_now().strftime('%-d %b %Y')}.)")
                 if srcs:
                     text = f"{text.rstrip()}\nSources: " + " ".join(srcs)
             if status == "done" and text:
@@ -11520,6 +11624,9 @@ def _second_person(text: str) -> str:
     return _USER_THIRD.sub(f, text)
 
 
+_DID_ASK = re.compile(
+    r"(?i)^\s*(what (did|have) you (just )?(do|done)( for me)?|what have you "
+    r"been (doing|up to) for me|what did you just do)\W*$")
 _YES_PLAIN = re.compile(
     r"(?i)^\s*(yes|yep|yeah|y|confirm(ed)?|do it|go ahead|sure)\b[\s\S]{0,30}$")
 _NO_PLAIN = re.compile(

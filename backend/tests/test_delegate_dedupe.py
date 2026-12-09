@@ -1180,3 +1180,20 @@ def test_compare_alone_never_triggers_the_pdf_flow():
         assert not _explicit_doc_ask(t, t), t
     assert _wants_pdf("compare redis and valkey as a pdf",
                       "compare redis and valkey as a pdf")
+
+
+def test_compare_direct_pick_first_and_what_did_you_do(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "Pick SQLite. It needs no server and ships in the "
+                    "box. Postgres wins once many users write at once."}]})
+    run(app._plain_command("compare postgres and sqlite", {"message_id": 1}))
+    out = app.tg.sent[-1][1]
+    assert out.startswith("Pick SQLite.") and "Postgres wins" in out
+    assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    tid = app.store.task_add("remove all the duplicates from my notes",
+                             "b", 1) if hasattr(app.store, "task_add") else None
+    app.store.reminder_add(__import__("time").time() + 600, "stretch")
+    run(app._plain_command("what did you just do for me?", {"message_id": 2}))
+    said = app.tg.sent[-1][1]
+    srv.stop()
+    assert "set a reminder" in said and "Nothing yet" not in said
