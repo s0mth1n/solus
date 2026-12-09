@@ -614,3 +614,21 @@ def test_markdown_stars_never_reach_the_channel(tmp_path):
     # an ordinary line with no markup is untouched
     assert _clean_visible("6E 521 at 08:30 for Rs 7,481.") == \
         "6E 521 at 08:30 for Rs 7,481."
+
+
+def test_a_message_never_opens_on_a_pronoun_pointing_backwards(tmp_path):
+    """live 12-09: 4 of 20 headers opened on a pronoun pointing at an
+    earlier message, one of them the whole message ("That, done.")."""
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi", origin_msg=61)
+
+    async def go():
+        # a fragment that says nothing of its own, with nothing attached
+        await app._deliver({"ok": True, "task_id": tid, "text": "That, done."})
+        first = app.tg.sent[-1][1] if app.tg.sent else ""
+        assert not first.lower().startswith("that"), app.tg.sent
+        assert "Pune" in first or "flight" in first.lower(), first
+
+    asyncio.run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()

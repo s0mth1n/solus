@@ -3881,6 +3881,24 @@ class Solus:
                         line = f"{lbl}: {line}"
             except (TypeError, ValueError):
                 pass
+            if line and _DANGLING_OPEN.match(line):
+                # a message that opens on "that", "it" or "this" points at
+                # an earlier message: 4 of 20 live headers did, one of them
+                # the whole message ("That, done."). Nothing he receives
+                # may depend on having read the last one (live 12-09)
+                _lbl = _task_label(row["title"]) if row else ""
+                _words = len(re.findall(r"\w+", line))
+                if _words <= 4:
+                    if files:
+                        self.trace("dangling_line_dropped", id=tid,
+                                   was=line[:40])
+                        line = ""
+                    elif _lbl:
+                        line = f"{_lbl}: {line.lstrip()}"
+                elif _lbl and _lbl.lower() not in line.lower()[:90]:
+                    line = f"{_lbl}: {line.lstrip()}"
+                    self.trace("dangling_line_labelled", id=tid,
+                               head=line[:50])
             if line:
                 # the same two corrections the front turn gets, on a
                 # worker's own answer: the live B3 sentence shipped as
@@ -13808,6 +13826,8 @@ def _doc_safe_answer(prose: str, doc_text: str, regen=None) -> tuple:
             return again, absent
     return (_DOC_ONLY_LINE, absent)
 
+
+_DANGLING_OPEN = re.compile(r"(?i)^\s*(?:that|it|this|those|these|they)\b")
 
 _SUPERL = re.compile(
     r"(?i)\b(fastest|slowest|cheapest|priciest|earliest|latest|quickest|"
