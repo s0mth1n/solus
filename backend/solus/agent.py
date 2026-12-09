@@ -12768,6 +12768,9 @@ _GAP_URL = re.compile(
     r"(?i)^https?://|\.(?:com|org|net|io|dev|ai|co)(?:/|$)")
 
 
+_GAP_PATH = re.compile(r"/v\d+(?:[a-z0-9.]*)?$|^v\d+$", re.I)
+
+
 def _clean_gaps(gaps: list) -> list:
     """The unverified list carries names, not noise: no source URLs, no
     bare family headers ("Gemini"), and one entry per name however it is
@@ -12777,11 +12780,13 @@ def _clean_gaps(gaps: list) -> list:
         g = (g or "").strip(" .,;:")
         if not g or _GAP_URL.search(g):
             continue
+        if _GAP_PATH.search(g):
+            continue        # openai/v1 and api/v1 are URL paths, not models
         if not re.search(r"\d", g) and len(g.split()) < 2:
             continue
-        k = g.lower()
-        if k in seen:
-            continue
+        k = re.sub(r"[^a-z0-9]+", "", g.lower())
+        if not k or k in seen:
+            continue        # one entry per name however it is spelled
         seen.add(k)
         out.append(g)
     return out

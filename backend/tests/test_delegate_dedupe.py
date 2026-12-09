@@ -1917,3 +1917,16 @@ def test_an_unrelated_subject_is_never_superseded(tmp_path):
         "SELECT count(*) c FROM memory WHERE superseded_by IS NOT NULL AND "
         "instr(lower(text), 'delhi') > 0").fetchone()["c"]
     assert sup == 0
+
+
+def test_the_unverified_line_names_models_not_paths_or_duplicates():
+    from solus.agent import _clean_gaps
+    gaps = ["openai/v1", "api/v1", "v1", "https://api.openai.com/v1",
+            "Gemini 3.8 Flash", "gemini-3.8-flash", "Gemini",
+            "gpt-oss-120b", "gpt oss 120b", "poolside/laguna-s-2.1:free"]
+    out = _clean_gaps(gaps)
+    assert "openai/v1" not in out and "api/v1" not in out and "v1" not in out
+    assert out.count("Gemini 3.8 Flash") == 1, out
+    assert len([g for g in out if "gemini" in g.lower()]) == 1, out
+    assert len([g for g in out if "gpt" in g.lower()]) == 1, out
+    assert "poolside/laguna-s-2.1:free" in out
