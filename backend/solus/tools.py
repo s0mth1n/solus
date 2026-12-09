@@ -1109,7 +1109,9 @@ def _list_files(args, ctx, app):
         if os.path.isdir(full):
             return _list_shared(full)
         return "no such directory"
-    base = ctx.data_path(args.get("path") or "out")
+    # read_path mirrors a worker's relative listing into its scratch:
+    # "." must never show the shared data root (db, config, memory)
+    base = read_path(ctx, args.get("path") or "out")
     deny = _scratch_guard(ctx, base)
     if deny:
         return deny

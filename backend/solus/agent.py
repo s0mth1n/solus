@@ -3473,8 +3473,15 @@ class Solus:
             elif report:
                 line = report       # the worker's own report is the reply
             else:
-                line = _polish_delivery(line, row["title"] if row else "",
-                                        bool(files))
+                if not line and files:
+                    # name the deliverable and where it landed instead of
+                    # echoing the ask back (live 12-09: an abs-path write
+                    # job answered with its own title fragment)
+                    _names = ", ".join(os.path.basename(f) for f in files)
+                    line = f"Done - {_names} (in the job's folder)."
+                else:
+                    line = _polish_delivery(line, row["title"] if row else "",
+                                            bool(files))
             if _src:
                 line = f"{line}\nSources: {_src}"
             cav = res.get("caveat") or _caveat(res["text"])
@@ -7248,6 +7255,18 @@ class Solus:
                 _sc = ""
             if ">" in _sc:
                 self._front_wrote_file = True
+        if getattr(self, "_delegated_this_turn", False):
+            _fw = name in ("write_file", "pdf")
+            if not _fw and name == "shell":
+                _fw = ">" in str(call["function"].get("arguments") or "")
+            if _fw:
+                # the build was delegated: the front never also writes
+                # the file itself (live 12-09: front delegated the ask,
+                # then wrote its own copy into the shared out/)
+                self.trace("front_write_after_delegate_blocked", tool=name)
+                return ("the file work for this message is already "
+                        "delegated - the task writes and delivers it. "
+                        "Do not write a file here; answer in text.")
         if getattr(self, "_delegated_this_turn", False) \
                 and name != "delegate_task":
             # the front is now poking at the running task's world: whatever
@@ -7303,6 +7322,31 @@ class Solus:
                 title = _title_from(cur)
                 brief = cur
             self._stale_tries.pop(self._current_msg_id, None)
+            # a batch turn defeats word-staleness (his other line carries
+            # the same words): a delegate whose brief repeats an existing
+            # task's brief word for word, while another of his lines is
+            # uncovered, is a copy - re-point it at the uncovered line
+            # (live 12-09: job 2 went out with job 1's brief and BRAVO
+            # was delivered as ALPHA)
+            if cur.startswith("[") and "messages, handle each]" in cur[:26]:
+                _nb = " ".join((brief or "").lower().split())
+                if _nb:
+                    for r in self.store.recent_task_texts(10):
+                        _tb = " ".join((r["brief"] or "").lower().split())
+                        if _tb and (_nb == _tb or _nb in _tb):
+                            lines = [ln.strip() for ln in cur.split("\n")[1:]
+                                     if ln.strip()]
+                            best, best_new = None, set()
+                            for ln in lines:
+                                _new = _words(ln) - _words(brief)
+                                if len(_new) > len(best_new):
+                                    best, best_new = ln, _new
+                            if best is not None and best_new:
+                                self.trace("delegate_copy_repointed",
+                                           to=best[:60])
+                                title = _title_from(best)
+                                brief = best
+                            break
             self.store.kv_set("rerun_offer", "[]")   # new request consumes it
             if len(title) > 60:
                 title = _title_from(title)
@@ -8090,7 +8134,7 @@ class Solus:
                            **{k: (str(v)[:200] if not isinstance(
                                   v, (int, float, bool)) else v)
                               for k, v in evt.items()
-                              if k not in ("ts", "event", "kind")})
+                              if k not in ("ts", "event", "kind", "id")})
         except Exception as e:
             self.trace("worker_relay_error", id=task_id, error=str(e)[:200])
 
@@ -8842,10 +8886,13 @@ class Solus:
                 # registered with file_done lives in the task's events
                 real = self._task_registered_files(task_id)
             if not real and (_wants_file(title, brief)
-                             or _wants_pdf(title, brief)):
+                             or _wants_pdf(title, brief)
+                             or _OUT_PATH_ASK.search(f"{title} {brief}")):
                 # a file the worker made by shell redirect or by hand in
                 # its scratch is as real as a registered one (D910)
-                real = self._task_scratch_files(task_id, allow_text)
+                real = self._task_scratch_files(
+                    task_id, allow_text
+                    or bool(_OUT_PATH_ASK.search(f"{title} {brief}")))
             if real and ((_QUICK_ASK.search(f"{title} {brief}")
                           or getattr(ctx, "list_rows", None)) \
                          and not _explicit_doc_ask(title, brief)
@@ -8858,6 +8905,8 @@ class Solus:
                     self.trace("unrequested_pdf_dropped", id=task_id)
                     real = [f for f in real if f not in dropped]
             if status in ("done", "failed") and _wants_pdf(title, brief) \
+                    and (re.search(r"(?i)\bpdf\b", f"{title} {brief}")
+                         or _explicit_doc_ask(title, brief)) \
                     and not getattr(ctx, "declared_blocked", False) \
                     and not getattr(ctx, "txt_only", False) \
                     and not any(f.lower().endswith(".pdf") for f in real):
@@ -9078,6 +9127,30 @@ class Solus:
                "delivered": "Your file is handed over and the request is "
                             "fulfilled.",
                "time": "You are out of time."}[reason]
+        if reason in ("steps", "time"):
+            # the cap cut a loop whose real work was already finished: the
+            # ask names a plain file and every deliverable exists non-empty
+            # (live 12-09: write_file + a refused pdf + a verifying read
+            # hit the 3-step cap and a fulfilled job reported failed).
+            # A shell-made file never registered with file_done sits in
+            # the task scratch (D910; abs-path writes land under rootfs/
+            # after the reroute). Research/compare asks stay honest - a
+            # draft is not the work. Checked BEFORE the model call: a
+            # finished deliverable needs no more words and burns no call.
+            _b = getattr(ctx, "brief_text", "") or ""
+            _fileask = _wants_file("", _b) or bool(_OUT_PATH_ASK.search(_b))
+            _files = list(ctx.files)
+            if not _files and (_fileask or _wants_pdf("", _b)):
+                _files = self._task_scratch_files(
+                    task_id, bool(_TEXT_OK.search(_b)
+                                  or _OUT_PATH_ASK.search(_b)))
+            if _files and not getattr(ctx, "multi", False) \
+                    and _fileask \
+                    and not _WANTS_NUMBERS.search(_b) \
+                    and all(os.path.isfile(f) and os.path.getsize(f) > 0
+                            for f in _files):
+                ctx.files = _files
+                return "done", ""     # empty: the delivery names the file
         text = ""
         declared = None
         try:
@@ -9099,20 +9172,6 @@ class Solus:
             # only stopped redundant regeneration, so the outcome is done
             # (a steps/time cap still reports honestly, W1)
             return "done", text or "Done."
-        if ctx.files and reason in ("steps", "time"):
-            # the cap cut a loop whose real work was already finished: the
-            # ask names a plain file and every deliverable exists non-empty
-            # (live 12-09: write_file + a refused pdf + a verifying read
-            # hit the 3-step cap and a fulfilled job reported failed).
-            # Research/compare asks stay honest - a draft is not the work.
-            _b = getattr(ctx, "brief_text", "") or ""
-            if not getattr(ctx, "multi", False) \
-                    and _wants_file("", _b) \
-                    and not _WANTS_NUMBERS.search(_b) \
-                    and declared != "partial" \
-                    and all(os.path.isfile(f) and os.path.getsize(f) > 0
-                            for f in ctx.files):
-                return "done", text or "Done."
         if ctx.files:
             # a cap cut the loop with files present: they are still handed
             # over, but the outcome says the work stopped, not that it
@@ -10256,6 +10315,11 @@ _FILE_ASK = re.compile(
     r"\b(?:to|into|as|in|save[ds]?|make|create|build|write)\s+"
     r"(?:a\s+)?(?:pdf|text file|\.txt|csv|json file|markdown|spreadsheet|"
     r"docx|xlsx|file)\b", re.I)
+
+
+_OUT_PATH_ASK = re.compile(
+    r"(?i)\b(?:write|save|create|make|put|add|echo|redirect|output)\b"
+    r"[^\n]{0,80}?\.(?:txt|csv|md|json|log|pdf|docx|xlsx|html|py|sh)\b")
 
 
 def _wants_file(title: str, brief: str) -> bool:

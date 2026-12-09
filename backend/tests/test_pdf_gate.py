@@ -1,0 +1,88 @@
+"""Regression: a plain shell ask must never hit the no-pdf retry, and an
+abs-path shell write must deliver the file with its location (live dogfood
+12-09: a MemoryError shell ask answered 'That one failed: no pdf was
+produced.'; a /data/todo.txt write answered with its own title fragment and
+no attachment)."""
+
+import asyncio
+
+from test_core import make_app, run
+
+
+def _drain(app, pred, ticks=400):
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "do this for me", "message_id": 1})
+            for _ in range(ticks):
+                if pred():
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no delivery: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    return asyncio.wait_for(go(), timeout=60)
+
+
+def _texts(app):
+    return [b for k, b in app.tg.sent if k == "text"]
+
+
+def test_shell_failure_never_retried_for_a_pdf(tmp_path):
+    # "report" used to trip _wants_pdf; with no actual pdf/document ask the
+    # no-pdf retry must stay out and the real outcome must be the reply
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task",
+                             {"title": "Allocate 500 MB and report",
+                              "brief": "run a python command that allocates "
+                                       "500 MB and report what happens"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("shell",
+                             {"command": "python3 -c 'print(1)'"})]},
+            {"tool_calls": [("shell", {"command": "echo check"})]},
+            {"content": "MemoryError: the worker could not allocate the "
+                        "requested buffer.\n\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    run(_drain(app, lambda: any(
+        "memoryerror" in t.lower() for t in _texts(app))))
+    srv.stop()
+    texts = _texts(app)
+    assert not any("no pdf" in t.lower() for t in texts)
+    # no pdf retry was ever prompted
+    assert not any("make the actual pdf" in str(r) for r in srv.requests)
+
+
+def test_abs_path_shell_write_delivers_file_and_location(tmp_path):
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task",
+                             {"title": "Write 'buy milk' to /data/todo.txt",
+                              "brief": "run these shell commands: mkdir -p "
+                                       "/data and then write 'buy milk' to "
+                                       "/data/todo.txt"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("shell",
+                             {"command": "mkdir -p /data && "
+                                         "echo 'buy milk' > /data/todo.txt"})]},
+            # the cap hits here; the shell-made file is the finished work
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    app.cfg.worker_max_steps = 1
+    run(_drain(app, lambda: any(
+        "todo.txt" in t for t in _texts(app))))
+    srv.stop()
+    texts = _texts(app)
+    assert not any("no pdf" in t.lower() for t in texts)
+    assert not any("buy milk' to" in t for t in texts)  # no title fragment
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert docs and docs[0].endswith("todo.txt")
+    assert open(docs[0]).read().strip() == "buy milk"
