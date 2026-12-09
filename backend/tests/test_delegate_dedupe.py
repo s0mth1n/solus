@@ -1452,3 +1452,13 @@ def test_a_roundup_only_ledger_never_verifies_a_name(tmp_path):
     out = f.read_text(encoding="utf-8")
     assert "Unverified:" in out and "3.8 Flash" in out
     assert "third-party blogs" in out
+
+
+def test_a_delivered_txt_never_gets_a_pdf_failure_note():
+    """Dogfood run9-ic8-409: "write me a short checklist file for moving
+    house" delivered moving_house_checklist.txt, then the chat said
+    "That one stopped before it finished ... no pdf was produced"."""
+    from solus.agent import _wants_pdf
+    assert not _wants_pdf("checklist file",
+                          "write me a short checklist file for moving house")
+    assert _wants_pdf("itinerary", "make me a pdf itinerary for the trip")

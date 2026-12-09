@@ -10148,7 +10148,8 @@ class Solus:
                 if dropped:
                     self.trace("unrequested_pdf_dropped", id=task_id)
                     real = [f for f in real if f not in dropped]
-            if status in ("done", "failed") and _wants_pdf(title, brief) \
+            if status in ("done", "failed") and not real \
+                    and _wants_pdf(title, brief) \
                     and (re.search(r"(?i)\bpdf\b", f"{title} {brief}")
                          or _explicit_doc_ask(title, brief)) \
                     and not getattr(ctx, "declared_blocked", False) \
@@ -12517,6 +12518,11 @@ def _wants_pdf(title: str, brief: str) -> bool:
     if not re.search(r"(?i)\bpdf\b", t) and (
             _TEXT_FILE_ASK.search(t) or _WANTS_BACK.search(t)):
         return False        # a text file or an answer back: "report" is just a word
+    if not re.search(r"(?i)\b(pdf|docx?|document|spreadsheet|slides?|deck)\b",
+                     t) and re.search(r"(?i)\bfiles?\b", t):
+        # "a short checklist file" is a file, not a document build
+        # (dogfood run9-ic8: a .txt delivered, then "no pdf was produced")
+        return False
     return bool(_DOC_WORDS.search(t))
 
 
