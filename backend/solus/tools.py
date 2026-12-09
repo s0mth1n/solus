@@ -931,6 +931,7 @@ async def _shell(args, ctx, app):
         rc, note = await asyncio.to_thread(
             shellrun.run, cmd, cwd, timeout, tf,
             env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
+            mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
             sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)))
         tf.seek(0, os.SEEK_END)
         size = tf.tell()

@@ -91,3 +91,53 @@ def test_smart_mode_asks_for_consent_tier_only_not_medium():
     assert risk.needs_ask(risk.CONSENT, "manual")
     assert not risk.needs_ask(risk.CONSENT, "off")
     assert not risk.needs_ask(risk.BLOCK, "smart")
+
+
+def test_shell_mem_mb_from_config(tmp_path):
+    """The per-command memory ceiling comes from limits.shell_mem_mb, so
+    a Nano can cap every job's shell well under its 512 MB (parity: own
+    resource limits per job)."""
+    import asyncio
+    from types import SimpleNamespace
+    from solus import tools
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
+                          shell_sandbox=False, shell_env_pass=(),
+                          shell_mem_mb=64)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.is_worker, ctx.task_id = True, 9
+    app = SimpleNamespace(cfg=cfg)
+    out = asyncio.run(tools._shell(
+        {"command": "python3 -c 'x=bytearray(2*10**8)' 2>&1 | tail -1"},
+        ctx, app))
+    assert "MemoryError" in out
+
+
+def test_one_shell_crash_leaves_the_sibling_job(tmp_path):
+    """Two jobs run shells in parallel; one OOM-crashes, the other
+    finishes and its scratch files are intact (parity: one job crashing
+    must not affect another)."""
+    import asyncio
+    from types import SimpleNamespace
+    from solus import tools
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
+                          shell_sandbox=False, shell_env_pass=(),
+                          shell_mem_mb=64)
+    app = SimpleNamespace(cfg=cfg)
+
+    def wctx(tid):
+        c = tools.ToolContext(cfg, None)
+        c.is_worker, c.task_id = True, tid
+        return c
+
+    async def both():
+        bad = tools._shell(
+            {"command": "python3 -c 'x=bytearray(2*10**8)'"}, wctx(1), app)
+        good = tools._shell(
+            {"command": "echo done > ok.txt && cat ok.txt"}, wctx(2), app)
+        return await asyncio.gather(bad, good)
+
+    bad_out, good_out = asyncio.run(both())
+    assert "done" in good_out
+    assert "exit 0" not in bad_out.splitlines()[0]
+    assert (tmp_path / "out" / "w2" / "ok.txt").read_text().strip() == "done"
+    assert not (tmp_path / "out" / "w1" / "ok.txt").exists()

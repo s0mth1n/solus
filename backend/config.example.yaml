@@ -147,6 +147,7 @@ limits:
   worker_max_steps: 25
   history: 30
   shell_timeout: 120
+  shell_mem_mb: 128                          # per-command RAM ceiling: one job's shell can never OOM the Nano (512 MB)
   reminder_poll: 20
 
 # Optional: periodic self-review. Solus wakes, looks at tasks/reminders, and
