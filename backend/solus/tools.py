@@ -2477,6 +2477,11 @@ def _pdf(args, ctx, app):
             from .agent import _doc_rows as _drws0
             ctx.store.kv_set(f"doc_rows:{_tid0}",
                              json.dumps(_drws0(args["body"])[:12]))
+            # the sources ride with the rows: anything that answers for
+            # this task afterwards reads what the document cited rather
+            # than going back out to the web for a second set of flights
+            ctx.store.kv_set(f"doc_sources:{_tid0}",
+                             json.dumps(list(args.get("sources") or [])[:8]))
     except Exception:
         pass
     from . import docgen    # lazy: fpdf2/Pillow are optional on-device

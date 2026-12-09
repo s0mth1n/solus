@@ -1422,6 +1422,16 @@ class Store:
             "SELECT title, brief FROM tasks ORDER BY id DESC LIMIT ?",
             (limit,)).fetchall()
 
+    def last_delivered_task(self):
+        """The most recent task whose result reached him, with the files it
+        carried: the artefact is part of the task's state, so a later turn
+        answering for this task can read it instead of going back out to
+        the web."""
+        return self.db.execute(
+            "SELECT id, title, files, result, origin_msg, finished"
+            " FROM tasks WHERE delivered=1 AND status='done'"
+            " ORDER BY finished DESC LIMIT 1").fetchone()
+
     def task_get(self, task_id: int):
         return self.db.execute(
             "SELECT id, title, brief, status, created, origin_msg, delivered"

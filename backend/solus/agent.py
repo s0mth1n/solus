@@ -3127,6 +3127,74 @@ class Solus:
             raw.pop(str(task_id), None)
         self.store.kv_set("sched_reduced", json.dumps(raw))
 
+    def _artefact_block(self) -> str:
+        """What was delivered most recently, as a block the front turn
+        reads. The artefact is part of the task's state, so a message that
+        answers for a delivered task reads the document it delivered rather
+        than going back out to the web: live 12-10, AI3 sent a PDF of five
+        flights and then a second message answering the same ask from a
+        different site with different flights, none of them in the file he
+        was holding."""
+        import json as _json
+        try:
+            row = self.store.last_delivered_task()
+        except Exception:
+            return ""
+        if not row:
+            return ""
+        try:
+            files = _json.loads(row["files"] or "[]")
+        except Exception:
+            files = []
+        if not any(str(f).lower().endswith(".pdf") for f in files):
+            return ""
+        try:
+            if time.time() - float(row["finished"] or 0) > 2 * 3600:
+                return ""
+        except (TypeError, ValueError):
+            return ""
+        tid = row["id"]
+        try:
+            rows = _json.loads(self.store.kv_get(f"doc_rows:{tid}") or "[]")
+        except Exception:
+            rows = []
+        try:
+            srcs = _json.loads(
+                self.store.kv_get(f"doc_sources:{tid}") or "[]")
+        except Exception:
+            srcs = []
+        try:
+            rec = _json.loads(
+                self.store.kv_get(f"ask_said:{row['origin_msg']}") or "{}")
+            said = str(rec.get("text") or "")
+        except Exception:
+            said = ""
+        bits = [f"The last document you delivered was for "
+                f"\"{row['title']}\"."]
+        if said:
+            bits.append(f"What you told him when you sent it: {said}")
+        if rows:
+            listed = []
+            for r in rows[:6]:
+                try:
+                    dep = f"{int(r['dep']) // 60:02d}:{int(r['dep']) % 60:02d}"
+                    arr = f"{int(r['arr']) // 60:02d}:{int(r['arr']) % 60:02d}"
+                except Exception:
+                    continue
+                nm = str(r.get("flight") or r.get("carrier") or "").strip()
+                listed.append(f"{nm} {dep}-{arr}".strip())
+            if listed:
+                bits.append("Its rows: " + "; ".join(listed) + ".")
+        if srcs:
+            bits.append("Its sources: " + "; ".join(str(x) for x in srcs[:4])
+                        + ".")
+        bits.append("If he is asking about that document, answer from it. "
+                    "Never answer the same ask from a different set of "
+                    "flights or a different site: a second answer that "
+                    "contradicts the document in his hands is worse than "
+                    "saying the document is what you have.")
+        return "\n".join(bits)
+
     def _worker_note(self) -> str:
         """Tell the front how background work behaves (survey W4): a cap,
         queueing, and that results arrive on their own, so it never polls
@@ -4924,6 +4992,9 @@ class Solus:
         system = prompts.FRONT.format(
             today=self._today_str(), tz=self.cfg.timezone)
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
+        _art = self._artefact_block()
+        if _art:
+            system += "\n" + _art + "\n"
         core = st.kv_get("core_memory", "")
         if core:
             system += "\nOwner profile:\n" + core + "\n"
@@ -5555,6 +5626,9 @@ class Solus:
         system = prompts.FRONT.format(today=self._today_str(),
                                       tz=self.cfg.timezone)
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
+        _art = self._artefact_block()
+        if _art:
+            system += "\n" + _art + "\n"
         core = st.kv_get("core_memory", "")
         if core:
             system += "\nOwner profile:\n" + core + "\n"
@@ -8833,6 +8907,9 @@ class Solus:
             system += ("\nRuled out by him (never recommend these, "
                        "whatever the question): "
                        + ", ".join(sorted(_ruled)) + "\n")
+        _art = self._artefact_block()
+        if _art:
+            system += "\n" + _art + "\n"
         system += self._worker_note()
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         system += memfiles.prompt_block(self.cfg.data_dir)

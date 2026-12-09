@@ -8774,3 +8774,37 @@ def test_a_document_never_arrives_without_a_sentence(tmp_path):
     texts = [t for k, t in app.tg.sent if k == "text"]
     assert texts and any("Here is the document" in t for t in texts), texts
     srv.stop()
+
+
+def test_a_later_turn_reads_the_artefact_it_delivered(tmp_path):
+    """AI3 sent a PDF of five flights and then a second message answering
+    the same ask from another site, with flights that were in neither. The
+    second message was not policing the document: it had no access to it,
+    because nothing handed a delivered artefact to a later turn."""
+    import json as _j
+    app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
+    pdf = str(tmp_path / "f.pdf")
+    with open(pdf, "wb") as f:
+        f.write(b"%PDF-1.4\n")
+    tid = app.store.task_create("flights at 9am", "pune to delhi at 9am",
+                                origin_msg=77)
+    rows = [{"flight": "QP 1802", "carrier": "Akasa Air", "dep": 530,
+             "arr": 675, "fare": 9454, "stops": None}]
+    app.store.kv_set(f"doc_rows:{tid}", _j.dumps(rows))
+    app.store.kv_set(f"doc_sources:{tid}",
+                     _j.dumps(["https://www.ixigo.com/flights/pnq-del"]))
+    app.store.kv_set("ask_said:77", _j.dumps(
+        {"tid": tid, "mid": 1, "text": "One flight in the file: QP 1802 at "
+                                       "08:50 (Rs 9,454).", "figs": []}))
+    app.store.task_finish(tid, "done", "done", [pdf])
+    app.store.task_mark_delivered(tid)
+    block = app._artefact_block()
+    assert "QP 1802 08:50-11:15" in block, block
+    assert "ixigo" in block, block
+    assert "different set of flights" in block, block
+    # an old delivery is not this turn's business
+    app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
+                         (__import__("time").time() - 3 * 3600, tid))
+    app.store.db.commit()
+    assert app._artefact_block() == ""
+    srv.stop()
