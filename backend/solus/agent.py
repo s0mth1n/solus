@@ -5268,6 +5268,59 @@ class Solus:
                 return True
             # no note holds that word: fall through to the model, which
             # can still answer "remove what, exactly?"
+        mresched = _RESCHED_PLAIN.match(text)
+        if mresched:
+            # BC-04 (captest15): "move the morning one to 11" with two
+            # morning reminders got a silent guess - it named nothing
+            # and asked nothing. A reschedule names its target or asks.
+            desc = mresched.group(1).strip()
+            when_s = mresched.group(2).strip()
+            _buckets = {"morning": (5, 12), "afternoon": (12, 17),
+                        "evening": (17, 21)}
+            cands = self.store.reminders_upcoming(10)
+            dl = desc.lower()
+            if dl in _buckets or dl == "night":
+                def _in_bucket(due):
+                    h = time.localtime(due).tm_hour
+                    if dl == "night":
+                        return h >= 21 or h < 5
+                    lo, hi = _buckets[dl]
+                    return lo <= h < hi
+                hits = [r for r in cands if _in_bucket(r["due"])]
+            else:
+                hits = [r for r in cands if re.search(
+                    r"\b" + re.escape(desc) + r"\b", r["text"], re.I)]
+            if hits:
+                mid = item.get("message_id")
+                if len(hits) > 1:
+                    line = ('A few fit "' + desc + '": ' + "; ".join(
+                        "'" + _clip(r["text"], 40) + "' at "
+                        + time.strftime("%a %-I:%M %p",
+                                        time.localtime(r["due"]))
+                        for r in hits[:4]) + ". Which one?")
+                    self.trace("reminder_move_ambiguous",
+                               desc=desc[:30], n=len(hits))
+                else:
+                    row = hits[0]
+                    due = _move_due(when_s, row["due"],
+                                    self.cfg.timezone)
+                    if due is None:
+                        # an unparseable target: the model asks instead
+                        return False
+                    self.store.db.execute(
+                        "UPDATE reminders SET due=? WHERE id=?",
+                        (due, row["id"]))
+                    self.store.db.commit()
+                    line = ("Done - '" + _clip(row["text"], 40)
+                            + "' now fires "
+                            + time.strftime("%a %-I:%M %p",
+                                            time.localtime(due)) + ".")
+                    self.trace("reminder_moved", desc=desc[:30])
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self.tg.send(line, reply_to=mid)
+                return True
+            # nothing matches: fall through, the model asks which one
         if _RETRY_PLAIN.match(text):
             self.store.add_message(CHAT_SESSION, "user", text)
             try:
@@ -7057,6 +7110,7 @@ class Solus:
             and _is_interactive_request(user_content)
         nudged = False
         empty_retries = 0
+        salvages = 0
         self._browser_used_turn = False
         bundle = isinstance(user_content, str) and \
             re.match(r"\[(\d+) messages, handle each\]", user_content)
@@ -7096,6 +7150,28 @@ class Solus:
                            content_len=len(msg["content"]),
                            tool_calls=len(msg["tool_calls"]),
                            elapsed=round(time.time() - t0, 1))
+                if not msg["tool_calls"] and msg.get("content") \
+                        and salvages < 2:
+                    salvaged = _text_tool_call(
+                        msg["content"],
+                        {t["function"]["name"] for t in
+                         tools.filter_tools(base_front_tools, fc)})
+                    if salvaged:
+                        # the light model wrote the call as text instead
+                        # of calling it (live m6 12-09:
+                        # 'set_reminder(text="Buy milk", ...)' reached
+                        # the owner as the reply): run it for real
+                        salvages += 1
+                        self.trace("text_tool_call_salvaged",
+                                   tool=salvaged[0])
+                        msg = {"content": "",
+                               "tool_calls": [{
+                                   "id": f"salvage{salvages}",
+                                   "type": "function",
+                                   "function": {
+                                       "name": salvaged[0],
+                                       "arguments":
+                                           json.dumps(salvaged[1])}}]}
             except _ContextTooLong:
                 msgs = msgs[:1] + msgs[len(msgs) // 2:]
                 continue
@@ -10103,6 +10179,34 @@ _TIME_IN_TEXT = re.compile(
     r"|\bin\s+\d+\s*(?:min(?:ute)?|hour|hr|day|week)s?\b)")
 
 
+_TEXT_CALL_RE = re.compile(
+    r"^\s*([a-z][a-z0-9_]*)\((.*)\)\s*$", re.S)
+
+
+def _text_tool_call(content, names):
+    """A small model sometimes writes the tool call as text instead of
+    calling it (live m6 12-09: 'set_reminder(text="Buy milk", ...)'
+    reached the owner as the reply). Parses a whole-message call of a
+    KNOWN tool into (name, args); anything else is not a call."""
+    if not isinstance(content, str):
+        return None
+    m = _TEXT_CALL_RE.match(content.strip())
+    if not m or m.group(1) not in names:
+        return None
+    import ast
+    try:
+        call = ast.parse(f"_f({m.group(2)})", mode="eval").body
+        if call.args:
+            return None            # positional args: not our shape
+        args = {kw.arg: ast.literal_eval(kw.value)
+                for kw in call.keywords}
+    except (SyntaxError, ValueError):
+        return None
+    if any(k is None or not isinstance(k, str) for k in args):
+        return None
+    return m.group(1), args
+
+
 _SCAFFOLD_LEAD = re.compile(
     r"(?i)^\s*(?:based on|as per|per|according to|following|from) "
     r"the (?:task )?brief[,:]?\s*")
@@ -10449,6 +10553,48 @@ working please everything doing that this now thing job actually wait hold hey n
 _APPOINTMENT_WORDS = frozenset({
     "appointment", "dentist", "doctor", "therapist", "reservation",
     "booking", "flight", "hotel", "table", "haircut", "checkup"})
+_RESCHED_PLAIN = re.compile(
+    r"^\s*(?:move|push|shift|reschedule|change)\s+(?:the\s+|my\s+)?"
+    r"([\w][\w .-]*?)\s+(?:one\s+)?to\s+"
+    r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*[.!]?\s*$",
+    re.I)
+
+
+def _move_due(when_s: str, current_due: float, tz: str):
+    """Target epoch for a reschedule, or None when the target is not a
+    clock time. A bare hour keeps the moved item's meridiem for 7-12
+    (moving a morning item 'to 11' means 11:00, not 23:00) and means pm
+    for 1-6 (the owner's 'at 4' -> 4pm ruling); the reply always names
+    the time it picked."""
+    w = when_s.strip().lower()
+    m = re.fullmatch(r"(\d{1,2})", w)
+    now = time.time()
+    lt = time.localtime()
+    if m:
+        hh = int(m.group(1))
+        if not (1 <= hh <= 12):
+            return None
+        if 1 <= hh <= 6:
+            hh24 = hh + 12
+        elif hh == 12:
+            hh24 = 12            # 'to 12' reads as noon either way
+        else:
+            hh24 = hh if time.localtime(current_due).tm_hour < 12 \
+                else hh + 12
+        due = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday,
+                           hh24, 0, 0, 0, 0, -1))
+        if due <= now:
+            due += 86400
+        return due
+    parsed = _parse_when(w, tz)
+    if not parsed:
+        return None
+    every, due, cron = parsed
+    if every or cron or due is None:
+        return None
+    return due
+
+
 _NOTE_EDIT = re.compile(
     r"^\s*(?:remove|delete|drop)\s+(?:the\s+)?([\w][\w .-]*?)\s+"
     r"(?:one|row|line|entry|item|part|bit)\b"

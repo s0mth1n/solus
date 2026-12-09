@@ -231,3 +231,53 @@ def test_parked_card_time_never_leaks_into_an_unrelated_reminder(tmp_path):
     assert len(milk) == 1
     assert abs(milk[0]["due"] - _time.time() - 3600) < 120
     srv.stop()
+
+
+def test_text_form_tool_call_never_reaches_the_owner(tmp_path):
+    """Live m6 12-09 @7d3018d: with the visa card parked, 'remind me to
+    buy milk' got the reply 'set_reminder(text="Buy milk", ...)' - the
+    light model wrote the call as text and it shipped. A text-form call
+    is salvaged into a real call; the owner never sees the raw text."""
+    import time as _time
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("set_reminder", {
+            "when": "tomorrow 6pm",
+            "text": "check back about the visa docs"})]},
+        # the card-steer check is a tool-less light call but pops a
+        # front step in the mock
+        {"content": "NO"},
+        # the light model writes the call as text instead of calling it
+        {"content": 'set_reminder(text="Buy milk", when="in 30 minutes")'},
+        {"content": "milk reply"},
+        {"content": "visa reply"},
+    ]})
+    app.cfg.front_timeout = 30
+
+    async def go():
+        t1 = asyncio.ensure_future(app._safe_handle({
+            "text": "if i don't send you the visa docs tonight, check "
+                    "back with me tomorrow evening",
+            "message_id": 1}))
+        for _ in range(200):
+            if any("Okay to run this" in b for k, b in app.tg.sent
+                   if k == "text"):
+                break
+            await asyncio.sleep(0.05)
+        assert app.pending_approvals
+        await asyncio.wait_for(app._safe_handle({
+            "text": "remind me to buy milk", "message_id": 2}),
+            timeout=15)
+        rid = app._REQ_BASE + app._req_seq
+        await app.handle({"callback_id": "cb1", "data": f"ap:{rid}",
+                          "message_id": 99})
+        await asyncio.wait_for(t1, timeout=15)
+    run(go())
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    # the raw call never ships; a real reminder with the stated default
+    assert not any("set_reminder(" in t for t in texts), texts
+    assert any("in 60 minutes" in t for t in texts), texts
+    milk = [r for r in app.store.reminders_upcoming(10)
+            if "milk" in r["text"].lower()]
+    assert len(milk) == 1
+    assert abs(milk[0]["due"] - _time.time() - 3600) < 120
+    srv.stop()

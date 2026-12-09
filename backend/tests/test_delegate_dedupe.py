@@ -5,6 +5,7 @@ import sys, os
 
 sys.path.insert(0, os.path.dirname(__file__))
 import asyncio
+import time
 
 from test_core import make_app, run  # noqa: E402
 from test_pdf_gate import _drain, _texts  # noqa: E402
@@ -501,3 +502,103 @@ def test_scaffold_refs_never_open_an_owner_reply(tmp_path):
     # a mid-text mention is left alone: gutting a sentence risks worse
     keep = "Here is the draft. It follows the brief you sent."
     assert _drop_scaffold_ref(keep) == keep
+
+
+def test_move_the_morning_one_asks_or_names_never_guesses(tmp_path):
+    """BC-04 (captest15): 'move the morning one to 11' with two morning
+    reminders got a silent guess - it named nothing and asked nothing."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    now = time.time()
+    today8 = time.mktime(time.localtime(now)[:3] + (8, 0, 0, 0, 0, -1))
+    today930 = time.mktime(time.localtime(now)[:3] + (9, 30, 0, 0, 0, -1))
+    if today8 <= now:
+        today8 += 86400
+    if today930 <= now:
+        today930 += 86400
+    app.store.reminder_add(today8, "call surat")
+    app.store.reminder_add(today930, "standup")
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "move the morning one to 11",
+                              "message_id": 1})
+            for _ in range(400):
+                if _texts(app):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError("no reply")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    out = " ".join(_texts(app))
+    # it asks, naming both with their times, and moves NOTHING
+    assert "Which one?" in out
+    assert "call surat" in out and "standup" in out
+    dues = sorted(r["due"] for r in app.store.reminders_upcoming(10))
+    assert dues == sorted([today8, today930])
+
+    # one morning item: it moves, and the reply names the item and time
+    app.store.db.execute("DELETE FROM reminders WHERE text='standup'")
+    app.store.db.commit()
+    app.tg.sent.clear()
+
+    async def go2():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "move the morning one to 11",
+                              "message_id": 2})
+            for _ in range(400):
+                if _texts(app):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError("no reply")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go2(), timeout=60))
+    srv.stop()
+    out = " ".join(_texts(app))
+    assert "call surat" in out and "11:00 AM" in out
+    r = app.store.reminders_upcoming(10)[0]
+    lt = time.localtime(r["due"])
+    assert (lt.tm_hour, lt.tm_min) == (11, 0)
+
+
+def test_move_a_named_reminder_keeps_its_meridiem(tmp_path):
+    """BC-04 follow-through: 'move the visa one to 4' on an evening item
+    means 4pm (the owner's bare-hour ruling); 'to 9:30' is exact."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    now = time.time()
+    tonight = time.mktime(time.localtime(now)[:3] + (20, 0, 0, 0, 0, -1))
+    if tonight <= now:
+        tonight += 86400
+    app.store.reminder_add(tonight, "visa docs")
+    run(app._plain_command("move the visa one to 4",
+                           {"message_id": 1}))
+    r = app.store.reminders_upcoming(10)[0]
+    assert time.localtime(r["due"]).tm_hour == 16
+    assert "4:00 PM" in app.tg.sent[-1][1]
+    run(app._plain_command("move the visa one to 9:30",
+                           {"message_id": 2}))
+    r = app.store.reminders_upcoming(10)[0]
+    lt = time.localtime(r["due"])
+    assert (lt.tm_hour, lt.tm_min) == (9, 30)
+    srv.stop()
+
+
+def test_text_tool_call_parsing():
+    from solus.agent import _text_tool_call
+    got = _text_tool_call('set_reminder(text="Buy milk", '
+                          'when="in 30 minutes")', {"set_reminder"})
+    assert got == ("set_reminder",
+                   {"text": "Buy milk", "when": "in 30 minutes"})
+    # unknown tool names, prose, positional args and non-call text pass
+    assert _text_tool_call('hack(evil=1)', {"set_reminder"}) is None
+    assert _text_tool_call('set_reminder("milk")',
+                           {"set_reminder"}) is None
+    assert _text_tool_call("I'll set that for you.",
+                           {"set_reminder"}) is None
+    assert _text_tool_call('call **me** back (set_reminder)',
+                           {"set_reminder"}) is None
