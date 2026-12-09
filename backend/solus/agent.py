@@ -13676,19 +13676,25 @@ def _row_problems(text: str, source: str = "") -> list[str]:
             out.append(f"{len(flights)} different flights share one fare "
                        f"({fare}) - that is a mis-read column, not a price")
     vals = sorted(r["fare"] for r in rows)
-    if len(vals) >= 3 and vals[0] > 0 and vals[-1] > 3 * vals[0]:
-        out.append(f"a fare of {vals[-1]} sits far outside this document's "
-                   f"own band ({vals[0]} to {vals[-1]})")
-    money = sorted(int(n.replace(",", "")) for n in re.findall(
+    money = sorted({int(n.replace(",", "")) for n in re.findall(
         r"(?:rs\.?|inr|\u20b9)\s*([\d,]{3,9})", source or "", re.I)
-        if n.replace(",", "").isdigit())
-    if len(money) >= 2 and vals and vals[0] > 2 * money[-1]:
-        # a document checked only against itself cannot see one that is
-        # uniformly inflated: the band that matters is the one the rows
-        # this task read put the route in (live 12-09, B2: a pdf priced
-        # 16,776 to 32,388 on a route every other head held at 7,219-8,097)
-        out.append(f"the cheapest fare here ({vals[0]}) is more than twice "
-                   f"the highest fare this task read ({money[-1]})")
+        if n.replace(",", "").isdigit()})
+    if money:
+        # membership, not distance: every fare the document states has to
+        # be a fare a read row states. A ratio guard passes a near-miss
+        # (16,776 against 8,097 is 2.07x), passes a too-cheap fare, and
+        # bounces a real economy-to-business band (live 12-09, B2)
+        missing = sorted({r["fare"] for r in rows} - set(money))
+        if missing:
+            out.append(
+                f"a fare of {missing[0]} is in no row this task read (the "
+                f"rows state {', '.join(str(m) for m in money[:6])})")
+    else:
+        # nothing read states a fare, so there is no row to hold the
+        # document to: the only instrument left is its own spread
+        if len(vals) >= 3 and vals[0] > 0 and vals[-1] > 3 * vals[0]:
+            out.append(f"a fare of {vals[-1]} sits far outside this "
+                       f"document's own band ({vals[0]} to {vals[-1]})")
     return out[:6]
 
 

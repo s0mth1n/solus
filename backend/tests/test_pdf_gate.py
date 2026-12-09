@@ -362,4 +362,53 @@ def test_a_uniformly_inflated_document_is_refused_against_the_rows(tmp_path):
                      ctx, app)
     srv.stop()
     assert out.startswith("error:") and "does not hold together" in out, out
-    assert "twice" in out, out
+    assert "in no row this task read" in out, out
+    assert "16776" in out and "8097" in out, out
+
+
+def test_a_fare_the_rows_never_state_is_refused_however_small(tmp_path):
+    """the ratio guard passed a too-cheap fare and a near-miss: Rs 3,000
+    on a route whose rows all say 7,219 to 8,097 is not more than twice
+    anything, and 15,900 against 8,097 is only 1.96x. Membership has no
+    such blind spot."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    for fare in ("3,000", "15,900"):
+        ctx = tools.ToolContext(app.cfg, app.store)
+        ctx.task_id = tid
+        ctx.searches = 1
+        ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
+                       "text": "Pune to Delhi: IndiGo 6E 521 at Rs 7,219; "
+                               "Air India AI 806 at Rs 8,097"}]
+        out = tools._pdf({"title": "Pune to Delhi", "filename": "m.pdf",
+                          "body": f"AI9805 05:10 07:40 Rs {fare}\n"
+                                  "AI416 08:45 11:05 Rs 8,097\n"},
+                         ctx, app)
+        assert out.startswith("error:"), (fare, out)
+        assert "in no row this task read" in out, (fare, out)
+        assert fare.replace(",", "") in out, (fare, out)
+    srv.stop()
+
+
+def test_a_real_wide_band_document_builds(tmp_path):
+    """rows that genuinely span economy to business are not a mis-read
+    column: every fare in the document is in the rows, so it builds."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
+                   "text": "6E 521 08:30 10:40 Rs 7,219; AI 806 09:10 11:20 "
+                           "Rs 8,097; AI 2404 14:00 16:10 Rs 32,388"}]
+    out = tools._pdf({"title": "Pune to Delhi", "filename": "wide.pdf",
+                      "body": "6E 521 08:30 10:40 Rs 7,219\n"
+                              "AI 806 09:10 11:20 Rs 8,097\n"
+                              "AI 2404 14:00 16:10 Rs 32,388\n"},
+                     ctx, app)
+    srv.stop()
+    assert out.startswith("built "), out
