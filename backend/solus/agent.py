@@ -6813,6 +6813,7 @@ class Solus:
             if isinstance(text, str):
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
+                reply = self._back_ruled_out(reply)
             failed = getattr(self, "_approved_tool_failure", None)
             # consume it: surfaced or not, it belongs to THIS turn's tool
             # call - left set it leaks into every later reply (parent
@@ -7045,6 +7046,47 @@ class Solus:
                                       prompts.DEFAULT_SOUL.strip())
         return self._soul_text
 
+    _RULED_RE = re.compile(
+        r"\b(?:don'?t|do not|never)\s+use\s+(?:the\s+)?"
+        r"([a-z0-9][a-z0-9 .+-]{1,24}?)\s+"
+        r"(?:key|api|provider|model|account|tier)\b", re.I)
+
+    def _ruled_out(self) -> set:
+        """Providers he told us to leave alone ("Dont use gemini key",
+        memory 12-05). Read at prompt build so a recommendation never
+        leads with one of them."""
+        out = set()
+        try:
+            rows = self.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL"
+            ).fetchall()
+        except Exception:
+            return out
+        for r in rows:
+            for m in self._RULED_RE.finditer(r["text"] or ""):
+                w = m.group(1).strip().lower()
+                if len(w) > 2:
+                    out.add(w)
+        return out
+
+    def _back_ruled_out(self, reply: str) -> str:
+        """A reply that still names something he ruled out says so
+        instead of quietly recommending it."""
+        if not reply:
+            return reply
+        ruled = self._ruled_out()
+        if not ruled:
+            return reply
+        low = reply.lower()
+        hit = [w for w in sorted(ruled)
+               if re.search(r"\b" + re.escape(w) + r"\b", low)]
+        if not hit:
+            return reply
+        self.trace("ruled_out_named", names=",".join(hit)[:60])
+        return reply.rstrip() + (
+            "\n\nOne correction: " + ", ".join(w.title() for w in hit)
+            + " is ruled out on your side - leave it out of the pick.")
+
     def _front_messages(self, user_content) -> list:
         mem = self.store.memory_dump(15)
         auto = self.store.recall(
@@ -7067,6 +7109,13 @@ class Solus:
             for d in range(1, 15)) + "\n"
         system += (prompts.PHONE_ON if self.cfg.phone_enabled
                    else prompts.PHONE_OFF)
+        _ruled = self._ruled_out()
+        if _ruled:
+            # BC-09 live: "which free llm tier is best for me" led with
+            # Gemini, which he ruled out on 12-05
+            system += ("\nRuled out by him (never recommend these, "
+                       "whatever the question): "
+                       + ", ".join(sorted(_ruled)) + "\n")
         system += self._worker_note()
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         system += memfiles.prompt_block(self.cfg.data_dir)

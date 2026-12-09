@@ -757,3 +757,28 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     out = app.tg.sent[-1][1]
     assert "youtube.com/watch?v=dQw4w9WgXcQ" in out
     assert "gist" in out
+
+
+def test_ruled_out_providers_are_injected_and_never_led_with(tmp_path):
+    """BC-09 live (dogfood 12-09): "which free llm tier is best for me"
+    led with Gemini, which he ruled out on 12-05 ("Dont use gemini key")."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    app.store.remember("preference", "Dont use gemini key",
+                       source="chat", trust="owner")
+    assert "gemini" in app._ruled_out()
+    system = app._front_messages(
+        "which free llm tier is best for me")[0]["content"]
+    srv.stop()
+    assert "Ruled out by him" in system and "gemini" in system
+    out = app._back_ruled_out("Gemini AI Studio is the best free tier.")
+    assert out.endswith("leave it out of the pick.")
+
+
+def test_front_prompt_names_one_pick_and_sources_model_facts(tmp_path):
+    """BC-09 live: the answer listed five options, ended on a question and
+    carried model names that no search backed."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    system = app._front_messages("hello")[0]["content"]
+    srv.stop()
+    assert "names ONE pick" in system
+    assert "never from memory" in system
