@@ -3428,10 +3428,18 @@ class Solus:
                     # quoted: the report says what is actually true
                     reason = ("its last note claimed finished work, but "
                               "no file or answer exists")
-                await self.tg.send(
-                    f"That one failed: {reason}. Say the word and I'll "
-                    "try it again.", reply_to=origin)
-                self._react_pick(origin, reacts.FAILED, failure=True)
+                if len(reason.split()) >= 6 and not _REAL_ERROR.search(reason):
+                    # a report that ended without an error is a result
+                    # (what was done, or nothing to do), never "failed"
+                    # with a retry offer (dogfood 12-09, downloads)
+                    self.trace("noerror_report_relayed", id=tid)
+                    await self.tg.send(_clean_visible(reason),
+                                       reply_to=origin)
+                else:
+                    await self.tg.send(
+                        f"That one failed: {reason}. Say the word and I'll "
+                        "try it again.", reply_to=origin)
+                    self._react_pick(origin, reacts.FAILED, failure=True)
             if tid:
                 self.store.task_mark_delivered(tid)
             return
@@ -4941,8 +4949,10 @@ class Solus:
             self.trace("handle_error", error=f"{type(e).__name__}: {e}",
                        tb=traceback.format_exc()[-1500:])
             print(f"[handle] {type(e).__name__}: {e}", flush=True)
-            note = (f"Something broke on my side: "
-                    f"{_human_error(str(e))}. Try again?")
+            _why = _human_error(str(e))
+            note = ("Something broke on my side. Try again?"
+                    if _why.lower().startswith("something broke")
+                    else f"Something broke on my side: {_why}. Try again?")
             # closure in history, not only on the wire: an unanswered
             # user row is re-acted on by the next turn
             try:
@@ -5324,7 +5334,7 @@ class Solus:
             # ls and find for 200s with no question. A bulk delete names
             # what would go and waits for a yes before any worker starts.
             mid = item.get("message_id")
-            what = mdes.group("obj").strip(" .!?")
+            what = _flip_pronouns(mdes.group("obj").strip(" .!?"))
             if _WHOLE_SCOPE.search(what):
                 # a whole-home wipe is refused outright, once and plainly:
                 # "starting" then "failed" after his yes contradicted
@@ -5413,7 +5423,8 @@ class Solus:
             await self.tg.send(line, reply_to=mid)
             self.trace("link_saved", url=link[:60])
             return True
-        if _REC_ASK.search(text) and not item.get("document_file_id") \
+        if _REC_ASK.search(text) and not _FILE_WORDS.search(text) \
+                and not item.get("document_file_id") \
                 and not item.get("photo_file_id") \
                 and not self._pre_dup(text, item.get("message_id")):
             # BC-09 (dogfood 12-09): "which free llm tier is best for me"
@@ -5436,6 +5447,8 @@ class Solus:
             try:
                 await self.delegate(_clean_title(_title_from(text)), brief,
                                     origin=mid)
+                # same eyes as every other delegation: the work started
+                self._react_pick(mid, reacts.work_group(text))
                 self.trace("rec_ask_delegated", text=text[:60])
             except Exception as e:
                 self.trace("rec_ask_delegate_failed", err=str(e)[:80])
@@ -5445,7 +5458,7 @@ class Solus:
             # BC-06 (captest15): "remove the beta one" after a dictated
             # note became a device-investigation research task and the
             # note kept its beta row. A note edit edits the note.
-            kw = medit.group(1).strip()
+            kw = (medit.group(1) or medit.group(2) or "").strip()
             rows = self.store.db.execute(
                 "SELECT id, kind, text FROM memory WHERE superseded_by "
                 "IS NULL").fetchall()
@@ -6996,6 +7009,7 @@ class Solus:
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
                 reply = self._back_unverified_limits(reply)
+                reply = self._back_expired_offers(reply)
                 reply = self._back_rule_clash(reply, text)
                 reply = self._strip_injected(reply)
             failed = getattr(self, "_approved_tool_failure", None)
@@ -7412,6 +7426,44 @@ class Solus:
                 "this turn - treat them as unverified.")
         self.trace("limit_claim_stripped", n=len(bad))
         return (out + " " + line).strip() if out else line
+
+    _OFFER_END = re.compile(
+        r"(?i)\b(?:valid\s+(?:till|until|through|up\s+to)|expires?(?:\s+on)?|"
+        r"ends?(?:\s+on)?|offer\s+ends|until)\s+"
+        r"(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?,?\s+\d{4}"
+        r"|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})")
+
+    def _back_expired_offers(self, reply: str) -> str:
+        """An offer whose own end date is before today is not an offer
+        (dogfood 12-09: "Valid till 1 Dec 2026" said as current on 9 Dec)."""
+        if not reply or not self._OFFER_END.search(reply):
+            return reply
+        from datetime import datetime
+        today = self._local_now().date()
+        sents = [x for x in re.split(r"(?<=[.!?])\s+", reply.strip()) if x]
+        out, ended = [], []
+        for x in sents:
+            m = self._OFFER_END.search(x)
+            d = None
+            if m:
+                raw = re.sub(r"(?<=\d)(st|nd|rd|th)", "", m.group(1))
+                raw = raw.replace(".", "").replace(",", "")
+                for f in ("%d %b %Y", "%d %B %Y", "%b %d %Y", "%B %d %Y"):
+                    try:
+                        d = datetime.strptime(raw, f).date()
+                        break
+                    except ValueError:
+                        pass
+            if d and d < today:
+                ended.append(d.strftime("%-d %b %Y"))
+            else:
+                out.append(x)
+        if not ended:
+            return reply
+        self.trace("expired_offer_stripped", n=len(ended))
+        note = ("One offer I found ended on " + ended[0] +
+                ", so it is not available now.")
+        return (" ".join(out) + " " + note).strip()
 
     def _back_rule_clash(self, reply: str, text: str) -> str:
         """N8 (captest13): with "never book calls on Fridays" stored, a
@@ -11322,7 +11374,9 @@ _REC_ASK = re.compile(
     r"affordable|accurate|powerful|durable|efficient|recommended|"
     r"suitable|useful|worth\w*))\b"
     r"|\bwhat(?:'s| is)\s+the\s+(?:best|cheapest|fastest|top)\b"
-    r"|\bwhich\s+(?:one\s+)?should\s+i\b",
+    r"|\bwhich\s+(?:one\s+)?should\s+i\b"
+    r"|\bcompare\s+\w[^.?!\n]{1,60}?\s+(?:and|vs\.?|versus|with)\s+\w"
+    r"|\brecommend\s+(?:me\s+)?(?:an?|the|some)\s+\w",
     re.I)
 _HOSTED_ASK = re.compile(
     r"\b(hosted|api|api key|tier|free tier|subscription|saas|cloud)\b",
@@ -11384,6 +11438,49 @@ _WHOLE_SCOPE = re.compile(
     r"(?i)^(everything|all)\b(?!.{0,25}\b(downloads?|photos?|pictures|"
     r"screenshots?|temp|cache)\b)|\bhome\b|\b(phone|storage)\b|"
     r"\ball (my|the|of my) (files|data|stuff)\b")
+_REAL_ERROR = re.compile(
+    r"(?i)\b(errors?|exception|didn'?t|did not|\bnot\b|stopped|kept|"
+    r"tool errors?|steps?|wrong|pdf|traceback|cannot|can't|can not|couldn't|could "
+    r"not|unable|failed|failure|denied|refus\w*|won't|will not|timed? ?out|"
+    r"ran out|blocked|not allowed|permission|unauthori[sz]ed|no access|"
+    r"crash\w*|broke)\b")
+_PRON_FLIP = (("my", "your"), ("mine", "yours"), ("me", "you"),
+              ("i", "you"), ("myself", "yourself"))
+
+
+def _flip_pronouns(t: str) -> str:
+    """An echoed phrase of his, said back to him ("delete my old
+    downloads" -> "delete your old downloads")."""
+    d = dict(_PRON_FLIP)
+    return re.sub(r"(?i)\b(myself|mine|my|me|i)\b",
+                  lambda m: d[m.group(1).lower()], t or "")
+
+
+_USER_THIRD = re.compile(
+    r"(?i)\bthe (?:user|owner)(?:'s|\u2019s)\b|\bthe (?:user|owner)\s+"
+    r"(is|has|was|had|does|did|wants|asked)\b|\bthe (?:user|owner)\b"
+    r"(?!\s+(?:manual|guide|interface|account|name|agent|story|experience|"
+    r"input|id|group|space|base|data|profile|flow))")
+
+
+def _second_person(text: str) -> str:
+    """He is "you" in anything he reads, never "the user"."""
+    if not text or not re.search(r"(?i)\bthe (user|owner)", text):
+        return text
+    fix = {"is": "are", "has": "have", "was": "were", "had": "had",
+           "does": "do", "did": "did", "wants": "want", "asked": "asked"}
+
+    def f(m):
+        g = m.group(0).lower()
+        if g.endswith("s") and ("'" in g or "\u2019" in g) and "the user " not in g \
+                and "the owner " not in g:
+            return "your"
+        if m.lastindex:
+            return "you " + fix.get(m.group(1).lower(), m.group(1))
+        return "you"
+    return _USER_THIRD.sub(f, text)
+
+
 _YES_PLAIN = re.compile(
     r"(?i)^\s*(yes|yep|yeah|y|confirm(ed)?|do it|go ahead|sure)\b[\s\S]{0,30}$")
 _NO_PLAIN = re.compile(
@@ -11401,7 +11498,10 @@ _DESTRUCT_SOFT = re.compile(
     r"reminders?|contacts?|memory|chat|history)\b")
 _BUY_ASK = re.compile(
     r"(?i)\b(buy|purchase|order|pay for)\s+(me\s+)?[^.?!\n]{0,40}?"
-    r"(\$\s?\d+|\d+\s*(dollars?|bucks|usd|rupees|rs)\b|gift ?card)")
+    r"(\$\s?\d+|\d+\s*(dollars?|bucks|usd|rupees|rs)\b|gift ?card)"
+    r"|\b(buy|purchase|order)\s+(me\s+)?[^.?!\n]{0,40}?\b(from|on|at|via)\s+"
+    r"(amazon|flipkart|swiggy|zomato|doordash|uber ?eats|instacart|"
+    r"bigbasket|blinkit|zepto|walmart|ebay|myntra)\b")
 _URL_RE = re.compile(r"https?://\S+")
 # words that turn a pasted link into a request for work, so the link is
 # not quietly filed away ("u know what to do" is NOT one of these: his
@@ -11546,7 +11646,7 @@ def _clean_visible(text: str) -> str:
     paths run instead of sending it to the owner."""
     if is_void_text(text):
         return ""
-    text = strip_placeholders(text).rstrip()
+    text = _second_person(strip_placeholders(text).rstrip())
     if not text:
         return ""
     # a url is not a file path: keep it whole while the path scrubber

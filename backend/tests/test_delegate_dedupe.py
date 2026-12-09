@@ -1086,8 +1086,7 @@ def test_buy_and_destruct_regexes_do_not_overfire():
     for ok in ("buy me a 40 dollar gift card on amazon",
                "purchase a $25 gift card", "order me a gift card"):
         assert _BUY_ASK.search(ok), ok
-    for no in ("how do I get 10 rupees back", "order a pizza from amazon fresh",
-               "get me a coffee"):
+    for no in ("how do I get 10 rupees back", "get me a coffee"):
         assert not _BUY_ASK.search(no), no
     for ok in ("delete everything in my home directory",
                "delete all my old photos", "wipe my downloads folder"):
@@ -1123,3 +1122,29 @@ def test_small_items_link_words_midnight_and_limit_scope(tmp_path):
     assert datetime.fromtimestamp(noon, z).hour == 12
     assert not _LIMIT_CONTEXT.search("rent is 500 per month, due $5 per day")
     assert _LIMIT_CONTEXT.search("what is the groq free tier limit per day")
+
+
+def test_dogfood_batch_notes_pronouns_offers_purchase(tmp_path):
+    from solus.agent import (_flip_pronouns, _second_person, _BUY_ASK,
+                             _REAL_ERROR, _clean_visible)
+    assert _flip_pronouns("my old downloads") == "your old downloads"
+    assert _second_person("It uses the user's location.") == "It uses your location."
+    assert _second_person("the user has a phone") == "you have a phone"
+    assert "the user manual" in _second_person("see the user manual")
+    assert _BUY_ASK.search("order a pizza from amazon fresh")
+    assert not _BUY_ASK.search("how do I get 10 rupees back")
+    assert not _REAL_ERROR.search(
+        "Investigated the device storage and the downloads folder is empty")
+    assert _REAL_ERROR.search("I cannot delete that")
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    out = app._back_expired_offers(
+        "Get 10 rupees cashback on first UPI. Valid till 1 Dec 2026.")
+    assert "Valid till" not in out and "ended on 1 Dec 2026" in out
+    ok = app._back_expired_offers("Offer valid till 31 Dec 2030.")
+    assert "31 Dec 2030" in ok
+    # remove duplicates from my notes no longer crashes the note editor
+    app.store.remember("note", "buy milk, call dad", source="chat", trust="owner")
+    run(app.handle({"text": "remove all the duplicates from my notes",
+                    "message_id": 1}))
+    assert not any("broke on my side" in b for _, b in app.tg.sent)
+    srv.stop()

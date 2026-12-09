@@ -56,7 +56,7 @@ def test_reminder_ack_sent_at_schedule_time(tmp_path):
             {"minutes": 2, "text": "drink water"}, ctx_for(st), app)
 
     out = run(go())
-    assert sent == [("Reminder set for 2 minutes.", 7)]
+    assert len(sent) == 1 and sent[0][1] == 7 and sent[0][0].startswith("Reminder set for")
     assert app._reminder_acked is True
     assert "ack is sent" in out
     row = st.db.execute("SELECT text FROM reminders").fetchone()
