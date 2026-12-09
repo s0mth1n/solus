@@ -2406,6 +2406,20 @@ def _pdf(args, ctx, app):
                 kept.append(src)
         if len(kept) != len(args["sources"]):
             args = dict(args, sources=kept)       # no citation without a fetch
+    from .agent import _read_back as _readback
+    body, _rbnote, _rbfatal = _readback(body, _asks)
+    if _rbfatal:
+        # the last resort, and it still speaks: a document whose table went
+        # with the sentences that could not be accounted for is not shipped
+        ctx.trace("read_back_refused")
+        return ("error: after removing the sentences that quoted figures the "
+                "table does not carry, the document has no table left. Build "
+                "it again from the rows you read, and keep every sentence to "
+                "figures those rows state.")
+    if _rbnote:
+        ctx.trace("read_back_dropped_line")
+        body = body.rstrip() + "\n\n" + _rbnote
+        args = dict(args, body=body)
     dropped = 0
     if len(_BRANCH.findall(body)) >= 2:
         # fix it for the model instead of bouncing it: drop the branch

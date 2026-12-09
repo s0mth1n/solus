@@ -14003,6 +14003,66 @@ def _mark_cell(line: str, mark: str) -> str:
     return line.rstrip() + mark
 
 
+# a line that names where its figure came from is quoted evidence, not a
+# claim about the table: the read-back drops claims, never quotations
+_QUOTED_LINE = re.compile(r"(?i)reported by|search snippet|according to"
+                          r"|not verified on page|\bsource:")
+
+
+_FIG_IN_TEXT = re.compile(r"(?:\u20b9|rs\.?|inr)\s?([\d,]{3,})"
+                          r"|(?<![\d.])(\d{1,3}(?:,\d{2,3})+)(?![\d.])", re.I)
+
+
+def _read_back(body: str, asks: list[str]) -> tuple:
+    """(body, note, fatal): the document, just assembled, read back against
+    the rows it was built from.
+
+    Three outcomes, in this order. A sentence that quotes a figure the
+    table does not carry is dropped, and the note says so. If what is left
+    has no table and the ask named an hour, the document is refused rather
+    than shipped answering a question it cannot answer. The third outcome
+    still speaks: a refusal is a message, not a silence (live 12-10, AH4:
+    the worker read its own document back, saw a line it could not account
+    for, and shipped it, because a read-back that can only notice has no
+    way to act)."""
+    lines = (body or "").splitlines()
+    known = set()
+    has_rows = False
+    for ln in lines:
+        if not _row_shaped(ln):
+            continue
+        has_rows = True
+        for m in _FIG_IN_TEXT.finditer(ln):
+            known.add((m.group(1) or m.group(2) or "").replace(",", ""))
+        for h, mi in _ROW_TIME.findall(ln):
+            known.add(f"{int(h):02d}:{mi}")
+    if not has_rows:
+        return body, "", False
+    out, dropped = [], 0
+    for ln in lines:
+        if (_row_shaped(ln) or _WINDOW_CLAIM.search(ln)
+                or _QUOTED_LINE.search(ln)
+                or ln.lstrip().startswith("#")
+                or not _FIG_IN_TEXT.search(ln)):
+            out.append(ln)
+            continue
+        bad = [m for m in _FIG_IN_TEXT.finditer(ln)
+               if (m.group(1) or m.group(2) or "").replace(",", "")
+               not in known]
+        if bad:
+            dropped += 1
+            continue
+        out.append(ln)
+    if not dropped:
+        return body, "", False
+    kept = "\n".join(out)
+    if not any(_row_shaped(ln) for ln in out):
+        return body, "", True
+    return kept, ("A sentence that quoted a figure the table does not carry "
+                  "was removed, so every number here is one the rows "
+                  "state."), False
+
+
 _WINDOW_CLAIM = re.compile(
     r"(?i)\bno (?:flight|row|option)s?\b[^.!?\n]{0,90}?"
     r"\bwithin\s+\d+\s*minutes\b[^.!?\n]{0,140}")

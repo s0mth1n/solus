@@ -8681,3 +8681,24 @@ def test_a_fare_names_the_source_that_carries_it():
     before = [ln.count("|") for ln in body.splitlines()]
     after = [ln.count("|") for ln in out.splitlines()]
     assert before == after, out
+
+
+def test_the_document_is_read_back_against_its_own_rows():
+    """AH4: the worker read its own document back, saw a line it could not
+    account for, said so in its reasoning, and shipped it. A read-back that
+    can only notice has no way to act. Three outcomes, in this order: drop
+    the line and say so; refuse the document when what is left has no
+    table; and a refusal is still a message."""
+    from solus.agent import _read_back
+    rows = "| QP1802 | 08:50 | 11:15 | 2h 25m | 9,454 |"
+    body = rows + "\nThe cheapest fare is Rs 6,619 on the same flight."
+    out, note, fatal = _read_back(body, ["9:00"])
+    assert not fatal and "6,619" not in out and "9,454" in out, out
+    assert "does not carry" in note, note
+    # a sentence quoting a figure the rows do carry is left alone
+    ok = rows + "\nThe cheapest fare is Rs 9,454 on Akasa."
+    out2, note2, fatal2 = _read_back(ok, ["9:00"])
+    assert out2 == ok and not note2 and not fatal2, (out2, note2)
+    # a document with no table at all is not this check's business
+    prose = "No prices are included for these flights."
+    assert _read_back(prose, ["9:00"]) == (prose, "", False)
