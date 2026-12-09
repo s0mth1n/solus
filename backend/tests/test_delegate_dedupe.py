@@ -805,3 +805,21 @@ def test_a_bare_ack_that_hits_a_standing_rule_asks_the_question(tmp_path):
         "Friday is out - Saturday or Monday?",
         "book a call on Friday").startswith("Friday is out")
     assert app._back_rule_clash("Noted", "book a call on Tuesday") == "Noted"
+
+
+def test_a_rate_limit_claim_without_a_search_is_not_sent(tmp_path):
+    """BC-09 live (dogfood 12-09): the answer claimed Groq's "quota resets
+    monthly" with no search behind it, and Groq limits are per minute and
+    per day. An unchecked limit claim is stripped and said so."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    app._searched_this_turn = False
+    out = app._back_unverified_limits(
+        "Groq's quota resets monthly. Ollama runs locally.")
+    srv.stop()
+    assert "resets monthly" not in out
+    assert "Ollama runs locally." in out
+    assert "not checked the current rate limits" in out
+    # a searched turn keeps its claim
+    app._searched_this_turn = True
+    assert app._back_unverified_limits(
+        "Groq's quota resets monthly.") == "Groq's quota resets monthly."

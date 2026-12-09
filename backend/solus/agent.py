@@ -6450,6 +6450,7 @@ class Solus:
                 self.trace("fast_delegate", title=_fd_title[:60])
                 return
             self._delegated_this_turn = False
+            self._searched_this_turn = False
             self._probed_after_delegate = False
             self._approved_tool_failure = None
             self._front_live_tool = False
@@ -6828,6 +6829,7 @@ class Solus:
             if isinstance(text, str):
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
+                reply = self._back_unverified_limits(reply)
                 reply = self._back_rule_clash(reply, text)
                 reply = self._back_ruled_out(reply)
             failed = getattr(self, "_approved_tool_failure", None)
@@ -7091,6 +7093,24 @@ class Solus:
     _BOOK_ASK = re.compile(
         r"\b(book|booking|schedule|set up|arrange|reserve|call|meet)\b",
         re.I)
+
+    def _back_unverified_limits(self, reply: str) -> str:
+        """BC-09 live (dogfood 12-09): a reply claimed Groq's "quota
+        resets monthly" with nothing behind it - Groq limits are per
+        minute and per day. A rate-limit or quota claim this turn did not
+        check is not sent; the reply says so plainly instead."""
+        if not reply or getattr(self, "_searched_this_turn", True):
+            return reply
+        sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
+        bad = [s for s in sents if _LIMIT_CLAIM.search(s)]
+        if not bad:
+            return reply
+        kept = [s for s in sents if not _LIMIT_CLAIM.search(s)]
+        out = " ".join(kept).strip()
+        line = ("I have not checked the current rate limits this turn - "
+                "treat those numbers as unverified.")
+        self.trace("limit_claim_stripped", n=len(bad))
+        return (out + " " + line).strip() if out else line
 
     def _back_rule_clash(self, reply: str, text: str) -> str:
         """N8 (captest13): with "never book calls on Fridays" stored, a
@@ -8105,6 +8125,8 @@ class Solus:
             else tools.front_default_toolsets()
         ctx.disabled_toolsets = getattr(fc, "disabled_toolsets", None)
         out = await tools.run_tool(name, args, ctx, app=self)
+        if name in ("web_search", "web_fetch"):
+            self._searched_this_turn = True
         if name == "use_toolsets" and fc is not None:
             # mid-turn switch: the rest of this turn's steps see it
             fc.enabled_toolsets = ctx.enabled_toolsets
@@ -10583,6 +10605,12 @@ _REMINDER_CLAIM = re.compile(
 _CLAIM_MOVE = re.compile(r"\b(?:moved|rescheduled|shifted)\b", re.I)
 _CLAIM_CANCEL = re.compile(
     r"\b(?:cancell?ed|deleted|removed)\b", re.I)
+
+
+_LIMIT_CLAIM = re.compile(
+    r"\b(quota|rate.?limits?|requests? per (?:minute|day|month)|"
+    r"resets? (?:daily|monthly|weekly|hourly|every)|tokens? per "
+    r"(?:minute|second|day)|per minute|per day|per month)\b", re.I)
 
 
 _CHECK_BACK = re.compile(
