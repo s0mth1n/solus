@@ -141,10 +141,11 @@ class Row:
     not sourced says so, and nothing downstream can invent one."""
 
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
-                 "date", "unattributed")
+                 "date", "unattributed", "span", "unverified")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
-                 fare_source="", date="", unattributed=False):
+                 fare_source="", date="", unattributed=False, span="",
+                 unverified=None):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
@@ -154,6 +155,18 @@ class Row:
         self.date = str(date or "").strip()
         self.unattributed = bool(unattributed or (self.fare is not None
                                                   and not self.fare_source))
+        # the contiguous source text this whole row was read from, quoted
+        # verbatim. One span for the row, not one per field: with a span per
+        # field a departure time and a flight number can each be verified
+        # inside their own text while coming from different flights, which is
+        # REG-88 and would pass. Every field is checked against this one
+        # span, so the pairing is structural - two flights' details cannot
+        # share one contiguous span unless the source put them together.
+        self.span = str(span or "").strip()
+        # a row with no span is not a pass: every value it carries is
+        # unattributed, the same rule the fare follows
+        self.unverified = (not self.span) if unverified is None \
+            else bool(unverified)
 
     @property
     def duration(self):
@@ -175,7 +188,8 @@ class Row:
         rupees."""
         r = cls(dep=d.get("dep"), arr=d.get("arr"),
                 flight=d.get("flight"), airline=d.get("airline"),
-                fare_source=d.get("fare_source"), date=d.get("date"))
+                fare_source=d.get("fare_source"), date=d.get("date"),
+                span=d.get("span"), unverified=d.get("unverified"))
         f = d.get("fare")
         if f in (None, ""):
             r.fare = None
@@ -198,7 +212,8 @@ class Row:
         return {"dep": self.dep, "arr": self.arr, "flight": self.flight,
                 "airline": self.airline, "fare": self.fare,
                 "fare_source": self.fare_source, "date": self.date,
-                "unattributed": self.unattributed}
+                "unattributed": self.unattributed, "span": self.span,
+                "unverified": self.unverified}
 
     def __repr__(self):
         d = _hhm(self.dep) if self.dep is not None else "--"
@@ -250,6 +265,29 @@ def accept(raw, cited_sources=None, codes=None):
     if not flight and not str(raw.get("airline") or "").strip():
         problems.append("the row names neither a flight nor an airline, so "
                         "it does not identify one")
+    # a value that does not appear in the span it claims was not read from
+    # that span, and a row whose flight and times cannot be found together in
+    # the page text is the pairing REG-88 keeps producing: two flights at the
+    # same minute, one fare each, every field individually plausible
+    span = str(raw.get("span") or "").strip()
+    if span:
+        for field, value in (("dep", dep), ("arr", arr),
+                             ("flight", flight)):
+            if value in (None, ""):
+                continue
+            shown = (_hhm(value) if field in ("dep", "arr")
+                     else str(value))
+            if shown not in span:
+                problems.append(
+                    f"the {field} {shown} is not in the text this row came "
+                    "from, so the row's own fields were not read together")
+        if fare not in (None, ""):
+            digits = re.sub(r"\D", "", span)
+            want = re.sub(r"\D", "", _money(_paise(fare)))
+            if want and want not in digits:
+                problems.append(
+                    f"the fare {_money(_paise(fare))} is not in the text this "
+                    "row came from")
     src = str(raw.get("fare_source") or "").strip()
     if src and cited and not any(src.lower() in c.lower()
                                  or c.lower() in src.lower() for c in cited):
@@ -259,7 +297,8 @@ def accept(raw, cited_sources=None, codes=None):
         return None, problems
     return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,
                airline=raw.get("airline") or "", fare=fare,
-               fare_source=src, date=raw.get("date") or ""), []
+               fare_source=src, date=raw.get("date") or "",
+               span=span), []
 
 
 def accept_all(raws, cited_sources=None, codes=None):

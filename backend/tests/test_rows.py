@@ -332,3 +332,39 @@ def test_the_delivered_body_is_rendered_from_the_accepted_rows():
     sentence = R.cover([R.Row.from_dict(r) for r in held])
     assert sentence.startswith("2 flights: 6E 2375 at 07:25"), sentence
     assert "unattributed" in sentence     # the table has no per-row source
+
+
+def test_a_row_is_checked_against_the_one_span_it_came_from():
+    """REG-88: two flights at the same minute with a fare each, every field
+    individually plausible. One span for the whole row makes the pairing
+    structural - the departure and the flight number must be in the same
+    contiguous piece of source text."""
+    span = "IndiGo 6E 2375 07:25 09:35 6,965.50"
+    row, problems = R.accept({"dep": "07:25", "arr": "09:35",
+                              "flight": "6E 2375", "airline": "IndiGo",
+                              "fare": "6,965.50", "span": span})
+    assert row is not None, problems
+    assert row.span == span            # kept verbatim, not consumed
+    assert not row.unverified
+    # the departure is in the span, the flight number is not: the two were
+    # read from different places and the row says so by being refused
+    bad, why = R.accept({"dep": "07:25", "arr": "09:35",
+                         "flight": "QP 1802", "airline": "IndiGo",
+                         "fare": "6,965.50", "span": span})
+    assert bad is None and "not in the text this row came from" in why[0]
+    # a fare the span does not carry is refused too
+    bad2, why2 = R.accept({"dep": "07:25", "arr": "09:35",
+                           "flight": "6E 2375", "airline": "IndiGo",
+                           "fare": "9,454", "span": span})
+    assert bad2 is None and "is not in the text" in why2[0]
+
+
+def test_a_row_with_no_span_is_unattributed_rather_than_verified():
+    """A row the worker could not trace to its source is not a pass: it is
+    unattributed, the same rule the fare follows."""
+    row, problems = R.accept({"dep": "07:25", "arr": "09:35",
+                              "flight": "6E 2375", "airline": "IndiGo"})
+    assert row is not None, problems
+    assert row.unverified
+    back = R.Row.from_dict(row.to_dict())
+    assert back.unverified and back.span == ""
