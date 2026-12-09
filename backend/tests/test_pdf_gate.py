@@ -503,3 +503,44 @@ def test_the_retry_sentence_is_never_doubled(tmp_path):
     # a plain outcome still gets exactly one suffix
     plain = _stopped_line("Flights", "the network dropped")
     assert plain.lower().count("say the word") == 1, plain
+
+
+def test_a_good_document_ships_once_with_its_honest_line(tmp_path):
+    """the positive fixture for the whole document path (live 12-09, on
+    483234c): one ask, one delivery, a real table, and the line that says
+    no flight departs exactly at the hour asked for. Every other document
+    case in this file is a failure, so this one holds the good shape."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create(
+        "Flights Pune Delhi 9am IST",
+        "find flights from pune to delhi at 9am IST and send them to me "
+        "as a PDF", origin_msg=77)
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "6E 521 08:30 10:35 Rs 7,481; AI 806 09:10 11:20 "
+                           "Rs 8,097"}]
+    out = tools._pdf({"title": "Pune (PNQ) to Delhi (DEL) - Flights near "
+                               "9:00 AM IST departure",
+                      "filename": "good.pdf",
+                      "body": "6E 521 08:30 10:35 Rs 7,481\n"
+                              "AI 806 09:10 11:20 Rs 8,097\n"
+                              "No flights depart exactly at 9:00 AM IST from "
+                              "Pune (PNQ) to Delhi (DEL) in the live "
+                              "schedule data.\n"}, ctx, app)
+    assert out.startswith("built "), out
+    sent_pdf = [p for p in ctx.files if p.endswith("good.pdf")]
+    assert sent_pdf, ctx.files
+
+    async def go():
+        await app._deliver({"ok": True, "task_id": tid, "files": sent_pdf,
+                            "text": "6E 521 departs 08:30 and arrives 10:35 "
+                                    "for Rs 7,481. Nothing departs at 9:00."})
+
+    asyncio.run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    kinds = [k for k, _ in app.tg.sent]
+    assert kinds.count("text") == 1, app.tg.sent
+    assert kinds.count("doc") == 1, app.tg.sent
