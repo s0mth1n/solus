@@ -2159,20 +2159,26 @@ class Solus:
             # durable result delivery: tasks that finished but crashed
             # before the send are re-delivered once through the normal
             # path (which marks them delivered)
+            _sweep = {"seen": 0, "requeued": 0, "empty": 0}
             for row in self.store.tasks_undelivered(time.time()):
+                _sweep["seen"] += 1
                 files = []
                 try:
                     files = json.loads(row["files"] or "[]")
                 except ValueError:
                     pass
                 if not (row["result"] or "").strip() and not files:
+                    _sweep["empty"] += 1
                     self.store.task_mark_delivered(row["id"])
                     continue
+                _sweep["requeued"] += 1
                 self.trace("task_redeliver", id=row["id"])
-                await self.results.put({
-                    "task_id": row["id"], "ok": True,
-                    "text": row["result"] or "", "files": files,
-                    "caveat": "", "verbatim": False})
+                _r = {"task_id": row["id"], "ok": True,
+                      "text": row["result"] or "", "files": files,
+                      "caveat": "", "verbatim": False}
+                self._trace_queue("results_put", _r, src="redeliver")
+                await self.results.put(_r)
+            self.trace("redeliver_sweep", **_sweep)
         except Exception as e:
             self.trace("redeliver_sweep_error", error=str(e)[:120])
         try:
@@ -3342,10 +3348,33 @@ class Solus:
     async def _delivery_loop(self) -> None:
         while not self._stopping:
             res = await self.results.get()
+            # the get side is traced as well as the put: a put with no get
+            # and a get with no put look the same in a log that has only
+            # one of them (live 12-09: a done turn with no delivery event
+            # and no way to tell which side was missing)
+            self._trace_queue("results_get", res)
             try:
                 await self._deliver(res)
             except Exception as e:
+                import traceback
+                # a delivery that raised left no line at all: the print went
+                # to stdout, which the run log does not carry
+                self.trace("deliver_error",
+                           err=f"{type(e).__name__}: {e}"[:200],
+                           tb=traceback.format_exc()[-400:])
                 print(f"[deliver] {e}", flush=True)
+
+    def _trace_queue(self, ev: str, res, **extra) -> None:
+        """One summary of a queue hand-off, identical on both sides, so the
+        two lines pair up in the log."""
+        try:
+            d = res if isinstance(res, dict) else {}
+            self.trace(ev, id=d.get("task_id"), ok=bool(d.get("ok")),
+                       files=len(d.get("files") or []),
+                       text_len=len(str(d.get("text") or "")),
+                       qsize=self.results.qsize(), **extra)
+        except Exception:
+            pass
 
     async def _deliver(self, res: dict) -> None:
         # the parent's side of a done turn was invisible in the log for a
@@ -3375,6 +3404,99 @@ class Solus:
             if tok is not None:
                 _TURN_HIST.reset(tok)
 
+    def _resolve_deliverable(self, path: str, tid: int | None) -> str:
+        """A file the worker named, as a real path on disk: as given when
+        it exists there, else looked up in the task's own scratch. A
+        registered name that resolves to nothing is a drop, and it is
+        logged as one rather than sent as a path that does not exist."""
+        p = str(path or "").strip()
+        if not p:
+            return ""
+        if os.path.isfile(p):
+            return p
+        if not tid or os.path.isabs(p):
+            return ""
+        base = os.path.join(self.cfg.data_dir, "out", f"w{tid}")
+        for q in (os.path.join(base, p),
+                  os.path.join(base, "rootfs", p.lstrip("/")),
+                  os.path.join(base, os.path.basename(p))):
+            if os.path.isfile(q):
+                return q
+        return ""
+
+    def _assemble_deliverables(self, tid: int | None, res: dict) -> list:
+        """The one place a done turn's files are decided (live 12-09: five
+        delivery bugs in one evening, each in a different place). Registered
+        names and the disk scan are merged here, deduped by real path, run
+        through the internal-file rule and the pdf stub check, and every
+        drop is logged with the rule that made it. Whatever comes out is
+        the whole set the turn delivers; nothing downstream adds or drops
+        a file."""
+        row = self.store.task_get(tid) if tid else None
+        title = (row["title"] if row else "") or ""
+        brief = (row["brief"] or "") if row else ""
+        ask = f"{title} {brief}"
+        allow = bool(row and _text_ok(ask))
+        wants = bool(row) and (_wants_file(title, brief)
+                               or _wants_pdf(title, brief))
+        pdfask = _wants_pdf(title, brief)
+        kept, seen, dropped = [], set(), []
+        scanned_names = []
+
+        def _take(p, how: str) -> None:
+            # the name's own rule first: a block note is a block note
+            # whether or not it is still on disk, and that is the tag the
+            # log needs to explain the drop
+            why = _internal_reason(str(p), allow)
+            if why:
+                dropped.append((os.path.basename(str(p)), why))
+                return
+            real = self._resolve_deliverable(p, tid)
+            key = os.path.realpath(real) if real else "missing:" + str(p)
+            if key in seen:
+                return
+            seen.add(key)
+            if not real:
+                dropped.append((os.path.basename(str(p)), "not_on_disk"))
+                return
+            why = _internal_reason(real, allow)
+            if why:
+                dropped.append((os.path.basename(real), why))
+                return
+            if how == "scanned" and real.lower().endswith(".pdf") \
+                    and not _pdf_ok(real):
+                dropped.append((os.path.basename(real), "pdf_stub"))
+                return
+            kept.append(real)
+
+        registered = [p for p in _unique_files(res.get("files") or []) if p]
+        for p in registered:
+            _take(p, "registered")
+        # the disk is the source of truth at the moment of delivery: a file
+        # the worker produced but never registered (a shell redirect never
+        # calls file_done) is delivered, not dropped. The scan runs on every
+        # file ask, not only when nothing was registered, so a second
+        # deliverable is not lost to a first one being named; and it runs
+        # when nothing survived, so a turn never closes with files on disk.
+        if tid and (wants or not kept):
+            for p in self._task_scratch_files(
+                    tid, allow, exts=(".pdf",) if (pdfask and not kept)
+                    else None):
+                scanned_names.append(os.path.basename(p))
+                _take(p, "scanned")
+        self.trace("deliver_set", id=tid, ok=bool(res.get("ok")),
+                   wants_file=bool(wants), wants_pdf=bool(pdfask),
+                   registered=len(registered), scanned=len(scanned_names),
+                   delivered=[os.path.basename(p) for p in kept][:8],
+                   dropped=[n for n, _w in dropped][:8],
+                   why=[w for _n, w in dropped][:8])
+        if dropped:
+            # a skip says which rule did it and what the file was called
+            self.trace("internal_files_skipped", n=len(dropped),
+                       names=[n for n, _w in dropped][:6],
+                       why=[w for _n, w in dropped][:6])
+        return kept
+
     async def _deliver_inner(self, res: dict) -> None:
         tid = res.get("task_id")
         origin = self._origin(tid)
@@ -3386,33 +3508,17 @@ class Solus:
             _trow0 = self.store.task_get(tid)
             _ask0 = (f"{_trow0['title']} {_trow0['brief'] or ''}"
                      if _trow0 else "")
-            # only when nothing was registered: the scan fills a hole, it
-            # never adds a second copy of a file the worker already named
-            if _ask0 and not (res.get("files") or []) \
-                    and (_wants_file(_trow0["title"] or "",
-                                     _trow0["brief"] or "")
-                         or _wants_pdf(_trow0["title"] or "",
-                                       _trow0["brief"] or "")):
-                _have = list(res.get("files") or [])
-                _pdfask = _wants_pdf(_trow0["title"] or "",
-                                     _trow0["brief"] or "")
-                _extra = [p for p in self._task_scratch_files(
-                    tid, _text_ok(_ask0),
-                    exts=(".pdf",) if _pdfask else None)
-                    if p not in _have
-                    and (not p.lower().endswith(".pdf") or _pdf_ok(p))]
-                # the log has to explain the next drop instead of leaving
-                # it to inference: registered, scanned, and what the ask
-                # wanted, every time a file ask reaches delivery
-                self.trace("delivery_scan", id=tid, registered=len(_have),
-                           scanned=len(_extra), wants_pdf=bool(_pdfask),
-                           ok=bool(res.get("ok")),
-                           dir=f"out/w{tid}",
-                           found=[os.path.basename(x) for x in _extra][:5])
-                if _extra:
-                    res = dict(res, files=_have + _extra)
-                    self.trace("scratch_files_delivered", id=tid,
-                               n=len(_extra))
+            # one assembly point decides a done turn's files, whichever
+            # path produced them: the registered list, the disk scan, the
+            # internal filter and the stub check all happen here once
+            res = dict(res, files=self._assemble_deliverables(tid, res))
+        if tid:
+            self.trace("deliver_step", id=tid, step="payload",
+                       keys=sorted(str(k) for k in res.keys())[:12],
+                       text_head=str(res.get("text") or "")[:60],
+                       text_len=len(str(res.get("text") or "")),
+                       files=len(res.get("files") or []),
+                       silent=bool(self.store.kv_get(f"task_silent:{tid}")))
         if tid and res.get("ok") and self.store.kv_get(f"task_silent:{tid}"):
             # a schedule set to silent: the result is in its run history
             # (/runs <id>); only a failure reaches the chat
@@ -3511,23 +3617,15 @@ class Solus:
         if _ERR_LEAK.search(line or ""):
             line = ""
             self.trace("error_text_dropped", id=tid)
+        self.trace("deliver_step", id=tid, step="line",
+                   got=len(line or ""), head=(line or "")[:50])
         trow = self.store.task_get(tid) if tid else None
-        allow = bool(trow and _text_ok(
-            f"{trow['title']} {trow['brief'] or ''}"))
-        files, _skipped = [], []
-        for _p in _unique_files(res["files"]):
-            if not _p:
-                continue
-            _why = _internal_reason(_p, allow)
-            if _why:
-                _skipped.append((os.path.basename(_p), _why))
-            else:
-                files.append(_p)
-        if _skipped:
-            # a skip says which rule did it and what the file was called
-            self.trace("internal_files_skipped", n=len(_skipped),
-                       names=[n for n, _w in _skipped][:6],
-                       why=[w for _n, w in _skipped][:6])
+        # already assembled, filtered and logged at the top of this turn
+        files = [p for p in (res.get("files") or []) if p]
+        self.trace("deliver_step", id=tid, step="files", n=len(files),
+                   row=bool(trow))
+        self.trace("deliver_step", id=tid, step="empty_checked",
+                   empty=not files, line_empty=not line)
         if not files and (not line or _is_generic_ack(line)
                           or line.strip().lower().rstrip(".!")
                           in ("done", "ok", "okay", "finished")):
@@ -3628,17 +3726,26 @@ class Solus:
                         line = f"{lbl}: {line}"
             except (TypeError, ValueError):
                 pass
+            self.trace("deliver_step", id=tid, step="send",
+                       len=len(line or ""), head=(line or "")[:50],
+                       files=len(files), answer=bool(answer),
+                       report=bool(report))
             self.store.add_message(CHAT_SESSION, "assistant", line)
             await self.tg.send(line, reply_to=origin)
+            self.trace("deliver_step", id=tid, step="sent",
+                       len=len(line or ""))
         for _p in files:
             self._ground_deliverable(_p, tid)
         await self._deliver_files(files, origin)
+        self.trace("deliver_step", id=tid, step="files_done",
+                   n=len(files))
         # big finish (delivered files) gets 🎉, a plain finish 💯
         self._react_pick(origin, reacts.DONE_BIG if files else reacts.DONE)
         if tid:
             # durable delivery: a crash before this mark means the boot
             # sweep re-delivers the result once
             self.store.task_mark_delivered(tid)
+            self.trace("deliver_step", id=tid, step="marked")
 
     def _back_running_names(self, reply: str) -> str:
         """A line that counts running tasks instead of naming them says
@@ -3824,8 +3931,11 @@ class Solus:
 
         for path in paths:
             if not path or not str(path).strip():
+                self.trace("deliver_step", step="attach_skip_empty")
                 continue            # never an empty file entry (run10 D2)
             size = await self._final_size(path)
+            self.trace("deliver_step", step="attach_size",
+                       name=os.path.basename(str(path))[:40], size=size)
             if size is None:
                 await flush()
                 await self.tg.send(
@@ -3846,7 +3956,11 @@ class Solus:
                 continue
             await flush()
             try:
+                self.trace("deliver_step", step="attach",
+                           name=os.path.basename(str(path))[:40])
                 await self.tg.send_document(path)
+                self.trace("deliver_step", step="attached",
+                           name=os.path.basename(str(path))[:40])
             except Exception as e:
                 self.trace("attach_error", error=str(e)[:200])
                 await self.tg.send(
@@ -9779,12 +9893,13 @@ class Solus:
             for k in [k for k, v in self.pending_approvals.items()
                       if v.get("task") == task_id]:
                 self.pending_approvals.pop(k, None)
-            await self.results.put({
-                "task_id": task_id, "ok": False,
-                "text": f"{title} hit the "
-                        f"{cap // 60:.0f}-minute cap and was "
-                        "stopped. Ask me to retry with a narrower scope.",
-                "files": []})
+            _r = {"task_id": task_id, "ok": False,
+                  "text": f"{title} hit the "
+                          f"{cap // 60:.0f}-minute cap and was "
+                          "stopped. Ask me to retry with a narrower scope.",
+                  "files": []}
+            self._trace_queue("results_put", _r, src="cap")
+            await self.results.put(_r)
         except asyncio.CancelledError:
             raise
         finally:
@@ -9911,11 +10026,12 @@ class Solus:
             self.store.task_finish(task_id, "failed",
                                    "the job's process died mid-run", [])
             self._emit_app("task_status", id=task_id, status="failed")
-            await self.results.put({
-                "task_id": task_id, "ok": False,
-                "text": f"{title} stopped: its process died mid-run. "
-                        "Ask me to retry it.",
-                "files": []})
+            _r = {"task_id": task_id, "ok": False,
+                  "text": f"{title} stopped: its process died mid-run. "
+                          "Ask me to retry it.",
+                  "files": []}
+            self._trace_queue("results_put", _r, src="proc_died")
+            await self.results.put(_r)
 
     def _worker_cfg_path(self, configmod) -> str:
         path = getattr(self.cfg, "_loaded_from", None)
@@ -11003,10 +11119,15 @@ class Solus:
                     self.trace("skill_drafted", id=task_id, name=drafted)
             except Exception as e:      # never block delivery
                 self.trace("skill_curator_failed", err=str(e)[:100])
-            await self.results.put({"task_id": task_id, "ok": status == "done",
-                                    "text": text, "files": ctx.files,
-                                    "caveat": getattr(ctx, "limitation",
-                                                      ""), "verbatim": bool(getattr(ctx, "list_verbatim", False))})
+            _r = {"task_id": task_id, "ok": status == "done",
+                  "text": text, "files": ctx.files,
+                  "caveat": getattr(ctx, "limitation", ""),
+                  "verbatim": bool(getattr(ctx, "list_verbatim", False))}
+            # the child process hands the result over on stdout instead:
+            # the tag says which process put it
+            self._trace_queue("results_put", _r, src="worker",
+                              in_parent=type(self.tg).__name__ != "LineTG")
+            await self.results.put(_r)
 
     async def _milestone(self, fname: str, title: str,
                          progress_id: int | None,

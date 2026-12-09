@@ -64,9 +64,17 @@ def _forward_result(app) -> None:
     try:
         res = app.results.get_nowait()
     except Exception:
+        # the child's loop never put a result: say so, or the parent's log
+        # shows a finished task and no result line with no explanation
+        print(json.dumps({"event": "results_forward_empty"}), flush=True)
         return
     try:
         print(json.dumps({"kind": "result", "res": res}), flush=True)
+        print(json.dumps({"event": "results_forward",
+                          "id": (res or {}).get("task_id"),
+                          "files": len((res or {}).get("files") or []),
+                          "text_len": len(str((res or {}).get("text") or ""))}),
+              flush=True)
     except Exception:
         pass
 

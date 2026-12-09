@@ -2815,3 +2815,76 @@ def test_a_skipped_file_says_which_rule_and_what_it_was_called(tmp_path):
     srv.stop()
     assert seen and seen[0]["names"] == ["blocked-reason.md"], seen
     assert seen[0]["why"] == ["block_note"], seen
+
+def test_one_assembly_point_merges_what_was_named_and_what_is_there(tmp_path):
+    """five delivery bugs in one evening, each in a different place: the
+    registered list, the disk scan, the internal filter and the stub check
+    now run once, so a second deliverable is not lost because a first one
+    was named, a name that only resolves inside the scratch is still sent,
+    and a name that resolves nowhere is a logged drop instead of a path
+    that does not exist."""
+    import os
+    from pypdf import PdfWriter
+    app, srv = make_app(tmp_path, [])
+
+    def _pdf(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        w = PdfWriter()
+        for _ in range(20):
+            w.add_blank_page(width=200, height=200)
+        with open(path, "wb") as fh:
+            w.write(fh)
+
+    seen = []
+    orig = app.trace
+    app.trace = lambda ev, **kw: (seen.append((ev, kw)), orig(ev, **kw))[1]
+    tid = app.store.task_create("flight PDF", "flights, send me two PDFs",
+                                origin_msg=3)
+    d = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
+    _pdf(os.path.join(d, "first.pdf"))
+    _pdf(os.path.join(d, "second.pdf"))
+    # first is named by bare name (resolves only in the scratch), second is
+    # never named at all, ghost resolves nowhere
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "Both files are attached.",
+                      "files": ["first.pdf", "ghost.pdf"]}))
+    # a done turn whose line came back empty still hands over the file
+    tid2 = app.store.task_create("flight PDF 2", "flights, send me a PDF",
+                                 origin_msg=4)
+    _pdf(os.path.join(app.cfg.data_dir, "out", f"w{tid2}", "quiet.pdf"))
+    run(app._deliver({"task_id": tid2, "ok": True, "text": "",
+                      "files": []}))
+    srv.stop()
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert any(x.endswith("first.pdf") for x in docs), docs
+    assert any(x.endswith("second.pdf") for x in docs), docs
+    assert any(x.endswith("quiet.pdf") for x in docs), docs
+    assert not any(x.endswith("ghost.pdf") for x in docs), docs
+    sets = [kw for ev, kw in seen if ev == "deliver_set"]
+    assert sets and sets[0]["registered"] == 2, sets
+    assert "ghost.pdf" in sets[0]["dropped"], sets
+    assert "not_on_disk" in sets[0]["why"], sets
+
+def test_the_queue_hand_off_is_traced_on_both_sides(tmp_path):
+    """a done run showed task_finish then turn_end then the next boot with
+    no delivery between them, and neither side of the results queue was
+    logged: a put with no get and a get with no put looked identical."""
+    app, srv = make_app(tmp_path, [])
+    seen = []
+    orig = app.trace
+    app.trace = lambda ev, **kw: (seen.append((ev, kw)), orig(ev, **kw))[1]
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    # the worker's own put, then the loop's get, in that order
+    app._trace_queue("results_put",
+                     {"task_id": tid, "ok": True, "text": "done",
+                      "files": []}, src="worker")
+    run(app._deliver({"task_id": tid, "ok": True, "text": "Done.",
+                      "files": []}))
+    srv.stop()
+    evs = [e for e, _k in seen]
+    assert "results_put" in evs, evs
+    assert "deliver_in" in evs, evs
+    put = [k for e, k in seen if e == "results_put"][0]
+    assert put["id"] == tid and put["src"] == "worker", put
+    assert "qsize" in put, put
