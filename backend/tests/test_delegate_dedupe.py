@@ -910,3 +910,21 @@ def test_a_bare_url_in_the_ask_is_fetched_not_searched(tmp_path, monkeypatch):
     srv.stop()
     assert seen["name"] == "web_fetch"
     assert seen["args"] == {"url": "https://example.com/a"}
+
+
+def test_undo_reaches_back_past_fifteen_minutes_and_says_how_old(tmp_path):
+    """Owner ruling (12-09): he comes back to things later, so undo takes
+    the newest un-undone action whatever its age, and says how old."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    rid = app.store.reminder_add(time.time() + 7200, "call the bank")
+    app.store.db.execute(
+        "UPDATE actions SET ts=? WHERE id=(SELECT MAX(id) FROM actions)",
+        (time.time() - 2400,))
+    app.store.db.commit()
+    run(app._plain_command("undo that", {"message_id": 1}))
+    out = app.tg.sent[-1][1]
+    srv.stop()
+    assert "call the bank" in out
+    assert "40 minutes ago" in out
+    assert app.store.db.execute(
+        "SELECT 1 FROM reminders WHERE id=?", (rid,)).fetchone() is None

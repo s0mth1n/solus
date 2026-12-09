@@ -5238,7 +5238,7 @@ class Solus:
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
         if _UNDO_PLAIN.match(text):
-            act = self.store.action_last(900)
+            act = self.store.action_last()
             mid = item.get("message_id")
             line = self._undo_action(act) if act \
                 else "Nothing recent to undo."
@@ -7140,6 +7140,18 @@ class Solus:
         r"\b(book|booking|schedule|set up|arrange|reserve|call|meet)\b",
         re.I)
 
+    @staticmethod
+    def _ago(ts) -> str:
+        try:
+            d = max(0.0, time.time() - float(ts))
+        except (TypeError, ValueError):
+            return "just now"
+        if d < 90:
+            return "just now"
+        if d < 3600:
+            return "%d minutes ago" % int(d // 60)
+        return "%d hours ago" % int(d // 3600)
+
     def _undo_action(self, act: dict) -> str:
         """Reverse the newest owner-visible change, whatever it was."""
         kind = act.get("kind") or ""
@@ -7211,6 +7223,10 @@ class Solus:
             self.store.action_done(act["id"])
         except Exception:
             pass
+        if line.startswith("Undone"):
+            # he comes back to things later, so the reply says how old the
+            # thing he just undid was
+            line = line + " (" + self._ago(act.get("ts")) + ")"
         return line
 
     def _back_unverified_limits(self, reply: str) -> str:

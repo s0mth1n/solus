@@ -3847,7 +3847,9 @@ class Store:
         self.db.commit()
         return int(cur.lastrowid)
 
-    def action_last(self, within: float = 900.0) -> dict | None:
+    def action_last(self, within: float = 86400.0) -> dict | None:
+        """The newest action he could still mean. A day, not minutes: he
+        comes back to things later, and the reply says how old it is."""
         r = self.db.execute(
             "SELECT * FROM actions WHERE undone=0 ORDER BY id DESC LIMIT 1"
         ).fetchone()
