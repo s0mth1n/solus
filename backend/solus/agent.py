@@ -12590,16 +12590,20 @@ def _human_error(raw: str) -> str:
         return m[-1].strip()[:120]
     r = (raw or "").lower()
     if "401" in r or "403" in r or "api key" in r or "unauthorized" in r:
-        return "a model key stopped working; check the keys in .env and "             "restart me"
+        return "A model key stopped working; check the keys in .env and "             "restart me"
     if "quota" in r or "billing" in r or "402" in r or "insufficient" in r:
-        return "a provider is out of quota; check its balance"
+        return "A provider is out of quota; check its balance"
     if "429" in r or "rate limit" in r or "rate-limit" in r:
-        return "all the free models are rate-limited; give it a minute"
-    if "context" in r or "too long" in r:
-        return "that got too long for the model; try a narrower ask"
+        return "All the free models are rate-limited; give it a minute"
+    if re.search(r"context (?:length|window)|maximum context|too many "
+                 r"tokens|prompt is too long", r):
+        # only when the provider said so: a bare "context" in an unrelated
+        # error made this sentence fire on a short ask and blame him for
+        # it (live 12-09)
+        return "The model's context limit was hit on this one, so it stopped."
     if "timeout" in r or "connect" in r or "network" in r or "dns" in r \
             or "unreachable" in r:
-        return "the network dropped; try again in a moment"
+        return "The network dropped; try again in a moment"
     return "something broke on my side"
 
 

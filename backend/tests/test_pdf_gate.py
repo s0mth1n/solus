@@ -706,3 +706,23 @@ def test_the_stall_line_is_one_sentence():
     assert "Flights Pune to Delhi 9am IST PDF" in line, line
     bare = _stall_line("")
     assert ";" not in bare and bare.endswith("."), bare
+
+
+def test_an_error_never_blames_the_shape_of_his_ask():
+    """live 12-09: a short ask ("find flights from pune to delhi at 9am IST
+    and send them to me as a PDF") failed with "that got too long for the
+    model; try a narrower ask", which is false and puts our failure on
+    him."""
+    from solus.agent import _human_error
+    for raw in ("error: context deadline exceeded",
+                "upstream connect error or disconnect/reset before headers",
+                "500 internal server error"):
+        out = _human_error(raw)
+        assert "narrower" not in out.lower(), (raw, out)
+        assert "too long" not in out.lower(), (raw, out)
+        from solus.agent import _stopped_line
+        line = _stopped_line("Flights Pune Delhi 9am IST", out)
+        assert line[0].isupper(), (raw, line)
+    # a real context-limit error still says what happened
+    real = _human_error("This model's maximum context length is 8192 tokens")
+    assert "context" in real.lower(), real

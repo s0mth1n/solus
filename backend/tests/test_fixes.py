@@ -4131,7 +4131,8 @@ def test_human_error_classes():
     assert "key" in _human_error("openrouter 401: bad API key")
     assert "quota" in _human_error("nim 402 payment/credits")
     assert "rate-limited" in _human_error("429 too many requests")
-    assert "too long" in _human_error("400: context length exceeded")
+    # the sentence says what happened, not what he should have done
+    assert "context" in _human_error("400: context length exceeded").lower()
     assert "network" in _human_error("ConnectError: dns failed")
     assert _human_error("weird thing") == "something broke on my side"
 
@@ -4141,7 +4142,7 @@ def test_plain_reason_passes_plain_and_classifies_raw():
     assert _plain_reason("ran out of time") == "ran out of time"
     assert _plain_reason("no pdf was produced") == "no pdf was produced"
     assert _plain_reason("ConnectError: boom") == \
-        "the network dropped; try again in a moment"
+        "The network dropped; try again in a moment"
     assert _plain_reason("") == "something broke on my side"
 
 
