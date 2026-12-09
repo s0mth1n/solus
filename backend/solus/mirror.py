@@ -34,6 +34,12 @@ class MirrorTG:
 
     async def send(self, text, reply_to=None, buttons=None):
         text = strip_placeholders(text)
+        if buttons is None:
+            # the app stream is a second transport: the rules that every
+            # message passes belong here too, or an app-only run sends
+            # "that, researching" straight through (live 12-10)
+            from .telegram import outgoing_text
+            text = outgoing_text(text)
         if not text and buttons is None:
             return 0
         if reply_to is not None and reply_to < 0:

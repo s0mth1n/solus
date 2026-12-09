@@ -1017,3 +1017,35 @@ def test_an_overnight_sector_is_not_refused(tmp_path):
     # departure reads backwards by nearly a whole day
     bad = _row_problems("QP1804 23:25 21:00 Rs 7,219", "")
     assert bad and "arrival at or before" in bad[0], bad
+
+
+def test_the_app_stream_is_a_second_transport_and_gets_the_same_rules():
+    """live 12-10: "that, researching" arrived as a standalone message on a
+    head whose transport carried the merge. The app stream emits the text
+    itself, so an app-only run bypassed the transport entirely."""
+    import asyncio
+    from solus.mirror import MirrorTG
+
+    class Api:
+        def __init__(self):
+            self.events = []
+
+        def emit(self, type_, **kw):
+            self.events.append((type_, kw))
+
+    class Real:
+        chat_id = 1
+        thread_id = None
+
+        async def send(self, text, reply_to=None, buttons=None):
+            return 0
+
+    async def go():
+        api = Api()
+        tg = MirrorTG(Real(), api)
+        await tg.send("that, researching")
+        return api
+
+    api = asyncio.run(asyncio.wait_for(go(), timeout=30))
+    texts = [kw.get("text") for _t, kw in api.events]
+    assert texts and not texts[0].lower().startswith("that"), texts

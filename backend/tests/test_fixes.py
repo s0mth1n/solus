@@ -6545,7 +6545,7 @@ def test_telegram_is_opt_in_and_app_replies_stay_in_the_app(tmp_path, monkeypatc
     run(turn())
     assert sent == [] and emitted == ["reply", "file"]
     run(m.send("from telegram", reply_to=7))
-    assert sent == ["from telegram"]
+    assert sent == ["From telegram"]   # the capital is the choke point's
 
 
 def test_prune_old_results_and_screenshots():
