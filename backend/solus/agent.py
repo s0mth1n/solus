@@ -3479,8 +3479,22 @@ class Solus:
             if why:
                 dropped.append((os.path.basename(real), why))
                 return
-            if how == "scanned" and real.lower().endswith(".pdf"):
-                ok, why, facts = _pdf_verdict(real)
+            if real.lower().endswith(".pdf"):
+                # a .pdf that is not a real pdf is never attached, whether
+                # the worker named it or the scan found it: a file whose
+                # extension lies is a message whose words lie (live 12-09,
+                # B1: 783 bytes of text called a pdf). A registered name
+                # gets the cheap header test - the worker's own claim is
+                # not re-litigated - and a scanned one the full verdict.
+                if how == "registered":
+                    try:
+                        with open(real, "rb") as _fh:
+                            ok = _fh.read(5) == b"%PDF-"
+                    except OSError:
+                        ok = False
+                    why, facts = ("" if ok else "no_header"), {}
+                else:
+                    ok, why, facts = _pdf_verdict(real)
                 if not ok:
                     # a stub drop says what it measured: a wrong threshold
                     # here costs him the file and tells him it failed
@@ -3513,6 +3527,7 @@ class Solus:
                    delivered=[os.path.basename(p) for p in kept][:8],
                    dropped=[n for n, _w in dropped][:8],
                    why=[w for _n, w in dropped][:8])
+        self.__dict__["_drop_notes"] = list(dropped)
         if dropped:
             # a skip says which rule did it and what the file was called
             self.trace("internal_files_skipped", n=len(dropped),
@@ -3571,6 +3586,16 @@ class Solus:
             reason = _plain_reason(res["text"])
             if reason.lower().startswith("couldn't finish: "):
                 reason = reason.split(":", 1)[1].strip()
+            _pdfdrops = [n for n, w in
+                         (self.__dict__.get("_drop_notes") or [])
+                         if str(w).startswith("pdf_stub")]
+            if _pdfdrops and "pdf" not in reason.lower():
+                # a held-back pdf is the reason, not "finished without a
+                # file": the owner is told what actually happened
+                reason = ("It built a file that wasn't a real pdf, so I "
+                          "didn't send it.")
+                self.trace("pdf_drop_named", id=tid,
+                           name=_pdfdrops[0][:40])
             if reason == "something broke on my side" and tid:
                 # an empty/generic failure text never hides what the job's
                 # own tools last said (D902)

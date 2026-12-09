@@ -119,7 +119,8 @@ def _drive(app, text="i need the pdf made"):
             await app.handle({"text": text, "message_id": 1})
             for _ in range(400):
                 if any(k == "text" and "hit a wall" in b or b.startswith("That one failed:") or k == "doc"
-                       or (k == "text" and ("stuck" in b or "Plain answer" in b or "Could not finish" in b))
+                       or (k == "text" and ("stuck" in b or "Plain answer" in b or "Could not finish" in b
+                                            or "wasn't a real pdf" in b))
                        for k, b in app.tg.sent):
                     return
                 await asyncio.sleep(0.05)
@@ -3975,6 +3976,7 @@ def test_oversize_file_is_explained_not_dropped(tmp_path):
     app._file_settle = 0.01
     big = tmp_path / "pi-digits.pdf"
     with open(big, "wb") as fh:
+        fh.write(b"%PDF-1.4\n")   # a header: this tests size, not validity
         fh.truncate(51 * 1024 * 1024)
     tid = app.store.task_create("pi digits PDF", "compute pi digits as a PDF")
     app.store.task_finish(tid, "done", "done, file attached", [str(big)])
@@ -3997,6 +3999,7 @@ def test_growing_file_is_not_delivered_as_done(tmp_path, monkeypatch):
     app._file_settle = 0
     big = tmp_path / "pi-digits.pdf"
     with open(big, "wb") as fh:
+        fh.write(b"%PDF-1.4\n")   # a header: this tests size, not validity
         fh.truncate(11 * 1024 * 1024)
     calls = iter(range(30))
     real_getsize = os.path.getsize
@@ -4366,30 +4369,40 @@ def test_undated_source_survives_one_bounce_and_delivers(tmp_path):
 
 def test_broken_pdf_bounces_once_then_fails_honestly(tmp_path):
     junk = "junk " * 300
+    # the corrupt file is placed on disk rather than written through
+    # write_file: that tool now builds a real pdf for a .pdf name (live
+    # 12-09 B1), so a broken pdf can only arrive from outside it
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "prices",
                   "brief": "compare phone prices and save it as a pdf"})]},
                         {"content": "On it."}],
               "worker": [
-                  {"tool_calls": [("write_file", {
-                      "path": "out/prices.pdf", "content": junk})]},
+                  {"tool_calls": [("file_done", {
+                      "path": "out/prices.pdf"})]},
                   {"tool_calls": [("shell", {
                       "command": "python3 -m pytest -q"})]},
                   {"content": "STATUS: DONE\nDone."},
-                  {"tool_calls": [("write_file", {
-                      "path": "out/prices.pdf", "content": junk})]},
+                  {"tool_calls": [("file_done", {
+                      "path": "out/prices.pdf"})]},
                   {"tool_calls": [("shell", {
                       "command": "python3 -m pytest -q"})]},
                   {"content": "STATUS: DONE\nDone."}]}
     app, srv = make_app(tmp_path, script)
+    import os as _os
+    _d = _os.path.join(app.cfg.data_dir, "out", "w1")
+    _os.makedirs(_d, exist_ok=True)
+    with open(_os.path.join(_d, "prices.pdf"), "w", encoding="utf-8") as fh:
+        fh.write(junk)
     _drive(app)
     row = app.store.tasks()[0]
     assert row["status"] == "failed"
     res = app.store.db.execute("SELECT result FROM tasks WHERE id=?",
                                (row["id"],)).fetchone()["result"]
-    assert "pdf didn't come out right" in res
-    assert any(b.startswith("That one failed:")
-               for k, b in app.tg.sent if k == "text")
+    # the owner is told what actually happened; the stored worker result
+    # keeps the worker's own wording, the delivery line is the honest one
+    assert any("wasn't a real pdf" in b
+               for k, b in app.tg.sent if k == "text"), app.tg.sent
+    assert res
     assert not any(k == "doc" for k, b in app.tg.sent)
     srv.stop()
 

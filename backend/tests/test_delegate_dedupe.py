@@ -3163,3 +3163,34 @@ def test_an_answer_about_another_route_fails_honestly():
     # and a place named only in a source still counts as covered
     assert _offtopic_missing("Two carriers serve it.", ask,
                              [{"text": "Pune Delhi daily", "place": ""}]) == []
+
+def test_a_file_named_pdf_holds_a_real_pdf(tmp_path):
+    """live 12-09, B1: a ten-row schedule was written as plain text under a
+    .pdf name, so the stub check held it back and he was told the pdf did
+    not come out right. A file whose extension lies is a lie."""
+    import os
+    from solus import tools as T
+    from solus.agent import _pdf_verdict
+    from types import SimpleNamespace
+    from solus import docgen
+    out = tmp_path / "schedule.pdf"
+    docgen.build_pdf("Schedule", "1. 6E-204 09:00\n2. AI-805 11:00",
+                     str(out), data_dir=str(tmp_path))
+    ok, why, facts = _pdf_verdict(str(out))
+    assert ok and facts["pages"] >= 1, (why, facts)
+    with open(out, "rb") as fh:
+        assert fh.read(5) == b"%PDF-"
+    # the write path: text asked to be a .pdf becomes a real one
+    root = tmp_path / "data"
+    (root / "out").mkdir(parents=True, exist_ok=True)
+    ctx = SimpleNamespace(
+        files=[], searches=1, fetches=1, task_id=None, store=None,
+        data_path=lambda p: str((root / p).resolve()),
+        trace=lambda *a, **k: None, is_worker=True)
+    ctx.data_path = lambda p=".": str((root / p).resolve())
+    msg = T._write_file({"path": "out/schedule.pdf",
+                         "content": "1. 6E-204 09:00\n2. AI-805 11:00"},
+                        ctx, None)
+    assert "real pdf" in msg.lower(), msg
+    made = [f for f in ctx.files if f.endswith(".pdf")]
+    assert made and _pdf_verdict(made[0])[0], ctx.files

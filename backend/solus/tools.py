@@ -1113,6 +1113,7 @@ def _coded_list(ctx, text: str, bullets: bool):
 
 def _write_file(args, ctx, app):
     from . import protect
+    from .agent import _pdf_verdict
     raw = str(args["path"] or "")
     scr0 = _scratch(ctx)
     if raw.startswith("/") and scr0 is not None:
@@ -1151,6 +1152,37 @@ def _write_file(args, ctx, app):
     path = _write_root(ctx, path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     content = _coded_list(ctx, args["content"], False) or args["content"]
+    low = path.lower()
+    if low.endswith(".pdf"):
+        # a text file with a .pdf name is a lie the owner pays for: it was
+        # held back as a stub and he was told the pdf did not come out
+        # right (live 12-09, B1: 783 bytes of plain text called a pdf)
+        try:
+            from . import docgen
+            _stem = os.path.splitext(os.path.basename(path))[0]
+            _t = _stem.replace("_", " ").replace("-", " ").strip().title()
+            docgen.build_pdf(_t or "Document", str(content), path,
+                             data_dir=ctx.data_path("."))
+            _real = _pdf_verdict(path)[0]
+        except Exception as e:
+            _real = False
+            ctx.trace("write_pdf_build_failed", err=type(e).__name__)
+        if not _real:
+            # it cannot be a real pdf here: write the text and say so,
+            # rather than leave a file whose extension lies
+            txt = os.path.splitext(path)[0] + ".txt"
+            with open(txt, "w", encoding="utf-8") as f:
+                f.write(content)
+            ctx.files.append(txt)
+            rel_txt = os.path.relpath(
+                txt, ctx.data_path(".")).replace(os.sep, "/")
+            ctx.trace("write_pdf_as_text", name=os.path.basename(txt)[:40])
+            return (f"wrote {rel_txt} (as text: a real pdf could not be "
+                    "built here, so the file is .txt and its name says so)")
+        ctx.files.append(path)
+        rel_out = os.path.relpath(
+            path, ctx.data_path(".")).replace(os.sep, "/")
+        return f"wrote {rel_out} (real pdf)"
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     ctx.files.append(path)
