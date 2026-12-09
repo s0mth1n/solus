@@ -8702,3 +8702,23 @@ def test_the_document_is_read_back_against_its_own_rows():
     # a document with no table at all is not this check's business
     prose = "No prices are included for these flights."
     assert _read_back(prose, ["9:00"]) == (prose, "", False)
+
+
+def test_a_schedule_span_is_not_a_row():
+    """AI1: "2. IndiGo (multiple morning flights) - schedule runs 00:15-22:00
+    local time" sat in the table and carried the widened window back in as a
+    row. A row has a departure; a range that long is a schedule span, and
+    the value decides that, not the list it sits in."""
+    from solus.agent import _read_back, _span_minutes
+    assert _span_minutes("schedule runs 00:15-22:00 local time") == 1305
+    assert _span_minutes("departs 23:50, arrives 01:20") is None
+    body = ("| QP1802 | 08:50 | 11:15 | 2h 25m | 9,454 |\n"
+            "2. IndiGo (multiple morning flights) - schedule runs "
+            "00:15-22:00 local time")
+    out, note, fatal = _read_back(body, ["9:00"])
+    assert "00:15-22:00" not in out and "08:50" in out, out
+    assert "span" in note and not fatal, note
+    # a real row that crosses midnight is a row: the span rule is about a
+    # range that cannot be a flight, not about two times
+    night = "| QP1802 | 23:50 | 01:20 | 1h 30m | 9,454 |"
+    assert _read_back(night, ["9:00"]) == (night, "", False)

@@ -14003,6 +14003,24 @@ def _mark_cell(line: str, mark: str) -> str:
     return line.rstrip() + mark
 
 
+_SPAN = re.compile(r"\b(\d{1,2})[:.](\d{2})\s*(?:-|\u2013|to)\s*"
+                   r"(\d{1,2})[:.](\d{2})\b")
+
+
+def _span_minutes(line: str):
+    """The length of a time range on the line, or None. A range is a
+    schedule span, not a departure: "schedule runs 00:15-22:00" describes
+    when an airline flies, and it cannot be a row however the line is
+    formatted (live 12-10, AI1: the reframing came back through the side
+    door as a row). The value decides, not the list it sits in."""
+    m = _SPAN.search(line or "")
+    if not m:
+        return None
+    a = int(m.group(1)) * 60 + int(m.group(2))
+    b = int(m.group(3)) * 60 + int(m.group(4))
+    return (b - a) % 1440
+
+
 # a line that names where its figure came from is quoted evidence, not a
 # claim about the table: the read-back drops claims, never quotations
 _QUOTED_LINE = re.compile(r"(?i)reported by|search snippet|according to"
@@ -14038,8 +14056,15 @@ def _read_back(body: str, asks: list[str]) -> tuple:
             known.add(f"{int(h):02d}:{mi}")
     if not has_rows:
         return body, "", False
-    out, dropped = [], 0
+    out, dropped, span = [], 0, 0
     for ln in lines:
+        if not _row_shaped(ln):
+            _sp = _span_minutes(ln)
+            if _sp is not None and _sp > 12 * 60:
+                # a span is not a departure: 21 hours is a schedule window,
+                # and it is not a row however it is formatted
+                span += 1
+                continue
         if (_row_shaped(ln) or _WINDOW_CLAIM.search(ln)
                 or _QUOTED_LINE.search(ln)
                 or ln.lstrip().startswith("#")
@@ -14053,14 +14078,19 @@ def _read_back(body: str, asks: list[str]) -> tuple:
             dropped += 1
             continue
         out.append(ln)
-    if not dropped:
+    if not dropped and not span:
         return body, "", False
     kept = "\n".join(out)
     if not any(_row_shaped(ln) for ln in out):
         return body, "", True
-    return kept, ("A sentence that quoted a figure the table does not carry "
-                  "was removed, so every number here is one the rows "
-                  "state."), False
+    note = ""
+    if dropped:
+        note += ("A sentence that quoted a figure the table does not carry "
+                 "was removed, so every number here is one the rows state. ")
+    if span:
+        note += ("A line describing a schedule span rather than a departure "
+                 "was removed: a span is not a flight.")
+    return kept, note.strip(), False
 
 
 _WINDOW_CLAIM = re.compile(
