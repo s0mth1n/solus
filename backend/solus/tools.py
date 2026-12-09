@@ -281,11 +281,27 @@ WORKER_TOOLS = [
     _fn("pdf", "Build a polished PDF brief. Body uses ## headings, - bullets "
         "(**bold** ok), pipe tables. Set 'pick' only when the request asks "
         "for a recommendation or a best option. Sources must be real URLs "
-        "with fetch dates.",
+        "with fetch dates. For a table of flights or fares, send 'rows' "
+        "instead of writing the table into the body: one object per row with "
+        "dep, arr (HH:MM), flight, airline, fare, fare_source, date, and "
+        "'span' - the verbatim contiguous text from the page the whole row "
+        "was read from. A row without its span fails, so copy the source "
+        "text, do not summarise it.",
         {"title": {"type": "string"}, "body": {"type": "string"},
          "pick": {"type": "string"}, "filename": {"type": "string"},
+         "rows": {"type": "array", "items": {
+             "type": "object",
+             "properties": {
+                 "dep": {"type": "string"}, "arr": {"type": "string"},
+                 "flight": {"type": "string"},
+                 "airline": {"type": "string"},
+                 "fare": {"type": "string"},
+                 "fare_source": {"type": "string"},
+                 "date": {"type": "string"},
+                 "span": {"type": "string"}},
+             "required": ["span"]}},
          "sources": {"type": "array", "items": {"type": "string"}}},
-        ["title", "body", "filename"]),
+        ["title", "filename"]),
     _fn("file_done", "Mark a file you produced for delivery to the owner.",
         {"path": {"type": "string"}}, ["path"]),
     _fn("plan_update", "Declare the plan for a multi-step task (steps, "
@@ -2117,7 +2133,7 @@ class _Bounce:
         return msg
 
 
-def _doc_rows_state(ctx, body, sources, date=""):
+def _doc_rows_state(ctx, body, sources, date="", rows=None):
     """The document's body, with the row set it carries accepted and stored
     as the task's state.
 
@@ -2140,13 +2156,45 @@ def _doc_rows_state(ctx, body, sources, date=""):
     from .agent import _doc_rows as _drws
     from . import rows as _rowsmod
     raws = []
-    for r in _drws(body):
-        raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
-                     "flight": r.get("flight"),
-                     "airline": r.get("carrier"),
-                     "fare": r.get("fare") or None,
-                     "date": date})
-    acc, rej = _rowsmod.accept_all(raws, list(sources or []))
+    if rows:
+        # the worker supplies rows as data. A row without the text it came
+        # from is not traceable, so it fails here rather than arriving as an
+        # unattributed value: a check that is optional for the producer is a
+        # check that never runs
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            if not str(r.get("span") or "").strip():
+                raws.append({"dep": None, "arr": None, "flight": "",
+                             "airline": "", "fare": None, "date": date,
+                             "_no_span": True})
+                continue
+            raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
+                         "flight": r.get("flight"),
+                         "airline": r.get("airline"),
+                         "fare": r.get("fare") or None,
+                         "fare_source": r.get("fare_source") or "",
+                         "date": r.get("date") or date,
+                         "span": r.get("span")})
+    else:
+        for r in _drws(body):
+            raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
+                         "flight": r.get("flight"),
+                         "airline": r.get("carrier"),
+                         "fare": r.get("fare") or None,
+                         "date": date})
+    acc, rej = [], []
+    for _raw in raws:
+        if _raw.get("_no_span"):
+            rej.append((_raw, ["the row carries no source text, so no value "
+                               "in it can be traced"]))
+            continue
+        _one, _why = _rowsmod.accept(_raw, list(sources or []))
+        if _one is None:
+            rej.append((_raw, _why))
+        else:
+            acc.append(_one)
+    _nothing_traceable = (not acc and bool(rows))
     if acc:
         out = _rowsmod.render_body(acc)
         store.kv_set(f"doc_rows:{tid}",
@@ -2167,7 +2215,9 @@ def _doc_rows_state(ctx, body, sources, date=""):
     # afterwards reads what the document cited rather than going back out to
     # the web for a second set of flights
     store.kv_set(f"doc_sources:{tid}", json.dumps(list(sources or [])[:8]))
-    return out
+    # every row failing the schema is a legitimate result, and it is a result
+    # with a sentence, not a document with prose where the table should be
+    return None if _nothing_traceable else out
 
 
 def _pdf(args, ctx, app):
@@ -2225,7 +2275,7 @@ def _pdf(args, ctx, app):
                 "write_file as a .txt file, and say in your final report "
                 "that it is text rather than a pdf. Do not look for a "
                 "renderer in the shell.")
-    body = args["body"]
+    body = args.get("body") or ""
     _b = _Bounce(ctx)
     _marks = []          # what the document says it could not verify
     from .agent import _body_is_empty as _empty
@@ -2407,9 +2457,20 @@ def _pdf(args, ctx, app):
     # the row set first, then the per-row annotations: the labels have to
     # land on the rows the owner reads, and a body replaced after them would
     # drop every label we added (live 12-10)
-    args = dict(args, body=_doc_rows_state(
-        ctx, args["body"], list(args.get("sources") or []),
-        date=args.get("date") or ""))
+    if not (args.get("body") or "").strip() and not args.get("rows"):
+        return ("error: pdf needs either a body or rows. Send rows with one "
+                "object per row, each carrying the source text it came from, "
+                "or a body written as sections and tables.")
+    _state = _doc_rows_state(
+        ctx, args.get("body") or "", list(args.get("sources") or []),
+        date=args.get("date") or "", rows=args.get("rows"))
+    if _state is None:
+        # every row the worker sent failed the schema: no document is built,
+        # and the answer says so in a sentence rather than going quiet
+        return ("error: the document could not be built because none of its "
+                "rows could be traced to the text they came from. Send the "
+                "rows again with the exact source text for each one.")
+    args = dict(args, body=_state)
     body = args["body"]
     from .agent import (_ask_hour_mismatch as _askm,
                         _ask_times as _asktimes,

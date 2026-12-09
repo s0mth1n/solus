@@ -368,3 +368,35 @@ def test_a_row_with_no_span_is_unattributed_rather_than_verified():
     assert row.unverified
     back = R.Row.from_dict(row.to_dict())
     assert back.unverified and back.span == ""
+
+
+def test_the_worker_supplies_rows_with_their_span_and_the_document_comes_from_them():
+    """The row source is the worker's data, not its markdown. A row that
+    carries its source text is rendered; a row that does not is refused."""
+    from solus.tools import _doc_rows_state
+
+    kv = _KV()
+    span = "6E 2375 IndiGo 07:25 09:35 6,965.50"
+    rows = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+             "airline": "IndiGo", "fare": "6,965.50", "span": span},
+            {"dep": "08:50", "arr": "11:15", "flight": "QP 1802",
+             "airline": "Akasa Air"}]
+    out = _doc_rows_state(_ctx(kv), "", ["https://www.ixigo.com/flights"],
+                          rows=rows)
+    assert out.startswith("| Flight | Airline | Departs")
+    assert kv.kv_get("rows_contract:t9") == "rows:1/dropped:1"
+    held = json.loads(kv.kv_get("doc_rows:t9"))
+    assert held[0]["span"] == span       # kept with the row, not consumed
+
+
+def test_no_row_surviving_the_schema_builds_no_document():
+    """Every row failing is a legitimate result and it says so in a
+    sentence: no document, not a quiet prose one."""
+    from solus.tools import _doc_rows_state
+
+    kv = _KV()
+    out = _doc_rows_state(_ctx(kv), "", ["https://www.ixigo.com/flights"],
+                          rows=[{"dep": "07:25", "arr": "09:35",
+                                 "flight": "6E 2375", "airline": "IndiGo"}])
+    assert out is None
+    assert kv.kv_get("rows_contract:t9") == "rejected:1"

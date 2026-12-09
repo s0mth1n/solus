@@ -167,7 +167,10 @@ def test_hard_break_with_file_still_delivers(tmp_path):
 def test_pdf_missing_args_gives_clear_error(tmp_path):
     ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
     out = run(tools.run_tool("pdf", {"title": "T"}, ctx))
-    assert out.startswith("error") and "body" in out and "filename" in out
+    assert out.startswith("error") and "filename" in out
+    # a document is a body or a row set, and a call with neither says so
+    out = run(tools.run_tool("pdf", {"title": "T", "filename": "a"}, ctx))
+    assert out.startswith("error") and "row" in out
     out = run(tools.run_tool("pdf", {"title": "A vs B", "body": "x",
                                      "filename": "a"}, ctx))
     assert "web_search" in out          # facts need a search first
