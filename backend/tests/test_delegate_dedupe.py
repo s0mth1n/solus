@@ -2920,3 +2920,129 @@ def test_the_line_about_a_delivery_agrees_with_the_attach(tmp_path):
     joined = " ".join(texts).lower()
     assert "unsent" not in joined, texts
     assert "attached" in joined and "shopping.pdf" in joined, texts
+
+def test_the_instruction_word_is_not_part_of_the_fact():
+    """live 12-09: "remember my delhi flight is on monday 14 dec" was
+    stored as "the remember my delhi flight is on Monday 14 Dec 2026", so
+    the answer quoted the instruction back at him."""
+    from solus.tools import _strip_imperative
+    assert _strip_imperative(
+        "the remember my delhi flight is on Monday 14 Dec 2026"
+    ) == "my delhi flight is on Monday 14 Dec 2026"
+    assert _strip_imperative(
+        "Remember that his sister's name is Ana"
+    ) == "his sister's name is Ana"
+    assert _strip_imperative("Save: he hates coriander") == "he hates coriander"
+    # a fact that merely starts with the word is left alone
+    assert _strip_imperative("notes app password rotation is monthly") == \
+        "notes app password rotation is monthly"
+
+def test_a_day_question_is_answered_not_quoted_back(tmp_path):
+    """live 12-09: "when is my delhi flight" came back "You told me: the
+    remember my delhi flight is on Monday 14 Dec 2026." - the instruction
+    word quoted as if it were part of the fact."""
+    from solus.agent import _day_answer
+    assert _day_answer(
+        "the remember my delhi flight is on Monday 14 Dec 2026"
+    ) == "Your delhi flight is on Monday 14 Dec 2026."
+    assert _day_answer("my sister's wedding is on 3 March") == \
+        "Your sister's wedding is on 3 March."
+    assert _day_answer("the tablecraft shoot is on Monday") == \
+        "Tablecraft shoot is on Monday."
+    assert "remember" not in _day_answer(
+        "Remember that my visa appointment is on 8 January")
+    app, srv = make_app(tmp_path, {"front": []})
+    app.store.remember("fact", "the remember my delhi flight is on "
+                        "Monday 14 Dec 2026", status="confirmed",
+                       source="tool", trust="owner")
+    run(app._handle_inner({"text": "when is my delhi flight",
+                           "message_id": 41, "source": "telegram"}))
+    srv.stop()
+    sent = " ".join(_texts(app)).lower()
+    assert sent, "nothing was sent"
+    assert "remember" not in sent, sent
+    assert "delhi flight is on monday 14 dec 2026" in sent, sent
+
+def test_a_real_pdf_under_a_kilobyte_is_not_a_stub(tmp_path):
+    """live 12-09, run 4: a real one-page build was judged a stub by a
+    1024-byte size floor, the task was marked failed and the owner was
+    told the pdf did not come out right while it sat on disk."""
+    import os
+    from pypdf import PdfWriter
+    from solus.agent import _pdf_verdict
+    small = tmp_path / "small.pdf"
+    w = PdfWriter()
+    w.add_blank_page(width=200, height=200)
+    with open(small, "wb") as fh:
+        w.write(fh)
+    size = os.path.getsize(small)
+    ok, why, facts = _pdf_verdict(str(small))
+    assert ok, (size, why, facts)
+    assert size < 1024, size          # the case the old floor rejected
+    assert facts["pages"] >= 1, facts
+    # a placeholder is still a placeholder
+    fake = tmp_path / "fake.pdf"
+    fake.write_bytes(b"x" * 40)
+    assert _pdf_verdict(str(fake))[1] == "too_small"
+    junk = tmp_path / "junk.pdf"
+    junk.write_bytes(b"not a pdf at all" * 200)
+    ok2, why2, facts2 = _pdf_verdict(str(junk))
+    assert not ok2 and why2 == "unreadable", (why2, facts2)
+
+
+def test_a_registered_absolute_sandbox_path_still_finds_its_file(tmp_path):
+    """a worker registers the path it actually wrote, "/tmp/report.pdf",
+    and the reroute puts it under the task's rootfs; the early return for
+    absolute paths made that branch unreachable (live 12-09)."""
+    import os
+    from pypdf import PdfWriter
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    deep = os.path.join(app.cfg.data_dir, "out", f"w{tid}", "rootfs", "tmp")
+    os.makedirs(deep, exist_ok=True)
+    w = PdfWriter()
+    for _ in range(20):
+        w.add_blank_page(width=200, height=200)
+    with open(os.path.join(deep, "deep.pdf"), "wb") as fh:
+        w.write(fh)
+    assert app._resolve_deliverable("/tmp/deep.pdf", tid).endswith(
+        "rootfs/tmp/deep.pdf")
+    assert app._resolve_deliverable("deep.pdf", tid).endswith(
+        "rootfs/tmp/deep.pdf")
+    assert app._resolve_deliverable("rootfs/tmp/deep.pdf", tid)
+    # a name that is nowhere is still nowhere
+    assert app._resolve_deliverable("/tmp/absent.pdf", tid) == ""
+    srv.stop()
+
+
+def test_a_file_message_carries_its_own_text(tmp_path):
+    """every delivered file reached the owner as a message whose text was
+    the four-letter string null, because the caption was empty."""
+    import os
+    from pypdf import PdfWriter
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    d = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
+    os.makedirs(d, exist_ok=True)
+    w = PdfWriter()
+    for _ in range(20):
+        w.add_blank_page(width=200, height=200)
+    with open(os.path.join(d, "overview.pdf"), "wb") as fh:
+        w.write(fh)
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "I built the overview.",
+                      "files": [os.path.join(d, "overview.pdf")]}))
+    srv.stop()
+    assert app.tg.captions and app.tg.captions[-1] == "overview.pdf", \
+        app.tg.captions
+
+
+def test_message_me_is_a_reminder_action_like_text_me():
+    """live 12-09: "message me at 6 about the visa" was refused while
+    "text me at 6" was accepted, for no reason the owner could see."""
+    from solus.tools import _reminder_asked
+    assert _reminder_asked("message me at 6 about the visa")
+    assert _reminder_asked("text me at 6 about the visa")
+    assert not _reminder_asked("email the report tomorrow")

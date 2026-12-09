@@ -752,8 +752,23 @@ def _origin_msg(ctx, app):
     return mid if isinstance(mid, int) else None
 
 
+_IMPERATIVE_LEAD = re.compile(
+    r"(?i)^\s*(?:the\s+|a\s+)?(?:please\s+)?"
+    r"(?:remember|save|note|store|keep|don't forget|do not forget)\b"
+    r"\s*(?:that\s+)?[:,]?\s*")
+
+
+def _strip_imperative(text: str) -> str:
+    """The instruction word is not part of the fact. He said "remember my
+    delhi flight is on monday 14 dec" and the row read "the remember my
+    delhi flight is on Monday 14 Dec 2026", so the answer quoted the
+    instruction back at him (live 12-09)."""
+    out = _IMPERATIVE_LEAD.sub("", str(text or "")).strip()
+    return out or str(text or "").strip()
+
+
 def _remember(args, ctx, app):
-    text = args["text"].strip()
+    text = _strip_imperative(args["text"]).strip()
     # a question is a retrieval request, never a note: "who do I call
     # about X?" must be answered, not saved (dogfood 12-08 T2)
     turn_q = (_turn_text() or "").strip()
@@ -2094,7 +2109,7 @@ _REMIND_TIME = re.compile(
     r"in\s+\d+\s*(?:min|minute|hour|hr|day|week)s?|"
     r"tomorrow|tonight|this evening|this morning|next week|next month)\b")
 _REMIND_DO = re.compile(
-    r"(?i)\b(?:call|tell me|ping|nudge|remind|text me)\b")
+    r"(?i)\b(?:call|tell me|ping|nudge|remind|text me|message me)\b")
 _QUESTION_OPEN = re.compile(r"(?i)^\s*(?:what|which|when|is|are|do|does|"
                             r"how|why|who)\b")
 _INTERROGATIVE = re.compile(r"(?i)\b(?:what|whether|how|why|which|who)\b")

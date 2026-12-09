@@ -3414,14 +3414,30 @@ class Solus:
             return ""
         if os.path.isfile(p):
             return p
-        if not tid or os.path.isabs(p):
+        if not tid:
             return ""
         base = os.path.join(self.cfg.data_dir, "out", f"w{tid}")
-        for q in (os.path.join(base, p),
+        # an absolute path is exactly what a worker registers for the file
+        # it wrote ("/tmp/report.pdf"), and the reroute puts it under
+        # rootfs: the early return for absolute paths made the rootfs
+        # branch unreachable for the paths that need it (live 12-09)
+        for q in (os.path.join(base, p.lstrip("/")),
                   os.path.join(base, "rootfs", p.lstrip("/")),
                   os.path.join(base, os.path.basename(p))):
             if os.path.isfile(q):
                 return q
+        # last resort: a bare name that only exists deeper in rootfs
+        want = os.path.basename(p)
+        root = os.path.join(base, "rootfs")
+        for cur, dirs, names in os.walk(root):
+            if cur[len(root):].count(os.sep) >= 6:
+                dirs[:] = []
+                continue
+            dirs[:] = [d for d in dirs if not d.startswith((".", "~"))]
+            if want in names:
+                q = os.path.join(cur, want)
+                if os.path.isfile(q):
+                    return q
         return ""
 
     def _assemble_deliverables(self, tid: int | None, res: dict) -> list:
@@ -3463,10 +3479,17 @@ class Solus:
             if why:
                 dropped.append((os.path.basename(real), why))
                 return
-            if how == "scanned" and real.lower().endswith(".pdf") \
-                    and not _pdf_ok(real):
-                dropped.append((os.path.basename(real), "pdf_stub"))
-                return
+            if how == "scanned" and real.lower().endswith(".pdf"):
+                ok, why, facts = _pdf_verdict(real)
+                if not ok:
+                    # a stub drop says what it measured: a wrong threshold
+                    # here costs him the file and tells him it failed
+                    self.trace("pdf_stub_drop",
+                               name=os.path.basename(real)[:40],
+                               why=why, **facts)
+                    dropped.append((os.path.basename(real),
+                                    "pdf_stub:" + why))
+                    return
             kept.append(real)
 
         registered = [p for p in _unique_files(res.get("files") or []) if p]
@@ -3971,7 +3994,11 @@ class Solus:
             try:
                 self.trace("deliver_step", step="attach",
                            name=os.path.basename(str(path))[:40])
-                await self.tg.send_document(path)
+                # a file message carries the filename: an empty caption
+                # reached the owner as the text "null" on every delivered
+                # file (live 12-09)
+                await self.tg.send_document(
+                    path, caption=os.path.basename(str(path))[:120])
                 self.trace("deliver_step", step="attached",
                            name=os.path.basename(str(path))[:40])
             except Exception as e:
@@ -5902,7 +5929,7 @@ class Solus:
                 row = _stored_day_row(self.store, _subj)
                 out = ""
                 if row:
-                    out = f"You told me: {row}."
+                    out = _day_answer(row) or f"You told me: {row}."
                 elif _DATED_THING.search(_subj) \
                         and not _rows_mention(self.store, _subj):
                     # a dated thing he mentioned: answer plainly, never
@@ -13172,27 +13199,48 @@ _RESEARCH_ASK = re.compile(
     r"specifications?|reviews?|best|latest|news|find out|look up|"
     r"pros and cons|versus|vs\.?)\b", re.I)
 _RESEARCH_MIN = 120
-_PDF_MIN = 1024  # a real build is ~1.4KB; below that is a stub
+_PDF_MIN = 1024  # kept for the header-only fallback below
+# a page cannot be built in fewer bytes than this: below it the file is a
+# placeholder whatever it claims. A real one-page build can be under the
+# old 1KB floor, and the floor cost him the deliverable (live 12-09, run 4:
+# 2026_flight_price_summary.pdf was called a stub and the task failed)
+_PDF_FLOOR = 200
+
+
+def _pdf_verdict(path: str) -> tuple:
+    """The stub check, and what it judged on: (ok, why, facts). A pdf that
+    opens with at least one page is real whatever its size; the size floor
+    only stands in when there is no reader to ask."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return False, "missing", {"size": 0}
+    if size < _PDF_FLOOR:
+        return False, "too_small", {"size": size, "floor": _PDF_FLOOR}
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        try:
+            with open(path, "rb") as fh:
+                head = fh.read(5)
+                fh.seek(-64, os.SEEK_END)
+                ok = head == b"%PDF-" and b"%%EOF" in fh.read()
+        except OSError:
+            ok = False
+        return ok, ("" if ok else "no_header"), {"size": size,
+                                                "reader": "header"}
+    try:
+        pages = len(PdfReader(path).pages)
+    except Exception as e:
+        return False, "unreadable", {"size": size,
+                                     "err": type(e).__name__}
+    return pages > 0, ("" if pages else "no_pages"), {"size": size,
+                                                      "pages": pages}
 
 
 def _pdf_ok(path: str) -> bool:
     """T: a delivered pdf exists, holds more than a stub, and opens."""
-    try:
-        if os.path.getsize(path) < _PDF_MIN:
-            return False
-    except OSError:
-        return False
-    try:
-        from pypdf import PdfReader
-    except ImportError:
-        with open(path, "rb") as fh:
-            head = fh.read(5)
-            fh.seek(-64, os.SEEK_END)
-            return head == b"%PDF-" and b"%%EOF" in fh.read()
-    try:
-        return len(PdfReader(path).pages) > 0
-    except Exception:
-        return False
+    return bool(_pdf_verdict(path)[0])
 
 
 def _has_dated_source(text: str) -> bool:
@@ -15312,6 +15360,21 @@ def _stored_day_row(store, subject: str) -> str:
         if all(w in re.findall(r"[a-z0-9]+", low) for w in words):
             return body.strip().rstrip(" .")
     return ""
+
+
+def _day_answer(row: str) -> str:
+    """The reply to "what day is X", built from the stored row instead of
+    quoting the row back at him: the instruction word is not part of the
+    fact, and a row written from his side ("my flight") is spoken to him
+    ("your flight"). Live 12-09: "You told me: the remember my delhi
+    flight is on Monday 14 Dec 2026." was the answer he got."""
+    body = tools._strip_imperative(row)
+    body = re.sub(r"(?i)^the\s+", "", body).strip().rstrip(" .")
+    if not body:
+        return ""
+    body = re.sub(r"(?i)^my\b", "your", body)
+    body = body[0].upper() + body[1:]
+    return body + "."
 
 
 def _day_fact_duplicate(store, fact: str) -> bool:

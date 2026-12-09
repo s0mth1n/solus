@@ -103,6 +103,10 @@ class FakeTG:
 
     async def send_document(self, path, caption=""):
         self.sent.append(("doc", path))
+        # a file message carries its own text: an empty caption reached
+        # the owner as "null" on every delivered file (live 12-09)
+        self.captions = getattr(self, "captions", [])
+        self.captions.append(caption)
 
     async def send_photo(self, path, caption="", reply_to=None):
         self.sent.append(("photo", path))
