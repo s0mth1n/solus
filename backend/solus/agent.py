@@ -3365,6 +3365,10 @@ class Solus:
             reason = _plain_reason(res["text"])
             if reason.lower().startswith("couldn't finish: "):
                 reason = reason.split(":", 1)[1].strip()
+            if reason == "something broke on my side" and tid:
+                # an empty/generic failure text never hides what the job's
+                # own tools last said (D902)
+                reason = self._task_last_outcome(tid) or reason
             partial = [p for p in _unique_files(res.get("files") or [])
                        if p and os.path.exists(p)]
             if partial:
@@ -8073,6 +8077,26 @@ class Solus:
                               if k not in ("ts", "event", "kind")})
         except Exception as e:
             self.trace("worker_relay_error", id=task_id, error=str(e)[:200])
+
+    def _task_last_outcome(self, task_id: int) -> str:
+        """The last thing a task's tools actually said, for a failed job
+        whose final text came back empty or generic (D902: a MemoryError
+        job reported 'something broke on my side' when its shell had the
+        real outcome). Error rows first, then the last tool result."""
+        try:
+            evs = self.store.task_events(task_id, 400)
+        except Exception:
+            return ""
+        for want in ("error", "tool"):
+            for e in reversed(evs):
+                if e["kind"] != want:
+                    continue
+                d = (e["detail"] or "").strip()
+                if " -> " in d:
+                    d = d.split(" -> ", 1)[1].strip()
+                if d and d not in ("(args hidden)",):
+                    return _plain_reason(d)
+        return ""
 
     def _task_registered_files(self, task_id: int) -> list:
         """Files this task's file_done calls already registered, resolved

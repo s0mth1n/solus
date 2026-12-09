@@ -366,3 +366,20 @@ def test_write_file_result_never_carries_a_host_path(tmp_path):
         f"saved to {tmp_path}/out/w{tid}/notes.txt now") == \
         f"saved to out/w{tid}/notes.txt now"
     srv.stop()
+
+
+def test_failed_job_reason_falls_back_to_last_tool_outcome(tmp_path):
+    """D902: a failed job with empty final text reports what its tools
+    last said, never a bare 'something broke'."""
+    script = {"worker": [{"content": "?"}]}
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("alloc", "allocate 500 MB and print the size")
+    app.store.task_event_add(tid, "tool", "shell", True,
+                             "python3 -c ... -> allocation refused")
+    app.store.task_event_add(tid, "error", "shell", False,
+                             "exit 1 -> MemoryError")
+    got = app._task_last_outcome(tid)
+    assert "MemoryError" in got, got
+    tid2 = app.store.task_create("empty", "nothing ran")
+    assert app._task_last_outcome(tid2) == ""
+    srv.stop()
