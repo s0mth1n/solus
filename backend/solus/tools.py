@@ -2121,6 +2121,16 @@ def _pdf(args, ctx, app):
     _led = [e for e in (getattr(ctx, "ledger", None) or [])
             if isinstance(e, dict)]
     _src = "\n".join(str(e.get("text") or "") for e in _led)
+    from .agent import _duplicate_cells as _dupc
+    _dups = _dupc(body)
+    if _dups and not getattr(ctx, "doc_dupe_bounced", False):
+        # a time in two adjacent cells is a mapping error, not data: every
+        # other number on the page becomes suspect (live 12-09)
+        ctx.doc_dupe_bounced = True
+        ctx.trace("doc_duplicate_cells", n=len(_dups), head=_dups[:2])
+        return ("error: this table repeats a time in two columns: "
+                + "; ".join(_dups[:2]) + ". Each field belongs in one "
+                "column: fix the row and build it again.")
     from .agent import _row_problems as _rowp
     _rp = _rowp(body, _src)
     if _rp and not getattr(ctx, "doc_rows_bounced", False):

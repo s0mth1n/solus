@@ -13683,6 +13683,29 @@ def _rows(text: str) -> list[dict]:
     return out
 
 
+def _duplicate_cells(text: str) -> list[str]:
+    """Rows whose two cells hold the same clock time: a table that prints
+    the departure in two adjacent columns reads as a mapping error and
+    makes every other number on the page suspect (live 12-09: "08:50 dep |
+    08:50 | 11:15")."""
+    out = []
+    for ln in (text or "").splitlines():
+        if "|" not in ln:
+            continue
+        cells = [re.sub(r"[^\d:]", "", c) for c in
+                 ln.strip().strip("|").split("|")]
+        seen = {}
+        for i, c in enumerate(cells):
+            if not re.fullmatch(r"\d{1,2}:\d{2}", c):
+                continue
+            if c in seen:
+                out.append(f"one row states {c} in two columns "
+                           f"({ln.strip()[:70]})")
+                break
+            seen[c] = i
+    return out
+
+
 def _body_is_empty(title: str, body: str, tid=None, store=None) -> str:
     """Why a document body is not a document, or "" when it is one. A body
     that is only the title, or the ask text itself, is a failed build: the
