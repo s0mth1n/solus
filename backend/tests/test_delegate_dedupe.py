@@ -2462,7 +2462,7 @@ def test_a_flight_ask_with_no_origin_never_searches(tmp_path, monkeypatch):
         "name": "web_search",
         "arguments": _json.dumps({"query": "flights 9am IST"})}}))
     # positive control: the same call once he has named an origin
-    _TURN_TEXT.set("flights from pune to delhi at 9am IST")
+    _TURN_TEXT.set("make a flight PDF from pune to delhi at 9am IST")
     run(app._front_tool_inner({"function": {
         "name": "web_search",
         "arguments": _json.dumps({"query": "flights pune delhi"})}}))
@@ -2727,3 +2727,30 @@ def test_the_scan_finds_a_file_written_to_an_absolute_path(tmp_path):
     srv.stop()
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert any(d.endswith("abs_flight.pdf") for d in docs), docs
+
+
+def test_a_flight_ask_with_no_origin_is_never_a_job(tmp_path):
+    """live 12-09: a no-origin flight ask reached a worker, which invented
+    an airport and returned a plausible document about it."""
+    import json as _json
+    from solus.agent import _TURN_TEXT, _clear_work
+    assert not _clear_work("make a flight PDF for 9am IST")
+    assert _clear_work("make a flight PDF from pune to delhi at 9am IST")
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    app._delegated_this_turn = False
+    app._seen_this_turn = False
+    _TURN_TEXT.set("make a flight PDF for 9am IST")
+    out = run(app._front_tool_inner({"function": {
+        "name": "delegate_task",
+        "arguments": _json.dumps({"title": "Flight PDF",
+                                  "brief": "flights at 9am IST"})}}))
+    assert "not delegated" in out, out
+    assert not app.store.tasks(), app.store.tasks()
+    # positive control: with an origin the job is created
+    _TURN_TEXT.set("flights from pune to delhi at 9am IST")
+    run(app._front_tool_inner({"function": {
+        "name": "delegate_task",
+        "arguments": _json.dumps({"title": "Flight PDF",
+                                  "brief": "flights pune delhi"})}}))
+    assert app.store.tasks(), "the grounded ask was refused"
+    srv.stop()

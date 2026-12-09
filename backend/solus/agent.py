@@ -9020,6 +9020,15 @@ class Solus:
         if name == "delegate_group":
             return await self._delegate_group(args)
         if name == "delegate_task":
+            if _no_origin_flight(_TURN_TEXT.get() or "", self.store):
+                # a flight ask with no origin is never a job: a worker with
+                # no route invents one, and returns a plausible document
+                # about an airport he never mentioned (live 12-09: Bermuda,
+                # Indian airport departures)
+                self.trace("no_origin_delegate_refused")
+                return ("not delegated: his message asks about flights but "
+                        "names no city he is flying from. Ask him which city "
+                        "he is flying from, in one sentence, and stop.")
             title = _clean_title(args.get("title") or "")
             brief = args.get("brief", "")
             if re.search(r"(?i)\be[ -]?mail\b", f"{title} {brief}") \
@@ -12796,6 +12805,7 @@ def _clear_work(text: str) -> bool:
     t = (text or "").strip()
     return bool(t and not t.endswith("?") and len(t.split()) >= 3
                 and not _local_file_read(t)
+                and not _no_origin_flight(t)
                 and not _SCHED_CUE.search(t)
                 and not _TIME_IMPERATIVE.search(t)
                 and not re.search(r"(?i),\s*(?:and\s+)?then\b|"
