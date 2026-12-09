@@ -2040,6 +2040,21 @@ def _gate_id(ctx):
     return tid
 
 
+# a day word his message may carry without a clock time ("remind me
+# tomorrow"): the reminder is his, only the hour is missing
+_DAY_WORDS = re.compile(
+    r"(?i)\b(tomorrow|today|tonight|next week|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+    r"\d{1,2}(?:st|nd|rd|th)?\s*"
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))\b")
+
+# a front reminder whose message names no time at all gets the short
+# default: anything else the model supplies is borrowed from whatever
+# else is on screen (live m6 12-09: "remind me to buy milk" took a
+# parked card's "tomorrow evening" as 1440 minutes)
+_NO_TIME_DEFAULT_MIN = 60
+
+
 async def _set_reminder(args, ctx, app):
     # a model that fills absent args with the string "None"/"null" means
     # no value, not the literal text (dogfood 12-09: minutes="None")
@@ -2050,6 +2065,19 @@ async def _set_reminder(args, ctx, app):
     if isinstance(minutes, str) and minutes.strip().lower() \
             in ("none", "null"):
         minutes = None
+    defaulted = False
+    if app is not None and _gate_id(ctx) is None:
+        from . import agent as _ag
+        _turn = _ag._TURN_TEXT.get() or ""
+        if _turn and _ag._TIME_ASK.search(_turn) \
+                and not _ag._TIME_IN_TEXT.search(_turn) \
+                and not _DAY_WORDS.search(_turn) \
+                and (when or minutes is not None):
+            # he asked for a reminder but gave no time: force the short
+            # default, never the model's invention
+            when = None
+            minutes = _NO_TIME_DEFAULT_MIN
+            defaulted = True
     if when and app is not None:
         return await app.schedule_gated(when, args["text"],
                                         _gate_id(ctx))
@@ -2081,7 +2109,12 @@ async def _set_reminder(args, ctx, app):
             app._reminder_acked = True
         except Exception:
             pass
-    return f"reminder {rid} set for {minutes:g} min; the ack is sent"
+    out = f"reminder {rid} set for {minutes:g} min; the ack is sent"
+    if defaulted:
+        out += (" He gave no time himself: this is the 60-minute "
+                "default - your reply must say that and offer to move "
+                "it, never present it as his choice.")
+    return out
 
 
 def _history_search(args, ctx, app):

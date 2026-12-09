@@ -153,3 +153,43 @@ def test_set_reminder_coerces_none_strings(tmp_path):
                              ctx, app=app))
     assert "set for 2 min" in out
     srv.stop()
+
+
+def test_no_time_reminder_gets_the_default_not_a_borrowed_time(tmp_path):
+    """Live m6 12-09: 'remind me to buy milk' (no time) borrowed a parked
+    card's 'tomorrow evening' as 1440 minutes. No time in his words ->
+    the 60-minute default, said aloud."""
+    import solus.agent as ag
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    now = time.time()
+    tok = ag._TURN_TEXT.set("remind me to buy milk")
+    try:
+        out = run(tools.run_tool("set_reminder",
+                                 {"minutes": 1440, "text": "Buy milk"},
+                                 ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    r = app.store.reminders_upcoming(5)[0]
+    assert abs(r["due"] - now - 3600) < 120, out
+    assert "60-minute default" in out
+    # a day word or a real time in his message keeps the model's value
+    tok = ag._TURN_TEXT.set("remind me to buy milk tomorrow")
+    try:
+        run(tools.run_tool("set_reminder",
+                           {"minutes": 1440, "text": "Buy milk"},
+                           ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    r = app.store.reminders_upcoming(5)[1]
+    assert abs(r["due"] - now - 1440 * 60) < 120
+    tok = ag._TURN_TEXT.set("remind me in 20 minutes to check the oven")
+    try:
+        run(tools.run_tool("set_reminder",
+                           {"minutes": 20, "text": "Check the oven"},
+                           ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+        srv.stop()
+    r = app.store.reminders_upcoming(5)[0]
+    assert abs(r["due"] - now - 1200) < 120

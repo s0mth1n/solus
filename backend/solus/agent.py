@@ -5981,10 +5981,19 @@ class Solus:
             if park_front:
                 # the turn now waits on this card: say so right away
                 # instead of going silent for the card's lifetime (M6
-                # dogfood 12-09: 10 silent minutes read as a hang)
-                await self.tg.send(
-                    "Waiting for your OK on that card. Anything else "
-                    "you send meanwhile is handled.", reply_to=mid)
+                # dogfood 12-09: 10 silent minutes read as a hang). The
+                # line also goes into history: without it the parked ask
+                # sits in the record UNANSWERED, and the next turn's
+                # model answers it late inside unrelated replies and
+                # borrows its details (live m6 12-09: the visa card's
+                # 'tomorrow evening' rode the milk reminder and the
+                # 15%-of-240 answer)
+                _wait_line = ("Waiting for your OK on that card. "
+                              "Anything else you send meanwhile is "
+                              "handled.")
+                self.store.add_message(CHAT_SESSION, "assistant",
+                                       _wait_line)
+                await self.tg.send(_wait_line, reply_to=mid)
             cancelled = False
             try:
                 await asyncio.wait_for(ev.wait(), timeout=600)

@@ -181,3 +181,53 @@ def test_parked_card_serves_two_followups(tmp_path):
     assert not any("way too long" in t for t in texts)
     assert app.pending_approvals == {}
     srv.stop()
+
+
+def test_parked_card_time_never_leaks_into_an_unrelated_reminder(tmp_path):
+    """Live m6 12-09 @440143c: while the visa card waited, 'remind me to
+    buy milk' (no time) borrowed the card's 'tomorrow evening' as 1440
+    minutes. A front reminder whose message names no time gets the
+    60-minute default, never a model invention."""
+    import time as _time
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("set_reminder", {
+            "when": "tomorrow 6pm",
+            "text": "check back about the visa docs"})]},
+        # the card-steer check ("does this message amend the card?") is a
+        # tool-less light call but pops a front step in the mock
+        {"content": "NO"},
+        {"tool_calls": [("set_reminder", {"minutes": 1440,
+                                          "text": "Buy milk"})]},
+        {"content": "milk reply"},
+        {"content": "visa reply"},
+    ]})
+    app.cfg.front_timeout = 30
+
+    async def go():
+        t1 = asyncio.ensure_future(app._safe_handle({
+            "text": "if i don't send you the visa docs tonight, check "
+                    "back with me tomorrow evening",
+            "message_id": 1}))
+        for _ in range(200):
+            if any("Okay to run this" in b for k, b in app.tg.sent
+                   if k == "text"):
+                break
+            await asyncio.sleep(0.05)
+        assert app.pending_approvals
+        # the unrelated no-time reminder, while the card waits
+        await asyncio.wait_for(app._safe_handle({
+            "text": "remind me to buy milk", "message_id": 2}),
+            timeout=15)
+        rid = app._REQ_BASE + app._req_seq
+        await app.handle({"callback_id": "cb1", "data": f"ap:{rid}",
+                          "message_id": 99})
+        await asyncio.wait_for(t1, timeout=15)
+    run(go())
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("in 60 minutes" in t for t in texts), texts
+    assert not any("1440" in t for t in texts), texts
+    milk = [r for r in app.store.reminders_upcoming(10)
+            if "milk" in r["text"].lower()]
+    assert len(milk) == 1
+    assert abs(milk[0]["due"] - _time.time() - 3600) < 120
+    srv.stop()
