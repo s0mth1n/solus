@@ -869,6 +869,7 @@ class LLM:
             boosted = False
             max_tokens = cap0
             for attempt in ((0,) if background else (0, 1)):
+                t_call = time.monotonic()
                 try:
                     gate = (self._inflight.setdefault(
                         p.name, asyncio.Semaphore(p.max_inflight))
@@ -967,15 +968,22 @@ class LLM:
                         last_err = e
                         break
                     self._down_reason[p.name] = _req_note(messages, e)
-                    if attempt == 0:
+                    if attempt == 0 and time.monotonic() - t_call < 20:
                         # transient blip: one bounded same-model retry
-                        # (2-5s) before burning a cooldown
+                        # (2-5s) before burning a cooldown. A call that
+                        # already burned long seconds (a hang cut by the
+                        # wall-clock cap) is no blip: the next provider
+                        # is more likely healthy than this model is in
+                        # its next 90s (live dogfood 12-09: a hung z.ai
+                        # attempt retried in place doubled a front stall
+                        # to a 247s answer)
                         await asyncio.sleep(2 + random.random() * 3)
                         continue
                     wait = self._fail(p, "5xx")
                     self._down_reason[p.name] = \
                         f"error {type(e).__name__}"
                     last_err = e
+                    break
                 except _EmptyCompletion as e:
                     # an empty completion from a capped call is the model
                     # spending the cap on reasoning, not a sick provider:

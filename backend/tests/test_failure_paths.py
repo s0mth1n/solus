@@ -440,3 +440,42 @@ def test_loop_freeze_during_drip_dumps_and_recovers(tmp_path, monkeypatch):
         drip.stop()
     body = open(os.path.join(app.cfg.data_dir, "loopdump.log")).read()
     assert "loop stalled" in body and "Current thread" in body
+
+
+def test_hung_call_never_retried_in_place(tmp_path, monkeypatch):
+    """A call that burned long seconds before failing is no blip: the
+    chain advances to the next provider instead of retrying the same
+    model for another capped span (live dogfood 12-09: a hung attempt
+    retried in place doubled a front stall into a 247s answer)."""
+    calls = {"n": 0}
+
+    def hslow(req):
+        calls["n"] += 1
+        clock["off"] += 95.0          # the call burned 95s before dying
+        raise httpx.ConnectError("hung then dropped")
+
+    clock = {"off": 0.0}
+    real_mono = time.monotonic
+    monkeypatch.setattr(L.time, "monotonic",
+                        lambda: real_mono() + clock["off"])
+    llm = make(tmp_path, [hslow, ok("second")])
+    t0 = real_mono()
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert calls["n"] == 1                  # no in-place retry of a hang
+    assert real_mono() - t0 < 10            # no 2-5s retry sleep either
+
+
+def test_fast_blip_still_retries_in_place(tmp_path, monkeypatch):
+    """A failure inside 20s is the transient blip the bounded same-model
+    retry exists for: one retry, then the next provider."""
+    calls = {"n": 0}
+
+    def hblip(req):
+        calls["n"] += 1
+        raise httpx.ConnectError("refused")
+
+    llm = make(tmp_path, [hblip, ok("second")])
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert calls["n"] == 2                  # fast blip: one retry, move on
