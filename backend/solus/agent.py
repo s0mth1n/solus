@@ -9564,6 +9564,15 @@ class Solus:
             first_report: str | None = None
             phone_failed = 0
             progress_id: int | None = None   # Q: one edited progress msg
+            if _RESEARCH_ASK.search(f"{title} {brief}"):
+                # latency: a research ask shows its milestone within a
+                # few seconds, not after the first model and tool round
+                # trip (the worker's first call is the slow one)
+                try:
+                    progress_id = await self._milestone(
+                        "web_search", title, None, task_id=task_id)
+                except Exception:
+                    progress_id = None
             force_reason = None          # set -> tool-free final report
             steps = 0
             last_compact = -99

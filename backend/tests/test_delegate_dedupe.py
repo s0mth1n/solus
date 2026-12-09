@@ -1268,3 +1268,29 @@ def test_roundup_figures_get_an_unverified_note_and_block_note_is_never_sent():
     assert _internal_artifact("/data/out/w1/blocked-reason.md", True)
     assert not _internal_artifact("/data/out/w1/summary.txt", True)
     assert not _internal_artifact("/data/out/w1/3-best-free-apis.txt", True)
+
+
+def test_research_ask_shows_its_milestone_before_the_first_model_turn(tmp_path):
+    """Latency: the "researching" line lands in seconds, not after the
+    worker's first model and tool round trip."""
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}] * 4})
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.delegate("research free llm apis",
+                               "research the 3 best free hosted llm apis",
+                               origin=5)
+            for _ in range(400):
+                if any("researching" in t for t in _texts(app)):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no milestone: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    lines = [t for t in _texts(app) if t.endswith("researching")]
+    assert len(lines) == 1, app.tg.sent
+    assert _texts(app)[0].endswith("researching"), app.tg.sent
