@@ -651,3 +651,34 @@ def test_text_tool_call_parsing():
                            {"set_reminder"}) is None
     assert _text_tool_call('call **me** back (set_reminder)',
                            {"set_reminder"}) is None
+
+
+def test_bare_link_is_saved_not_shrugged_off(tmp_path):
+    """BC-33 (captest15): a shared link with "u know what to do" got
+    "Classic." - nothing saved, nothing asked. His rule: a bare link is
+    saved to notes, deeper analysis only on an explicit ask."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "Classic."}]})
+    run(app._plain_command(
+        "https://www.youtube.com/watch?v=abc123 u know what to do",
+        {"message_id": 1}))
+    srv.stop()
+    out = app.tg.sent[-1][1]
+    assert out.startswith("Saved")
+    assert "youtube.com/watch?v=abc123" in out
+    rows = app.store.db.execute(
+        "SELECT kind, text FROM memory WHERE superseded_by IS NULL"
+    ).fetchall()
+    assert any(r["kind"] == "note"
+               and "youtube.com/watch?v=abc123" in r["text"] for r in rows)
+    assert srv.requests == []          # the model was never asked
+
+
+def test_a_link_with_an_ask_is_not_filed_away(tmp_path):
+    """The save-on-sight path never swallows a request for work: a link
+    with an explicit ask goes to the model."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "Here is the gist."}]})
+    handled = run(app._plain_command(
+        "summarize this https://example.com/a", {"message_id": 1}))
+    srv.stop()
+    assert handled is False
+    assert app.tg.sent == []

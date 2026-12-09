@@ -5229,6 +5229,22 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        link = _bare_link(text)
+        if link and not item.get("document_file_id"):
+            # BC-33 (captest15): a shared link with "u know what to do"
+            # got "Classic." - nothing saved, nothing asked. His rule
+            # (docs/BEHAVIOUR-FROM-CHATS.md): saved to notes by default,
+            # deeper analysis only on an explicit ask.
+            mid = item.get("message_id")
+            self.store.remember("note", "link: " + link, source="chat",
+                                trust="owner", source_message_id=mid)
+            line = "Saved - " + _clip(
+                re.sub(r"^https?://(?:www\.)?", "", link), 60)
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self.tg.send(line, reply_to=mid)
+            self.trace("link_saved", url=link[:60])
+            return True
         medit = _NOTE_EDIT.match(text)
         if medit:
             # BC-06 (captest15): "remove the beta one" after a dictated
@@ -10692,6 +10708,33 @@ working please everything doing that this now thing job actually wait hold hey n
 _APPOINTMENT_WORDS = frozenset({
     "appointment", "dentist", "doctor", "therapist", "reservation",
     "booking", "flight", "hotel", "table", "haircut", "checkup"})
+_URL_RE = re.compile(r"https?://\S+")
+# words that turn a pasted link into a request for work, so the link is
+# not quietly filed away ("u know what to do" is NOT one of these: his
+# rule is that a bare link is saved, analysis comes on an explicit ask)
+_LINK_ASK = re.compile(
+    r"\b(summar\w*|explain|compare|download|transcribe|translate|read|"
+    r"watch|find|check|open|play|save|add|note|remember|send|forward|"
+    r"upload|analy[sz]e|review|describe|what'?s this|what is this|"
+    r"tell me)\b", re.I)
+
+
+def _bare_link(text: str):
+    """The one URL in a message that carries no ask, else None."""
+    if not text:
+        return None
+    urls = _URL_RE.findall(text)
+    if len(urls) != 1:
+        return None
+    rest = _URL_RE.sub(" ", text)
+    rest = re.sub(r"[^\w\s']", " ", rest).strip()
+    if len(rest.split()) > 6:
+        return None
+    if _LINK_ASK.search(rest):
+        return None
+    return urls[0].rstrip(".,!?)]}'\"")
+
+
 _RESCHED_PLAIN = re.compile(
     r"^\s*(?:move|push|shift|reschedule|change)\s+(?:the\s+|my\s+)?"
     r"([\w][\w .-]*?)\s+(?:one\s+)?to\s+"
