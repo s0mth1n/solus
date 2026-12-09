@@ -3532,6 +3532,7 @@ class Solus:
                     line = _polish_delivery(line, row["title"] if row else "",
                                             bool(files))
             if line:
+                line = _back_file_cause(line, _ask)
                 line = _back_blocked_report(line, _ask)
             if _src:
                 line = f"{line}\nSources: {_src}"
@@ -12332,6 +12333,33 @@ def _back_blocked_report(reply: str, ask: str) -> str:
             f"{service}'s own sign-in page when I hand over, or tell me if "
             "there is a saved login I should use. What is done so far is "
             "saved and I carry on from there.")
+
+
+_FILE_FAIL = re.compile(
+    r"(?i)\b(could not|couldn't|cannot|can't|unable to|did not)\b"
+    r"[^.\n]{0,40}\b(access|read|open|find|locate|reach)\b")
+
+
+def _back_file_cause(reply: str, ask: str) -> str:
+    """IC-K1 (dogfood 12-09): "summarize the file <path>" answered "I
+    could not access q3-final.pdf" with no cause and no next step. The
+    path is on this box, so the cause is a fact, not a guess."""
+    if not reply or not _FILE_FAIL.search(reply):
+        return reply
+    paths = re.findall(r"(?:~|/)[^\s,)'\"]+", ask or "")
+    if not paths:
+        return reply
+    p = os.path.expanduser(paths[0].rstrip(".,;:"))
+    if not os.path.exists(p):
+        cause = f"There is no file at {paths[0].rstrip('.,;:')}."
+    elif not os.access(p, os.R_OK):
+        cause = (f"{paths[0].rstrip('.,;:')} is there but not readable "
+                 "by me.")
+    else:
+        return reply        # it is readable: the reply's own reason stands
+    line = (cause + " Send it here as an attachment, or tell me where it "
+            "is and I will read it from there.")
+    return line if len(reply) < 200 else reply.rstrip() + " " + line
 
 
 def _deliverable_text(path: str) -> str:

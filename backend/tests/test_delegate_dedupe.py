@@ -1409,3 +1409,17 @@ def test_file_grounding_without_a_ledger_names_models_and_roundups(tmp_path):
     out = f.read_text(encoding="utf-8")
     assert "Unverified:" in out and "3.8 Flash" in out
     assert "third-party blogs" in out
+
+
+def test_a_file_that_cannot_be_read_says_why_and_what_next():
+    """IC-K1 (dogfood 12-09): "I could not access q3-final.pdf"."""
+    from solus.agent import _back_file_cause
+    ask = "summarize the file /home/sandbox/reports/q3-final.pdf"
+    out = _back_file_cause("I could not access q3-final.pdf.", ask)
+    assert "There is no file at /home/sandbox/reports/q3-final.pdf" in out
+    assert "attachment" in out
+    # a readable path: the reply's own reason is left alone
+    assert _back_file_cause("I could not read it.", "/etc/hostname") == \
+        "I could not read it."
+    # not a file failure: untouched
+    assert _back_file_cause("Here is the summary.", ask) == "Here is the summary."

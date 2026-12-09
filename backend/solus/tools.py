@@ -1033,8 +1033,18 @@ def _read_file(args, ctx, app):
         return deny
     # 256KB caps the read itself; over the preview budget the helper
     # keeps head and tail with a marker and saves the read to disk
-    with open(p, "r", encoding="utf-8", errors="replace") as f:
-        text = f.read(262144)
+    shown = args.get("path") or p
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(262144)
+    except FileNotFoundError:
+        return (f"error: there is no file at {shown} - that path does not "
+                "exist on this box")
+    except PermissionError:
+        return (f"error: {shown} is there but not readable by me "
+                "(permission denied)")
+    except IsADirectoryError:
+        return f"error: {shown} is a folder, not a file"
     return _bounded_preview(text, 20000, app, "file")
 
 
