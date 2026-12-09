@@ -3457,14 +3457,21 @@ class Solus:
         mid = rec.get("mid")
         if not new or not mid:
             return
-        line = ("Also found on a second look: " + ", ".join(new[:4])
-                + ".")
+        line = ("Also found on a second look: "
+                + ", ".join(_as_shown(f) for f in new[:4]) + ".")
         try:
             await self.tg.edit_message(mid, f"{rec.get('text') or ''}\n\n{line}")
             self.trace("fold_line_added", origin=origin, mid=mid,
                        figs=new[:4])
         except Exception as e:
             self.trace("fold_line_failed", err=type(e).__name__)
+        # the second worker's file is part of its result: a merged sentence
+        # with no document loses exactly what the worker was asked for
+        _files = [p for p in _unique_files(res.get("files") or [])
+                  if p and os.path.exists(p)]
+        if _files:
+            self.trace("fold_files_sent", origin=origin, n=len(_files))
+            await self._deliver_files(_files, origin)
 
     def _resolve_deliverable(self, path: str, tid: int | None) -> str:
         """A file the worker named, as a real path on disk: as given when
@@ -13681,6 +13688,15 @@ def _body_is_empty(title: str, body: str, tid=None, store=None) -> str:
         except Exception:
             pass
     return ""
+
+
+def _as_shown(fig: str) -> str:
+    """A figure the way the rest of the message shows it: a fare of 6965
+    reads 6,965 in the rows, so the fold must not print it bare."""
+    f = str(fig or "").strip()
+    if f.isdigit() and len(f) >= 4:
+        return f"{int(f):,}"
+    return f
 
 
 def _row_problems(text: str, source: str = "") -> list[str]:

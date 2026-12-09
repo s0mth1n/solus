@@ -569,3 +569,33 @@ def test_a_row_whose_sector_is_an_outlier_is_refused(tmp_path):
     srv.stop()
     assert out.startswith("error:") and "invented, not read" in out, out
     assert "1h 05m" in out or "1h 05" in out, out
+
+
+def test_a_folded_result_ships_its_file_and_formats_its_figure(tmp_path):
+    """live 12-09: a folded result's files were never delivered, so a
+    second worker's PDF vanished behind a merged sentence, and the appended
+    figure read 6965 where the whole message says 6,965."""
+    app, srv = make_app(tmp_path, {})
+    first = app.store.task_create("Pune to Delhi flights",
+                                  "flights from pune to delhi", origin_msg=55)
+    second = app.store.task_create("Pune to Delhi cheaper fares",
+                                   "flights from pune to delhi, cheaper",
+                                   origin_msg=55)
+    doc = tmp_path / "out" / "cheaper.pdf"
+    doc.parent.mkdir(parents=True, exist_ok=True)
+    doc.write_bytes(b"%PDF-1.3\n" + b"x" * 900)
+
+    async def go():
+        await app._deliver({"ok": True, "task_id": first,
+                            "text": "6E 521 departs 08:30 for Rs 7,481."})
+        await app._deliver({"ok": True, "task_id": second, "files": [str(doc)],
+                            "text": "A cheaper one exists at Rs 6965."})
+
+    asyncio.run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    edits = [b for k, b in app.tg.sent if k == "edit"]
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert any("Also found on a second look" in b for b in edits), app.tg.sent
+    assert any("6,965" in b for b in edits), edits
+    assert not any("6965" in b for b in edits), edits
+    assert docs, app.tg.sent
