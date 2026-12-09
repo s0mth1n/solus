@@ -7682,3 +7682,26 @@ def test_save_request_phrased_as_question_still_writes(tmp_path):
                                  msg_id=2))
     assert a.store.db.execute(
         "SELECT COUNT(*) c FROM memory").fetchone()["c"] == 1
+
+
+def test_unreachable_fetch_fails_plainly_within_the_deadline(tmp_path,
+                                                             monkeypatch):
+    """N3 (captest13): a fetch of an unreachable host never produced a
+    result or a failure in ~15 min. One wall-clock deadline ends it with a
+    plain error the model can act on."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+
+    async def hang(url, timeout=15):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(tools, "_get_with_retry", hang)
+    monkeypatch.setattr(tools, "_FETCH_DEADLINE", 0.2)
+    ctx = tools.ToolContext(app.cfg, app.store)
+    t0 = time.time()
+    out = run(tools.run_tool("web_fetch", {"url": "http://10.255.255.1/x"},
+                             ctx, app=app))
+    dt = time.time() - t0
+    srv.stop()
+    assert "did not answer within" in out
+    assert dt < 5

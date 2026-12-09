@@ -1596,6 +1596,9 @@ async def _web_search_inner(args, ctx, app):
     return prefix + res
 
 
+_FETCH_DEADLINE = 45.0          # whole call, retries included
+
+
 async def _web_fetch(args, ctx, app):
     from . import netpolicy
     why = netpolicy.blocked(args.get("url", ""))
@@ -1605,7 +1608,18 @@ async def _web_fetch(args, ctx, app):
         ctx.searches = getattr(ctx, "searches", 0) + 1
         ctx.fetches = getattr(ctx, "fetches", 0) + 1
     try:
-        r = await _get_with_retry(args["url"], timeout=40)
+        # N3 (captest13): an unreachable host hung the fetch for ~15 min -
+        # httpx's read timeout never trips on a host that drips bytes, and
+        # the retries stack on top. One wall-clock deadline ends the call
+        # with a plain failure instead of a silent wait.
+        r = await asyncio.wait_for(
+            _get_with_retry(args["url"], timeout=40),
+            timeout=_FETCH_DEADLINE)
+    except (asyncio.TimeoutError, TimeoutError):
+        return (f"error: that page did not answer within "
+                f"{int(_FETCH_DEADLINE)}s - the host is unreachable or too "
+                "slow. Do not retry it; use another source or say plainly "
+                "that you could not check it.")
     except _NET_ERRORS as e:
         return (f"error: could not reach that page ({type(e).__name__}). "
                 "Do not install anything; try another source or report it.")
