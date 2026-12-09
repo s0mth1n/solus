@@ -237,3 +237,39 @@ def test_a_pdf_write_with_no_renderer_falls_back_to_txt(
     assert out.startswith("wrote out/report.txt"), out
     assert "as text" in out, out
     assert any(p.endswith("report.txt") for p in ctx.files), ctx.files
+
+
+def test_a_document_may_not_state_figures_the_task_never_read(tmp_path):
+    """live 12-09: a pdf priced 29,650 on a route every other run put at
+    7,219-8,097, built from a mis-read table. The rows are the source."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pune delhi",
+                   "text": "- Pune to Delhi flights: 6E 521 departs 08:30, "
+                           "fares from Rs 4,999"}]
+    bad = tools._pdf({"title": "Pune to Delhi", "filename": "pd.pdf",
+                      "body": "6E 521 departs 08:30 for Rs 29,650."},
+                     ctx, app)
+    srv.stop()
+    assert bad.startswith("error:") and "29650" in bad, bad
+    assert not (tmp_path / "out" / "pd.pdf").exists()
+    # the same document with the rows' own figures builds
+    app2, srv2 = make_app(tmp_path / "b", {})
+    tid2 = app2.store.task_create("Pune to Delhi flights",
+                                  "flights from pune to delhi, as a pdf")
+    ctx2 = tools.ToolContext(app2.cfg, app2.store)
+    ctx2.task_id = tid2
+    ctx2.searches = 1
+    ctx2.ledger = [{"id": 1, "kind": "web_search", "place": "pune delhi",
+                    "text": "- Pune to Delhi flights: 6E 521 departs 08:30, "
+                            "fares from Rs 4,999"}]
+    ok = tools._pdf({"title": "Pune to Delhi", "filename": "pd2.pdf",
+                     "body": "6E 521 departs 08:30 for Rs 4,999."},
+                    ctx2, app2)
+    srv2.stop()
+    assert ok.startswith("built "), ok

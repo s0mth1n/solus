@@ -2105,6 +2105,24 @@ def _pdf(args, ctx, app):
                 "that it is text rather than a pdf. Do not look for a "
                 "renderer in the shell.")
     body = args["body"]
+    from .agent import _absent_from as _absent
+    _led = [e for e in (getattr(ctx, "ledger", None) or [])
+            if isinstance(e, dict)]
+    _src = "\n".join(str(e.get("text") or "") for e in _led)
+    if _src.strip() and not getattr(ctx, "doc_figures_bounced", False):
+        _absent_n = _absent(body, _src)
+        if _absent_n:
+            # the document's own figures, not just the answer's: a pdf
+            # priced 29,650 on a route every other run put at 7,219-8,097
+            # was assembled from a mis-read table (live 12-09)
+            ctx.doc_figures_bounced = True
+            ctx.trace("doc_figures_unread", n=len(_absent_n),
+                      head=_absent_n[:6])
+            return ("error: this document states figures that are not in "
+                    "anything this task read: " + ", ".join(_absent_n[:6])
+                    + ". Every flight number, time and fare in it must come "
+                    "from a page or a search result you actually read. Fix "
+                    "those and build it again, or leave them out.")
     coded = _coded_list(ctx, body, True)
     if coded:
         body = coded
