@@ -2469,3 +2469,24 @@ def test_a_flight_ask_with_no_origin_never_searches(tmp_path, monkeypatch):
     srv.stop()
     assert called == ["web_search"], called
     assert "no city he is flying from" in out, out
+
+
+def test_a_count_of_running_tasks_is_replaced_with_their_names(tmp_path):
+    """live 12-09: "Both tasks are now running." tells him a number, not
+    the work. Bounded both ways: a count above one, a running verb, and
+    two real tasks to name."""
+    app, srv = make_app(tmp_path, [])
+    app._start_worker = lambda *a, **k: None
+    run(app.delegate("Goa PDF", "the goa pdf", origin=11))
+    run(app.delegate("Flight list", "the flight list", origin=12))
+    out = app._back_running_names("Both tasks are now running.")
+    # negatives: ordinary sentences about work are untouched
+    for keep in ("3 tasks finished while you were out.",
+                 "two tasks are queued",
+                 "both files were processed",
+                 "1 task is running.",
+                 "Two tasks are running: the Goa PDF and the flight list."):
+        assert app._back_running_names(keep) == keep, keep
+    srv.stop()
+    assert "Goa PDF" in out and "Flight list" in out, out
+    assert "Both tasks" not in out, out

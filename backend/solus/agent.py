@@ -3576,6 +3576,30 @@ class Solus:
             # sweep re-delivers the result once
             self.store.task_mark_delivered(tid)
 
+    def _back_running_names(self, reply: str) -> str:
+        """A line that counts running tasks instead of naming them says
+        nothing he can act on ("Both tasks are now running."). It is
+        replaced with the titles of the tasks that really are running.
+        Bounded both ways: only a count above one, only a running verb,
+        and only when two or more tasks exist to name - so "3 tasks
+        finished while you were out", "two tasks are queued", "both files
+        were processed" and "1 task is running" are all left alone."""
+        m = _RUNNING_COUNT.search(reply or "")
+        if not m:
+            return reply
+        if _count_word(m.group(1)) < 2:
+            return reply
+        if ":" in m.group(0):
+            return reply          # it already names them
+        try:
+            names = [t["title"] for t in self.store.running_tasks()]
+        except Exception:
+            return reply
+        if len(names) < 2:
+            return reply
+        line = "Running: " + " and ".join(names[:3]) + "."
+        return reply[:m.start()] + line + reply[m.end():]
+
     def _back_verify_line(self, reply: str) -> str:
         """A reply that quotes a fare or a figure says how it knows
         (IC-L2, dogfood 12-09: Delhi essays carried airlines and fares with
@@ -7544,6 +7568,7 @@ class Solus:
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
                 reply = self._back_flight_origin(reply, text)
+                reply = self._back_running_names(reply)
                 reply = self._back_verify_line(reply)
                 reply = self._back_unverified_limits(reply)
                 reply = self._back_expired_offers(reply)
@@ -14858,6 +14883,25 @@ _KNOWN_AIRPORTS = frozenset(
     "LAX ORD SEA BOS IAD DCA ATL DFW DEN LAS MIA YYZ YVR LHR LGW CDG FRA AMS "
     "DUB MAD BCN FCO DXB AUH DOH SIN HKG NRT HND ICN BKK KUL SYD MEL AKL CPT "
     "JNB NBO CAI".split())
+
+
+_RUNNING_COUNT = re.compile(
+    r"(?i)\b(both|two|three|four|five|several|all|\d+)\s+"
+    r"(?:of\s+(?:the|your)\s+)?tasks?\b[^.\n]{0,40}?"
+    r"\b(?:are|is)\s+(?:now\s+)?(?:running|underway|in progress)\b"
+    r"[^.\n]*\.?")
+
+
+def _count_word(w: str) -> int:
+    """The number a count word stands for, 0 when it is not a count."""
+    n = {"both": 2, "two": 2, "three": 3, "four": 4, "five": 5,
+         "several": 3, "all": 2}.get((w or "").lower())
+    if n is not None:
+        return n
+    try:
+        return int(w)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _no_origin_flight(text: str, store=None) -> bool:
