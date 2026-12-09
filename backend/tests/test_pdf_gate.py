@@ -835,3 +835,22 @@ def test_a_text_file_is_not_a_route_around_the_table_rules(tmp_path):
                            ctx2, app)
     srv.stop()
     assert ok.startswith("wrote "), ok
+
+
+def test_every_outgoing_string_passes_one_choke_point():
+    """live 12-09/10: the pronoun rule held on the delivery path while the
+    status path sent "that, researching", the semicolon line came from
+    another path again, and internal markers reached a document. The rules
+    now live where every string leaves."""
+    from solus.telegram import outgoing_text
+    assert outgoing_text("that, researching") == "Researching"
+    assert outgoing_text("That, done.") == "Done."
+    assert outgoing_text("**Compiled** options departing") == \
+        "Compiled options departing"
+    assert outgoing_text("STATUS: DONE\n6E 521 at 08:30 for Rs 7,481.") == \
+        "6E 521 at 08:30 for Rs 7,481."
+    assert outgoing_text("Still on it - find flights; Flights Pune PDF.") == \
+        "Still on it - find flights. Flights Pune PDF."
+    # a normal sentence is untouched
+    assert outgoing_text("6E 521 departs 08:30 for Rs 7,481.") == \
+        "6E 521 departs 08:30 for Rs 7,481."

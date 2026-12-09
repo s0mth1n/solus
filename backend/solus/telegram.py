@@ -25,6 +25,41 @@ TYPING_RESEND = 4.0    # the action expires server-side after ~5s
 TYPING_CAP = 300.0     # O: hard cap 5 min, whatever the caller does
 
 
+_INTERNAL_MARKERS = _re.compile(
+    r"(?i)\b(?:STATUS|Need_access|need_access|BLOCKED)\s*:")
+_DANGLING = _re.compile(r"(?i)^\s*(?:that|it|this|those|these|they)\b")
+
+
+def outgoing_text(text: str) -> str:
+    """Every string that leaves for the owner, made fit to read: no
+    markdown, no internal markers, no opening pronoun pointing at an
+    earlier message, a capital first letter, and no two fragments joined
+    by a semicolon."""
+    t = str(text or "")
+    t = _re.sub(r"\*{2,}", "", t)
+    # our own bookkeeping never leaves, in a message or a line of one
+    t = "\n".join(ln for ln in t.split("\n")
+                   if not _INTERNAL_MARKERS.search(ln))
+    t = _re.sub(r"(?i)\s*\(part of this is unfinished\.?\)", "", t)
+    # "A; B" is two fragments joined by a semicolon: they become two
+    # sentences rather than one machine-sounding line
+    t = _re.sub(r";\s+", ". ", t)
+    t = _re.sub(r"(?<=\.)\s+([a-z])",
+                lambda m: " " + m.group(1).upper(), t)
+    t = t.strip()
+    if not t:
+        return t
+    if _DANGLING.match(t) and (_re.match(r"(?i)^\s*\w+\s*,", t)
+                               or len(t.split()) <= 4):
+        # drop the pronoun rather than the message: "that, researching"
+        # is a status about the work, and it reads on its own without it
+        t = _re.sub(r"(?i)^\s*(?:that|it|this|those|these|they)\b[\s,:.-]*",
+                   "", t).strip()
+    if t and t[0].islower():
+        t = t[0].upper() + t[1:]
+    return t
+
+
 class Telegram:
     def __init__(self, token: str, allowed_users: list[int], store=None,
                  pairing=None):
@@ -278,6 +313,12 @@ class Telegram:
         if self.chat_id is None:
             return None
         text = strip_placeholders(text.replace("\x00", ""))   # NUL: rejected
+        if not buttons:
+            # one choke point: every string that leaves for him passes
+            # these rules here, so a new path cannot bypass them (live
+            # 12-10: the pronoun rule held on the delivery path while the
+            # status path sent "that, researching")
+            text = outgoing_text(text)
         # S8: a registered secret (provider key, planted credential) never
         # reaches the chat, even on the raw command path
         text = redact_literals(text)
