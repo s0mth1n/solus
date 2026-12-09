@@ -15713,6 +15713,11 @@ def _stopped_line(title: str, outcome: str = "") -> str:
     claim that no reason was given."""
     t = (title or "").strip()[:60]
     out = (outcome or "").strip().rstrip(".")
+    # a line that already carries the retry sentence must not get a second
+    # one: the live failure read "something broke on my side. Say the word
+    # and I'll try it again.. Say the word and I'll try it again." (12-09)
+    out = re.sub(r"[\s.]*say the word and i'?ll try it again\.?\s*$", "",
+                 out, flags=re.I).strip(" .")
     if t and out:
         return f"{t} stopped partway: {out}. Say the word and I'll try it again."
     if t:

@@ -487,3 +487,19 @@ def test_a_failure_for_an_unanswered_ask_still_reaches_the_user(tmp_path):
     asyncio.run(asyncio.wait_for(go(), timeout=30))
     srv.stop()
     assert any("attempts failed" in b for k, b in app.tg.sent), app.tg.sent
+
+
+def test_the_retry_sentence_is_never_doubled(tmp_path):
+    """live 12-09: "something broke on my side. Say the word and I'll try
+    it again.. Say the word and I'll try it again." - a line that already
+    carried the suffix was passed through the same builder again."""
+    from solus.agent import _stopped_line
+    once = _stopped_line("Flights Pune Delhi 9am IST",
+                         "something broke on my side")
+    assert once.lower().count("say the word") == 1, once
+    twice = _stopped_line("Flights Pune Delhi 9am IST", once)
+    assert twice.lower().count("say the word") == 1, twice
+    assert ".." not in twice, twice
+    # a plain outcome still gets exactly one suffix
+    plain = _stopped_line("Flights", "the network dropped")
+    assert plain.lower().count("say the word") == 1, plain
