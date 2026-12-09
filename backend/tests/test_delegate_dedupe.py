@@ -823,3 +823,22 @@ def test_a_rate_limit_claim_without_a_search_is_not_sent(tmp_path):
     app._searched_this_turn = True
     assert app._back_unverified_limits(
         "Groq's quota resets monthly.") == "Groq's quota resets monthly."
+
+
+def test_a_which_is_best_ask_goes_to_a_pick_shaped_task(tmp_path):
+    """BC-09 (dogfood 12-09): "which free llm tier is best for me" got a
+    five-item menu from the small front model. A comparison ask goes to a
+    worker with a pick-shaped brief, and a hosted-tier ask rules local
+    runtimes out."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    run(app._plain_command("which free llm tier is best for me",
+                           {"message_id": 1}))
+    srv.stop()
+    out = app.tg.sent[-1][1]
+    assert "one pick" in out and "?" not in out
+    rows = app.store.db.execute("SELECT brief FROM tasks").fetchall()
+    assert rows
+    brief = rows[0]["brief"]
+    assert "ONE named pick" in brief
+    assert "Ollama" in brief and "out of scope" in brief
+    assert "web_search" in brief

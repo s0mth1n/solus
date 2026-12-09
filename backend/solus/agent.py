@@ -5280,6 +5280,28 @@ class Solus:
             await self.tg.send(line, reply_to=mid)
             self.trace("link_saved", url=link[:60])
             return True
+        if _REC_ASK.search(text) and not item.get("document_file_id") \
+                and not item.get("photo_file_id") \
+                and not self._pre_dup(text, item.get("message_id")):
+            # BC-09 (dogfood 12-09): "which free llm tier is best for me"
+            # got a five-item menu ending on a question. A comparison ask
+            # goes to a worker on a stronger model with a pick-shaped
+            # brief; the front only relays.
+            mid = item.get("message_id")
+            brief = _REC_BRIEF + ("\n\nHis question: " + text)
+            if _HOSTED_ASK.search(text):
+                brief += _HOSTED_RULE
+            self.store.add_message(CHAT_SESSION, "user", text)
+            line = "Checking which one is best - one pick, coming up."
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self.tg.send(line, reply_to=mid)
+            try:
+                await self.delegate(_clean_title(_title_from(text)), brief,
+                                    origin=mid)
+                self.trace("rec_ask_delegated", text=text[:60])
+            except Exception as e:
+                self.trace("rec_ask_delegate_failed", err=str(e)[:80])
+            return True
         medit = _NOTE_EDIT.match(text)
         if medit:
             # BC-06 (captest15): "remove the beta one" after a dictated
@@ -10960,6 +10982,29 @@ working please everything doing that this now thing job actually wait hold hey n
 _APPOINTMENT_WORDS = frozenset({
     "appointment", "dentist", "doctor", "therapist", "reservation",
     "booking", "flight", "hotel", "table", "haircut", "checkup"})
+# a comparison/recommendation ask needs an ANSWER with one pick, not a
+# menu from the small front model (parent ruling 12-09: the model that can
+# answer is the one that answers, the front only relays)
+_REC_ASK = re.compile(
+    r"\bwhich\b[^?.!]{0,60}?\b(?:is|are|would be)?\s*(?:the\s+)?"
+    r"(?:best|better|cheapest|fastest|top|most\s+\w+)\b"
+    r"|\bwhat(?:'s| is)\s+the\s+(?:best|cheapest|fastest|top)\b"
+    r"|\bwhich\s+(?:one\s+)?should\s+i\b",
+    re.I)
+_HOSTED_ASK = re.compile(
+    r"\b(hosted|api|api key|tier|free tier|subscription|saas|cloud)\b",
+    re.I)
+_REC_BRIEF = (
+    "Answer his question with ONE named pick in the first sentence, then "
+    "at most two short lines on why. Every name, tier, limit or price must "
+    "come from a web_search or web_fetch in this run; say plainly what you "
+    "could not check. No menu and no clarifying question: if a detail is "
+    "missing, take the sensible reading and say which.")
+_HOSTED_RULE = (
+    " This is a hosted service, tier or API question: local runtimes that "
+    "run on his own machine (Ollama, LM Studio, llama.cpp) are out of scope "
+    "and must not appear anywhere in the answer.")
+
 _URL_RE = re.compile(r"https?://\S+")
 # words that turn a pasted link into a request for work, so the link is
 # not quietly filed away ("u know what to do" is NOT one of these: his
