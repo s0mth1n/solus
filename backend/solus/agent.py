@@ -13683,6 +13683,48 @@ def _clock_value(raw: str) -> str:
     return f"{h}:{mi}"
 
 
+def _ask_times(text: str) -> list[str]:
+    """Every clock time an ask names, in the form the document prints.
+    An ask written "9:30" with no am or pm names one of two hours and
+    both are admitted, because the ask's hour is the most important hour
+    in the document and it must never be the one that goes missing (live
+    12-10)."""
+    out: list[str] = []
+    src = text or ""
+    for h, mi, ap in re.findall(
+            r"(?i)\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", src):
+        n = int(h) % 12 + (12 if ap.lower() == "pm" else 0)
+        v = f"{n}:{mi or '00'}"
+        if v not in out:
+            out.append(v)
+    rest = re.sub(r"(?i)\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", " ", src)
+    for h, mi in re.findall(r"\b(\d{1,2}):(\d{2})\b", rest):
+        for n in (int(h) % 24, (int(h) + 12) % 24):
+            v = f"{n}:{mi}"
+            if v not in out:
+                out.append(v)
+    return out
+
+
+def _derived_times(source: str) -> list[str]:
+    """Clock times a read row derives by arithmetic: departure plus its
+    duration, and arrival minus its duration. A figure is admissible when
+    it was read or when it is arithmetic on two read figures of the same
+    row, and the second case is exactly how a computed arrival reaches a
+    document (live 12-10: a guard refused 12:30 and 8:15, both computed)."""
+    out: list[str] = []
+    for ln in (source or "").splitlines():
+        ts = [(int(h) * 60 + int(mi)) for h, mi in _ROW_TIME.findall(ln)]
+        dur = _row_duration(ln)
+        if len(ts) < 2 or dur is None:
+            continue
+        for mins in ((ts[0] + dur) % 1440, (ts[1] - dur) % 1440):
+            v = f"{mins // 60}:{mins % 60:02d}"
+            if v not in out:
+                out.append(v)
+    return out
+
+
 def _doc_numbers(text: str) -> list[str]:
     """Every number a surface states that the owner could repeat to
     someone: fares, flight numbers, clock times and sector lengths. The
@@ -14181,6 +14223,9 @@ def _absent_from(text: str, source: str, money_only: bool = False) -> list[str]:
     src = re.sub(r"\s+", "", (source or "").lower())
     _nums = _money_and_flights if money_only else _doc_numbers
     src_nums = set(_nums(source))
+    if not money_only:
+        # arithmetic on two read figures of one row is admissibility too
+        src_nums |= set(_derived_times(source))
     out = []
     for v in _nums(text):
         if v in src_nums:

@@ -2230,12 +2230,8 @@ def _pdf(args, ctx, app):
         # the ask's own words are allowed: a document that says honestly
         # "no flights depart exactly at 9:00 AM IST" names the hour he
         # asked for, and that hour is in no row by definition (live 12-09)
-        _ask_hours = []
-        for _h, _mi, _ap in re.findall(
-                r"(?i)\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b",
-                f"{brief or ''} {args.get('title') or ''}"):
-            _n = int(_h) % 12 + (12 if _ap.lower() == "pm" else 0)
-            _ask_hours.append(f"{_n}:{_mi or '00'}")
+        from .agent import _ask_times as _askt
+        _ask_hours = _askt(f"{brief or ''} {args.get('title') or ''}")
         _ask_src = "\n".join([_src, brief or "", " ".join(_ask_hours)])
         # money and flight numbers only: a clock time is the row model's
         # to verify, and counting it refused every flight document (live

@@ -51,9 +51,17 @@ def _mc(doc, *args, **kwargs):
 
 
 def _strip_md(text: str) -> str:
-    """Tables and fixed cells can't render markdown; strip the markers."""
-    return re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2),
-                  text)
+    """Tables and fixed cells can't render markdown; strip the markers.
+    Single emphasis is stripped too: "_Fetched: 10 Dec 2026_" reached the
+    page with its underscores intact (live 12-10). A lone asterisk is a
+    footnote mark with no footnote, so it goes as well - a mark that
+    refers to nothing must never be emitted (live 12-10: a column header
+    read "Flight Number*")."""
+    out = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2),
+                 text)
+    out = re.sub(r"(?<![\w*])\*([^*\n]+?)\*(?![\w*])", r"\1", out)
+    out = re.sub(r"(?<![\w_])_([^_\n]+?)_(?![\w_])", r"\1", out)
+    return out.replace("*", "")
 
 
 def _plain_if_unbalanced(line: str) -> str:
@@ -62,7 +70,13 @@ def _plain_if_unbalanced(line: str) -> str:
     disclaimer reached the page as "**Prices are ...**" (live 12-10).
     When they do not pair, print the words and drop the markers."""
     if line.count("**") % 2 or line.count("__") % 2:
-        return _strip_md(line).replace("**", "").replace("__", "")
+        return _strip_md(line)
+    if re.search(r"(?<![\w_])_[^_\n]+?_(?![\w_])", line) or \
+            re.search(r"(?<![\w*])\*[^*\n]+?\*(?![\w*])", line):
+        # single emphasis: the converter renders only paired double
+        # markers, so this would print its markers ("_Fetched: 10 Dec
+        # 2026_" reached the page that way, live 12-10)
+        return _strip_md(line)
     return line
 
 

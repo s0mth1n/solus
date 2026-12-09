@@ -8155,6 +8155,20 @@ def test_unbalanced_emphasis_prints_its_words_not_its_markers(tmp_path):
                          capture_output=True, text=True).stdout
     assert "*" not in txt, txt
     assert "Prices are subject to change" in txt
+    # single emphasis and a footnote mark with no footnote are markers too:
+    # "_Fetched: 10 Dec 2026_" and a "Flight Number*" header both reached
+    # the page with their markers intact (live 12-10)
+    out2 = str(tmp_path / "e.pdf")
+    docgen.build_pdf("T", "_Fetched: 10 Dec 2026_\n\n"
+                     "| Flight Number* | Fare |\n|---|---|\n"
+                     "| 6E 6431 | 12,273 |\n\n"
+                     "The file is flights_pune.pdf, unchanged.\n",
+                     out2, log=lambda *a: None)
+    txt2 = subprocess.run(["pdftotext", "-layout", out2, "-"],
+                          capture_output=True, text=True).stdout
+    assert "Fetched: 10 Dec 2026" in txt2 and "_Fetched" not in txt2, txt2
+    assert "Flight Number" in txt2 and "Number*" not in txt2, txt2
+    assert "flights_pune.pdf" in txt2      # an underscore inside a name stays
 
 
 def test_the_document_figure_check_counts_money_not_clock_times(tmp_path):
@@ -8214,3 +8228,27 @@ def test_the_last_bounce_says_it_is_the_last(tmp_path):
     # the third call builds: the cap never costs the document
     assert not tools._pdf(args, ctx, app).startswith("error")
     srv.stop()
+
+
+def test_an_ask_written_without_am_or_pm_still_names_its_hour():
+    """an ask written "9:30" with no am or pm contributed no ask hour at
+    all, so the guard whitelisted only whatever the source printed. The
+    ask's hour is the most important hour in the document."""
+    from solus.agent import _ask_times
+    assert _ask_times("flights at 9am IST") == ["9:00"]
+    assert _ask_times("flights at 9:30 pm") == ["21:30"]
+    # no am/pm: both readings are the ask's, and neither may be refused
+    assert _ask_times("flights at 9:30") == ["9:30", "21:30"]
+
+
+def test_a_computed_figure_is_admissible_and_an_invented_one_is_not():
+    """Owner decision 12-10: a figure is admissible if it was read, or if
+    it is derivable by arithmetic from two read figures on the same row.
+    The guard refused a document over 12:30 and 8:15, both computed."""
+    from solus.agent import _absent_from
+    src = "IndiGo 6E 6431 06:00 08:15 2h 15m Rs 12,273"
+    assert _absent_from("departs 06:00", src) == []
+    assert _absent_from("arrives 08:15", src) == []
+    # arithmetic from the row's own two fields, not a whitelist of times
+    assert _absent_from("arrives 08:15 after 2h 15m", src) == []
+    assert _absent_from("arrives 09:47", src) == ["9:47"]
