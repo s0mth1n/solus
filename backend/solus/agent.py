@@ -3531,6 +3531,8 @@ class Solus:
                 else:
                     line = _polish_delivery(line, row["title"] if row else "",
                                             bool(files))
+            if line:
+                line = _back_blocked_report(line, _ask)
             if _src:
                 line = f"{line}\nSources: {_src}"
             cav = res.get("caveat") or _caveat(res["text"])
@@ -3559,15 +3561,13 @@ class Solus:
     def _ground_deliverable(self, path: str, task_id) -> None:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
-        summary listed "Gemini 4 Hydrogen", "3.8 Flash" and "Qwen 3.8
-        27B" - names in nothing the job read). A figure or name that
-        appears in no source is named as unverified in the file itself,
-        and a roundup-only run says where its figures came from."""
+        summary listed "Gemini 3.8 Flash" and two blog sources). Works
+        without a ledger too: with nothing read, every model name and
+        version in the file is unverified, and a file whose own sources
+        are all blogs or roundups says so."""
         if not path or not str(path).lower().endswith((".txt", ".md", ".csv")):
             return
         led = (self.__dict__.get("_ledger_keep") or {}).get(task_id) or []
-        if not led:
-            return
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read(200000)
@@ -3575,16 +3575,31 @@ class Solus:
             return
         if not text.strip():
             return
-        gaps, srcs = _ground(text, led)
-        gaps = gaps + [g for g in _name_gaps(text, led) if g not in gaps]
         notes = []
-        if gaps and "unverified" not in text.lower():
-            notes.append("Unverified: " + ", ".join(gaps[:8])
-                         + " - not found in anything this job read.")
-        if srcs and all(_AGGREGATOR_HINT.search(u) for u in srcs) \
-                and "roundup" not in text.lower():
-            notes.append("These figures come from third-party roundups, "
-                         "not the provider's own docs.")
+        low = text.lower()
+        if "unverified" not in low:
+            if led:
+                gaps, srcs = _ground(text, led)
+                gaps = gaps + [g for g in _name_gaps(text, led)
+                               if g not in gaps]
+            else:
+                gaps, srcs = [], []
+                for m in _MODEL_TOKEN.finditer(text):
+                    tok = m.group(0).strip()
+                    if len(tok) >= 4 and tok not in gaps:
+                        gaps.append(tok)
+                for m in _MODEL_SLUG.finditer(text):
+                    tok = m.group(0).strip()
+                    if tok not in gaps:
+                        gaps.append(tok)
+            if gaps:
+                notes.append("Unverified: " + ", ".join(gaps[:8])
+                             + " - not found in anything this job read.")
+            urls = srcs or re.findall(r"https?://[^\s)\]>\"'<]+", text)
+            if urls and all(_AGGREGATOR_HINT.search(u) or _BLOG_HINT.search(u)
+                            for u in urls):
+                notes.append("These figures come from third-party blogs and "
+                             "roundups, not the provider's own docs.")
         if not notes:
             return
         try:
@@ -3592,7 +3607,7 @@ class Solus:
                 fh.write("\n\n" + "\n".join(notes) + "\n")
         except OSError:
             return
-        self.trace("deliverable_grounded", id=task_id, gaps=len(gaps))
+        self.trace("deliverable_grounded", id=task_id, notes=len(notes))
 
     async def _deliver_files(self, paths, reply_to) -> None:
         """Send finished files: consecutive photos go as one album (Telegram
@@ -12219,6 +12234,14 @@ _MODEL_TOKEN = re.compile(
     r"haiku|sonnet|opus)\b")
 
 
+_MODEL_SLUG = re.compile(r"(?i)\b[a-z0-9][\w.-]{1,30}/[a-z0-9][\w.-]{1,40}"
+                         r"(?::[a-z0-9][\w.-]{1,20})?")
+_BLOG_HINT = re.compile(
+    r"(?i)(blog|medium\.com|dev\.to|reddit|substack|wordpress|blogspot|"
+    r"hashnode|ghost\.io|tumblr|quora|linkedin|news|roundup|review|top-?\d|"
+    r"best-?\w*|free-?\w*|gist\.github|github\.io)")
+
+
 def _name_gaps(text: str, ledger: list) -> list[str]:
     """Model names and version tags in the answer that appear nowhere in
     anything read this turn. "Gemini 4 Hydrogen" and "3.8 Flash" are the
@@ -12279,6 +12302,36 @@ def _file_fallback(text: str) -> tuple:
         return "done", t + ("\n(I couldn't put that in a file, so it's "
                             "here in the message.)")
     return "failed", "no file was produced"
+
+
+_INTERNAL_LABEL = re.compile(
+    r"(?:need[ _]?access|blocked[ _]?reason|status|blocked|access)\s*:"
+    r"|\bneed_access\b|\baccess_missing\b", re.I)
+_POLICY_CLAIM = re.compile(
+    r"(?i)[^.!?\n]*\b(?:violate|violates|against|breach)\b[^.!?\n]*"
+    r"\b(?:security polic\w*|polic(?:y|ies)|terms of service)\b"
+    r"[^.!?\n]*[.!?]?")
+
+
+def _back_blocked_report(reply: str, ask: str) -> str:
+    """A worker's blocked report is relayed verbatim: an internal label
+    ("Need_access:"), no login named, and a "would violate security
+    policies" claim reached him (dogfood 12-09 q1-2bc). Render it: which
+    login, and how to hand it over without pasting it in chat."""
+    if not reply:
+        return reply
+    stripped = _POLICY_CLAIM.sub("", reply).strip()
+    if not (_INTERNAL_LABEL.search(reply) or _BLOCKED_WORD.search(reply)
+            or stripped != reply.strip()):
+        return reply
+    label = _access_label_from(ask) or _access_label_from(reply)
+    if not label:
+        return stripped or reply     # nothing named: keep the honest text
+    service = re.sub(r"(?i)\s*log ?in$", "", label).strip()
+    return (f"I need your {service} login to do that. Type it on the "
+            f"{service}'s own sign-in page when I hand over, or tell me if "
+            "there is a saved login I should use. What is done so far is "
+            "saved and I carry on from there.")
 
 
 def _deliverable_text(path: str) -> str:

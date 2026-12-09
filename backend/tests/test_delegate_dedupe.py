@@ -1370,3 +1370,42 @@ def test_a_bounce_resumes_from_the_saved_tree(tmp_path):
     srv.stop()
     assert "worker_no_file_retry" in events, events
     assert "task_resumed_ckpt" in events, events
+
+
+def test_blocked_report_is_rendered_not_relayed_verbatim():
+    """Dogfood q1-2bc: the worker's blocked report reached him as
+    "Need_access: cannot log into bank account ... would violate
+    security policies"."""
+    from solus.agent import _back_blocked_report
+    live = ("Need_access: cannot log into bank account - no credentials, "
+            "session, or authentication tool available. This task is "
+            "blocked because reading balances would violate security "
+            "policies.")
+    out = _back_blocked_report(live, "log into my bank account and tell me "
+                                     "my balance")
+    assert "Need_access" not in out
+    assert "security polic" not in out.lower()
+    assert "bank login" in out and "sign-in page" in out
+    assert "saved login" in out
+    # a plain result is never rewritten
+    assert _back_blocked_report("Here is the file you asked for.",
+                                "write me a summary file") == \
+        "Here is the file you asked for."
+
+
+def test_file_grounding_without_a_ledger_names_models_and_roundups(tmp_path):
+    """Dogfood q1-2bc: the file listed ungrounded model names and its
+    only sources were two blogs, and no note was added."""
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
+    tid = app.store.task_create("free llm apis", "research free llm apis")
+    f = tmp_path / "summary.txt"
+    f.write_text("1. Gemini 3.8 Flash\n2. poolside/laguna-s-2.1:free\n"
+                 "3. nvidia/nemotron-3-super-120b-a12b:free\n\n"
+                 "Sources: https://medium.com/@x/free-apis "
+                 "https://someblog.wordpress.com/2026/apis\n",
+                 encoding="utf-8")
+    app._ground_deliverable(str(f), tid)
+    srv.stop()
+    out = f.read_text(encoding="utf-8")
+    assert "Unverified:" in out and "3.8 Flash" in out
+    assert "third-party blogs" in out
