@@ -258,6 +258,84 @@ def rare_designators(rows):
     return out
 
 
+
+# values a message can state that a row set can settle: a flight designator
+# and a money amount. Anything else a message says about a task (a route, a
+# date, a recommendation) is not a value the rows own, so it is not checked
+# here.
+_MONEY = re.compile(r"(?:rs\.?|inr|\u20b9)\s*([\d,]+(?:\.\d{1,2})?)",
+                    re.IGNORECASE)
+
+
+# a designator is two characters (letters, or a letter and a digit) and a
+# flight number of at least two digits. The two-digit floor keeps ordinary
+# prose ("IN 2 hours") out of the check without excluding a real number
+_DESIG = re.compile(r"(?<![\w,.])([A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])"
+                    r"\s?(\d{2,4})(?![\d,.])")
+
+
+def _amounts_in(value):
+    """Every money amount a cell states, as a decimal string with no
+    separators, so 6,965.50 in the rows matches Rs 6,965.50 in a message."""
+    out = set()
+    for m in re.finditer(r"\d[\d,]*(?:\.\d{1,2})?", str(value)):
+        out.add(m.group(0).replace(",", ""))
+    return out
+
+
+def answer_check(text, rows, today=None):
+    """The values in a message about a task that its row set does not hold,
+    plus the date it answers from when that date is not today.
+
+    A message for a task with rows answers from those rows, so a designator
+    or an amount it states and the rows do not carry is a claim about the
+    task made without the task's own data. Empty list means every value it
+    names is in the rows.
+
+    The date is a violation of its own kind: a follow-up answered from rows
+    gathered on an earlier day must say which day it is answering from,
+    because yesterday's fares presented as today's is the same failure as a
+    template printing a confident blank one level down. A message that
+    names no value at all is not a violation here - whether it should have
+    named one belongs to the count check, not to this one.
+    """
+    rows = list(rows or [])
+    if not text or not rows:
+        return []
+    known_flights, known_money, dates = set(), set(), set()
+    for r in rows:
+        # a row arrives either as the Row type or as the dict the task's
+        # state stores it as, and both have to answer the same question
+        if isinstance(r, Row):
+            f, d = r.flight, r.date
+            vals = _cell_values(r).values()
+        else:
+            f = r.get("flight") if isinstance(r, dict) else None
+            d = r.get("date") if isinstance(r, dict) else None
+            vals = list(r.values()) if isinstance(r, dict) else []
+        if f:
+            known_flights.add(re.sub(r"\s+", "", str(f)).upper())
+        if d:
+            dates.add(str(d))
+        for v in vals:
+            known_money |= _amounts_in(v)
+    out = []
+    for m in _DESIG.finditer(str(text)):
+        code = (m.group(1) + m.group(2)).upper()
+        if code not in known_flights:
+            out.append(m.group(0))
+    for m in _MONEY.finditer(str(text)):
+        if m.group(1).replace(",", "") not in known_money:
+            out.append(m.group(0))
+    if today and dates and today not in dates:
+        day = max(dates)
+        said = [d for d in dates if d in str(text)] or any(
+            d[-2:] in str(text) for d in dates)
+        if not said:
+            out.append(f"rows from {day}")
+    return out
+
+
 def in_window(rows, lo, hi):
     return [r for r in rows if r.dep is not None and lo <= r.dep <= hi]
 

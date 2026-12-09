@@ -190,3 +190,71 @@ def test_a_designator_outside_the_domestic_set_leaves_a_trace():
     ], ["https://www.ixigo.com/flights"])
     assert not rejected
     assert R.rare_designators(rows) == ["EK 500"]
+
+
+def test_a_reply_cannot_state_a_flight_the_rows_do_not_hold():
+    """The row set is the task's state, so a message answering for the task
+    cannot name a flight or a fare the rows do not carry."""
+    import json
+    import time
+
+    from solus.agent import Solus as Agent
+
+    rows = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+             "airline": "IndiGo", "fare": "Rs 6,965.50",
+             "date": time.strftime("%Y-%m-%d")}]
+
+    class _Store:
+        @staticmethod
+        def last_delivered_task():
+            return {"id": "t1", "finished": time.time()}
+
+        @staticmethod
+        def kv_get(key):
+            return json.dumps(rows) if key.startswith("doc_rows:") else ""
+
+    class _Agent:
+        store = _Store()
+
+        @staticmethod
+        def trace(*a, **k):
+            return None
+
+    out, dropped = Agent._task_rows_guard(
+        _Agent(), "I found QP 1802 at Rs 15,625. 6E 2375 is the one in the "
+                  "document, at Rs 6,965.50.")
+    assert "QP 1802" not in out and "15,625" not in out
+    assert "6E 2375" in out
+    assert len(dropped) == 1
+
+
+def test_a_reply_from_an_earlier_day_says_which_day_it_answers_from():
+    import json
+    import time
+
+    from solus.agent import Solus as Agent
+
+    rows = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+             "airline": "IndiGo", "fare": "Rs 6,965.50",
+             "date": "2026-12-09"}]
+
+    class _Store:
+        @staticmethod
+        def last_delivered_task():
+            return {"id": "t1", "finished": time.time()}
+
+        @staticmethod
+        def kv_get(key):
+            return json.dumps(rows) if key.startswith("doc_rows:") else ""
+
+    class _Agent:
+        store = _Store()
+
+        @staticmethod
+        def trace(*a, **k):
+            return None
+
+    out, _ = Agent._task_rows_guard(
+        _Agent(), "6E 2375 is still the cheapest at Rs 6,965.50.")
+    assert "2026-12-09" in out
+    assert out.startswith("From the rows gathered on 2026-12-09")

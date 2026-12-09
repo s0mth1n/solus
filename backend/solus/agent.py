@@ -23,7 +23,7 @@ import threading
 import time
 import types
 
-from . import docread, memfiles, prompts, reacts, risk, summ, tools
+from . import docread, memfiles, prompts, reacts, risk, rows as rowsmod, summ, tools
 from .redact import redact
 from .llm import AllProvidersDown, BudgetPaused, LLM, _ContextTooLong, is_void_text
 from .plan import Plan, RepeatGuard
@@ -8998,10 +8998,81 @@ class Solus:
             msgs[-1] = {"role": "user", "content": user_content}
         return msgs
 
+    def _task_rows_guard(self, reply: str) -> tuple:
+        """A message that answers for a task answers from that task's rows.
+
+        The row set is the task's state, so a value the reply states and the
+        rows do not hold is dropped, sentence by sentence, rather than
+        shipped as a claim about the task made without its own data. When
+        the rows were gathered on an earlier day the reply says which day it
+        answers from: yesterday's fares presented as today's is the same
+        failure as a template printing a confident blank, one level down.
+
+        Returns (reply, dropped). Live 12-10: a second message answered the
+        same ask from a different site, with flights in neither artefact.
+        """
+        try:
+            row = self.store.last_delivered_task()
+        except Exception:
+            return reply, []
+        if not row or not reply:
+            return reply, []
+        try:
+            if time.time() - float(row["finished"] or 0) > 2 * 3600:
+                return reply, []
+        except (TypeError, ValueError):
+            return reply, []
+        try:
+            rows = json.loads(self.store.kv_get(f"doc_rows:{row['id']}")
+                              or "[]")
+        except Exception:
+            rows = []
+        if not rows:
+            return reply, []
+        today = time.strftime("%Y-%m-%d")
+        viol = rowsmod.answer_check(reply, rows, today=today)
+        if not viol:
+            return reply, []
+        stale = [v for v in viol if str(v).startswith("rows from ")]
+        kept, dropped = [], []
+        for sent in re.split(r"(?<=[.!?])\s+", reply.strip()):
+            if not sent:
+                continue
+            if rowsmod.answer_check(sent, rows):
+                dropped.append(sent)
+            else:
+                kept.append(sent)
+        if not kept:
+            # nothing left that the rows can support: the composed sentence
+            # from the rows is the answer, not a message with the offending
+            # part cut out of it
+            try:
+                kept = [_cover_from_rows(
+                    self.store.kv_get(f"doc_rows:{row['id']}"))]
+            except Exception:
+                kept = []
+            kept = [k for k in kept if k]
+        body = " ".join(kept).strip()
+        if body and stale:
+            day = str(stale[0])[len("rows from "):]
+            body = (f"From the rows gathered on {day}, which is what I "
+                    f"hold for this: {body[:1].lower() + body[1:]}")
+        if dropped:
+            self.trace("rows_answer_dropped", n=len(dropped),
+                       head=dropped[:2])
+        return (body or reply), dropped
+
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
         self._front_ctx = types.SimpleNamespace()
         user_content = await self._prefetch_url(user_content)
         reply = await self._front_loop_raw(user_content, needs_vision)
+        # a reply that answers for a task reads that task's rows: this is the
+        # one place the front turn's text is finalised, so no path that
+        # composes its own message can answer around the row set
+        try:
+            reply, _dropped = self._task_rows_guard(reply)
+        except Exception:
+            pass
         fc = self._front_ctx
         if reply and tools.weak_only(fc):
             ask = user_content if isinstance(user_content, str) else ""
