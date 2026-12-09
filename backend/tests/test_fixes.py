@@ -8831,13 +8831,17 @@ def test_a_rows_only_call_builds_the_table_it_was_given(tmp_path):
                                 "flights pune delhi 9am as a pdf")
     ctx.task_id = tid
     span = "6E 2375 IndiGo 07:25 09:35 6,965"
+    # the page text this run read is what the span is checked against
+    tools._page_text_put(ctx, "https://www.ixigo.com/flights",
+                         "IndiGo 6E 2375 07:25 09:35 " + span)
     out = run(tools.run_tool("pdf", {
         "title": "Flights Pune to Delhi, 10 December 2026 - 9am",
         "filename": "f",
         "sources": ["https://www.ixigo.com/flights"],
         "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
                   "airline": "IndiGo", "fare": "6,965",
-                  "fare_source": "ixigo", "span": span}]}, ctx))
+                  "fare_source": "ixigo", "span": span,
+                  "source": "https://www.ixigo.com/flights"}]}, ctx))
     assert not out.startswith("error"), out
     import subprocess
     txt = subprocess.run(["pdftotext", ctx.files[-1], "-"],
@@ -8856,11 +8860,13 @@ def test_an_uncited_fare_is_marked_and_the_row_survives(tmp_path):
     ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
     tid = ctx.store.task_create("Flights", "flights as a pdf")
     ctx.task_id = tid
+    span = "6E 2375 07:25 09:35 6,965"
+    tools._page_text_put(ctx, "https://www.ixigo.com/f", span)
     out = run(tools.run_tool("pdf", {
         "title": "Flights Pune to Delhi", "filename": "f",
         "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
-                  "airline": "IndiGo", "fare": "6,965",
-                  "span": "6E 2375 07:25 09:35 6,965"}]}, ctx))
+                  "airline": "IndiGo", "fare": "6,965", "span": span,
+                  "source": "https://www.ixigo.com/f"}]}, ctx))
     assert not out.startswith("error"), out
     assert "pass the page URLs" in out          # asked, not refused
     held = json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))

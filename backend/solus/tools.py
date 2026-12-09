@@ -290,8 +290,9 @@ WORKER_TOOLS = [
         "instead of writing the table into the body: one object per row with "
         "dep, arr (HH:MM), flight, airline, fare, fare_source, date, and "
         "'span' - the verbatim contiguous text from the page the whole row "
-        "was read from. A row without its span fails, so copy the source "
-        "text, do not summarise it.",
+        "was read from, and 'source' - the exact URL you fetched that text "
+        "from. A row without its span or its source fails, so copy the "
+        "source text, do not summarise it.",
         {"title": {"type": "string"}, "body": {"type": "string"},
          "kind": {"type": "string", "enum": ["table", "prose"]},
          "pick": {"type": "string"}, "filename": {"type": "string"},
@@ -304,8 +305,9 @@ WORKER_TOOLS = [
                  "fare": {"type": "string"},
                  "fare_source": {"type": "string"},
                  "date": {"type": "string"},
+                 "source": {"type": "string"},
                  "span": {"type": "string"}},
-             "required": ["span"]}},
+             "required": ["span", "source"]}},
          "sources": {"type": "array", "items": {"type": "string"}}},
         ["title", "filename"]),
     _fn("file_done", "Mark a file you produced for delivery to the owner.",
@@ -1832,6 +1834,42 @@ async def _web_search_inner(args, ctx, app):
 _FETCH_DEADLINE = 25.0          # whole call, retries included
 
 
+def _page_text_put(ctx, url: str, text: str) -> str:
+    """Keep the fetched page text, content addressed, and remember which text
+    this URL produced. The row then points at text that can be found again
+    rather than at a string that only looks like a receipt."""
+    import hashlib
+    body = str(text or "")
+    if not body.strip():
+        return ""
+    sha = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+    store = getattr(ctx, "store", None)
+    if store is not None:
+        try:
+            store.kv_set(f"page_text:{sha}", body[:400_000])
+        except Exception:
+            return ""
+    if not hasattr(ctx, "page_texts"):
+        ctx.page_texts = {}
+    ctx.page_texts[str(url or "")] = sha
+    return sha
+
+
+def _page_text_get(ctx, url: str) -> tuple:
+    """(hash, text) for a URL this run fetched, or ("", "")."""
+    m = getattr(ctx, "page_texts", None) or {}
+    sha = m.get(str(url or ""), "")
+    if not sha:
+        return "", ""
+    store = getattr(ctx, "store", None)
+    if store is None:
+        return sha, ""
+    try:
+        return sha, str(store.kv_get(f"page_text:{sha}") or "")
+    except Exception:
+        return sha, ""
+
+
 async def _web_fetch(args, ctx, app):
     from . import netpolicy
     why = netpolicy.blocked(args.get("url", ""))
@@ -1872,6 +1910,14 @@ async def _web_fetch(args, ctx, app):
         if not hasattr(ctx, "fetched_urls"):
             ctx.fetched_urls = []
         ctx.fetched_urls.append(args.get("url", ""))
+        # the page text is the receipt for every row read from it. A span can
+        # only be checked against the text it came from, and a run that keeps
+        # a URL and discards the body cannot check anything (live 12-10,
+        # REG-99: 477 fetch results, no page bodies anywhere)
+        try:
+            _page_text_put(ctx, args.get("url", ""), text)
+        except Exception:
+            pass
     budget = ctx.cfg.fetch_extract_chars if ctx is not None else 15000
     kept = _bounded_preview(text, budget, app, "page")
     return UNTRUSTED_PRE + (f"Page title: {title}\n" if title else "") \
@@ -2175,13 +2221,31 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                              "airline": "", "fare": None, "date": date,
                              "_no_span": True})
                 continue
+            # the row names the page it came from, and that page's stored
+            # text is what its span is checked against: a URL with no stored
+            # text behind it is a citation, not a receipt (live 12-10,
+            # REG-93 + REG-99)
+            _src = str(r.get("source") or r.get("source_url") or "").strip()
+            _sha, _txt = _page_text_get(ctx, _src) if _src else ("", "")
+            if not _src:
+                raws.append({"dep": None, "arr": None, "flight": "",
+                             "airline": "", "fare": None, "date": date,
+                             "_no_source": True})
+                continue
+            if not _txt:
+                raws.append({"dep": None, "arr": None, "flight": "",
+                             "airline": "", "fare": None, "date": date,
+                             "_unheld_source": _src})
+                continue
             raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
                          "flight": r.get("flight"),
                          "airline": r.get("airline"),
                          "fare": r.get("fare") or None,
                          "fare_source": r.get("fare_source") or "",
                          "date": r.get("date") or date,
-                         "span": r.get("span")})
+                         "span": r.get("span"),
+                         "source_url": _src, "source_hash": _sha,
+                         "_span_text": _txt})
     else:
         # the parser is not a row source. A table in the body is the worker's
         # prose, and reading rows back out of it is how the row path became a
@@ -2212,7 +2276,16 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             rej.append((_raw, ["the row carries no source text, so no value "
                                "in it can be traced"]))
             continue
-        _one, _why = _rowsmod.accept(_raw, list(sources or []))
+        if _raw.get("_no_source"):
+            rej.append((_raw, ["the row names no page it came from"]))
+            continue
+        if _raw.get("_unheld_source"):
+            rej.append((_raw, ["the page this row came from was not read by "
+                               "this run, so its span cannot be checked"]))
+            continue
+        _txt = _raw.pop("_span_text", None)
+        _one, _why = _rowsmod.accept(_raw, list(sources or []),
+                                     span_text=_txt)
         if _one is None:
             rej.append((_raw, _why))
         else:

@@ -317,16 +317,20 @@ def test_the_delivered_body_is_rendered_from_the_rows_the_worker_sent():
     from solus.tools import _doc_rows_state
 
     kv = _KV()
-    span = "6E 2375 IndiGo 07:25 09:35 6,965"
+    page = "6E 2375 IndiGo 07:25 09:35 6,965"
+    kv.d["page_text:h1"] = page
+    ctx = _ctx(kv)
+    ctx.page_texts = {"https://www.ixigo.com/x": "h1"}
     out = _doc_rows_state(
-        _ctx(kv), "Flights for the morning.", ["https://www.ixigo.com/x"],
+        ctx, "Flights for the morning.", ["https://www.ixigo.com/x"],
         rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
                "airline": "IndiGo", "fare": "6,965", "fare_source": "ixigo",
-               "span": span}])
+               "span": page, "source": "https://www.ixigo.com/x"}])
     assert kv.kv_get("rows_contract:t9") == "worker:rows:1"
     held = json.loads(kv.kv_get("doc_rows:t9"))
     assert held[0]["fare"] == 696500        # money is held in paise
-    assert held[0]["span"] == span
+    assert held[0]["span"] == page
+    assert held[0]["source_hash"] == "h1"   # the row points at stored text
     assert out.startswith("| Flight | Airline | Departs | Arrives |")
     assert "Flights for the morning." not in out
     assert "2h 10m" in out                  # computed, not read from a page
@@ -370,16 +374,21 @@ def test_a_row_with_no_span_is_unattributed_rather_than_verified():
 
 def test_the_worker_supplies_rows_with_their_span_and_the_document_comes_from_them():
     """The row source is the worker's data, not its markdown. A row that
-    carries its source text is rendered; a row that does not is refused."""
+    carries its source text and the page it came from is rendered; a row that
+    does not is refused."""
     from solus.tools import _doc_rows_state
 
     kv = _KV()
     span = "6E 2375 IndiGo 07:25 09:35 6,965.50"
+    kv.d["page_text:h1"] = span
+    ctx = _ctx(kv)
+    ctx.page_texts = {"https://www.ixigo.com/flights": "h1"}
     rows = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
-             "airline": "IndiGo", "fare": "6,965.50", "span": span},
+             "airline": "IndiGo", "fare": "6,965.50", "span": span,
+             "source": "https://www.ixigo.com/flights"},
             {"dep": "08:50", "arr": "11:15", "flight": "QP 1802",
              "airline": "Akasa Air"}]
-    out = _doc_rows_state(_ctx(kv), "", ["https://www.ixigo.com/flights"],
+    out = _doc_rows_state(ctx, "", ["https://www.ixigo.com/flights"],
                           rows=rows)
     assert out.startswith("| Flight | Airline | Departs")
     assert kv.kv_get("rows_contract:t9") == "worker:rows:1/dropped:1"
@@ -437,3 +446,26 @@ def test_the_window_marker_sits_in_the_departure_cell():
              .split("|")]
     assert "outside the hour asked for" in cells[2]     # the departure
     assert "outside the hour asked for" not in cells[-1]  # never the fare
+
+
+def test_a_span_must_be_in_the_text_the_run_read_from_that_page():
+    """No check that reads the span can establish that the span came from the
+    page: a span with the right flight number, the right times and two
+    plausible prices can be invented (live 12-10, REG-99). The span must
+    appear in the stored page text, character for character."""
+    page = ("IndiGo 6E 2375 07:25 09:35 Rs 6,965.50 base Rs 6,465.50 "
+            "discounted")
+    raw = {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+           "airline": "IndiGo", "fare": "6,965.50",
+           "span": "IndiGo 6E 2375 07:25 09:35 Rs 6,965.50",
+           "source_url": "https://www.ixigo.com/f", "source_hash": "abc"}
+    row, problems = R.accept(raw, span_text=page)
+    assert row is not None, problems
+    assert row.source_hash == "abc"
+    # the same row with a price that is not on the page is refused
+    bad = dict(raw, span="IndiGo 6E 2375 07:25 09:35 Rs 5,999")
+    got, why = R.accept(bad, span_text=page)
+    assert got is None and any("not in the text" in w for w in why)
+    # and a span with no stored page behind it cannot be checked, so it fails
+    got2, why2 = R.accept(raw, span_text="")
+    assert got2 is None and any("cannot be checked" in w for w in why2)

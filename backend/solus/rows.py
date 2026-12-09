@@ -141,11 +141,12 @@ class Row:
     not sourced says so, and nothing downstream can invent one."""
 
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
-                 "date", "unattributed", "span", "unverified")
+                 "date", "unattributed", "span", "unverified",
+                 "source_url", "source_hash")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
                  fare_source="", date="", unattributed=False, span="",
-                 unverified=None):
+                 unverified=None, source_url="", source_hash=""):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
@@ -167,6 +168,12 @@ class Row:
         # unattributed, the same rule the fare follows
         self.unverified = (not self.span) if unverified is None \
             else bool(unverified)
+        # which page this row came from, and which stored text that page
+        # produced: the span is checked against that text, character for
+        # character, because no check that reads the span can establish that
+        # the span came from the page (live 12-10, REG-99)
+        self.source_url = str(source_url or "").strip()
+        self.source_hash = str(source_hash or "").strip()
 
     @property
     def duration(self):
@@ -189,7 +196,9 @@ class Row:
         r = cls(dep=d.get("dep"), arr=d.get("arr"),
                 flight=d.get("flight"), airline=d.get("airline"),
                 fare_source=d.get("fare_source"), date=d.get("date"),
-                span=d.get("span"), unverified=d.get("unverified"))
+                span=d.get("span"), unverified=d.get("unverified"),
+                source_url=d.get("source_url"),
+                source_hash=d.get("source_hash"))
         f = d.get("fare")
         if f in (None, ""):
             r.fare = None
@@ -213,7 +222,9 @@ class Row:
                 "airline": self.airline, "fare": self.fare,
                 "fare_source": self.fare_source, "date": self.date,
                 "unattributed": self.unattributed, "span": self.span,
-                "unverified": self.unverified}
+                "unverified": self.unverified,
+                "source_url": self.source_url,
+                "source_hash": self.source_hash}
 
     def __repr__(self):
         d = _hhm(self.dep) if self.dep is not None else "--"
@@ -221,7 +232,7 @@ class Row:
         return f"Row({self.flight or '?'} {d}-{a} fare={self.fare})"
 
 
-def accept(raw, cited_sources=None, codes=None):
+def accept(raw, cited_sources=None, codes=None, span_text=None):
     """(row, problems). A row is accepted only when its own fields hold
     together; the problems are the reasons it was not."""
     cited = [str(s) for s in (cited_sources or [])]
@@ -270,6 +281,20 @@ def accept(raw, cited_sources=None, codes=None):
     # the page text is the pairing REG-88 keeps producing: two flights at the
     # same minute, one fare each, every field individually plausible
     span = str(raw.get("span") or "").strip()
+    if span and span_text is not None:
+        # the only check that can establish a span came from the page: the
+        # span must appear in the stored text, character for character. A
+        # span that is well formed, carries the right flight number and the
+        # right times can still be invented, and every check that reads it
+        # would pass it (live 12-10)
+        hay = re.sub(r"\s+", " ", str(span_text or ""))
+        needle = re.sub(r"\s+", " ", span)
+        if not hay.strip():
+            problems.append("the page this row came from is not held, so its "
+                            "span cannot be checked")
+        elif needle not in hay:
+            problems.append("the span is not in the text this run read from "
+                            "the page it names")
     if span:
         for field, value in (("dep", dep), ("arr", arr),
                              ("flight", flight)):
@@ -298,7 +323,8 @@ def accept(raw, cited_sources=None, codes=None):
     return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,
                airline=raw.get("airline") or "", fare=fare,
                fare_source=src, date=raw.get("date") or "",
-               span=span), []
+               span=span, source_url=raw.get("source_url") or "",
+               source_hash=raw.get("source_hash") or ""), []
 
 
 def accept_all(raws, cited_sources=None, codes=None):
