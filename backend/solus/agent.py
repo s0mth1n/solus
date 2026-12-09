@@ -4664,6 +4664,45 @@ class Solus:
                              # unless others already wait in line
         return bool(_QUICK_Q.search(t) or _QUICK_LOOKUP.match(t))
 
+    async def _fast_delegate_nowait(self, item: dict) -> bool:
+        """Front-chain concurrency: a clear NEW work request never waits
+        behind a running long turn - it becomes a task and is acked in
+        seconds, while the running turn keeps the lock (dogfood 12-09:
+        two jobs took 7 minutes serially). Steer safety: anything that
+        could be aimed at the running work (word overlap, a pending
+        steer question, an approval card, a duplicate) keeps the serial
+        path, where the steer checks see it first."""
+        text = (item.get("text") or "").strip()
+        if not text or item.get("callback_id") or item.get("edited") \
+                or item.get("photo_file_id") or item.get("voice_file_id") \
+                or item.get("document_file_id") \
+                or not _clear_work(text) \
+                or _CORRECTION.match(text) \
+                or self.pending_approvals \
+                or self._pending_steer is not None:
+            return False
+        tw = _words(text)
+        if not tw:
+            return False
+        live = (getattr(self, "_live_turn_text", "") or "")
+        if live and (tw & _words(live)):
+            return False              # could be aimed at the running turn
+        for r in self.store.running_tasks():
+            if tw & _words((r["title"] or "") + " " +
+                           _original_brief(r["brief"] or "")):
+                return False          # could be aimed at a running task
+        if self._pre_dup(text, item.get("message_id")):
+            return False              # the serial path tells the duplicate
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.kv_set("rerun_offer", "[]")
+        title = _clean_title(_title_from(text))
+        await self.delegate(title, text,
+                            origin=item.get("message_id"),
+                            same_origin_ok=True)
+        self._react_pick(item["message_id"], reacts.work_group(text))
+        self.trace("fast_delegate_nowait", title=title[:60])
+        return True
+
     async def _quick_lane(self, item: dict) -> bool:
         """The front is always free (dogfood BREAK 1): while a long turn
         runs, a short question is answered now from what Solus knows,
@@ -4756,6 +4795,11 @@ class Solus:
                         self._pending("del", i)
                     return
                 if await self._quick_lane(item):
+                    for i in ids:
+                        self._pending("del", i)
+                    return
+                if self._handle_lock.locked() \
+                        and await self._fast_delegate_nowait(item):
                     for i in ids:
                         self._pending("del", i)
                     return
@@ -4911,10 +4955,11 @@ class Solus:
                 and t and not t.startswith("/") and _stitch:
             if _STOP_PLAIN.match(t) or _AFFIRMATIVE.match(t) \
                     or _NO.match(t) or _STATUS_PLAIN.match(t) \
-                    or reacts.is_thanks_only(t) or self._quick_now(t):
-                # stop, yes/no and a mid-job quick question answer what is
-                # live NOW: they never sit in the debounce window behind
-                # other texts
+                    or reacts.is_thanks_only(t) or self._quick_now(t) \
+                    or _clear_work(t):
+                # stop, yes/no, a mid-job quick question and a clear new
+                # work request answer what is live NOW: they never sit in
+                # the debounce window behind other texts
                 if self._burst_task is not None \
                         and not self._burst_task.done():
                     self._burst_task.cancel()
@@ -6067,13 +6112,7 @@ class Solus:
                 self.trace("multi_item_split", n=len(items))
                 return
             if isinstance(text, str) and not photo_id \
-                    and not text.strip().endswith("?") \
-                    and len(text.split()) >= 3 \
-                    and not _SCHED_CUE.search(text) \
-                    and not _TIME_IMPERATIVE.search(text) \
-                    and not re.search(r"(?i),\s*(?:and\s+)?then\b|"
-                                      r"\band then\b", text) \
-                    and _DELEGABLE_WORK.match(text):
+                    and _clear_work(text):
                 # a clear work request: the task exists and is acked in
                 # seconds, the front's model call is not on this path
                 self.store.add_message(CHAT_SESSION, "user", text)
@@ -9786,6 +9825,18 @@ _DELEGABLE_WORK = re.compile(
     r"download|upload|fill(?: out| in)?|book|order|buy|purchase|"
     r"install|deploy|fix|update|edit|rename|delete|remove|clean up|"
     r"organize|sort|find me|log ?in(?:to)?|sign ?in(?:to)?)\b")
+
+
+def _clear_work(text: str) -> bool:
+    """An anchored, complete work request: safe to delegate in code, with
+    no model call and no burst-window wait."""
+    t = (text or "").strip()
+    return bool(t and not t.endswith("?") and len(t.split()) >= 3
+                and not _SCHED_CUE.search(t)
+                and not _TIME_IMPERATIVE.search(t)
+                and not re.search(r"(?i),\s*(?:and\s+)?then\b|"
+                                  r"\band then\b", t)
+                and _DELEGABLE_WORK.match(t))
 _NEW_WORK = re.compile(
     r"\b(explain|research|compare|find|plan|write|make|build|create|draft|"
     r"summari[sz]e|list|pdf|report|brief|look up|tell me about|check|"

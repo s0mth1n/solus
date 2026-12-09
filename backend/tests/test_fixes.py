@@ -2510,6 +2510,9 @@ def test_worker_prompt_carries_todays_date(tmp_path):
 # ---- round 21 ----
 
 def test_stop_names_subject_cancels_pending_turn_not_other_task(tmp_path):
+    """A stop naming a subject cancels THAT work only. A clear work
+    request is a task within seconds now (lock-free fast delegate), so
+    the stop cancels the task itself; the pi task keeps running."""
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     _slow_worker(app)
     sent = _capture(app)
@@ -2535,8 +2538,9 @@ def test_stop_names_subject_cancels_pending_turn_not_other_task(tmp_path):
     t = run(go())
     st = {r["title"]: r["status"] for r in app.store.tasks()}
     assert st["First 100 million digits of pi PDF"] == "running"
-    assert any("Nothing got started" in x for x, _ in sent), sent
-    assert 1002 in app._cancelled_msgs
+    chal = [r for r in app.store.tasks() if "Chalukya" in r["title"]]
+    assert chal and chal[0]["status"] == "cancelled", st
+    assert any("Stopped" in x and "Chalukya" in x for x, _ in sent), sent
     srv.stop()
 
 

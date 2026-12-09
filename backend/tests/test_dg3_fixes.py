@@ -258,6 +258,91 @@ def test_idle_stream_is_cut_and_fails_over(tmp_path):
     assert _time.monotonic() - t0 < 14
 
 
+def test_work_request_never_waits_behind_a_long_turn(tmp_path):
+    """Front-chain concurrency (dogfood 12-09: two jobs took 7 minutes
+    serially, later messages sat 7+ minutes): a clear NEW work request
+    sent mid-turn becomes a task and is acked in seconds - no queued
+    notice, no wait for the running turn."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 20, "content": "essay done"}],
+        "quick": [{"content": "q"}],
+        "worker": [{"content": "pdf done\nSTATUS: DONE"}],
+        "briefs": [{"content": "b"}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 2
+
+    async def go():
+        await app.handle({"text": ESSAY, "message_id": 1})
+        await asyncio.sleep(3)
+        t0 = asyncio.get_event_loop().time()
+        await app.handle({"text": "download my hdfc bank statement pdf",
+                          "message_id": 2})
+        dt = asyncio.get_event_loop().time() - t0
+        assert dt < 8, dt      # delegated in seconds, not after the essay
+    run(asyncio.wait_for(go(), timeout=40))
+    srv.stop()
+    texts = _texts(app)
+    rows = app.store.db.execute("SELECT title FROM tasks").fetchall()
+    assert any("hdfc" in r["title"].lower() for r in rows), texts
+    assert not any(t.startswith("Queued:") for t in texts), texts
+    assert any(m == 2 for m, _ in app.tg.reacts), app.tg.reacts
+
+
+def test_overlapping_work_request_stays_serial(tmp_path):
+    """Steer safety: a work-shaped message sharing a content word with
+    the running turn could be aimed at it - it keeps the serial path
+    (queued notice, then its own turn), never a parallel task that
+    skips the steer checks."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 15, "content": "essay done"}],
+        "quick": [{"content": "q"}],
+        "worker": [{"content": "pdf done\nSTATUS: DONE"}],
+        "briefs": [{"content": "b"}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 2
+
+    async def go():
+        await app.handle({"text": ESSAY, "message_id": 1})
+        await asyncio.sleep(3)
+        await app.handle({"text": "download the rivers summary as a pdf",
+                          "message_id": 2})
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    texts = _texts(app)
+    assert any(t.startswith("Queued: download the rivers summary")
+               for t in texts), texts
+
+
+def test_nowait_delegate_yields_to_a_running_tasks_words(tmp_path):
+    """The lock-free fast path must yield to a RUNNING TASK's words, not
+    only the live turn's: a work request naming the running task's
+    subject keeps the serial path (queued notice)."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 15, "content": "essay done"}],
+        "quick": [{"content": "q"}],
+        "worker": [{"delay": 30, "content": "91234\nSTATUS: DONE"}],
+        "briefs": [{"content": "b"}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 2
+
+    async def go():
+        await app.handle({"text": ESSAY, "message_id": 1})
+        await asyncio.sleep(1)
+        await app.delegate("bitcoin price", "check the current price of "
+                           "bitcoin in usd", origin=11)
+        await asyncio.sleep(1)
+        await app.handle({"text": "download the bitcoin chart as a pdf",
+                          "message_id": 2})
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    texts = _texts(app)
+    assert any(t.startswith("Queued: download the bitcoin chart")
+               for t in texts), texts
+
+
 def test_sb4b_queued_quick_question_is_answered(tmp_path):
     """SB-4b live repro: a one-liner 3s behind a long job got the queued
     notice and was never answered (no '1989' in history after 14+ min).
