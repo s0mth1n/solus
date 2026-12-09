@@ -3633,6 +3633,23 @@ class Solus:
                     self.trace("txt_delivered_as_written", id=tid,
                                name=os.path.basename(_real)[:40])
                     break
+        if pdfask and len(kept) > 1:
+            # one request, one deliverable: a working note, a findings.txt
+            # or an intermediate prose file beside the document is input
+            # to it, not a second attachment (live 12-10: one ask arrived
+            # as a pdf, a findings.txt of markdown and a failed third
+            # delivery)
+            _pdfs = [p for p in kept if str(p).lower().endswith(".pdf")]
+            if _pdfs:
+                for p in kept:
+                    if p not in _pdfs:
+                        dropped.append((os.path.basename(p),
+                                        "second_artefact"))
+                # non-documents go; more than one pdf is left alone here
+                # (the assembly point's own test covers two named pdfs)
+                kept = _pdfs
+                self.trace("second_artefact_dropped", id=tid,
+                           kept=os.path.basename(_pdfs[0])[:40])
         self.trace("deliver_set", id=tid, ok=bool(res.get("ok")),
                    wants_file=bool(wants), wants_pdf=bool(pdfask),
                    registered=len(registered), scanned=len(scanned_names),
@@ -14088,6 +14105,29 @@ def _row_problems(text: str, source: str = "") -> list[str]:
                                     and wrap > 18 * 60 and not _nextday):
             out.append(f"{r['flight']} has an arrival at or before its "
                        f"departure ({r['line']})")
+    _RANGE = re.compile(r"(?:\u20b9|Rs\.?|INR)\s?([\d,]{3,7})\s*"
+                        r"(?:-|\u2013|\u2014|to)\s*(?:\u20b9|Rs\.?|INR)?"
+                        r"\s?([\d,]{3,7})", re.I)
+    for m in _RANGE.finditer(text or ""):
+        _lo = int(m.group(1).replace(",", ""))
+        _hi = int(m.group(2).replace(",", ""))
+        if _lo > _hi:
+            # a range whose floor is above its ceiling is not a range: it
+            # was sitting in a document and nothing looked (live 12-10:
+            # "Rs 7,219 - Rs 6,749")
+            out.append(f"the range {m.group(1)} to {m.group(2)} has its "
+                       "floor above its ceiling, so one of the two is "
+                       "wrong. Correct it or leave the range out")
+    for ln in (text or "").splitlines():
+        if re.search(r"\|\s*(?:\.\.\.|\u2026)\s*\|", ln) or \
+                re.search(r"\b[A-Z0-9]{2}[- ]?(?:\.\.\.|\u2026)", ln):
+            # a field printed as an ellipsis is not a value: the row does
+            # not have it, and "AI-..." reads as a real identifier (live
+            # 12-10)
+            out.append("a field printed as an ellipsis is not a value. "
+                       "That row does not have it: leave the field out and "
+                       "say it is unknown, or drop the row")
+            break
     for ln in (text or "").splitlines():
         # the row's own two times and its own duration must agree: they are
         # three fields of one row, and when they disagree one of them

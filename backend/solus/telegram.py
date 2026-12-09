@@ -40,6 +40,33 @@ def _points_back(text: str) -> bool:
     return bool(_POINTS_BACK.match(t))
 
 
+# what we are doing, not what is true about his request: "Delegating
+# flight search to PDF generation. The PDF will appear here when it's
+# done." is a narration of our machinery, and he is not watching a build
+# (live 12-10)
+_NARRATION = _re.compile(
+    r"(?i)\bdelegat\w*\b[^.!?\n]{0,60}\b(?:to|for)\b[^.!?\n]{0,40}"
+    r"\b(?:generation|generating|sub-?task|another agent|a worker)\b"
+    r"|\bthe (?:pdf|file|document|report) will (?:appear|show up|be "
+    r"ready|land)\b"
+    r"|\bI(?:'ll| will) (?:let you know|ping you) (?:once|when) (?:it|that)"
+    r"(?:'s| is) (?:done|ready|finished)\b")
+
+
+def _drop_narration(text: str) -> str:
+    """Sentences that describe our own steps go: a message about the work
+    is not a message about his request."""
+    out = []
+    for ln in str(text or "").split("\n"):
+        parts = _re.split(r"(?<=[.!?])\s+", ln)
+        kept = [p for p in parts if not _NARRATION.search(p)]
+        if len(kept) != len(parts):
+            ln = " ".join(kept).strip()
+        if ln:
+            out.append(ln)
+    return "\n".join(out)
+
+
 def outgoing_text(text: str) -> str:
     """Every string that leaves for the owner, made fit to read: no
     markdown, no internal markers, no opening pronoun pointing at an
@@ -51,6 +78,7 @@ def outgoing_text(text: str) -> str:
     t = "\n".join(ln for ln in t.split("\n")
                    if not _INTERNAL_MARKERS.search(ln))
     t = _re.sub(r"(?i)\s*\(part of this is unfinished\.?\)", "", t)
+    t = _drop_narration(t)
     # "A; B" is two fragments joined by a semicolon: they become two
     # sentences rather than one machine-sounding line
     t = _re.sub(r";\s+", ". ", t)

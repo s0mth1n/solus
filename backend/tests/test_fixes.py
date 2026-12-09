@@ -8315,3 +8315,72 @@ def test_a_source_line_without_an_address_is_not_evidence(tmp_path):
         "https://www.ixigo.com/flights/pune-delhi"))
     assert not tools._pdf(good, ctx, app).startswith("error")
     srv.stop()
+
+
+def test_a_fare_range_whose_floor_is_above_its_ceiling_is_not_a_range():
+    """Live 12-10 (AF2): "Rs 7,219 - Rs 6,749" sat in the document and
+    nothing looked."""
+    from solus.agent import _row_problems
+    assert any("floor above its ceiling" in w
+               for w in _row_problems("Fares range Rs 7,219 - Rs 6,749."))
+    assert _row_problems("Fares range Rs 6,749 - Rs 7,219.") == []
+
+
+def test_a_field_printed_as_an_ellipsis_is_not_a_value():
+    """Live 12-10 (AF2): "AI-..." in a flight-number cell reads as a real
+    identifier. A field that is not a value means the row does not have
+    that field."""
+    from solus.agent import _row_problems
+    why = _row_problems("| AI-... | 00:10 | 02:20 | 2h 10m | Rs 7,219 |")
+    assert any("ellipsis" in w for w in why), why
+    assert _row_problems("| 6E 6431 | 09:05 | 11:15 | 2h 10m | "
+                         "Rs 7,219 |") == []
+
+
+def test_a_message_about_our_machinery_is_not_sent():
+    """Live 12-10 (AF2): "Delegating flight search to PDF generation. The
+    PDF will appear here when it's done." He is not watching a build."""
+    from solus.telegram import outgoing_text
+    assert outgoing_text("Delegating flight search to PDF generation. The "
+                         "PDF will appear here when it's done.") == ""
+    assert outgoing_text("Your flights are below. The PDF will appear here "
+                         "when it's done.") == "Your flights are below."
+    keep = "Flights Pune to Delhi at 9am are in flights.pdf."
+    assert outgoing_text(keep) == keep
+
+
+def test_one_ask_delivers_one_artefact(tmp_path):
+    """Live 12-10 (AF3): one request arrived as a pdf, a findings.txt of
+    markdown working notes, and a failed third delivery. A working note is
+    input to the document, not a second attachment."""
+    import asyncio
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Flights Pune to Delhi 9am IST",
+                                "flights from pune to delhi at 9am IST as a "
+                                "pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_fetch", "place": "pnq del",
+                   "text": "IndiGo 6E 6431 09:05 11:15 2h 10m Rs 7,219"}]
+    out = tools._pdf({"title": "Flights Pune to Delhi",
+                      "filename": "flights.pdf",
+                      "body": "| 6E 6431 | 09:05 | 11:15 | 2h 10m | "
+                              "Rs 7,219 |\n"}, ctx, app)
+    assert not out.startswith("error"), out
+    pdf = ctx.files[-1]
+    note = str(tmp_path / "findings.txt")
+    with open(note, "w") as f:
+        f.write("**working notes**\n")
+
+    async def go():
+        await app._deliver({"ok": True, "task_id": tid,
+                            "files": [pdf, note],
+                            "text": "Flights are in the pdf."})
+
+    asyncio.run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert len(docs) == 1, app.tg.sent
+    assert str(docs[0]).endswith(".pdf"), docs
