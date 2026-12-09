@@ -3898,10 +3898,9 @@ class Solus:
             if _cover and _row_list:
                 # the message is generated from the checked rows, not from
                 # the worker's account of what it did (live 12-10)
-                _pdf_name = next((os.path.basename(str(f)) for f in files
-                                  if str(f).lower().endswith(".pdf")), "")
-                if _pdf_name and _pdf_name not in _cover:
-                    _cover = _cover.rstrip(".") + f". The file is {_pdf_name}."
+                # no filename in a sentence written for him: the name of a
+                # file is our bookkeeping, and a person handing over a
+                # document does not recite it (live 12-10, AI3)
                 line = _cover
                 _composed = _cover
         if line or files:
@@ -13879,7 +13878,7 @@ def _cover_from_rows(raw) -> str:
     n = len(rows)
     head = ("One flight in the file" if n == 1
             else f"{n} flights in the file")
-    tail = "." if n <= 3 else ", and more."
+    tail = "." if n <= 3 else f", and {n} in all."
     return f"{head}: " + "; ".join(bits) + tail
 
 
@@ -14034,6 +14033,17 @@ _FIG_IN_TEXT = re.compile(r"(?:\u20b9|rs\.?|inr)\s?([\d,]{3,})"
 def _read_back(body: str, asks: list[str]) -> tuple:
     """(body, note, fatal): the document, just assembled, read back against
     the rows it was built from.
+
+    The document being read is the worker's text, not a table we build, so
+    no guard can be more than an inspector of an object that has no owner
+    and no invariants - which is why each guard we fix reveals the next.
+    The read-back is the bridge: it is the first thing that acts on the
+    document as a whole, so rules about what a document may contain belong
+    here until the table is built from rows we hold. Two readers diverge on
+    purpose: strictness follows the cost of being wrong in each direction,
+    so the claim-checker here reads generously (a false claim costs a
+    sentence) while the row writer stays strict (a false row costs a
+    table).
 
     Three outcomes, in this order. A sentence that quotes a figure the
     table does not carry is dropped, and the note says so. If what is left
