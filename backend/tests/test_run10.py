@@ -53,6 +53,29 @@ def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path):
     srv.stop()
 
 
+def test_a_fresh_process_does_not_repeat_the_milestone(tmp_path):
+    """the dedupe lived in a dict on the app instance, so the worker's own
+    process (or a bounce that started a fresh one) re-sent the identical
+    line; the store now holds what was said (live 12-09)."""
+    app, srv = make_app(tmp_path, {})
+
+    async def go():
+        first = await app._milestone(
+            "web_search", "Free LLM providers comparison", None, task_id=7)
+        app.__dict__.pop("_milestone_sent", None)      # a fresh process
+        again = await app._milestone(
+            "web_search", "Free LLM providers comparison", None, task_id=7)
+        other = await app._milestone(
+            "pdf", "Free LLM providers comparison", None, task_id=7)
+        return first, again, other
+    first, again, other = run(go())
+    srv.stop()
+    lines = [b for k, b in app.tg.sent if k == "text"]
+    assert lines == ["Free LLM providers comparison, researching",
+                     "Free LLM providers comparison, writing the PDF"], lines
+    assert first and again is None and other
+
+
 def test_d1_retry_never_resends_the_same_milestone(tmp_path):
     """Real path: a worker that comes back empty is bounced once and
     re-run; the re-run must not send the owner a second identical

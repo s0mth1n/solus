@@ -11289,29 +11289,48 @@ class Solus:
         starts with progress_id None and re-sent the identical line)."""
         sent = self.__dict__.setdefault("_milestone_sent", {})
         key = task_id if task_id is not None else -1
+        # the store is the record, not this process's memory: the worker
+        # runs in a child process and a bounce starts a fresh one, so an
+        # in-memory dict let the same line go out twice (live 12-09)
+        kv_key = f"milestone:{key}"
+
+        def _last_line() -> str:
+            try:
+                v = self.store.kv_get(kv_key)
+            except Exception:
+                v = None
+            return v or sent.get(key) or ""
+
+        def _say(line: str) -> None:
+            sent[key] = line
+            try:
+                self.store.kv_set(kv_key, line)
+            except Exception:
+                pass
+
         if fname == "pdf":
             line = f"{title}, writing the PDF"
             if progress_id is not None:
                 try:
                     await self.tg.edit_message(progress_id, line)
-                    sent[key] = line
+                    _say(line)
                     return progress_id
                 except Exception:
                     pass
-            if sent.get(key) == line:
+            if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
             mid = await self.tg.send(line)
-            sent[key] = line
+            _say(line)
             return mid
         if fname in ("web_search", "web_fetch"):
             line = f"{title}, researching"
-            if sent.get(key) == line:
+            if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
             if progress_id is None:
                 mid = await self.tg.send(line)
-                sent[key] = line
+                _say(line)
                 return mid
         return progress_id
 
