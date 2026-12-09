@@ -5566,6 +5566,33 @@ class Solus:
                 await self.tg.send(out, reply_to=mid)
                 self.trace("plan_statement_plain", text=line[:60])
                 return True
+        if isinstance(text, str):
+            _om = _OPEN_URL_ASK.match(text or "")
+            if _om and not _BROWSER_WORK.search(text or ""):
+                # a bare "open <url> and tell me what it says" is opened
+                # here and reported, never delegated into a worker that
+                # goes quiet (REG-5, live 12-09)
+                url = _om.group(1).rstrip(".,;:!?)")
+                host = url.split("//", 1)[-1].split("/")[0]
+                mid = item.get("message_id")
+                try:
+                    from . import tools as _tools
+                    page = await _tools.open_url(url, None, self)
+                except Exception as e:
+                    page = "error: " + str(e)[:120]
+                if not page or page.startswith(("error", "BLOCKED")):
+                    out = (f"{host} did not load: the page could not be "
+                           "reached. Check the address, or give me another "
+                           "one.")
+                else:
+                    out = _clip(" ".join(page.split()), 600) or (
+                        f"{host} loaded but had no readable text.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self.tg.send(out, reply_to=mid)
+                self.trace("open_url_plain", url=url[:80],
+                           ok=not page.startswith(("error", "BLOCKED")))
+                return True
         if isinstance(text, str) and _DAY_QUESTION.match(text or ""):
             _subj = (_DAY_QUESTION.match(text).group(1) or "").strip(" ?.!,")
             if _subj.lower() not in ("it", "today", "it today", "the day") \
@@ -12407,6 +12434,10 @@ _TIME_LIKE = re.compile(
     r"\d{1,2}\s*(?:am|pm))$")
 
 
+_BROWSER_WORK = re.compile(
+    r"(?i)\b(?:click|fill|type|scroll|select|submit|log ?in|sign ?in|"
+    r"download|upload|screenshot|browse|search|navigate|open each|every "
+    r"link|then)\b")
 _OPEN_URL_ASK = re.compile(
     r"(?i)^\s*(?:open|fetch|load|read|check|visit|go to)\s+"
     r"(https?://[^\s]+)")
@@ -12998,6 +13029,7 @@ def _back_file_cause(reply: str, ask: str) -> str:
         return reply        # it is readable: the reply's own reason stands
     line = (cause + " Send it here as an attachment, or tell me where it "
             "is and I will read it from there.")
+    reply = _no_invented_hardware(reply)
     return line if len(reply) < 200 else reply.rstrip() + " " + line
 
 
@@ -14464,6 +14496,23 @@ _INSTRUCTION_START = re.compile(
 _INTERNAL_NOTE = re.compile(
     r"(?i)\b(?:ask\s+him|tell\s+him|don'?t\s+guess|do not\s+guess|"
     r"never\s+guess)\b")
+
+
+_HARDWARE_CLAIM = re.compile(
+    r"(?i)\b(?:the\s+)?phone'?s?\s+(?:file ?system|files|storage|internal "
+    r"storage|memory)|external storage|device storage|sd card|\bthe "
+    r"phone\b|your phone'?s? (?:files|storage|gallery)")
+
+
+def _no_invented_hardware(text: str) -> str:
+    """It is a headless box: a reply that searched "the phone's filesystem
+    and external storage" invented the machine it is on (REG-4, dogfood
+    12-09). Say where it looked in plain words instead."""
+    t = text or ""
+    if not _HARDWARE_CLAIM.search(t):
+        return t
+    out = _HARDWARE_CLAIM.sub("the files I can read", t)
+    return re.sub(r"\s{2,}", " ", out)
 
 
 def _owner_safe_failure(failed: str) -> str:

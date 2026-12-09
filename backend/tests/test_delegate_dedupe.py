@@ -2130,8 +2130,6 @@ def test_the_memory_answer_wins_every_time_not_sometimes(tmp_path):
     assert not app.store.tasks(), "a memory question started a job"
 
 
-@pytest.mark.skip(reason="branch reverted: it swallowed browser tasks; "
-                          "re-implement for a bare open+URL ask only")
 def test_opening_one_named_url_reports_the_failure(tmp_path, monkeypatch):
     """Live 12-09: "open http://nonexistent-host-xyz.invalid/ and tell me
     what it says" delegated to a worker and came back with nothing."""
@@ -2259,3 +2257,14 @@ def test_an_acronym_is_not_an_origin():
         assert _origin_known(t) is False, t
     for t in ("flights from delhi to mumbai", "cheapest flight to DEL"):
         assert _origin_known(t) is True, t
+
+
+def test_a_reply_never_claims_the_phone_filesystem(tmp_path):
+    from solus.agent import _no_invented_hardware
+    bad = ("I searched extensively for the file solus66.log across the "
+           "phone's filesystem and external storage but could not locate it.")
+    out = _no_invented_hardware(bad)
+    assert "phone" not in out.lower() and "external storage" not in out.lower()
+    assert "solus66.log" in out
+    plain = "I searched the folder I work in and found nothing."
+    assert _no_invented_hardware(plain) == plain
