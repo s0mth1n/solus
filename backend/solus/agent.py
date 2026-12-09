@@ -12324,14 +12324,19 @@ def _cut_unbacked_contacts(text: str, evidence: str = "",
     if not t:
         return t, 0
     ev, own = _norm_ev(evidence), _norm_ev(owner_text)
-    kept, cut = [], 0
-    for part in re.split(r"(?<=[.!?])\s+", t):
-        det = _contacts_in(part)
-        if det and not all(_contact_backed(d, ev, own) for d in det):
-            cut += 1
-            continue
-        kept.append(part)
-    out = " ".join(kept).strip()
+    out_lines, cut = [], 0
+    for line in t.split("\n"):
+        kept = []
+        for part in re.split(r"(?<=[.!?])\s+", line):
+            det = _contacts_in(part)
+            if det and not all(_contact_backed(d, ev, own) for d in det):
+                cut += 1
+                continue
+            kept.append(part)
+        out_lines.append(" ".join(kept).strip())
+    if not cut:
+        return t, 0            # untouched: line structure and STATUS stay
+    out = "\n".join(out_lines).strip()
     if cut and not out:
         out = ("I could not confirm a phone number, email or address for "
                "that from the sources I could reach.")

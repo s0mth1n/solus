@@ -1750,3 +1750,7 @@ def test_an_invented_contact_detail_never_reaches_the_owner():
     out5, cut5 = _cut_unbacked_contacts(
         "Call them on 01896 208735.", "", "")
     assert cut5 == 1 and "01896" not in out5 and "could not confirm" in out5
+    # a clean report is returned untouched: its STATUS line stays its own line
+    clean = "Here is the answer: 42.\nSTATUS: DONE"
+    out6, cut6 = _cut_unbacked_contacts(clean, "", "")
+    assert cut6 == 0 and out6 == clean
