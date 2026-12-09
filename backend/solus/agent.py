@@ -8183,6 +8183,7 @@ class Solus:
         return out
 
     def _task_scratch_files(self, task_id: int, allow_text: bool = False,
+                            exts: tuple | None = None,
                             limit: int = 50) -> list:
         """Files a task actually left behind in its scratch, whether or
         not the worker registered them: a shell redirect ("> notes.txt")
@@ -8199,6 +8200,8 @@ class Solus:
                 continue
             dirs[:] = [d for d in dirs if not d.startswith((".", "~"))]
             for n in names:
+                if exts and not n.lower().endswith(exts):
+                    continue        # a pdf-only ask admits only pdfs
                 p = os.path.join(root, n)
                 try:
                     if not os.path.isfile(p) or os.path.getsize(p) == 0:
@@ -8298,7 +8301,10 @@ class Solus:
             except Exception:
                 pass
             ctx = tools.ToolContext(self.cfg, self.store)
-            ctx.multi = bool(_MULTI_FILES.search(f"{title} {brief}"))
+            # the brief alone: on title+brief the doubled ask puts a name
+            # like "BRAVO-TWO" right before the brief's "a file" and reads
+            # as a multi-file ask (live twojobs 12-09 run 7)
+            ctx.multi = bool(_MULTI_FILES.search(brief or title))
             ctx.brief_text = f"{title} {brief}"
             ctx.media_asked = bool(tools.MEDIA_ASK.search(
                 f"{title} {brief}"))
@@ -8877,7 +8883,10 @@ class Solus:
                 text = ("I couldn't read that folder from the screen, so I "
                         "won't list or count anything from it. I can try "
                         "again.")
-            allow_text = bool(_TEXT_OK.search(f"{title} {brief}"))
+            # the brief as first written: retry notes ("a text file is
+            # not a PDF") must not turn the ask into a text ask (solus52)
+            _b0 = _original_brief(f"{title} {brief}")
+            allow_text = bool(_TEXT_OK.search(_b0))
             delivered = getattr(ctx, "delivered", None) or set()
             real = [f for f in ctx.files
                     if f in delivered or not _internal_artifact(f, allow_text)]
@@ -8890,9 +8899,13 @@ class Solus:
                              or _OUT_PATH_ASK.search(f"{title} {brief}")):
                 # a file the worker made by shell redirect or by hand in
                 # its scratch is as real as a registered one (D910)
+                _textask = allow_text or bool(
+                    _OUT_PATH_ASK.search(_b0)
+                    and not _wants_pdf("", _b0))
+                _pdf_only = _wants_pdf(title, _b0) and not _textask
                 real = self._task_scratch_files(
-                    task_id, allow_text
-                    or bool(_OUT_PATH_ASK.search(f"{title} {brief}")))
+                    task_id, _textask,
+                    exts=(".pdf",) if _pdf_only else None)
             if real and ((_QUICK_ASK.search(f"{title} {brief}")
                           or getattr(ctx, "list_rows", None)) \
                          and not _explicit_doc_ask(title, brief)
@@ -9137,10 +9150,16 @@ class Solus:
             # after the reroute). Research/compare asks stay honest - a
             # draft is not the work. Checked BEFORE the model call: a
             # finished deliverable needs no more words and burns no call.
-            _b = getattr(ctx, "brief_text", "") or ""
-            _fileask = _wants_file("", _b) or bool(_OUT_PATH_ASK.search(_b))
+            # the brief as first written: retry notes ("a text file is
+            # not a PDF") must not turn the ask into a text ask (solus52)
+            _b = _original_brief(getattr(ctx, "brief_text", "") or "")
+            _fileask = (_wants_file("", _b)
+                        or bool(_OUT_PATH_ASK.search(_b))) \
+                    and not _wants_pdf("", _b)   # a pdf ask wants a pdf
             _files = list(ctx.files)
-            if not _files and (_fileask or _wants_pdf("", _b)):
+            if _files and _wants_pdf("", _b):
+                _files = [f for f in _files if f.lower().endswith(".pdf")]
+            if not _files and _fileask:
                 _files = self._task_scratch_files(
                     task_id, bool(_TEXT_OK.search(_b)
                                   or _OUT_PATH_ASK.search(_b)))

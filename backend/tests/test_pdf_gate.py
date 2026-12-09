@@ -86,3 +86,32 @@ def test_abs_path_shell_write_delivers_file_and_location(tmp_path):
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert docs and docs[0].endswith("todo.txt")
     assert open(docs[0]).read().strip() == "buy milk"
+
+
+def test_marker_word_in_name_is_not_a_multi_ask(tmp_path):
+    # live twojobs 12-09 run 7: "write a file report.txt with BRAVO-TWO in
+    # it" - the title+brief concatenation put TWO right before "a file" and
+    # the job misread as multi, so the capped done-branch stayed out and a
+    # fulfilled job reported failed
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task",
+                             {"title": "File report.txt with BRAVO-TWO in "
+                                       "it",
+                              "brief": "write a file report.txt with "
+                                       "BRAVO-TWO in it"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("write_file", {"path": "report.txt",
+                                            "content": "BRAVO-TWO"})]},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    app.cfg.worker_max_steps = 1
+    run(_drain(app, lambda: any(
+        "report.txt" in t for t in _texts(app))))
+    srv.stop()
+    texts = _texts(app)
+    assert any("Done - report.txt" in t for t in texts)
+    assert not any("stopped before" in t for t in texts)
