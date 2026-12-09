@@ -3473,6 +3473,34 @@ class Solus:
             self.trace("fold_files_sent", origin=origin, n=len(_files))
             await self._deliver_files(_files, origin)
 
+    def _document_from_answer(self, tid, title: str, res: dict) -> str:
+        """A document built from the answer the turn already produced, for
+        an ask that wanted one and got none. Returns "" when there is
+        nothing to put in it or no renderer on this box."""
+        text = str(res.get("text") or "").strip()
+        if not text:
+            return ""
+        try:
+            from . import docgen
+            if not docgen.available():
+                self.trace("doc_from_answer_no_renderer", id=tid)
+                return ""
+            body, _src = (text.split("\nSources: ", 1) + [""])[:2]
+            name = re.sub(r"[^A-Za-z0-9]+", "-",
+                          (title or "document").lower()).strip("-")[:40]
+            out = os.path.join(self.cfg.data_dir, "out", f"w{tid}")
+            os.makedirs(out, exist_ok=True)
+            path = os.path.join(out, f"{name or 'document'}.pdf")
+            docgen.build_pdf(title or "Document", body, path,
+                             sources=[_src] if _src else None,
+                             data_dir=getattr(self.cfg, "data_dir", None),
+                             log=lambda m: self.trace("docgen", msg=str(m)[:80]))
+            return path if os.path.isfile(path) else ""
+        except Exception as e:
+            self.trace("doc_from_answer_failed", id=tid,
+                       err=type(e).__name__)
+            return ""
+
     def _resolve_deliverable(self, path: str, tid: int | None) -> str:
         """A file the worker named, as a real path on disk: as given when
         it exists there, else looked up in the task's own scratch. A
@@ -3611,6 +3639,17 @@ class Solus:
                    delivered=[os.path.basename(p) for p in kept][:8],
                    dropped=[n for n, _w in dropped][:8],
                    why=[w for _n, w in dropped][:8])
+        if pdfask and not kept and res.get("ok"):
+            # he asked for a document and none exists: build it from the
+            # answer he is about to read rather than delivering an apology
+            # with nothing attached (live 12-09: registered 0 on 1 of 3
+            # runs of the same ask, the answer itself excellent)
+            built = self._document_from_answer(tid, title, res)
+            if built:
+                kept.append(built)
+                self.trace("doc_built_from_answer", id=tid,
+                           path=os.path.basename(built),
+                           size=os.path.getsize(built))
         self.__dict__["_drop_notes"] = list(dropped)
         if dropped:
             # a skip says which rule did it and what the file was called

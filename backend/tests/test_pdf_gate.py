@@ -5,6 +5,7 @@ produced.'; a /data/todo.txt write answered with its own title fragment and
 no attachment)."""
 
 import asyncio
+import os
 
 from test_core import make_app, run
 
@@ -632,3 +633,63 @@ def test_a_message_never_opens_on_a_pronoun_pointing_backwards(tmp_path):
 
     asyncio.run(asyncio.wait_for(go(), timeout=30))
     srv.stop()
+
+
+def test_a_table_that_repeats_a_time_in_two_columns_is_refused(tmp_path):
+    """live 12-09: a good PDF printed the Akasa row as
+    "08:50 dep | 08:50 | 11:15", the departure in two adjacent columns."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "QP 1402 08:50 11:15 Rs 7,481"}]
+    out = tools._pdf({"title": "Flights", "filename": "dup.pdf",
+                      "body": "| Airline | Flight | Departure | Departure | "
+                              "Arrival |\n|---|---|---|---|---|\n"
+                              "| Akasa Air | QP 1402 | 08:50 dep | 08:50 | "
+                              "11:15 |\n"}, ctx, app)
+    srv.stop()
+    assert out.startswith("error:") and "two columns" in out, out
+    # the same row with each field in one column builds
+    app2, srv2 = make_app(tmp_path / "b", {})
+    tid2 = app2.store.task_create("Pune to Delhi flights",
+                                  "flights from pune to delhi as a pdf")
+    ctx2 = tools.ToolContext(app2.cfg, app2.store)
+    ctx2.task_id = tid2
+    ctx2.searches = 1
+    ctx2.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                    "text": "QP 1402 08:50 11:15 Rs 7,481"}]
+    ok = tools._pdf({"title": "Flights", "filename": "ok.pdf",
+                     "body": "| Airline | Flight | Departure | Arrival |\n"
+                             "|---|---|---|---|\n"
+                             "| Akasa Air | QP 1402 | 08:50 | 11:15 |\n"},
+                    ctx2, app2)
+    srv2.stop()
+    assert ok.startswith("built "), ok
+
+
+def test_an_ask_that_wanted_a_document_gets_one_built_from_its_answer(tmp_path):
+    """live 12-09: registered 0 on 1 of 3 runs of the same ask, wants_file
+    and wants_pdf both true, and the answer itself was excellent - he got
+    an apology with nothing attached. The answer is a document."""
+    from solus import docgen
+    if not docgen.available():
+        import pytest
+        pytest.skip("no renderer on this box")
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create(
+        "Flights Pune to Delhi 9am IST PDF",
+        "find flights from pune to delhi at 9am IST and send them to me as "
+        "a PDF", origin_msg=71)
+    answer = ("6E 521 departs 08:30 and arrives 10:35 for Rs 7,481.\n"
+              "AI 806 departs 09:10 and arrives 11:20 for Rs 8,097.\n"
+              "No flights depart exactly at 9:00 AM IST.")
+    kept = app._assemble_deliverables(tid, {"ok": True, "text": answer,
+                                           "files": []})
+    srv.stop()
+    assert kept, "no document was built for an ask that wanted one"
+    assert kept[0].endswith(".pdf") and os.path.getsize(kept[0]) > 800
