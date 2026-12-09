@@ -1,6 +1,6 @@
 # Progress: survey change lists + dogfood defects
 
-**Overall: 118/130 done** (+ dogfood 12-09 batch 2: 1b, SB-4b, SB-7, SB-1, C2 and no-lost-messages pinned; batch 3: DG-1 instant thanks, DG-3 clean Running/Queued status, word-edge labels, junk-fact fallback guard; batch 4: instant acks, quick lane behind queues, wider status phrasings, visible thanks line, idle-stream watchdog + provider caps; batch 5: fast delegate in code for clear work requests, login asks always tasks, blocked reports reclassified with grant path and no stand-ins, two-job status pin; batch 6: S8 ingest key-scrub + MP-6 quota rule; batch 7: latency chain rework (NIM front, dead-model 404 benched a day, day-cap 429 benched to UTC midnight, staggered hedge, tinsel-alpha removed), queued notice names both messages, SB-4b parked-turn surfacing, SB-1 label mined to a noun phrase + short grant slug; batch 8: front-chain concurrency - clear new work delegates lock-free in seconds, never waits behind a running turn) (item-level, as of the comparison-gaps batch; the 102/113 base plus 10 done and 10 queued comparison items below). Dogfood 22/22 + DG-1/3/7/8 pinned 12-09 (DG-4 prompt-level, DG-2 covered by named stall line + wider status phrasings), memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), (phone 7 and the UI badge dropped 12-09: no Android app, Solus is a chat bot only; denominator 133 -> 128). Update this line every batch.
+**Overall: 129/150 done** (+ dogfood 12-09 runs 9-10: 16 new worker-isolation defects D901-D916, 8 fixed - D904 delegate fold (6637e65), D906 absolute-path reroute + D913 (no network) scrub + D915 real turn naming + D914 run-it prompt rule (f038e9c), D907 file_done registration + D908 yaml-bool mode (ca0423b), D912 STATUS-line note (68e765a); 8 open: D901, D902, D903 part, D905, D909, D910, D911, D916; isolation B5/B5b/B5c done (7bf36d1, b134dd7, bb1e03f), B5d per-job browser contexts open) (item-level; the 118/130 from the 7:00 count plus today's rows). (+ dogfood 12-09 batch 2: 1b, SB-4b, SB-7, SB-1, C2 and no-lost-messages pinned; batch 3: DG-1 instant thanks, DG-3 clean Running/Queued status, word-edge labels, junk-fact fallback guard; batch 4: instant acks, quick lane behind queues, wider status phrasings, visible thanks line, idle-stream watchdog + provider caps; batch 5: fast delegate in code for clear work requests, login asks always tasks, blocked reports reclassified with grant path and no stand-ins, two-job status pin; batch 6: S8 ingest key-scrub + MP-6 quota rule; batch 7: latency chain rework (NIM front, dead-model 404 benched a day, day-cap 429 benched to UTC midnight, staggered hedge, tinsel-alpha removed), queued notice names both messages, SB-4b parked-turn surfacing, SB-1 label mined to a noun phrase + short grant slug; batch 8: front-chain concurrency - clear new work delegates lock-free in seconds, never waits behind a running turn) (item-level, as of the comparison-gaps batch; the 102/113 base plus 10 done and 10 queued comparison items below). Dogfood 22/22 + DG-1/3/7/8 pinned 12-09 (DG-4 prompt-level, DG-2 covered by named stall line + wider status phrasings), memory 8/8, prompt 16/16, worker W1-W4 + 17-25 13/13, subsystem surveys 43/50, beyond parity 4/4. Excluded as skipped, not defects or not buildable: M4, weekly update check. Open: T5, T8a, T8b, T9, browser occlusion + shadow DOM (2), Q1-Q10, D901, D902, D903 (429/nudge flip), D905, D909, D910, D911, D916, B5d. Update this line every batch.
 
 Status: **done** (commit) | **in progress** | **queued** | **skipped** (why).
 Updated at the end of every batch. Provenance and licences per feature: docs/PROVENANCE.md.
@@ -32,6 +32,27 @@ Updated at the end of every batch. Provenance and licences per feature: docs/PRO
 | F5 | Untrusted-tag neutraliser: forged boundary tags stored raw in memory | done (dbd72f3) |
 | F3b | Deliverable-split: mixed note+build turn got one quick reply, no artifact | done (bc83251) |
 | G1b | Personal fact in memory ignored: "gst deadline?" went to web_search, answered empty | done |
+
+## Dogfood defects (2026-12-09, runs 9-10: worker isolation checks)
+
+| ID | Defect | Status |
+|---|---|---|
+| D901 | Unasked PDF: chat-report ask delivered job_results.pdf + job_report.txt | open |
+| D902 | MemoryError job ended "something broke on my side" + null-text attachment; must carry each job's real outcome | open |
+| D903 | "That one failed: <success text>": no-file/no-pdf flip on fine content | done for the no-file/no-pdf flips (ca0423b); 429/repeat-nudge flip and host-path leak open (D916) |
+| D904 | Two parallel delegate_task asks folded into one task | done (6637e65) |
+| D905 | Worker pointed at a preview file that doesn't exist: FileNotFoundError, 8-min stall | open |
+| D906 | Absolute-path shell writes (mkdir /data, > /data/x) exit 0, land nowhere | done (f038e9c: rerouted under scratch, tool result names the real path) |
+| D907 | file_done registration lost: artifact filter dropped the deliverable, retry's fresh ctx saw files=0 | done (ca0423b) |
+| D908 | worker_process_mode: off unquoted parses as YAML bool, fell to auto | done (ca0423b) |
+| D909 | Owner's plaintext key stays in solus.db history (S8 follow-up) | open |
+| D910 | Shell-created file without file_done still fails the no-file check | open |
+| D911 | Duplicate delivery: 4 attachments for 2 files, plus null attachments | open |
+| D912 | "STATUS: DONE (Part of this is unfinished.)" leaks and contradicts itself | done (68e765a) |
+| D913 | "(no network)" internal tag leaks into replies | done (f038e9c) |
+| D914 | Run-it request answered hypothetically without running | prompt rule added (f038e9c), live-verify pending |
+| D915 | Queued line said "Running: the current turn." | done (f038e9c) |
+| D916 | Host paths (/home/sandbox/...) leak into replies | open |
 
 Hang thread defenses (kept, verified): watchdog thread + reaper + stall/drop notes (d845dd2, e04ba18, dcb99ea, 5524017), browser URL checks off-loop (b87ff13). Sqlite/front-path loop migration: skipped (root cause was box suspension).
 
@@ -105,6 +126,10 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | B2 | Hedged front start + first-byte timeout + example-config per-provider timeouts | done (8121ad7) |
 | B3 | Semantic recall lane (all-MiniLM-L6-v2 ONNX, FTS fallback) | done (pending commit) |
 | B4 | Grouped delegate: shared kv briefcase + sibling STATUS lines, depth 1 | done (pending commit) |
+| B5 | Per-job isolation: worker_process_mode subprocesses (auto/off/on, auto from ~1.5 GB) | done (7bf36d1) |
+| B5b | Per-command RAM ceiling knob (shell_mem_mb) | done (b134dd7) |
+| B5c | Browser concurrency cap derived from measured per-context PSS | done (bb1e03f) |
+| B5d | Per-job browser contexts so the cap admits parallel jobs | open |
 
 ## Comparison gaps (parent 12-09, docs/COMPARISON.md order)
 | # | Item | Status |
