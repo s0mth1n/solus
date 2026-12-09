@@ -1792,3 +1792,41 @@ def test_seven_statements_leave_one_live_row_and_one_date_in_the_reply(tmp_path)
     assert not re.search(r"(?i)\b(both|all (?:two|three|four)|two|three)\s+"
                          r"dates?\b", sent), sent
     assert "Sunday 13 Dec 2026" in sent
+
+
+def test_a_time_is_never_the_place_he_meant():
+    from solus.agent import _book_order_line
+    for t in ("book a table for 4 at 7pm", "book a table at noon",
+              "book a table at 7", "book a table at 7.30",
+              "book a table at 19:00", "book a table at o'clock",
+              "book a table in the morning"):
+        line = _book_order_line(t)
+        assert line.startswith("Which place do you mean?"), (t, line)
+    for t, place in (("book a table at the bank street cafe",
+                      "bank street cafe"),
+                     ("book a table at Koregaon Park", "Koregaon Park")):
+        line = _book_order_line(t)
+        assert place.lower() in line.lower(), (t, line)
+    line = _book_order_line("book a table for 4 at 7pm at the bank street cafe")
+    assert "bank street cafe" in line.lower() and "7pm" not in line
+
+
+def test_an_invented_contact_detail_is_cut_from_a_delivered_file(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
+    app._ledger_keep = {1: [{"text": "the page listed no phone", "place": ""}]}
+    bad = tmp_path / "out" / "roundup.md"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_text("The cafe is at 11 Bank St, Galashiels. Call 01896 208735."
+                   "\n\nIt opens at 8am.\n", encoding="utf-8")
+    app._ground_deliverable(str(bad), 1)
+    srv.stop()
+    out = bad.read_text(encoding="utf-8")
+    assert "01896" not in out and "11 Bank St" not in out
+    assert "8am" in out
+    # a value the ledger carries is kept
+    good = tmp_path / "out" / "kept.md"
+    app._ledger_keep = {2: [{"text": "Phone: 01896 208735",
+                             "place": "the cafe page"}]}
+    good.write_text("Call 01896 208735.\n", encoding="utf-8")
+    app._ground_deliverable(str(good), 2)
+    assert "01896 208735" in good.read_text(encoding="utf-8")

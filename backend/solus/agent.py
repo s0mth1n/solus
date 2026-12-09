@@ -3572,12 +3572,28 @@ class Solus:
         are all blogs or roundups says so."""
         if not path or not str(path).lower().endswith((".txt", ".md", ".csv")):
             return
-        led = (self.__dict__.get("_ledger_keep") or {}).get(task_id) or []
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read(200000)
         except OSError:
             return
+        led = (self.__dict__.get("_ledger_keep") or {}).get(task_id) or []
+        _cut_text, _ncut = _cut_unbacked_contacts(
+            text, "\n".join((e.get("text") or "") + " "
+                             + (e.get("place") or "") for e in led),
+            getattr(self, "_live_turn_text", "") or "")
+        if _ncut:
+            # a file is the same defect with a worse blast radius: an
+            # invented phone, email or address inside a delivered file
+            # goes before the file is sent
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(_cut_text)
+                text = _cut_text
+            except OSError:
+                pass
+            self.trace("deliverable_contact_cut", id=task_id, n=_ncut,
+                       path=str(path)[-40:])
         if not text.strip():
             self.trace("deliverable_ground_empty", id=task_id, path=str(path)[-40:])
             return
@@ -12243,7 +12259,28 @@ _BOOK_NOT = re.compile(
     r"(?i)\b(flight|flights|hotel|train|bus|ticket|tickets|cab|uber|ola|"
     r"movie|show|appointment|doctor|dentist)\b")
 _PLACE_AFTER_AT = re.compile(
-    r"(?i)\b(?:at|from|in)\s+(?:the\s+|a\s+)?([a-z0-9][\w'& -]{2,40})")
+    r"(?i)\b(?:at|from|in)\s+(?:the\s+|a\s+)?"
+    r"([a-z0-9][\w'& -]{1,40}?)"
+    r"(?=\s+(?:at|on|for|from|in|by|near)\s|[.,!?;]|$)")
+_TIME_LIKE = re.compile(
+    r"(?i)^(?:\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?"
+    r"|\d{1,2}\s*o'?clock|o'?clock|noon|midday|midnight|tonight|"
+    r"tomorrow|today|now|morning|afternoon|evening|night|"
+    r"\d{1,2}\s*(?:am|pm))$")
+
+
+def _place_from(text: str) -> str:
+    """The place he named, if he named one. A time is never a place
+    (research loop, 12-09: "book a table for 4 at 7pm" asked "Which 7pm
+    do you mean?")."""
+    for m in _PLACE_AFTER_AT.finditer(text or ""):
+        cand = m.group(1).strip(" .!?,")
+        if not cand or _TIME_LIKE.match(cand):
+            continue
+        if re.fullmatch(r"[\d\s:.,]+", cand):
+            continue        # a bare number is a party size or a clock
+        return cand
+    return ""
 
 
 def _book_order_ask(text: str) -> bool:
@@ -12262,8 +12299,7 @@ def _book_order_line(text: str) -> str:
             re.search(r"(?i)\b(book|reserve|table)\b", t):
         return ("What do you want to order, and where from? Give me the "
                 "place or the area and I'll look it up.")
-    m = _PLACE_AFTER_AT.search(t)
-    place = (m.group(1).strip(" .!?,") if m else "")
+    place = _place_from(t)
     if place:
         return (f"Which {place} do you mean? I don't have it saved and I "
                 "won't guess the city. Tell me the area, the day and the "
