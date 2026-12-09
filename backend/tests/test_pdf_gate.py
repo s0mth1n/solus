@@ -301,3 +301,18 @@ def test_a_document_whose_rows_do_not_hold_together_is_refused(tmp_path):
     assert out.startswith("error:") and "does not hold together" in out, out
     assert "QP 1804" in out or "QP1804" in out, out
     assert not (tmp_path / "out" / "rows.pdf").exists()
+
+
+def test_a_registered_text_file_is_delivered_not_skipped(tmp_path):
+    """live 12-09: two runs produced only a .txt and it was skipped as
+    text_not_asked with no pdf attempted, so he got no file at all. A
+    .txt the worker registered is a deliverable it wrote on purpose."""
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi notes", "write the notes")
+    out = tmp_path / "out" / "notes.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("6E 521 at 08:30 for Rs 4,999\n")
+    kept = app._assemble_deliverables(tid, {"ok": True,
+                                           "files": [str(out)], "text": "done"})
+    srv.stop()
+    assert [p for p in kept if p.endswith("notes.txt")], kept

@@ -3583,6 +3583,21 @@ class Solus:
                     else None):
                 scanned_names.append(os.path.basename(p))
                 _take(p, "scanned")
+        if not kept and registered:
+            # a .txt the worker itself registered is a deliverable it wrote
+            # on purpose, not bookkeeping: live 12-09 two runs came back
+            # with only a .txt, it was skipped as text_not_asked with no
+            # pdf attempted, and he got no file at all
+            for _p in registered:
+                _real = self._resolve_deliverable(_p, tid)
+                if _real and _real.lower().endswith(".txt") \
+                        and not _internal_reason(_real, True):
+                    kept.append(_real)
+                    dropped = [(n, w) for n, w in dropped
+                               if n != os.path.basename(_real)]
+                    self.trace("txt_delivered_as_written", id=tid,
+                               name=os.path.basename(_real)[:40])
+                    break
         self.trace("deliver_set", id=tid, ok=bool(res.get("ok")),
                    wants_file=bool(wants), wants_pdf=bool(pdfask),
                    registered=len(registered), scanned=len(scanned_names),
