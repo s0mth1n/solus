@@ -14,8 +14,10 @@ def _texts(app):
     return [b for k, b in app.tg.sent if k == "text"]
 
 
-ESSAY = ("write a very long detailed essay about the history of "
-         "rivers in the indian subcontinent")
+# a long ask that is NOT a delegable work request: it makes a slow
+# front turn (the fixture every mid-turn scenario here needs)
+ESSAY = ("explain the history of rivers in the indian subcontinent "
+         "with a very long detailed answer?")
 
 
 def _script():
@@ -88,7 +90,7 @@ def test_dg3_status_lists_running_and_queued_cleanly(tmp_path):
     reply = next(t for t in _texts(app) if t.startswith("Running:"))
     assert "Queued behind" not in reply, reply
     assert "bitcoin price" in reply, reply          # the running task
-    assert "essay about the" in reply, reply          # the live turn
+    assert "history of rivers" in reply, reply        # the live turn
     assert "Queued: check the weather in pune tomorrow" in reply, reply
     assert re.match(r"^Running: .+\. Queued: .+\.$", reply), reply
 
@@ -118,8 +120,8 @@ def test_queued_notice_and_labels_clip_at_a_word_edge(tmp_path):
     run(asyncio.wait_for(go(), timeout=30))
     srv.stop()
     line = next(t for t in _texts(app) if t.startswith("Queued"))
-    assert "history of…" in line, line        # clipped at the word edge
-    assert "of riv" not in line, line         # never mid-word
+    assert "subcontinent…" in line, line      # clipped at the word edge
+    assert "subcontinent with" not in line, line   # never mid-word
     assert line.endswith("done."), line
 
 
@@ -224,7 +226,7 @@ def test_thanks_during_work_gets_an_instant_visible_line(tmp_path):
     run(asyncio.wait_for(go(), timeout=30))
     srv.stop()
     line = next(t for t in _texts(app) if "Any time - still on:" in t)
-    assert "essay about the" in line, line
+    assert "history of rivers" in line, line
     assert any(m == 2 for m, _ in app.tg.reacts)
 
 
@@ -251,3 +253,51 @@ def test_idle_stream_is_cut_and_fails_over(tmp_path):
         pass
     srv.stop()
     assert _time.monotonic() - t0 < 14
+
+
+def test_dg3_two_job_status_reads_straight(tmp_path):
+    """Dogfood's exact two-job repro: bitcoin job, +20s 'also check
+    what the weather will be in pune tomorrow', +8s 'what are you
+    working on right now'. Status must read straight from the task
+    table and the queue: Running: A. Queued: B. No model-written line."""
+    app, srv = make_app(tmp_path, {
+        "front": [
+            {"delay": 20, "tool_calls": [("delegate_task", {
+                "title": "bitcoin price",
+                "brief": "check the current price of bitcoin in usd"})]},
+            {"content": "on it"},
+            {"content": "It is sunny."}],
+        "worker": [{"delay": 30, "content": "91234.\nSTATUS: DONE"}],
+        "quick": [{"content": "q"}],
+        "briefs": [{"content": "b"}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 2
+
+    async def go():
+        await app.handle({"text": "check the current price of bitcoin "
+                                  "in usd", "message_id": 1})
+        await asyncio.sleep(5)
+        await app.handle({"text": "also check what the weather will be "
+                                  "in pune tomorrow", "message_id": 2})
+        await asyncio.sleep(3)
+        await app.handle({"text": "what are you working on right now",
+                          "message_id": 3})
+        for _ in range(100):
+            if any(t.startswith("Running:") for t in _texts(app)):
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError(f"no status reply: {_texts(app)}")
+        await asyncio.sleep(1)
+    run(asyncio.wait_for(go(), timeout=40))
+    srv.stop()
+    texts = _texts(app)
+    reply = next(t for t in texts if t.startswith("Running:"))
+    assert "bitcoin" in reply, reply
+    assert "Queued: also check what the weather will be in pune " \
+           "tomorrow" in reply, reply
+    assert not any("nothing" in t.lower() for t in texts), texts
+    # exactly the queued notice + the status reply, no third line yet
+    assert len(texts) == 2, texts
+    assert texts[0].startswith("Queued your message - still on: "), texts

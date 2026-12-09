@@ -3338,10 +3338,12 @@ class Solus:
                 # bare failure
                 await self.tg.send(res["text"], reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                partial = [p for p in _unique_files(res.get("files") or [])
-                           if p]
-                if partial:
-                    await self._deliver_files(partial, origin)
+                # a blocked task ships no files: whatever it produced
+                # is not the thing he asked for (dogfood 12-09 SB-1: a
+                # stand-in "guide" pdf was delivered as the result)
+                if res.get("files"):
+                    self.trace("blocked_files_held", id=tid,
+                               n=len(res["files"]))
                 if tid:
                     self.store.task_mark_delivered(tid)
                 return
@@ -4747,9 +4749,12 @@ class Solus:
                     # status read "Nothing is running")
                     _cur = _clip((getattr(self, "_live_turn_text", "")
                                   or "").strip(), 60)
-                    _qline = ("Queued"
-                              + (f" behind: {_cur}" if _cur else "")
-                              + " - it starts as soon as that's done.")
+                    # name who waits and what runs: "Queued behind: X"
+                    # alone read as if the RUNNING job were the queued
+                    # one (dogfood 12-09 DG-3 two-job repro)
+                    _qline = ("Queued your message - still on: "
+                              + (_cur or "the current turn")
+                              + ". It starts as soon as that's done.")
                     if not hasattr(self, "_queued_turns"):
                         self._queued_turns = {}
                     self._queued_turns[item.get("message_id")] = _clip(
@@ -6029,6 +6034,28 @@ class Solus:
                                         origin=reply_to, same_origin_ok=True)
                 self._react_pick(reply_to, reacts.work_group(lead or text))
                 self.trace("multi_item_split", n=len(items))
+                return
+            if isinstance(text, str) and not photo_id \
+                    and not text.strip().endswith("?") \
+                    and len(text.split()) >= 3 \
+                    and not _SCHED_CUE.search(text) \
+                    and not _TIME_IMPERATIVE.search(text) \
+                    and not re.search(r"(?i),\s*(?:and\s+)?then\b|"
+                                      r"\band then\b", text) \
+                    and _DELEGABLE_WORK.match(text):
+                # a clear work request: the task exists and is acked in
+                # seconds, the front's model call is not on this path
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.kv_set("rerun_offer", "[]")
+                _fd_title = _clean_title(_title_from(text))
+                await self.delegate(_fd_title, text, origin=reply_to,
+                                    same_origin_ok=True)
+                # the reaction is the instant ack: a filler "On it"
+                # line on top is a second ack (pinned in test_core:
+                # the ack after a delegate is the reaction, never a
+                # text line); the worker's own milestone follows
+                self._react_pick(reply_to, reacts.work_group(text))
+                self.trace("fast_delegate", title=_fd_title[:60])
                 return
             self._delegated_this_turn = False
             self._probed_after_delegate = False
@@ -7896,6 +7923,7 @@ class Solus:
             # data (dogfood: injection through the worker's update line)
             steer_mark = secrets.token_hex(3)
             system = (prompts.WORKER.format(brief=brief)
+                      + prompts.NO_STAND_IN
                       + (prompts.WORKER_PHONE if self.cfg.phone_enabled
                          else "")
                       + ("" if self.cfg.shell_enabled else
@@ -8141,10 +8169,22 @@ class Solus:
                                      "came from."})
                         continue
                     if not msg["tool_calls"]:
+                        # a report that names a missing access is a
+                        # blocked report, never a done-claim to verify
+                        _rep = msg["content"] or ""
+                        _blocked_rep = bool(
+                            _BLOCKED_WORD.search(_rep)
+                            and _access_label_from(_rep))
+                        if _blocked_rep and not re.search(
+                                r"(?im)^\s*STATUS:\s*BLOCKED\s*$",
+                                _rep):
+                            _rep = _rep.rstrip() + "\nSTATUS: BLOCKED"
+                            msg = dict(msg, content=_rep)
                         # claims only after verification: a worker that made
                         # or changed something must run the check or re-open
                         # the artifact before its report counts
-                        if mutate_step > verify_step and not verify_nudged:
+                        if mutate_step > verify_step and not verify_nudged \
+                                and not _blocked_rep:
                             verify_nudged = True
                             self.trace("worker_verify_nudge", id=task_id)
                             msgs.append({"role": "assistant",
@@ -8185,6 +8225,15 @@ class Solus:
                                 # a weak nudge reply never replaces the
                                 # longer report it was asked to fix
                                 text = first_report
+                        if declared in ("done", "partial") \
+                                and _BLOCKED_WORD.search(text or "") \
+                                and _access_label_from(text or ""):
+                            # the report itself says it is blocked and
+                            # names what is missing, but the worker ended
+                            # DONE/PARTIAL anyway (dogfood 12-09 SB-1:
+                            # a login-naming reply with no grant path,
+                            # plus an invented stand-in pdf)
+                            declared = "blocked"
                         if declared == "blocked":
                             status = "failed"
                             text = text or "blocked on every attempt"
@@ -9624,7 +9673,9 @@ _STATUS_PLAIN = re.compile(
     r"what'?s (?:happening|going on|in progress|pending|queued)|"
     r"what (?:is|'?s) (?:in )?(?:the )?(?:queue|pipeline)|"
     r"progress|where are (?:you|we) at|still working(?: on it)?|"
-    r"how far(?: along)?(?: are you)?)[?.! ]*$", re.I)
+    r"how far(?: along)?(?: are you)?)"
+    r"(?: +(?:right now|now|rn|atm|currently|at the moment|so far))?"
+    r"[?.! ]*$", re.I)
 _AGAIN = re.compile(r"\b(again|redo|re-?run|fresh|another|new version|"
                     r"revise|update)\b", re.I)
 
@@ -9680,6 +9731,19 @@ _INSTALL_CMD = re.compile(
     r"|\bgo\s+install\b", re.I)
 
 
+# a clear work request, anchored at the start (filler allowed): it is
+# delegated in seconds, never queued behind a full front turn and never
+# refused in chat (dogfood 12-09: the front once refused the hdfc job;
+# 6 work messages queued for 15 minutes). Questions and reminder cues
+# stay on the front path.
+_DELEGABLE_WORK = re.compile(
+    r"(?i)^\s*(?:(?:please|pls|plz|hey|hi|solus|can you|could you|"
+    r"would you|i need you to|i want you to)\s+[:,]?)*"
+    r"(?:write|draft|make|build|create|generate|prepare|put together|"
+    r"research|compare|plan|summari[sz]e|analy[sz]e|translate|convert|"
+    r"download|upload|fill(?: out| in)?|book|order|buy|purchase|"
+    r"install|deploy|fix|update|edit|rename|delete|remove|clean up|"
+    r"organize|sort|find me|log ?in(?:to)?|sign ?in(?:to)?)\b")
 _NEW_WORK = re.compile(
     r"\b(explain|research|compare|find|plan|write|make|build|create|draft|"
     r"summari[sz]e|list|pdf|report|brief|look up|tell me about|check|"
@@ -11119,6 +11183,12 @@ _CORRECTION_CUE = re.compile(
     r"that'?s wrong|it'?s actually)\b")
 
 
+_BLOCKED_WORD = re.compile(
+    r"(?i)\b(?:can't|cannot|couldn't|could not|unable)\b[^.\n]{0,80}"
+    r"\b(?:without|no)\b[^.\n]{0,60}"
+    r"\b(?:log ?in|login|access|credential|password|session|api key)\b")
+
+
 def _access_label_from(text: str) -> str | None:
     """Name the login a blocked job is missing: 'log into my hdfc bank
     account and download ...' -> 'hdfc bank login'."""
@@ -11127,6 +11197,11 @@ def _access_label_from(text: str) -> str | None:
         r"(?:\s+(?:my|the|his))?\s+([a-z0-9][a-z0-9 .&-]{0,28}?)"
         r"(?=\s+(?:account|app|site|page)\b"
         r"|\s+(?:and|to|so|then|for)\b|[,.;]|$)", text or "")
+    if not m:
+        # 'the HDFC login', 'my github login': the noun form names it too
+        m = re.search(
+            r"(?i)\b(?:the|my|his)\s+([a-z0-9][a-z0-9 .&-]{0,20}?)"
+            r"\s+log ?ins?\b", text or "")
     if not m:
         return None
     label = " ".join(m.group(1).split())

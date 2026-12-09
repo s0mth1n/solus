@@ -26,7 +26,10 @@ def test_dropped_turn_retries_itself_once(tmp_path):
     app.cfg.front_timeout = 1
 
     async def go():
-        await app.handle({"text": "write 5 fruit names", "message_id": 1})
+        # a start-anchored work verb fast-delegates in code now; a
+        # plain front-answered ask keeps the drop/retry machinery
+        # on the path this pin exercises
+        await app.handle({"text": "name 5 fruits", "message_id": 1})
         for _ in range(400):
             if any("apple, banana" in t for t in _sent(app)):
                 return
@@ -54,7 +57,10 @@ def test_second_drop_surfaces_resumable_and_retry_command_runs(tmp_path):
     app.cfg.front_timeout = 1
 
     async def go():
-        await app.handle({"text": "write 5 fruit names", "message_id": 1})
+        # a start-anchored work verb fast-delegates in code now; a
+        # plain front-answered ask keeps the drop/retry machinery
+        # on the path this pin exercises
+        await app.handle({"text": "name 5 fruits", "message_id": 1})
         for _ in range(400):
             if any("say 'retry'" in t for t in _sent(app)):
                 break
@@ -70,7 +76,7 @@ def test_second_drop_surfaces_resumable_and_retry_command_runs(tmp_path):
     run(asyncio.wait_for(go(), timeout=30))
     texts = _sent(app)
     assert sum(1 for t in texts if "took way too long" in t) == 2, texts
-    assert any("Retrying: write 5 fruit names" in t for t in texts), texts
+    assert any("Retrying: name 5 fruits" in t for t in texts), texts
     assert any("apple pie" in t for t in texts), texts
     srv.stop()
 

@@ -13,11 +13,14 @@ def _texts(app):
 
 
 def test_1b_quick_question_during_long_turn_answers_from_side_lane(tmp_path):
-    """'write a long essay' then '28C in F' at +4s: on 5e564bf the
+    """'tell me about rivers' then '28C in F' at +4s: on 5e564bf the
     question was answered at 184s, after the 176s long turn - no side
     lane. The conversion shape never matched the lane gate, and the
     burst window held it. It must be answered by the concurrent light
-    call while the long turn is still running."""
+    call while the long turn is still running. The long-turn text is a
+    front-handled one: a start-anchored work verb fast-delegates in code
+    now, and a bare statement without a new-request cue sits in
+    chain_hold. 'tell me about ...' dodges both gates."""
     app, srv = make_app(tmp_path, {
         "front": [{"delay": 6, "content": "essay done"}],
         "quick": [{"content": "82.4F"}],
@@ -28,7 +31,7 @@ def test_1b_quick_question_during_long_turn_answers_from_side_lane(tmp_path):
 
     async def go():
         job = asyncio.ensure_future(app.handle(
-            {"text": "write a long essay about rivers", "message_id": 1}))
+            {"text": "tell me about rivers in a long essay", "message_id": 1}))
         await asyncio.sleep(4)
         await app.handle({"text": "28C in F", "message_id": 2})
         for _ in range(400):
@@ -62,13 +65,11 @@ def test_sb4b_one_liner_never_merges_into_a_job_burst(tmp_path):
     owner saw the stall line quoting '[2 messages, handle each]' and the
     answer was never delivered. A question splits out of a job's burst,
     gets its own answer, and the label never reaches owner-facing text."""
+    # the hdfc ask fast-delegates in code (log into ... is clear work):
+    # no front call for message 1, so the only front entry is the
+    # one-liner's own answer.
     app, srv = make_app(tmp_path, {
         "front": [
-            {"tool_calls": [("delegate_task", {
-                "title": "hdfc statement",
-                "brief": "log into my hdfc bank account and download "
-                         "last month's statement as a pdf"})]},
-            {"content": "on it"},
             {"content": "Air India was founded in 1989."}],
         "worker": [{"content": "no login\nSTATUS: BLOCKED"}],
         "quick": []})

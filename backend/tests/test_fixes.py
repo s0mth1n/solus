@@ -112,7 +112,7 @@ def _fail_worker_calls(app, n):
 
 # ---------- 3. repeated identical tool calls ----------
 
-def _drive(app, text="make the pdf"):
+def _drive(app, text="i need the pdf made"):
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())
         try:
@@ -179,7 +179,7 @@ def test_error_streak_forces_final(tmp_path):
               "worker": [bad(i) for i in range(6)] +
               [{"content": "The PDF tool kept rejecting arguments."}]}
     app, srv = make_app(tmp_path, script)
-    _drive(app)
+    _drive(app, "the thing for bob")
     wreqs = [r for r in srv.requests if r.get("tools") and
              any(t["function"]["name"] == "pdf" for t in r["tools"])]
     assert len(wreqs) <= 5
@@ -195,7 +195,7 @@ def test_rate_limit_waits_do_not_burn_steps(tmp_path):
     app, srv = make_app(tmp_path, script)
     app.cfg.worker_max_steps = 2
     _fail_worker_calls(app, 5)
-    _drive(app)
+    _drive(app, "the thing for bob")
     assert app.store.tasks()[0]["status"] == "done"
     srv.stop()
 
@@ -2006,8 +2006,8 @@ def test_stop_during_planning_creates_no_task(tmp_path):
     app.llm.chat = hang
 
     async def go():
-        await app._route({"text": "write a history of the Chalukya dynasty "
-                                  "as a PDF", "message_id": 900})
+        await app._route({"text": "i need a history of the Chalukya "
+                                  "dynasty as a PDF", "message_id": 900})
         await asyncio.sleep(0.4)
         await app._route({"text": "stop the Chalukya task",
                           "message_id": 901})
@@ -2704,7 +2704,7 @@ def test_silent_turn_guard_sends_a_line(tmp_path):
         app._delegated_this_turn = True      # claims work, made no task
         return ""
     app._front_loop = loop
-    run(app.handle({"text": "write a one page history of the Chera "
+    run(app.handle({"text": "i need a one page history of the Chera "
                             "dynasty as a PDF", "message_id": 1100}))
     assert any("Couldn't start that" in t for t, _ in sent), sent
     srv.stop()
@@ -4284,7 +4284,7 @@ def test_three_tool_errors_force_a_plain_couldnt_finish(tmp_path):
               "worker": [bad(i) for i in range(6)] +
               [{"content": "The PDF tool kept rejecting arguments."}]}
     app, srv = make_app(tmp_path, script)
-    _drive(app)
+    _drive(app, "the thing for bob")
     tid = app.store.tasks()[0]["id"]
     assert app.store.tasks()[0]["status"] == "failed"
     res = app.store.db.execute("SELECT result FROM tasks WHERE id=?",
@@ -4529,7 +4529,7 @@ def test_plan_checkpoint_every_four_steps(tmp_path):
                     "command": "python3 -m pytest -q"})]},
                {"content": "STATUS: DONE\nPlain answer: done."}]}
     app, srv = make_app(tmp_path, script)
-    _drive(app)
+    _drive(app, "the thing for bob")
     wreqs = [r for r in srv.requests
              if "background worker" in str(r.get("messages", [{}])[0])]
     assert len(wreqs) == 7
@@ -5974,7 +5974,8 @@ def test_delegate_brief_carries_scope_and_no_pdf_drift(tmp_path):
     app.delegate = fake_delegate
     app._delegated_this_turn = app._seen_this_turn = False
     app._current_msg_id = None
-    run(app.handle({"text": "fill the form at https://x.example/f with Bob",
+    run(app.handle({"text": "i need the form at https://x.example/f "
+                            "filled with Bob",
                     "message_id": 8}))
     srv.stop()
     assert seen and "nothing else" in seen[0] and "No extra files" in seen[0]

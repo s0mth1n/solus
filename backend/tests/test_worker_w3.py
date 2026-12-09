@@ -44,7 +44,10 @@ def test_done_when_reaches_the_brief(tmp_path):
     app.delegate = fake_delegate
     app._delegated_this_turn = app._seen_this_turn = False
     app._current_msg_id = None
-    run(app.handle({"text": "compare pixel 10 and s26 for me please",
+    # a start-anchored work verb fast-delegates in code (no front call,
+    # no front-authored done_when); this text stays on the front path so
+    # the delegate_task plumbing is what the pin exercises
+    run(app.handle({"text": "how do pixel 10 and s26 compare for me",
                     "message_id": 9}))
     srv.stop()
     assert seen and "Done when: a table with a price per variant" in seen[0]

@@ -753,7 +753,11 @@ def test_heavy_request_skips_light(tmp_path):
                       model="m-fast", light=True)]
     cfg = make_cfg(tmp_path, provs)
     app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
-    run(app.handle({"text": "research standing desks", "message_id": 1}))
+    # a start-anchored work verb fast-delegates in code now (no model
+    # call at all); the provider-order pin needs a heavy ask that still
+    # reaches the model
+    run(app.handle({"text": "i'd like some research into standing desks",
+                    "message_id": 1}))
     assert srv.requests[0]["model"] == "m-heavy"
     srv.stop()
 
@@ -938,7 +942,11 @@ def test_drifty_loop_capped_and_delivers(tmp_path):
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())
         try:
-            await app.handle({"text": "compare for me", "message_id": 1})
+            # "compare for me" fast-delegates in code now and the worker
+            # would eat the scripted front entries; the drifty-loop pin
+            # stays on the scripted path with a non-anchored ask
+            await app.handle({"text": "i'd like the r.pdf report built",
+                              "message_id": 1})
             for _ in range(400):
                 if any(k == "doc" for k, _ in app.tg.sent):
                     return
@@ -1188,7 +1196,11 @@ def test_specific_ack_survives_delegate(tmp_path):
     ]
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
-    run(app.handle({"text": "order me the thing", "message_id": 1}))
+    # "order me ..." fast-delegates in code now; this pin owns the
+    # front-model ack path, so the text stays on it (terminal punct:
+    # no chain hold)
+    run(app.handle({"text": "i'd like the thing ordered for me!",
+                    "message_id": 1}))
     assert ("text", "One catch: only the 128GB model is in stock.") in app.tg.sent
     srv.stop()
 
@@ -2315,8 +2327,11 @@ def test_stop_and_restart_never_revive_and_no_contamination(tmp_path):
         t2 = app.store.task_create("Syncthing vs Resilio", "b", origin_msg=12)
         await app._boot_recovery()
         # 3. the Goa sequence
+        # "plan a ..." fast-delegates in code now; keep the scripted
+        # front on this pin with a non-anchored ask
         await app.handle(
-            {"text": "plan a 3 day trip to Goa in January, budget 20k",
+            {"text": "what would a 3 day trip to goa in january look "
+                     "like on a 20k budget",
              "message_id": 13})
         await app.handle({"text": "which day is the beach day",
                           "message_id": 14})
@@ -2456,7 +2471,9 @@ def test_stop_cancels_parked_turn(tmp_path):
 
     async def main():
         app.llm.chat = down
-        await app.handle({"text": "build me a comparison pdf",
+        # "build me ..." fast-delegates in code now: the parked-turn
+        # pin needs the front path, where the provider-down call parks
+        await app.handle({"text": "a comparison pdf would be great",
                           "message_id": 5})
         assert app._queued                       # turn is parked
         await app.stop_all()                     # /stop kills it too
