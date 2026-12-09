@@ -3881,12 +3881,21 @@ class Solus:
                           "your final message, 2-6 plain sentences. The "
                           "file is also delivered."))
                 return
+        _composed = ""
         if files and tid and any(str(f).lower().endswith(".pdf")
                                  for f in files):
             _raw_rows = self.store.kv_get(f"doc_rows:{tid}")
+            try:
+                _row_list = json.loads(_raw_rows or "[]")
+            except Exception:
+                _row_list = []
             _cover = (_cover_from_rows(_raw_rows)
                       if _raw_rows is not None else "")
-            if _cover:
+            # only a document that carries rows is described from them: a
+            # comparison or a memo has no rows, and its covering text is the
+            # worker's report. The "no rows" line is for a table that should
+            # have had rows
+            if _cover and _row_list:
                 # the message is generated from the checked rows, not from
                 # the worker's account of what it did (live 12-10)
                 _pdf_name = next((os.path.basename(str(f)) for f in files
@@ -3894,6 +3903,7 @@ class Solus:
                 if _pdf_name and _pdf_name not in _cover:
                     _cover = _cover.rstrip(".") + f". The file is {_pdf_name}."
                 line = _cover
+                _composed = _cover
         if line or files:
             row = self.store.task_get(tid) if tid else None
             _src = ""
@@ -3909,6 +3919,13 @@ class Solus:
                 # a list built in code from every row read: whole, never
                 # cut to a report's length or sentence count
                 line = _clean_visible(res["text"])
+            elif _composed:
+                # the sentence was composed from the rows the file carries,
+                # so the worker's account of the run does not replace it:
+                # the composed line was computed and then overwritten here,
+                # which is how a message came to quote 6,619 while the file
+                # held 7,457 (live 12-10, AH3)
+                line = _composed
             elif answer:
                 line = answer       # he asked for something back: say it
             elif report:
@@ -13921,6 +13938,36 @@ def _label_outside(line: str) -> str:
         cells[-2] = cells[-2].rstrip() + " (outside the hour asked for) "
         return "|".join(cells)
     return line.rstrip() + " (outside the hour asked for)"
+
+
+_WINDOW_CLAIM = re.compile(
+    r"(?i)\bno (?:flight|row|option)s?\b[^.!?\n]{0,90}?"
+    r"\bwithin\s+\d+\s*minutes\b[^.!?\n]{0,140}")
+
+
+def _false_window_claims(body: str, asks: list[str]) -> tuple:
+    """(body without a window claim its own rows contradict, how many went).
+    The sentence exists so a document cannot answer a question he did not
+    ask; it must not become a sentence that is false about the table
+    directly under it (live 12-10, AH4: "No flight below departs within 90
+    minutes of 9 AM" over rows at 09:10 and 09:15). The claim is checked
+    against the rows the covering sentence reads, so there is one reading
+    of the table and not two."""
+    win = _ask_window(asks)
+    if win is None:
+        return body, 0
+    lo, hi = win
+    rows = _doc_rows(body)
+    if not any(lo <= int(r.get("dep") if r.get("dep") is not None else -1) <= hi
+               for r in rows):
+        return body, 0
+    out, n = [], 0
+    for ln in (body or "").splitlines():
+        if _WINDOW_CLAIM.search(ln):
+            n += 1
+            ln = _WINDOW_CLAIM.sub("", ln).strip()
+        out.append(ln)
+    return "\n".join(out), n
 
 
 def _ask_hour_mismatch(body: str, asks: list[str]) -> str:

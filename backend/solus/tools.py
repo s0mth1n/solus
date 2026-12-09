@@ -2379,6 +2379,14 @@ def _pdf(args, ctx, app):
         # unverified one instead of getting nothing at all
         body = body.rstrip() + "\n\n" + " ".join(_marks[:4])
         args = dict(args, body=body)
+    from .agent import _false_window_claims as _falsewin
+    body, _nfalse = _falsewin(body, _asks)
+    if _nfalse:
+        # the window sentence is checked against the rows of the document
+        # that ships, whoever wrote it: a claim that nothing departs inside
+        # the ask's window cannot sit above rows that do
+        ctx.trace("window_claim_false_dropped", n=_nfalse)
+        args = dict(args, body=body)
     if args.get("sources") and getattr(getattr(ctx, "cfg", None),
                                        "require_search", True):
         seen = {u.rstrip("/").lower() for u in getattr(ctx, "seen_urls", [])}

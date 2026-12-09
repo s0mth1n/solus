@@ -8596,3 +8596,57 @@ def test_a_paragraph_break_survives_the_prose_rules():
         "First para.\n\nSecond para."
     assert outgoing_text("A.\n\nThe PDF will appear here when it's done."
                          "\n\nB.") == "A.\n\nB."
+
+
+# ---- round 45: a sentence must be true of the table under it ----
+
+
+def test_the_composed_sentence_is_not_overwritten_by_the_worker(tmp_path):
+    """AH3: the sentence was composed from the rows and then replaced by
+    the worker's account of the run - "Generated a PDF report titled ...
+    cheapest fares (IndiGo from 6,619)" - while the file's cheapest fare
+    was 7,457. A sentence composed from the rows cannot carry a number the
+    file does not contain, so the composed line wins."""
+    import json as _j
+    app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
+    pdf = str(tmp_path / "out.pdf")
+    with open(pdf, "wb") as f:
+        f.write(b"%PDF-1.4\n")
+    tid = app.store.task_create("flights at 9am", "pune to delhi at 9am")
+    rows = [{"flight": "QP 1802", "carrier": "Akasa Air", "dep": 530,
+             "arr": 675, "fare": 9454, "stops": None},
+            {"flight": "6E 6861", "carrier": "IndiGo", "dep": 520,
+             "arr": 650, "fare": 10500, "stops": None}]
+    app.store.kv_set(f"doc_rows:{tid}", _j.dumps(rows))
+    run(app._deliver_inner({"task_id": tid, "ok": True,
+                            "text": "Generated a PDF report titled "
+                                    "Cheapest options, cheapest fares "
+                                    "(IndiGo from 6,619).",
+                            "files": [pdf], "caveat": "",
+                            "verbatim": False}))
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert any("QP 1802 at 08:50" in t for t in texts), texts
+    assert not any("6,619" in t for t in texts), texts
+    srv.stop()
+
+
+def test_a_window_sentence_must_be_true_of_its_own_rows():
+    """AH4: "No flight below departs within 90 minutes of 9 AM ... each is
+    marked as outside it" sat above rows at 09:10 and 09:15, neither
+    marked. The claim is checked against the rows the covering sentence
+    reads, so there is one reading of the table rather than two."""
+    from solus.agent import _false_window_claims
+    asks = ["9:00"]
+    body = ("| QP1802 | 09:10 | 11:15 | 2h 05m |\n"
+            "| 6E6861 | 09:15 | 11:30 | 2h 15m |\n\n"
+            "No flight below departs within 90 minutes of 9 AM, which is "
+            "what you asked for: these are the nearest options the page "
+            "states, and each is marked as outside it.")
+    out, n = _false_window_claims(body, asks)
+    assert n == 1 and "No flight below" not in out and "09:10" in out, out
+    # a row genuinely outside the window leaves the sentence standing
+    far = ("| QP1802 | 20:40 | 22:50 | 2h 10m |\n\n"
+           "No flight below departs within 90 minutes of 9 AM, which is "
+           "what you asked for.")
+    out2, n2 = _false_window_claims(far, asks)
+    assert n2 == 0 and "No flight below" in out2, out2
