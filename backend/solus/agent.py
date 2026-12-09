@@ -7360,10 +7360,12 @@ class Solus:
                 kw["toolsets"] = tsets
             if mpin is not None:
                 kw["model"] = mpin
+            before = {t["id"] for t in self.store.running_tasks()}
             tid = await self.delegate(title, brief,
                                       origin=self._current_msg_id, **kw)
             self._delegated_this_turn = True
             trow = self.store.task_get(tid)
+            fresh = tid not in before
             if cur and (trow is None or _origin_ok(cur, trow)):
                 try:
                     raw = json.loads(self.store.kv_get("origin_text", "{}"))
@@ -7380,6 +7382,14 @@ class Solus:
                 self._seen_this_turn = True
                 self._react_pick(self._current_msg_id,
                                  reacts.work_group(title))
+            if not fresh:
+                # a deduped call: name it, so he is never told a second
+                # job started when only one exists
+                return json.dumps({
+                    "task_id": tid, "state": "already_running",
+                    "note": "this is the task already running for that "
+                            "same ask, not a new one. Do not report a "
+                            "second job as started."})
             return json.dumps({"task_id": tid, "state": "started"})
         if name in ("web_search", "history_search", "recall") \
                 and not self._delegated_this_turn \
@@ -7491,12 +7501,25 @@ class Solus:
         if origin and not same_origin_ok:
             prev = self._origin_task.get(origin)
             if prev is not None:
-                self.trace("task_deduped_origin", id=prev, origin=origin)
-                return prev
+                # a model double-call (same ask twice) returns the first
+                # task; a second, different ask from the same message is
+                # its own task - two parallel jobs must both exist
+                prow = self.store.task_get(prev)
+                pnorm = re.sub(r"[^a-z0-9]+", "",
+                               (prow["title"] if prow else "").lower())
+                if pnorm and pnorm == re.sub(r"[^a-z0-9]+", "",
+                                             title.lower()):
+                    self.trace("task_deduped_origin", id=prev, origin=origin)
+                    return prev
         title = _clean_title(title)
         norm = re.sub(r"[^a-z0-9]+", "", title.lower())
+        bnorm = re.sub(r"\s+", " ", (brief or "").strip().lower())
         for t in self.store.running_tasks():
-            if re.sub(r"[^a-z0-9]+", "", t["title"].lower()) == norm:
+            if re.sub(r"[^a-z0-9]+", "", t["title"].lower()) == norm \
+                    and re.sub(r"\s+", " ",
+                               (t["brief"] or "").strip().lower()) == bnorm:
+                # identical title AND brief: the same ask repeated. The
+                # title alone never folds - two jobs can share a name
                 self.trace("task_deduped", id=t["id"], title=title)
                 return t["id"]
         task_id = self.store.task_create(
