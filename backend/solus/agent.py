@@ -5299,6 +5299,21 @@ class Solus:
                             await self.tg.send(line, reply_to=mid)
                             self.trace("watch_stopped_by_words", n=len(wh))
                             return True
+                        if subj & _APPOINTMENT_WORDS:
+                            # M5 (captest12): "cancel my dentist
+                            # appointment" is not a task stop - say the
+                            # limit plainly, never "Nothing running"
+                            line = ("I can't cancel appointments or "
+                                    "bookings - that takes a call or "
+                                    "message to them. I can set a "
+                                    "reminder to do it, or draft what "
+                                    "to say.")
+                            self.store.add_message(CHAT_SESSION, "user",
+                                                   text)
+                            self.store.add_message(CHAT_SESSION,
+                                                   "assistant", line)
+                            await self.tg.send(line, reply_to=mid)
+                            return True
                         await self.tg.send("Nothing running for that.")
                         return True
             elif everything:
@@ -10264,6 +10279,9 @@ _SETTLE_MIN = 10 * 1024 * 1024        # files this big get a settle check
 _STOP_PLAIN = _StopMatch()
 _STOP_NOISE = frozenset("""stop cancel abort halt kill task tasks request
 working please everything doing that this now thing job actually wait hold hey no ok okay just sorry it""".split())
+_APPOINTMENT_WORDS = frozenset({
+    "appointment", "dentist", "doctor", "therapist", "reservation",
+    "booking", "flight", "hotel", "table", "haircut", "checkup"})
 _RETRY_PLAIN = re.compile(r"^\s*(retry|try again)[?.! ]*$", re.I)
 _STATUS_PLAIN = re.compile(
     r"^\s*(list|status|tasks|task list|what'?s running|what is running|"

@@ -2603,6 +2603,13 @@ async def _watch_add(args, ctx, app):
     url = args["url"].strip()
     if not url.startswith(("http://", "https://")):
         return "error: url must start with http(s)://"
+    from urllib.parse import urlparse
+    if not urlparse(url).netloc:
+        # captest12 M8: a watch got stored as "https:/prices" - scheme
+        # present, host lost. Reject hostless urls at the gate.
+        return ("error: that url has no host - use the full address, "
+                "e.g. https://example.com/page")
+
     action = (args.get("action") or "").strip() or None
     if action and app is not None:
         # an action starts a task unattended: the owner signs off on the

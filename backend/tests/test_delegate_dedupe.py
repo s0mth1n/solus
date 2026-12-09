@@ -238,3 +238,44 @@ def test_at_6pm_is_a_one_off_not_a_daily(tmp_path):
         assert every is None and cron is None and due, w
     for w in ("6", "at 6"):
         assert _parse_when(w, "Asia/Calcutta") is None, w
+
+
+def test_cancel_appointment_says_the_limit_not_nothing_running(tmp_path):
+    """M5 (captest12): 'cancel my dentist appointment' answered 'Nothing
+    running for that.' - an appointment is not a task; the reply must
+    state the limit and offer what it CAN do."""
+    script = {"front": [{"content": "unused"}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "cancel my dentist appointment",
+                              "message_id": 1})
+            for _ in range(400):
+                if _texts(app):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError("no reply at all")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    out = " ".join(_texts(app)).lower()
+    assert "nothing running" not in out
+    assert "can't cancel appointments" in out
+
+
+def test_watch_rejects_a_hostless_url(tmp_path):
+    """Captest12 M8: a watch was stored as 'https:/prices' - the scheme
+    survived, the host did not. Hostless urls are rejected at the gate."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {"front": []})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    out = run(tools.run_tool(
+        "watch", {"url": "https:///prices", "mode": "changed"}, ctx))
+    srv.stop()
+    assert out.startswith("error")
+    assert "no host" in out
+    assert ctx.store.watch_list() == []
