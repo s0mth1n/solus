@@ -2237,6 +2237,17 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
     return None if _nothing_traceable else out
 
 
+def _is_audit_mark(text: str) -> bool:
+    """Whether a sentence is about what we did rather than about what the
+    document says. The test is the one that settles the register: removing it
+    would make the document claim more than it knows only for the meaning
+    lines, so those stay and these go."""
+    t = str(text or "").lower()
+    return bool(re.search(r"\bremoved\b|\bwas dropped\b|\bdropped the\b|"
+                          r"not found in anything|\bwe could not\b|"
+                          r"\bthe parser\b|\bguard\b", t))
+
+
 def _pdf(args, ctx, app):
     from . import docgen as _dg
     try:
@@ -2545,12 +2556,24 @@ def _pdf(args, ctx, app):
         # shipped as if it were the answer (live 12-10: a 9am ask answered
         # with 20:40 to 05:10 departures)
         _marks.append(_mis)
-    if _marks:
-        # the partial document: it ships, and it says in its own words what
-        # it could not stand behind, so he can tell a verified row from an
-        # unverified one instead of getting nothing at all
-        body = body.rstrip() + "\n\n" + " ".join(_marks[:4])
+    # Two kinds of sentence, and only one of them belongs in a document. A
+    # line about what the document itself says is meaning: "outside the hour
+    # asked for", "not stated", "these prices are unverified" are what stop
+    # the page claiming more than it knows, and they stay. A line about what
+    # we did or could not do is audit - "a row was removed", "not found in
+    # anything this job read" - and it never enters his text, because the
+    # register rule lives in the renderer and the prose path does not go
+    # through it (live 12-10, AN3/AN4)
+    _audit = [m for m in _marks if _is_audit_mark(m)]
+    _meaning = [m for m in _marks if m not in _audit]
+    if _meaning:
+        body = body.rstrip() + "\n\n" + " ".join(_meaning[:4])
         args = dict(args, body=body)
+    if _audit:
+        try:
+            ctx.trace("doc_audit_marks", n=len(_audit), head=_audit[:4])
+        except Exception:
+            pass
     from .agent import _false_window_claims as _falsewin
     body, _nfalse = _falsewin(body, _asks)
     if _nfalse:
@@ -2647,6 +2670,8 @@ def _pdf(args, ctx, app):
     ctx.files.append(path)
     note = (" (removed 'choose X if/for' branch lines; the pick is the "
             "single recommendation)" if dropped else "")
+    if _audit:
+        note += (" Before you report: " + " ".join(_audit[:2]))
     if _uncited:
         # ask, do not refuse: the rows are good, the fares have no page
         try:
