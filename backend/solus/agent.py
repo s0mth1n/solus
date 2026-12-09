@@ -13467,26 +13467,26 @@ def _absent_from(text: str, source: str) -> list[str]:
     return out
 
 
-def _doc_safe_answer(prose: str, doc_text: str) -> tuple[str, list]:
-    """The prose with every sentence that states a number the document
-    does not carry removed, and a line that only points at the document
-    when nothing survives. A mismatch never becomes an error and never
-    becomes a wrong number (live 12-09, gap 4)."""
+def _doc_safe_answer(prose: str, doc_text: str, regen=None) -> tuple:
+    """(text to ship, the numbers that did not match). Regeneration comes
+    first, a rescan after it, and the dull line last: a half-stripped
+    answer reads as broken even when every number left in it is true, so
+    a partial drop is never the outcome (live 12-09, gap 4)."""
     absent = _absent_from(prose, doc_text)
     if not absent:
         return prose, []
-    keep = []
-    for part in re.split(r"(?<=[.!?])\s+|\n+", prose or ""):
-        if not part.strip():
-            continue
-        if _absent_from(part, doc_text):
-            continue
-        keep.append(part.strip())
-    body = " ".join(keep).strip()
-    if not body:
-        body = ("The figures I could stand behind are in the file below; "
-                "I have nothing to add that it does not say.")
-    return body, absent
+    if regen is not None:
+        try:
+            again = regen() or ""
+        except Exception:
+            again = ""
+        if again.strip() and not _absent_from(again, doc_text):
+            return again, absent
+    return (_DOC_ONLY_LINE, absent)
+
+
+_DOC_ONLY_LINE = ("The figures I could stand behind are in the file below; "
+                  "I have nothing to add that it does not say.")
 
 
 def _split_status(text: str) -> tuple[str | None, str]:

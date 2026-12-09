@@ -5771,6 +5771,16 @@ def test_an_answer_never_states_a_number_its_own_document_lacks():
     # no number from the prose survives, and it is not an error
     assert not _absent_from(shipped, _B3_DOC), shipped
     assert "error" not in shipped.lower() and shipped.strip(), shipped
+    # never a half-stripped answer: the whole prose goes, not sentences of it
+    assert "6E 175" not in shipped and "Rs 7,201" not in shipped, shipped
+    assert shipped.endswith("does not say."), shipped
+    # regeneration comes first, and only a clean rewrite ships
+    fixed = "6E 521 leaves at 8:30 and fares start at Rs 4,999."
+    assert _doc_safe_answer(_B3_PROSE, _B3_DOC, regen=lambda: fixed) == (
+        fixed, why)
+    # a rewrite that still mismatches falls back to the dull line
+    assert _doc_safe_answer(
+        _B3_PROSE, _B3_DOC, regen=lambda: _B3_PROSE)[0] == shipped
     # the mirror case: a prose built from the document passes untouched
     good = "6E 521 leaves at 8:30 and fares start at Rs 4,999."
     assert _doc_safe_answer(good, _B3_DOC) == (good, [])
