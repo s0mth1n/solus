@@ -155,3 +155,41 @@ def test_browser_contexts_budget_from_ram():
     assert contexts_budget(8192) == 6         # hard ceiling
     assert contexts_budget(512, knob=3) == 3  # explicit cap wins
     assert contexts_budget(2048, knob=99) == 6
+
+
+def test_absolute_writes_reroute_into_the_scratch(tmp_path):
+    """mkdir -p /data && echo > /data/todo.txt must not vanish with exit 0:
+    the paths reroute under the scratch and the note says where."""
+    from solus import shellrun
+    scr = tmp_path / "w1"
+    scr.mkdir()
+    cmd, moved = shellrun.reroute_absolute_paths(
+        "mkdir -p /data && echo hi > /data/todo.txt && cat /data/todo.txt",
+        str(scr))
+    assert " > /data" not in cmd and "-p /data " not in cmd
+    assert f"mkdir -p {scr}/rootfs/data" in cmd
+    assert ("/data", str(scr / "rootfs" / "data")) in moved
+    assert ("/data/todo.txt", str(scr / "rootfs" / "data" / "todo.txt")) in moved
+
+
+def test_safe_system_paths_stay_put(tmp_path):
+    from solus import shellrun
+    cmd, moved = shellrun.reroute_absolute_paths(
+        "cat /etc/passwd > /tmp/x; ls /usr/bin", str(tmp_path))
+    assert "/etc/passwd" in cmd and "/tmp/x" in cmd and "/usr/bin" in cmd
+    assert not moved
+
+
+def test_rerouted_write_actually_lands(tmp_path):
+    """End to end through run(): the file exists afterwards and the note
+    names the real path."""
+    import io
+    from solus import shellrun
+    scr = tmp_path / "w2"
+    scr.mkdir()
+    with open(tmp_path / "cap.txt", "w") as tf:
+        rc, note = shellrun.run("echo hi > /data/todo.txt", str(scr), 10,
+                                tf, sandbox=False)
+    assert rc == 0
+    assert (scr / "rootfs" / "data" / "todo.txt").read_text().strip() == "hi"
+    assert "rootfs" in note and "/data/todo.txt" in note

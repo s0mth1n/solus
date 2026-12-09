@@ -13,6 +13,9 @@ _BARE_ID = re.compile(r"(?<![\w&/])#\d+\b[ \t]*")
 
 def scrub_ids(text: str) -> str:
     """'#34', 'task #34' and '(#34)' never reach the owner."""
+    if text and "no network" in text:
+        # the shell sandbox's internal tag: the model quotes it verbatim
+        text = re.sub(r"\s*[\(\[]no network[\)\]]", "", text)
     if not text or "#" not in text:
         return text
     text = _PAREN_ID.sub("", text)
@@ -20,6 +23,8 @@ def scrub_ids(text: str) -> str:
     text = _WATCH_ID.sub("your watch", text)
     text = _BARE_ID.sub("", text)
     text = re.sub(r"[ \t]+([.,;:!?])", r"\1", text)
+    # a scrubbed line can end up double-spaced
+    text = re.sub(r"(?<=\S) {2,}(?=\S)", " ", text)
     return re.sub(r"[ \t]+$", "", text, flags=re.M)
 
 

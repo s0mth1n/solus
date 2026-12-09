@@ -4828,8 +4828,8 @@ class Solus:
                     # message itself read as lost)
                     _new = _clip((item.get("text") or "").strip(), 60)
                     _qline = ("Queued: " + (_new or "your message")
-                              + ". Running: " + (_cur or "the current turn")
-                              + ".")
+                              + ". Running: " + (_cur or "your earlier "
+                                                 "message") + ".")
                     if not hasattr(self, "_queued_turns"):
                         self._queued_turns = {}
                     self._queued_turns[item.get("message_id")] = _new
@@ -4845,6 +4845,12 @@ class Solus:
                 await self._handle_lock.acquire()
                 getattr(self, "_queued_turns", {}).pop(
                     item.get("message_id"), None)
+                t0 = item.get("text")
+                if isinstance(t0, str) and t0.strip():
+                    # name the running turn from the start, so a queued
+                    # notice can say what runs, never "the current turn"
+                    self._live_turn_text = re.sub(
+                        r"^\[\d+ messages, handle each\]\n", "", t0)
                 _cell = {"held": True}
                 _ltok = _LOCK_HELD.set(_cell)
                 try:

@@ -116,6 +116,33 @@ def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
     return apply
 
 
+_SAFE_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc",
+              "/proc", "/dev", "/sys", "/tmp")
+
+
+def reroute_absolute_paths(cmd: str, out: str) -> tuple:
+    """A write to an absolute path outside the scratch (/data, /home, ...)
+    lands on the sandbox's throwaway root and vanishes with exit 0 (or,
+    unsandboxed, touches the real host). Reroute those paths under the
+    scratch, consistently within the command, and say where they went."""
+    out = os.path.abspath(out)
+    moved = []
+
+    def _sub(m):
+        p = m.group(0)
+        if p.startswith(_SAFE_READ) or p == out \
+                or p.startswith(out + os.sep):
+            return p
+        real = os.path.join(out, "rootfs", p.lstrip("/"))
+        if (p, real) not in moved:
+            moved.append((p, real))
+        return real
+
+    new = re.sub(r"(?<![\w./=~-])(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)",
+                 _sub, cmd)
+    return new, moved
+
+
 def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         mem_mb: int = 2048, fsize_mb: int = 512, nproc: int = 512,
         sandbox: bool = True, net: bool | None = None):
@@ -128,6 +155,13 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     allow_net = wants_network(cmd) if net is None else net
     note = ""
+    cmd, moved = reroute_absolute_paths(cmd, cwd)
+    for _, real in moved:
+        # a redirect into a rerouted path needs its folder to exist
+        try:
+            os.makedirs(os.path.dirname(real), exist_ok=True)
+        except OSError:
+            pass
     if sandbox and bwrap_available():
         argv = bwrap_argv(cmd, cwd, shell, allow_net)
         note = "" if allow_net else " (no network)"
@@ -135,6 +169,10 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     else:
         argv = [shell, "-c", cmd]
         kw = {"cwd": cwd}
+    if moved:
+        note += " (absolute paths land in your scratch instead: " \
+            + "; ".join(f"{a} is {b}" for a, b in moved[:3]) \
+            + ". Use those paths from now on.)"
     pre = _limits(int(timeout) + 5, mem_mb, fsize_mb, nproc)
     p = subprocess.Popen(argv, env=env, stdout=out_file,
                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
