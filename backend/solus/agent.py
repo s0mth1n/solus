@@ -3781,9 +3781,8 @@ class Solus:
                     await self.tg.send(_clean_visible(reason),
                                        reply_to=origin)
                 else:
-                    await self.tg.send(
-                        f"That one failed: {reason}. Say the word and I'll "
-                        "try it again.", reply_to=origin)
+                    await self.tg.send(_clean_visible(_failed_line(reason)),
+                                       reply_to=origin)
                     self._react_pick(origin, reacts.FAILED, failure=True)
             if tid:
                 self.store.task_mark_delivered(tid)
@@ -13760,14 +13759,49 @@ def _row_stops(line: str):
     return None
 
 
+_SENTENCE = re.compile(r"[.!?]\s+[A-Z]")
+
+
+_ROW_FILLER = frozenset("""am pm ist hrs hr h m min mins rs inr nonstop
+direct via from to at the""".split())
+# words a row does not carry and a sentence about flights always does
+_PROSE_WORD = re.compile(
+    r"(?i)\b(?:departs?|departing|arrives?|arriving|flies|leaves?|takes|"
+    r"is|are|was|were|has|have|could|would|should|which|there|the|"
+    r"closest|cheapest|fastest|earliest|latest|option|match(?:es)?|"
+    r"exactly|nothing|no)\b")
+
+
+def _row_shaped(line: str) -> bool:
+    """A row is a row by its shape, not by carrying a flight number: a
+    table row, or a line whose fields are the line. Prose that mentions a
+    flight and two times is not a row - a Note paragraph was judged as one
+    and refused as an arrival before its departure (live 12-10), which is
+    the banner fare's lesson one level down: matching a fragment is not
+    matching a structure."""
+    ln = line or ""
+    if "|" in ln and len(ln.split("|")) >= 3:
+        return True                 # a rendered table row is a row
+    if _SENTENCE.search(ln) or _PROSE_WORD.search(ln):
+        return False                # a sentence or a verb is prose
+    rest = ln
+    for pat in (_ROW_TIME, _DURATION, _ROW_FARE, _PAISE, _FLIGHT_NO):
+        rest = pat.sub(" ", rest)
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]*", rest)
+             if w.lower() not in _ROW_FILLER]
+    return len(words) <= 5
+
+
 def _rows(text: str) -> list[dict]:
     """Table rows a document states: a flight number, its times and its
-    fare on one line. Only rows that carry all three count, so prose and
-    headings are ignored."""
+    fare on one line, in the shape of a row. Only rows that carry all of
+    them count, so prose and headings are ignored."""
     out = []
     for ln in (text or "").splitlines():
         m = _FLIGHT_NO.search(ln)
         if not m or m.group(1) not in _AIRLINE_BY_CODE:
+            continue
+        if not _row_shaped(ln):
             continue
         times = [(int(h) * 60 + int(mi)) for h, mi in _ROW_TIME.findall(ln)]
         fare = _row_fare(ln)
@@ -13902,8 +13936,8 @@ def _prune_bad_rows(body: str, source: str) -> tuple:
     lines = str(body or "").split("\n")
     kept, notes, seen = [], [], {}
     for ln in lines:
-        if _PAISE.search(ln) and (_FLIGHT_NO.search(ln)
-                                  or _ROW_TIME.search(ln)):
+        if _PAISE.search(ln) and _FLIGHT_NO.search(ln) \
+                and not _SENTENCE.search(ln):
             # the fare is not a fare, so the row has nothing to verify: it
             # goes, and the document says so (live 12-10, AB3)
             fm = _FLIGHT_NO.search(ln)
@@ -13950,7 +13984,7 @@ def _row_problems(text: str, source: str = "") -> list[str]:
     for ln in (text or "").splitlines():
         if not _PAISE.search(ln):
             continue
-        if not (_FLIGHT_NO.search(ln) or _ROW_TIME.search(ln)):
+        if not _FLIGHT_NO.search(ln) or _SENTENCE.search(ln):
             continue
         fm = _FLIGHT_NO.search(ln)
         name = f"{fm.group(1)} {fm.group(2)}" if fm else "a row"
@@ -16085,6 +16119,23 @@ def _stopped_line(title: str, outcome: str = "") -> str:
     if out:
         return f"That stopped partway: {out}. Say the word and I'll try it again."
     return "That stopped partway. Say the word and I'll try it again."
+
+
+_RETRY_OFFER = "Say the word and I'll try it again."
+
+
+def _failed_line(reason: str) -> str:
+    """The whole failure message, composed in one place. The reason may
+    already end with the retry offer (a line built by _stopped_line does),
+    and the call site added a second copy of it, so the sentence read
+    "...something broke on my side. Say the word and I'll try it again..
+    Say the word and I'll try it again." (live 12-10, undoing b48c91b).
+    One composer, one suffix, however often it is applied."""
+    line = re.sub(r"[\s.]*say the word and i'?ll try it again\.?\s*$", "",
+                  (reason or "").strip(), flags=re.I).strip(" .")
+    if not line:
+        line = "That stopped partway"
+    return f"That one failed: {line}. {_RETRY_OFFER}"
 
 
 def _title_from(text: str) -> str:

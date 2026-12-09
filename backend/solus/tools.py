@@ -2082,6 +2082,33 @@ def _model_specific(url: str) -> bool:
     return len(segs) >= 2 and segs[-1].lower() not in _GENERIC_LAST
 
 
+class _Bounce:
+    """One budget for every content guard in the document path. A document
+    cannot be bounced more than twice in a task: each bounce costs a step,
+    so three guards firing one after another spent the run and the final
+    had no file at all (live 12-10). Past the cap, and once the worker is
+    nearly out of steps, the document is built instead, with the rows that
+    could not be verified left out and named in one line."""
+    CAP = 2
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+
+    @property
+    def spent(self) -> bool:
+        return (getattr(self.ctx, "doc_bounces", 0) >= self.CAP
+                or getattr(self.ctx, "late", False))
+
+    def __call__(self, msg: str) -> str:
+        self.ctx.doc_bounces = getattr(self.ctx, "doc_bounces", 0) + 1
+        try:
+            self.ctx.trace("doc_bounce", n=self.ctx.doc_bounces,
+                           why=str(msg)[:80])
+        except Exception:
+            pass
+        return msg
+
+
 def _pdf(args, ctx, app):
     from . import docgen as _dg
     try:
@@ -2138,6 +2165,8 @@ def _pdf(args, ctx, app):
                 "that it is text rather than a pdf. Do not look for a "
                 "renderer in the shell.")
     body = args["body"]
+    _b = _Bounce(ctx)
+    _marks = []          # what the document says it could not verify
     from .agent import _body_is_empty as _empty
     _why = _empty(str(args.get("title") or ""), str(body or ""),
                   tid, getattr(ctx, "store", None))
@@ -2159,11 +2188,14 @@ def _pdf(args, ctx, app):
     if _dups and not getattr(ctx, "doc_dupe_bounced", False):
         # a time in two adjacent cells is a mapping error, not data: every
         # other number on the page becomes suspect (live 12-09)
-        ctx.doc_dupe_bounced = True
-        ctx.trace("doc_duplicate_cells", n=len(_dups), head=_dups[:2])
-        return ("error: this table repeats a time in two columns: "
-                + "; ".join(_dups[:2]) + ". Each field belongs in one "
-                "column: fix the row and build it again.")
+        if not _b.spent:
+            ctx.doc_dupe_bounced = True
+            ctx.trace("doc_duplicate_cells", n=len(_dups), head=_dups[:2])
+            return _b("error: this table repeats a time in two columns: "
+                      + "; ".join(_dups[:2]) + ". Each field belongs in one "
+                      "column: fix the row and build it again.")
+        _marks.append("One row states the same time in two columns, so "
+                      "check it before you book: " + _dups[0] + ".")
     from .agent import _prune_bad_rows as _prune
     body, _pruned = _prune(body, _src)
     if _pruned:
@@ -2176,12 +2208,16 @@ def _pdf(args, ctx, app):
         # rows checked against themselves, before the figure check: a
         # mis-assembled row can carry numbers that were all read (live
         # 12-09: an arrival used as a departure, six flights one fare)
-        ctx.doc_rows_bounced = True
-        ctx.trace("doc_rows_incoherent", n=len(_rp), head=_rp[:3])
-        return ("error: this document's table does not hold together: "
-                + "; ".join(_rp[:3]) + ". Fix the rows before building: an "
-                "arrival after its departure, one flight number once, and a "
-                "fare that belongs to its own flight.")
+        if not _b.spent:
+            ctx.doc_rows_bounced = True
+            ctx.trace("doc_rows_incoherent", n=len(_rp), head=_rp[:3])
+            return _b("error: this document's table does not hold together: "
+                      + "; ".join(_rp[:3]) + ". Fix the rows before "
+                      "building: an arrival after its departure, one flight "
+                      "number once, and a fare that belongs to its own "
+                      "flight.")
+        _marks.append("Not verified against anything this task read: "
+                      + _rp[0] + ".")
     if _src.strip() and not getattr(ctx, "doc_figures_bounced", False):
         # the ask's own words are allowed: a document that says honestly
         # "no flights depart exactly at 9:00 AM IST" names the hour he
@@ -2198,14 +2234,18 @@ def _pdf(args, ctx, app):
             # the document's own figures, not just the answer's: a pdf
             # priced 29,650 on a route every other run put at 7,219-8,097
             # was assembled from a mis-read table (live 12-09)
-            ctx.doc_figures_bounced = True
-            ctx.trace("doc_figures_unread", n=len(_absent_n),
-                      head=_absent_n[:6])
-            return ("error: this document states figures that are not in "
-                    "anything this task read: " + ", ".join(_absent_n[:6])
-                    + ". Every flight number, time and fare in it must come "
-                    "from a page or a search result you actually read. Fix "
-                    "those and build it again, or leave them out.")
+            if not _b.spent:
+                ctx.doc_figures_bounced = True
+                ctx.trace("doc_figures_unread", n=len(_absent_n),
+                          head=_absent_n[:6])
+                return _b("error: this document states figures that are not "
+                          "in anything this task read: "
+                          + ", ".join(_absent_n[:6]) + ". Every flight "
+                          "number, time and fare in it must come from a page "
+                          "or a search result you actually read. Fix those "
+                          "and build it again, or leave them out.")
+            _marks.append("Not verified against anything this task read: "
+                          + ", ".join(_absent_n[:6]) + ".")
     coded = _coded_list(ctx, body, True)
     if coded:
         body = coded
@@ -2213,9 +2253,9 @@ def _pdf(args, ctx, app):
     if (_NEEDS_FACTS.search(args.get("title", "") + " " + body)
             and getattr(getattr(ctx, "cfg", None), "require_search", True)
             and getattr(ctx, "searches", 0) == 0
-            and not getattr(ctx, "search_bounced", False)):
+            and not getattr(ctx, "search_bounced", False) and not _b.spent):
         ctx.search_bounced = True
-        return ("error: no web_search or web_fetch has run for this task. "
+        return _b("error: no web_search or web_fetch has run for this task. "
                 "Products, prices, specs and dates must come from a search. "
                 "Call web_search for each item first, build the pdf only "
                 "from what you found, and write 'could not verify' for "
@@ -2227,9 +2267,9 @@ def _pdf(args, ctx, app):
             and getattr(ctx, "fetches", 0) == 0
             and not getattr(ctx, "late", False)
             and getattr(ctx, "price_bounces", 0) < 2
-            and not getattr(ctx, "fetch_bounced", False)):
+            and not getattr(ctx, "fetch_bounced", False) and not _b.spent):
         ctx.fetch_bounced = True
-        return ("error: the document has prices marked 'could not verify' "
+        return _b("error: the document has prices marked 'could not verify' "
                 "but you only used search snippets. Call web_fetch on the "
                 "pages you found (retail and review pages with the price), "
                 "fill in the prices you find with the page as the source, "
@@ -2254,7 +2294,10 @@ def _pdf(args, ctx, app):
                 "describe it in words instead, and build the pdf again.")
     msg = _price_guard(args, body, ctx)
     if msg:
-        return msg
+        if not _b.spent:
+            return _b(msg)
+        _marks.append("Prices are marked unverified because no page this "
+                      "task fetched states them.")
     if _PRICE_TASK.search(args.get("title", "") + " " + body) and (
             getattr(ctx, "price_bounces", 0) >= 2
             or getattr(ctx, "late", False)):
@@ -2262,6 +2305,12 @@ def _pdf(args, ctx, app):
         if extra:
             body = body.rstrip() + "\n\n" + extra
             args = dict(args, body=body)
+    if _marks:
+        # the partial document: it ships, and it says in its own words what
+        # it could not stand behind, so he can tell a verified row from an
+        # unverified one instead of getting nothing at all
+        body = body.rstrip() + "\n\n" + " ".join(_marks[:4])
+        args = dict(args, body=body)
     if args.get("sources") and getattr(getattr(ctx, "cfg", None),
                                        "require_search", True):
         seen = {u.rstrip("/").lower() for u in getattr(ctx, "seen_urls", [])}

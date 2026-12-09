@@ -8069,3 +8069,36 @@ def test_a_fare_with_paise_is_not_a_fare():
     kept, notes = _prune_bad_rows(body, "6E 6861 at 7219")
     assert "5,683" not in kept and "6E 6861" in kept
     assert "6E 6191" in kept.splitlines()[-1]      # the note names the row
+
+
+def test_the_failure_line_carries_the_retry_offer_once():
+    """Live 12-10 on 9f25322: "That one failed: ... stopped partway:
+    something broke on my side. Say the word and I'll try it again.. Say
+    the word and I'll try it again." The guard inside _stopped_line and
+    the call site were both editing the same sentence."""
+    from solus.agent import _stopped_line, _failed_line
+    line = _failed_line(_stopped_line("Flights Pune to Delhi 9am IST",
+                                      "something broke on my side"))
+    assert line.lower().count("try it again") == 1, line
+    assert ".." not in line, line
+    assert line.startswith("That one failed: Flights Pune to Delhi")
+    # an outcome that already carries the offer gets no second one
+    twice = _failed_line(line)
+    assert twice.lower().count("try it again") == 1, twice
+    assert ".." not in twice, twice
+
+
+def test_prose_that_names_a_flight_is_not_a_row():
+    """Live 12-10: a Note paragraph was parsed as a flight row and refused
+    as "an arrival at or before its departure". A row finder must require
+    the shape of a row, not the presence of a flight number."""
+    from solus.agent import _rows, _row_problems
+    note = ("**Note:** No flight departs Pune at exactly 9:00 AM IST for "
+            "Delhi. The closest match is 6E 6431 at 09:05 arriving 11:15 "
+            "for Rs 7,219.")
+    assert _rows(note) == []
+    assert _row_problems(note) == []
+    # the same fields laid out as a row are still a row
+    row = ("| 6E 6431 | IndiGo | 09:05 | 11:15 | 2h 10m | Non-stop | "
+           "Rs 7,219 |")
+    assert [r["flight"] for r in _rows(row)] == ["6E 6431"]
