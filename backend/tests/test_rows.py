@@ -322,7 +322,9 @@ def test_the_delivered_body_is_rendered_from_the_accepted_rows():
             "| 6E 2375 | IndiGo | 07:25 | 09:35 | 6,965 |\n"
             "| QP 1802 | Akasa Air | 08:50 | 11:15 | 9,454 |\n")
     out = _doc_rows_state(_ctx(kv), body, ["https://www.ixigo.com/flights"])
-    assert kv.kv_get("rows_contract:t9") == "rows:2"
+    # the rows were parsed back out of the worker's prose: the fallback,
+    # recorded as such rather than counted as the row path working
+    assert kv.kv_get("rows_contract:t9") == "parsed:rows:2"
     held = json.loads(kv.kv_get("doc_rows:t9"))
     assert [r["flight"] for r in held] == ["6E 2375", "QP 1802"]
     assert held[0]["fare"] == 696500        # money is held in paise
@@ -384,7 +386,7 @@ def test_the_worker_supplies_rows_with_their_span_and_the_document_comes_from_th
     out = _doc_rows_state(_ctx(kv), "", ["https://www.ixigo.com/flights"],
                           rows=rows)
     assert out.startswith("| Flight | Airline | Departs")
-    assert kv.kv_get("rows_contract:t9") == "rows:1/dropped:1"
+    assert kv.kv_get("rows_contract:t9") == "worker:rows:1/dropped:1"
     held = json.loads(kv.kv_get("doc_rows:t9"))
     assert held[0]["span"] == span       # kept with the row, not consumed
 

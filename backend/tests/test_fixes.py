@@ -171,6 +171,13 @@ def test_pdf_missing_args_gives_clear_error(tmp_path):
     # a document is a body or a row set, and a call with neither says so
     out = run(tools.run_tool("pdf", {"title": "T", "filename": "a"}, ctx))
     assert out.startswith("error") and "row" in out
+    # an empty body is no body, and an empty row list is no rows: the three
+    # ways of saying nothing take the same path
+    for nothing in ({"body": ""}, {"rows": []}, {"body": "", "rows": []}):
+        out = run(tools.run_tool("pdf", dict({"title": "T",
+                                             "filename": "a"}, **nothing),
+                                ctx))
+        assert out.startswith("error"), (nothing, out)
     out = run(tools.run_tool("pdf", {"title": "A vs B", "body": "x",
                                      "filename": "a"}, ctx))
     assert "web_search" in out          # facts need a search first

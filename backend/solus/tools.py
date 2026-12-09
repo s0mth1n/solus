@@ -2199,8 +2199,12 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         out = _rowsmod.render_body(acc)
         store.kv_set(f"doc_rows:{tid}",
                      json.dumps([r.to_dict() for r in acc][:12]))
-        contract = (f"rows:{len(acc)}" if not rej
-                    else f"rows:{len(acc)}/dropped:{len(rej)}")
+        # where the rows came from is part of the record: a table the
+        # worker wrote as prose and we parsed back is the fallback, and a
+        # fallback nobody counts is the path wearing the new path's name
+        _from = "worker" if rows else "parsed"
+        contract = (f"{_from}:rows:{len(acc)}" if not rej
+                    else f"{_from}:rows:{len(acc)}/dropped:{len(rej)}")
     else:
         out = body
         store.kv_set(f"doc_rows:{tid}", "[]")
