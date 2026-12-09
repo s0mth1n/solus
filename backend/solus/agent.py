@@ -3622,6 +3622,12 @@ class Solus:
         if not text.strip():
             self.trace("deliverable_ground_empty", id=task_id, path=str(path)[-40:])
             return
+        if not led and not re.search(r"https?://", text):
+            # a how-to built from what it already knew carries no
+            # unverified-facts footer: there were no web facts
+            self.trace("deliverable_ground_nosrc", id=task_id,
+                       path=str(path)[-40:])
+            return
         notes = []
         low = text.lower()
         roundup_led = bool(led) and all(
@@ -5525,6 +5531,25 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        _pm = _PLAN_STMT.match(text or "") if isinstance(text, str) else None
+        if _pm:
+            # "i fly to delhi on monday" is a statement, always: it is
+            # acknowledged and recorded through the day-fact writer, never
+            # sent to a research worker (dogfood 12-09: the same pair gave
+            # a short answer one time in three, fares the other two)
+            day = _pm.group("day").lower()
+            place = (_pm.group("place") or "").strip()
+            subj = f"{place} flight" if place else "flight"
+            line = self._day_fact(f"the {subj} is on {day}",
+                                  item.get("message_id"))
+            if line:
+                mid = item.get("message_id")
+                out = "Noted - " + line + "." + (self._day_note or "")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self.tg.send(out, reply_to=mid)
+                self.trace("plan_statement_plain", text=line[:60])
+                return True
         if isinstance(text, str) and _DAY_QUESTION.match(text or ""):
             _subj = (_DAY_QUESTION.match(text).group(1) or "").strip(" ?.!,")
             if _subj.lower() not in ("it", "today", "it today", "the day") \
@@ -12369,6 +12394,15 @@ _TIME_LIKE = re.compile(
 _OPEN_URL_ASK = re.compile(
     r"(?i)^\s*(?:open|fetch|load|read|check|visit|go to)\s+"
     r"(https?://[^\s]+)")
+
+
+_PLAN_STMT = re.compile(
+    r"(?i)^\s*(?:i|we|he|she|they)\s+(?:fly|flies|am flying|are flying|"
+    r"leave|leaves|am leaving|are leaving|travel|travels|am travelling|"
+    r"are travelling|am traveling|are traveling)\s+"
+    r"(?:to\s+(?P<place>[a-z][\w' -]{1,30}?)\s+)?"
+    r"on\s+(?P<day>monday|tuesday|wednesday|thursday|friday|saturday|"
+    r"sunday)\b")
 
 
 def _place_from(text: str) -> str:

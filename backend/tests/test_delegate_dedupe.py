@@ -2154,3 +2154,50 @@ def test_opening_one_named_url_reports_the_failure(tmp_path, monkeypatch):
     assert "did not load" in sent.lower(), sent
     assert "nonexistent-host-xyz.invalid" in sent, sent
     assert not app.store.tasks(), "a single URL was delegated"
+
+
+def test_a_plan_statement_is_always_a_statement(tmp_path):
+    """Dogfood 12-09: the Delhi pair answered short once in three runs and
+    with fares the other two."""
+    d = tmp_path / "plan"
+    d.mkdir(parents=True, exist_ok=True)
+    app, srv = make_app(d, {"front": [{"content": "Air India NY-DEL at USD "
+                                                  "1,489. Trip planning, "
+                                                  "researching."}] * 20,
+                            "memory": [{"content": "NOTHING"}] * 20})
+    replies = []
+
+    async def go():
+        for _ in range(5):
+            await app.handle({"text": "he flies to delhi on monday",
+                              "message_id": 1})
+            await asyncio.sleep(0.1)
+            replies.append([b for k, b in app.tg.sent if k == "text"][-1])
+            await app.handle({"text": "when is my flight to delhi",
+                              "message_id": 1})
+            await asyncio.sleep(0.1)
+            replies.append([b for k, b in app.tg.sent if k == "text"][-1])
+
+    run(go())
+    srv.stop()
+    assert not app.store.tasks(), "a statement or a day question started a job"
+    for r in replies:
+        assert "NY-DEL" not in r and "1,489" not in r, r
+        assert "research" not in r.lower(), r
+        assert len(r.split()) <= 30, r
+        assert "14 Dec 2026" in r or "Monday" in r, r
+    live = _live_day_rows(app, "delhi")
+    assert len(live) == 1, [x["text"] for x in live]
+
+
+def test_a_how_to_with_no_sources_carries_no_unverified_footer(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    f = tmp_path / "out" / "howto.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("# Install\n\nRun bin/python3 setup.py from the repo root.\n",
+                 encoding="utf-8")
+    app._ledger_keep = {1: []}
+    app._ground_deliverable(str(f), 1)
+    srv.stop()
+    out = f.read_text(encoding="utf-8")
+    assert "Unverified" not in out, out
