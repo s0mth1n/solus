@@ -38,3 +38,8 @@ Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs th
 | thanks during a job sat in the burst and read as the stall line | backend/tests/test_dg3_fixes.py::test_dg1_thanks_during_a_turn_gets_an_instant_reaction |
 | status answer was garbled: queued turn unlisted, labels cut mid-word | backend/tests/test_dg3_fixes.py::test_dg3_status_lists_running_and_queued_cleanly + test_queued_notice_and_labels_clip_at_a_word_edge |
 | extractor-empty fallback stored raw requests/corrections as live facts; junk row superseded the canonical one | backend/tests/test_dg3_fixes.py::test_event_fallback_never_stores_corrections_or_requests |
+| bare ack ('ok', 'got it') waited behind a long job for a full front call | backend/tests/test_dg3_fixes.py::test_bare_ack_during_a_turn_is_a_reaction_never_a_turn |
+| trivial question waited 152s+ behind queued jobs (quick-lane age gate) | backend/tests/test_dg3_fixes.py::test_quick_question_side_lanes_behind_a_queue |
+| 'what are you working on' queued as a normal message; status phrasings too narrow | _STATUS_PLAIN widened + backend/tests/test_dg3_fixes.py::test_dg3_status_lists_running_and_queued_cleanly |
+| thanks with work in flight: bare reaction invisible in app history, stall line read as its reply | backend/tests/test_dg3_fixes.py::test_thanks_during_work_gets_an_instant_visible_line |
+| drip-feed provider stream held a turn for the full 60-240s call cap | idle-chunk watchdog in llm._call_timed + config caps 90s/12s + backend/tests/test_dg3_fixes.py::test_idle_stream_is_cut_and_fails_over |

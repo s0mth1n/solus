@@ -576,19 +576,35 @@ class LLM:
             if p.max_inflight else contextlib.nullcontext())
         await self._pace(p)
 
+        activity = [time.monotonic()]
+
         async def _fb_watch(call_task):
             try:
                 await asyncio.wait_for(fb.wait(), p.first_byte_timeout)
             except asyncio.TimeoutError:
                 fired["fb"] = True
                 call_task.cancel()
+                return
             except asyncio.CancelledError:
-                pass                    # the call answered; stand down
+                return                  # the call answered; stand down
+            # a drip-feed that goes quiet mid-stream held turns for the
+            # whole 60-240s call cap (dogfood 12-09): after first byte a
+            # chunk-idle stream is as dead as a server that never started
+            idle_cap = max(float(p.first_byte_timeout), 10.0)
+            try:
+                while not call_task.done():
+                    await asyncio.sleep(2.0)
+                    if time.monotonic() - activity[0] > idle_cap:
+                        fired["fb"] = True
+                        call_task.cancel()
+                        return
+            except asyncio.CancelledError:
+                pass
 
         async with self._sem, gate:
             call_task = asyncio.create_task(self._call(
                 p, send, tools, max_tokens, on_delta=on_delta,
-                first_byte=fb))
+                first_byte=fb, activity=activity))
             wd = asyncio.create_task(_fb_watch(call_task))
             try:
                 return await asyncio.wait_for(
@@ -1238,10 +1254,12 @@ class LLM:
 
     async def _call(self, p: Provider, messages: list, tools: list | None,
                     max_tokens: int | None, on_delta=None,
-                    first_byte: asyncio.Event | None = None) -> dict:
+                    first_byte: asyncio.Event | None = None,
+                    activity: list | None = None) -> dict:
         if on_delta is not None:
             return await self._call_stream(p, messages, tools, max_tokens,
-                                           on_delta, first_byte=first_byte)
+                                           on_delta, first_byte=first_byte,
+                                           activity=activity)
         messages = self._egress(messages)
         body = {
             "model": self._model_of(p),
@@ -1316,7 +1334,8 @@ class LLM:
     async def _call_stream(self, p: Provider, messages: list,
                            tools: list | None, max_tokens: int | None,
                            on_delta,
-                           first_byte: asyncio.Event | None = None) -> dict:
+                           first_byte: asyncio.Event | None = None,
+                           activity: list | None = None) -> dict:
         """SSE chat completions: the same request with stream=true, content
         chunks passed to on_delta as they land, the final message assembled
         and returned exactly as _call does."""
@@ -1378,7 +1397,11 @@ class LLM:
             if "text/event-stream" not in r.headers.get(
                     "content-type", ""):
                 # a provider that ignores stream=true answers one plain
-                # JSON completion: treat its content as a single chunk
+                # JSON completion: treat its content as a single chunk.
+                # No chunks flow, so the idle watchdog cannot judge it:
+                # the whole-call cap alone governs this body.
+                if activity is not None:
+                    activity[0] = float("inf")
                 try:
                     data = json.loads(await r.aread())
                     choice = (data.get("choices") or [{}])[0]
@@ -1419,6 +1442,8 @@ class LLM:
                 return res
 
             async for line in r.aiter_lines():
+                if activity is not None:
+                    activity[0] = time.monotonic()
                 if not line.startswith("data:"):
                     continue
                 data = line[5:].strip()

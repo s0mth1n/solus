@@ -146,3 +146,108 @@ def test_event_fallback_never_stores_corrections_or_requests(tmp_path):
         "SELECT text FROM memory").fetchall()
     assert rows == [], [tuple(r) for r in rows]
     srv.stop()
+
+
+def test_bare_ack_during_a_turn_is_a_reaction_never_a_turn(tmp_path):
+    """'ok' / 'got it' waited behind a long job for a full front call.
+    A bare ack is an instant reaction and a history row, no model call."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 30, "content": "essay done"}],
+        "quick": [{"content": "q"}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 2
+
+    async def go():
+        await app.handle({"text": ESSAY, "message_id": 1})
+        await asyncio.sleep(4)          # the long turn is in flight
+        await app.handle({"text": "got it", "message_id": 2})
+        for _ in range(100):            # 5s: it must be instant
+            if any(m == 2 for m, _ in app.tg.reacts):
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError(f"no reaction: {app.tg.reacts}")
+        assert not _texts(app), _texts(app)      # no text reply
+    run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    assert len(srv.requests) == 1        # only the essay's own call
+
+
+def test_quick_question_side_lanes_behind_a_queue(tmp_path):
+    """A trivial question waited 152s+ behind two queued jobs: the
+    running turn was still young, so the quick-lane age gate turned it
+    away into the queue. With a queue waiting, the age gate drops."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 30, "content": "essay done"}],
+        "quick": [{"content": "82.4F"}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 30        # a young turn still side-lanes
+
+    async def go():
+        await app.handle({"text": ESSAY, "message_id": 1})
+        await asyncio.sleep(1.5)         # turn younger than the gate
+        await app.handle({"text": "check the weather in pune tomorrow",
+                          "message_id": 2})    # queues behind the turn
+        await asyncio.sleep(0.5)
+        await app.handle({"text": "28C in F", "message_id": 3})
+        for _ in range(200):
+            if any("82.4F" in t for t in _texts(app)):
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"no quick answer: {_texts(app)}")
+    run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+
+
+def test_thanks_during_work_gets_an_instant_visible_line(tmp_path):
+    """DG-1 live: the bare reaction never showed in the app history, so
+    the running turn's stall line read as the thanks's reply. With work
+    in flight a thanks gets an instant short line naming the work."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 30, "content": "essay done"}],
+        "quick": [{"content": "q"}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+
+    async def go():
+        await app.handle({"text": ESSAY, "message_id": 1})
+        await asyncio.sleep(4)
+        await app.handle({"text": "thanks", "message_id": 2})
+        for _ in range(100):
+            if any("Any time - still on:" in t for t in _texts(app)):
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError(f"no instant line: {_texts(app)}")
+    run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    line = next(t for t in _texts(app) if "Any time - still on:" in t)
+    assert "essay about the" in line, line
+    assert any(m == 2 for m, _ in app.tg.reacts)
+
+
+def test_idle_stream_is_cut_and_fails_over(tmp_path):
+    """A provider that opens a stream then goes quiet held the turn for
+    the whole call cap. The idle watchdog cancels it in seconds and the
+    chain fails over."""
+    import time as _time
+    app, srv = make_app(tmp_path, {"front": []})
+    p = app.cfg.providers[0]
+
+    async def hung(*a, **k):
+        k["first_byte"].set()           # headers landed, then silence
+        await asyncio.sleep(60)
+        return {"content": "never"}
+    app.llm._call = hung
+    p.first_byte_timeout = 1
+    t0 = _time.monotonic()
+    try:
+        run(app.llm._call_timed(p, [{"role": "user", "content": "hi"}],
+                                None, None, on_delta=lambda d: None))
+        raise AssertionError("the hung call returned")
+    except asyncio.TimeoutError:
+        pass
+    srv.stop()
+    assert _time.monotonic() - t0 < 14

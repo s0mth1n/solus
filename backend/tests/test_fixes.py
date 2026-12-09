@@ -1156,7 +1156,10 @@ def test_unrelated_burst_splits_related_merges():
                     "budget is around 60k and needs 16gb ram"))) == 1
     assert len(g(mk("research best laptops under 60k",
                     "also compare with tablets"))) == 1
-    assert len(g(mk("write a poem about rain", "ok"))) == 1
+    # an ack is its own unit now: it gets an instant reaction and never
+    # rides into another message's turn text (dogfood 12-09: acks waited
+    # behind long jobs)
+    assert len(g(mk("write a poem about rain", "ok"))) == 2
 
 
 def test_burst_group_caps_size_and_span():

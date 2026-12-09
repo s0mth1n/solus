@@ -4640,8 +4640,10 @@ class Solus:
         if started is None or not self._handle_lock.locked():
             return False
         if asyncio.get_event_loop().time() - started < float(
-                getattr(self.cfg, "quick_lane_after", 2)):
-            return False     # too young: the burst window ages it in
+                getattr(self.cfg, "quick_lane_after", 2)) \
+                and not getattr(self, "_queued_turns", None):
+            return False     # too young: the burst window ages it in,
+                             # unless others already wait in line
         return bool(_QUICK_Q.search(t) or _QUICK_LOOKUP.match(t))
 
     async def _quick_lane(self, item: dict) -> bool:
@@ -4660,7 +4662,8 @@ class Solus:
         if started is None or not self._handle_lock.locked():
             return False
         if asyncio.get_event_loop().time() - started < float(
-                getattr(self.cfg, "quick_lane_after", 2)):
+                getattr(self.cfg, "quick_lane_after", 2)) \
+                and not getattr(self, "_queued_turns", None):
             return False
         st = self.store
         mem = []
@@ -4721,7 +4724,8 @@ class Solus:
             _t = item.get("text") or ""
             if item.get("callback_id") or _t.startswith("/") \
                     or _STOP_PLAIN.match(_t) or _STATUS_PLAIN.match(_t) \
-                    or reacts.is_thanks_only(_t):
+                    or reacts.is_thanks_only(_t) \
+                    or (_ACK_ONLY.match(_t) and not self.pending_approvals):
                 await self._turn(item)        # commands never wait in line
             else:
                 # messages are handled strictly in arrival order, so a slow
@@ -4971,6 +4975,19 @@ class Solus:
                 # no placeholder in history (it leaked into replies once)
                 self._react_pick(item["message_id"], group)
                 self.store.add_message(CHAT_SESSION, "user", text)
+                _run = [t["title"] for t in self.store.running_tasks()]
+                _live = (getattr(self, "_live_turn_text", "")
+                         or "").strip()
+                if _run or (_live and self._handle_lock.locked()):
+                    # work in flight: one short line says what the thanks
+                    # lands on, so the next stall line never reads as
+                    # its reply (dogfood 12-09 DG-1)
+                    _what = "; ".join([_clip(t, 40) for t in _run]
+                                      or [_clip(_live, 60)])
+                    _ty = f"Any time - still on: {_what}"
+                    self.store.add_message(CHAT_SESSION, "assistant", _ty)
+                    await self.tg.send(
+                        _ty, reply_to=item.get("message_id"))
                 return
             if await self._resolve_pending_steer(text, item["message_id"]):
                 return
@@ -4981,6 +4998,14 @@ class Solus:
                 await self._maybe_steer_cards(text)
             if not item.get("document_file_id") \
                     and await self._maybe_steer(text, item["message_id"]):
+                return
+            if _ACK_ONLY.match(text) and not self.pending_approvals:
+                # a bare ack is a reaction, never a turn (dogfood 12-09:
+                # "ok" waited minutes behind a long job for a full front
+                # call)
+                self._react_pick(item["message_id"],
+                                 reacts.classify(text) or reacts.SEEN)
+                self.store.add_message(CHAT_SESSION, "user", text)
                 return
             if not item.get("document_file_id") \
                     and await self._maybe_send_file(text,
@@ -9594,7 +9619,12 @@ _RETRY_PLAIN = re.compile(r"^\s*(retry|try again)[?.! ]*$", re.I)
 _STATUS_PLAIN = re.compile(
     r"^\s*(list|status|tasks|task list|what'?s running|what is running|"
     r"running|what'?s the status|what is the status|status update|"
-    r"any updates?|how'?s it going|how is it going)[?.! ]*$", re.I)
+    r"any updates?|how'?s it going|how is it going|"
+    r"what (?:are|'r) you (?:working on|doing|up to)|"
+    r"what'?s (?:happening|going on|in progress|pending|queued)|"
+    r"what (?:is|'?s) (?:in )?(?:the )?(?:queue|pipeline)|"
+    r"progress|where are (?:you|we) at|still working(?: on it)?|"
+    r"how far(?: along)?(?: are you)?)[?.! ]*$", re.I)
 _AGAIN = re.compile(r"\b(again|redo|re-?run|fresh|another|new version|"
                     r"revise|update)\b", re.I)
 
@@ -10358,6 +10388,12 @@ _ACK_PLAIN = re.compile(
     r"(?i)^\s*(?:(?:ok|okay|kk|k|thanks|thank you|ty|got it|noted|nice|"
     r"cool|great|sure|yes|yep|yeah|no|nope)[.!,]*\s*)+$")
 
+# acks that decide nothing (yes/no/sure answer cards, thanks has its own
+# path): a reaction is the whole reply, they never become a turn
+_ACK_ONLY = re.compile(
+    r"(?i)^\s*(?:(?:ok|okay|kk|k|got it|noted|nice|cool|great)[.!,]*"
+    r"\s*)+$")
+
 
 _CHAIN_TAIL = re.compile(
     r"(?:\band|\bor|\bbut|\bso|\bbecause|\bwith|\bfor|\bto|\bin|"
@@ -10467,6 +10503,7 @@ def _burst_groups(items: list) -> list:
                     or _STOP_PLAIN.match(prev) or _STATUS_PLAIN.match(prev) \
                     or reacts.is_thanks_only(new) \
                     or reacts.is_thanks_only(prev) \
+                    or _ACK_PLAIN.match(new) or _ACK_PLAIN.match(prev) \
                     or ((_QUICK_Q.search(new) or _QUICK_LOOKUP.match(new))
                         and _is_new_request(prev)):
                 # a question is its own turn, never a job's fragment
