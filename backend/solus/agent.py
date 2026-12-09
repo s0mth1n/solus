@@ -5536,10 +5536,9 @@ class Solus:
                 if short and not self._day_note:
                     # he named a different subject: say which row went,
                     # or a silent deletion looks like nothing happened
-                    _dropped = re.sub(r"(?i)\s+(?:is|are|was|were)\s+",
-                                      " on ", body.strip()).rstrip(" .")
+                    _dropped = body.strip().rstrip(" .")
                     self._day_note = (
-                        f" That replaces {_dropped}, so I keep the "
+                        f" That replaces what I had: {_dropped}. I keep the "
                         f"{day.title()} one.")
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
@@ -14506,7 +14505,15 @@ _FLIGHT_WORD = re.compile(r"(?i)\b(?:flight|flights|fare|fares|airline|"
                           r"airlines|nonstop|non-stop|layover)\b")
 _ORIGIN_CUE = re.compile(
     r"(?i:\bfrom\s+[a-z]|\b(?:leaving|departing|out of|starting in|ex)"
-    r"\s+[a-z])|\b[A-Z]{3}\b")
+    r"\s+[a-z])")
+_CODE_STOP = frozenset(
+    "USD INR EUR GBP IST PDF CSV GMT UTC AM PM API URL CEO CFO HR GST TDS "
+    "ISD EMI SIP FAQ SOP".split())
+_KNOWN_AIRPORTS = frozenset(
+    "DEL BOM BLR MAA HYD CCU PNQ COK AMD GOI JAI LKO IXC TRV JFK EWR LGA SFO "
+    "LAX ORD SEA BOS IAD DCA ATL DFW DEN LAS MIA YYZ YVR LHR LGW CDG FRA AMS "
+    "DUB MAD BCN FCO DXB AUH DOH SIN HKG NRT HND ICN BKK KUL SYD MEL AKL CPT "
+    "JNB NBO CAI".split())
 
 
 def _origin_known(text: str, store=None) -> bool:
@@ -14516,6 +14523,18 @@ def _origin_known(text: str, store=None) -> bool:
     t = text or ""
     if _ORIGIN_CUE.search(t):
         return True
+    # a three-letter code counts only when it is an airport code or sits
+    # next to from/to/via: an acronym like USD, IST or PDF names no origin
+    # and must not switch the route guard off (research loop 12-09)
+    for m in re.finditer(r"\b[A-Z]{3}\b", t):
+        code = m.group(0)
+        if code in _CODE_STOP:
+            continue
+        if code in _KNOWN_AIRPORTS:
+            return True
+        window = t[max(0, m.start() - 24):m.end() + 24].lower()
+        if re.search(r"\b(?:from|to|into|via|leaving)\b", window):
+            return True
     if store is not None:
         try:
             rows = store.db.execute(

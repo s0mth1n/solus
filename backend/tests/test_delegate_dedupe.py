@@ -2228,3 +2228,34 @@ def test_a_correction_cue_is_not_part_of_the_subject_and_is_announced(tmp_path):
     assert "I had Monday 14 Dec 2026" in sent, sent
     assert "now Sunday 13 Dec 2026" in sent, sent
     assert "actually" not in sent.lower(), sent
+
+
+def test_the_replace_line_quotes_the_row_without_doubling_on(tmp_path):
+    """Research loop 12-09: the line read "replaces the tablecraft shoot on
+    on Sunday 13 Dec 2026"."""
+    d = tmp_path / "dbl"
+    d.mkdir(parents=True, exist_ok=True)
+    app, srv = make_app(d, {"front": [{"content": "ok"}] * 6,
+                           "memory": [{"content": "NOTHING"}] * 6})
+
+    async def go():
+        for t in ("the tablecraft shoot is on sunday",
+                  "move the shoot to saturday"):
+            await app.handle({"text": t, "message_id": 1})
+            await asyncio.sleep(0.1)
+
+    run(go())
+    srv.stop()
+    sent = " ".join(_texts(app))
+    assert " on on " not in sent.lower(), sent
+    assert "the tablecraft shoot is on Sunday 13 Dec 2026" in sent, sent
+    assert "I keep the Saturday one" in sent, sent
+
+
+def test_an_acronym_is_not_an_origin():
+    from solus.agent import _origin_known
+    for t in ("what flights are there in USD", "what flights at 9am IST",
+              "flights, send me a PDF"):
+        assert _origin_known(t) is False, t
+    for t in ("flights from delhi to mumbai", "cheapest flight to DEL"):
+        assert _origin_known(t) is True, t
