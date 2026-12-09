@@ -2336,3 +2336,52 @@ def test_the_three_research_loop_probes(tmp_path):
                  "- Keys\n", encoding="utf-8")
     gist = _file_gist(str(f))
     assert "Keys" in gist, gist
+
+
+# ---- 12-09 routing: a local file is read, never researched ----
+
+
+def test_a_named_local_file_is_read_here_never_researched(tmp_path):
+    d = tmp_path / "localfile"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "solus66.log").write_text("boot ok\nERROR disk full\n")
+    app = _drive(tmp_path, ["summarize the file solus66.log"], "localfile")
+    out = " ".join(_texts(app))
+    assert "solus66.log is 2 lines" in out, out
+    assert "ERROR disk full" in out, out
+    assert "researching" not in out.lower(), out
+    assert not app.store.tasks(), app.store.tasks()
+
+
+def test_a_missing_local_file_is_reported_not_researched(tmp_path):
+    app = _drive(tmp_path, ["summarize the file solus66.log"], "missingfile")
+    out = " ".join(_texts(app))
+    assert "I don't have solus66.log" in out, out
+    assert "something broke" not in out.lower(), out
+    assert not app.store.tasks(), app.store.tasks()
+
+
+def test_a_local_file_ask_is_never_fast_delegated(tmp_path):
+    from solus.agent import _clear_work, _local_file_read
+    assert _local_file_read("summarize the file solus66.log") == "solus66.log"
+    assert _local_file_read("read notes.txt") == "notes.txt"
+    assert _local_file_read("check the server.log for errors") == "server.log"
+    # positive controls: a file to make, a page, and a plain ask stay out
+    assert not _local_file_read("write a file notes.txt with the word world")
+    assert not _local_file_read("make a text file summary.txt")
+    assert not _local_file_read("open https://example.com/a.json and tell me")
+    assert not _local_file_read("compare the two plans")
+    assert not _local_file_read("flights, send me a PDF")
+    assert not _clear_work("summarize the file solus66.log")
+
+
+def test_a_generic_failure_names_the_work_instead_of_a_shrug(tmp_path):
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("summarise the file solus66.log", "b",
+                                origin_msg=4)
+    run(app._deliver({"task_id": tid, "ok": False, "text": "", "files": []}))
+    srv.stop()
+    out = " ".join(_texts(app))
+    assert "something broke on my side" not in out.lower(), out
+    assert "summarise the file solus66.log" in out, out
+    assert "try it again" in out.lower(), out

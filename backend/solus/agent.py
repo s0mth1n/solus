@@ -3428,6 +3428,19 @@ class Solus:
                     # quoted: the report says what is actually true
                     reason = ("its last note claimed finished work, but "
                               "no file or answer exists")
+                if reason.strip().lower() in (
+                        "something broke on my side", "unknown error"):
+                    # a shrug tells him nothing: name the work that
+                    # stopped and what it can do about it (live 12-09)
+                    _tr = self.store.task_get(tid) if tid else None
+                    _t = ((_tr["title"] if _tr else "") or "").strip()
+                    reason = (
+                        f"{_t[:60]} stopped partway and its last step "
+                        "failed with no reason given. Say the word and "
+                        "I'll try it again." if _t else
+                        "That stopped partway and its last step failed "
+                        "with no reason given. Say the word and I'll try "
+                        "it again.")
                 if len(reason.split()) >= 5 and not _CRASH_ERROR.search(reason):
                     # a report that ended without an error is a result
                     # (what was done, or nothing to do), never "failed"
@@ -5569,6 +5582,46 @@ class Solus:
         self.trace("day_fact", text=line[:60])
         return line
 
+    def _find_local_file(self, name: str) -> str:
+        """The file the owner named, if it is on this box. A bounded walk of
+        the data folder: no host path is ever shown to him."""
+        root = os.path.abspath(self.cfg.data_dir)
+        direct = os.path.join(root, name)
+        if os.path.isfile(direct):
+            return direct
+        want = name.lower()
+        base = root.rstrip(os.sep).count(os.sep)
+        seen = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")
+                           and d not in ("node_modules", "__pycache__",
+                                         "rootfs", ".git")]
+            if dirpath.rstrip(os.sep).count(os.sep) - base > 3:
+                dirnames[:] = []
+                continue
+            for fn in filenames:
+                seen += 1
+                if seen > 4000:
+                    return ""
+                if fn.lower() == want:
+                    return os.path.join(dirpath, fn)
+        return ""
+
+    def _local_file_answer(self, name: str, text: str) -> str:
+        """Read the file he named, or say plainly it is not here. Never a
+        worker: a local file is not research."""
+        path = self._find_local_file(name)
+        if not path:
+            return (f"I don't have {name}: there is no file by that name "
+                    "here. Send it over, or tell me the folder it is in.")
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                body = fh.read(262144)
+        except OSError as e:
+            return (f"{name} is here but I could not open it "
+                    f"({e.strerror or 'unreadable'}).")
+        return _file_read_answer(name, body, text)
+
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
         _pm = _PLAN_STMT.match(text or "") if isinstance(text, str) else None
@@ -5616,6 +5669,16 @@ class Solus:
                 await self.tg.send(out, reply_to=mid)
                 self.trace("open_url_plain", url=url[:80],
                            ok=not page.startswith(("error", "BLOCKED")))
+                return True
+        if isinstance(text, str):
+            _lf = _local_file_read(text)
+            if _lf:
+                mid = item.get("message_id")
+                out = self._local_file_answer(_lf, text)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self.tg.send(out, reply_to=mid)
+                self.trace("local_file_read", name=_lf[:60])
                 return True
         if isinstance(text, str) and _DAY_QUESTION.match(text or ""):
             _subj = (_DAY_QUESTION.match(text).group(1) or "").strip(" ?.!,")
@@ -12617,6 +12680,7 @@ def _clear_work(text: str) -> bool:
     no model call and no burst-window wait."""
     t = (text or "").strip()
     return bool(t and not t.endswith("?") and len(t.split()) >= 3
+                and not _local_file_read(t)
                 and not _SCHED_CUE.search(t)
                 and not _TIME_IMPERATIVE.search(t)
                 and not re.search(r"(?i),\s*(?:and\s+)?then\b|"
@@ -12728,6 +12792,79 @@ _FILE_ASK = re.compile(
 _OUT_PATH_ASK = re.compile(
     r"(?i)\b(?:write|save|create|make|put|add|echo|redirect|output)\b"
     r"[^\n]{0,80}?\.(?:txt|csv|md|json|log|pdf|docx|xlsx|html|py|sh)\b")
+
+
+_LOCAL_FILE_READ = re.compile(
+    r"(?i)\b(?:read|open|summari[sz]e|sum\s?up|show|check|look at|"
+    r"go through|explain|review|tell me about|what(?:'s| is| was) in|"
+    r"what does|gist|overview|contents? of)\b")
+_LOCAL_FILE_WRITE = re.compile(
+    r"(?i)\b(?:write|create|make|save|delete|remove|rename|move|copy|"
+    r"send|convert|generate|draft|build|download|upload|fix|edit)\b")
+_BARE_LOCAL_FILE = re.compile(
+    r"(?i)(?<![\w.:-])([\w][\w.-]{0,60}\.(?:log|txt|md|csv|json|ya?ml|"
+    r"ini|conf|cfg|py|js|ts|html?|xml|sh|out|err|sql|toml))(?![\w/])")
+
+
+def _local_file_read(text: str) -> str:
+    """The name of a local file the owner asked to have read, or "".
+    A named file plus a read verb is answered here from the file itself:
+    it is never research, and a missing file is reported as missing (live
+    12-09: "summarize the file solus66.log" went to a research worker,
+    which searched the web and came back "something broke on my side")."""
+    t = (text or "").strip()
+    if not t or "://" in t or "www." in t.lower():
+        return ""
+    m = _BARE_LOCAL_FILE.search(t)
+    if not m:
+        return ""
+    if _LOCAL_FILE_WRITE.search(t):
+        return ""              # a file to make or change, not to read
+    if not _LOCAL_FILE_READ.search(t):
+        return ""
+    return m.group(1)
+
+
+def _file_read_answer(name: str, body: str, text: str) -> str:
+    """What the owner gets back from a file he named: an honest gist or a
+    bounded preview, built from the file, never from a model."""
+    lines = body.splitlines()
+    n = len(lines)
+    if not n:
+        return f"{name} is empty - there is nothing in it."
+    first = next((l.strip() for l in lines if l.strip()), "")
+    last = next((l.strip() for l in reversed(lines) if l.strip()), "")
+    err = sum(1 for l in lines
+              if re.search(r"(?i)\b(?:error|failed|failure|exception|"
+                           r"traceback|fatal)\b", l))
+    warn = sum(1 for l in lines if re.search(r"(?i)\bwarn", l))
+    if re.search(r"(?i)\b(?:summari[sz]e|sum\s?up|gist|overview|"
+                 r"what(?:'s| is) in|explain|review|go through|"
+                 r"tell me about)\b", text or ""):
+        out = [f"{name} is {n} line{'s' if n != 1 else ''} "
+               f"({len(body.split())} words)."]
+        if first:
+            out.append(f"It opens with: {_clip(first, 160).rstrip('.')}.")
+        if last and last != first:
+            out.append(f"The last line is: {_clip(last, 160).rstrip('.')}.")
+        if err or warn:
+            bits = []
+            if err:
+                bits.append(f"{err} line{'s' if err != 1 else ''} mention "
+                            "an error or a failure")
+            if warn:
+                bits.append(f"{warn} mention a warning")
+            out.append(" and ".join(bits) + ".")
+        else:
+            out.append("No line mentions an error or a warning.")
+        out.append("Say the word if you want it read out in full.")
+        return " ".join(out)
+    shown = lines[:40]
+    out = (f"{name}, {n} line{'s' if n != 1 else ''}. "
+           f"The first {len(shown)}:\n" + "\n".join(shown))
+    if n > len(shown):
+        out += f"\n... {n - len(shown)} more lines."
+    return out
 
 
 def _wants_file(title: str, brief: str) -> bool:
