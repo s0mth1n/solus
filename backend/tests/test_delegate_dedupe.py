@@ -2314,3 +2314,25 @@ def test_the_hardware_swap_does_not_stutter():
     assert out2.lower().count("files i can read") == 1, out2
     keep = "I looked in the files I can read."
     assert _no_invented_hardware(keep) == keep
+
+
+def test_the_three_research_loop_probes(tmp_path):
+    from solus.agent import _no_invented_hardware, _file_gist
+    # a bare mention of the phone is not a storage claim
+    plain = "Nothing on the phone."
+    assert _no_invented_hardware(plain) == plain
+    # a reply that already names its source gets no second line
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+
+    class Ctx:
+        fetched_urls = ["https://www.makemytrip.com/a", "https://ixigo.com/b"]
+    app._front_ctx = Ctx()
+    reply = "Delhi fares: NY-DEL USD 1,489 nonstop. Sources: makemytrip."
+    assert app._back_verify_line(reply) == reply
+    srv.stop()
+    # a short item in an items section survives
+    f = tmp_path / "trip.md"
+    f.write_text("# Trip\n\n## What to bring\n\n- Passport\n- Phone charger\n"
+                 "- Keys\n", encoding="utf-8")
+    gist = _file_gist(str(f))
+    assert "Keys" in gist, gist

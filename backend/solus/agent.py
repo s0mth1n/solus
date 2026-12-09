@@ -3570,7 +3570,7 @@ class Solus:
         if not reply or not (_FIGURE_NOTE.search(reply)
                              or _VERIFY_FIG.search(reply)):
             return reply
-        if re.search(r"(?i)\b(sources?\s*:|checked against|according to)\b",
+        if re.search(r"(?i)(?:sources?\s*:|checked against|according to)",
                      reply):
             return reply
         urls = [u for u in (getattr(self, "_front_ctx", None)
@@ -13007,7 +13007,10 @@ def _file_gist(path: str) -> str:
             sections.append((head, []))
             continue          # a heading names the section, not an item
         ln = re.sub(r"^[\s#>*\-\d.)]+", "", raw).strip()
-        if len(ln) < 8 or _FILE_TALK.search(ln) or ln.lower().startswith(
+        # a list of things can hold a short item ("Keys"): an items
+        # section keeps anything from three characters (12-09)
+        _min = 3 if _ITEMS_HEAD.search(head or "") else 8
+        if len(ln) < _min or _FILE_TALK.search(ln) or ln.lower().startswith(
                 ("unverified:", "these figures")):
             continue
         if re.match(r"^[\s#>*\-\d.)]", raw):
@@ -14556,8 +14559,8 @@ _INTERNAL_NOTE = re.compile(
 
 _HARDWARE_CLAIM = re.compile(
     r"(?i)\b(?:the\s+)?phone'?s?\s+(?:file ?system|files|storage|internal "
-    r"storage|memory)|external storage|device storage|sd card|\bthe "
-    r"phone\b|your phone'?s? (?:files|storage|gallery)")
+    r"storage|memory)|external storage|device storage|sd card|"
+    r"your phone'?s? (?:files|storage|gallery)")
 
 
 _VERIFY_FIG = re.compile(
