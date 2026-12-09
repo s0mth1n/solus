@@ -3194,3 +3194,41 @@ def test_a_file_named_pdf_holds_a_real_pdf(tmp_path):
     assert "real pdf" in msg.lower(), msg
     made = [f for f in ctx.files if f.endswith(".pdf")]
     assert made and _pdf_verdict(made[0])[0], ctx.files
+
+def test_an_airline_must_match_the_flight_number_it_is_attached_to():
+    """live 12-09, B3: "Air India Express 6E 6671 at 12:10 AM", where 6E is
+    IndiGo. He would have believed it."""
+    from solus.agent import _fix_airline_labels
+    out, fixes = _fix_airline_labels("Air India Express 6E 6671 at 12:10 AM")
+    assert "IndiGo 6E 6671" in out, out
+    assert fixes and fixes[0][3] == "Air India Express"
+    # a correct label is left exactly as it is
+    for good in ("IndiGo 6E 204", "Air India AI 803",
+                 "Air India Express IX 1084", "Akasa Air QP 1804",
+                 "Emirates EK 507"):
+        assert _fix_airline_labels(good)[0] == good, good
+    # a number with no airline named near it is left alone
+    assert _fix_airline_labels("6E 6671 departs at 06:15")[0] == \
+        "6E 6671 departs at 06:15"
+
+
+def test_an_answer_must_name_a_departure_near_the_time_he_asked_for():
+    """live 12-09, B3: a 9 AM question answered with the first flight of
+    the day ("12:10 AM (first of the day) and other morning flights start
+    from about 6:15 AM"), presented as around 9 AM."""
+    from solus.agent import _back_asked_time
+    ask = "what flights from pune to delhi at 9am IST"
+    reply = ("The earliest departure at around 9 AM IST is Air India "
+             "Express 6E 6671 at 12:10 AM and other morning flights start "
+             "from about 6:15 AM.")
+    out, added = _back_asked_time(reply, ask)
+    assert added and "None of the departures" in out, out
+    assert "9am" in out
+    # positive control: a departure near the time he asked for
+    near = "IndiGo 6E 204 departs 08:55 and reaches Delhi by 11:05."
+    assert _back_asked_time(near, ask) == (near, False)
+    # an answer that already says nothing is near is left alone
+    hedge = ("No departures near 9 AM. The closest are 06:15 and 23:40.")
+    assert _back_asked_time(hedge, ask) == (hedge, False)
+    # an ask with no time is never touched
+    assert _back_asked_time(near, "flights from pune to delhi") == (near, False)

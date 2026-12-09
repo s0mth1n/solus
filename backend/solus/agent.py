@@ -7835,6 +7835,16 @@ class Solus:
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
                 reply = self._back_flight_origin(reply, text)
+                reply, _fixes = _fix_airline_labels(reply)
+                if _fixes:
+                    # the airline must match the number it is attached to
+                    self.trace("airline_label_fixed",
+                               n=len(_fixes),
+                               fixes=[f"{a}->{b} {c}" for _i, _j, b, a, c
+                                      in _fixes][:3])
+                reply, _near = _back_asked_time(reply, text)
+                if _near:
+                    self.trace("asked_time_note")
                 reply = self._back_running_names(reply)
                 reply = self._back_verify_line(reply)
                 reply = self._back_unverified_limits(reply)
@@ -13645,6 +13655,108 @@ def _cut_unsent_claim(text: str) -> str:
 _FILE_FAIL = re.compile(
     r"(?i)\b(could not|couldn't|cannot|can't|unable to|did not)\b"
     r"[^.\n]{0,40}\b(access|read|open|find|locate|reach)\b")
+
+
+# the airline is derivable from the flight-number prefix: small and
+# stable, so a stated airline can be checked against the number it is
+# attached to (live 12-09: "Air India Express 6E 6671", where 6E is
+# IndiGo, in an answer he would have believed)
+_AIRLINE_BY_CODE = {
+    "6E": "IndiGo", "AI": "Air India", "IX": "Air India Express",
+    "QP": "Akasa Air", "SG": "SpiceJet", "UK": "Vistara",
+    "I5": "AirAsia India", "G8": "Go First", "EK": "Emirates",
+    "EY": "Etihad Airways", "QR": "Qatar Airways", "TK": "Turkish Airlines",
+    "SQ": "Singapore Airlines", "TG": "Thai Airways", "MH": "Malaysia Airlines",
+    "CX": "Cathay Pacific", "BA": "British Airways", "LH": "Lufthansa",
+    "AF": "Air France", "KL": "KLM", "DL": "Delta Air Lines",
+    "UA": "United Airlines", "AA": "American Airlines",
+    "VN": "Vietnam Airlines", "QF": "Qantas", "NZ": "Air New Zealand",
+    "JL": "Japan Airlines", "NH": "All Nippon Airways",
+    "KE": "Korean Air", "CA": "Air China", "SV": "Saudia",
+    "WY": "Oman Air", "FZ": "flydubai", "G9": "Air Arabia",
+    "KU": "Kuwait Airways", "GF": "Gulf Air", "UL": "SriLankan Airlines",
+}
+_AIRLINE_NAMES = sorted({v for v in _AIRLINE_BY_CODE.values()},
+                        key=len, reverse=True)
+
+
+def _fix_airline_labels(text: str) -> tuple:
+    """Correct an airline named against a flight number whose prefix is a
+    different airline. Returns (text, fixes)."""
+    if not text:
+        return text, []
+    fixes = []
+    for m in re.finditer(r"\b([A-Z0-9]{2})\s?(\d{2,4})\b", text):
+        want = _AIRLINE_BY_CODE.get(m.group(1))
+        if not want:
+            continue
+        head = text[:m.start()]
+        best = None
+        for name in _AIRLINE_NAMES:
+            i = head.lower().rfind(name.lower())
+            if i < 0:
+                continue
+            if best is None or i > best[0]:
+                best = (i, name)
+        if best is None:
+            continue
+        i, name = best
+        if name.lower() == want.lower():
+            continue
+        if m.start() - (i + len(name)) > 60:
+            continue        # a different sentence: not this number
+        fixes.append((i, i + len(name), want, name, m.group(0)))
+    out = text
+    for i, j, want, _old, num in sorted(fixes, reverse=True):
+        out = out[:i] + want + out[j:]
+    return out, fixes
+
+
+_ASK_CLOCK = re.compile(r"(?i)\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b")
+_CLOCK_IN_TEXT = re.compile(r"(?i)\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b")
+_TIME_HEDGE = re.compile(
+    r"(?i)\b(?:no\s+(?:departures?|flights?)\s+(?:near|around|at)|"
+    r"none\s+(?:near|around|at)|closest|nearest|nothing\s+near)\b")
+
+
+def _clock_minutes(m) -> int:
+    h = int(m.group(1)) % 12
+    mi = int(m.group(2) or 0)
+    if (m.group(3) or "").lower() == "pm":
+        h += 12
+    return h * 60 + mi
+
+
+def _back_asked_time(reply: str, ask: str) -> tuple:
+    """He named a time: the answer has to name a departure near it, or say
+    plainly what the nearest ones are. Quoting the first flight of the day
+    and calling it "around 9 AM" is what happens when nothing checks the
+    constraint he gave (live 12-09, B3)."""
+    if not reply or not _FLIGHT_WORD.search(ask or ""):
+        return reply, False
+    m = _ASK_CLOCK.search(ask or "")
+    if not m:
+        return reply, False
+    asked = _clock_minutes(m)
+    hits = []
+    for x in _CLOCK_IN_TEXT.finditer(reply):
+        # "around 9 AM" echoing the question is not a departure time: the
+        # constraint is only satisfied by a time stated as a departure
+        if _clock_minutes(x) == asked and re.search(
+                r"(?i)(?:around|about|near)\s*$",
+                reply[max(0, x.start() - 12):x.start()]):
+            continue
+        hits.append(x)
+    if not hits:
+        return reply, False
+    if any(abs(_clock_minutes(x) - asked) <= 90 for x in hits):
+        return reply, False
+    if _TIME_HEDGE.search(reply):
+        return reply, False
+    near = sorted(hits, key=lambda x: abs(_clock_minutes(x) - asked))[:2]
+    shown = " and ".join(x.group(0) for x in near)
+    return (reply.rstrip() + f" None of the departures I found is near "
+            f"{m.group(0).strip()}; the closest are at {shown}."), True
 
 
 def _back_file_cause(reply: str, ask: str) -> str:
