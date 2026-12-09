@@ -316,3 +316,26 @@ def test_a_registered_text_file_is_delivered_not_skipped(tmp_path):
                                            "files": [str(out)], "text": "done"})
     srv.stop()
     assert [p for p in kept if p.endswith("notes.txt")], kept
+
+
+def test_a_workers_answer_gets_the_same_two_corrections(tmp_path):
+    """live 12-09, B3: the worker's own answer shipped as written, so an
+    Air India Express label sat on an IndiGo number and a 9am ask was
+    answered with a 12:10 AM departure. The front turn got both
+    corrections; this path got neither."""
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create(
+        "Pune to Delhi flights at 9am",
+        "flights from pune to delhi at 9am IST", origin_msg=42)
+
+    async def go():
+        await app._deliver({"ok": True, "task_id": tid,
+                            "text": "The earliest departure around 9 AM is "
+                                    "Air India Express 6E 6671 at 12:10 AM."})
+
+    asyncio.run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    body = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "IndiGo 6E 6671" in body, body
+    assert "Air India Express" not in body, body
+    assert "closest are at" in body, body

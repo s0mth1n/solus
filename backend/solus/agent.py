@@ -3865,6 +3865,17 @@ class Solus:
                         line = f"{lbl}: {line}"
             except (TypeError, ValueError):
                 pass
+            if line:
+                # the same two corrections the front turn gets, on a
+                # worker's own answer: the live B3 sentence shipped as
+                # written because this path had neither (12-09)
+                line, _fx = _fix_airline_labels(line)
+                _nt = None
+                if _ask:
+                    line, _nt = _back_asked_time(line, _ask)
+                if _fx or _nt:
+                    self.trace("worker_text_corrected", id=tid,
+                               fixes=len(_fx), time_note=bool(_nt))
             self.trace("deliver_step", id=tid, step="send",
                        len=len(line or ""), head=(line or "")[:50],
                        files=len(files), answer=bool(answer),
