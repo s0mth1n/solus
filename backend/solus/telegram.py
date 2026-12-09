@@ -58,6 +58,11 @@ def _drop_narration(text: str) -> str:
     is not a message about his request."""
     out = []
     for ln in str(text or "").split("\n"):
+        if not ln.strip():
+            # a blank line is the reader's paragraph break, not our prose:
+            # dropping it ran every multi-paragraph reply together
+            out.append("")
+            continue
         parts = _re.split(r"(?<=[.!?])\s+", ln)
         kept = [p for p in parts if not _NARRATION.search(p)]
         if len(kept) != len(parts):
@@ -84,6 +89,8 @@ def outgoing_text(text: str) -> str:
     t = _re.sub(r";\s+", ". ", t)
     t = _re.sub(r"(?<=\.)\s+([a-z])",
                 lambda m: " " + m.group(1).upper(), t)
+    # a line that was nothing but narration leaves no gap where it stood
+    t = _re.sub(r"\n{3,}", "\n\n", t)
     t = t.strip()
     if not t:
         return t
@@ -550,13 +557,34 @@ class Telegram:
         except (httpx.HTTPError, RuntimeError):
             pass
 
-    async def edit_message(self, message_id: int, text: str) -> None:
+    async def edit_message(self, message_id: int, text: str,
+                           verbatim: bool = False) -> None:
+        """Replace a message he is already reading. An edit is a message
+        like any other, so it passes the same rules a send does, in the
+        same place: the rules that lived only in send() were missing from
+        every edit path, and an edit is what the heartbeat sends most of
+        (live 12-10: the edit path ran only the markdown strip, so a
+        narration sentence survived any message we edited in place).
+
+        verbatim: the text is quoted material - an approval card's exact
+        command - which send() also leaves raw, for the same reason: a
+        command must reach him as it will run, not as our prose rules
+        would rewrite it."""
         if self.chat_id is None or not message_id:
+            return
+        text = str(text or "").replace("\x00", "")
+        if not verbatim:
+            text = _plain(outgoing_text(strip_placeholders(text)))
+        # S8: a registered secret never reaches the chat, on any path
+        text = redact_literals(text)
+        if not text:
+            # nothing left to say: what is on screen stays, rather than a
+            # message he may still be reading being blanked
             return
         try:
             await self._post("editMessageText", json={
                 "chat_id": self.chat_id, "message_id": message_id,
-                "text": _plain(text)[:4000]})
+                "text": text[:4000]})
         except (httpx.HTTPError, RuntimeError):
             pass
 
@@ -829,7 +857,7 @@ class NullTG:
     async def answer_callback(self, callback_id, text=""):
         pass
 
-    async def edit_message(self, message_id, text):
+    async def edit_message(self, message_id, text, verbatim=False):
         pass
 
     async def typing(self):

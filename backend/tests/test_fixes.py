@@ -8494,3 +8494,105 @@ def test_an_empty_cell_says_the_source_does_not_state_it():
                                  "Rs 7,219 |")
     assert n2 == 0 and same == ("| IndiGo | 07:40 | 09:55 | 2h 15m | "
                                 "Rs 7,219 |")
+
+
+# ---- round 45: an edit is a message too ----
+
+
+def _edit_posts(tg):
+    """Capture what edit_message actually posts."""
+    calls = []
+
+    async def post(method, **kw):
+        calls.append((method, kw.get("json") or {}))
+        return {"message_id": 1}
+    tg._post = post
+    return calls
+
+
+def test_an_edited_message_passes_the_same_rules_as_a_sent_one(tmp_path):
+    """The rules that every message must pass lived in send() alone, so
+    every edit in place skipped them: the worker relay edit, the milestone
+    edit, the fold line. The heartbeat sends edits more than anything else,
+    so the rules go in the edit path too, not in the heartbeat (live
+    12-10)."""
+    from solus.telegram import Telegram
+    tg = Telegram("tok", [42], Store(str(tmp_path)))
+    calls = _edit_posts(tg)
+    run(tg.edit_message(7, "Delegating flight search to PDF generation. "
+                           "Three non-stops below."))
+    assert calls and calls[-1][0] == "editMessageText"
+    body = calls[-1][1]["text"]
+    assert "Delegating" not in body and "non-stops below" in body, body
+    # a message that was nothing but narration is not posted as a blank
+    # edit: what he is reading stays
+    n = len(calls)
+    run(tg.edit_message(7, "The PDF will appear here when it's done."))
+    assert len(calls) == n
+    # the opening-pronoun rule and the capital reach an edit too
+    run(tg.edit_message(7, "that, researching"))
+    assert calls[-1][1]["text"] == "Researching"
+
+
+def test_an_approval_card_is_closed_with_the_command_unchanged(tmp_path):
+    """The card quotes the exact command, and the edit that closes it
+    repeats it. A command must read as it will run: `rm -rf build; echo
+    done` is not `Rm -rf build. Echo done`, and backticks, ** and a leading
+    # belong to the command. send() leaves a buttoned card raw for this
+    reason; the edit that closes the card does the same."""
+    from solus.telegram import Telegram
+    tg = Telegram("tok", [42], Store(str(tmp_path)))
+    calls = _edit_posts(tg)
+    cmd = "cd /tmp; rm -rf build && echo `date` **/*.tmp #12"
+    run(tg.edit_message(9, f"{cmd}: Approved.", verbatim=True))
+    assert calls[-1][1]["text"] == f"{cmd}: Approved."
+    # the same words on the prose path are rewritten, which is why the
+    # approval sites pass the flag
+    run(tg.edit_message(9, f"{cmd}: Approved."))
+    assert calls[-1][1]["text"] != f"{cmd}: Approved."
+
+
+def test_every_edit_site_keeps_its_own_text(tmp_path):
+    """The six edits in the app, run through the choke point: what each of
+    them says today it still says."""
+    from solus.telegram import Telegram
+    tg = Telegram("tok", [42], Store(str(tmp_path)))
+    calls = _edit_posts(tg)
+    for line in ("Delhi flights at 9am.\n\nAlso found on a second look: "
+                 "7,219.",
+                 "No longer waiting for an answer.",
+                 "Task: Approved.",
+                 "Pune to Delhi, writing the PDF",
+                 "Pune to Delhi, researching"):
+        run(tg.edit_message(5, line))
+        assert calls[-1][1]["text"] == line, (line, calls[-1][1]["text"])
+
+
+def test_a_registered_secret_never_reaches_an_edited_message(tmp_path):
+    """S8 held on the send path and not on the edit path: a message edited
+    in place could carry a key."""
+    from solus.telegram import Telegram
+    from solus.redact import register_secret, forget_secret
+    secret = "sk-live-9f8e7d6c5b4a3210"
+    register_secret(secret)
+    try:
+        tg = Telegram("tok", [42], Store(str(tmp_path)))
+        calls = _edit_posts(tg)
+        run(tg.edit_message(3, f"using {secret} now"))
+        assert secret not in calls[-1][1]["text"]
+        run(tg.edit_message(3, f"the command was {secret}", verbatim=True))
+        assert secret not in calls[-1][1]["text"]
+    finally:
+        forget_secret(secret)
+
+
+def test_a_paragraph_break_survives_the_prose_rules():
+    """The narration filter built its output line by line and appended only
+    non-empty lines, so every blank line went with it: every multi-
+    paragraph reply reached him as one block. A blank line is his to read,
+    and a line that was nothing but narration leaves no gap behind."""
+    from solus.telegram import outgoing_text
+    assert outgoing_text("First para.\n\nSecond para.") == \
+        "First para.\n\nSecond para."
+    assert outgoing_text("A.\n\nThe PDF will appear here when it's done."
+                         "\n\nB.") == "A.\n\nB."

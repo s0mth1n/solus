@@ -887,7 +887,7 @@ def test_a_backwards_pointing_message_is_appended_not_sent_alone():
             self.sent.append(json.get("text"))
             return {"message_id": len(self.sent)}
 
-        async def edit_message(self, mid, text):
+        async def edit_message(self, mid, text, **kw):
             self.edits.append((mid, text))
 
     async def go():

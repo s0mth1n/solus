@@ -6891,9 +6891,12 @@ class Solus:
         await self.tg.answer_callback(item["callback_id"], label)
         what = pend.get("summary") if pend.get("label") == "Request" \
             else None
+        # verbatim: the summary is the command he just approved, and it
+        # must read as it ran (see Telegram.edit_message)
         await self.tg.edit_message(
             item["message_id"],
-            f"{what}: {label}." if what else f"Task: {label}.")
+            f"{what}: {label}." if what else f"Task: {label}.",
+            verbatim=bool(what))
         pend["event"].set()
 
     def _save_inbound(self, name: str, data: bytes) -> str:
@@ -7426,7 +7429,8 @@ class Solus:
         if mid:
             await self.tg.edit_message(
                 mid,
-                f"{what}: {why}." if what else f"Task: {why}.")
+                f"{what}: {why}." if what else f"Task: {why}.",
+                verbatim=bool(what))
 
     async def stop_all(self) -> int:
         n = 0
@@ -10487,7 +10491,8 @@ class Solus:
                                     evt.get("emoji") or "\U0001f440")
             elif kind == "edit":
                 await self.tg.edit_message(evt.get("message_id"),
-                                           evt.get("text") or "")
+                                           evt.get("text") or "",
+                                           verbatim=bool(evt.get("verbatim")))
             elif kind == "result":
                 res = evt.get("res")
                 if isinstance(res, dict) and res.get("task_id") is not None:

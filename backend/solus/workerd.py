@@ -42,8 +42,11 @@ class LineTG:
     async def answer_callback(self, callback_id, text=""):
         self._emit("cb", text=str(text or ""))
 
-    async def edit_message(self, message_id, text):
-        self._emit("edit", message_id=message_id, text=str(text))
+    async def edit_message(self, message_id, text, verbatim=False):
+        # verbatim rides the event: an edit that quotes a command must not be
+        # rewritten by the prose rules on the far side of this pipe
+        self._emit("edit", message_id=message_id, text=str(text),
+                   verbatim=bool(verbatim))
 
     async def typing(self):
         pass

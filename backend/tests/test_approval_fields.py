@@ -30,7 +30,7 @@ def agent(tmp_path):
         async def send(self, text, reply_to=None, buttons=None):
             return 11
 
-        async def edit_message(self, mid, text):
+        async def edit_message(self, mid, text, **kw):
             a.edits.append((mid, text))
 
         async def answer_callback(self, cid, text=""):
@@ -224,7 +224,7 @@ def test_cancel_after_card_sent_leaves_a_safe_stale_tap(tmp_path):
         async def answer_callback(self, cid, text=""):
             a.cbs.append(text)
 
-        async def edit_message(self, mid, text):
+        async def edit_message(self, mid, text, **kw):
             a.edits.append((mid, text))
     a.tg = TG2()
     run(a._callback({"data": "ap:1000000001", "callback_id": "c",

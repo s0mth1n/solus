@@ -464,7 +464,7 @@ def _real_agent(tmp_path):
         async def answer_callback(self, cid, text=""):
             cbs.append(text)
 
-        async def edit_message(self, mid, text):
+        async def edit_message(self, mid, text, **kw):
             edits.append(text)
     a.tg = TG()
     a._sent, a._edits, a._cbs = sent, edits, cbs

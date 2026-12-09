@@ -123,7 +123,7 @@ class FakeTG:
     async def typing_stop(self):
         pass
 
-    async def edit_message(self, message_id, text):
+    async def edit_message(self, message_id, text, **kw):
         self.sent.append(("edit", text))
 
     async def typing(self):

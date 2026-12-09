@@ -478,7 +478,7 @@ def _timeout_agent(tmp_path):
         async def send(self, text, reply_to=None, buttons=None):
             return 5
 
-        async def edit_message(self, mid, text):
+        async def edit_message(self, mid, text, **kw):
             a.edits.append(text)
     a.tg = TG()
     return a
@@ -528,7 +528,7 @@ def test_cancel_while_card_is_sending_frees_the_slot(tmp_path):
         async def send(self, text, reply_to=None, buttons=None):
             await asyncio.sleep(30)
 
-        async def edit_message(self, mid, text):
+        async def edit_message(self, mid, text, **kw):
             pass
     a.tg = SlowTG()
 
