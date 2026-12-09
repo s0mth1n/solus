@@ -10100,11 +10100,9 @@ class Solus:
                         "needs that this phone lacks), never a bare done.",
                         _retry=True,
                         max_steps=max_steps, timeout=timeout)
-                # the worker's own plain reason beats a generic one
-                if not text or _is_generic_ack(text) or \
-                        text.lower().rstrip(".!").endswith("done"):
-                    text = "no file was produced"
-                status = "failed"
+                # no file, but the worker did the work: paste it rather
+                # than drop the content behind a "no file" line
+                status, text = _file_fallback(text)
             if status == "done" and text and phone_failed \
                     and not (getattr(ctx, "list_verbatim", False)
                              and getattr(ctx, "list_complete", False)) \
@@ -12172,6 +12170,24 @@ def _effort_tier(content) -> str:
     if n < 50 and hits == 0:
         return "simple"
     return "normal"
+
+
+_CLAIM_CREATED = re.compile(
+    r"(?i)^\W*(created|wrote|saved|made|generated|built|produced|"
+    r"here(?:'s| is) (?:the|your) (?:file|pdf|document))\b")
+
+
+def _file_fallback(text: str) -> tuple:
+    """A file ask that produced no file. If the worker still wrote the
+    content, paste it in the message instead of dropping it; a claim that
+    the file was created is never relayed (dogfood 12-09)."""
+    t = (text or "").strip()
+    if len(t) >= 120 and not _CLAIM_CREATED.match(t) \
+            and not _is_generic_ack(t) \
+            and not t.lower().rstrip(".!").endswith("done"):
+        return "done", t + ("\n(I couldn't put that in a file, so it's "
+                            "here in the message.)")
+    return "failed", "no file was produced"
 
 
 def _deliverable_text(path: str) -> str:

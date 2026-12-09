@@ -1244,3 +1244,16 @@ def test_summary_file_is_delivered_tables_flatten_titles_trim_asof_real(tmp_path
     o = app._back_price_asof("Sync is $4 a month, as of late 2026.")
     srv.stop()
     assert "late 2026" not in o and "as of" in o
+
+
+def test_file_ask_with_no_file_pastes_content_never_relays_created():
+    from solus.agent import _file_fallback
+    body = ("1. Groq: free tier, 30 requests a minute, Llama 3.3 70B. "
+            "2. Cerebras: free tier, fast tokens, Llama 3.1 8B. "
+            "3. Google AI Studio: free tier, Gemini Flash, 15 requests a minute.")
+    st, out = _file_fallback(body)
+    assert st == "done" and "Groq" in out and "couldn't put that in a file" in out
+    st, out = _file_fallback("Created /data/out/w1/summary.txt with the 3 entries.")
+    assert st == "failed" and out == "no file was produced"
+    st, out = _file_fallback("done")
+    assert st == "failed"
