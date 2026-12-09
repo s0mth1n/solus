@@ -2312,6 +2312,15 @@ def _pdf(args, ctx, app):
         if extra:
             body = body.rstrip() + "\n\n" + extra
             args = dict(args, body=body)
+    from .agent import (_ask_hour_mismatch as _askm,
+                        _ask_times as _asktimes)
+    _mis = _askm(body, _asktimes(f"{brief or ''} "
+                                 f"{args.get('title') or ''}"))
+    if _mis:
+        # a row that does not match the ask is labelled, not silently
+        # shipped as if it were the answer (live 12-10: a 9am ask answered
+        # with 20:40 to 05:10 departures)
+        _marks.append(_mis)
     if _marks:
         # the partial document: it ships, and it says in its own words what
         # it could not stand behind, so he can tell a verified row from an

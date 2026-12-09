@@ -13706,6 +13706,30 @@ def _ask_times(text: str) -> list[str]:
     return out
 
 
+def _ask_hour_mismatch(body: str, asks: list[str]) -> str:
+    """One line for a document whose rows do not depart in the hour the
+    ask named. A row that does not match the ask must be absent or
+    labelled: live 12-10 answered a 9am ask with departures from 20:40 to
+    05:10 and never said so, which is a confident answer to a question he
+    did not ask."""
+    want = {int(a.split(":")[0]) for a in asks or [] if ":" in a}
+    if not want:
+        return ""
+    hours = []
+    for ln in (body or "").splitlines():
+        if not _row_shaped(ln):
+            continue
+        ts = _ROW_TIME.findall(ln)
+        if ts:
+            hours.append(int(ts[0][0]) % 24)
+    if not hours or any(h in want for h in hours):
+        return ""
+    named = " or ".join(f"{h % 12 or 12} {'AM' if h < 12 else 'PM'}"
+                        for h in sorted(want))
+    return (f"No flight below departs in the {named} hour you asked for: "
+            "these are the nearest options the page states.")
+
+
 def _derived_times(source: str) -> list[str]:
     """Clock times a read row derives by arithmetic: departure plus its
     duration, and arrival minus its duration. A figure is admissible when

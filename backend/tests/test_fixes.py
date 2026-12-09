@@ -8252,3 +8252,37 @@ def test_a_computed_figure_is_admissible_and_an_invented_one_is_not():
     # arithmetic from the row's own two fields, not a whitelist of times
     assert _absent_from("arrives 08:15 after 2h 15m", src) == []
     assert _absent_from("arrives 09:47", src) == ["9:47"]
+
+
+def test_a_document_that_misses_the_asked_hour_says_so(tmp_path):
+    """Live 12-10 (AE3): a 9am ask was answered with departures at 20:40,
+    21:00, 21:35, 22:00, 22:50, 00:10, 00:35, 01:20, 01:50 and 05:10 and
+    the reply never said so. A row that does not match the ask is labelled
+    or absent, never shipped as if it were the answer."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Flights Pune to Delhi 9am IST",
+                                "flights from pune to delhi at 9am IST as a "
+                                "pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "IndiGo 6E 672 20:40 22:55 2h 15m Rs 12,273; "
+                           "Akasa QP 1804 21:00 23:25 2h 25m Rs 13,704"}]
+    out = tools._pdf({"title": "Flights Pune to Delhi",
+                      "filename": "m.pdf",
+                      "body": "| 6E 672 | IndiGo | 20:40 | 22:55 | 2h 15m "
+                              "| Rs 12,273 |\n"
+                              "| QP 1804 | Akasa | 21:00 | 23:25 | 2h 25m "
+                              "| Rs 13,704 |\n"}, ctx, app)
+    srv.stop()
+    assert not out.startswith("error"), out
+    import subprocess
+    txt = subprocess.run(["pdftotext", ctx.files[-1], "-"],
+                         capture_output=True, text=True).stdout
+    assert "9 AM hour you asked for" in txt, txt
+    # a row in the asked hour needs no line
+    from solus.agent import _ask_hour_mismatch
+    assert _ask_hour_mismatch("| 6E 6431 | 09:05 | 11:15 | 2h 10m | "
+                              "Rs 7,219 |", ["9:00"]) == ""
