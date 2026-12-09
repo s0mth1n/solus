@@ -8058,6 +8058,14 @@ class Solus:
             elif kind in ("crash", "exit"):
                 self.trace("worker_proc_" + kind, id=task_id,
                            **{k: v for k, v in evt.items() if k != "kind"})
+            elif kind is None and evt.get("event"):
+                # the child's own trace lines land on the same stdout:
+                # keep them (prefixed) or a subprocess job is a black box
+                self.trace("wsub_" + str(evt["event"])[:60], id=task_id,
+                           **{k: (str(v)[:200] if not isinstance(
+                                  v, (int, float, bool)) else v)
+                              for k, v in evt.items()
+                              if k not in ("ts", "event", "kind")})
         except Exception as e:
             self.trace("worker_relay_error", id=task_id, error=str(e)[:200])
 
@@ -8696,7 +8704,9 @@ class Solus:
                                     "reason]")
                         else:
                             err_streak = 0
-                        if not out.startswith("error"):
+                        if not out.startswith("error") and (
+                                fname != "pdf" or out.startswith("built ")):
+                            # a refused pdf call never announces a build
                             progress_id = await self._milestone(
                                 fname, title, progress_id,
                                 task_id=task_id)
@@ -9024,6 +9034,7 @@ class Solus:
                             "fulfilled.",
                "time": "You are out of time."}[reason]
         text = ""
+        declared = None
         try:
             msgs.append({"role": "user", "content":
                          why + " No more tool calls: write the final report "
@@ -9043,6 +9054,20 @@ class Solus:
             # only stopped redundant regeneration, so the outcome is done
             # (a steps/time cap still reports honestly, W1)
             return "done", text or "Done."
+        if ctx.files and reason in ("steps", "time"):
+            # the cap cut a loop whose real work was already finished: the
+            # ask names a plain file and every deliverable exists non-empty
+            # (live 12-09: write_file + a refused pdf + a verifying read
+            # hit the 3-step cap and a fulfilled job reported failed).
+            # Research/compare asks stay honest - a draft is not the work.
+            _b = getattr(ctx, "brief_text", "") or ""
+            if not getattr(ctx, "multi", False) \
+                    and _wants_file("", _b) \
+                    and not _WANTS_NUMBERS.search(_b) \
+                    and declared != "partial" \
+                    and all(os.path.isfile(f) and os.path.getsize(f) > 0
+                            for f in ctx.files):
+                return "done", text or "Done."
         if ctx.files:
             # a cap cut the loop with files present: they are still handed
             # over, but the outcome says the work stopped, not that it

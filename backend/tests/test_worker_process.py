@@ -258,3 +258,89 @@ def test_scratch_scan_never_admits_unasked_files(tmp_path):
     assert res["ok"], res
     assert not any(f.endswith("extra.csv") for f in res.get("files") or []), res
     srv.stop()
+
+
+def test_same_name_jobs_each_deliver_their_own(tmp_path):
+    """D911: two jobs asking for the same filename: each delivers its own
+    file exactly once - never the other job's, never a null entry."""
+    script = {"worker": [
+        {"tool_calls": [("write_file", {"path": "notes.txt",
+                                        "content": "AAA"})]},
+        {"tool_calls": [("file_done", {"path": "notes.txt"})]},
+        {"content": "notes.txt written with AAA"},
+        {"tool_calls": [("write_file", {"path": "notes.txt",
+                                        "content": "BBB"})]},
+        {"tool_calls": [("file_done", {"path": "notes.txt"})]},
+        {"content": "notes.txt written with BBB"}]}
+    app, srv = _proc_app(tmp_path, script)
+    brief = "write a file notes.txt and send it to me"
+
+    async def one(title):
+        tid = app.store.task_create(title, brief)
+        await app._worker_subprocess(tid, title, brief)
+        res = await asyncio.wait_for(app.results.get(), 10)
+        return tid, res
+
+    async def go():
+        a = await one("job A")
+        b = await one("job B")
+        return a, b
+
+    (ta, ra), (tb, rb) = run(go())
+    assert ra["ok"] and rb["ok"], (ra, rb)
+    for tag, res in (("A", ra), ("B", rb)):
+        fs = res.get("files") or []
+        assert all(isinstance(f, str) and f for f in fs), (tag, fs)
+        assert len(fs) == 1, (tag, fs)
+    assert ra["files"][0] != rb["files"][0]
+    assert ra["files"][0].endswith(f"w{ta}/notes.txt"), ra["files"]
+    assert rb["files"][0].endswith(f"w{tb}/notes.txt"), rb["files"]
+    srv.stop()
+
+
+class _Ctx:
+    files = []
+    multi = False
+    brief_text = ""
+    declared_blocked = False
+
+
+def _forced_ctx(tmp_path, tid, brief, content="ALPHA"):
+    f = tmp_path / "out" / f"w{tid}" / "notes.txt"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(content)
+    c = _Ctx()
+    c.files = [str(f)]
+    c.brief_text = brief
+    return c
+
+
+def test_step_cap_with_fulfilled_file_ask_is_done(tmp_path):
+    """A step-cap forced final on a simple file ask whose deliverable
+    exists non-empty is done, never failed (live 12-09: write_file +
+    a refused pdf + a verifying read hit the 3-step cap and a fulfilled
+    job reported failed)."""
+    script = {"worker": [{"content": "wrote notes.txt with ALPHA in it"}]}
+    app, srv = _proc_app(tmp_path, script)
+    brief = "write a file notes.txt with ALPHA in it"
+    tid = app.store.task_create("save alpha", brief)
+    ctx = _forced_ctx(tmp_path, tid, brief)
+    status, text = run(app._forced_final([], ctx, "steps", tid,
+                                         steps=3, cap=3))
+    assert status == "done", (status, text)
+    srv.stop()
+
+
+def test_step_cap_on_research_ask_stays_failed(tmp_path):
+    """W1 holds for research: a capped compare/report ask with a draft
+    file is still honestly failed, not flipped done."""
+    script = {"worker": [{"content": "partial findings so far"}]}
+    app, srv = _proc_app(tmp_path, script)
+    brief = "research and compare phone prices, write a report file"
+    tid = app.store.task_create("research phones", brief)
+    ctx = _forced_ctx(tmp_path, tid, brief)
+    status, text = run(app._forced_final([], ctx, "steps", tid,
+                                         steps=3, cap=3))
+    assert status == "failed", (status, text)
+    assert "ran out of steps" in text
+    srv.stop()
