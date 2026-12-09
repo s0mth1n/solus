@@ -2539,10 +2539,17 @@ def test_a_reminder_he_asked_for_in_other_words_is_still_set(tmp_path):
     from solus.tools import _reminder_asked
     for ask in ("tell me at 6 to call mom", "6pm call mom",
                 "ping me at 5 about the visa", "at 6 remind me",
-                "remind at 6"):
+                "remind at 6", "remind me to call mom at 6",
+                "remind me in 5 minutes", "nudge me at 6pm"):
         assert _reminder_asked(ask), ask
+    # a work ask that happens to name a time is not a reminder, and a
+    # question is never one: this is the side door that reopened the
+    # invented reminder
     for no in ("flights, send me a PDF", "check the file solus66.log",
-               "compare the two plans"):
+               "compare the two plans", "send me a PDF tomorrow",
+               "email the report tomorrow", "check the price at 9am",
+               "tell me at 6 what the weather is",
+               "what flights at 9am IST", "order a pizza at 8pm"):
         assert not _reminder_asked(no), no
 
 
@@ -2754,3 +2761,57 @@ def test_a_flight_ask_with_no_origin_is_never_a_job(tmp_path):
                                   "brief": "flights pune delhi"})}}))
     assert app.store.tasks(), "the grounded ask was refused"
     srv.stop()
+
+
+def test_delivery_announces_itself_and_the_status_word_is_honest(tmp_path):
+    """a done turn's delivery was invisible in the log for a whole evening
+    of theories, and the status word claimed a delivery before anything
+    was sent."""
+    import inspect
+    from solus import agent as _ag
+    app, srv = make_app(tmp_path, [])
+    seen = []
+    orig = app.trace
+
+    def spy(ev, **kw):
+        seen.append(ev)
+        return orig(ev, **kw)
+
+    app.trace = spy
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    run(app._deliver({"task_id": tid, "ok": True, "text": "Done.",
+                      "files": []}))
+    srv.stop()
+    assert "deliver_in" in seen, seen
+    src = inspect.getsource(_ag.Solus._forced_final)
+    assert '"delivered"' not in src and '"filed"' in src, src[:200]
+
+
+def test_a_skipped_file_says_which_rule_and_what_it_was_called(tmp_path):
+    """eight internal_files_skipped in one evening with no way to tell
+    which rule fired or on what file."""
+    from solus.agent import _internal_reason
+    assert _internal_reason("flight_report.pdf", False) == ""
+    assert _internal_reason("blocked-reason.md", True) == "block_note"
+    assert _internal_reason("final_report.txt", True) == ""
+    assert _internal_reason("final_report.txt", False) == "report_name"
+    assert _internal_reason("summary.txt", False) == "bookkeeping"
+    assert _internal_reason("report_task_1.txt", True) == "task_name"
+    app, srv = make_app(tmp_path, [])
+    seen = []
+    orig = app.trace
+
+    def spy(ev, **kw):
+        if ev == "internal_files_skipped":
+            seen.append(kw)
+        return orig(ev, **kw)
+
+    app.trace = spy
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+    run(app._deliver({"task_id": tid, "ok": True, "text": "Done.",
+                      "files": ["/tmp/blocked-reason.md"]}))
+    srv.stop()
+    assert seen and seen[0]["names"] == ["blocked-reason.md"], seen
+    assert seen[0]["why"] == ["block_note"], seen

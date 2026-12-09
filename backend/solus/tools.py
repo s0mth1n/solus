@@ -2094,8 +2094,10 @@ _REMIND_TIME = re.compile(
     r"in\s+\d+\s*(?:min|minute|hour|hr|day|week)s?|"
     r"tomorrow|tonight|this evening|this morning|next week|next month)\b")
 _REMIND_DO = re.compile(
-    r"(?i)\b(?:tell me|call|ping|text|email|message|ask me|nudge|check|"
-    r"send|book|buy|pay|submit|collect|pick up|remind)\b")
+    r"(?i)\b(?:call|tell me|ping|nudge|remind|text me)\b")
+_QUESTION_OPEN = re.compile(r"(?i)^\s*(?:what|which|when|is|are|do|does|"
+                            r"how|why|who)\b")
+_INTERROGATIVE = re.compile(r"(?i)\b(?:what|whether|how|why|which|who)\b")
 
 
 def _reminder_asked(text: str) -> bool:
@@ -2107,6 +2109,13 @@ def _reminder_asked(text: str) -> bool:
     t = text or ""
     if _REMIND_CUE.search(t):
         return True
+    # a question is never a request to be reminded, and the test comes
+    # before the shape test or "tell me at 6 what the weather is" passes
+    if "?" in t or _QUESTION_OPEN.match(t) or _INTERROGATIVE.search(t):
+        return False
+    # time plus a reminder action, and only a reminder action: a work ask
+    # that happens to name a time ("send me a PDF tomorrow") authorised a
+    # reminder once already
     return bool(_REMIND_TIME.search(t) and _REMIND_DO.search(t))
 
 

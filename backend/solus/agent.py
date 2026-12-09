@@ -3348,6 +3348,15 @@ class Solus:
                 print(f"[deliver] {e}", flush=True)
 
     async def _deliver(self, res: dict) -> None:
+        # the parent's side of a done turn was invisible in the log for a
+        # whole evening of theories: delivery announces itself
+        try:
+            self.trace("deliver_in", id=res.get("task_id"),
+                       ok=bool(res.get("ok")),
+                       files=len(res.get("files") or []),
+                       text_len=len(str(res.get("text") or "")))
+        except Exception:
+            pass
         tok = None
         try:
             tid0 = res.get("task_id")
@@ -3505,11 +3514,20 @@ class Solus:
         trow = self.store.task_get(tid) if tid else None
         allow = bool(trow and _text_ok(
             f"{trow['title']} {trow['brief'] or ''}"))
-        files = [p for p in _unique_files(res["files"])
-                 if p and not _internal_artifact(p, allow)]
-        if len(files) != len(res["files"]):
-            self.trace("internal_files_skipped",
-                       n=len(res["files"]) - len(files))
+        files, _skipped = [], []
+        for _p in _unique_files(res["files"]):
+            if not _p:
+                continue
+            _why = _internal_reason(_p, allow)
+            if _why:
+                _skipped.append((os.path.basename(_p), _why))
+            else:
+                files.append(_p)
+        if _skipped:
+            # a skip says which rule did it and what the file was called
+            self.trace("internal_files_skipped", n=len(_skipped),
+                       names=[n for n, _w in _skipped][:6],
+                       why=[w for _n, w in _skipped][:6])
         if not files and (not line or _is_generic_ack(line)
                           or line.strip().lower().rstrip(".!")
                           in ("done", "ok", "okay", "finished")):
@@ -9911,6 +9929,14 @@ class Solus:
     async def _relay_worker_event(self, task_id: int, evt: dict) -> None:
         kind = evt.get("kind")
         try:
+            if kind in ("send", "doc", "photo", "result"):
+                # every child-to-owner side effect is traced: a relay with
+                # no trace made a whole class of bug unfalsifiable
+                self.trace("worker_relay", id=task_id, kind=kind,
+                           path=str(evt.get("path") or "")[-60:],
+                           text_len=len(str(evt.get("text") or "")),
+                           files=len((evt.get("res") or {}).get("files") or [])
+                           if isinstance(evt.get("res"), dict) else 0)
             if kind == "send":
                 await self.tg.send(evt.get("text") or "",
                                    reply_to=evt.get("reply_to"))
@@ -10686,7 +10712,7 @@ class Solus:
                         # the file is handed over: the turn ends here, in
                         # code, not on the small model's say-so (it kept
                         # writing unrequested files after file_done)
-                        force_reason = "delivered"
+                        force_reason = "filed"
                     if err_streak >= REPEAT_HARD_BREAK:
                         force_reason = "errors"
                     if force_reason:
@@ -11031,8 +11057,8 @@ class Solus:
                "errors": "Your last tool calls kept failing.",
                "steps": "You are out of steps.",
                "stall": "The model stopped answering.",
-               "delivered": "Your file is handed over and the request is "
-                            "fulfilled.",
+               "filed": "Your file is filed. The request is not "
+                        "delivered until the owner has it.",
                "time": "You are out of time."}[reason]
         if reason in ("steps", "time"):
             # the cap cut a loop whose real work was already finished: the
@@ -11082,7 +11108,7 @@ class Solus:
             text = ""      # a model that stalled gets no say in its report
         if text and (len(text) < 15 or _is_generic_ack(text)):
             text = ""      # a capped model's one-word junk is not a report
-        if ctx.files and reason in ("delivered", "repeat"):
+        if ctx.files and reason in ("filed", "repeat"):
             # the deliverable exists and is handed over: a repeat break
             # only stopped redundant regeneration, so the outcome is done
             # (a steps/time cap still reports honestly, W1)
@@ -11114,13 +11140,13 @@ class Solus:
                "errors": "kept hitting tool errors",
                "steps": "ran out of steps",
                "stall": "the model stopped answering",
-               "delivered": "finished without a file",
+               "filed": "finished without a file",
                "time": "ran out of time"}[reason]
         limit = {"repeat": "it kept repeating one step",
                  "errors": f"{REPEAT_HARD_BREAK} tool errors in a row",
                  "steps": f"the {cap}-step cap" if cap else "the step cap",
                  "stall": "no model answer for a while",
-                 "delivered": "the file hand-over",
+                 "filed": "the file hand-over",
                  "time": "the time cap"}[reason]
         where = f" after {steps} steps" if steps else ""
         tail = f" Stopped by {limit}{where}" \
@@ -13525,37 +13551,44 @@ _NO_ARTEFACT_CLAIM = re.compile(
     r"not\s+(?:produced|created|generated|written)\b")
 
 
-def _internal_artifact(path: str, allow_text: bool = False) -> bool:
-    """Scratch and report files the worker writes for itself are never
-    sent; only what the owner asked for is. A file he asked for is not
-    the worker's bookkeeping just because it was named summary.txt
-    (dogfood 12-09: "a one page summary file")."""
+def _internal_reason(path: str, allow_text: bool = False) -> str:
+    """Why a file counts as the worker's own bookkeeping, or "" when it is
+    a deliverable. A short tag so the skip is actionable: a skip that only
+    says a number is a dead end (live 12-09, eight skips in one evening)."""
     base = os.path.basename(path)
     low = base.lower()
     if base.startswith((".", "~")):
-        return True
+        return "dotfile"
     if low.endswith((".pdf", ".docx", ".xlsx", ".pptx", ".csv")):
         # a document is a deliverable whatever it is called: "flight_report
         # .pdf" on disk was dropped as bookkeeping (live 12-09, run 4)
-        return False
+        return ""
     m = re.match(r"([a-z]+)", low)
     stem = m.group(1) if m else ""
     if _INTERNAL_NAME.match(base):
         if re.search(r"task[_-]?\d+", low):
-            return True     # a per-task bookkeeping file is never the work
-        return not allow_text or stem in _BOOKKEEPING
+            return "task_name"      # a per-task bookkeeping file
+        if not allow_text or stem in _BOOKKEEPING:
+            return "bookkeeping"
+        return ""
     if re.search(r"(^|[_-])(scratch|tmp|log|debug|blocked|blocker|reason|"
                  r"status)([_-]|\.)", low):
-        # the worker's own bookkeeping is never the work, whatever he asked
-        # for (a block note must never be sent as the answer)
-        return True
+        return "block_note"
     if re.search(r"(^|[_-])(report|notes?)([_-]|\.)|task[_-]?\d+", low):
         # a text file he asked for is a deliverable whatever it is called:
         # "final_report.txt" was dropped because the word sat mid-name
-        return not allow_text
+        return "" if allow_text else "report_name"
     if low.endswith((".log", ".tmp")):
-        return True
-    return low.endswith((".txt", ".json", ".md")) and not allow_text
+        return "log_ext"
+    if low.endswith((".txt", ".json", ".md")) and not allow_text:
+        return "text_not_asked"
+    return ""
+
+
+def _internal_artifact(path: str, allow_text: bool = False) -> bool:
+    """Scratch and report files the worker writes for itself are never
+    sent; only what the owner asked for is."""
+    return bool(_internal_reason(path, allow_text))
 
 
 _FILE_TALK = re.compile(
