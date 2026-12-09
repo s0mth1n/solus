@@ -4871,8 +4871,9 @@ class Solus:
                 self.trace("ingest_secret_scrubbed", n=_nscrub)
                 await self.tg.send(
                     "That looked like an API key, so I redacted it "
-                    "before anything was stored. Keys are safer in the "
-                    "app's key screens than pasted in chat.",
+                    "before anything was stored. Keys belong in the "
+                    "env file (/etc/solus/solus.env), not pasted in "
+                    "chat.",
                     reply_to=item.get("message_id"))
         _cfg = getattr(self, "cfg", None)
         _stitch = _cfg is not None and (

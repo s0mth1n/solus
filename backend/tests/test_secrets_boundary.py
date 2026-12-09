@@ -136,7 +136,9 @@ def test_pasted_key_is_scrubbed_before_storage(tmp_path):
     assert redact.SECRET_MARKER in blob, blob
     sent = [b for k, b in app.tg.sent if k == "text"]
     assert all(KEY not in b for b in sent), sent
-    assert any("redacted" in b and "key screens" in b for b in sent), sent
+    assert any("redacted" in b and "env file" in b for b in sent), sent
+    assert all("key screens" not in b and "app" not in b.lower()
+               for b in sent), sent
     log = open(app._log_path).read()
     assert KEY not in log
     assert "ingest_secret_scrubbed" in log
