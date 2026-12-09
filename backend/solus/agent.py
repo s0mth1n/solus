@@ -6813,6 +6813,7 @@ class Solus:
             if isinstance(text, str):
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
+                reply = self._back_rule_clash(reply, text)
                 reply = self._back_ruled_out(reply)
             failed = getattr(self, "_approved_tool_failure", None)
             # consume it: surfaced or not, it belongs to THIS turn's tool
@@ -7068,6 +7069,51 @@ class Solus:
                 if len(w) > 2:
                     out.add(w)
         return out
+
+    _WEEKDAY_RE = re.compile(
+        r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b",
+        re.I)
+    _BOOK_ASK = re.compile(
+        r"\b(book|booking|schedule|set up|arrange|reserve|call|meet)\b",
+        re.I)
+
+    def _back_rule_clash(self, reply: str, text: str) -> str:
+        """N8 (captest13): with "never book calls on Fridays" stored, a
+        Friday booking ask got only "Noted" and the real question came two
+        minutes later. A bare ack to an ask that collides with one of his
+        stored rules now names the rule and asks the one question, with a
+        pick - and it never sends the bare ack."""
+        if not reply or not isinstance(text, str):
+            return reply
+        if not _is_generic_ack(reply):
+            return reply
+        if not (self._BOOK_ASK.search(text) or "?" in text):
+            return reply
+        days = {d.lower() for d in self._WEEKDAY_RE.findall(text)}
+        if not days:
+            return reply
+        try:
+            rows = self.store.constraints()
+        except Exception:
+            return reply
+        for r in rows:
+            rt = (r["text"] or "")
+            hit = days & {d.lower()
+                          for d in self._WEEKDAY_RE.findall(rt)}
+            if not hit or not re.search(
+                    r"\b(never|not|don'?t|avoid|no)\b", rt, re.I):
+                continue
+            blocked = hit | {d.lower()
+                             for d in self._WEEKDAY_RE.findall(rt)}
+            alts = [d.title() for d in
+                    ("saturday", "monday", "tuesday", "wednesday",
+                     "thursday") if d not in blocked][:2]
+            if len(alts) < 2:
+                return reply
+            self.trace("rule_clash_asked", rule=rt[:60])
+            return (f"That lands on {sorted(hit)[0].title()}, and your rule "
+                    f"says: {_clip(rt, 70)}. {alts[0]} or {alts[1]} instead?")
+        return reply
 
     def _back_ruled_out(self, reply: str) -> str:
         """A reply that still names something he ruled out says so
@@ -10469,8 +10515,8 @@ _REMINDER_ACK_LEAD = re.compile(
 
 
 _GENERIC_ACKS = re.compile(
-    r"^(on it|got it|will do|working on it|sure|okay|ok|yep|"
-    r"leave it to me|consider it done)[.!\s]*$", re.I)
+    r"^(on it|got it|noted|understood|will do|working on it|sure|okay|ok|"
+    r"yep|leave it to me|consider it done)[.!\s]*$", re.I)
 
 
 _TIME_IN_TEXT = re.compile(

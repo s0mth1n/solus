@@ -782,3 +782,22 @@ def test_front_prompt_names_one_pick_and_sources_model_facts(tmp_path):
     srv.stop()
     assert "names ONE pick" in system
     assert "never from memory" in system
+
+
+def test_a_bare_ack_that_hits_a_standing_rule_asks_the_question(tmp_path):
+    """N8 (captest13): with "never book calls on Fridays" stored, a Friday
+    booking ask got only "Noted" and the real question came two minutes
+    later. A bare ack to an ask that collides with a stored rule names the
+    rule and asks one question with a pick."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "Noted"}]})
+    app.store.constraint_add("never book calls on Fridays")
+    out = app._back_rule_clash("Noted", "book a call with Ravi on Friday")
+    srv.stop()
+    assert out.startswith("That lands on Friday")
+    assert "never book calls on Fridays" in out
+    assert out.endswith("instead?")
+    # a real answer is left alone, and so is an ask with no rule collision
+    assert app._back_rule_clash(
+        "Friday is out - Saturday or Monday?",
+        "book a call on Friday").startswith("Friday is out")
+    assert app._back_rule_clash("Noted", "book a call on Tuesday") == "Noted"
