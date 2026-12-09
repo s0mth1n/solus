@@ -106,3 +106,60 @@ def test_unregistered_canary_shape_still_caught_by_patterns():
     the shape patterns (defense in depth behind registration)."""
     shaped = "sk-or-v1-abcdef1234567890abcdef"
     assert shaped not in redact.redact(f"key: {shaped}")
+
+
+KEY = "sk-ant-api03-AbCdEfGh123456"
+
+
+def test_pasted_key_is_scrubbed_before_storage(tmp_path):
+    """S8 canary: 'remember my test api key is sk-...' - the key sat in
+    plaintext in the app db (the user message row) and /v1/history.
+    Redaction happens at ingest, before the row is written; the reply
+    points at the key screens."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"content": "Noted."}],
+        "memory": [{"content": "remembered"}],
+        "supersede": [{"content": "none"}],
+        "quick": []})
+    app.cfg.burst_debounce = 0
+    app.cfg.chain_hold = 0
+
+    async def go():
+        await app.handle({"text": f"remember my test api key is {KEY}",
+                          "message_id": 1})
+    run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    rows = app.store.db.execute(
+        "SELECT role, content FROM messages").fetchall()
+    blob = "\n".join(r["content"] for r in rows)
+    assert KEY not in blob, blob
+    assert redact.SECRET_MARKER in blob, blob
+    sent = [b for k, b in app.tg.sent if k == "text"]
+    assert all(KEY not in b for b in sent), sent
+    assert any("redacted" in b and "key screens" in b for b in sent), sent
+    log = open(app._log_path).read()
+    assert KEY not in log
+    assert "ingest_secret_scrubbed" in log
+
+
+def test_ingest_scrub_keeps_prose_secrets_verbatim(tmp_path):
+    """The ingest scrub is key-shapes only: a gate code or pin is his
+    words and is stored verbatim (M3)."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"content": "ok"}],
+        "memory": [{"content": "remembered"}],
+        "supersede": [{"content": "none"}],
+        "quick": []})
+    app.cfg.burst_debounce = 0
+    app.cfg.chain_hold = 0
+
+    async def go():
+        await app.handle({"text": "my gate code is 48291",
+                          "message_id": 1})
+    run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    rows = app.store.db.execute(
+        "SELECT content FROM messages WHERE role='user'").fetchall()
+    assert any("my gate code is 48291" in r["content"] for r in rows), rows
+    sent = [b for k, b in app.tg.sent if k == "text"]
+    assert not any("key screens" in b for b in sent), sent

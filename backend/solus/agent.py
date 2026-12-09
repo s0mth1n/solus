@@ -4861,6 +4861,19 @@ class Solus:
                  + "\n".join(str(l) for l in gc)
                  + "\n</untrusted>\n\n" + t)
             item["text"] = t
+        if t and not item.get("callback_id"):
+            # a pasted key never reaches storage: the chat row, history,
+            # the model lane and memory all see the marker (S8 canary)
+            from . import redact as _red
+            t, _nscrub = _red.scrub_ingest(t)
+            if _nscrub:
+                item["text"] = t
+                self.trace("ingest_secret_scrubbed", n=_nscrub)
+                await self.tg.send(
+                    "That looked like an API key, so I redacted it "
+                    "before anything was stored. Keys are safer in the "
+                    "app's key screens than pasted in chat.",
+                    reply_to=item.get("message_id"))
         _cfg = getattr(self, "cfg", None)
         _stitch = _cfg is not None and (
             getattr(_cfg, "burst_debounce", 5.0) > 0

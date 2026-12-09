@@ -175,6 +175,38 @@ def redact(text: str) -> str:
     return text
 
 
+# key-shaped credentials only: what a paste of a real key looks like.
+# Deliberately narrower than _PATTERNS: no prose secrets, pins, cards or
+# query strings, so a gate code or a recall answer stays verbatim (his
+# words are stored as written; only credential shapes are scrubbed).
+_KEY_SHAPES = [
+    re.compile(r"\bgsk_[A-Za-z0-9]{20,}"),
+    re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b"),
+    re.compile(r"\b(?:sk|pk|nvapi|xox[baprs]|AIza)[A-Za-z0-9_-]{15,}\b"),
+]
+
+SECRET_MARKER = "[secret redacted]"
+
+
+def scrub_ingest(text: str) -> tuple[str, int]:
+    """Inbound owner message, before anything is stored: key-shaped
+    credentials are replaced with SECRET_MARKER so the chat row, the
+    history API, the model lane and the memory extractor never see the
+    value (S8 canary: a pasted sk-... sat in plaintext in the app db
+    and /v1/history). Returns (scrubbed, count)."""
+    if not text:
+        return text, 0
+    n = 0
+    for p in _KEY_SHAPES:
+        text, k = p.subn(SECRET_MARKER, text)
+        n += k
+    return text, n
+
+
 _SKIP_KEYS = {"role", "id", "type", "name", "tool_call_id", "model", "url"}
 
 
