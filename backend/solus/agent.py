@@ -7569,9 +7569,16 @@ class Solus:
             # and a file word in the brief then suppresses the Scope
             # line (captest15 live: the pdf came back)
             fw_probe = _NEG_FILE.sub(" ", cur or "")
+            # a CONCRETE file in the brief ("r.pdf") is a deliberate
+            # file ask; vague vocabulary ("report", "document") is the
+            # front inflating and does not count
+            brief_probe = _NEG_FILE.sub(" ", brief)
+            brief_file = bool(re.search(r"(?i)\bpdf\b", brief_probe)
+                              or _OUT_PATH_ASK.search(brief_probe))
             if not _FILE_WORDS.search(fw_probe) \
                     and not _OUT_PATH_ASK.search(fw_probe) \
                     and not _FILE_ASK.search(fw_probe) \
+                    and not brief_file \
                     and "Scope:" not in brief:
                 brief = (f"{brief}\n\nScope: do exactly what he asked and "
                          "nothing else. No extra files, PDFs, reports or "
