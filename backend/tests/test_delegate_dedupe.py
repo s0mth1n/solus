@@ -2490,3 +2490,44 @@ def test_a_count_of_running_tasks_is_replaced_with_their_names(tmp_path):
     srv.stop()
     assert "Goa PDF" in out and "Flight list" in out, out
     assert "Both tasks" not in out, out
+
+
+def test_a_reminder_needs_his_own_reminder_words(tmp_path):
+    """live 12-09: "flights, send me a PDF" produced "Reminder set for
+    7:41 PM (in 5 minutes): PDF generation task started - task ID 1". He
+    asked for no reminder, and no string he reads carries a task id."""
+    import json as _json
+    from solus.agent import _TURN_TEXT
+    from solus.tools import _no_task_ids
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    app._delegated_this_turn = False
+    app._seen_this_turn = False
+    _TURN_TEXT.set("flights, send me a PDF")
+    out = run(app._front_tool_inner({"function": {
+        "name": "set_reminder",
+        "arguments": _json.dumps({
+            "minutes": 5,
+            "text": "PDF generation task started - task ID 1"})}}))
+    assert "asks for no reminder" in out, out
+    assert app.store.reminders_upcoming(10) == [], "a reminder was set"
+    # positive control: his own words do set one
+    _TURN_TEXT.set("remind me in 10 minutes to call the bank")
+    run(app._front_tool_inner({"function": {
+        "name": "set_reminder",
+        "arguments": _json.dumps({"minutes": 10,
+                                  "text": "call the bank"})}}))
+    assert app.store.reminders_upcoming(60), "his own reminder was refused"
+    srv.stop()
+    # the id scrub, in both directions
+    assert _no_task_ids("PDF generation task started - task ID 1") == \
+        "PDF generation task started"
+    assert _no_task_ids("flight list (task 4)") == "flight list"
+    assert _no_task_ids("#1 priority: call the bank") == \
+        "#1 priority: call the bank"
+    # the cue covers his other ways of asking, and stays off plain asks
+    from solus.tools import _REMIND_CUE
+    assert _REMIND_CUE.search("if i don't send you the visa docs tonight, "
+                              "check back with me tomorrow evening")
+    assert _REMIND_CUE.search("nudge me at 6pm")
+    assert not _REMIND_CUE.search("flights, send me a PDF")
+    assert not _REMIND_CUE.search("check the file solus66.log")

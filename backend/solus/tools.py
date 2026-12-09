@@ -2084,7 +2084,38 @@ _DAY_WORDS = re.compile(
 _NO_TIME_DEFAULT_MIN = 60
 
 
+_REMIND_CUE = re.compile(
+    r"(?i)\b(?:remind|reminder|reminders|nudge|alert me|ping me|"
+    r"wake me|check back|check in with me|follow up with me|"
+    r"don'?t let me forget|do not let me forget|make sure i)\b")
+_TASK_ID_IN_TEXT = re.compile(
+    r"(?i)\s*[-–—]?\s*\b(?:task\s*(?:id\s*|#\s*)?\d+|"
+    r"\(task\s*\d+\))\b")
+
+
+def _no_task_ids(text: str) -> str:
+    """No user-facing string carries an internal task id: a reminder he
+    reads must never say "task ID 1" (live 12-09, an invented reminder
+    read "PDF generation task started - task ID 1")."""
+    t = _TASK_ID_IN_TEXT.sub("", str(text or ""))
+    t = re.sub(r"\(\s*\)", "", t)
+    return re.sub(r"\s{2,}", " ", t).strip(" -\u2013\u2014:,")
+
+
 async def _set_reminder(args, ctx, app):
+    # a reminder only exists when his own message asks for one. The model
+    # invented "Reminder set for 7:41 PM (in 5 minutes): PDF generation
+    # task started" for a flight-PDF ask he never wanted reminded of, so
+    # the cue is checked in code, the same way stop_task checks his words
+    # before stopping anything (live 12-09)
+    if app is not None and not getattr(ctx, "is_worker", False):
+        from . import agent as _ag
+        _own = (_ag._TURN_TEXT.get() or "").strip()
+        if _own and not _REMIND_CUE.search(_own):
+            return ("error: his message asks for no reminder - do not set "
+                    "one, and do not mention a reminder in your reply")
+    if isinstance(args.get("text"), str):
+        args = dict(args, text=_no_task_ids(args["text"]) or "reminder")
     # a model that fills absent args with the string "None"/"null" means
     # no value, not the literal text (dogfood 12-09: minutes="None")
     when = args.get("when")
@@ -2142,7 +2173,7 @@ async def _set_reminder(args, ctx, app):
             from . import usage as _u
             clock = _dt.fromtimestamp(time.time() + minutes * 60,
                                       _u.TZ).strftime("%-I:%M %p")
-            what = " ".join(str(args["text"]).split())[:80]
+            what = _no_task_ids(" ".join(str(args["text"]).split()))[:80]
             # BEHAVIOUR I1: the ack names the fire time and what is sent
             await app.tg.send(
                 f"Reminder set for {clock} (in {minutes:g} {unit}): {what}",
