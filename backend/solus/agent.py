@@ -3823,7 +3823,7 @@ class Solus:
                            new_v, r["text"], count=1)
             if fixed == r["text"]:
                 continue
-            new_id = self.store.remember(r["kind"], fixed, source="chat",
+            new_id = self.store.remember(r["kind"], fixed, source="chat", log_action=False,
                                          source_message_id=msg_id)
             if not new_id:
                 # the corrected value row already exists (the model's
@@ -3950,7 +3950,7 @@ class Solus:
                 if not tools.grounded_in(fact, text):
                     self.trace("auto_remember_rejected", text=fact[:60])
                     continue
-                new_id = self.store.remember(kind, fact, source="chat",
+                new_id = self.store.remember(kind, fact, source="chat", log_action=False,
                                              source_message_id=msg_id)
                 self.trace("auto_remember", kind=kind, text=fact[:60])
                 await self._supersede_check(kind, fact, new_id)
@@ -7205,10 +7205,11 @@ class Solus:
                 row = self.store.db.execute(
                     "SELECT text FROM reminders WHERE id=?",
                     (ref,)).fetchone()
-                if row:
-                    self.store.db.execute(
-                        "DELETE FROM reminders WHERE id=?", (ref,))
-                    self.store.db.commit()
+                cur = self.store.db.execute(
+                    "DELETE FROM reminders WHERE id=?", (ref,)) \
+                    if row else None
+                self.store.db.commit()
+                if row and cur is not None and cur.rowcount:
                     line = ("Undone - I removed the reminder '"
                             + _clip(row["text"], 60) + "'.")
                 else:
@@ -7221,11 +7222,11 @@ class Solus:
             elif kind == "memory":
                 row = self.store.db.execute(
                     "SELECT text FROM memory WHERE id=?", (ref,)).fetchone()
-                if row:
-                    self.store.db.execute(
-                        "UPDATE memory SET superseded_by=0 WHERE id=?",
-                        (ref,))
-                    self.store.db.commit()
+                cur = self.store.db.execute(
+                    "UPDATE memory SET superseded_by=0 WHERE id=? AND "
+                    "superseded_by IS NULL", (ref,)) if row else None
+                self.store.db.commit()
+                if row and cur is not None and cur.rowcount:
                     line = ("Undone - I forgot: '"
                             + _clip(row["text"], 60) + "'.")
                 else:
@@ -10559,6 +10560,22 @@ def _parse_when(when: str, tz: str):
     """-> (every_seconds | None, next_due_epoch, cron | None) or None."""
     from .cron import cron_next, parse_cron
     w = when.strip().lower()
+    def _mk(days, hh, mm):
+        """Epoch of hh:mm, `days` calendar days from today, in HIS zone
+        (the live box runs UTC: time.mktime read 'at 6pm' as 6pm UTC)."""
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        try:
+            zone = ZoneInfo(str(tz)) if tz else None
+        except Exception:
+            zone = None
+        d = datetime.now(zone) + timedelta(days=days)
+        return d.replace(hour=hh, minute=mm, second=0,
+                         microsecond=0).timestamp()
+
+    def _wd():
+        return _tz_dt(time.time(), tz).weekday()
+
     # natural recurring phrasing: 'every weekday 7am', 'every monday 9:30'
     m = re.match(
         r"every\s+(weekday|weekend|monday|tuesday|wednesday|thursday|"
@@ -10609,19 +10626,13 @@ def _parse_when(when: str, tz: str):
         if m.group(3) == "pm" and hh < 12:
             hh += 12
         mm = int(m.group(2) or 0)
-        now = time.localtime()
-        due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
-                           hh, mm, 0, 0, 0, -1)) + 86400
-        return None, due, None
+        return None, _mk(1, hh, mm), None
     m = re.match(r"day after tomorrow\s*(?:at\s+)?(.+?)$", w)
     if m:
         hm = _clock_to_hm(m.group(1))
         if hm:
             hh, mm = hm
-            now = time.localtime()
-            due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
-                               hh, mm, 0, 0, 0, -1)) + 2 * 86400
-            return None, due, None
+            return None, _mk(2, hh, mm), None
     # one-off weekday: 'friday 8am', 'next friday 8:30pm' -> the nearest
     # future weekday at that time (today counts if the time is ahead)
     m = re.match(
@@ -10634,10 +10645,8 @@ def _parse_when(when: str, tz: str):
             hh, mm = hm
             # cron dow (sun=0) -> tm_wday (mon=0)
             target = (_WEEKDAYS[m.group(1)] - 1) % 7
-            now = time.localtime()
-            days = (target - now.tm_wday) % 7
-            due = time.mktime((now.tm_year, now.tm_mon,
-                               now.tm_mday + days, hh, mm, 0, 0, 0, -1))
+            days = (target - _wd()) % 7
+            due = _mk(days, hh, mm)
             if due <= time.time():
                 due += 7 * 86400
             return None, due, None
@@ -10652,11 +10661,9 @@ def _parse_when(when: str, tz: str):
         if m.group(3) == "pm" and hh < 12:
             hh += 12
         mm = int(m.group(2) or 0)
-        now = time.localtime()
-        due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
-                           hh, mm, 0, 0, 0, -1))
+        due = _mk(0, hh, mm)
         if due <= time.time():
-            due += 86400
+            due = _mk(1, hh, mm)
         return None, due, None
     # a bare hour: 'at 4', '6'. While that hour's pm is still ahead
     # today it means today pm, and the reply says so (captest15 tweak);
@@ -10665,20 +10672,16 @@ def _parse_when(when: str, tz: str):
     if m:
         hh = int(m.group(1))
         if 1 <= hh <= 12:
-            now = time.localtime()
-            due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
-                               hh % 12 + 12, 0, 0, 0, 0, -1))
+            due = _mk(0, hh % 12 + 12, 0)
             if due > time.time():
                 return None, due, None
         return None
     m = re.match(r"daily\s+(\d{1,2})[:.h](\d{2})?", w)
     if m:
         hh, mm = int(m.group(1)), int(m.group(2) or 0)
-        now = time.localtime()
-        due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
-                           hh, mm, 0, 0, 0, -1))
+        due = _mk(0, hh, mm)
         if due <= time.time():
-            due += 86400
+            due = _mk(1, hh, mm)
         return 86400, due, None
     return None
 

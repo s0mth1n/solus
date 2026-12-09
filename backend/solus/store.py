@@ -1490,11 +1490,12 @@ class Store:
         """Check-then-insert is one critical section: under load the chat
         extractor, the remember tool and a worker wrote the same fact in
         parallel and each saw no duplicate (dogfood K3 under a long chat)."""
+        log = kw.pop("log_action", True)
         with getattr(self.db, "_lock", threading.RLock()):
             before = self.db.execute(
                 "SELECT COALESCE(MAX(id),0) FROM memory").fetchone()[0]
             rid = self._remember(*a, **kw)
-        if rid and rid > before:
+        if log and rid and rid > before:
             # N10: "undo that" must be able to take back the last thing he
             # can see, so every new fact is logged as an action
             self.action_log("memory", rid)

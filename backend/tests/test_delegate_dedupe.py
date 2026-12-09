@@ -963,3 +963,32 @@ def test_rec_brief_demands_provider_docs_over_aggregators():
     assert "provider's own docs" in _REC_BRIEF and "unverified" in _REC_BRIEF
     assert _AGGREGATOR_HINT.search("https://medium.com/x/best-free-llm-apis")
     assert not _AGGREGATOR_HINT.search("https://console.groq.com/docs/rate-limits")
+
+
+def test_at_clock_is_wall_time_in_his_zone_and_undo_takes_newest(tmp_path):
+    """Dogfood 12-09: 'at 6pm' was stored hours off, and 'undo that'
+    forgot an older memory row instead of the reminder. Real DB."""
+    import time as _t
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solus.agent import _parse_when
+    due = _parse_when("at 6pm", "Asia/Calcutta")[1]
+    d = datetime.fromtimestamp(due, ZoneInfo("Asia/Calcutta"))
+    assert (d.hour, d.minute) == (18, 0) and 0 < due - _t.time() <= 86400
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    mem = app.store.remember("preference", "Dont use gemini key",
+                             source="chat", trust="owner")
+    rid = app.store.reminder_add(_t.time() + 600, "water the plants")
+    # the extractor re-writes the older fact after the reminder: it is
+    # not an owner action and must not become the undo target
+    app.store.remember("preference", "He does not want the gemini key used",
+                       source="chat", log_action=False)
+    run(app._plain_command("undo that", {"message_id": 1}))
+    out = app.tg.sent[-1][1]
+    srv.stop()
+    assert "water the plants" in out
+    assert app.store.db.execute(
+        "SELECT 1 FROM reminders WHERE id=?", (rid,)).fetchone() is None
+    assert app.store.db.execute(
+        "SELECT superseded_by FROM memory WHERE id=?",
+        (mem,)).fetchone()[0] is None

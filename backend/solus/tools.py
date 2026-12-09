@@ -2097,6 +2097,18 @@ async def _set_reminder(args, ctx, app):
             when = None
             minutes = _NO_TIME_DEFAULT_MIN
             defaulted = True
+    if not when and not defaulted and app is not None \
+            and _gate_id(ctx) is None:
+        # "remind me at 6pm" arrives as minutes=<model arithmetic> and
+        # lands hours off (dogfood 12-09, +6h for 6pm). A wall-clock time
+        # in his own message is read in his zone, never computed by the
+        # model.
+        import re as _re
+        from . import agent as _ag
+        _t = _ag._TURN_TEXT.get() or ""
+        _m = _re.search(r"(?i)\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", _t)
+        if _m and not _re.search(r"(?i)\bin\s+\d+\s*(min|hour|hr|day)", _t):
+            when = "at " + _m.group(1).lower().replace(" ", "")
     if when and app is not None:
         return await app.schedule_gated(when, args["text"],
                                         _gate_id(ctx))

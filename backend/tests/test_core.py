@@ -1132,7 +1132,8 @@ def test_natural_reminders(tmp_path):
     assert every is None and due > time.time() + 7000
     every, due, _cron = _parse_when("tomorrow 9am", "UTC")
     assert every is None and 3600 < due - time.time() <= 130000
-    assert time.localtime(due).tm_hour == 9
+    from datetime import datetime, timezone
+    assert datetime.fromtimestamp(due, timezone.utc).hour == 9
     every, due, _cron = _parse_when("18:30", "UTC")
     assert every is None and due > time.time()
 

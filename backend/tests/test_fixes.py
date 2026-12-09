@@ -3507,20 +3507,20 @@ def test_parse_when_oneoff_weekday():
     for day, dow in (("monday", 0), ("friday", 4), ("sunday", 6)):
         every, due, cron = _parse_when(f"{day} 8am", "UTC")
         assert every is None and cron is None
-        lt = time.localtime(due)
+        lt = time.gmtime(due)
         assert lt.tm_wday == dow and lt.tm_hour == 8 and lt.tm_min == 0
         assert due > time.time() and due - time.time() <= 7 * 86400
     # 'next friday' means the same nearest future Friday here
     _, due2, _ = _parse_when("next friday 8:30pm", "UTC")
-    lt = time.localtime(due2)
+    lt = time.gmtime(due2)
     assert lt.tm_wday == 4 and lt.tm_hour == 20 and lt.tm_min == 30
     # 24h and dotted forms
     _, due3, _ = _parse_when("wednesday 18:45", "UTC")
-    lt = time.localtime(due3)
+    lt = time.gmtime(due3)
     assert lt.tm_wday == 2 and lt.tm_hour == 18 and lt.tm_min == 45
     # day after tomorrow
     _, due4, _ = _parse_when("day after tomorrow 7am", "UTC")
-    lt = time.localtime(due4)
+    lt = time.gmtime(due4)
     assert lt.tm_hour == 7 and 86400 < due4 - time.time() <= 3 * 86400
     # junk tails still fail clean; a bare weekday stays unparseable here
     assert _parse_when("next tuesday maybe", "x") is None
