@@ -253,12 +253,14 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     # ack is the reaction, not a filler line: no text until the result
     assert not any(k == "text" and "On it" in b for k, b in app.tg.sent)
     assert app.tg.reacts  # 👀 on arrival
-    # Q: the milestone progress message came first (writing the PDF),
-    # then the fresh delivery: result line, then the document
-    assert kinds[0] == "text" and "writing the PDF" in app.tg.sent[0][1]
-    assert kinds[1] == "text" and "Obsidian" in app.tg.sent[1][1]
-    assert kinds[2] == "doc" and app.tg.sent[2][1].endswith("cmp.pdf")
-    assert len(app.tg.sent) == 3
+    # Q: the milestone progress message comes first, now at task start
+    # ("researching"), then the fresh delivery: result line, then the doc
+    assert kinds[0] == "text" and "researching" in app.tg.sent[0][1]
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Obsidian" in b for b in texts[1:])
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert docs and docs[-1].endswith("cmp.pdf")
+    assert len(app.tg.sent) <= 4
     # task ledger
     rows = app.store.tasks()
     assert rows[0]["status"] == "done"

@@ -3951,7 +3951,9 @@ def test_done_with_nothing_bounces_back_once(tmp_path):
     run(app._deliver({"task_id": tid, "ok": True, "text": "done.",
                       "files": []}))
     srv.stop()
-    assert sent == []                     # nothing half-delivered
+    # a milestone line is not a delivery (the research line now goes out
+    # when the task starts, before the worker's first turn)
+    assert [t for t, _ in sent if "researching" not in t] == []
     assert app.store.kv_get(f"empty_bounce:{tid}") == "1"
     assert tid in app.workers             # worker re-run was started
 
