@@ -993,8 +993,15 @@ def read_path(ctx, p: str) -> str:
         for root in SHARED_ROOTS:
             if full == root or full.startswith(root + "/"):
                 return full
-    full = ctx.data_path(p)
     scr = _scratch(ctx)
+    if p.startswith("/") and scr is not None:
+        # a worker reading back an absolute path the shell rerouted:
+        # look under its scratch rootfs first (live absjob 12-09)
+        alt = os.path.join(scr, "rootfs",
+                           os.path.abspath(p).lstrip("/"))
+        if os.path.exists(alt):
+            return alt
+    full = ctx.data_path(p)
     if scr is not None and not p.startswith("/"):
         root = ctx.data_path(".")
         out_root = ctx.data_path("out")
@@ -1053,6 +1060,22 @@ def _coded_list(ctx, text: str, bullets: bool):
 
 def _write_file(args, ctx, app):
     from . import protect
+    raw = str(args["path"] or "")
+    scr0 = _scratch(ctx)
+    if raw.startswith("/") and scr0 is not None:
+        full = os.path.abspath(raw)
+        root0 = ctx.data_path(".")
+        try:
+            inside = os.path.commonpath([root0, full]) == root0
+        except ValueError:
+            inside = False
+        if not inside and not (_shared_access(ctx) and any(
+                full == r0 or full.startswith(r0 + os.sep)
+                for r0 in SHARED_ROOTS)):
+            # the same landing spot the shell reroute uses, so its "use
+            # those paths from now on" note holds for write_file too
+            args = dict(args, path=os.path.join(
+                scr0, "rootfs", full.lstrip("/")))
     path = ctx.data_path(args["path"])
     if protect.is_protected_path(path):
         return ("denied: that file holds configuration or credentials and "

@@ -145,3 +145,35 @@ def test_cap_failure_names_the_last_real_outcome(tmp_path):
     texts = _texts(app)
     fail = [t for t in texts if "ran out of steps" in t.lower()]
     assert fail and "MemoryError" in fail[0]
+
+
+def test_write_file_absolute_path_reroots_like_shell(tmp_path):
+    # live absjob 12-09: shell rerouted mkdir -p /data into the scratch
+    # rootfs and said "use those paths", then write_file /data/todo.txt
+    # was refused outright - it must land in the same rootfs place
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task",
+                             {"title": "Write 'buy milk' to /data/todo.txt",
+                              "brief": "run these shell commands: mkdir -p "
+                                       "/data and then write 'buy milk' to "
+                                       "/data/todo.txt"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("shell", {"command": "mkdir -p /data"})]},
+            {"tool_calls": [("write_file", {"path": "/data/todo.txt",
+                                            "content": "buy milk"})]},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    app.cfg.worker_max_steps = 2
+    run(_drain(app, lambda: any(
+        "todo.txt" in t for t in _texts(app))))
+    srv.stop()
+    texts = _texts(app)
+    assert any("Done - todo.txt" in t for t in texts)
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert docs and docs[0].endswith("todo.txt")
+    assert open(docs[0]).read() == "buy milk"
+    assert "/rootfs/data/todo.txt" in docs[0].replace("\\", "/")
