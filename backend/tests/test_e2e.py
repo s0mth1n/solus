@@ -115,7 +115,7 @@ def test_delegate_worker_file_delivery(tmp_path, monkeypatch):
         {"tool_calls": [("delegate_task", {"title": "Goa trip PDF",
                                            "brief": "3-day Goa trip plan"})]},
         {"content": "On it."},
-        {"tool_calls": [("pdf", {"title": "Goa Trip",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Goa Trip",
                                  "body": "Day 1: Baga. Day 2: Fort Aguada.",
                                  "filename": "goa-trip.pdf"})]},
         {"tool_calls": [("shell", {"command": "python3 -m pytest -q"})]},

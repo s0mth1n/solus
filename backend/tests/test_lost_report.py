@@ -74,7 +74,7 @@ def test_one_page_pdf_reply_names_the_file(tmp_path):
             {"content": "On it."},
         ],
         "worker": [
-            {"tool_calls": [("pdf", {"title": "Workout Plan",
+            {"tool_calls": [("pdf", {"kind": "prose", "title": "Workout Plan",
                                      "body": "Push, pull, legs.",
                                      "filename": "workout-plan.pdf"})]},
             {"tool_calls": [("file_done", {"path": "out/workout-plan.pdf"})]},
@@ -135,7 +135,7 @@ def test_price_compare_two_sites_delivered(tmp_path):
             {"content": "On it."},
         ],
         "worker": [
-            {"tool_calls": [("pdf", {"title": "iPhone 16 price compare",
+            {"tool_calls": [("pdf", {"kind": "prose", "title": "iPhone 16 price compare",
                                      "body": "apple.com/in Rs 79,900; "
                                              "amazon.in Rs 77,490",
                                      "filename": "iphone16.pdf"})]},

@@ -20,11 +20,11 @@ def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path):
         {"content": "On it."}],
         "worker": [
         {"tool_calls": [("web_search", {"query": "free llm providers"})]},
-        {"tool_calls": [("pdf", {"title": "Free LLMs", "body": "x",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Free LLMs", "body": "x",
                                  "filename": "llms.pdf"})]},
-        {"tool_calls": [("pdf", {"title": "Free LLMs", "body": "x",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Free LLMs", "body": "x",
                                  "filename": "llms.pdf"})]},
-        {"tool_calls": [("pdf", {"title": "Free LLMs", "body": "x",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Free LLMs", "body": "x",
                                  "filename": "llms.pdf"})]},
         {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
                     "Groq free tier. Shortest path: OpenRouter."}]}
@@ -191,7 +191,7 @@ def test_d2_negated_file_word_still_gets_the_scope_line(tmp_path):
         {"content": "On it."}],
         "worker": [
         {"tool_calls": [("web_search", {"query": "free llm providers"})]},
-        {"tool_calls": [("pdf", {"title": "Free LLMs", "body": "x",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Free LLMs", "body": "x",
                                  "filename": "llms.pdf"})]},
         {"content": "OpenRouter, Gemini and Groq have free tiers."}]}
     app, srv = make_app(tmp_path, script)

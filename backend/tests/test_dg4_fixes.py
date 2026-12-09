@@ -98,7 +98,7 @@ def test_done_report_naming_a_missing_login_reclassifies_blocked(tmp_path):
                          "last month's statement as a pdf"})]},
             {"content": "on it"}],
         "worker": [
-            {"tool_calls": [("pdf", {"title": "Guide",
+            {"tool_calls": [("pdf", {"kind": "prose", "title": "Guide",
                                      "body": "how to download it yourself",
                                      "filename": "hdfc_guide.pdf"})]},
             {"content": "I can't get in without the HDFC login, so I "

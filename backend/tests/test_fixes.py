@@ -151,7 +151,7 @@ def test_identical_calls_hard_break_forces_final(tmp_path):
 
 
 def test_hard_break_with_file_still_delivers(tmp_path):
-    pdf = {"tool_calls": [("pdf", {"title": "T", "body": "x",
+    pdf = {"tool_calls": [("pdf", {"kind": "prose", "title": "T", "body": "x",
                                    "filename": "r.pdf"})]}
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "T", "brief": "b"})]}, {"content": "On it."}],
@@ -166,10 +166,10 @@ def test_hard_break_with_file_still_delivers(tmp_path):
 
 def test_pdf_missing_args_gives_clear_error(tmp_path):
     ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
-    out = run(tools.run_tool("pdf", {"title": "T"}, ctx))
+    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "T"}, ctx))
     assert out.startswith("error") and "filename" in out
     # a document is a body or a row set, and a call with neither says so
-    out = run(tools.run_tool("pdf", {"title": "T", "filename": "a"}, ctx))
+    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "T", "filename": "a"}, ctx))
     assert out.startswith("error") and "row" in out
     # an empty body is no body, and an empty row list is no rows: the three
     # ways of saying nothing take the same path
@@ -178,13 +178,13 @@ def test_pdf_missing_args_gives_clear_error(tmp_path):
                                              "filename": "a"}, **nothing),
                                 ctx))
         assert out.startswith("error"), (nothing, out)
-    out = run(tools.run_tool("pdf", {"title": "A vs B", "body": "x",
+    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "A vs B", "body": "x",
                                      "filename": "a"}, ctx))
     assert "web_search" in out          # facts need a search first
 
 
 def test_error_streak_forces_final(tmp_path):
-    bad = lambda i: {"tool_calls": [("pdf", {"title": f"t{i}"})]}
+    bad = lambda i: {"tool_calls": [("pdf", {"kind": "prose", "title": f"t{i}"})]}
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "T", "brief": "b"})]}, {"content": "On it."}],
               "worker": [bad(i) for i in range(6)] +
@@ -356,7 +356,7 @@ def test_worker_survives_many_provider_waits(tmp_path):
     script = {"front": [{"tool_calls": [("delegate_task", {
         "title": "Goa PDF", "brief": "b"})]}, {"content": "On it."}],
         "worker": [
-        {"tool_calls": [("pdf", {"title": "Goa", "body": "## Day 1\n- x",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Goa", "body": "## Day 1\n- x",
                                  "filename": "goa.pdf"})]},
         {"content": "Goa itinerary PDF is ready."}]}
     app, srv = make_app(tmp_path, script)
@@ -741,7 +741,7 @@ def test_pdf_with_unicode_builds(tmp_path):
     ctx.price_bounces = 2            # guard exhausted: this tests unicode
     body = ("## Day 1 \u2013 Beach\n- Cost: \u20b92,000 \u2014 cheap\n"
             "| A | B |\n|---|---|\n| \u2013 | \u201cx\u201d |")
-    out = run(tools.run_tool("pdf", {"title": "Goa \u2013 trip",
+    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "Goa \u2013 trip",
                                      "body": body, "filename": "u",
                                      "sources": ["site \u2013 2026"]}, ctx))
     assert out.startswith("built") and ctx.files
@@ -751,7 +751,7 @@ def test_branch_lines_are_removed_not_bounced(tmp_path):
     ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
     body = ("## Cafes\n- Cafe A is great\nChoose A if you want quiet\n"
             "Choose B for speed\n- Cafe B is fast")
-    out = run(tools.run_tool("pdf", {"title": "Cafes in Pune", "body": body,
+    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "Cafes in Pune", "body": body,
                                      "filename": "c", "pick": "A - quiet"},
                              ctx))
     assert out.startswith("built") and "removed" in out
@@ -763,7 +763,7 @@ def test_branch_lines_are_removed_not_bounced(tmp_path):
 def test_branch_only_body_gets_one_clear_error(tmp_path):
     ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
     ctx.rec_asked = True
-    out = run(tools.run_tool("pdf", {"title": "T", "filename": "c",
+    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "T", "filename": "c",
               "body": "Choose A if x\nChoose B for y"}, ctx))
     assert out.startswith("error") and "call pdf again" in out
 
@@ -802,7 +802,7 @@ def test_redelivered_update_makes_no_second_task(tmp_path):
         {"tool_calls": [("delegate_task", {"title": "Monsoon PDF",
                                            "brief": "b"})]},
         {"content": "On it."}, {"content": "should not be used"}],
-        "worker": [{"tool_calls": [("pdf", {"title": "Monsoon", "body": "x",
+        "worker": [{"tool_calls": [("pdf", {"kind": "prose", "title": "Monsoon", "body": "x",
                                             "filename": "m"})]},
                    {"content": "Monsoon PDF ready."}]}
     app, srv = make_app(tmp_path, script)
@@ -848,7 +848,7 @@ def test_false_running_claim_with_nothing_running_retries(tmp_path):
         {"tool_calls": [("delegate_task", {"title": "Goa PDF",
                                            "brief": "b"})]},
         {"content": "On it."}],
-        "worker": [{"tool_calls": [("pdf", {"title": "Goa", "body": "x",
+        "worker": [{"tool_calls": [("pdf", {"kind": "prose", "title": "Goa", "body": "x",
                                             "filename": "g"})]},
                    {"content": "Goa PDF ready."}]}
     app, srv = make_app(tmp_path, script)
@@ -1391,10 +1391,10 @@ def test_pdf_autofills_pick_when_model_ignores_errors(tmp_path):
     from solus import tools
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
-    out = tools._pdf({"title": "Kindle vs Kobo", "body": "## Why\n- a\n- b",
+    out = tools._pdf({"kind": "prose", "title": "Kindle vs Kobo", "body": "## Why\n- a\n- b",
                       "filename": "k.pdf"}, ctx, app)
     assert out.startswith("built") and ctx.files
-    out2 = tools._pdf({"title": "Compare Kindle and Kobo",
+    out2 = tools._pdf({"kind": "prose", "title": "Compare Kindle and Kobo",
                        "body": "## Verdict\nPick: Kindle - best store\n- x",
                        "filename": "k2.pdf"}, ctx, app)
     assert out2.startswith("built")
@@ -1407,7 +1407,7 @@ def test_comparison_pdf_without_search_is_bounced_once(tmp_path):
     app, srv = make_app(tmp_path, [])
     app.cfg.require_search = True
     ctx = tools.ToolContext(app.cfg, app.store)
-    args = {"title": "Phone A vs Phone B", "body": "## Price\n- Rs 40,999",
+    args = {"kind": "prose", "title": "Phone A vs Phone B", "body": "## Price\n- Rs 40,999",
             "filename": "p.pdf", "pick": "A"}
     assert tools._pdf(args, ctx, app).startswith("error: no web_search")
     ctx.searches = 1                     # the worker searched
@@ -1580,14 +1580,14 @@ def test_one_pdf_per_task_unless_asked(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.searches = 1
     for n in ("morning", "afternoon", "evening", "fullday"):
-        tools._pdf({"title": f"Mysore {n}", "body": "## a\n- b",
+        tools._pdf({"kind": "prose", "title": f"Mysore {n}", "body": "## a\n- b",
                     "filename": n}, ctx, app)
     assert [os.path.basename(f) for f in ctx.files] == ["fullday.pdf"]
     ctx2 = tools.ToolContext(app.cfg, app.store)
     ctx2.searches = 1
     ctx2.multi = True
     for n in ("a", "b"):
-        tools._pdf({"title": f"Doc {n}", "body": "## a\n- b",
+        tools._pdf({"kind": "prose", "title": f"Doc {n}", "body": "## a\n- b",
                     "filename": n}, ctx2, app)
     assert len(ctx2.files) == 2
     srv.stop()
@@ -2140,7 +2140,7 @@ def test_pick_comes_from_worker_text_never_title(tmp_path):
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.searches = 1
-    out = tools._pdf({"title": "A vs B", "body": "## x\n- y",
+    out = tools._pdf({"kind": "prose", "title": "A vs B", "body": "## x\n- y",
                       "filename": "ab"}, ctx, app)
     assert out.startswith("built")
     srv.stop()
@@ -2313,7 +2313,7 @@ def test_price_pdf_with_unverified_prices_needs_a_fetch(tmp_path):
     app.cfg.require_search = True
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.searches = 2
-    args = {"title": "A vs B prices", "body": "| Price | could not verify |",
+    args = {"kind": "prose", "title": "A vs B prices", "body": "| Price | could not verify |",
             "filename": "ab"}
     assert tools._pdf(args, ctx, app).startswith("error")
     ctx.fetches = 1
@@ -2476,7 +2476,7 @@ def test_price_pdf_without_rupee_or_specific_fetch_bounces_once(tmp_path):
     ctx.fetches = 2
     ctx.fetched_urls = ["https://www.apple.com/in/smartphones/",
                         "https://www.apple.com/in/iphone/"]
-    args = {"title": "Galaxy S26 vs iPhone 17 prices in India",
+    args = {"kind": "prose", "title": "Galaxy S26 vs iPhone 17 prices in India",
             "body": "## Specs\n- both are expected in early 2025\n",
             "filename": "g"}
     assert tools._pdf(args, ctx, app).startswith("error: this price/spec")
@@ -2495,7 +2495,7 @@ def test_price_pdf_with_model_page_and_rupees_passes(tmp_path):
         "https://www.apple.com/in/shop/buy-iphone/iphone-17",
         "https://www.smartprix.com/mobiles/apple-iphone-17-ppd1",
         "https://www.gsmarena.com/apple_iphone_17/review-1.php"]
-    args = {"title": "iPhone 17 price in India",
+    args = {"kind": "prose", "title": "iPhone 17 price in India",
             "body": "## Price\n- 256 GB: Rs 99,900\n", "filename": "i"}
     assert tools._pdf(args, ctx, app).startswith("built")
     assert tools._model_specific(
@@ -2635,14 +2635,14 @@ def test_carnatic_title_and_placeholder_and_citations(tmp_path):
     app.cfg.require_search = True
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.searches = 1
-    bad = tools._pdf({"title": "Concert", "body": "Audio: {carnatic_concert"
+    bad = tools._pdf({"kind": "prose", "title": "Concert", "body": "Audio: {carnatic_concert"
                       ".mp3}", "filename": "c"}, ctx, app)
     assert bad.startswith("error") and "placeholder" in bad
-    bad2 = tools._pdf({"title": "Concert", "body": "Audio: {{audio}}",
+    bad2 = tools._pdf({"kind": "prose", "title": "Concert", "body": "Audio: {{audio}}",
                        "filename": "c"}, ctx, app)
     assert bad2.startswith("error")
     ctx.seen_urls = {"https://real.example/a"}
-    out = tools._pdf({"title": "Concert notes", "body": "words",
+    out = tools._pdf({"kind": "prose", "title": "Concert notes", "body": "words",
                       "filename": "c2",
                       "sources": ["https://real.example/a",
                                   "https://invented.example/concert",
@@ -2685,7 +2685,7 @@ def test_price_guard_twice_unreleased_with_available_page(tmp_path):
                         "early-deliveries-of-galaxy-s26-series-in-india",
                         "https://www.apple.com/in/shop/buy-iphone/iphone-17"]
     ctx.avail_pages = [ctx.fetched_urls[0]]
-    args = {"title": "Galaxy S26 vs iPhone 17 prices",
+    args = {"kind": "prose", "title": "Galaxy S26 vs iPhone 17 prices",
             "body": "Both phones are upcoming and unreleased. Rs 99,900",
             "filename": "g"}
     r1 = tools._pdf(args, ctx, app)
@@ -2703,7 +2703,7 @@ def test_could_not_verify_needs_three_distinct_pages(tmp_path):
     ctx.searches = 3
     ctx.fetches = 2
     ctx.fetched_urls = ["https://a.example/x/y", "https://b.example/x/y"]
-    args = {"title": "A vs B price", "body": "Price Rs 100 / could not "
+    args = {"kind": "prose", "title": "A vs B price", "body": "Price Rs 100 / could not "
             "verify", "filename": "a"}
     assert tools._pdf(args, ctx, app).startswith("error: this price/spec")
     ctx.fetched_urls.append("https://c.example/x/y")
@@ -2799,7 +2799,7 @@ def test_price_doc_bounced_when_search_snippet_has_unfetched_price(tmp_path):
         "Samsung announces early deliveries of Galaxy S26 in India, base "
         "price Rs 87,999 https://news.samsung.com/in/samsung-announces-"
         "early-deliveries-of-galaxy-s26-series-in-india"]
-    args = {"title": "Galaxy S26 price", "body": "Price: could not verify. "
+    args = {"kind": "prose", "title": "Galaxy S26 price", "body": "Price: could not verify. "
             "Rs 99,900 for iPhone", "filename": "g"}
     r = tools._pdf(args, ctx, app)
     assert r.startswith("error: this price/spec") and "news.samsung" in r
@@ -2880,7 +2880,7 @@ def test_snippet_figure_kept_after_two_bounces(tmp_path):
     ctx.search_lines = ["Galaxy S26 price in India Rs 87,999 "
                         "https://www.gsmarena.com/samsung_galaxy_s26-1.php"]
     ctx.price_bounces = 2
-    out = tools._pdf({"title": "Galaxy S26 vs iPhone 17 price",
+    out = tools._pdf({"kind": "prose", "title": "Galaxy S26 vs iPhone 17 price",
                       "body": "iPhone 17: Rs 99,900\nGalaxy S26: could not "
                               "verify", "filename": "g"}, ctx, app)
     assert out.startswith("built")
@@ -2897,7 +2897,7 @@ def test_bounce_message_gives_next_step(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.searches = 2
     ctx.fetched_urls = ["https://www.apple.com/in/iphone/"]
-    r = tools._pdf({"title": "iPhone 17 price", "body": "unreleased",
+    r = tools._pdf({"kind": "prose", "title": "iPhone 17 price", "body": "unreleased",
                     "filename": "i"}, ctx, app)
     assert "apple.com/in/shop/buy-iphone" in r and "top 2 results" in r
     srv.stop()
@@ -2910,7 +2910,7 @@ def test_late_worker_is_never_bounced(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.searches = 2
     ctx.late = True
-    out = tools._pdf({"title": "iPhone 17 price", "body": "could not verify",
+    out = tools._pdf({"kind": "prose", "title": "iPhone 17 price", "body": "could not verify",
                       "filename": "i"}, ctx, app)
     assert out.startswith("built")
     srv.stop()
@@ -2936,7 +2936,7 @@ def test_limitation_notice_in_pdf_keeps_caveat(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.searches = 1
     ctx.media_asked = True
-    tools._pdf({"title": "Carnatic concert audio PDF",
+    tools._pdf({"kind": "prose", "title": "Carnatic concert audio PDF",
                 "body": "A PDF cannot embed audio, so here is a description.",
                 "filename": "c"}, ctx, app)
     assert ctx.limitation == "I couldn't embed the audio"
@@ -3763,7 +3763,7 @@ def test_no_audio_caveat_without_a_media_brief(tmp_path):
         "https://www.91mobiles.com/hub/iphone-17-price-in-india"]
     body = ("## Price\n- Rs 79,900\n\nNote: a PDF cannot embed audio "
             "or video.")
-    out = tools._pdf({"title": "iPhone 17 price in India", "body": body,
+    out = tools._pdf({"kind": "prose", "title": "iPhone 17 price in India", "body": body,
                       "filename": "p"}, ctx, app)
     assert out.startswith("built")
     assert not getattr(ctx, "limitation", None)     # no phantom caveat
@@ -3775,7 +3775,7 @@ def test_audio_caveat_when_brief_asked_for_media(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.media_asked = True
     body = "## Clip\nI could not embed the audio in this document."
-    out = tools._pdf({"title": "Desert sounds", "body": body,
+    out = tools._pdf({"kind": "prose", "title": "Desert sounds", "body": body,
                       "filename": "d"}, ctx, app)
     assert out.startswith("built")
     assert ctx.limitation == "I couldn't embed the audio"
@@ -3793,7 +3793,7 @@ def test_no_pick_without_a_recommendation_ask(tmp_path):
         "https://www.91mobiles.com/hub/iphone-17-price-in-india"]
     body = ("Pick: iPhone 17\n\n## Price\n- iPhone 17: Rs 79,900\n"
             "- S26: Rs 75,999")
-    out = tools._pdf({"title": "iPhone 17 vs Galaxy S26 prices",
+    out = tools._pdf({"kind": "prose", "title": "iPhone 17 vs Galaxy S26 prices",
                       "body": body, "filename": "p",
                       "pick": "iPhone 17"}, ctx, app)
     assert out.startswith("built")
@@ -3814,7 +3814,7 @@ def test_pick_kept_when_recommendation_asked(tmp_path):
         "https://www.gsmarena.com/reviews/iphone_17-review-1.php",
         "https://www.smartprix.com/mobiles/apple-iphone-17-ppd1",
         "https://www.91mobiles.com/hub/iphone-17-price-in-india"]
-    out = tools._pdf({"title": "iPhone 17 vs Galaxy S26: which should "
+    out = tools._pdf({"kind": "prose", "title": "iPhone 17 vs Galaxy S26: which should "
                       "I buy", "body": "## Price\n- iPhone 17: Rs 79,900",
                       "filename": "p", "pick": "iPhone 17"}, ctx, app)
     assert out.startswith("built")
@@ -3829,7 +3829,7 @@ def test_official_page_fetched_means_no_could_not_verify(tmp_path):
         "https://news.samsung.com/in/galaxy-s26-launches-in-india",
         "https://www.gsmarena.com/reviews/s26-review-1.php",
         "https://www.91mobiles.com/hub/s26-price-in-india"]
-    args = {"title": "Galaxy S26 price in India",
+    args = {"kind": "prose", "title": "Galaxy S26 price in India",
             "body": "## Price\n- S26: could not verify\n",
             "filename": "g"}
     out = tools._pdf(args, ctx, app)
@@ -4298,7 +4298,7 @@ def test_worker_prompt_has_newsroom_search_and_secondary_label(tmp_path):
 
 
 def test_three_tool_errors_force_a_plain_couldnt_finish(tmp_path):
-    bad = lambda i: {"tool_calls": [("pdf", {"title": f"t{i}"})]}
+    bad = lambda i: {"tool_calls": [("pdf", {"kind": "prose", "title": f"t{i}"})]}
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "T", "brief": "b"})]}, {"content": "On it."}],
               "worker": [bad(i) for i in range(6)] +
@@ -4424,7 +4424,7 @@ def test_real_pdf_passes_the_final_check(tmp_path):
                   "brief": "list the best dosa places as a pdf"})]},
                         {"content": "On it."}],
               "worker": [
-                  {"tool_calls": [("pdf", {
+                  {"tool_calls": [("pdf", {"kind": "prose", 
                       "title": "Dosa places",
                       "body": "1. MTR\n2. Vidyarthi Bhavan",
                       "filename": "dosa.pdf"})]},
@@ -4632,7 +4632,7 @@ def test_progress_message_edited_at_milestones(tmp_path):
                         {"content": "On it."}],
               "worker": [
                   {"tool_calls": [("web_search", {"query": "phone prices"})]},
-                  {"tool_calls": [("pdf", {"title": "Prices",
+                  {"tool_calls": [("pdf", {"kind": "prose", "title": "Prices",
                                            "body": "x" * 200,
                                            "filename": "prices.pdf"})]},
                   {"tool_calls": [("file_done", {"path": "out/prices.pdf"})]},
@@ -7064,7 +7064,7 @@ def test_quick_count_task_drops_stray_pdf(tmp_path):
     script = [
         {"tool_calls": [("delegate_task", {"title": "count files", "brief": "count the files in your workspace and report the number"})]},
         {"content": "On it."},
-        {"tool_calls": [("pdf", {"title": "Count", "body": "x", "filename": "workspace-file-count.pdf"})]},
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Count", "body": "x", "filename": "workspace-file-count.pdf"})]},
         {"tool_calls": [("shell", {"command": "python3 -m pytest -q"})]},
         {"content": "STATUS: DONE\nThere are 12 items in your "
                     "workspace folder."},
@@ -8041,7 +8041,7 @@ def test_a_product_price_rule_is_skipped_on_a_flight_document(tmp_path):
     ctx.searches = 3
     ctx.fetches = 1
     ctx.fetched_urls = ["https://www.ixigo.com/flights/pune-delhi"]
-    args = {"title": "Flights Pune to Delhi 9am IST PDF",
+    args = {"kind": "prose", "title": "Flights Pune to Delhi 9am IST PDF",
             "body": "## Prices verified on the page\n"
                     "| 6E 6431 | IndiGo | 09:00 | 11:10 | 2h 10m | "
                     "Non-stop | Rs 7,219 |\n",
@@ -8196,7 +8196,7 @@ def test_the_document_figure_check_counts_money_not_clock_times(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                    "text": "IndiGo 6E 6431 departs 12:30 arrives 14:45 "
                            "Rs 12,273"}]
-    out = tools._pdf({"title": "Flights Pune to Delhi",
+    out = tools._pdf({"kind": "prose", "title": "Flights Pune to Delhi",
                       "filename": "f.pdf",
                       "body": "| 6E 6431 | 12:30 | 14:45 | 2h 15m | "
                               "Rs 12,273 |\n"}, ctx, app)
@@ -8207,7 +8207,7 @@ def test_the_document_figure_check_counts_money_not_clock_times(tmp_path):
     ctx2.task_id = tid
     ctx2.searches = 1
     ctx2.ledger = ctx.ledger
-    out2 = tools._pdf({"title": "Flights Pune to Delhi",
+    out2 = tools._pdf({"kind": "prose", "title": "Flights Pune to Delhi",
                        "filename": "g.pdf",
                        "body": "| 6E 6431 | 12:30 | 14:45 | 2h 15m | "
                                "Rs 29,650 |\n"}, ctx2, app)
@@ -8229,7 +8229,7 @@ def test_the_last_bounce_says_it_is_the_last(tmp_path):
     ctx.searches = 1
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                    "text": "IndiGo 6E 6431 12:30 14:45 2h 15m Rs 12,273"}]
-    args = {"title": "Flights Pune to Delhi", "filename": "h.pdf",
+    args = {"kind": "prose", "title": "Flights Pune to Delhi", "filename": "h.pdf",
             "body": "| 6E 6431 | 12:30 | 14:45 | 2h 15m | Rs 29,650 |\n"}
     first = tools._pdf(args, ctx, app)
     assert first.startswith("error") and "last attempt" not in first, first
@@ -8280,7 +8280,7 @@ def test_a_document_that_misses_the_asked_hour_says_so(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                    "text": "IndiGo 6E 672 20:40 22:55 2h 15m Rs 12,273; "
                            "Akasa QP 1804 21:00 23:25 2h 25m Rs 13,704"}]
-    out = tools._pdf({"title": "Flights Pune to Delhi",
+    out = tools._pdf({"kind": "prose", "title": "Flights Pune to Delhi",
                       "filename": "m.pdf",
                       "body": "| 6E 672 | IndiGo | 20:40 | 22:55 | 2h 15m "
                               "| Rs 12,273 |\n"
@@ -8335,7 +8335,7 @@ def test_a_source_line_without_an_address_is_not_evidence(tmp_path):
     ctx.fetched_urls = ["https://www.ixigo.com/flights/pune-delhi"]
     ctx.ledger = [{"id": 1, "kind": "web_fetch", "place": "pnq del",
                    "text": "IndiGo 6E 6431 09:05 11:15 2h 10m Rs 7,219"}]
-    bare = {"title": "Flights Pune to Delhi", "filename": "s.pdf",
+    bare = {"kind": "prose", "title": "Flights Pune to Delhi", "filename": "s.pdf",
             "body": "| 6E 6431 | 09:05 | 11:15 | 2h 10m | Rs 7,219 |\n\n"
                     "Sources: ixigo Pune-Delhi schedule (11 Dec 2026) - "
                     "fetched and reviewed.\n"}
@@ -8396,7 +8396,7 @@ def test_one_ask_delivers_one_artefact(tmp_path):
     ctx.searches = 1
     ctx.ledger = [{"id": 1, "kind": "web_fetch", "place": "pnq del",
                    "text": "IndiGo 6E 6431 09:05 11:15 2h 10m Rs 7,219"}]
-    out = tools._pdf({"title": "Flights Pune to Delhi",
+    out = tools._pdf({"kind": "prose", "title": "Flights Pune to Delhi",
                       "filename": "flights.pdf",
                       "body": "| 6E 6431 | 09:05 | 11:15 | 2h 10m | "
                               "Rs 7,219 |\n"}, ctx, app)
@@ -8757,7 +8757,7 @@ def test_an_invented_designator_costs_the_row_once_the_budget_is_spent(tmp_path)
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.doc_rows_bounced = True          # the budget is already spent
-    args = {"title": "Flights Pune to Delhi at 9am",
+    args = {"kind": "prose", "title": "Flights Pune to Delhi at 9am",
             "body": "| QP1802 | 08:50 | 11:15 | 2h 25m |\n"
                     "| 09:10 | AKJ1802 | Akasa Air |",
             "filename": "f.pdf"}
@@ -8834,7 +8834,7 @@ def test_a_rows_only_call_builds_the_table_it_was_given(tmp_path):
     # the page text this run read is what the span is checked against
     tools._page_text_put(ctx, "https://www.ixigo.com/flights",
                          "IndiGo 6E 2375 07:25 09:35 " + span)
-    out = run(tools.run_tool("pdf", {
+    out = run(tools.run_tool("pdf", {"kind": "table", 
         "title": "Flights Pune to Delhi, 10 December 2026 - 9am",
         "filename": "f",
         "sources": ["https://www.ixigo.com/flights"],
@@ -8862,7 +8862,7 @@ def test_an_uncited_fare_is_marked_and_the_row_survives(tmp_path):
     ctx.task_id = tid
     span = "6E 2375 07:25 09:35 6,965"
     tools._page_text_put(ctx, "https://www.ixigo.com/f", span)
-    out = run(tools.run_tool("pdf", {
+    out = run(tools.run_tool("pdf", {"kind": "table", 
         "title": "Flights Pune to Delhi", "filename": "f",
         "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
                   "airline": "IndiGo", "fare": "6,965", "span": span,
@@ -8944,3 +8944,42 @@ def test_an_audit_line_the_worker_wrote_as_prose_is_stripped(tmp_path):
                          capture_output=True, text=True).stdout
     assert "Every figure below" not in txt
     assert "6E 2375 at 07:25" in txt        # the real sentence survives
+
+
+def test_a_pdf_call_that_does_not_say_its_kind_fails_loudly(tmp_path):
+    """The guard was optional while the kind could be inferred: a call with
+    title and body only became a prose document and the span check never ran
+    (live 12-10, AQ2). A missing kind is an error, not a default."""
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    out = run(tools.run_tool("pdf", {"title": "Flights", "filename": "x",
+                                     "body": "Flights at 9am."}, ctx))
+    assert out.startswith("error")
+    assert "missing required argument" in out and "kind" in out
+    assert not ctx.files
+
+
+def test_every_page_a_run_reads_is_kept_not_only_the_last(tmp_path):
+    """Each run stored exactly one page: the url -> text map lived on the tool
+    call's context, so a row cut from a page fetched in an earlier call found
+    no text and was refused as unattributed (live 12-10, REG-122: AQ3 read
+    four pages, kept one, and the gate refused rows from the other three)."""
+    cfg = make_cfg(tmp_path, [])
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "find flights as a pdf")
+    one = tools.ToolContext(cfg, st)
+    one.task_id = tid
+    two = tools.ToolContext(cfg, st)
+    two.task_id = tid
+    a = tools._page_text_put(one, "https://wego.example/x", "6E 2375 07:40 09:55")
+    b = tools._page_text_put(two, "https://ixigo.example/y", "AI 1838 08:45 11:10")
+    assert a and b and a != b
+    # a third call, holding neither map, can still reach both texts
+    three = tools.ToolContext(cfg, st)
+    three.task_id = tid
+    for url, sha in (("https://wego.example/x", a),
+                     ("https://ixigo.example/y", b)):
+        got_sha, got_txt = tools._page_text_get(three, url)
+        assert got_sha == sha and got_txt
+    assert "08:45" in tools._page_text_get(three, "https://ixigo.example/y")[1]

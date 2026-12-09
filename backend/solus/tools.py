@@ -309,7 +309,7 @@ WORKER_TOOLS = [
                  "span": {"type": "string"}},
              "required": ["span", "source"]}},
          "sources": {"type": "array", "items": {"type": "string"}}},
-        ["title", "filename"]),
+        ["title", "filename", "kind"]),
     _fn("file_done", "Mark a file you produced for delivery to the owner.",
         {"path": {"type": "string"}}, ["path"]),
     _fn("plan_update", "Declare the plan for a multi-step task (steps, "
@@ -1879,13 +1879,36 @@ def _page_text_put(ctx, url: str, text: str) -> str:
     if not hasattr(ctx, "page_texts"):
         ctx.page_texts = {}
     ctx.page_texts[str(url or "")] = sha
+    # the url -> text map lives in the store, not only on this call's context:
+    # a page fetched in one tool call is read again by a row built in a later
+    # one, and a map that dies with the context makes every page but the last
+    # one unretained (live 12-10, REG-122: four pages read, one kept)
+    if store is not None:
+        try:
+            store.kv_set(f"page_url_sha:{_url_key(url)}", sha)
+        except Exception:
+            pass
     return sha
+
+
+def _url_key(url: str) -> str:
+    import hashlib
+    return hashlib.sha256(str(url or "").encode("utf-8")).hexdigest()[:16]
 
 
 def _page_text_get(ctx, url: str) -> tuple:
     """(hash, text) for a URL this run fetched, or ("", "")."""
     m = getattr(ctx, "page_texts", None) or {}
     sha = m.get(str(url or ""), "")
+    if not sha:
+        store = getattr(ctx, "store", None)
+        if store is not None:
+            try:
+                sha = str(store.kv_get(f"page_url_sha:{_url_key(url)}") or "")
+            except Exception:
+                sha = ""
+        if sha and hasattr(ctx, "page_texts"):
+            ctx.page_texts[str(url or "")] = sha
     if not sha:
         return "", ""
     store = getattr(ctx, "store", None)
@@ -2632,11 +2655,15 @@ def _pdf(args, ctx, app):
                 "object per row, each carrying the source text it came from, "
                 "or a body written as sections and tables.")
     _kind = str(args.get("kind") or "").strip().lower()
-    if not _kind:
-        # the kind is declared by the caller, never inferred from what came
-        # back: a tool that decides "no rows arrived, so this must be prose"
-        # has rebuilt the fallback and given it a better name (live 12-10)
-        _kind = "table" if args.get("rows") else "prose"
+    if _kind not in ("table", "prose"):
+        # the kind is declared by the caller and never inferred from what came
+        # back. A call that supplies nothing used to be reclassified as a
+        # prose document and delivered one, so the inference was the same
+        # sentence the whole change exists to remove, one step further away
+        # (live 12-10, AP2)
+        return ("error: this call must say which kind of document it is: "
+                "kind='table' with rows, or kind='prose' for a document that "
+                "is not a table. Nothing was built.")
     # A contract refusal is structural: the same input refuses the same way
     # every time, so retrying it burns the run to reach a conclusion that was
     # available on the first attempt. The refusal is recorded on the task and

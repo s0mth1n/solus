@@ -115,7 +115,7 @@ def test_worker_pdf_lands_in_own_scratch(tmp_path):
     row = {"brief": "make a pdf of the plan"}
     ctx.store = SimpleNamespace(task_get=lambda tid: row)
     try:
-        tools._pdf({"title": "plan", "body": "step one"}, ctx, None)
+        tools._pdf({"kind": "prose", "title": "plan", "body": "step one"}, ctx, None)
     except Exception:
         pass                      # fpdf2 optional: the root is what matters
     assert not os.path.exists(tmp_path / "out" / "plan.pdf")
@@ -131,5 +131,5 @@ def test_pdf_denied_when_brief_names_a_plain_file(tmp_path):
     row = {"brief": "write a file fruit_names.txt with the five fruit "
                     "names"}
     ctx.store = SimpleNamespace(task_get=lambda tid: row)
-    out = tools._pdf({"title": "Fruit Names", "body": "apple"}, ctx, None)
+    out = tools._pdf({"kind": "prose", "title": "Fruit Names", "body": "apple"}, ctx, None)
     assert "exactly the deliverable" in out

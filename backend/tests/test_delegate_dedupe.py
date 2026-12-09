@@ -427,13 +427,13 @@ def test_pdf_tool_refuses_when_brief_asks_for_no_document(tmp_path):
                              "best standing desks.")
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.task_id = tid
-    out = run(tools.run_tool("pdf", {"title": "Desks", "body": "## hi", "filename": "desks.pdf"},
+    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "Desks", "body": "## hi", "filename": "desks.pdf"},
                              ctx))
     assert "does not ask for a pdf" in out
     tid2 = app.store.task_create("pdf guide to standing desks",
                               "Make me a pdf guide to standing desks.")
     ctx.task_id = tid2
-    out2 = run(tools.run_tool("pdf", {"title": "Desks", "body": "## hi", "filename": "desks.pdf"},
+    out2 = run(tools.run_tool("pdf", {"kind": "prose", "title": "Desks", "body": "## hi", "filename": "desks.pdf"},
                               ctx))
     srv.stop()
     assert "does not ask" not in out2
@@ -527,7 +527,8 @@ def test_scope_line_keys_on_the_owners_words_not_the_brief(tmp_path):
     ctx = _tools.ToolContext(app.cfg, app.store)
     ctx.task_id = tid
     out = run(_tools.run_tool(
-        "pdf", {"title": "Desks", "body": "## hi", "filename": "d.pdf"},
+        "pdf", {"kind": "prose", "title": "Desks", "body": "## hi",
+                "filename": "d.pdf"},
         ctx))
     assert "no files" in out or "does not ask for a pdf" in out
 
@@ -734,7 +735,7 @@ def test_bc09_decision_ask_never_builds_a_pdf(tmp_path):
         "else. No extra files or PDFs.")
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.task_id = tid
-    out = run(tools.run_tool("pdf", {"title": "Free LLM tiers",
+    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "Free LLM tiers",
                                      "body": "## hi",
                                      "filename": "tiers.pdf"}, ctx))
     srv.stop()
@@ -3295,7 +3296,7 @@ def test_a_missing_renderer_is_a_known_condition_not_a_hunt(tmp_path, monkeypatc
         files=[], searches=1, fetches=1, task_id=None, store=None,
         trace=lambda ev, **k: seen.append(ev), is_worker=True,
         data_path=lambda p=".": str(tmp_path / p))
-    msg = T._pdf({"title": "t", "body": "b", "filename": "x.pdf"}, ctx, None)
+    msg = T._pdf({"kind": "prose", "title": "t", "body": "b", "filename": "x.pdf"}, ctx, None)
     assert "no pdf renderer" in msg and ".txt" in msg, msg
     assert "pdf_renderer_missing" in seen, seen
 

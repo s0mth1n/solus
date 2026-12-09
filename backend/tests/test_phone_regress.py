@@ -890,7 +890,7 @@ def test_read_only_worker_gets_no_plan_pdf_or_file_done():
     names = {t["function"]["name"] for t in tools.worker_catalog(ctx, [])}
     assert {"plan_update", "pdf", "file_done"} <= names
     ctx.read_only_task = True
-    out = asyncio.run(tools.run_tool("pdf", {"title": "x"}, ctx))
+    out = asyncio.run(tools.run_tool("pdf", {"kind": "prose", "title": "x"}, ctx))
     assert out.startswith("error: this ask only reads")
 
 
@@ -1083,7 +1083,7 @@ def test_text_answer_ask_means_no_document():
 def test_compound_worker_makes_no_summary_pdf_and_replies_in_text(tmp_path):
     ask = COMPOUND
     script = _delegate_script("Oldest pdf summary", ask, [
-        {"tool_calls": [("pdf", {"title": "Summary", "body": "x" * 1500,
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Summary", "body": "x" * 1500,
                                  "filename": "oldest-summary.pdf"})]},
         {"tool_calls": [("shell", {"command": "python3 -m pytest -q"})]},
         {"content": "The oldest is old.pdf. It says hello."}])

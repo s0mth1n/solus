@@ -214,7 +214,7 @@ def test_a_brief_that_forbids_files_is_refused_without_a_renderer(
         "compare free LLM providers\n\nScope: no extra files, text only")
     ctx = tools.ToolContext(app.cfg, app.store)
     ctx.task_id = tid
-    out = tools._pdf({"title": "Comparison", "body": "a, b, c"}, ctx, app)
+    out = tools._pdf({"kind": "prose", "title": "Comparison", "body": "a, b, c"}, ctx, app)
     srv.stop()
     assert "no files" in out and "text" in out, out
     assert "renderer" not in out, out
@@ -253,7 +253,7 @@ def test_a_document_may_not_state_figures_the_task_never_read(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pune delhi",
                    "text": "- Pune to Delhi flights: 6E 521 departs 08:30, "
                            "fares from Rs 4,999"}]
-    bad = tools._pdf({"title": "Pune to Delhi", "filename": "pd.pdf",
+    bad = tools._pdf({"kind": "prose", "title": "Pune to Delhi", "filename": "pd.pdf",
                       "body": "6E 521 departs 08:30 for Rs 29,650."},
                      ctx, app)
     srv.stop()
@@ -269,7 +269,7 @@ def test_a_document_may_not_state_figures_the_task_never_read(tmp_path):
     ctx2.ledger = [{"id": 1, "kind": "web_search", "place": "pune delhi",
                     "text": "- Pune to Delhi flights: 6E 521 departs 08:30, "
                             "fares from Rs 4,999"}]
-    ok = tools._pdf({"title": "Pune to Delhi", "filename": "pd2.pdf",
+    ok = tools._pdf({"kind": "prose", "title": "Pune to Delhi", "filename": "pd2.pdf",
                      "body": "6E 521 departs 08:30 for Rs 4,999."},
                     ctx2, app2)
     srv2.stop()
@@ -292,7 +292,7 @@ def test_a_document_whose_rows_do_not_hold_together_is_refused(tmp_path):
                    "text": "QP1804 21:00 23:25 Rs 7,219; AI2404 05:10 07:40 "
                            "Rs 29,650; AI1838 08:45 11:05 Rs 29,650; "
                            "AI1804 22:00 00:20 Rs 29,650"}]
-    out = tools._pdf({"title": "Pune to Delhi", "filename": "rows.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Pune to Delhi", "filename": "rows.pdf",
                       "body": "QP1804 23:25 21:00 Rs 7,219\n"
                               "AI2404 05:10 07:40 Rs 29,650\n"
                               "AI1838 08:45 11:05 Rs 29,650\n"
@@ -361,7 +361,7 @@ def test_a_uniformly_inflated_document_is_refused_against_the_rows(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
                    "text": "Pune to Delhi: IndiGo 6E 521 at Rs 7,219; "
                            "Air India AI 806 at Rs 8,097"}]
-    out = tools._pdf({"title": "Pune to Delhi", "filename": "infl.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Pune to Delhi", "filename": "infl.pdf",
                       "body": "AI9805 05:10 07:40 Rs 16,776\n"
                               "AI416 08:45 11:05 Rs 32,388\n"},
                      ctx, app)
@@ -387,7 +387,7 @@ def test_a_fare_the_rows_never_state_is_refused_however_small(tmp_path):
         ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
                        "text": "Pune to Delhi: IndiGo 6E 521 at Rs 7,219; "
                                "Air India AI 806 at Rs 8,097"}]
-        out = tools._pdf({"title": "Pune to Delhi", "filename": "m.pdf",
+        out = tools._pdf({"kind": "prose", "title": "Pune to Delhi", "filename": "m.pdf",
                           "body": f"AI9805 05:10 07:40 Rs {fare}\n"
                                   "AI416 08:45 11:05 Rs 8,097\n"},
                          ctx, app)
@@ -410,7 +410,7 @@ def test_a_real_wide_band_document_builds(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
                    "text": "6E 521 08:30 10:40 Rs 7,219; AI 806 09:10 11:20 "
                            "Rs 8,097; AI 2404 14:00 16:10 Rs 32,388"}]
-    out = tools._pdf({"title": "Pune to Delhi", "filename": "wide.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Pune to Delhi", "filename": "wide.pdf",
                       "body": "6E 521 08:30 10:40 Rs 7,219\n"
                               "AI 806 09:10 11:20 Rs 8,097\n"
                               "AI 2404 14:00 16:10 Rs 32,388\n"},
@@ -434,7 +434,7 @@ def test_a_document_that_is_only_its_title_is_not_built(tmp_path):
                  ""):
         ctx = tools.ToolContext(app.cfg, app.store)
         ctx.task_id = tid
-        out = tools._pdf({"title": "Flights from Pune to Delhi",
+        out = tools._pdf({"kind": "prose", "title": "Flights from Pune to Delhi",
                           "filename": "empty.pdf", "body": body}, ctx, app)
         assert out.startswith("error:") and "no content" in out, (body, out)
     assert not (tmp_path / "out" / "empty.pdf").exists()
@@ -444,7 +444,7 @@ def test_a_document_that_is_only_its_title_is_not_built(tmp_path):
     ctx.searches = 1
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pd",
                    "text": "6E 521 08:30 10:40 Rs 7,219"}]
-    ok = tools._pdf({"title": "Flights from Pune to Delhi",
+    ok = tools._pdf({"kind": "prose", "title": "Flights from Pune to Delhi",
                      "filename": "real.pdf",
                      "body": "6E 521 08:30 10:40 Rs 7,219\n"}, ctx, app)
     srv.stop()
@@ -527,7 +527,7 @@ def test_a_good_document_ships_once_with_its_honest_line(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                    "text": "6E 521 08:30 10:35 Rs 7,481; AI 806 09:10 11:20 "
                            "Rs 8,097"}]
-    out = tools._pdf({"title": "Pune (PNQ) to Delhi (DEL) - Flights near "
+    out = tools._pdf({"kind": "prose", "title": "Pune (PNQ) to Delhi (DEL) - Flights near "
                                "9:00 AM IST departure",
                       "filename": "good.pdf",
                       "body": "6E 521 08:30 10:35 Rs 7,481\n"
@@ -567,7 +567,7 @@ def test_a_row_whose_sector_is_an_outlier_is_refused(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                    "text": "6E 521 08:30 09:35 Rs 7,481; 6E 204 07:30 09:40 "
                            "Rs 6,619"}]
-    out = tools._pdf({"title": "Flights near 9:00 AM",
+    out = tools._pdf({"kind": "prose", "title": "Flights near 9:00 AM",
                       "filename": "outlier.pdf",
                       "body": "6E 521 08:30 09:35 Rs 7,481\n"
                               "6E 204 07:30 09:40 Rs 6,619\n"}, ctx, app)
@@ -651,7 +651,7 @@ def test_a_table_that_repeats_a_time_in_two_columns_is_refused(tmp_path):
     ctx.searches = 1
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                    "text": "QP 1402 08:50 11:15 Rs 7,481"}]
-    out = tools._pdf({"title": "Flights", "filename": "dup.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Flights", "filename": "dup.pdf",
                       "body": "| Airline | Flight | Departure | Departure | "
                               "Arrival |\n|---|---|---|---|---|\n"
                               "| Akasa Air | QP 1402 | 08:50 dep | 08:50 | "
@@ -667,7 +667,7 @@ def test_a_table_that_repeats_a_time_in_two_columns_is_refused(tmp_path):
     ctx2.searches = 1
     ctx2.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                     "text": "QP 1402 08:50 11:15 Rs 7,481"}]
-    ok = tools._pdf({"title": "Flights", "filename": "ok.pdf",
+    ok = tools._pdf({"kind": "prose", "title": "Flights", "filename": "ok.pdf",
                      "body": "| Airline | Flight | Departure | Arrival |\n"
                              "|---|---|---|---|\n"
                              "| Akasa Air | QP 1402 | 08:50 | 11:15 |\n"},
@@ -758,7 +758,7 @@ def test_a_fare_must_belong_to_the_flight_it_is_printed_beside(tmp_path):
                            "02h 10m | \u20b918,431 | Book Now |\n"
                            "| IndiGo | 05:05 Pune | 07:15 New Delhi | "
                            "02h 10m | \u20b914,404 | Book Now |"}]
-    out = tools._pdf({"title": "Flights", "filename": "pair.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Flights", "filename": "pair.pdf",
                       "body": "6E 6851 08:40 10:50 Rs 14,404\n"}, ctx, app)
     srv.stop()
     assert out.startswith("error:") and "priced 14404" in out, out
@@ -781,7 +781,7 @@ def test_a_fare_is_paired_by_flight_number_when_the_source_has_one(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                    "text": "6E 6851 08:40 10:50 Rs 18,431; "
                            "6E 521 05:05 07:15 Rs 14,404"}]
-    out = tools._pdf({"title": "Flights", "filename": "pair2.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Flights", "filename": "pair2.pdf",
                       "body": "6E 6851 08:40 10:50 Rs 14,404\n"}, ctx, app)
     srv.stop()
     assert out.startswith("error:") and "priced 14404" in out, out
@@ -808,7 +808,7 @@ def test_a_row_in_a_rendered_table_is_not_invisible(tmp_path):
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
                    "text": "6E 2375 IndiGo 07:25 09:35 2h 10m 6,882; "
                            "6E 2375 IndiGo 07:30 09:40 2h 10m 6,965"}]
-    out = tools._pdf({"title": "Flights", "filename": "dup2.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Flights", "filename": "dup2.pdf",
                       "body": "| IndiGo | 6E 2375 | 07:25 | 09:35 | 2h 10m "
                               "| 6,882 |\n"
                               "| IndiGo | 6E 2375 | 07:30 | 09:40 | 2h 10m "
@@ -944,7 +944,7 @@ def test_a_priced_table_still_builds_when_the_fares_come_from_another_page(
          "text": "| IndiGo | 08:40 Pune | 10:50 New Delhi | 02h 10m | "
                  "\u20b918,431 | Book Now |"},
     ]
-    out = tools._pdf({"title": "Pune to Delhi", "filename": "priced.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Pune to Delhi", "filename": "priced.pdf",
                       "body": "6E 6861 08:40 10:50 Rs 18,431\n"}, ctx, app)
     srv.stop()
     assert out.startswith("built "), out
@@ -966,7 +966,7 @@ def test_a_row_the_check_cannot_match_is_refused_not_passed(tmp_path):
                            "02h 10m | \u20b913,290 |\n"
                            "| IndiGo | 12:10 Pune | 14:25 New Delhi | "
                            "02h 15m | \u20b912,273 |"}]
-    out = tools._pdf({"title": "Flights", "filename": "unmatched.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Flights", "filename": "unmatched.pdf",
                       "body": "6E6431 12:10 14:25 Rs 13,290\n"}, ctx, app)
     srv.stop()
     assert out.startswith("error:"), out
@@ -1003,7 +1003,7 @@ def test_one_unverifiable_row_costs_that_row_not_the_whole_document(tmp_path):
                   {"id": 2, "kind": "web_fetch", "place": "happyfares",
                    "text": "| 6E-6431 | IndiGo | 12:10 PM | 14:25 PM |\n"
                            "| 6E-521 | IndiGo | 8:30 AM | 10:35 AM |"}]
-    out = tools._pdf({"title": "Pune to Delhi", "filename": "pruned.pdf",
+    out = tools._pdf({"kind": "prose", "title": "Pune to Delhi", "filename": "pruned.pdf",
                       "body": body + "\n"}, ctx, app)
     srv.stop()
     assert out.startswith("built "), out

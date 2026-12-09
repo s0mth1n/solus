@@ -110,7 +110,8 @@ def test_pdf_refused_when_brief_forbids_files(tmp_path):
     tid = st.task_create("API comparison", brief)
     ctx = ctx_for(st, tid=tid, worker=True)
     out = run(tools.run_tool(
-        "pdf", {"title": "APIs", "body": "x", "filename": "apis.pdf"},
+        "pdf", {"title": "APIs", "body": "x", "filename": "apis.pdf",
+                      "kind": "prose"},
         ctx))
     assert "no files" in out
     assert not os.path.exists(tmp_path / "out" / "apis.pdf")

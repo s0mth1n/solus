@@ -21,7 +21,7 @@ def _task(st, title, calls):
 GOOD = [("web_search", {"query": "best budget phone india"}, True),
         ("web_fetch", {"url": "https://www.gsmarena.com/x.php"}, True),
         ("web_fetch", {"url": "https://www.smartprix.com/y"}, True),
-        ("pdf", {"title": "T", "body": "b"}, True),
+        ("pdf", {"kind": "prose", "title": "T", "body": "b"}, True),
         ("file_done", {"path": "r.pdf"}, True)]
 
 

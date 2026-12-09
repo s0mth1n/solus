@@ -228,7 +228,7 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
                                            "brief": "compare and PDF"})]},
         {"content": "On it, back in a few minutes."}],
         "worker": [
-        {"tool_calls": [("pdf", {"title": "Obsidian vs Notion",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "Obsidian vs Notion",
                                  "body": "## Why\n- local files\n- free",
                                  "pick": "Obsidian", "filename": "cmp.pdf",
                                  "sources": ["obsidian.md, 2026"]})]},
@@ -547,9 +547,9 @@ def test_repeat_call_detection_and_delivery(tmp_path):
             {"content": "On it."},
         ],
         "worker": [
-            {"tool_calls": [("pdf", {"title": "T", "body": "x",
+            {"tool_calls": [("pdf", {"kind": "prose", "title": "T", "body": "x",
                                      "filename": "r.pdf"})]},
-            {"tool_calls": [("pdf", {"title": "T", "body": "x",
+            {"tool_calls": [("pdf", {"kind": "prose", "title": "T", "body": "x",
                                      "filename": "r.pdf"})]},   # exact repeat
             {"content": "Pick X. It is free and local."},
         ],
@@ -581,7 +581,7 @@ def test_step_exhaustion_still_delivers(tmp_path):
     script = [
         {"tool_calls": [("delegate_task", {"title": "t", "brief": "build the r.pdf report"})]},
         {"content": "On it."},
-        {"tool_calls": [("pdf", {"title": "T", "body": "x",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "T", "body": "x",
                                  "filename": "r.pdf"})]},
     ]
     script += [{"tool_calls": [("shell", {"command": "true"})]}] * 2
@@ -938,7 +938,7 @@ def test_drifty_loop_capped_and_delivers(tmp_path):
     script = [
         {"tool_calls": [("delegate_task", {"title": "t", "brief": "build the r.pdf report"})]},
         {"content": "On it."},
-        {"tool_calls": [("pdf", {"title": "T", "body": "b",
+        {"tool_calls": [("pdf", {"kind": "prose", "title": "T", "body": "b",
                                  "filename": "r.pdf"})]},
     ]
     for i in range(7):
@@ -1359,7 +1359,7 @@ def test_pdf_filename_no_double_ext(tmp_path):
     from solus.store import Store
     cfg = make_cfg(tmp_path, [])
     ctx = tools.ToolContext(cfg, Store(cfg.data_dir))
-    out = tools._pdf({"title": "Backup tools", "body": "x",
+    out = tools._pdf({"kind": "prose", "title": "Backup tools", "body": "x",
                       "filename": "restic_vs_borg_comparison.txt",
                       "pick": "restic - simpler"}, ctx, None)
     assert "restic_vs_borg_comparison.pdf" in out
@@ -1372,10 +1372,10 @@ def test_pdf_comparison_requires_one_pick(tmp_path):
     cfg = make_cfg(tmp_path, [])
     cfg.require_search = False
     ctx = tools.ToolContext(cfg, Store(cfg.data_dir))
-    out = tools._pdf({"title": "Restic vs Borg", "body": "x",
+    out = tools._pdf({"kind": "prose", "title": "Restic vs Borg", "body": "x",
                       "filename": "cmp"}, ctx, None)
     assert out.startswith("built")      # pick is auto-filled now
-    out = tools._pdf({"title": "Restic vs Borg", "body": "x",
+    out = tools._pdf({"kind": "prose", "title": "Restic vs Borg", "body": "x",
                       "filename": "cmp", "pick": "restic - simpler"},
                      ctx, None)
     assert out.startswith("built")
@@ -1749,7 +1749,7 @@ def test_pdf_rejects_multi_choose_branches(tmp_path):
     cfg = make_cfg(tmp_path, [])
     ctx = tools.ToolContext(cfg, Store(cfg.data_dir))
     ctx.rec_asked = True
-    out = tools._pdf({"title": "Borg guide",
+    out = tools._pdf({"kind": "prose", "title": "Borg guide",
                       "body": "Choose Borg for servers. Choose Kopia for laptops.",
                       "filename": "g"}, ctx, None)
     assert out.startswith("error") and "ONE winner" in out
@@ -2016,7 +2016,7 @@ def test_clean_visible_strips_paths():
 def test_pdf_tool_result_has_no_absolute_path(tmp_path):
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
-    out = run(tools.run_tool("pdf", {
+    out = run(tools.run_tool("pdf", {"kind": "prose", 
         "title": "Test", "filename": "test.pdf",
         "body": "## A\nsome body text here"}, ctx))
     srv.stop()
