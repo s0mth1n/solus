@@ -2341,7 +2341,18 @@ def _pdf(args, ctx, app):
     _asks = _asktimes(f"{brief or ''} {args.get('title') or ''}")
     # the window is an input: a claim that redefines it goes, and a row
     # outside it is labelled rather than shipped as if it were the answer
-    from .agent import _strip_relative_times as _norel
+    from .agent import (_fill_empty_cells as _fillblank,
+                        _strip_relative_times as _norel)
+    body, _nblank = _fillblank(body)
+    if _nblank:
+        # an empty cell means the source does not state it, and it says so
+        # rather than leaving the reader to guess which silence it is
+        ctx.trace("empty_cells_named", n=_nblank)
+        args = dict(args, body=body)
+        from .agent import NOT_STATED_NOTE as _nsnote
+        # the sentence goes once, in the note, not in twenty cells: a
+        # silent page must not turn the table into a wall of the same words
+        _marks.append(_nsnote)
     body, _nrel = _norel(body)
     if _nrel:
         # a countdown scraped off a page is not a schedule: it goes stale

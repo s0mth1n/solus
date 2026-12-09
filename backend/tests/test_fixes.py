@@ -8474,3 +8474,23 @@ def test_a_countdown_is_not_a_schedule_and_a_fake_code_is_not_a_flight():
     # a sentence about "no flight below" needs something below
     assert "no table of flights" in _ask_hour_mismatch("No table here.",
                                                        ["9:00"])
+
+
+def test_an_empty_cell_says_the_source_does_not_state_it():
+    """Owner decision 12-10, made before three sources feed one document:
+    an empty cell cannot mean both "the source is silent" and "we did not
+    look". Silence in a row says so; a field we did not look for has no row
+    at all."""
+    from solus.agent import _fill_empty_cells, NOT_STATED
+    body, n = _fill_empty_cells("| 6E 6861 | IndiGo | 08:40 | 10:50 | "
+                                "2h 10m | \u2014 | 15,625 |")
+    assert n == 1 and NOT_STATED in body and "15,625" in body, body
+    assert "not stated on the page" not in body      # the cell stays short
+    # our own marker never reads back as an empty cell
+    again, n3 = _fill_empty_cells(body)
+    assert n3 == 0 and again == body
+    # a row that states every field is untouched, and prose is untouched
+    same, n2 = _fill_empty_cells("| IndiGo | 07:40 | 09:55 | 2h 15m | "
+                                 "Rs 7,219 |")
+    assert n2 == 0 and same == ("| IndiGo | 07:40 | 09:55 | 2h 15m | "
+                                "Rs 7,219 |")

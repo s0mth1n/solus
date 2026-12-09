@@ -13743,6 +13743,38 @@ def _ask_times(text: str) -> list[str]:
     return out
 
 
+NOT_STATED = "not stated"      # in the cell; the sentence is in the note
+NOT_STATED_NOTE = ("Where a cell says not stated, the page the row came "
+                   "from does not state that field. A field we did not look "
+                   "for has no row at all.")
+_BLANK_CELL = frozenset({"", "-", "--", "\u2013", "\u2014", "n/a", "na",
+                         "none", "?", "??", "tbd", "unknown"})
+
+
+def _fill_empty_cells(body: str) -> tuple:
+    """(body with the empty cells in its rows made explicit, how many).
+
+    An empty cell has two meanings a reader cannot tell apart: the source
+    does not state that field, or we did not look. They are not the same
+    claim, and once three sources feed one document the ambiguity is
+    permanent. The convention, decided before there are three sources: an
+    empty or dashed cell in a row means the source does not state it, and
+    it says so; a field we did not look for has no row at all."""
+    out, n = [], 0
+    for ln in (body or "").splitlines():
+        if "|" in ln and _row_shaped(ln):
+            cells = ln.split("|")
+            for i, c in enumerate(cells):
+                if i == 0 or i == len(cells) - 1:
+                    continue        # the table's own edges, not a field
+                if c.strip().lower() in _BLANK_CELL:
+                    cells[i] = f" {NOT_STATED} "
+                    n += 1
+            ln = "|".join(cells)
+        out.append(ln)
+    return "\n".join(out), n
+
+
 def _named_document_count(title: str, brief: str) -> int:
     """How many documents the ask named: one unless it says otherwise. The
     count comes from the ask, never from what a run happened to produce
