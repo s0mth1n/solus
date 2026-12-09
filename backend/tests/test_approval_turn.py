@@ -129,3 +129,55 @@ def test_parked_card_frees_the_lane_for_a_followup(tmp_path):
     assert not any("way too long" in t for t in texts)
     assert app.pending_approvals == {}
     srv.stop()
+
+
+def test_parked_card_serves_two_followups(tmp_path):
+    """Harder M6 repro: TWO follow-ups during one parked card must both
+    complete promptly - the second queues only behind the first's fast
+    turn (with a notice naming both sides), never behind the card. The
+    mock's lane-routed scripts make exact reply contents an artifact, so
+    this pins the lane invariant, not the wording."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("set_reminder", {
+            "when": "tomorrow 6pm",
+            "text": "check back about the visa docs"})]},
+        {"content": "the card is up"},
+        {"content": "answer one"},
+        {"content": "answer two"},
+    ]})
+    app.cfg.front_timeout = 30
+
+    async def go():
+        t1 = asyncio.ensure_future(app._safe_handle({
+            "text": "if i don't send you the visa docs tonight, check "
+                    "back with me tomorrow evening",
+            "message_id": 1}))
+        for _ in range(200):
+            if any("Okay to run this" in b for k, b in app.tg.sent
+                   if k == "text"):
+                break
+            await asyncio.sleep(0.05)
+        assert app.pending_approvals
+        t2 = asyncio.ensure_future(app._safe_handle({
+            "text": "what do you think about the backup plan?",
+            "message_id": 2}))
+        t3 = asyncio.ensure_future(app._safe_handle({
+            "text": "and what about the contingency budget?",
+            "message_id": 3}))
+        # both finish while the card is still waiting: the lane is free
+        await asyncio.wait_for(asyncio.gather(t2, t3), timeout=15)
+        rid = app._REQ_BASE + app._req_seq
+        await app.handle({"callback_id": "cb1", "data": f"ap:{rid}",
+                          "message_id": 99})
+        await asyncio.wait_for(t1, timeout=15)
+    run(go())
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    # at most one transient queue notice (the second follow-up behind the
+    # first), and it must name both sides
+    queued = [t for t in texts if t.startswith("Queued:")]
+    assert len(queued) <= 1
+    for q in queued:
+        assert "Running:" in q
+    assert not any("way too long" in t for t in texts)
+    assert app.pending_approvals == {}
+    srv.stop()
