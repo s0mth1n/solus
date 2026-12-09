@@ -5399,8 +5399,57 @@ class Solus:
             finally:
                 await self.tg.typing_stop()
 
+    def _day_fact(self, text: str, msg_id=None):
+        """A statement or move about a subject and a weekday is recorded
+        in code: "<subject> is on <Day> <date>", with every earlier live
+        row for the same subject on another day superseded. The date is
+        computed, never recalled (dogfood 12-09: five contradictory rows
+        and two statements that never landed)."""
+        q = (text or "").strip()
+        if re.search(r"(?i)\bremind me\b|\bset (?:a |an )?reminder\b|"
+                     r"\bevery\b|\beach\b", q):
+            return None         # a reminder, not a fact about a date
+        m = _MOVE_DAY.search(q) or _DAY_STATEMENT.search(q)
+        if not m:
+            return None
+        subject = re.sub(r"(?i)\s+(?:is|was|are|will be|scheduled|set|"
+                         r"moved|pushed|now)$", "",
+                         " ".join(m.group(1).split())).strip(" .,'")
+        day = m.group(2).lower()
+        if not subject or subject.lower() in ("it", "that", "this", "thing"):
+            return None
+        when = _next_weekday_on(day, self._local_now().date())
+        line = f"the {subject} is on {day.title()} {when}"
+        new_id = self.store.remember("fact", line, source="chat",
+                                     log_action=True,
+                                     source_message_id=msg_id)
+        if not new_id:
+            return line
+        rows = self.store.db.execute(
+            "SELECT id, text FROM memory WHERE superseded_by IS NULL"
+            " AND id != ? ORDER BY id DESC LIMIT 60", (new_id,)).fetchall()
+        for r in rows:
+            if subject.lower() not in (r["text"] or "").lower():
+                continue
+            if any(re.search(r"(?i)\b" + d + r"\b", r["text"] or "")
+                   for d in _WD_NUM if d != day):
+                self.store.supersede(r["id"], new_id)
+                self.trace("day_fact_supersede", old=r["id"], new=new_id)
+        self.trace("day_fact", text=line[:60])
+        return line
+
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        if isinstance(text, str) and _MOVE_DAY.search(text):
+            mid = item.get("message_id")
+            line = self._day_fact(text, mid)
+            if line:
+                out = ("Noted - " + line + ".")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self.tg.send(out, reply_to=mid)
+                self.trace("move_day_plain", text=line[:60])
+                return True
         if _UNDO_PLAIN.match(text):
             act = self.store.action_last()
             mid = item.get("message_id")
@@ -7120,6 +7169,11 @@ class Solus:
                     self._react_pick(reply_to, ["❤"])
                 return
             self._corr_line = None
+            if isinstance(text, str) and not photo_id:
+                try:
+                    self._day_fact(text, reply_to)
+                except Exception:
+                    pass
             if isinstance(text, str) and _CORRECTION_CUE.search(text) \
                     and len(text.split()) >= 4 and not text.startswith("/"):
                 # cheap and code-only, and it runs whether or not memory
@@ -7433,6 +7487,21 @@ class Solus:
                 if one != reply:
                     self.trace("clarify_trimmed_to_one", before=len(reply))
                     reply = one
+            if reply and not reply.strip(" ?.!\u2026"):
+                # a lone "?" is not an answer (dogfood 12-09: silence)
+                self.trace("void_reply_dropped", text=reply[:20])
+                reply = ""
+            if not reply and not delegated and reply_to \
+                    and reply_to not in self._acted \
+                    and not self._origin_task.get(reply_to) \
+                    and reply_to not in self._cancelled_msgs \
+                    and not getattr(self, "_dup_silence", False) \
+                    and not getattr(self, "_reminder_acked", False):
+                # never silent: an empty or void completion always gets
+                # one honest line (dogfood 12-09: a bare "?" got nothing)
+                self.trace("last_resort_line", msg=reply_to)
+                reply = ("I didn't get a usable answer out of that one. "
+                         "Say it once more and I'll run it.")
             if reply:
                 self.store.add_message(CHAT_SESSION, "assistant", reply)
             self._decor(self._roll_summary())
@@ -12358,7 +12427,8 @@ def _ground(text: str, ledger: list) -> tuple[list[str], list[str]]:
 
 _MODEL_TOKEN = re.compile(
     r"(?i)\b(?:gpt|claude|gemini|llama|mistral|qwen|deepseek|grok|command-r|"
-    r"phi|yi|kimi|glm|ernie|sonar|o[134])-?[\w.-]*\d[\w.-]*"
+    r"phi|yi|kimi|glm|ernie|sonar)-?[\w.-]*\d[\w.-]*"
+    r"|\bo[134](?:-(?:mini|preview|pro))?\b"
     r"|\b\d+(?:\.\d+)?\s*(?:flash|pro|turbo|mini|plus|ultra|lite|max|"
     r"haiku|sonnet|opus)\b")
 
@@ -12535,8 +12605,11 @@ def _back_file_cause(reply: str, ask: str) -> str:
     if not paths:
         # "summarize the file q3-final.pdf": the name is in the reply,
         # not a path in the ask
-        paths = re.findall(r"[\w.-]+\.(?:pdf|txt|md|csv|xlsx?|docx?|json|"
-                           r"png|jpe?g)\b", reply or "")
+        paths = re.findall(
+            r"[\w.-]+\.(?:pdf|txt|md|csv|xlsx?|docx?|json|png|jpe?g|log|py|"
+            r"rs|sh|ya?ml|toml|html?|ts|js|sql|ini|cfg)\b"
+            r"|\b[\w-]+\.(?!(?:com|org|net|io|dev|ai|co)\b)[a-z]{2,4}\b",
+            reply or "")
         if paths:
             found = None
             for base in (".", "out", "data"):
@@ -12548,13 +12621,13 @@ def _back_file_cause(reply: str, ask: str) -> str:
                     continue
             if found:
                 return reply     # it is here after all
-            return (f"There is no file called {paths[0]} in my working "
-                    "folder. Send it here as an attachment, or tell me "
-                    "where it is and I will read it from there.")
+            return (f"There is no file called {paths[0]} here. Send it as "
+                    "an attachment, or tell me where it is and I will read "
+                    "it from there.")
         return reply
     p = os.path.expanduser(paths[0].rstrip(".,;:"))
     if not os.path.exists(p):
-        cause = f"There is no file at {paths[0].rstrip('.,;:')}."
+        cause = f"There is no file at {paths[0].rstrip('.,;:')} here."
     elif not os.access(p, os.R_OK):
         cause = (f"{paths[0].rstrip('.,;:')} is there but not readable "
                  "by me.")
@@ -13888,7 +13961,11 @@ def _rss_mb() -> float:
 
 
 def _emoji_only(text: str) -> bool:
+    """A bare "?" or "!" is a question, not an emoji ack: treating it as
+    one left the owner with no reply at all (dogfood 12-09)."""
     t = text.strip()
+    if not t or re.fullmatch(r"[?!.\s]+", t):
+        return False
     return bool(t) and len(t) <= 16 and not re.search(r"[A-Za-z0-9]", t) \
         and not t.startswith("/")
 
@@ -13955,6 +14032,15 @@ _WORK_ASK = re.compile(
     r"fill|submit|book|pay|draft|write|make|send|find|research|set up|"
     r"arrange|organi[sz]e|renew|apply)\b")
 
+
+_DAY_WORDS = (r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)")
+_MOVE_DAY = re.compile(
+    r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
+    r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_WORDS)
+_DAY_STATEMENT = re.compile(
+    r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|was|"
+    r"scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
+    + _DAY_WORDS)
 
 _WD_NUM = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
            "friday": 4, "saturday": 5, "sunday": 6}

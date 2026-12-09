@@ -1621,3 +1621,70 @@ def test_a_place_noun_does_not_make_an_ordinary_ask_a_login_job():
     assert not f("check my email for the invoice")
     assert f("log into my bank account and tell me my balance")
     assert f("login to gmail and read my mail")
+
+
+def test_a_bare_question_mark_still_gets_a_line(tmp_path):
+    """Dogfood 12-09: a bare "?" got no reply at all for 200s+."""
+    app, srv = make_app(tmp_path, {"front": [{"content": ""}] * 6})
+
+    async def go():
+        await app.handle({"text": "?", "message_id": 1})
+        await asyncio.sleep(1)
+
+    run(go())
+    srv.stop()
+    assert _texts(app), "silence for a bare '?'"
+    assert "say it once more" in " ".join(_texts(app)).lower()
+
+
+def test_day_statements_land_and_supersede_each_other(tmp_path):
+    """Dogfood 12-09: seven weekday statements left five contradictory
+    rows and two statements with no row at all."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 10})
+
+    async def go():
+        for day in ("monday", "tuesday", "wednesday", "thursday", "friday",
+                    "saturday", "sunday"):
+            await app.handle({"text": f"the tablecraft shoot is on {day}",
+                             "message_id": 1})
+            await asyncio.sleep(0.05)
+
+    run(go())
+    srv.stop()
+    live = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL AND "
+        "instr(lower(text), 'tablecraft') > 0").fetchall()
+    assert len(live) == 1, [r["text"] for r in live]
+    assert "Sunday" in live[0]["text"] and "13 Dec 2026" in live[0]["text"]
+
+
+def test_move_to_a_day_is_recorded_not_researched(tmp_path):
+    """Dogfood 12-09: "move the tablecraft shoot to monday" went to a
+    research worker that could not locate the shoot."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4})
+
+    async def go():
+        await app.handle({"text": "move the tablecraft shoot to monday",
+                          "message_id": 1})
+        await asyncio.sleep(0.5)
+
+    run(go())
+    srv.stop()
+    assert not app.store.tasks(), "a move ask became a job"
+    sent = " ".join(_texts(app))
+    assert "tablecraft shoot is on Monday" in sent, sent
+    live = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL AND "
+        "instr(lower(text), 'tablecraft') > 0").fetchall()
+    assert len(live) == 1, [r["text"] for r in live]
+
+
+def test_o_series_names_and_more_file_types_are_covered():
+    from solus.agent import _MODEL_TOKEN, _back_file_cause
+    toks = [m.group(0) for m in _MODEL_TOKEN.finditer(
+        "models o1 and o3-mini, Phi is a letter, Command line")]
+    assert toks == ["o1", "o3-mini"], toks
+    for name in ("notes.log", "run.py", "conf.yaml", "page.html"):
+        out = _back_file_cause(f"I could not open {name}.", f"summarize {name}")
+        assert f"There is no file called {name} here" in out, out
+        assert "attachment" in out
