@@ -1688,3 +1688,16 @@ def test_o_series_names_and_more_file_types_are_covered():
         out = _back_file_cause(f"I could not open {name}.", f"summarize {name}")
         assert f"There is no file called {name} here" in out, out
         assert "attachment" in out
+
+
+def test_a_day_choice_is_not_saved_as_a_preference(tmp_path):
+    from solus.agent import _day_only_preference
+    for junk in ("prefers Sunday over Saturday",
+                 "would rather have it on Sunday instead of Saturday",
+                 "likes Monday better than Tuesday"):
+        assert _day_only_preference(junk) is True, junk
+    for real in ("prefers Sunday brunch over a late dinner",
+                 "likes evening workouts better than mornings",
+                 "prefers aisle seats",
+                 "prefers the tablecraft shoot on Sunday"):
+        assert _day_only_preference(real) is False, real

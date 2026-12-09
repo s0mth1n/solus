@@ -4104,6 +4104,10 @@ class Solus:
                     else:
                         self.trace("auto_remember_rejected", text=fact[:60])
                         continue
+                if kind == "preference" and _day_only_preference(fact):
+                    self.trace("auto_remember_day_pref_rejected",
+                               text=fact[:60])
+                    continue
                 fact = _keep_owner_currency(fact, text)
                 if len(fact.split()) < 3 and not re.search(r"\d", fact):
                     # a bare word is not a fact (dogfood: junk row "surat")
@@ -14041,6 +14045,34 @@ _DAY_STATEMENT = re.compile(
     r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|was|"
     r"scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
     + _DAY_WORDS)
+
+_DAY_ANY = re.compile(
+    r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+_DAY_CHOICE_CUE = re.compile(
+    r"(?i)\b(instead of|over|rather than|not|better than|changed to|"
+    r"moved to|swapped to)\b")
+_DAY_PREF_NOISE = re.compile(
+    r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"weekdays?|weekends?|days?|instead|of|over|rather|than|better|more|"
+    r"less|to|for|on|at|in|it|is|was|be|now|and|or|the|a|an|he|she|they|"
+    r"prefers?|preferred|preferring|likes?|liked|likes?|loves?|wants?|"
+    r"wanted|would|will|fine|happy|okay|ok|with|that|this|his|her|their)\b")
+
+
+def _day_only_preference(fact: str) -> bool:
+    """True when a 'preference' line is only a weekday choice, which is
+    not a durable preference: the day fact already carries the date
+    (dogfood 12-09 wrote "prefers Sunday over Saturday" as a preference
+    row when the shoot moved)."""
+    days = {d.lower() for d in _DAY_ANY.findall(fact or "")}
+    if not days:
+        return False
+    if len(days) > 1 and _DAY_CHOICE_CUE.search(fact):
+        return True         # a choice between two days, no subject
+    rest = re.sub(r"[^A-Za-z0-9]+", " ",
+                  _DAY_PREF_NOISE.sub(" ", fact or "")).split()
+    return not rest          # nothing left but the day and its verb
+
 
 _WD_NUM = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
            "friday": 4, "saturday": 5, "sunday": 6}
