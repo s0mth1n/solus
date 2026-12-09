@@ -279,3 +279,41 @@ def test_watch_rejects_a_hostless_url(tmp_path):
     assert out.startswith("error")
     assert "no host" in out
     assert ctx.store.watch_list() == []
+
+
+def test_status_and_cancel_know_about_watches(tmp_path):
+    """Captest12 M8: 'what are you working on?' said 'Nothing running'
+    and 'cancel that watch' said 'Nothing running for that' while a
+    watch was live."""
+    import time as _t
+    script = {"front": [{"content": "unused"}]}
+    app, srv = make_app(tmp_path, script)
+    app.store.watch_add("https://example.com/prices", "changed", None,
+                        3600, _t.time() + 3600)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "what are you working on?",
+                              "message_id": 1})
+            for _ in range(400):
+                if _texts(app):
+                    break
+                await asyncio.sleep(0.05)
+            await app.handle({"text": "cancel that watch",
+                              "message_id": 2})
+            for _ in range(400):
+                if any("stopped watching" in t.lower()
+                       for t in _texts(app)):
+                    return
+                await asyncio.sleep(0.05)
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    out = " ".join(_texts(app))
+    assert "Watching: https://example.com/prices" in out
+    assert "Nothing" not in out
+    assert "Stopped watching" in out
+    assert app.store.watch_list() == []

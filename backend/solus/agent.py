@@ -5247,6 +5247,15 @@ class Solus:
                       getattr(self, "_queued_turns", {}).values() if q]
             if queued:
                 bits.append("Queued: " + "; ".join(queued))
+            watches = [w for w in self.store.watch_list()
+                       if w["active"]]
+            if watches:
+                # captest12 M8: "what are you working on?" answered
+                # "Nothing running" while a watch was live - a watch IS
+                # something Solus is doing
+                bits.append("Watching: " + "; ".join(
+                    f"{w['url']} every {w['every_seconds'] // 60}min"
+                    for w in watches))
             await self.tg.send(". ".join(bits) + "." if bits
                                else "Nothing is running.")
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -5286,6 +5295,23 @@ class Solus:
                               if subj & _words(
                                   f"{w['url']} {w['pattern'] or ''} "
                                   f"{w['action'] or ''}")]
+                        if not wh and "watch" in subj \
+                                and not (subj - {"watch"}):
+                            # "cancel that watch" names no site: with one
+                            # live watch it is that one (captest12 M8);
+                            # with several, ask which
+                            live = [w for w in self.store.watch_list()
+                                    if w["active"]]
+                            if len(live) == 1:
+                                wh = live
+                            elif len(live) > 1:
+                                line = ("More than one watch is live: "
+                                        + "; ".join(
+                                            _clip(w["url"], 50)
+                                            for w in live)
+                                        + ". Which one?")
+                                await self.tg.send(line, reply_to=mid)
+                                return True
                         if wh:
                             for w in wh:
                                 self.store.watch_cancel(w["id"])
