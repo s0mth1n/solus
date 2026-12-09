@@ -3645,8 +3645,15 @@ class Solus:
                     if p not in _pdfs:
                         dropped.append((os.path.basename(p),
                                         "second_artefact"))
-                # non-documents go; more than one pdf is left alone here
-                # (the assembly point's own test covers two named pdfs)
+                _want_n = _named_document_count(title, brief)
+                if len(_pdfs) > _want_n:
+                    # the ask named one document, so one goes: the count
+                    # comes from the ask, never from what the run produced
+                    for p in _pdfs[_want_n:]:
+                        dropped.append((os.path.basename(p), "extra_artefact"))
+                    _pdfs = _pdfs[:_want_n]
+                    self.trace("extra_artefact_dropped", id=tid,
+                               n=len(_pdfs))
                 kept = _pdfs
                 self.trace("second_artefact_dropped", id=tid,
                            kept=os.path.basename(_pdfs[0])[:40])
@@ -3874,6 +3881,13 @@ class Solus:
                           "your final message, 2-6 plain sentences. The "
                           "file is also delivered."))
                 return
+        if files and tid and any(str(f).lower().endswith(".pdf")
+                                 for f in files):
+            _cover = _cover_from_rows(self.store.kv_get(f"doc_rows:{tid}"))
+            if _cover:
+                # the message is generated from the checked rows, not from
+                # the worker's account of what it did (live 12-10)
+                line = _cover
         if line or files:
             row = self.store.task_get(tid) if tid else None
             _src = ""
@@ -13721,6 +13735,48 @@ def _ask_times(text: str) -> list[str]:
             if v not in out:
                 out.append(v)
     return out
+
+
+def _named_document_count(title: str, brief: str) -> int:
+    """How many documents the ask named: one unless it says otherwise. The
+    count comes from the ask, never from what a run happened to produce
+    (owner ruling 12-10)."""
+    m = re.search(r"(?i)\b(two|three|four|2|3|4)\s+(?:separate\s+)?"
+                  r"(?:pdfs?|documents?)\b",
+                  f"{title or ''} {brief or ''}")
+    if not m:
+        return 1
+    w = m.group(1).lower()
+    return {"two": 2, "three": 3, "four": 4}.get(w) or int(w)
+
+
+def _cover_from_rows(raw) -> str:
+    """The covering sentence, composed from the document's own rows: how
+    many, which flight and departure, and the fare when the row carries
+    one. The worker's account of what it did is an input to the document,
+    never the message: live 12-10 a covering message described a flight
+    that was in neither artefact, and the same head produced an accurate
+    one on the adjacent run."""
+    try:
+        rows = json.loads(raw or "[]")
+    except Exception:
+        return ""
+    if not isinstance(rows, list) or not rows:
+        return ""
+    bits = []
+    for r in rows[:3]:
+        try:
+            dep = f"{int(r['dep']) // 60:02d}:{int(r['dep']) % 60:02d}"
+            bits.append(f"{r['flight']} at {dep} (Rs {int(r['fare']):,})")
+        except Exception:
+            continue
+    if not bits:
+        return ""
+    n = len(rows)
+    head = ("One flight in the file" if n == 1
+            else f"{n} flights in the file")
+    tail = "." if n <= 3 else ", and more."
+    return f"{head}: " + "; ".join(bits) + tail
 
 
 def _ask_hour_mismatch(body: str, asks: list[str]) -> str:

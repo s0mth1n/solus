@@ -2395,6 +2395,16 @@ def _pdf(args, ctx, app):
     path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
     # the reroot may point into a scratch folder nothing created yet
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        # the rows this document carries, for the covering sentence the
+        # owner reads: the message describes the document, not the run
+        _tid0 = getattr(ctx, "task_id", None)
+        if _tid0 and getattr(ctx, "store", None):
+            from .agent import _rows as _rws0
+            ctx.store.kv_set(f"doc_rows:{_tid0}",
+                             json.dumps(_rws0(args["body"])[:12]))
+    except Exception:
+        pass
     from . import docgen    # lazy: fpdf2/Pillow are optional on-device
     docgen.build_pdf(args["title"], args["body"], path,
                      pick=args.get("pick") or None,

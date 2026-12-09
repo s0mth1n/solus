@@ -8384,3 +8384,30 @@ def test_one_ask_delivers_one_artefact(tmp_path):
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert len(docs) == 1, app.tg.sent
     assert str(docs[0]).endswith(".pdf"), docs
+
+
+def test_the_covering_sentence_comes_from_the_documents_rows(tmp_path):
+    """Live 12-10 (AF3): the covering message described a flight that was
+    in neither the pdf nor the notes. The message is generated from the
+    rows the document carries, never from the worker's account."""
+    from solus.agent import _cover_from_rows
+    import json as _j
+    rows = [{"flight": "6E 6431", "dep": 545, "arr": 675, "fare": 7219},
+            {"flight": "AI 806", "dep": 525, "arr": 655, "fare": 8097}]
+    line = _cover_from_rows(_j.dumps(rows))
+    assert "2 flights in the file" in line
+    assert "6E 6431 at 09:05 (Rs 7,219)" in line, line
+    assert "AI 806 at 08:45 (Rs 8,097)" in line, line
+    assert _cover_from_rows("[]") == ""
+    assert _cover_from_rows("not json") == ""
+    one = _cover_from_rows(_j.dumps(rows[:1]))
+    assert one.startswith("One flight in the file"), one
+
+
+def test_the_ask_names_how_many_documents_there_are():
+    """Owner ruling 12-10: the count comes from the ask, never from what a
+    run happened to produce."""
+    from solus.agent import _named_document_count
+    assert _named_document_count("flight PDF", "flights, send me two PDFs") == 2
+    assert _named_document_count("Flights Pune Delhi", "a pdf please") == 1
+    assert _named_document_count("", "three documents, one per airline") == 3
