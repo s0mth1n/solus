@@ -1228,3 +1228,19 @@ def test_doubled_word_collapse_is_narrow():
     assert _clean_visible("PostgreSQL PostgreSQL is a database.") == "PostgreSQL is a database."
     assert _clean_visible("It was very very good.") == "It was very very good."
     assert _clean_visible('He said "Hello Hello" twice.') == 'He said "Hello Hello" twice.'
+
+
+def test_summary_file_is_delivered_tables_flatten_titles_trim_asof_real(tmp_path):
+    from solus.agent import _text_ok, _wants_file, _flatten_tables, _clean_title
+    ask = "research the 3 best free hosted llm apis and write me a one page summary file"
+    assert _text_ok(ask) and _wants_file("t", ask)
+    assert not _text_ok("write me a pdf file")
+    tbl = "| Plan | Price |\n|---|---|\n| Sync | $4/mo |\n| Std | $8/mo |"
+    out = _flatten_tables(tbl)
+    assert "|" not in out and "Plan: Sync; Price: $4/mo" in out
+    assert not _clean_title("3 best free hosted llm apis and write").endswith("write")
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    app._searched_this_turn = True
+    o = app._back_price_asof("Sync is $4 a month, as of late 2026.")
+    srv.stop()
+    assert "late 2026" not in o and "as of" in o

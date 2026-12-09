@@ -3449,7 +3449,7 @@ class Solus:
             line = ""
             self.trace("error_text_dropped", id=tid)
         trow = self.store.task_get(tid) if tid else None
-        allow = bool(trow and _TEXT_OK.search(
+        allow = bool(trow and _text_ok(
             f"{trow['title']} {trow['brief'] or ''}"))
         files = [p for p in _unique_files(res["files"])
                  if p and not _internal_artifact(p, allow)]
@@ -7360,9 +7360,10 @@ class Solus:
             if _DID_ASK.match(u["content"] or ""):
                 continue
             ans = _clean_visible((a["content"] or "").strip())
-            ans = _cut_sentence(re.split(r"(?<=[.!?])\s", ans)[0], 100)
-            lines.append("you asked \"" + _clip(_flip_pronouns(
-                (u["content"] or "").strip()), 50) + "\" - " + (ans or "answered"))
+            first = re.split(r"(?<=[.!?])\s", ans)[0] if ans else ""
+            ans = first if 0 < len(first) <= 100 else "answered"
+            lines.append("you asked \"" + _cut_sentence(
+                (u["content"] or "").strip(), 60).rstrip(".") + "\" - " + ans)
             oldest = min(oldest, float(u["ts"] or now))
         try:
             acts = db.execute(
@@ -7626,6 +7627,10 @@ class Solus:
         date (live 12-09: front-path price answers had none)."""
         if not reply or not getattr(self, "_searched_this_turn", False):
             return reply
+        real = self._local_now().strftime("%-d %b %Y")
+        reply = re.sub(r"(?i)\bas of (?:(?:late|early|mid|around)\s+)?"
+                       r"(?:20\d\d|this year|today|now|recently)\b",
+                       "as of " + real, reply)
         if "as of" in reply.lower() or not re.search(
                 r"[\u20b9$]\s?\d|\bRs\.?\s?\d|\b(rupees|dollars)\b", reply):
             return reply
@@ -10024,7 +10029,7 @@ class Solus:
             # the brief as first written: retry notes ("a text file is
             # not a PDF") must not turn the ask into a text ask (solus52)
             _b0 = _original_brief(f"{title} {brief}")
-            allow_text = bool(_TEXT_OK.search(_b0))
+            allow_text = bool(_text_ok(_b0))
             delivered = getattr(ctx, "delivered", None) or set()
             real = [f for f in ctx.files
                     if f in delivered or not _internal_artifact(f, allow_text)]
@@ -10321,7 +10326,7 @@ class Solus:
                 _files = [f for f in _files if f.lower().endswith(".pdf")]
             if not _files and _fileask:
                 _files = self._task_scratch_files(
-                    task_id, bool(_TEXT_OK.search(_b)
+                    task_id, bool(_text_ok(_b)
                                   or _OUT_PATH_ASK.search(_b)))
             if _files and not getattr(ctx, "multi", False) \
                     and _fileask \
@@ -11842,7 +11847,7 @@ def _clean_visible(text: str) -> str:
     paths run instead of sending it to the owner."""
     if is_void_text(text):
         return ""
-    text = _second_person(strip_placeholders(text).rstrip())
+    text = _flatten_tables(_second_person(strip_placeholders(text).rstrip()))
     # a pasted "Task: ..." echo is the worker's brief, not a result
     text = re.sub(r"(?im)^\s*task:[^\n]*\n+", "", text)
     # "PostgreSQL PostgreSQL is ..." - a word said twice in a row
@@ -11976,7 +11981,18 @@ _INTERNAL_NAME = re.compile(
     r"plan|progress)[_-]?(task)?[_-]?\d*\.(txt|log|md|json|tmp)$", re.I)
 
 
-_TEXT_OK = re.compile(r"\b(txt|text file|markdown|json|csv|\.md)\b", re.I)
+_TEXT_OK_RE = re.compile(r"\b(txt|text file|markdown|json|csv|\.md)\b", re.I)
+_TEXT_OK = _TEXT_OK_RE
+
+
+def _text_ok(b: str) -> bool:
+    """A plain-text deliverable is fine when he named one, or asked for
+    "a summary file" without naming a document format."""
+    b = b or ""
+    if _TEXT_OK_RE.search(b):
+        return True
+    return bool(re.search(r"(?i)\bfile\b", b) and not re.search(
+        r"(?i)\b(pdf|docx?|document|spreadsheet|xlsx|slides?|deck)\b", b))
 _MULTI_FILES = re.compile(
     r"\b(separate|several|multiple|two|three|four|five|each)\b.{0,30}"
     r"\b(pdfs?|files?|documents?)\b", re.I)
@@ -12001,7 +12017,10 @@ _OUT_PATH_ASK = re.compile(
 def _wants_file(title: str, brief: str) -> bool:
     """The brief names a file deliverable ('to a text file', 'save as a
     csv'): a done with no file at all is a failure, not a delivery."""
-    return bool(_FILE_ASK.search(f"{title} {brief}"))
+    t = f"{title} {brief}"
+    return bool(_FILE_ASK.search(t) or re.search(
+        r"(?i)\b(write|make|create|save|give|send|put)\b[^.?!\n]{0,40}"
+        r"\bfile\b", t))
 
 
 _RESEARCH_ASK = re.compile(
@@ -12656,8 +12675,32 @@ _DANGLING = re.compile(
 
 
 _DANGLE = re.compile(
-    r"(?i)[\s,;:-]+(a|an|the|one|of|to|and|or|for|with|me|my|in|on|as|"
+    r"(?i)[\s,;:-]+(write|make|create|save|build|draft|put|give|send|a|an|"
+    r"the|one|of|to|and|or|for|with|me|my|in|on|as|"
     r"into|about|that|which|some|up|\d+)$")
+
+
+def _flatten_tables(text: str) -> str:
+    """Chat shows a markdown pipe table as raw pipes: one line per row."""
+    if not text or text.count("|") < 4:
+        return text
+    out, head = [], None
+    for ln in text.split("\n"):
+        st = ln.strip()
+        if st.startswith("|") and st.count("|") >= 3:
+            cells = [c.strip() for c in st.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+                continue
+            if head is None:
+                head = cells
+                continue
+            pairs = [f"{h}: {c}" if h else c for h, c in zip(head, cells)
+                     if c]
+            out.append("- " + "; ".join(pairs))
+        else:
+            head = None
+            out.append(ln)
+    return "\n".join(out)
 
 
 def _clean_title(title: str) -> str:
