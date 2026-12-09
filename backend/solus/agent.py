@@ -13940,6 +13940,69 @@ def _label_outside(line: str) -> str:
     return line.rstrip() + " (outside the hour asked for)"
 
 
+_SRC_TOKEN = re.compile(r"\b([a-z0-9][a-z0-9-]{1,30}\.(?:com|in|org|net|co|io))\b",
+                        re.I)
+_SRC_INDEX = re.compile(r"\[\s*(\d{1,2})\s*\]|\^(\d{1,2})\b")
+
+
+def _row_source(line: str, sources: list) -> str:
+    """The source a row names for itself, or "". A row's figure is
+    attributed where the figure is, not by the document's top-level
+    citation: "the document cites happyfares" is not "this fare came from
+    happyfares" (live 12-10, AH2)."""
+    for m in _SRC_TOKEN.finditer(line or ""):
+        tok = m.group(1).lower()
+        for src in sources or []:
+            if tok in str(src).lower():
+                return str(src)
+        return tok                       # a domain that is not cited at all
+    m = _SRC_INDEX.search(line or "")
+    if m:
+        try:
+            i = int(m.group(1) or m.group(2)) - 1
+        except (TypeError, ValueError):
+            return ""
+        if 0 <= i < len(sources or []):
+            return str(sources[i])
+    for src in sources or []:
+        low = str(src).lower()
+        name = low.split("/")[2].split(".")[0] if "://" in low else ""
+        if name and name in (line or "").lower():
+            return str(src)
+    return ""
+
+
+def _fare_provenance(body: str, sources: list) -> tuple:
+    """(body with each fare attributed or marked, unattributed count, not
+    cited count). A fare is the number he acts on, so it names the source
+    that carries it; a fare with no source of its own says it is
+    unattributed rather than borrowing the document's citation."""
+    out, na, nn = [], 0, 0
+    for ln in (body or "").splitlines():
+        if _row_shaped(ln) and _row_fare(ln):
+            src = _row_source(ln, sources)
+            if not src:
+                na += 1
+                ln = _mark_cell(ln, " (unattributed)")
+            elif not any(str(s) == src for s in (sources or [])):
+                nn += 1
+                ln = _mark_cell(ln, " (source not cited)")
+        out.append(ln)
+    return "\n".join(out), na, nn
+
+
+def _mark_cell(line: str, mark: str) -> str:
+    """The mark goes in the cell that holds the fare, so the table keeps
+    its shape and the reader sees which number is unsupported."""
+    cells = line.split("|")
+    if len(cells) >= 3:
+        for i in range(len(cells) - 1, 0, -1):
+            if _row_fare(cells[i]):
+                cells[i] = cells[i].rstrip() + mark + " "
+                return "|".join(cells)
+    return line.rstrip() + mark
+
+
 _WINDOW_CLAIM = re.compile(
     r"(?i)\bno (?:flight|row|option)s?\b[^.!?\n]{0,90}?"
     r"\bwithin\s+\d+\s*minutes\b[^.!?\n]{0,140}")
@@ -13957,9 +14020,20 @@ def _false_window_claims(body: str, asks: list[str]) -> tuple:
     if win is None:
         return body, 0
     lo, hi = win
-    rows = _doc_rows(body)
-    if not any(lo <= int(r.get("dep") if r.get("dep") is not None else -1) <= hi
-               for r in rows):
+    # read generously here: this guard asks whether the claim is true of
+    # anything under it, so a line the row reader does not recognise as a
+    # row still counts. A numbered list item ("1. QP1802 09:10 11:15") is
+    # not a row to _row_shaped, and a claim checked only against recognised
+    # rows passes over exactly the table the reader can see (live 12-10)
+    inside = 0
+    for ln in (body or "").splitlines():
+        if _WINDOW_CLAIM.search(ln):
+            continue
+        for h, mi in _ROW_TIME.findall(ln):
+            if lo <= int(h) * 60 + int(mi) <= hi:
+                inside += 1
+                break
+    if not inside:
         return body, 0
     out, n = [], 0
     for ln in (body or "").splitlines():

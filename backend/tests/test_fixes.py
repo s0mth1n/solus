@@ -8650,3 +8650,34 @@ def test_a_window_sentence_must_be_true_of_its_own_rows():
            "what you asked for.")
     out2, n2 = _false_window_claims(far, asks)
     assert n2 == 0 and "No flight below" in out2, out2
+    # a numbered list is not a row to the row reader, and the claim is
+    # still checked against it
+    listed = ("1. QP1802 09:10 to 11:15\n2. 6E6861 09:15 to 11:30\n\n"
+              "No flight below departs within 90 minutes of 9 AM, which is "
+              "what you asked for.")
+    out3, n3 = _false_window_claims(listed, asks)
+    assert n3 == 1 and "No flight below" not in out3, out3
+
+
+def test_a_fare_names_the_source_that_carries_it():
+    """AH2: happyfares was the primary citation and carries no prices,
+    while three fares appeared under it and one was unmarked, so the
+    unmarked one read as verified. Attribution is a per-cell property:
+    the document's citation is not evidence for a number."""
+    from solus.agent import _fare_provenance
+    srcs = ["https://www.happyfares.in/pune-delhi",
+            "https://www.ixigo.com/flights/pune-new_delhi"]
+    body = ("| QP1802 | 08:50 | 11:15 | 2h 25m | 9,454 |\n"
+            "| 6E6861 | 08:40 | 10:50 | 2h 10m | ~10,500 | ixigo |\n"
+            "| AI1838 | 08:45 | 11:10 | 2h 25m | 10,579 | "
+            "makemytrip.com |")
+    out, a, n = _fare_provenance(body, srcs)
+    assert a == 1 and n == 1, (a, n, out)
+    assert "9,454 | (unattributed)" in out, out
+    assert "makemytrip.com | (source not cited)" in out, out
+    # the row that names a cited source keeps its fare untouched, and no
+    # row gained or lost a cell
+    assert "| ~10,500 | ixigo |" in out, out
+    before = [ln.count("|") for ln in body.splitlines()]
+    after = [ln.count("|") for ln in out.splitlines()]
+    assert before == after, out

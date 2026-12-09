@@ -2353,6 +2353,13 @@ def _pdf(args, ctx, app):
         # the sentence goes once, in the note, not in twenty cells: a
         # silent page must not turn the table into a wall of the same words
         _marks.append(_nsnote)
+    from .agent import _fare_provenance as _faresrc
+    body, _na, _nn = _faresrc(body, list(args.get("sources") or []))
+    if _na or _nn:
+        # a fare names the source that carries it, in its own row: the
+        # document's citation is not evidence for a cell (live 12-10, AH2)
+        ctx.trace("fare_provenance", unattributed=_na, not_cited=_nn)
+        args = dict(args, body=body)
     body, _nrel = _norel(body)
     if _nrel:
         # a countdown scraped off a page is not a schedule: it goes stale
