@@ -2021,6 +2021,18 @@ def test_a_tool_failure_note_never_carries_an_instruction(tmp_path):
     assert _owner_safe_failure(bad) == "no time given", _owner_safe_failure(bad)
     assert "ask him" not in _owner_safe_failure(bad)
     assert not _owner_safe_failure("error: could not read the time.").endswith(".")
+    # a dash or a semicolon that carries a real reason comes through whole
+    for real in ("error: could not write file - permission denied",
+                 "error: timed out; retried once",
+                 "error: no such file - ask him for the path"):
+        out = _owner_safe_failure(real)
+        assert out and "ask him" not in out
+        if "write file" in real:
+            assert out == "could not write file - permission denied", out
+        if "timed out" in real:
+            assert out == "timed out; retried once", out
+        if "no such file" in real:
+            assert out == "no such file", out
     app, srv = make_app(tmp_path, {"front": [{"content": "What time on "
                                                          "Friday?"}]})
     app._approved_tool_failure = bad
@@ -2034,3 +2046,31 @@ def test_a_tool_failure_note_never_carries_an_instruction(tmp_path):
     srv.stop()
     sent = " ".join(_texts(app))
     assert "ask him" not in sent and ".." not in sent, sent
+
+
+def test_a_question_about_a_stored_day_is_answered_from_memory(tmp_path):
+    """Dogfood 12-09: "what day is the delhi flight" launched a research
+    essay with invented routes and prices."""
+    app = _drive(tmp_path, ["the tablecraft shoot is on monday"], "dayq")
+    app.store.remember("fact", "the delhi flight is on Monday 14 Dec 2026",
+                       source="chat", log_action=False)
+
+    async def go():
+        await app.handle({"text": "what day is the delhi flight",
+                          "message_id": 1})
+        await asyncio.sleep(0.4)
+
+    run(go())
+    sent = " ".join(_texts(app))
+    assert "Monday 14 Dec 2026" in sent, sent
+    assert not app.store.tasks(), "a day question started a job"
+    # nothing stored for the subject: say so, still no job
+    async def go2():
+        await app.handle({"text": "what day is the pune flight",
+                          "message_id": 1})
+        await asyncio.sleep(0.4)
+
+    run(go2())
+    sent2 = " ".join(_texts(app))
+    assert "don't have a day stored" in sent2.lower(), sent2
+    assert not app.store.tasks()

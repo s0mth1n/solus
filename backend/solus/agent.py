@@ -5500,6 +5500,21 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        if isinstance(text, str) and _DAY_QUESTION.match(text or ""):
+            _subj = (_DAY_QUESTION.match(text).group(1) or "").strip(" ?.!,")
+            if _subj.lower() not in ("it", "today", "it today", "the day") \
+                    and not re.search(r"(?i)\b(?:day|date|time)\b", _subj):
+                mid = item.get("message_id")
+                row = _stored_day_row(self.store, _subj)
+                out = (f"You told me {row}." if row else
+                       f"I don't have a day stored for {_subj}. Tell me the "
+                       "day and I'll note it.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self.tg.send(out, reply_to=mid)
+                self.trace("day_question_plain", found=bool(row),
+                           subj=_subj[:40])
+                return True
         if isinstance(text, str) and _book_order_ask(text):
             # a booking or ordering ask is an action ask: one short
             # question, never a research essay with an invented venue
@@ -14353,23 +14368,62 @@ def _pure_day_statement(text: str) -> bool:
     return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t))
 
 
+_INSTRUCTION_START = re.compile(
+    r"(?i)^\s*(?:ask\s+him|tell\s+him|say\s+(?:that|it|this)\b|"
+    r"use\s+(?:this|that|the)\b|don'?t\s+guess|do not\s+guess|"
+    r"never\s+guess|make\s+sure|remember\s+to|try\s+again|retry\b)")
 _INTERNAL_NOTE = re.compile(
-    r"(?i)\b(?:ask him|tell him|don'?t guess|do not guess|use this|"
-    r"call the tool|the owner|he wants|prompt|re-?run the)\b")
+    r"(?i)\b(?:ask\s+him|tell\s+him|don'?t\s+guess|do not\s+guess|"
+    r"never\s+guess)\b")
 
 
 def _owner_safe_failure(failed: str) -> str:
     """A tool failure as he should read it: the reason only. An
     instruction to the agent lives after a dash or a semicolon and never
     reaches him (dogfood 12-09: "no time given - ask him what time, don't
-    guess one.." was printed to him)."""
+    guess one.." was printed to him). A dash or semicolon that carries a
+    real reason is left alone: "could not write file - permission denied"
+    and "timed out; retried once" both come through whole."""
     t = re.sub(r"(?i)^\s*error:\s*", "", (failed or "").strip())
-    for sep in (" - ", " \u2014 ", "; "):
+    for sep in (" - ", " \u2013 ", " \u2014 ", "; "):
         if sep in t:
-            t = t.split(sep, 1)[0]
-    if _INTERNAL_NOTE.search(t):
-        return ""
+            head, _, tail = t.partition(sep)
+            if _INSTRUCTION_START.match(tail):
+                t = head
+    m = _INTERNAL_NOTE.search(t)
+    if m:
+        t = t[:m.start()].rstrip(" ,-;:")
     return t.strip().rstrip(".")
+
+
+_DAY_QUESTION = re.compile(
+    r"(?i)^\s*what\s+(?:day|date)\s+(?:is|was|will|does)\s+"
+    r"(.+?)\s*[?.!]*$")
+
+
+def _stored_day_row(store, subject: str) -> str:
+    """The one live row about this subject that names a day or a date, if
+    there is one. A question about a day he mentioned is answered from
+    memory, never by a research job (dogfood 12-09: "what day is the delhi
+    flight" produced flight options for an origin he never gave)."""
+    words = [w for w in re.findall(r"[a-z0-9]+", (subject or "").lower())
+             if len(w) > 2]
+    if not words:
+        return ""
+    try:
+        rows = store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL"
+            " ORDER BY id DESC LIMIT 200").fetchall()
+    except Exception:
+        return ""
+    for r in rows:
+        body = r["text"] or ""
+        low = body.lower()
+        if not (_DAY_ANY.search(low) or _DATE_ANY.search(low)):
+            continue
+        if all(w in re.findall(r"[a-z0-9]+", low) for w in words):
+            return body.strip().rstrip(" .")
+    return ""
 
 
 def _day_fact_duplicate(store, fact: str) -> bool:
