@@ -9906,12 +9906,17 @@ def _parse_when(when: str, tz: str):
             if due <= time.time():
                 due += 7 * 86400
             return None, due, None
-    m = re.match(r"(?:at\s+)?(\d{1,2})[:.h](\d{2})\s*(am|pm)?$", w)
-    if m:
+    # one-off clock time: 'at 6pm', '18:30', '6.30 pm'. Minutes may be
+    # missing ONLY with am/pm - bare '6' is not a time. 'at 6pm' used
+    # to fall through to the error, and the model's retry then picked
+    # the error's 'daily' example: a one-off ask became a daily cron
+    # (captest12, parent dogfood 12-09)
+    m = re.match(r"(?:at\s+)?(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?$", w)
+    if m and (m.group(2) or m.group(3)):
         hh = int(m.group(1)) % 24
         if m.group(3) == "pm" and hh < 12:
             hh += 12
-        mm = int(m.group(2))
+        mm = int(m.group(2) or 0)
         now = time.localtime()
         due = time.mktime((now.tm_year, now.tm_mon, now.tm_mday,
                            hh, mm, 0, 0, 0, -1))

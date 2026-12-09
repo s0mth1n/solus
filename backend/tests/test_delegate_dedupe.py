@@ -226,3 +226,15 @@ def test_collapsed_draft_gets_its_line_breaks_back(tmp_path):
     assert _reflow_draft("Tokyo.") == "Tokyo."
     chat = "The subject: field of your mail already says Invoice."
     assert _reflow_draft(chat) == chat
+
+
+def test_at_6pm_is_a_one_off_not_a_daily(tmp_path):
+    """Captest12: 'remind me at 6pm' became a DAILY reminder - 'at 6pm'
+    did not parse (minutes were required), and the model's retry took
+    the error message's 'daily 08:00' example literally."""
+    from solus.agent import _parse_when
+    for w in ("at 6pm", "6pm", "6.30 pm", "18:30"):
+        every, due, cron = _parse_when(w, "Asia/Calcutta")
+        assert every is None and cron is None and due, w
+    for w in ("6", "at 6"):
+        assert _parse_when(w, "Asia/Calcutta") is None, w
