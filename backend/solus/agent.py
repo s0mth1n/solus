@@ -10170,11 +10170,19 @@ class Solus:
                 if gaps:
                     text = f"{text.rstrip()} (unconfirmed: " \
                            f"{', '.join(gaps[:6])})"
-                if srcs and all(_AGGREGATOR_HINT.search(u) for u in srcs) \
-                        and "unverified" not in text.lower():
-                    text = (f"{text.rstrip()} (Limits are unverified: only "
-                            "third-party roundups were reachable, not the "
-                            "provider's own docs.)")
+                _agg = bool(srcs) and all(_AGGREGATOR_HINT.search(u)
+                                          for u in srcs)
+                if _agg and "unverified" not in text.lower():
+                    if _FIGURE_NOTE.search(text):
+                        # B1/B5 (captest16): a research answer quoted
+                        # numbers with no word on what was not verified
+                        text = (f"{text.rstrip()} (Those figures come from "
+                                "third-party roundups, not the provider's "
+                                "own docs, so treat them as unverified.)")
+                    else:
+                        text = (f"{text.rstrip()} (Limits are unverified: "
+                                "only third-party roundups were reachable, "
+                                "not the provider's own docs.)")
                 if srcs and re.search(
                         r"[\u20b9$]\s?\d|\bRs\.?\s?\d|\b(rupees|dollars)\b",
                         text) and "as of" not in text.lower():
@@ -11581,6 +11589,10 @@ _REC_BRIEF = (
     "come from the provider's own docs or pricing page, never from a "
     "roundup blog or aggregator: if you could only reach aggregators, "
     "state the limits as unverified.")
+_FIGURE_NOTE = re.compile(
+    r"(?i)([$₹]\s?\d|\d[\d,]*\s?(?:%|k\b|m\b|b\b|gb|mb|tb|ms\b|"
+    r"requests|tokens|calls|users|queries|images|characters|words|"
+    r"per (?:day|month|minute|second|hour|week)|a (?:day|month|minute)))")
 _AGGREGATOR_HINT = re.compile(
     r"(?i)(medium\.com|dev\.to|reddit\.com|substack|blogspot|wordpress|"
     r"github\.com/.*(awesome|free-llm)|free-?llm|top-?\d+|best-?free|"
@@ -11974,6 +11986,8 @@ def _origin_ok(cur: str, row) -> bool:
 _DELIVERABLE = re.compile(
     r"\bas an? (pdf|doc|file|table|list|sheet)\b|\bcompare\b.+\band\b",
     re.I)
+_BOOKKEEPING = ("scratch", "tmp", "temp", "log", "debug", "blocked",
+                "blocker", "reason", "status", "task")
 _INTERNAL_NAME = re.compile(
     r"^(report|task|notes?|scratch|tmp|temp|log|debug|summary|output|draft|"
     r"plan|progress)[_-]?(task)?[_-]?\d*\.(txt|log|md|json|tmp)$", re.I)
@@ -12342,19 +12356,21 @@ def _wants_pdf(title: str, brief: str) -> bool:
 
 def _internal_artifact(path: str, allow_text: bool = False) -> bool:
     """Scratch and report files the worker writes for itself are never
-    sent; only what the owner asked for is."""
+    sent; only what the owner asked for is. A file he asked for is not
+    the worker's bookkeeping just because it was named summary.txt
+    (dogfood 12-09: "a one page summary file")."""
     base = os.path.basename(path)
     low = base.lower()
-    asked_name = allow_text and re.match(r"(?i)(report|notes?)[_-]?\d*\.", base)
-    if base.startswith((".", "~")) or (_INTERNAL_NAME.match(base)
-                                       and not asked_name):
+    if base.startswith((".", "~")):
         return True
-    if re.search(r"(^|[_-])(report|notes?|scratch|tmp|log|debug)([_-]|\.)|"
-                 r"task[_-]?\d+", low):
+    m = re.match(r"([a-z]+)", low)
+    stem = m.group(1) if m else ""
+    if _INTERNAL_NAME.match(base):
+        return not allow_text or stem in _BOOKKEEPING
+    if re.search(r"(^|[_-])(report|notes?|scratch|tmp|log|debug|blocked|"
+                 r"blocker|reason|status)([_-]|\.)|task[_-]?\d+", low):
         # a text file the owner asked for by name may be called notes.txt
-        if not (allow_text and re.search(r"(^|[_-])(report|notes?)([_-]|\.)",
-                                         low)):
-            return True
+        return not (allow_text and stem in ("report", "notes", "note"))
     if low.endswith((".log", ".tmp")):
         return True
     return low.endswith((".txt", ".json", ".md")) and not allow_text

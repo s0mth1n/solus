@@ -1257,3 +1257,14 @@ def test_file_ask_with_no_file_pastes_content_never_relays_created():
     assert st == "failed" and out == "no file was produced"
     st, out = _file_fallback("done")
     assert st == "failed"
+
+
+def test_roundup_figures_get_an_unverified_note_and_block_note_is_never_sent():
+    from solus.agent import _FIGURE_NOTE, _internal_artifact
+    assert _FIGURE_NOTE.search("1,000 requests per day on the free tier")
+    assert _FIGURE_NOTE.search("starts at $4 a month")
+    assert not _FIGURE_NOTE.search("Groq is the fastest one here")
+    assert _internal_artifact("/data/out/w1/BLOCKED_reason.txt", True)
+    assert _internal_artifact("/data/out/w1/blocked-reason.md", True)
+    assert not _internal_artifact("/data/out/w1/summary.txt", True)
+    assert not _internal_artifact("/data/out/w1/3-best-free-apis.txt", True)
