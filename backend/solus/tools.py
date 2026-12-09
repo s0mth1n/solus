@@ -1078,7 +1078,9 @@ def _write_file(args, ctx, app):
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     ctx.files.append(path)
-    return f"wrote {path}"
+    # the model quotes tool results: never hand it a host path to repeat
+    rel_out = os.path.relpath(path, ctx.data_path(".")).replace(os.sep, "/")
+    return f"wrote {rel_out}"
 
 
 def _list_shared(base: str) -> str:

@@ -411,6 +411,8 @@ class Solus:
         netpolicy.configure(getattr(cfg, "net_allow", None),
                             getattr(cfg, "net_deny", None))
         _secrets.configure(cfg.data_dir)
+        from . import visible as _vis
+        _vis.set_data_dir(cfg.data_dir)
         self.store = store
         self.llm = llm
         try:

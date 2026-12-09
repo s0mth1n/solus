@@ -10,9 +10,21 @@ _TASK_ID = re.compile(r"\b[Tt]ask\s+#\d+\b")
 _WATCH_ID = re.compile(r"\b[Ww]atch\s+#\d+\b")
 _BARE_ID = re.compile(r"(?<![\w&/])#\d+\b[ \t]*")
 
+_DATA_DIR = ""
+
+
+def set_data_dir(path: str) -> None:
+    """The host path owner-visible text must never carry (D916): replies
+    are chat answers, and /home/sandbox/... or /tmp/... in them reads as
+    a machine, not an assistant."""
+    global _DATA_DIR
+    _DATA_DIR = (path or "").rstrip("/")
+
 
 def scrub_ids(text: str) -> str:
     """'#34', 'task #34' and '(#34)' never reach the owner."""
+    if text and _DATA_DIR and _DATA_DIR in text:
+        text = text.replace(_DATA_DIR + "/", "").replace(_DATA_DIR, "")
     if text and "no network" in text:
         # the shell sandbox's internal tag: the model quotes it verbatim
         text = re.sub(r"\s*[\(\[]no network[\)\]]", "", text)

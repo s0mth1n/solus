@@ -19,7 +19,8 @@ def run(c):
 def mk(tmp_path):
     a = object.__new__(Solus)
     a.store = Store(str(tmp_path))
-    a.cfg = SimpleNamespace(timezone="UTC", worker_timeout=600)
+    a.cfg = SimpleNamespace(timezone="UTC", worker_process_mode="off",
+                               worker_timeout=600)
     a.workers = {}
     a._waiting = set()
     a._progress = {}
@@ -435,7 +436,8 @@ def test_worker_does_not_overwrite_a_cancelled_row(tmp_path):
 
 def test_cancelled_row_stays_cancelled_after_worker_timeout(tmp_path):
     a = mk(tmp_path)
-    a.cfg = SimpleNamespace(timezone="UTC", worker_timeout=0.2)
+    a.cfg = SimpleNamespace(timezone="UTC", worker_process_mode="off",
+                               worker_timeout=0.2)
     a.semaphore = asyncio.Semaphore(2)
     a._worker_started = set()
     a.phone = None
@@ -460,7 +462,8 @@ def test_cancelled_row_stays_cancelled_after_worker_timeout(tmp_path):
 
 def _timeout_agent(tmp_path):
     a = mk(tmp_path)
-    a.cfg = SimpleNamespace(timezone="UTC", worker_timeout=1)
+    a.cfg = SimpleNamespace(timezone="UTC", worker_process_mode="off",
+                               worker_timeout=1)
     a.semaphore = asyncio.Semaphore(1)
     a._worker_started = set()
     a.phone = None

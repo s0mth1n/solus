@@ -344,3 +344,25 @@ def test_step_cap_on_research_ask_stays_failed(tmp_path):
     assert status == "failed", (status, text)
     assert "ran out of steps" in text
     srv.stop()
+
+
+def test_write_file_result_never_carries_a_host_path(tmp_path):
+    """D916: the model quotes tool results, so write_file answers with a
+    data-root-relative path and the visible layer strips the data dir
+    from anything the owner can read."""
+    from solus import visible
+    script = {"worker": [{"content": "?"}]}
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("t", "b")
+    from solus.tools import ToolContext
+    ctx = ToolContext(cfg=app.cfg, store=app.store)
+    ctx.task_id, ctx.is_worker = tid, True
+    from solus import tools as tmod
+    out = tmod._write_file({"path": "notes.txt", "content": "X"}, ctx, app)
+    assert str(tmp_path) not in out, out
+    assert out == f"wrote out/w{tid}/notes.txt", out
+    visible.set_data_dir(str(tmp_path))
+    assert visible.scrub_ids(
+        f"saved to {tmp_path}/out/w{tid}/notes.txt now") == \
+        f"saved to out/w{tid}/notes.txt now"
+    srv.stop()
