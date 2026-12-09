@@ -3546,6 +3546,8 @@ class Solus:
                 pass
             self.store.add_message(CHAT_SESSION, "assistant", line)
             await self.tg.send(line, reply_to=origin)
+        for _p in files:
+            self._ground_deliverable(_p, tid)
         await self._deliver_files(files, origin)
         # big finish (delivered files) gets 🎉, a plain finish 💯
         self._react_pick(origin, reacts.DONE_BIG if files else reacts.DONE)
@@ -3553,6 +3555,44 @@ class Solus:
             # durable delivery: a crash before this mark means the boot
             # sweep re-delivers the result once
             self.store.task_mark_delivered(tid)
+
+    def _ground_deliverable(self, path: str, task_id) -> None:
+        """A text file the worker wrote gets the same grounding check as
+        the chat reply, inside the file (dogfood 12-09: a delivered
+        summary listed "Gemini 4 Hydrogen", "3.8 Flash" and "Qwen 3.8
+        27B" - names in nothing the job read). A figure or name that
+        appears in no source is named as unverified in the file itself,
+        and a roundup-only run says where its figures came from."""
+        if not path or not str(path).lower().endswith((".txt", ".md", ".csv")):
+            return
+        led = (self.__dict__.get("_ledger_keep") or {}).get(task_id) or []
+        if not led:
+            return
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read(200000)
+        except OSError:
+            return
+        if not text.strip():
+            return
+        gaps, srcs = _ground(text, led)
+        gaps = gaps + [g for g in _name_gaps(text, led) if g not in gaps]
+        notes = []
+        if gaps and "unverified" not in text.lower():
+            notes.append("Unverified: " + ", ".join(gaps[:8])
+                         + " - not found in anything this job read.")
+        if srcs and all(_AGGREGATOR_HINT.search(u) for u in srcs) \
+                and "roundup" not in text.lower():
+            notes.append("These figures come from third-party roundups, "
+                         "not the provider's own docs.")
+        if not notes:
+            return
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write("\n\n" + "\n".join(notes) + "\n")
+        except OSError:
+            return
+        self.trace("deliverable_grounded", id=task_id, gaps=len(gaps))
 
     async def _deliver_files(self, paths, reply_to) -> None:
         """Send finished files: consecutive photos go as one album (Telegram
@@ -7141,6 +7181,20 @@ class Solus:
                     self._delegated_this_turn = True
                     delegated = True
                     reply = ""
+            if not delegated and isinstance(text, str) and not photo_id \
+                    and not direct and _is_page_action_request(text) \
+                    and _denies_capability(reply):
+                # M16 live (12-09): "log into my bank account and tell me
+                # my balance" was refused with no way forward. A login
+                # ask is a job: it ends blocked with the login named and
+                # a way to hand it over.
+                self.trace("page_denial_delegated", text=reply[:60])
+                tid = await self.delegate(_title_from(text), text,
+                                          origin=reply_to)
+                if tid != -1:
+                    self._delegated_this_turn = True
+                    delegated = True
+                    reply = ""
             if _claims_running(reply):
                 if delegated:
                     # a new task started for this very message: the claim
@@ -9863,8 +9917,10 @@ class Solus:
                                       f"{access_slug(n['label'])}\""
                                       " once it is in place and I resume"
                                       " from there."
-                                    + (" Never paste the secret itself in"
-                                       " chat."
+                                    + (" Don't paste it in chat: I open"
+                                       " the site's own sign-in page and"
+                                       " hand over to you to type it there,"
+                                       " or use a login you have saved."
                                        if n["kind"] in ("login", "key")
                                        else "")
                                     + " If you'd rather not grant it, say"

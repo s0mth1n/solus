@@ -1294,3 +1294,41 @@ def test_research_ask_shows_its_milestone_before_the_first_model_turn(tmp_path):
     lines = [t for t in _texts(app) if t.endswith("researching")]
     assert len(lines) == 1, app.tg.sent
     assert _texts(app)[0].endswith("researching"), app.tg.sent
+
+
+def test_a_login_gated_ask_is_a_job_not_a_refusal(tmp_path):
+    """M16 live (12-09): "log into my bank account and tell me my
+    balance" was refused with no way forward."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"content": "I can't log into your bank, I lack the "
+                              "necessary credentials."}],
+        "worker": [{"content": "Blocked: I need the hdfc bank login."}] * 4,
+    })
+
+    async def go():
+        await app.handle({"text": "log into my bank account and tell me "
+                                  "my balance", "message_id": 1})
+        await asyncio.sleep(1)
+
+    run(go())
+    srv.stop()
+    assert app.store.tasks(), "no job started for a login-gated ask"
+    assert not any("lack the necessary" in t.lower() for t in _texts(app))
+
+
+def test_a_delivered_text_file_is_grounded_inside_the_file(tmp_path):
+    """Dogfood 12-09: the summary file listed "Gemini 4 Hydrogen" and
+    "3.8 Flash" - names in nothing the job read - and said nothing."""
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
+    tid = app.store.task_create("free llm apis", "research free llm apis")
+    app._ledger_keep = {tid: [{"text": "Groq free tier: Llama 3.3 70B, "
+                                       "30 requests per minute.",
+                               "place": "https://console.groq.com/docs"}]}
+    f = tmp_path / "summary.txt"
+    f.write_text("1. Groq - Llama 3.3 70B.\n"
+                 "2. Gemini 4 Hydrogen - 3.8 Flash.\n", encoding="utf-8")
+    app._ground_deliverable(str(f), tid)
+    srv.stop()
+    out = f.read_text(encoding="utf-8")
+    assert "Unverified:" in out and "Hydrogen" in out
+    assert "Groq" not in out.split("Unverified:")[1]
