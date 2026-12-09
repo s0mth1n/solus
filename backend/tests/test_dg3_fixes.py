@@ -120,9 +120,12 @@ def test_queued_notice_and_labels_clip_at_a_word_edge(tmp_path):
     run(asyncio.wait_for(go(), timeout=30))
     srv.stop()
     line = next(t for t in _texts(app) if t.startswith("Queued"))
+    # names the queued message AND the running job, each word-edge clipped
+    assert line.startswith(
+        "Queued: check the weather in pune tomorrow. Running: "), line
     assert "subcontinent…" in line, line      # clipped at the word edge
     assert "subcontinent with" not in line, line   # never mid-word
-    assert line.endswith("done."), line
+    assert line.endswith("."), line
 
 
 def test_event_fallback_never_stores_corrections_or_requests(tmp_path):
@@ -255,6 +258,88 @@ def test_idle_stream_is_cut_and_fails_over(tmp_path):
     assert _time.monotonic() - t0 < 14
 
 
+def test_sb4b_queued_quick_question_is_answered(tmp_path):
+    """SB-4b live repro: a one-liner 3s behind a long job got the queued
+    notice and was never answered (no '1989' in history after 14+ min).
+    When the side lane declines (DEFER, or a timeout on a wedged chain),
+    the queued turn must still run and answer when its turn comes."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 15, "content": "essay done"},
+                  {"content": "It fell in 1989."}],
+        "quick": [{"content": "DEFER"}],   # the lane declines: wedged chain
+        "briefs": [{"content": "b"}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 2
+
+    async def go():
+        await app.handle({"text": ESSAY, "message_id": 1})
+        await asyncio.sleep(3)
+        await app.handle({"text": "when did the berlin wall fall",
+                          "message_id": 2})
+        for _ in range(400):
+            if any("1989" in t for t in _texts(app)):
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError(
+                f"queued quick question lost: {_texts(app)}")
+    run(asyncio.wait_for(go(), timeout=60))
+    srv.stop()
+    texts = _texts(app)
+    assert any(t.startswith("Queued:") for t in texts), texts
+
+
+def test_sb4b_parked_turn_surfaces_and_never_lost(tmp_path, monkeypatch):
+    """SB-4b root cause: with every provider cooling, the berlin-wall
+    one-liner parked on a bare QUEUED reaction and said nothing for 14+
+    minutes. A long park names the wait at once; when no model frees up
+    the surfacing note lands; and a parked turn that breaks for another
+    reason becomes a resumable dropped turn, never a silent loss."""
+    import solus.agent as A
+    real_sleep = asyncio.sleep
+
+    async def fast(t, *a, **k):
+        await real_sleep(0)
+    monkeypatch.setattr(A.asyncio, "sleep", fast)
+    app, srv = make_app(tmp_path, {
+        "front": [{"status": 429, "headers": {"Retry-After": "45"}}] * 20,
+        "quick": [{"status": 429, "headers": {"Retry-After": "45"}}] * 4,
+        "memory": [{"content": "NOTHING"}] * 6})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+
+    async def go():
+        await app.handle({"text": "when did the berlin wall fall",
+                          "message_id": 1})
+        for _ in range(200):
+            if any("still rate-limited" in b
+                   for k, b in app.tg.sent if k == "text"):
+                break
+            await real_sleep(0.05)
+        else:
+            raise AssertionError(f"no surfacing note: {app.tg.sent}")
+    run(asyncio.wait_for(go(), timeout=30))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("rate-limited right now" in t for t in texts), texts
+    assert any("still rate-limited" in t for t in texts), texts
+    assert any(m == 1 for m, _ in app.tg.reacts), app.tg.reacts
+
+    # a parked turn that breaks for another reason surfaces resumable
+    app.tg.sent.clear()
+
+    async def boom(*a, **k):
+        raise ValueError("kaboom")
+    monkeypatch.setattr(app, "_front_turn", boom)
+    run(app._queued_retry("when did the berlin wall fall", None, 1))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("say 'retry'" in t for t in texts), texts
+    import json as _json
+    assert _json.loads(app.store.kv_get("dropped_turn"))["text"] == \
+        "when did the berlin wall fall"
+    srv.stop()
+
+
 def test_dg3_two_job_status_reads_straight(tmp_path):
     """Dogfood's exact two-job repro: bitcoin job, +20s 'also check
     what the weather will be in pune tomorrow', +8s 'what are you
@@ -300,4 +385,8 @@ def test_dg3_two_job_status_reads_straight(tmp_path):
     assert not any("nothing" in t.lower() for t in texts), texts
     # exactly the queued notice + the status reply, no third line yet
     assert len(texts) == 2, texts
-    assert texts[0].startswith("Queued your message - still on: "), texts
+    # the notice names the queued message AND the running job
+    assert texts[0].startswith(
+        "Queued: also check what the weather will be in pune tomorrow"), texts
+    assert ". Running: check the current price of bitcoin in usd." \
+           in texts[0], texts

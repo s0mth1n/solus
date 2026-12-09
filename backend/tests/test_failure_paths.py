@@ -283,6 +283,50 @@ def test_permanent_4xx_no_retry_no_cooldown(tmp_path):
     assert "retired" in llm._down_reason.get("p0", "")
 
 
+def test_openrouter_removed_model_benches_a_day(tmp_path):
+    """tinsel-alpha, withdrawn 12-09: OpenRouter's actual removal words
+    must hit the retired bench. 'no longer available' / 'no provider
+    serves' never matched the old mark, so a dead pin was retried every
+    turn."""
+    calls = {"n": 0}
+
+    def h404(req):
+        calls["n"] += 1
+        return httpx.Response(404, json={"error": {"message":
+            "No endpoints found for this model. This model is no longer "
+            "available on OpenRouter: no provider serves this model "
+            "anymore"}})
+    llm = make(tmp_path, [h404, ok("second")])
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert llm._down_until.get("p0", 0) > time.time() + 80000
+    assert "retired" in llm._down_reason.get("p0", "")
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert calls["n"] == 1                  # dead entry never retried
+
+
+def test_daily_cap_429_benches_until_midnight(tmp_path):
+    """OpenRouter's free pool caps at 50 requests/day account-wide: the
+    free-models-per-day 429 is a day cap, not a per-minute blip, so the
+    entry sits out until the UTC-midnight reset instead of retrying
+    every turn."""
+    calls = {"n": 0}
+
+    def hcap(req):
+        calls["n"] += 1
+        return httpx.Response(429, json={"error": {
+            "message": "Rate limit exceeded: free-models-per-day"}})
+    llm = make(tmp_path, [hcap, ok("second")])
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert llm._down_reason.get("p0") == "daily cap, back at UTC midnight"
+    assert llm._down_until.get("p0", 0) > time.time() + 30
+    out = run(llm.chat(MSG))
+    assert out["content"] == "second"
+    assert calls["n"] == 1                  # not retried on the next turn
+
+
 def test_permanent_409_no_cooldown(tmp_path):
     calls = {"n": 0}
 

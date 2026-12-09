@@ -32,39 +32,22 @@ services:
 # cuts it, a run of successes eases it up). Nothing here assumes a vendor limit.
 #
 # ROLE TOPOLOGY (pass 13): the chain order below is the fallback order. The
-# role split is set once in the app's model settings, persisted across
-# restarts:
-#   front chat      -> pin to tinsel-alpha (free, 1M context, tool calling).
-#                      On cooldown the chain below takes over, in order.
+# role split is set once in the model settings, persisted across restarts:
+#   front chat      -> the NIM lightning pool (measured live 12-09: 0.2s to
+#                      first byte, ~2s for a full simple reply). The hedge
+#                      joins the second entry after hedge_delay_s of silence.
 #   workers         -> sub-agent provider: a NIM entry (the 80 RPM pool).
 #   background jobs -> aux routing: memory/title/heartbeat/steering -> NIM.
-# tinsel-alpha is a stealth model: free with no published cap, but it can be
-# withdrawn without notice and its anonymous provider may retain prompts -
-# the NIM pool and the reserves are what make that safe to rely on.
-# Gemini stays out of the chain by owner choice (2026-12-05).
+# OpenRouter's free pool is the last resort: 50 requests/day account-wide,
+# so a day-capped 429 (free-models-per-day) benches it until UTC midnight.
+# A withdrawn model (404 "no provider serves...") benches its entry for the
+# day and the chain walks on - stealth/tinsel-alpha was withdrawn 12-09 and
+# is gone from the chain. Gemini stays out by owner choice (2026-12-05).
 providers:
-  # FRONT (pin in the app): OpenRouter's stealth/tinsel-alpha. Free during
-  # the stealth period, 1M context, reads images too. Reasoning is locked
-  # on, so simple replies take a few seconds - that is normal, not a stall.
-  - name: tinsel-alpha
-    base_url: https://openrouter.ai/api/v1
-    api_key_env: OPENROUTER_API_KEY
-    model: stealth/tinsel-alpha
-    max_tokens: 4096
-    context: 1048576
-    vision: true                           # accepts image input
-    rpm: 0                                 # no published cap; pace is learned
-    cooldown_429: 60
-    timeout: 90                   # whole-call cap, seconds; failover to the
-                                  # next provider beats waiting 3-4 minutes
-    first_byte_timeout: 12        # a server that never starts answering is
-                                  # cut here; mid-stream, this many idle
-                                  # seconds between chunks cuts it too
-
-  # WORKERS + BACKGROUND: NIM two-account pool (~80 RPM combined). 429s
-  # rotate to the other account and cool down per key, honoring Retry-After.
-  # 2+ NIM accounts also auto-scale a CAPPED worker count to total
-  # configured rpm // limits.rpm_per_worker (see limits.workers_max).
+  # FRONT + WORKERS + BACKGROUND: NIM two-account pool (~80 RPM combined).
+  # 429s rotate to the other account and cool down per key, honoring
+  # Retry-After. 2+ NIM accounts also auto-scale a CAPPED worker count to
+  # total configured rpm // limits.rpm_per_worker (see limits.workers_max).
   - name: nim-main                         # 40 RPM/account
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY            # his key
@@ -112,9 +95,15 @@ providers:
     base_url: https://api.z.ai/api/paas/v4 # reasoning model, no RPM cap published
     api_key_env: ZAI_API_KEY
     model: glm-4.5-flash
-    light: true                            # fast lane for simple steps
     max_tokens: 4096                       # reasoning models need 500+
     max_inflight: 2
+  - name: openrouter-free                  # LAST RESORT - free pool, 50 req/day
+    base_url: https://openrouter.ai/api/v1 # account-wide; a day-capped 429
+    api_key_env: OPENROUTER_API_KEY        # benches it until UTC midnight
+    model: openrouter/free                 # auto free pool: works while the
+    context: 131072                        # named :free slugs are day-capped
+    rpm: 16                                # (measured live 12-09)
+    rpd: 48
 
   # INACTIVE for now: kept for later, disabled by config (enabled: false).
   # Flip to true and set the key to re-enable; the chain walks them in order.
@@ -125,14 +114,6 @@ providers:
     model: glm-4.7-flash
     max_tokens: 4096
     max_inflight: 1
-  - name: openrouter-free                  # free: 20 RPM, 50 req/day
-    enabled: false
-    base_url: https://openrouter.ai/api/v1
-    api_key_env: OPENROUTER_API_KEY
-    model: meta-llama/llama-3.3-70b-instruct:free
-    context: 131072
-    rpm: 16
-    rpd: 48
   - name: kilo-free                        # anonymous :free, 200 req/hour per IP
     enabled: false
     base_url: https://ai-gateway.kilo.ai/api/v1

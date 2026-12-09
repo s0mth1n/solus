@@ -81,6 +81,8 @@ class Config:
     pace_down_gap_s: int = 30     # at most one cut per this many seconds
     pace_up: float = 1.25        # ease up by this after a success streak
     pace_ok_streak: int = 10     # successes in a row before easing up
+    hedge_delay_s: float = 5.0   # front hedge: second provider joins after
+                                 # this many seconds of first-byte silence
     rpm_per_worker: int = 6      # capped pools: auto-scale = learned rpm // this
     workers_max: int = 8     # hard cap for NIM-pool auto-scale (rpm_total // 6)
     front_max_steps: int = 8
@@ -190,7 +192,7 @@ class Config:
         if not (0 < self.pace_down < 1 and self.pace_up > 1
                 and self.pace_floor_rpm >= 1 and self.pace_start_rpm >= 1
                 and self.pace_ok_streak >= 1 and self.rpm_per_worker >= 1
-                and self.pace_down_gap_s >= 0):
+                and self.pace_down_gap_s >= 0 and self.hedge_delay_s >= 0):
             problems.append("pace settings: 0 < pace_down < 1 < pace_up, "
                             "start/floor/streak/rpm_per_worker >= 1")
         if not -1 <= self.nightly_hour <= 23:
@@ -335,6 +337,7 @@ def load(path: str) -> Config:
         pace_up=float(limits.get("pace_up", 1.25)),
         pace_down_gap_s=int(limits.get("pace_down_gap_s", 30)),
         pace_ok_streak=int(limits.get("pace_ok_streak", 10)),
+        hedge_delay_s=float(limits.get("hedge_delay_s", 5)),
         rpm_per_worker=int(limits.get("rpm_per_worker", 6)),
         front_max_steps=int(limits.get("front_max_steps", 8)),
         worker_max_steps=int(limits.get("worker_max_steps", 25)),

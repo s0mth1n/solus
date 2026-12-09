@@ -640,12 +640,15 @@ class LLM:
                       tools: list | None, max_tokens: int | None,
                       on_delta=None):
         """Benchmark 2: hedge a front call across the first two healthy
-        providers - both start, the first VALID first byte wins, the
-        loser is cancelled. Deltas buffer until the winner is known, so
-        the app stream never doubles. Returns (out, winner) or None when
-        neither answered in time (both cool down; the caller walks on)."""
+        providers. The first starts alone; the second joins only after
+        hedge_delay_s of silence from the first (or its early failure), so
+        a fast first provider never spends the second one's quota. The
+        first VALID first byte wins, the loser is cancelled. Deltas buffer
+        until the winner is known, so the app stream never doubles.
+        Returns (out, winner) or None when neither answered in time (the
+        starters cool down; the caller walks on)."""
         state = {"winner": None}
-        bufs: dict[str, list] = {p1.name: [], p2.name: []}
+        bufs: dict[str, list] = {}
 
         def mk(p):
             def d(piece):
@@ -659,35 +662,52 @@ class LLM:
                         pass
             return d
 
+        delay = float(self._pcfg("hedge_delay_s", 5.0))
         fbs: dict[str, asyncio.Event] = {}
         tasks: dict[str, asyncio.Task] = {}
         sends: dict[str, list] = {}
-        for p in (p1, p2):
+
+        def start(p):
             win = p.context or DEFAULT_CONTEXT
             send = _with_flush_note(messages, win)
             if win:
                 send, _ = _fit_messages(send, tools,
                                         max_tokens or p.max_tokens, win)
             sends[p.name] = send
+            bufs[p.name] = []
             fbs[p.name] = asyncio.Event()
             tasks[p.name] = asyncio.create_task(self._call_timed(
                 p, send, tools, max_tokens, mk(p), fbs[p.name]))
-        deadline = time.monotonic() + max(p1.first_byte_timeout,
-                                          p2.first_byte_timeout) + 2
+
+        start(p1)
+        t0 = time.monotonic()
+        deadline = t0 + delay + max(p1.first_byte_timeout,
+                                    p2.first_byte_timeout) + 2
         while state["winner"] is None:
-            for name, ev in fbs.items():
-                if ev.is_set() and not tasks[name].done():
-                    state["winner"] = name
+            if p2.name not in tasks:
+                t1 = tasks[p1.name]
+                failed = t1.done() and (t1.cancelled()
+                                        or t1.exception() is not None)
+                if failed or time.monotonic() - t0 >= delay:
+                    start(p2)          # silent past the delay: hedge joins
+                elif fbs[p1.name].is_set() or t1.done():
+                    state["winner"] = p1.name   # answered inside the delay
                     break
-            if state["winner"] is None:
-                # a call that FINISHED before the poll also had bytes
-                done_ok = [n for n, t in tasks.items()
-                           if t.done() and not t.cancelled()
-                           and t.exception() is None]
-                if done_ok:
-                    state["winner"] = done_ok[0]
-            if state["winner"] or all(t.done() for t in tasks.values()) \
-                    or time.monotonic() > deadline:
+            else:
+                for name, ev in fbs.items():
+                    if ev.is_set() and not tasks[name].done():
+                        state["winner"] = name
+                        break
+                if state["winner"] is None:
+                    # a call that FINISHED before the poll also had bytes
+                    done_ok = [n for n, t in tasks.items()
+                               if t.done() and not t.cancelled()
+                               and t.exception() is None]
+                    if done_ok:
+                        state["winner"] = done_ok[0]
+                if all(t.done() for t in tasks.values()):
+                    break
+            if state["winner"] or time.monotonic() > deadline:
                 break
             await asyncio.sleep(0.02)
         w = state["winner"]
@@ -696,15 +716,19 @@ class LLM:
                 t.cancel()
             await asyncio.gather(*tasks.values(), return_exceptions=True)
             for p in (p1, p2):
+                if p.name not in tasks:
+                    continue           # never started: no fault, no cooldown
                 t = tasks[p.name]
                 if t.cancelled() or not t.done() \
                         or t.exception() is not None:
                     self._fail(p, "5xx")
                     self._down_reason[p.name] = "no first byte in time"
             return None
-        lw = p2.name if w == p1.name else p1.name
-        tasks[lw].cancel()
-        await asyncio.gather(tasks[lw], return_exceptions=True)
+        losers = [n for n in tasks if n != w]
+        for n in losers:
+            tasks[n].cancel()
+        await asyncio.gather(*(tasks[n] for n in losers),
+                             return_exceptions=True)
         if on_delta:
             for piece in bufs[w]:
                 try:
@@ -907,7 +931,9 @@ class LLM:
                         await asyncio.sleep(2 + random.random() * 3)
                         continue
                     wait = self._fail(p, "429", server_wait=ra)
-                    self._down_reason[p.name] = f"429 for {round(wait)}s"
+                    self._down_reason[p.name] = (
+                        "daily cap, back at UTC midnight" if ra >= 3600
+                        else f"429 for {round(wait)}s")
                     last_err = rl
                     break
                 except _ContextTooLong:
@@ -1284,7 +1310,8 @@ class LLM:
                 and not first_byte.is_set():
             first_byte.set()              # TTFB: the hedge race reads this
         if r.status_code == 429:
-            raise _RateLimited(p.name, retry_after=_retry_after_secs(r))
+            raise _RateLimited(p.name, retry_after=max(
+                _retry_after_secs(r), _daily_cap_wait(r.text)))
         if r.status_code == 402:
             raise _BillingError(f"{p.name} 402 payment/credits")
         if r.status_code in (401, 403):
@@ -1372,8 +1399,8 @@ class LLM:
             if r.status_code != 200:
                 text = (await r.aread()).decode("utf-8", "replace")
                 if r.status_code == 429:
-                    raise _RateLimited(p.name,
-                                       retry_after=_retry_after_secs(r))
+                    raise _RateLimited(p.name, retry_after=max(
+                        _retry_after_secs(r), _daily_cap_wait(text)))
                 if r.status_code == 402:
                     raise _BillingError(f"{p.name} 402 payment/credits")
                 if r.status_code in (401, 403):
@@ -1678,6 +1705,18 @@ def _retry_after_secs(r) -> float:
     return 0.0
 
 
+def _daily_cap_wait(body: str) -> float:
+    """Seconds until a daily-quota 429 resets (next UTC midnight), or 0
+    when the 429 is per-minute/transient. OpenRouter's free pool signals
+    its account-wide day cap with the slug free-models-per-day; a day-capped
+    provider retried every turn just burns the chain, so it sits out until
+    the reset."""
+    if "free-models-per-day" not in body:
+        return 0.0
+    midnight = (int(time.time() // 86400) + 1) * 86400
+    return max(60.0, midnight - time.time())
+
+
 class _BillingError(Exception):
     pass
 
@@ -1762,7 +1801,11 @@ class _RequestError(_BadResponse):
 
 
 _RETIRED_MARK = re.compile(
-    r"not found|no such model|retired|decommissioned", re.I)
+    r"not found|no such model|retired|decommissioned"
+    # OpenRouter's own words for a withdrawn model (tinsel-alpha, 12-09):
+    # "no longer available on OpenRouter: no provider serves this model
+    # anymore" / "No endpoints found for <model>"
+    r"|no provider serves|no longer available|no endpoints found", re.I)
 _CONTENT_LEN_MARK = re.compile(
     r"(token|length|context|window).*(exceed|reduce|too|maximum|limit)|"
     r"(exceed|reduce|too long|maximum|limit).*(token|length|context|window)",

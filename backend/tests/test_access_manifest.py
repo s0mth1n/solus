@@ -123,6 +123,62 @@ def test_sb1_login_job_routes_through_manifest_no_android_pointer(tmp_path):
     srv.stop()
 
 
+def test_sb1_fragment_label_becomes_a_noun_phrase(tmp_path):
+    """dogfood SB-1 on 5bcaafa: the worker wrote label 'credentials are
+    missing login - HDFC bank statement pdf' and the blocked report read
+    'I need credentials are missing login - HDFC bank statement pdf'
+    with grant keyword 'granted credentials are missing login'. The
+    label is mined to a short noun phrase and the grant keyword is a
+    simple 'granted hdfc'."""
+    script = {"front": [
+                  {"tool_calls": [("delegate_task", {
+                      "title": "hdfc statement",
+                      "brief": "log into the hdfc bank account and "
+                               "download the statement pdf"})]},
+                  {"content": "on it"}],
+              "worker": [
+                  {"tool_calls": [("need_access", {
+                      "kind": "login",
+                      "label": "credentials are missing login - HDFC "
+                               "bank statement pdf",
+                      "why": "sign in and download the statement"})]},
+                  {"content": "Cannot sign in without the login.\n"
+                              "STATUS: BLOCKED"},
+                  {"content": "statement downloaded\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        d = asyncio.ensure_future(app._delivery_loop())
+        try:
+            await app.handle({
+                "text": "log into my hdfc bank account and download the "
+                        "statement pdf", "message_id": 1})
+            for _ in range(300):
+                if any("Blocked: I need" in b
+                       for k, b in app.tg.sent if k == "text"):
+                    break
+                await asyncio.sleep(0.05)
+            assert any("Blocked: I need" in b
+                       for k, b in app.tg.sent if k == "text")
+            # the grant keyword is the short slug and it resumes
+            await asyncio.wait_for(
+                app.handle({"text": "granted hdfc", "message_id": 2}), 30)
+        finally:
+            d.cancel()
+    run(asyncio.wait_for(go(), timeout=60))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    blocked = next(t for t in texts if "Blocked: I need" in t)
+    assert "HDFC bank login" in blocked, blocked
+    assert "credentials are missing" not in blocked, blocked
+    assert 'Reply "granted hdfc"' in blocked, blocked
+    man = app.store.access_manifest(1)
+    assert man["needs"][0]["label"] == "HDFC bank login", man
+    assert man["needs"][0]["status"] == "granted", man
+    assert any(t.startswith("Resumed:") and "hdfc" in t.lower()
+               for t in texts), texts
+    srv.stop()
+
+
 def test_stall_notice_names_the_work(tmp_path):
     """dogfood 12-09: 'Still on it - the models are slow right now.'
     appeared in every multi-turn scenario. It now says what is running."""

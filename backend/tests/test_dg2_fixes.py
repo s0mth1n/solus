@@ -173,7 +173,9 @@ def test_sb1_blocked_job_names_the_missing_login(tmp_path):
     blocked = [t for t in _texts(app) if "Blocked: I need" in t]
     assert blocked, _texts(app)
     assert "hdfc bank login" in blocked[0], blocked[0]
-    assert "granted hdfc bank login" in blocked[0], blocked[0]
+    # the grant keyword is the short slug, never the whole label (SB-1
+    # dogfood on 5bcaafa: 'granted credentials are missing login')
+    assert 'Reply "granted hdfc"' in blocked[0], blocked[0]
     assert "blocked on every attempt" not in blocked[0]
     srv.stop()
 

@@ -2395,22 +2395,22 @@ def test_example_config_loads_and_validates():
     from solus.config import load
     cfg = load("config.example.yaml")
     by = {p.name: p for p in cfg.providers}
-    # pass 13.1 topology: tinsel-alpha front pin, the NIM pool as the
-    # worker/background workhorse, groq-main + zai-45-flash as enabled
-    # reserves, the rest off the chain
-    assert list(by) == ["tinsel-alpha", "nim-main", "nim-skills",
+    # 12-09 topology: stealth/tinsel-alpha was withdrawn (404, confirmed
+    # live), so the NIM lightning pool fronts, groq-main + zai-45-flash
+    # are the reserves, openrouter-free is the last resort (50 req/day
+    # account-wide), the rest off the chain
+    assert list(by) == ["nim-main", "nim-skills",
                         "nim-vision", "groq-main", "zai-45-flash",
-                        "zai-47-flash", "openrouter-free", "kilo-free"]
-    assert by["tinsel-alpha"].model == "stealth/tinsel-alpha"
-    assert by["tinsel-alpha"].vision
-    assert by["zai-45-flash"].light and by["zai-45-flash"].max_inflight == 2
+                        "openrouter-free", "zai-47-flash", "kilo-free"]
+    assert by["openrouter-free"].model == "openrouter/free"
+    assert by["zai-45-flash"].max_inflight == 2
     assert by["zai-47-flash"].max_inflight == 1
     assert by["kilo-free"].keyless and by["openrouter-free"].rpd == 48
     assert by["nim-main"].account == "nim-personal"
     assert by["nim-skills"].account == "nim-skills-test"
     assert by["nim-vision"].vision
     off = [p.name for p in cfg.providers if not p.enabled]
-    assert off == ["zai-47-flash", "openrouter-free", "kilo-free"]
+    assert off == ["zai-47-flash", "kilo-free"]
 
 
 def test_keyless_provider_serves_without_key(tmp_path):
@@ -2650,8 +2650,9 @@ def test_example_config_nim_pool_only(tmp_path, monkeypatch):
     import yaml, pathlib
     raw = yaml.safe_load(pathlib.Path("config.example.yaml").read_text())
     active = [p["name"] for p in raw["providers"] if p.get("enabled", True)]
-    assert active == ["tinsel-alpha", "nim-main", "nim-skills",
-                      "nim-vision", "groq-main", "zai-45-flash"]
+    assert active == ["nim-main", "nim-skills",
+                      "nim-vision", "groq-main", "zai-45-flash",
+                      "openrouter-free"]
     accounts = {p["account"] for p in raw["providers"]
                 if p.get("enabled", True) and "nvidia" in p["base_url"]}
     assert accounts == {"nim-personal", "nim-skills-test"}

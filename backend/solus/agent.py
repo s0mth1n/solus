@@ -25,7 +25,7 @@ from . import docread, memfiles, prompts, reacts, risk, summ, tools
 from .redact import redact
 from .llm import AllProvidersDown, BudgetPaused, LLM, _ContextTooLong, is_void_text
 from .plan import Plan, RepeatGuard
-from .store import Store
+from .store import Store, access_slug
 from .visible import strip_placeholders, scrub_ids
 from .telegram import Telegram
 
@@ -3641,7 +3641,20 @@ class Solus:
             self._queued.add(t)
             t.add_done_callback(self._queued.discard)
         except Exception as e:
+            # a parked turn that breaks for any other reason is still
+            # never lost: it becomes a resumable dropped turn (SB-4b)
             self.trace("queued_retry_error", error=str(e)[:200])
+            try:
+                self.store.kv_set("dropped_turn", json.dumps({
+                    "text": text, "photo_id": photo_id,
+                    "message_id": reply_to}))
+                _note = ("That turn broke on my side while it waited "
+                         "for a free model. Your message is kept - say "
+                         "'retry' and I run it again.")
+                self.store.add_message(CHAT_SESSION, "assistant", _note)
+                await self.tg.send(_note, reply_to=reply_to)
+            except Exception:
+                pass
 
     async def _auto_remember_call(self, text: str):
         return await self.llm.chat(
@@ -4608,7 +4621,10 @@ class Solus:
             for n in man["needs"]:
                 if n["status"] != "missing":
                     continue
-                if lone or n["label"].lower() in t.lower():
+                if lone or n["label"].lower() in t.lower() \
+                        or (access_slug(n["label"])
+                            and access_slug(n["label"])
+                            in t.lower().split()):
                     if self.store.access_grant(r["id"], n["label"]):
                         picked.append((r, n))
         if not picked:
@@ -4749,16 +4765,17 @@ class Solus:
                     # status read "Nothing is running")
                     _cur = _clip((getattr(self, "_live_turn_text", "")
                                   or "").strip(), 60)
-                    # name who waits and what runs: "Queued behind: X"
-                    # alone read as if the RUNNING job were the queued
-                    # one (dogfood 12-09 DG-3 two-job repro)
-                    _qline = ("Queued your message - still on: "
-                              + (_cur or "the current turn")
-                              + ". It starts as soon as that's done.")
+                    # name what waits and what runs: "Queued: <the new
+                    # message>. Running: <X>." (dogfood 12-09: the old
+                    # notice named only the RUNNING job, so the queued
+                    # message itself read as lost)
+                    _new = _clip((item.get("text") or "").strip(), 60)
+                    _qline = ("Queued: " + (_new or "your message")
+                              + ". Running: " + (_cur or "the current turn")
+                              + ".")
                     if not hasattr(self, "_queued_turns"):
                         self._queued_turns = {}
-                    self._queued_turns[item.get("message_id")] = _clip(
-                        (item.get("text") or "").strip(), 60)
+                    self._queued_turns[item.get("message_id")] = _new
                     self.store.add_message(CHAT_SESSION, "assistant",
                                            _qline)
                     await self.tg.send(
@@ -6390,10 +6407,20 @@ class Solus:
             except AllProvidersDown as e:
                 if not _queue:
                     raise
-                # every free model is cooling off: park the turn, react only,
-                # and deliver the answer when a model frees up
+                # every free model is cooling off: park the turn, react,
+                # and deliver the answer when a model frees up. A long
+                # wait never stalls silently (SB-4b: the berlin-wall
+                # one-liner parked with only a reaction and no '1989'
+                # ever landed): one honest line names the wait.
                 self._react_pick(reply_to, reacts.QUEUED)
                 self.trace("turn_queued", retry_after=round(e.retry_after))
+                if e.retry_after > 30:
+                    _park = ("All my models are rate-limited right now "
+                             "- this answers itself as soon as one "
+                             "frees up.")
+                    self.store.add_message(CHAT_SESSION, "assistant",
+                                           _park)
+                    await self.tg.send(_park, reply_to=reply_to)
                 t = asyncio.create_task(
                     self._queued_retry(text, photo_id, reply_to))
                 self._queued.add(t)
@@ -8298,7 +8325,8 @@ class Solus:
                                     + (f" - {n['why']}."
                                        if n.get("why") else ".")
                                     + f" Already done and waiting: {ready}."
-                                    + f" Reply \"granted {n['label']}\""
+                                    + f" Reply \"granted "
+                                      f"{access_slug(n['label'])}\""
                                       " once it is in place and I resume"
                                       " from there."
                                     + (" Never paste the secret itself in"

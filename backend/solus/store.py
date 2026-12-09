@@ -20,6 +20,68 @@ import contextvars
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
 
 
+_ACCESS_FILLER = re.compile(
+    r"(?i)^(?:credentials?|passwords?|passcodes?|logins?|missing|needs?|"
+    r"needed|requires?|required|are|is|was|the|my|his|a|an|for|to|of|and|"
+    r"or|access|accounts?|please|blocked|not|no|available|absent|into|"
+    r"log|in|on|get|cant|cannot|without|because|since|due|this|that|it|"
+    r"its|me|him|your|you|i|owner|user)$")
+# the artifact the login is FOR is not part of the service's name
+_ACCESS_ARTIFACT = re.compile(
+    r"(?i)^(?:pdf|files?|statements?|documents?|docs?|downloads?|"
+    r"screenshots?|photos?|reports?|data|page|site|app|portal)$")
+
+
+def access_label_clean(label: str, kind: str = "") -> str:
+    """A stored access label is a short noun phrase naming the service -
+    'HDFC NetBanking login' - never a worker-written sentence fragment
+    (dogfood 12-09 SB-1: 'credentials are missing login - HDFC bank
+    statement pdf' filled the blocked template and the grant keyword).
+    A label that is already a short phrase is kept verbatim, account
+    detail and all."""
+    s = (label or "").strip()
+    if not s:
+        return ""
+    raw = s.split()
+    messy = len(raw) > 4 or bool(re.search(r"[-–—,;:]", s)) \
+        or any(_ACCESS_FILLER.match(w) for w in raw)
+    if not messy:
+        return s
+
+    def _content(part: str) -> list:
+        words = [w for w in part.split()
+                 if w.strip(" .'\"()") and not _ACCESS_FILLER.match(w.strip())]
+        return [w for w in words if not _ACCESS_ARTIFACT.match(w)]
+
+    words = _content(re.split(r"[-–—,;:]", s)[0])
+    if len(words) < 1:
+        # a fragment like 'credentials are missing login - HDFC bank'
+        # hid the service behind the dash: mine the rest of the string
+        for part in re.split(r"[-–—,;:]", s)[1:]:
+            cand = _content(part)
+            if cand:
+                words = cand
+                break
+    words = words[:3]
+    if not words:
+        return ""
+    out = " ".join(words)
+    if kind == "login" and not re.search(r"(?i)\blog ?ins?\b", out):
+        out += " login"
+    return out
+
+
+def access_slug(label: str) -> str:
+    """The short grant keyword: 'HDFC NetBanking login' -> 'hdfc', so the
+    owner replies 'granted hdfc', never a whole sentence."""
+    for w in re.split(r"\s+", label or ""):
+        w = re.sub(r"[^a-z0-9]", "", w.lower())
+        if len(w) >= 3 and not _ACCESS_FILLER.match(w) \
+                and not _ACCESS_ARTIFACT.match(w):
+            return w
+    return ""
+
+
 def neutralize_boundaries(text: str) -> str:
     """Stored text can never forge a trust boundary (dogfood F5): escape
     anything shaped like the untrusted wrapper's tags (any case,
@@ -1189,6 +1251,7 @@ class Store:
                        scope: str = "", why: str = "") -> None:
         """A worker names exactly what it lacks (S1): kind (login, key,
         file, network, permission), label, scope, why."""
+        label = access_label_clean(label, kind) or (label or "")[:60]
         man = self.access_manifest(task_id)
         for n in man["needs"]:
             if n["label"].lower() == label.lower():

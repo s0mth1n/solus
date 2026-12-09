@@ -262,8 +262,8 @@ def _hedge_llm(tmp_path, fb=18.0):
 
 
 def test_hedge_first_valid_byte_wins_loser_cancelled(tmp_path):
-    """benchmark 2: two healthy providers start together; the slow one's
-    answer never lands and its stream is cancelled."""
+    """benchmark 2: with hedge_delay_s 0 both providers start together;
+    the slow one's answer never lands and its stream is cancelled."""
     import asyncio
     import httpx
 
@@ -278,6 +278,7 @@ def test_hedge_first_valid_byte_wins_loser_cancelled(tmp_path):
             200, text=_sse([{"content": "fast "}, {"content": "answer"}]),
             headers={"content-type": "text/event-stream"})
     llm = _hedge_llm(tmp_path)
+    llm.cfg.hedge_delay_s = 0               # both start: the pure race
     llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     deltas = []
     t0 = __import__("time").monotonic()
@@ -321,6 +322,64 @@ def test_first_byte_timeout_cuts_a_dead_server(tmp_path):
     # two attempts (the chain's one bounded same-model retry), each cut
     # at the 0.4s first-byte deadline - never the 120s whole-call cap
     assert dt < 7
+
+
+def test_hedge_stagger_second_joins_only_after_silence(tmp_path):
+    """hedge_delay_s: the second provider starts only after the delay -
+    a first provider that answers inside it never spends the second
+    one's quota."""
+    import asyncio
+    import httpx
+    hits = []
+
+    async def handler(request):
+        hits.append(request.url.host)
+        if request.url.host == "one.local":
+            await asyncio.sleep(1)          # fast: answers inside the delay
+            return httpx.Response(
+                200, text=_sse([{"content": "first wins"}]),
+                headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200, text=_sse([{"content": "second"}]),
+            headers={"content-type": "text/event-stream"})
+    llm = _hedge_llm(tmp_path)
+    llm.cfg.hedge_delay_s = 5
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    out = asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                               hedge=True, _on_delta=lambda t: None))
+    assert out["content"] == "first wins"
+    assert llm.last_served == "one"
+    assert "two.local" not in hits          # never started
+
+
+def test_hedge_stagger_second_joins_on_silence(tmp_path):
+    """The hedge joins after hedge_delay_s of first-byte silence and a
+    hung first provider loses the race."""
+    import asyncio
+    import httpx
+    hits = []
+
+    async def handler(request):
+        hits.append(request.url.host)
+        if request.url.host == "one.local":
+            await asyncio.sleep(30)         # silent: hedged away
+            return httpx.Response(
+                200, text=_sse([{"content": "too slow"}]),
+                headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200, text=_sse([{"content": "hedge answered"}]),
+            headers={"content-type": "text/event-stream"})
+    llm = _hedge_llm(tmp_path)
+    llm.cfg.hedge_delay_s = 0.5
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    t0 = __import__("time").monotonic()
+    out = asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                               hedge=True, _on_delta=lambda t: None))
+    dt = __import__("time").monotonic() - t0
+    assert out["content"] == "hedge answered"
+    assert llm.last_served == "two"
+    assert dt < 12                          # never waited on the 30s hang
+    assert "one.local" in hits and "two.local" in hits
 
 
 def test_hedge_both_dead_walks_on_to_the_rest(tmp_path):
