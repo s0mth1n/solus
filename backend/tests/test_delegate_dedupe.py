@@ -2888,3 +2888,35 @@ def test_the_queue_hand_off_is_traced_on_both_sides(tmp_path):
     put = [k for e, k in seen if e == "results_put"][0]
     assert put["id"] == tid and put["src"] == "worker", put
     assert "qsize" in put, put
+
+def test_the_line_about_a_delivery_agrees_with_the_attach(tmp_path):
+    """live 12-09: the draft arrived attached and the line he read said
+    "The drafted content remains unsent." - the same lie as "no pdf was
+    produced", in a sentence instead of an attachment."""
+    import os
+    from pypdf import PdfWriter
+    from solus.agent import _cut_unsent_claim, _NON_DELIVERY_CLAIM
+    assert _NON_DELIVERY_CLAIM.search("The drafted content remains unsent.")
+    assert not _NON_DELIVERY_CLAIM.search("The draft is attached.")
+    assert _cut_unsent_claim(
+        "The list is ready. The drafted content remains unsent."
+    ) == "The list is ready."
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("shopping list", "make me a shopping list "
+                                "as a PDF", origin_msg=3)
+    d = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
+    os.makedirs(d, exist_ok=True)
+    w = PdfWriter()
+    for _ in range(20):
+        w.add_blank_page(width=200, height=200)
+    with open(os.path.join(d, "shopping.pdf"), "wb") as fh:
+        w.write(fh)
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "The list is ready. The drafted content "
+                              "remains unsent.",
+                      "files": [os.path.join(d, "shopping.pdf")]}))
+    srv.stop()
+    texts = _texts(app)
+    joined = " ".join(texts).lower()
+    assert "unsent" not in joined, texts
+    assert "attached" in joined and "shopping.pdf" in joined, texts

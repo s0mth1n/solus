@@ -83,6 +83,8 @@ providers:
   # RESERVES: tried only when everything above is cooling down. Enabled on
   # purpose; without the env key an entry is skipped at call time, so a
   # missing key costs nothing.
+  # verified 12-09: key answers, openai/gpt-oss-120b returned 200 on the
+  # account's own /models list and on a completion
   - name: groq-main                        # free: 30 RPM, 200K tok/day
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
@@ -93,6 +95,8 @@ providers:
     cooldown_429: 60
     timeout: 90
     first_byte_timeout: 12
+  # 12-09: the key authenticates but the account 429s on glm-4.5-flash and
+  # glm-4.6 right now, so it is not spare capacity tonight
   - name: zai-45-flash                     # Z.ai GLM-4.5-Flash: 2 in flight max,
     base_url: https://api.z.ai/api/paas/v4 # reasoning model, no RPM cap published
     api_key_env: ZAI_API_KEY

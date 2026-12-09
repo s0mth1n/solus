@@ -3706,6 +3706,19 @@ class Solus:
                 else:
                     line = _polish_delivery(line, row["title"] if row else "",
                                             bool(files))
+            if files and line and _NON_DELIVERY_CLAIM.search(line):
+                # the words have to agree with the attach decision made on
+                # this turn, so a non-delivery claim is cut when a file is
+                # going out with it, and the line then says what did happen
+                _cut = _cut_unsent_claim(line)
+                self.trace("unsent_claim_cut", id=tid,
+                           was=len(line), now=len(_cut or ""))
+                line = _cut or ""
+                if not _FILE_SENT.search(line):
+                    _names = ", ".join(os.path.basename(f)
+                                       for f in files[:3])
+                    line = (f"{line.rstrip(' .')}. Attached: {_names}."
+                            if line else f"Attached: {_names}.")
             if files and line and _BARE_DONE.search(line):
                 _g = _file_gist(files[0])
                 if _g:
@@ -13456,6 +13469,28 @@ _ITEMS_HEAD = re.compile(
 
 
 _BARE_DONE = re.compile(r"(?i)\b(done|ready|created|finished)\.?$")
+# a line that says the work was not sent, when the file is attached to it,
+# is the same lie as "no pdf was produced" (live 12-09: "The drafted
+# content remains unsent." arrived with the draft attached)
+_NON_DELIVERY_CLAIM = re.compile(
+    r"(?i)\b(?:remains?|is|was|has\s+been|have\s+been|were|are)\s+"
+    r"(?:still\s+)?(?:unsent|not\s+(?:been\s+)?sent)\b|"
+    r"\bunsent\b|\bnothing\s+(?:was|has\s+been)\s+sent\b|"
+    r"\bnot\s+(?:been\s+)?delivered\b")
+# a line that already tells him the file came with it
+_FILE_SENT = re.compile(r"(?i)\battach(?:ed|ing)?\b|\bsent\b|\bsending\b|"
+                        r"\bhere(?:'s| is| are)\b|in the job's folder")
+
+
+def _cut_unsent_claim(text: str) -> str:
+    """Drop the sentences that claim the work was not sent. A sentence is
+    dropped whole: half a claim reads as a contradiction."""
+    keep = []
+    for part in re.split(r"(?<=[.!?])\s+", text or ""):
+        if _NON_DELIVERY_CLAIM.search(part):
+            continue
+        keep.append(part)
+    return " ".join(k.strip() for k in keep if k.strip()).strip()
 
 
 _FILE_FAIL = re.compile(
