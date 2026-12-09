@@ -3605,7 +3605,8 @@ class Solus:
                           "didn't send it.")
                 self.trace("pdf_drop_named", id=tid,
                            name=_pdfdrops[0][:40])
-            if reason == "something broke on my side" and tid:
+            if reason.strip().lower() in (
+                    "something broke on my side", "unknown error") and tid:
                 # an empty/generic failure text never hides what the job's
                 # own tools last said (D902)
                 reason = self._task_last_outcome(tid) or reason
@@ -3639,16 +3640,16 @@ class Solus:
                 if reason.strip().lower() in (
                         "something broke on my side", "unknown error"):
                     # a shrug tells him nothing: name the work that
-                    # stopped and what it can do about it (live 12-09)
+                    # stopped, and say why only when the job's own record
+                    # carries a reason. Claiming no reason was given
+                    # told him the cause was unknowable while it was
+                    # still on the record (live 12-09)
                     _tr = self.store.task_get(tid) if tid else None
                     _t = ((_tr["title"] if _tr else "") or "").strip()
-                    reason = (
-                        f"{_t[:60]} stopped partway and its last step "
-                        "failed with no reason given. Say the word and "
-                        "I'll try it again." if _t else
-                        "That stopped partway and its last step failed "
-                        "with no reason given. Say the word and I'll try "
-                        "it again.")
+                    _out = self._task_last_outcome(tid) if tid else ""
+                    if _out:
+                        self.trace("failure_reason_captured", id=tid)
+                    reason = _stopped_line(_t, _out)
                 if len(reason.split()) >= 5 and not _CRASH_ERROR.search(reason):
                     # a report that ended without an error is a result
                     # (what was done, or nothing to do), never "failed"
@@ -15311,6 +15312,21 @@ def _same_ask(a: str, b: str) -> bool:
     if not wa or not wb:
         return False
     return wa <= wb or wb <= wa
+
+
+def _stopped_line(title: str, outcome: str = "") -> str:
+    """What a failed job says when its own report was a shrug: the work
+    that stopped, the real reason when the record has one, and never a
+    claim that no reason was given."""
+    t = (title or "").strip()[:60]
+    out = (outcome or "").strip().rstrip(".")
+    if t and out:
+        return f"{t} stopped partway: {out}. Say the word and I'll try it again."
+    if t:
+        return f"{t} stopped partway. Say the word and I'll try it again."
+    if out:
+        return f"That stopped partway: {out}. Say the word and I'll try it again."
+    return "That stopped partway. Say the word and I'll try it again."
 
 
 def _title_from(text: str) -> str:
