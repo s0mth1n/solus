@@ -544,3 +544,28 @@ def test_a_good_document_ships_once_with_its_honest_line(tmp_path):
     kinds = [k for k, _ in app.tg.sent]
     assert kinds.count("text") == 1, app.tg.sent
     assert kinds.count("doc") == 1, app.tg.sent
+
+
+def test_a_row_whose_sector_is_an_outlier_is_refused(tmp_path):
+    """live 12-09, P1: 6E 521 at 08:30 arriving 09:35, 1h 05m, beside
+    07:30 to 09:40 at 2h 10m on the same route. The arrival was chosen to
+    land near the hour he asked for; the document's own next row says the
+    route takes twice as long."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Flights Pune Delhi 9am IST",
+                                "flights from pune to delhi at 9am IST as a "
+                                "pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "6E 521 08:30 09:35 Rs 7,481; 6E 204 07:30 09:40 "
+                           "Rs 6,619"}]
+    out = tools._pdf({"title": "Flights near 9:00 AM",
+                      "filename": "outlier.pdf",
+                      "body": "6E 521 08:30 09:35 Rs 7,481\n"
+                              "6E 204 07:30 09:40 Rs 6,619\n"}, ctx, app)
+    srv.stop()
+    assert out.startswith("error:") and "invented, not read" in out, out
+    assert "1h 05m" in out or "1h 05" in out, out

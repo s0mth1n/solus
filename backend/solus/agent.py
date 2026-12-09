@@ -13709,6 +13709,23 @@ def _row_problems(text: str, source: str = "") -> list[str]:
         elif prev != key:
             out.append(f"{r['flight']} appears twice with different times "
                        "or fares")
+    blocks = [(r["flight"], (r["arr"] - r["dep"]) % 1440) for r in rows]
+    if len(blocks) >= 2:
+        # the block times in one document are evidence about each other: a
+        # row whose sector is far shorter than its neighbours' has an
+        # arrival chosen to suit the hour asked for, not one that was read
+        # (live 12-09: 08:30 to 09:35 at 1h 05m beside 07:30 to 09:40 at
+        # 2h 10m on the same route)
+        bvals = sorted(b for _, b in blocks)
+        med = bvals[len(bvals) // 2]
+        if bvals[-1] - bvals[0] > 45:
+            far = max(blocks, key=lambda fb: abs(fb[1] - med))
+            other = min((b for f, b in blocks if f != far[0]),
+                        key=lambda b: abs(b - med), default=med)
+            out.append(
+                f"{far[0]}'s sector is {far[1] // 60}h {far[1] % 60:02d}m "
+                f"where the other rows show {other // 60}h {other % 60:02d}m "
+                f"- that arrival is invented, not read")
     fares = {}
     for r in rows:
         fares.setdefault(r["fare"], set()).add(r["flight"])
