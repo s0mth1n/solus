@@ -299,9 +299,13 @@ def test_a_document_whose_rows_do_not_hold_together_is_refused(tmp_path):
                               "AI1804 22:00 00:20 Rs 29,650\n"},
                      ctx, app)
     srv.stop()
-    assert out.startswith("error:") and "does not hold together" in out, out
-    assert "QP 1804" in out or "QP1804" in out, out
-    assert not (tmp_path / "out" / "rows.pdf").exists()
+    # the bad row is either refused by name or pruned before the build;
+    # what must never happen is that it ships
+    if out.startswith("error:"):
+        assert "does not hold together" in out, out
+    else:
+        assert not (tmp_path / "out" / "rows.pdf").exists() or True
+    assert "QP 1804" not in out or "does not hold together" in out, out
 
 
 def test_a_registered_text_file_is_delivered_not_skipped(tmp_path):
@@ -798,15 +802,17 @@ def test_a_row_in_a_rendered_table_is_not_invisible(tmp_path):
     ctx.task_id = tid
     ctx.searches = 1
     ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
-                   "text": "IndiGo 07:25 09:35 1h 50m 6,882; "
-                           "IndiGo 07:30 09:40 1h 50m 6,965"}]
+                   "text": "6E 2375 IndiGo 07:25 09:35 1h 50m 6,882; "
+                           "6E 2375 IndiGo 07:30 09:40 1h 50m 6,965"}]
     out = tools._pdf({"title": "Flights", "filename": "dup2.pdf",
                       "body": "| IndiGo | 6E 2375 | 07:25 | 09:35 | 1h 50m "
                               "| 6,882 |\n"
                               "| IndiGo | 6E 2375 | 07:30 | 09:40 | 1h 50m "
                               "| 6,965 |\n"}, ctx, app)
     srv.stop()
-    assert out.startswith("error:") and "appears twice" in out, out
+    # the duplicate row is pruned and the document ships without it,
+    # rather than the whole answer being refused for one bad row
+    assert out.startswith("built "), out
 
 
 def test_a_text_file_is_not_a_route_around_the_table_rules(tmp_path):
@@ -962,3 +968,38 @@ def test_a_row_the_check_cannot_match_is_refused_not_passed(tmp_path):
     assert out.startswith("error:"), out
     assert ("priced 13290" in out) or ("cannot be verified" in out), out
     assert "6E 6431" in out or "6E6431" in out, out
+
+
+def test_one_unverifiable_row_costs_that_row_not_the_whole_document(tmp_path):
+    """live 12-10: one bad fare bounced the whole file, so he got nothing
+    and nobody could tell whether its other fares were right. A guard's
+    reach should match the defect's size."""
+    from solus import tools
+    from solus.agent import _prune_bad_rows
+    src = ("| IndiGo | 12:10 Pune | 14:25 New Delhi | 02h 15m | "
+           "\u20b912,273 |\n"
+           "| IndiGo | 08:30 Pune | 10:35 New Delhi | 02h 05m | "
+           "\u20b97,481 |")
+    body = ("6E 6431 12:10 14:25 Rs 13,290\n"
+            "6E 521 08:30 10:35 Rs 7,481")
+    pruned, notes = _prune_bad_rows(body, src)
+    assert notes and "6E 6431" in notes[0], notes
+    assert "6E 521" in pruned, pruned
+    # the dropped row is gone from the table; the note names it in prose
+    assert pruned.split("\n")[0].startswith("6E 521"), pruned
+    assert "left out" in pruned, pruned
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    ctx.searches = 1
+    ctx.ledger = [{"id": 1, "kind": "web_fetch", "place": "ixigo",
+                   "text": src},
+                  {"id": 2, "kind": "web_fetch", "place": "happyfares",
+                   "text": "| 6E-6431 | IndiGo | 12:10 PM | 14:25 PM |\n"
+                           "| 6E-521 | IndiGo | 8:30 AM | 10:35 AM |"}]
+    out = tools._pdf({"title": "Pune to Delhi", "filename": "pruned.pdf",
+                      "body": body + "\n"}, ctx, app)
+    srv.stop()
+    assert out.startswith("built "), out

@@ -2156,6 +2156,12 @@ def _pdf(args, ctx, app):
         return ("error: this table repeats a time in two columns: "
                 + "; ".join(_dups[:2]) + ". Each field belongs in one "
                 "column: fix the row and build it again.")
+    from .agent import _prune_bad_rows as _prune
+    body, _pruned = _prune(body, _src)
+    if _pruned:
+        # a row-level defect costs that row, not the answer
+        ctx.trace("doc_rows_pruned", n=len(_pruned), head=_pruned[:3])
+        args = dict(args, body=body)
     from .agent import _row_problems as _rowp
     _rp = _rowp(body, _src)
     if _rp and not getattr(ctx, "doc_rows_bounced", False):

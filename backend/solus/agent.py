@@ -13839,6 +13839,43 @@ def _as_shown(fig: str) -> str:
     return f
 
 
+def _prune_bad_rows(body: str, source: str) -> tuple:
+    """(body without the rows that cannot be verified, the notes to print).
+    A guard's reach must match the defect's size: one unverifiable fare
+    drops that row and says so, rather than costing him the whole document
+    (live 12-10: one bad fare bounced the file and he got nothing at all,
+    so nobody could tell whether its other fares were right)."""
+    lines = str(body or "").split("\n")
+    kept, notes, seen = [], [], {}
+    for ln in lines:
+        rows = _rows(ln)
+        if not rows:
+            kept.append(ln)
+            continue
+        why = _row_problems(ln, source)
+        r = rows[0]
+        if not why and r["flight"] in seen and seen[r["flight"]] != (
+                r["dep"], r["arr"], r["fare"]):
+            why = [f"{r['flight']} appears twice with different times or "
+                   "fares"]
+        if why:
+            # the note names the row, not the figures: a number in the
+            # note that the source states differently would itself fail
+            # the figure check
+            notes.append(f"{r['flight']} (its fare could not be verified "
+                         "against a source)")
+            continue
+        seen[r["flight"]] = (r["dep"], r["arr"], r["fare"])
+        kept.append(ln)
+    if not notes:
+        return body, []
+    if not _rows("\n".join(kept)):
+        return body, []      # nothing survives: the defect is the document
+    note = ("One row was left out because it could not be verified "
+            "against a source: " + "; ".join(notes[:3]) + ".")
+    return "\n".join(kept + ["", note]), notes
+
+
 def _row_problems(text: str, source: str = "") -> list[str]:
     """Rows checked against themselves: the figure check asks whether a
     number was read, these ask whether the row it was read from makes
