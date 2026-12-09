@@ -8281,11 +8281,33 @@ def test_a_document_that_misses_the_asked_hour_says_so(tmp_path):
     import subprocess
     txt = subprocess.run(["pdftotext", ctx.files[-1], "-"],
                          capture_output=True, text=True).stdout
-    assert "9 AM hour you asked for" in txt, txt
+    assert "within 90 minutes of 9 AM" in txt, txt
+    # and every row is labelled where it sits, so the table keeps its shape
+    assert txt.count("outside the hour asked for") == 2, txt
     # a row in the asked hour needs no line
     from solus.agent import _ask_hour_mismatch
     assert _ask_hour_mismatch("| 6E 6431 | 09:05 | 11:15 | 2h 10m | "
                               "Rs 7,219 |", ["9:00"]) == ""
+
+
+def test_a_document_cannot_widen_the_window_the_ask_fixed():
+    """Live 12-10 (AF2): a 9am ask was relabelled "00:10 to approximately
+    12:00 IST" and called the morning window so the rows would fit. The
+    window is an input, not something the document negotiates."""
+    from solus.agent import (_ask_window, _rows_outside_window,
+                             _strip_widened_window)
+    assert _ask_window(["9:00"]) == (450, 630)
+    body, n = _rows_outside_window("| IndiGo | 00:10 | 02:20 | 2h 10m | "
+                                   "Rs 7,219 |\n", ["9:00"])
+    assert n == 1 and "outside the hour asked for" in body, body
+    # a row inside the window is untouched
+    body2, n2 = _rows_outside_window("| IndiGo | 08:45 | 10:55 | 2h 10m | "
+                                     "Rs 7,219 |\n", ["9:00"])
+    assert n2 == 0 and "outside" not in body2
+    kept, wide = _strip_widened_window(
+        "Flights between 00:10 to approximately 12:00 IST, the morning "
+        "window.\nA row follows.")
+    assert wide == 1 and "morning window" not in kept, kept
 
 
 def test_a_source_line_without_an_address_is_not_evidence(tmp_path):
@@ -8398,8 +8420,10 @@ def test_the_covering_sentence_comes_from_the_documents_rows(tmp_path):
     assert "2 flights in the file" in line
     assert "6E 6431 at 09:05 (Rs 7,219)" in line, line
     assert "AI 806 at 08:45 (Rs 8,097)" in line, line
-    assert _cover_from_rows("[]") == ""
-    assert _cover_from_rows("not json") == ""
+    # prose is never the fallback: no rows means saying so, not describing
+    # what the worker said it did
+    assert "no rows I can check" in _cover_from_rows("[]")
+    assert "no rows I can check" in _cover_from_rows("not json")
     one = _cover_from_rows(_j.dumps(rows[:1]))
     assert one.startswith("One flight in the file"), one
 
@@ -8411,3 +8435,20 @@ def test_the_ask_names_how_many_documents_there_are():
     assert _named_document_count("flight PDF", "flights, send me two PDFs") == 2
     assert _named_document_count("Flights Pune Delhi", "a pdf please") == 1
     assert _named_document_count("", "three documents, one per airline") == 3
+
+
+def test_the_covering_sentence_needs_no_flight_number_and_never_falls_back_to_prose():
+    """Owner ruling 12-10: prose must never be the fallback, because it is
+    the thing that lied. A row with no flight number still describes the
+    file; a document with no usable rows says so."""
+    from solus.agent import _cover_from_rows, _doc_rows
+    import json as _j
+    rows = _doc_rows("| IndiGo | 07:40 | 09:55 | 2h 15m | Rs 7,219 |\n"
+                     "| SpiceJet | 07:30 | 09:40 | 2h 10m | Rs 6,619 |\n")
+    assert [r["carrier"] for r in rows] == ["IndiGo", "SpiceJet"], rows
+    line = _cover_from_rows(_j.dumps(rows))
+    assert "2 flights in the file" in line, line
+    assert "IndiGo at 07:40 (Rs 7,219)" in line, line
+    assert "SpiceJet at 07:30 (Rs 6,619)" in line, line
+    empty = _cover_from_rows("[]")
+    assert "no rows I can check" in empty, empty

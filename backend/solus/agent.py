@@ -3883,10 +3883,16 @@ class Solus:
                 return
         if files and tid and any(str(f).lower().endswith(".pdf")
                                  for f in files):
-            _cover = _cover_from_rows(self.store.kv_get(f"doc_rows:{tid}"))
+            _raw_rows = self.store.kv_get(f"doc_rows:{tid}")
+            _cover = (_cover_from_rows(_raw_rows)
+                      if _raw_rows is not None else "")
             if _cover:
                 # the message is generated from the checked rows, not from
                 # the worker's account of what it did (live 12-10)
+                _pdf_name = next((os.path.basename(str(f)) for f in files
+                                  if str(f).lower().endswith(".pdf")), "")
+                if _pdf_name and _pdf_name not in _cover:
+                    _cover = _cover.rstrip(".") + f". The file is {_pdf_name}."
                 line = _cover
         if line or files:
             row = self.store.task_get(tid) if tid else None
@@ -13750,6 +13756,41 @@ def _named_document_count(title: str, brief: str) -> int:
     return {"two": 2, "three": 3, "four": 4}.get(w) or int(w)
 
 
+_CARRIERS = (("air india express", "Air India Express"), ("air india", "Air India"),
+             ("akasa", "Akasa Air"), ("indigo", "IndiGo"),
+             ("spicejet", "SpiceJet"), ("vistara", "Vistara"),
+             ("air asia", "AirAsia"), ("go first", "Go First"),
+             ("alliance air", "Alliance Air"), ("star air", "Star Air"))
+
+
+def _doc_rows(body: str) -> list[dict]:
+    """Every row the document carries, with or without a flight number: a
+    row the covering sentence can describe even when the source never
+    named the flight. A row without a flight number is a weaker row, not
+    an absent one."""
+    out = []
+    for ln in (body or "").splitlines():
+        if not _row_shaped(ln):
+            continue
+        ts = [(int(h) * 60 + int(mi)) for h, mi in _ROW_TIME.findall(ln)]
+        if len(ts) < 2:
+            continue
+        fm = _FLIGHT_NO.search(ln)
+        flight = (f"{fm.group(1)} {fm.group(2)}" if fm and
+                  fm.group(1) in _AIRLINE_BY_CODE else "")
+        low = ln.lower()
+        carrier = next((name for key, name in _CARRIERS if key in low), "")
+        if not carrier and "|" in ln:
+            cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+            carrier = next((c for c in cells
+                            if c and not re.search(r"\d", c)), "")
+        fare = _row_fare(ln)
+        out.append({"flight": flight, "carrier": carrier[:20],
+                    "dep": ts[0], "arr": ts[1], "fare": fare or 0,
+                    "stops": _row_stops(ln)})
+    return out
+
+
 def _cover_from_rows(raw) -> str:
     """The covering sentence, composed from the document's own rows: how
     many, which flight and departure, and the fare when the row carries
@@ -13760,18 +13801,27 @@ def _cover_from_rows(raw) -> str:
     try:
         rows = json.loads(raw or "[]")
     except Exception:
-        return ""
+        rows = []
     if not isinstance(rows, list) or not rows:
-        return ""
+        # prose is never the fallback: the worker's account is the thing
+        # that described a flight the file did not contain (live 12-10)
+        return ("The file carries no rows I can check, so I am not going to "
+                "describe its contents to you.")
     bits = []
     for r in rows[:3]:
         try:
             dep = f"{int(r['dep']) // 60:02d}:{int(r['dep']) % 60:02d}"
-            bits.append(f"{r['flight']} at {dep} (Rs {int(r['fare']):,})")
         except Exception:
             continue
+        name = str(r.get("flight") or r.get("carrier") or "").strip()
+        fare = int(r.get("fare") or 0)
+        bit = (f"{name} at {dep}" if name else f"a departure at {dep}")
+        if fare:
+            bit += f" (Rs {fare:,})"
+        bits.append(bit)
     if not bits:
-        return ""
+        return ("The file carries no rows I can check, so I am not going to "
+                "describe its contents to you.")
     n = len(rows)
     head = ("One flight in the file" if n == 1
             else f"{n} flights in the file")
@@ -13779,28 +13829,109 @@ def _cover_from_rows(raw) -> str:
     return f"{head}: " + "; ".join(bits) + tail
 
 
+ASK_WINDOW_MINUTES = 90
+
+
+def _ask_window(asks: list[str]):
+    """The departure window the ask fixes, in minutes from midnight:
+    (start, end) around the hour asked for. Computed once, from the ask,
+    because a document that widens it is changing the question to fit its
+    answer (live 12-10: a 9am ask relabelled midnight to noon as the
+    morning window so its rows would fit)."""
+    mins = []
+    for a in asks or []:
+        if ":" not in a:
+            continue
+        h, m = a.split(":")[:2]
+        try:
+            mins.append(int(h) * 60 + int(m))
+        except ValueError:
+            continue
+    if not mins:
+        return None
+    lo = min(mins) - ASK_WINDOW_MINUTES
+    hi = max(mins) + ASK_WINDOW_MINUTES
+    return (max(0, lo), min(1439, hi))
+
+
+def _rows_outside_window(body: str, asks: list[str]) -> tuple:
+    """(body with the rows outside the ask's window labelled, the number
+    outside). The window is an input: a row outside it is labelled, never
+    silently shipped as if it were the answer, and the label sits in the
+    row's own last cell so the table keeps its shape."""
+    win = _ask_window(asks)
+    if win is None:
+        return body, 0
+    lo, hi = win
+    out, n = [], 0
+    for ln in (body or "").splitlines():
+        if _row_shaped(ln):
+            ts = _ROW_TIME.findall(ln)
+            if ts:
+                dep = int(ts[0][0]) * 60 + int(ts[0][1])
+                if not (lo <= dep <= hi):
+                    n += 1
+                    ln = _label_outside(ln)
+        out.append(ln)
+    return "\n".join(out), n
+
+
+def _label_outside(line: str) -> str:
+    """The label goes into the row's last cell: a table that gains a cell
+    per row is a broken table."""
+    cells = line.split("|")
+    if len(cells) >= 3:
+        cells[-2] = cells[-2].rstrip() + " (outside the hour asked for) "
+        return "|".join(cells)
+    return line.rstrip() + " (outside the hour asked for)"
+
+
 def _ask_hour_mismatch(body: str, asks: list[str]) -> str:
-    """One line for a document whose rows do not depart in the hour the
-    ask named. A row that does not match the ask must be absent or
+    """One line for a document whose rows all fall outside the window the
+    ask fixed. A row that does not match the ask must be absent or
     labelled: live 12-10 answered a 9am ask with departures from 20:40 to
     05:10 and never said so, which is a confident answer to a question he
     did not ask."""
-    want = {int(a.split(":")[0]) for a in asks or [] if ":" in a}
-    if not want:
+    win = _ask_window(asks)
+    if win is None:
         return ""
-    hours = []
+    lo, hi = win
+    inside = 0
     for ln in (body or "").splitlines():
         if not _row_shaped(ln):
             continue
         ts = _ROW_TIME.findall(ln)
-        if ts:
-            hours.append(int(ts[0][0]) % 24)
-    if not hours or any(h in want for h in hours):
+        if ts and lo <= int(ts[0][0]) * 60 + int(ts[0][1]) <= hi:
+            inside += 1
+    if inside:
         return ""
-    named = " or ".join(f"{h % 12 or 12} {'AM' if h < 12 else 'PM'}"
-                        for h in sorted(want))
-    return (f"No flight below departs in the {named} hour you asked for: "
-            "these are the nearest options the page states.")
+    named = " or ".join(sorted({f"{int(a.split(':')[0]) % 12 or 12} "
+                                f"{'AM' if int(a.split(':')[0]) < 12 else 'PM'}"
+                                for a in asks or [] if ":" in a}))
+    return (f"No flight below departs within {ASK_WINDOW_MINUTES} minutes of "
+            f"{named}, which is what you asked for: these are the nearest "
+            "options the page states, and each is marked as outside it.")
+
+
+_WIDEN = re.compile(
+    r"(?i)\b(?:from|between)\s+\d{1,2}[:.]\d{2}\s*(?:am|pm)?\s*(?:to|-|and)"
+    r"\s*(?:approximately\s+|about\s+|around\s+)?\d{1,2}[:.]\d{2}\s*"
+    r"(?:am|pm)?[^.!?\n]*\b(?:window|morning|afternoon|evening|slot)\b"
+    r"|\bmorning window\b[^.!?\n]*")
+
+
+def _strip_widened_window(body: str) -> tuple:
+    """(body without a claim that redefines the ask's window, how many
+    claims went). The window is an input, so a sentence that widens it and
+    calls the result the morning window is the product changing the
+    question to match its answer (live 12-10)."""
+    kept, n = [], 0
+    for ln in (body or "").splitlines():
+        if _WIDEN.search(ln):
+            n += 1
+            continue
+        kept.append(ln)
+    return "\n".join(kept), n
 
 
 def _derived_times(source: str) -> list[str]:

@@ -2335,9 +2335,21 @@ def _pdf(args, ctx, app):
         _marks.append("This document names a source without an address for "
                       "it, so its figures cannot be checked.")
     from .agent import (_ask_hour_mismatch as _askm,
-                        _ask_times as _asktimes)
-    _mis = _askm(body, _asktimes(f"{brief or ''} "
-                                 f"{args.get('title') or ''}"))
+                        _ask_times as _asktimes,
+                        _rows_outside_window as _outside,
+                        _strip_widened_window as _nowiden)
+    _asks = _asktimes(f"{brief or ''} {args.get('title') or ''}")
+    # the window is an input: a claim that redefines it goes, and a row
+    # outside it is labelled rather than shipped as if it were the answer
+    body, _nwide = _nowiden(body)
+    if _nwide:
+        ctx.trace("widened_window_claim_dropped", n=_nwide)
+        args = dict(args, body=body)
+    body, _nout = _outside(body, _asks)
+    if _nout:
+        ctx.trace("rows_outside_ask_window", n=_nout)
+        args = dict(args, body=body)
+    _mis = _askm(body, _asks)
     if _mis:
         # a row that does not match the ask is labelled, not silently
         # shipped as if it were the answer (live 12-10: a 9am ask answered
@@ -2400,9 +2412,9 @@ def _pdf(args, ctx, app):
         # owner reads: the message describes the document, not the run
         _tid0 = getattr(ctx, "task_id", None)
         if _tid0 and getattr(ctx, "store", None):
-            from .agent import _rows as _rws0
+            from .agent import _doc_rows as _drws0
             ctx.store.kv_set(f"doc_rows:{_tid0}",
-                             json.dumps(_rws0(args["body"])[:12]))
+                             json.dumps(_drws0(args["body"])[:12]))
     except Exception:
         pass
     from . import docgen    # lazy: fpdf2/Pillow are optional on-device
