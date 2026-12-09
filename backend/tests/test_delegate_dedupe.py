@@ -2074,3 +2074,27 @@ def test_a_question_about_a_stored_day_is_answered_from_memory(tmp_path):
     sent2 = " ".join(_texts(app))
     assert "don't have a day stored" in sent2.lower(), sent2
     assert not app.store.tasks()
+
+
+def test_a_route_or_fare_with_no_origin_is_never_quoted(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4})
+    invented = ("Air India NY-DEL at USD 1,489. IndiGo BLR-DEL is cheaper. "
+                "Kuwait Airways DEL-LHR also shows up.")
+    out = app._back_flight_origin(invented, "what day is the delhi flight")
+    assert "NY-DEL" not in out and "BLR-DEL" not in out, out
+    assert "1,489" not in out, out
+    assert "which city you're flying from" in out, out
+    # an origin he named: the route and fare survive
+    kept = app._back_flight_origin(
+        "Air India DEL-BOM at USD 120.", "flights from delhi to mumbai")
+    assert "DEL-BOM" in kept and "120" in kept, kept
+    # a stored booking gives the origin
+    app.store.remember("fact", "his flight is from pune to delhi on 14 Dec",
+                       source="chat", log_action=False)
+    kept2 = app._back_flight_origin("IndiGo PNQ-DEL at INR 4,200.",
+                                    "what about my flight")
+    assert "PNQ-DEL" in kept2, kept2
+    # a bare code being explained is not a route
+    plain = "DEL is Delhi and BOM is Mumbai."
+    assert app._back_flight_origin(plain, "what does DEL mean") == plain
+    srv.stop()

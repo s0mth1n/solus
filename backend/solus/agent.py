@@ -3563,6 +3563,31 @@ class Solus:
             # sweep re-delivers the result once
             self.store.task_mark_delivered(tid)
 
+    def _back_flight_origin(self, reply: str, text: str) -> str:
+        """A route or a fare is only shown when he gave an origin (dogfood
+        12-09: a question about a flight he never described came back with
+        NY-DEL, BLR-DEL and DEL-LHR at USD 1,489). A bare airport code being
+        explained, and a fare whose origin he named, both survive."""
+        if not reply or not _FLIGHT_ROUTE.search(reply):
+            return reply
+        if _origin_known(text, self.store):
+            return reply
+        parts = re.split(r"(?<=[.!?])\s+|\n+", reply)
+        kept, cut = [], 0
+        for part in parts:
+            if _FLIGHT_ROUTE.search(part) or (
+                    _FARE.search(part) and _FLIGHT_WORD.search(part)):
+                cut += 1
+                continue
+            kept.append(part)
+        if not cut:
+            return reply
+        out = " ".join(p.strip() for p in kept if p.strip()).strip()
+        ask = ("Tell me which city you're flying from and I'll price the "
+               "route and the times.")
+        self.trace("flight_route_cut", n=cut)
+        return (out + " " + ask).strip() if out else ask
+
     def _ground_deliverable(self, path: str, task_id) -> None:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
@@ -7355,6 +7380,7 @@ class Solus:
             if isinstance(text, str):
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
+                reply = self._back_flight_origin(reply, text)
                 reply = self._back_unverified_limits(reply)
                 reply = self._back_expired_offers(reply)
                 reply = self._back_price_asof(reply)
@@ -14399,6 +14425,40 @@ def _owner_safe_failure(failed: str) -> str:
 _DAY_QUESTION = re.compile(
     r"(?i)^\s*what\s+(?:day|date)\s+(?:is|was|will|does)\s+"
     r"(.+?)\s*[?.!]*$")
+
+
+_FLIGHT_ROUTE = re.compile(
+    r"\b[A-Z]{2,3}\s*(?:-|\u2013|\u2014|\u2192|\bto\b)\s*[A-Z]{3}\b")
+_FARE = re.compile(
+    r"(?:USD|US\$|\$|\u20b9|INR|EUR|\u20ac|GBP|\u00a3)\s?\d[\d,]*"
+    r"|\d[\d,]*\s?(?:USD|INR|EUR|GBP)")
+_FLIGHT_WORD = re.compile(r"(?i)\b(?:flight|flights|fare|fares|airline|"
+                          r"airlines|nonstop|non-stop|layover)\b")
+_ORIGIN_CUE = re.compile(
+    r"(?i:\bfrom\s+[a-z]|\b(?:leaving|departing|out of|starting in|ex)"
+    r"\s+[a-z])|\b[A-Z]{3}\b")
+
+
+def _origin_known(text: str, store=None) -> bool:
+    """True when his message names where he is flying from, or a stored row
+    carries a route: a booked flight has an origin even when he does not
+    repeat it."""
+    t = text or ""
+    if _ORIGIN_CUE.search(t):
+        return True
+    if store is not None:
+        try:
+            rows = store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL"
+                " ORDER BY id DESC LIMIT 200").fetchall()
+        except Exception:
+            rows = []
+        for r in rows:
+            body = r["text"] or ""
+            if _FLIGHT_WORD.search(body) and re.search(
+                    r"(?i)\bfrom\s+[a-z]", body):
+                return True
+    return False
 
 
 def _stored_day_row(store, subject: str) -> str:
