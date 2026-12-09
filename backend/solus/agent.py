@@ -14511,6 +14511,15 @@ def _clean_title_raw(title: str) -> str:
         t = head
     t = re.sub(r"\s*\b(as|in|into) an? (pdf|document|doc)\b\s*$", "", t,
                flags=re.I)
+    # an output constraint is an instruction, not the subject: "compare
+    # free LLM providers, short text please" is the providers, and an ack
+    # that repeats the clause reads as his sentence with a gerund glued on
+    # (live 12-09)
+    t = re.sub(r"(?i)[,\s]+\b(?:short|brief|concise|quick|long|detailed)\b"
+               r"[^,.;:!?]*$", "", t)
+    t = re.sub(r"(?i)\s+\bin\s+(?:a\s+)?(?:short|brief|concise|quick|"
+               r"one[- ]line|one[- ]paragraph|bullet points?)\b[^,.;:!?]*$",
+               "", t)
     # "a PDF containing/of/about X" -> "X PDF"
     m = re.match(r"^(?:an?\s+)?(pdf|document|report|guide)\s+"
                  r"(?:containing|with|of|on|about|for|that has)\s+"
