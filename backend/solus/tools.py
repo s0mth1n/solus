@@ -483,6 +483,18 @@ class ToolContext:
         self.toolset_ceiling = None     # delegate pin: enable never exceeds it
         self.scheduled_reduced = False  # fired by an unmarked schedule
 
+    def trace(self, event: str, **kw) -> None:
+        """Tool traces land in the app's trace. A silent no-op would throw
+        away the one record that says why a document came out as text."""
+        app = getattr(self, "app", None)
+        fn = getattr(app, "trace", None)
+        if fn is None:
+            return
+        try:
+            fn(event, **kw)
+        except Exception:
+            pass
+
     def data_path(self, p: str) -> str:
         root = os.path.abspath(self.cfg.data_dir)
         full = os.path.abspath(os.path.join(root, p))
@@ -553,6 +565,8 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         return (f"error: {name} is missing required argument(s): "
                 f"{', '.join(missing)}. Call it again with every required "
                 "field filled in, or stop and report.")
+    if ctx is not None and getattr(ctx, "app", None) is None:
+        ctx.app = app          # tool traces forward to the app, not nowhere
     try:
         out = fn(args, ctx, app)
         if asyncio.iscoroutine(out):
@@ -2037,14 +2051,6 @@ def _model_specific(url: str) -> bool:
 
 def _pdf(args, ctx, app):
     from . import docgen as _dg
-    if not _dg.available():
-        # pinned: there is no renderer on this box, and hunting for one in
-        # the shell is what made the same task produce three formats
-        ctx.trace("pdf_renderer_missing")
-        return ("no pdf renderer on this box: write the document with "
-                "write_file as a .txt file, and say in your final report "
-                "that it is text rather than a pdf. Do not look for a "
-                "renderer in the shell.")
     try:
         tid = getattr(ctx, "task_id", None)
         brief = ""
@@ -2089,6 +2095,15 @@ def _pdf(args, ctx, app):
                     "extra goes in your final report as text.")
     except Exception:
         pass
+    if not _dg.available():
+        # the renderer check is last: a brief that forbids files and a
+        # brief that asks for text are refused the same way on every box,
+        # and the two statements mean different things (live 12-09)
+        ctx.trace("pdf_renderer_missing")
+        return ("no pdf renderer on this box: write the document with "
+                "write_file as a .txt file, and say in your final report "
+                "that it is text rather than a pdf. Do not look for a "
+                "renderer in the shell.")
     body = args["body"]
     coded = _coded_list(ctx, body, True)
     if coded:

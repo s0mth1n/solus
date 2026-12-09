@@ -13351,7 +13351,10 @@ def _pdf_verdict(path: str) -> tuple:
         try:
             with open(path, "rb") as fh:
                 head = fh.read(5)
-                fh.seek(-64, os.SEEK_END)
+                # a real pdf can carry bytes after its %%EOF (appended
+                # signatures, producers that pad): the last 64 bytes
+                # called those "not a real pdf" (live 12-09)
+                fh.seek(-min(1024, max(size, 1)), os.SEEK_END)
                 ok = head == b"%PDF-" and b"%%EOF" in fh.read()
         except OSError:
             ok = False

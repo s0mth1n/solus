@@ -178,3 +178,62 @@ def test_write_file_absolute_path_reroots_like_shell(tmp_path):
     assert open(docs[0]).read() == "buy milk"
     norm = docs[0].replace("\\", "/")
     assert "/w1/rootfs/data/todo.txt" in norm and "/w1/w1/" not in norm
+
+
+# ---- the renderer-less box: every refusal still runs, and says the ----
+# ---- right thing (live 12-09: the honest .txt fallback raised instead) ----
+
+def test_a_real_pdf_with_trailing_bytes_is_accepted(tmp_path, monkeypatch):
+    """producers pad after %%EOF; scanning only the last 64 bytes called a
+    real pdf "not a real pdf"."""
+    import sys
+    from solus.agent import _pdf_verdict
+    p = tmp_path / "trailing.pdf"
+    p.write_bytes(b"%PDF-1.4\n" + b"x" * 600 + b"\n%%EOF\n"
+                  + b"appended producer bytes after the eof marker\n" * 8)
+    monkeypatch.setitem(sys.modules, "pypdf", None)     # header path only
+    ok, why, facts = _pdf_verdict(str(p))
+    assert ok and why == "", (ok, why, facts)
+    # and text under a .pdf name is still refused
+    q = tmp_path / "lie.pdf"
+    q.write_bytes(b"this is plain text\n" * 60)
+    ok, why, facts = _pdf_verdict(str(q))
+    assert not ok and why == "no_header", (ok, why, facts)
+
+
+def test_a_brief_that_forbids_files_is_refused_without_a_renderer(
+        tmp_path, monkeypatch):
+    """the renderer gate sat above the brief checks, so the "no files"
+    refusal was unreachable on a box with no renderer."""
+    from solus import tools, docgen
+    monkeypatch.setattr(docgen, "available", lambda *a, **k: False)
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create(
+        "Free LLM providers comparison",
+        "compare free LLM providers\n\nScope: no extra files, text only")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    out = tools._pdf({"title": "Comparison", "body": "a, b, c"}, ctx, app)
+    srv.stop()
+    assert "no files" in out and "text" in out, out
+    assert "renderer" not in out, out
+
+
+def test_a_pdf_write_with_no_renderer_falls_back_to_txt(
+        tmp_path, monkeypatch):
+    """with no renderer the write must produce the .txt and say so, not
+    raise: ctx.trace did not exist on ToolContext."""
+    from solus import tools, docgen
+    monkeypatch.setattr(docgen, "available", lambda *a, **k: False)
+
+    def _boom(*a, **k):
+        raise RuntimeError("no renderer")
+    monkeypatch.setattr(docgen, "build_pdf", _boom)
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    out = tools._write_file({"path": "out/report.pdf",
+                             "content": "the answer is 42"}, ctx, app)
+    srv.stop()
+    assert out.startswith("wrote out/report.txt"), out
+    assert "as text" in out, out
+    assert any(p.endswith("report.txt") for p in ctx.files), ctx.files
