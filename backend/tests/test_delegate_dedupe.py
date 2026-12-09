@@ -1170,3 +1170,13 @@ def test_compare_without_live_facts_stays_with_front_and_text_is_clean(tmp_path)
                        source="chat", trust="owner")
     assert "Markdown" in app._brief_profile()
     srv.stop()
+
+
+def test_compare_alone_never_triggers_the_pdf_flow():
+    from solus.agent import _wants_pdf, _explicit_doc_ask
+    for t in ("compare postgres and sqlite", "compare notion and obsidian prices",
+              "recommend me a note app"):
+        assert not _wants_pdf(t, t), t
+        assert not _explicit_doc_ask(t, t), t
+    assert _wants_pdf("compare redis and valkey as a pdf",
+                      "compare redis and valkey as a pdf")

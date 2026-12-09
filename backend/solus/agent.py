@@ -11823,7 +11823,7 @@ _MULTI_FILES = re.compile(
 
 
 _DOC_WORDS = re.compile(
-    r"\b(pdf|comparison|compare|itinerary|report|guide|brief|document|"
+    r"\b(pdf|itinerary|report|guide|document|"
     r"history of|handbook|checklist)\b", re.I)
 
 
@@ -12082,8 +12082,8 @@ def _final_check(title: str, brief: str, text: str,
 
 
 _EXPLICIT_DOC = re.compile(
-    r"\b(pdf|document|itinerary|handbook|checklist|guide|comparison|"
-    r"compare|history of|write-?up|brief|research report|report on|"
+    r"\b(pdf|document|itinerary|handbook|checklist|guide|"
+    r"history of|write-?up|research report|report on|"
     r"a report|the report)\b", re.I)
 
 
