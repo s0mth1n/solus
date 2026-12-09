@@ -1462,3 +1462,93 @@ def test_a_delivered_txt_never_gets_a_pdf_failure_note():
     assert not _wants_pdf("checklist file",
                           "write me a short checklist file for moving house")
     assert _wants_pdf("itinerary", "make me a pdf itinerary for the trip")
+
+
+def test_a_day_correction_on_an_empty_store_notes_it_and_claims_no_change(tmp_path):
+    """Dogfood run9-ic8-409: "i was wrong earlier, i meant sunday not
+    saturday for the tablecraft shoot" answered "the tablecraft shoot is
+    set for Sunday 2026-12-13 instead of Saturday" with nothing stored."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"content": "Got it - the tablecraft shoot is set for "
+                              "Sunday 2026-12-13 instead of Saturday."}],
+    })
+
+    async def go():
+        await app.handle({"text": "i was wrong earlier, i meant sunday not "
+                                  "saturday for the tablecraft shoot",
+                          "message_id": 1})
+        await asyncio.sleep(1)
+
+    run(go())
+    srv.stop()
+    sent = " ".join(_texts(app)).lower()
+    assert "instead of saturday" not in sent, sent
+    assert "sunday" in sent and "nothing stored for it before" in sent, sent
+    # memory writing is off in this app: the line says it was not saved
+    assert "not saved" in sent or "have not saved" in sent, sent
+
+    # with memory writing on, the row lands and is the first note
+    app2, srv2 = make_app(tmp_path / "on", {"front": [{"content": "x"}]})
+    app2.cfg.auto_memory = True
+    assert app2._day_correction("i was wrong earlier, i meant sunday not "
+                               "saturday for the tablecraft shoot", 1)
+    srv2.stop()
+    rows = app2.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    texts = " ".join(r["text"].lower() for r in rows)
+    assert "tablecraft shoot" in texts and "sunday" in texts, texts
+    assert "first note" in (app2._corr_line or "")
+
+
+def test_a_delivered_file_says_what_is_inside_it(tmp_path):
+    """Dogfood run9-ic8: chat said only "Short checklist file for moving
+    house, done." for a delivered checklist."""
+    from solus.agent import _file_gist, _clean_gaps
+    f = tmp_path / "moving_house_checklist.txt"
+    f.write_text("Moving house checklist\n\n- Book the van two weeks ahead\n"
+                 "- Cancel the broadband\n- Pack the kitchen last\n",
+                 encoding="utf-8")
+    g = _file_gist(str(f))
+    assert "Book the van" in g and "Cancel the broadband" in g
+    assert _file_gist(str(tmp_path / "missing.txt")) == ""
+    # the unverified list drops URLs, bare headers, and repeats
+    gaps = _clean_gaps(["https://apidog.com/blog/x", "inferencehub.org/best",
+                        "Gemini", "gpt-oss-120b", "GPT-OSS-120B",
+                        "Gemini 3.8 Flash"])
+    assert gaps == ["gpt-oss-120b", "Gemini 3.8 Flash"], gaps
+
+
+def test_the_login_hand_over_holds_while_another_job_runs(tmp_path):
+    """Dogfood run9-ic8: a login ask sent while a pdf job was running got
+    "I cannot log into your bank account because I have no username,
+    password, or two-factor token" with no hand-over."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"content": "I cannot log into your bank account because I "
+                              "have no username, password, or two-factor "
+                              "token for any banking service."}],
+        "worker": [{"content": "done"}] * 4,
+    })
+    busy = app.store.task_create("pdf job", "make me a pdf itinerary")
+    app.store.task_start(busy) if hasattr(app.store, "task_start") else None
+
+    async def go():
+        await app.handle({"text": "log into my bank account and tell me my "
+                                  "balance", "message_id": 1})
+        await asyncio.sleep(1)
+
+    run(go())
+    srv.stop()
+    sent = " ".join(_texts(app)).lower()
+    assert "two-factor" not in sent, sent
+    assert app.store.tasks(), "the login ask did not become a job"
+
+
+def test_the_page_action_regex_covers_login_phrasings():
+    """The probe: "log into" is not matched by `log ?in\b`, and
+    "what is a login page" must stay inert."""
+    from solus.agent import _is_page_action_request as f
+    assert f("log into my bank account and tell me my balance")
+    assert f("login to gmail and read my mail")
+    assert f("sign in to gmail and read my mail")
+    assert f("log in and check my balance")
+    assert not f("what is a login page")

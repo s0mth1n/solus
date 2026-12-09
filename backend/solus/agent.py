@@ -3531,6 +3531,10 @@ class Solus:
                 else:
                     line = _polish_delivery(line, row["title"] if row else "",
                                             bool(files))
+            if files and line and _BARE_DONE.search(line):
+                _g = _file_gist(files[0])
+                if _g:
+                    line = f"{line.rstrip(' .')}. It has {_g}."
             if line:
                 line = _back_file_cause(line, _ask)
                 line = _back_blocked_report(line, _ask)
@@ -3599,6 +3603,7 @@ class Solus:
                     tok = m.group(0).strip()
                     if tok not in gaps:
                         gaps.append(tok)
+            gaps = _clean_gaps(gaps)
             if gaps:
                 notes.append("Unverified: " + ", ".join(gaps[:8])
                              + " - not found in anything this job read.")
@@ -3882,10 +3887,13 @@ class Solus:
         """Apply an explicit correction to the nearest live fact: the new
         value in his message replaces the old one in the fact text, his
         old row stays as superseded history (never deleted)."""
+        q = (q or "").strip()
+        if getattr(self, "_corr_text", "") == q:
+            return True         # already applied for this message
         m_old = re.search(r"(?i)\bnot\s+(\d{1,2}(?::\d{2})?(?:\s?[ap]m)?)\b", q)
         m_new = re.search(r"(?i)\b(\d{1,2}(?::\d{2})?\s?(?:am|pm))\b", q)
         if not m_old or not m_new:
-            return False
+            return self._day_correction(q, msg_id)
         old_v = m_old.group(1).replace(" ", "").lower()
         new_v = m_new.group(1).replace(" ", "")
         rows = self.store.db.execute(
@@ -3919,10 +3927,70 @@ class Solus:
                 new_id = row2["id"] if row2 else None
             if new_id:
                 self.store.supersede(r["id"], new_id)
+                self._corr_text = q
+                self._corr_line = ("Changed it - that now says "
+                                   + new_v + ".")
                 self.trace("correction_swap", old=r["id"], new=new_id,
                            text=fixed[:60])
                 return True
         return False
+
+    def _next_weekday(self, word: str) -> str:
+        from datetime import timedelta
+        now = self._local_now()
+        delta = (_WEEKDAYS[word] - now.weekday()) % 7 or 7
+        return (now.date() + timedelta(days=delta)).strftime("%-d %b %Y")
+
+    def _day_correction(self, q: str, msg_id) -> bool:
+        """"i meant sunday not saturday for the tablecraft shoot" with
+        nothing stored: write the new value and say it is noted. Never
+        claim a change from a value that was never there (dogfood
+        run9-ic8: "is set for Sunday 2026-12-13 instead of Saturday",
+        with no row written)."""
+        days = [d.lower() for d in re.findall(
+            r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|"
+            r"sunday)\b", q or "")]
+        if len(days) < 2 or days[0] == days[1]:
+            return False
+        new_day, old_day = days[0], days[1]
+        subj = re.search(r"(?i)\bfor\s+(?:the\s+|my\s+)?([\w' -]{3,40})$",
+                         (q or "").strip())
+        subject = (subj.group(1) if subj else "").strip(" .,")
+        rows = self.store.db.execute(
+            "SELECT id, kind, text FROM memory WHERE superseded_by IS NULL"
+            " ORDER BY id DESC LIMIT 50").fetchall()
+        for r in rows:
+            if not re.search(r"(?i)\b" + old_day + r"\b", r["text"] or ""):
+                continue
+            fixed = re.sub(r"(?i)\b" + old_day + r"\b", new_day,
+                           r["text"], count=1)
+            new_id = self.store.remember(r["kind"], fixed, source="chat",
+                                         log_action=False,
+                                         source_message_id=msg_id)
+            if not new_id:
+                continue
+            self.store.supersede(r["id"], new_id)
+            self._corr_text = (q or "").strip()
+            self._corr_line = ("Changed it - " + fixed.rstrip(".") + ".")
+            self.trace("correction_swap", old=r["id"], new=new_id,
+                       text=fixed[:60])
+            return True
+        if not subject:
+            return False
+        when = self._next_weekday(new_day)
+        text = f"the {subject} is on {new_day.title()} {when}"
+        self._corr_text = (q or "").strip()
+        if self.cfg.auto_memory:
+            self.store.remember("fact", text, source="chat", log_action=True,
+                                source_message_id=msg_id)
+            self._corr_line = (f"Noted - {text}. I had nothing stored for "
+                               "it before, so this is the first note.")
+        else:
+            self._corr_line = (f"Noted - {text}. I had nothing stored for "
+                               "it before, and memory writing is off, so I "
+                               "have not saved it.")
+        self.trace("correction_noted", text=text[:60])
+        return True
 
     async def _auto_remember(self, text: str, msg_id: int | None = None
                              ) -> None:
@@ -7037,6 +7105,16 @@ class Solus:
                 if "❤" in text or "🙏" in text:
                     self._react_pick(reply_to, ["❤"])
                 return
+            self._corr_line = None
+            if isinstance(text, str) and _CORRECTION_CUE.search(text) \
+                    and len(text.split()) >= 4 and not text.startswith("/"):
+                # cheap and code-only, and it runs whether or not memory
+                # writing is on: the reply must never claim a change from
+                # a value that was never stored (dogfood run9-ic8)
+                try:
+                    await self._correction_swap(text, reply_to)
+                except Exception:
+                    pass
             if self.cfg.auto_memory and isinstance(text, str) \
                     and len(text.split()) >= 4 and not text.startswith("/"):
                 self._spawn(self._auto_remember(text, reply_to))
@@ -7298,6 +7376,19 @@ class Solus:
                 # never leave the owner on read: empty completions happen
                 self.trace("empty_reply")
                 reply = "Couldn't start that. Say it again?"
+            if reply and not delegated:
+                # a login the job needs is answered with the hand-over,
+                # whatever else is running (dogfood run9-ic8: under load
+                # the front's "I cannot log in ..." went out raw)
+                reply = _back_blocked_report(reply, text)
+            if reply and not delegated \
+                    and getattr(self, "_corr_line", None) \
+                    and _CORR_CLAIM.search(reply):
+                # a correction applied in code: the reply says what
+                # actually changed, never a change from a value that was
+                # never stored (dogfood run9-ic8)
+                self.trace("correction_line", text=self._corr_line[:60])
+                reply = self._corr_line
             if reply and not delegated:
                 from . import style as _style
                 styled = _style.clean_reply(reply, _TURN_TEXT.get() or "")
@@ -12344,6 +12435,55 @@ def _back_blocked_report(reply: str, ask: str) -> str:
             "saved and I carry on from there.")
 
 
+_GAP_URL = re.compile(
+    r"(?i)^https?://|\.(?:com|org|net|io|dev|ai|co)(?:/|$)")
+
+
+def _clean_gaps(gaps: list) -> list:
+    """The unverified list carries names, not noise: no source URLs, no
+    bare family headers ("Gemini"), and one entry per name however it is
+    spelled (dogfood run9-ic8: apidog.com/blog and gpt-oss-120b twice)."""
+    out, seen = [], set()
+    for g in gaps or []:
+        g = (g or "").strip(" .,;:")
+        if not g or _GAP_URL.search(g):
+            continue
+        if not re.search(r"\d", g) and len(g.split()) < 2:
+            continue
+        k = g.lower()
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(g)
+    return out
+
+
+def _file_gist(path: str) -> str:
+    """One short line on what is inside a delivered file, taken from the
+    file itself (dogfood run9-ic8: a delivered checklist got only
+    "Short checklist file for moving house, done.")."""
+    if not path or not str(path).lower().endswith((".txt", ".md", ".csv")):
+        return ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read(20000)
+    except OSError:
+        return ""
+    items = []
+    for ln in text.splitlines():
+        ln = re.sub(r"^[\s#>*\-\d.)]+", "", ln).strip()
+        if len(ln) < 8 or _FILE_TALK.search(ln) or ln.lower().startswith(
+                ("unverified:", "these figures")):
+            continue
+        items.append(ln)
+        if len(items) == 3:
+            break
+    return "; ".join(items)[:110].rstrip(" ,;")
+
+
+_BARE_DONE = re.compile(r"(?i)\b(done|ready|created|finished)\.?$")
+
+
 _FILE_FAIL = re.compile(
     r"(?i)\b(could not|couldn't|cannot|can't|unable to|did not)\b"
     r"[^.\n]{0,40}\b(access|read|open|find|locate|reach)\b")
@@ -13218,11 +13358,13 @@ _NEG_FILE = re.compile(
     r"(a|an|any|the)?\s*(pdf|files?|reports?|documents?|docs?|docx|"
     r"sheets?|spreadsheets?|slides?|csv|attachments?)\b")
 _PAGE_ACT = re.compile(
-    r"\b(fill(ing)?( out| in)?|submit|log ?in|sign ?(in|up)|register|click|"
+    r"\b(fill(ing)?( out| in)?|submit|log\s+in(?:to)?|log\s+into|"
+    r"login\s+to|sign\s+(?:in|into)(?:to)?|sign\s?up|register|click|"
     r"book|order|apply|check ?out|open|go to|visit)\b", re.I)
 _PAGE_OBJ = re.compile(
     r"\b(form|page|site|website|web ?page|login|account|app|checkout|"
-    r"cart)\b|https?://|www\.|\.(com|org|net|in|io)\b", re.I)
+    r"cart|mail|email|inbox|gmail|bank|banking|statement|balance|"
+    r"portal|dashboard)\b|https?://|www\.|\.(com|org|net|in|io)\b", re.I)
 _DONE_CLAIM = re.compile(
     r"\b(filled|submitted|clicked|opened|logged in|signed in|signed up|"
     r"registered|booked|ordered|completed|entered|selected|done|all set|"
@@ -13748,6 +13890,11 @@ def _task_label(title: str) -> str:
     next, unrelated message)."""
     t = re.sub(r"\s+", " ", title or "").strip(" .:-")
     return t[:48].rstrip() if len(t) >= 3 else ""
+
+
+_CORR_CLAIM = re.compile(
+    r"(?i)(instead of|changed (?:it|that|to)|previously|was set for|"
+    r"no longer|moved (?:it )?to|updated (?:it|that) to)")
 
 
 _CORRECTION_CUE = re.compile(
