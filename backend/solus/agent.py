@@ -5945,6 +5945,30 @@ class Solus:
                     self.trace("day_question_plain", found=bool(row),
                                subj=_subj[:40])
                     return True
+        if isinstance(text, str) and _flight_ask_no_origin(
+                text, self.store) and not _DAY_QUESTION.match(text or ""):
+            # a flight ask with no city is answered here, in one sentence,
+            # deterministically: a worker with no route invents one, and
+            # the small front model has been talked out of asking before
+            # (live 12-09: the ask was refused, the next turn delegated
+            # anyway, and the worker returned a timetable for a route he
+            # never named). A question about a stored day is not this ask.
+            _again = bool(self.__dict__.get("_origin_asked_at"))
+            mid = item.get("message_id")
+            out = ("I still need the city you're flying from before I can "
+                   "price that." if _again else
+                   "Which city are you flying from? Once I have that I'll "
+                   "get the flights.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self.tg.send(out, reply_to=mid)
+            self.__dict__["_origin_asked_at"] = time.time()
+            self.trace("no_origin_plain_ask", again=_again,
+                       text=text[:60])
+            return True
+        if isinstance(text, str) and _origin_known(text, self.store):
+            # the city arrived: the pending question is answered
+            self.__dict__.pop("_origin_asked_at", None)
         if isinstance(text, str) and _book_order_ask(text):
             # a booking or ordering ask is an action ask: one short
             # question, never a research essay with an invented venue
@@ -15245,8 +15269,8 @@ _FARE = re.compile(
 _FLIGHT_WORD = re.compile(r"(?i)\b(?:flight|flights|fare|fares|airline|"
                           r"airlines|nonstop|non-stop|layover)\b")
 _ORIGIN_CUE = re.compile(
-    r"(?i:\bfrom\s+[a-z]|\b(?:leaving|departing|out of|starting in|ex)"
-    r"\s+[a-z])")
+    r"(?i:\b(?:from|leaving|departing|out of|starting in|ex)\s+"
+    r"([a-z][a-z'\-]{2,24}))")
 _CODE_STOP = frozenset(
     "USD INR EUR GBP IST PDF CSV GMT UTC AM PM API URL CEO CFO HR GST TDS "
     "ISD EMI SIP FAQ SOP".split())
@@ -15276,6 +15300,34 @@ def _count_word(w: str) -> int:
         return 0
 
 
+# words that follow "from" in a sentence and name no place: the agent's
+# own question put "from and" in memory once and switched the origin gate
+# off (live 12-09)
+_PLACE_STOP = frozenset(
+    "and or but the a an which what where when who whom whose how why if "
+    "then than that this these those me you him her us them it its my your "
+    "his her our their here there now today tomorrow tonight soon later "
+    "home work abroad away back flying going coming leaving arriving "
+    "departing please thanks".split())
+_FLIGHT_LOOK = re.compile(
+    r"(?i)\b(?:find|search|show|list|cheapest|cheap|options?|prices?|"
+    r"fares?|compare|book|booking|pdf|file|document|send)\b")
+
+
+def _flight_ask_no_origin(text: str, store=None) -> bool:
+    """A flight ask that has no city in it and is really asking for
+    flights or a flight document. A possessive statement ("my flight is
+    tomorrow, what should I pack?") is not one, and a flight ask that
+    names its city is not one either."""
+    t = text or ""
+    if not _no_origin_flight(t, store):
+        return False
+    if re.match(r"(?i)^\s*(?:my|our|his|her)\b", t):
+        return bool(_FLIGHT_LOOK.search(t))
+    return bool(_FLIGHT_LOOK.search(t) or t.strip().endswith("?")
+                or re.match(r"(?i)^\s*(?:what|which|when|how|any)\b", t))
+
+
 def _no_origin_flight(text: str, store=None) -> bool:
     """A flight question with no origin: no search may run for it. A search
     gives the model real airlines and times to hang on an origin it made
@@ -15289,8 +15341,11 @@ def _origin_known(text: str, store=None) -> bool:
     carries a route: a booked flight has an origin even when he does not
     repeat it."""
     t = text or ""
-    if _ORIGIN_CUE.search(t):
-        return True
+    for m in _ORIGIN_CUE.finditer(t):
+        # a place name after the preposition, not the word itself: "which
+        # city are you flying from and when" names no origin (live 12-09)
+        if m.group(1).lower() not in _PLACE_STOP:
+            return True
     # a three-letter code counts only when it is an airport code or sits
     # next to from/to/via: an acronym like USD, IST or PDF names no origin
     # and must not switch the route guard off (research loop 12-09)
@@ -15312,8 +15367,15 @@ def _origin_known(text: str, store=None) -> bool:
             rows = []
         for r in rows:
             body = r["text"] or ""
-            if _FLIGHT_WORD.search(body) and re.search(
-                    r"(?i)\bfrom\s+[a-z]", body):
+            if not _FLIGHT_WORD.search(body) or "?" in body:
+                continue
+            # a place name after the preposition, never the word itself:
+            # the agent's own question ("which city you're flying from and
+            # I'll price the flights") made this test answer yes, so the
+            # gate switched itself off on the very next turn (live 12-09)
+            m = re.search(r"(?i)\b(?:from|to|into|via|leaving|departing)\s+"
+                          r"([a-z][a-z'\-]{2,24})", body)
+            if m and m.group(1).lower() not in _PLACE_STOP:
                 return True
     return False
 

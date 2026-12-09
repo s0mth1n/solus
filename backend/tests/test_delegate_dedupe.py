@@ -3046,3 +3046,62 @@ def test_message_me_is_a_reminder_action_like_text_me():
     assert _reminder_asked("message me at 6 about the visa")
     assert _reminder_asked("text me at 6 about the visa")
     assert not _reminder_asked("email the report tomorrow")
+
+def test_the_agents_own_question_never_counts_as_an_origin(tmp_path):
+    """live 12-09: turn one asks which city he is flying from, the reply is
+    indexed, the origin test sees the word "from" in that row and switches
+    itself off, and turn two delegates a flight ask with no city."""
+    from solus.agent import _no_origin_flight, _origin_known, \
+        _flight_ask_no_origin
+
+    class _Cur(list):
+        def fetchall(self):
+            return self
+
+    class _DB:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def execute(self, q, args=()):
+            return _Cur({"text": t} for t in self.rows)
+
+    class _Store:
+        def __init__(self, rows):
+            self.db = _DB(rows)
+
+    own_ask = ("Tell me which city you're flying from and I'll price the "
+               "flights for you.")
+    route = "my delhi flight is from pune on Monday 14 Dec 2026"
+    # the agent's own sentence must not satisfy the test any more, and
+    # neither does a question that merely contains the word "from"
+    assert not _origin_known("flights, send me a PDF", _Store([own_ask]))
+    assert _no_origin_flight("flights, send me a PDF", _Store([own_ask]))
+    assert not _origin_known("which city am i flying from and when",
+                             _Store([]))
+    assert _origin_known("flights from pune to delhi", _Store([]))
+    # a real route still counts, and no row at all still refuses
+    assert not _no_origin_flight("flights, send me a PDF", _Store([route]))
+    assert _no_origin_flight("flights, send me a PDF", _Store([]))
+    # a possessive statement about a flight is not a flight ask
+    assert not _flight_ask_no_origin(
+        "my flight is tomorrow, what should I pack?", _Store([]))
+
+
+def test_a_flight_ask_with_no_city_is_asked_again_and_builds_nothing(tmp_path):
+    """the sequence he actually runs: "what flights at 9am IST" then
+    "flights, send me a PDF", never naming a city. The first ask asks; the
+    second must ask again and produce nothing - no worker, no PDF."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}] * 4,
+                                   "worker": [{"content": "done"}] * 4})
+    run(app._handle_inner({"text": "what flights at 9am IST",
+                           "message_id": 51, "source": "telegram"}))
+    first = _texts(app)
+    assert first and "which city" in first[-1].lower(), first
+    run(app._handle_inner({"text": "flights, send me a PDF",
+                           "message_id": 52, "source": "telegram"}))
+    second = _texts(app)[len(first):]
+    assert second, "the second ask got no reply"
+    assert "still need the city" in second[-1].lower(), second
+    assert not app.store.tasks(), app.store.tasks()
+    assert not [k for k, _v in app.tg.sent if k == "doc"]
+    srv.stop()
