@@ -5438,25 +5438,46 @@ class Solus:
         day = m.group(2).lower()
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
+        if subject.split()[0].lower() in ("he", "she", "i", "they", "we",
+                                          "you", "it", "there"):
+            return None     # "he flies to delhi on monday" is not a subject
         when = _next_weekday_on(day, self._local_now().date())
-        line = f"the {subject} is on {day.title()} {when}"
+        _last = subject.split()[-1].lower()
+        _plural = _last.endswith("s") and not _last.endswith("ss")
+        _art = "" if re.match(
+            r"(?i)^(?:the|a|an|my|his|her|their)\b", subject) else "the "
+        line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
+                f"{day.title()} {when}")
         new_id = self.store.remember("fact", line, source="chat",
                                      log_action=True,
                                      source_message_id=msg_id)
         if not new_id:
             return line
+        new_key = _subj_key(subject)
+        cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
+                   or _MOVE_DAY.search(q))
         rows = self.store.db.execute(
             "SELECT id, text FROM memory WHERE superseded_by IS NULL"
             " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
         for r in rows:
-            body = (r["text"] or "").lower()
-            if subject.lower() not in body:
+            body = r["text"] or ""
+            low = body.lower()
+            old_key = _row_subject_key(body)
+            if old_key:
+                # the same subject only: "the meeting" never retires
+                # "the board meeting". A shortened subject retires it
+                # only when he said so ("move", "instead of", "actually").
+                same = old_key == new_key
+                short = bool(cue) and old_key != new_key and \
+                    set(new_key.split()) < set(old_key.split())
+            else:
+                words = set(re.findall(r"[a-z0-9]+", low))
+                same = bool(new_key) and all(
+                    w in words for w in new_key.split())
+                short = False
+            if not (same or short):
                 continue
-            # every other row about this subject that names a day goes,
-            # including the same day worded twice and the extractor's
-            # undated copy: one live row per subject (dogfood 12-09 held
-            # nine mutually exclusive rows and said so out loud)
-            if _DAY_ANY.search(body) or _DATE_ANY.search(body):
+            if _DAY_ANY.search(low) or _DATE_ANY.search(low):
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         self.trace("day_fact", text=line[:60])
@@ -14244,12 +14265,38 @@ _MOVE_DAY = re.compile(
     r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
     r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_WORDS)
 _DAY_STATEMENT = re.compile(
-    r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|was|"
-    r"scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
+    r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|are|was|"
+    r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
     + _DAY_WORDS)
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+_ROW_SUBJ = re.compile(
+    r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|a\s+|an\s+)?"
+    r"(.+?)\s+(?:is|are|was|were)\s+(?:on|set for|scheduled for)\s+")
+
+
+def _subj_key(subject: str) -> str:
+    """One spelling of a subject: article, case, punctuation, a possessive,
+    a plural and a hyphen never make two spellings of one thing look
+    different (research loop 12-09)."""
+    t = re.sub(r"['\u2019]s\b", "", (subject or "").lower())
+    words = [w for w in re.sub(r"[^a-z0-9]+", " ", t).split() if w]
+    while words and words[0] in ("the", "a", "an"):
+        words.pop(0)
+    out = []
+    for w in words:
+        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        out.append(w)
+    return " ".join(out)
+
+
+def _row_subject_key(text: str) -> str:
+    m = _ROW_SUBJ.match(text or "")
+    return _subj_key(m.group(1)) if m else ""
+
+
 _DATE_ANY = re.compile(
     r"\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
     r"[a-z]*\.?\s*\d{0,4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}"

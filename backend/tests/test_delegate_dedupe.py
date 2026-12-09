@@ -1830,3 +1830,90 @@ def test_an_invented_contact_detail_is_cut_from_a_delivered_file(tmp_path):
     good.write_text("Call 01896 208735.\n", encoding="utf-8")
     app._ground_deliverable(str(good), 2)
     assert "01896 208735" in good.read_text(encoding="utf-8")
+
+
+def _live_day_rows(app, word):
+    return app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL AND "
+        "instr(lower(text), ?) > 0 ORDER BY id", (word,)).fetchall()
+
+
+def _drive(tmp_path, texts, name="case"):
+    d = tmp_path / name
+    d.mkdir(parents=True, exist_ok=True)
+    app, srv = make_app(d, {"front": [{"content": "ok"}] * 12,
+                           "memory": [{"content": "NOTHING"}] * 12})
+
+    async def go():
+        for t in texts:
+            await app.handle({"text": t, "message_id": 1})
+            await asyncio.sleep(0.05)
+
+    run(go())
+    srv.stop()
+    return app
+
+
+def test_a_shortened_subject_never_retires_a_specific_one(tmp_path):
+    app = _drive(tmp_path, ["the board meeting is on monday",
+                            "the meeting is on tuesday"], "specific_first")
+    assert len(_live_day_rows(app, "meeting")) == 2, \
+        [r["text"] for r in _live_day_rows(app, "meeting")]
+    app = _drive(tmp_path, ["the meeting is on tuesday",
+                            "the board meeting is on monday"], "generic_first")
+    assert len(_live_day_rows(app, "meeting")) == 2, \
+        [r["text"] for r in _live_day_rows(app, "meeting")]
+
+
+def test_every_spelling_of_one_subject_leaves_one_row(tmp_path):
+    for i, second in enumerate(("the board's meeting is on tuesday",
+                                "the board meetings are on tuesday",
+                                "the board-meeting is on tuesday",
+                                "board meeting is on tuesday")):
+        app = _drive(tmp_path, ["the board meeting is on monday", second],
+                     f"variant{i}")
+        live = _live_day_rows(app, "board")
+        assert len(live) == 1, (second, [r["text"] for r in live])
+        assert "Tuesday" in live[0]["text"], live[0]["text"]
+
+
+def test_a_plural_subject_reads_are_on(tmp_path):
+    app = _drive(tmp_path, ["the board meetings are on tuesday"], "plural")
+    live = _live_day_rows(app, "board")
+    assert len(live) == 1
+    assert "are on Tuesday" in live[0]["text"], live[0]["text"]
+
+
+def test_a_move_with_a_cue_retires_the_shorter_subject(tmp_path):
+    app = _drive(tmp_path, ["the board meeting is on monday",
+                            "move the meeting to tuesday"], "cue")
+    live = _live_day_rows(app, "meeting")
+    assert len(live) == 1, [r["text"] for r in live]
+    assert "Tuesday" in live[0]["text"]
+
+
+def test_a_reminder_and_a_repeat_do_not_pile_up_rows(tmp_path):
+    app = _drive(tmp_path, ["remind me on friday to call the plumber"], "rem")
+    assert not _live_day_rows(app, "plumber"), "a reminder wrote a day row"
+    app = _drive(tmp_path, ["the tablecraft shoot is on monday",
+                            "the tablecraft shoot is on monday"], "twice")
+    assert len(_live_day_rows(app, "tablecraft")) == 1
+
+
+def test_an_unrelated_subject_is_never_superseded(tmp_path):
+    app = _drive(tmp_path, ["the tablecraft shoot is on monday"], "unrel")
+    app.store.remember("fact", "he flies to delhi on Monday 14 Dec 2026",
+                       source="chat", log_action=False)
+
+    async def go():
+        await app.handle({"text": "the tablecraft shoot is on tuesday",
+                          "message_id": 1})
+        await asyncio.sleep(0.05)
+
+    run(go())
+    live = _live_day_rows(app, "delhi")
+    assert len(live) == 1, "the shoot change retired the delhi row"
+    sup = app.store.db.execute(
+        "SELECT count(*) c FROM memory WHERE superseded_by IS NOT NULL AND "
+        "instr(lower(text), 'delhi') > 0").fetchone()["c"]
+    assert sup == 0
