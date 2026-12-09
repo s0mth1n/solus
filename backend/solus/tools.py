@@ -977,7 +977,15 @@ def _bounded_preview(text: str, budget: int, app=None,
     (pass 14.3, Leon's pattern): over budget, keep a 75% head and a 25%
     tail around a [TRUNCATED] marker - errors live at the end of long
     output, so a flat head cut lies - and save the full text to disk so
-    nothing is silently lost."""
+    nothing is silently lost.
+
+    Debugging a refusal? data/previews/ is NOT the record of what this run
+    read. A preview file is written only for output over the budget, so a
+    short page writes none, and the file count there is a count of long
+    previews rather than of pages kept. The pages themselves are in the
+    store under page_text:<sha>, one per fetch, with the url that produced
+    each one under page_url_sha:<hash of url> (live 12-10, REG-122: one
+    preview file was read as one page kept, three times over)."""
     if len(text) <= budget:
         return text
     fname = None
