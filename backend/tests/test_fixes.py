@@ -5654,6 +5654,7 @@ def _ws(q="solus agent android"):
 def test_worker_answer_from_weak_search_is_not_delivered(tmp_path,
                                                          monkeypatch):
     eng = _patched_engine(monkeypatch, _PHONE2)
+    _fake_open(monkeypatch, "This page is about paint shops.")
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "find solus", "brief": "search"})]},
                         {"content": "On it."}],
@@ -5681,8 +5682,18 @@ def test_worker_answer_from_weak_search_is_not_delivered(tmp_path,
     assert "Top result" not in res and "solus agent android" in res
 
 
+def _fake_open(monkeypatch, page):
+    async def fake(url, ctx, app):
+        if ctx is not None:
+            ctx.fetched_urls = list(getattr(ctx, "fetched_urls", None)
+                                    or []) + [url]
+        return page
+    monkeypatch.setattr(tools, "open_url", fake)
+
+
 def test_front_answer_from_weak_search_is_replaced(tmp_path, monkeypatch):
     eng = _patched_engine(monkeypatch, _PHONE2)
+    _fake_open(monkeypatch, "This page is about paint shops.")
     app, srv = make_app(tmp_path, {"front": [
         _ws(), {"content": "Top result: Solus | Home"}]})
     app._delegated_this_turn = app._seen_this_turn = False
@@ -5706,6 +5717,37 @@ def test_good_search_is_delivered_untouched(tmp_path, monkeypatch):
     eng.shutdown()
     srv.stop()
     assert out == "It is at s.dev."
+
+
+def test_a_weak_note_never_refuses_before_reading_the_best_hit(
+        tmp_path, monkeypatch):
+    """the note is a hint, not a verdict: read the best hit and only
+    refuse when what we read does not cover the ask (live 12-09, 4 of 4
+    origin-given first turns refused with nothing read)."""
+    eng = _patched_engine(monkeypatch, _PHONE2)
+    _fake_open(monkeypatch, "Solus agent for Android phones: the app "
+                            "answers on the phone.")
+    app, srv = make_app(tmp_path, {"front": [
+        _ws(), {"content": "It is at solus.co.in."}]})
+    app._delegated_this_turn = app._seen_this_turn = False
+    app._current_msg_id = None
+    out = run(app._front_loop("quick: solus agent android?", False))
+    eng.shutdown()
+    srv.stop()
+    assert out == "It is at solus.co.in."
+
+
+def test_a_note_on_distinctive_terms_is_no_note():
+    """Pune and Delhi for a Pune-Delhi ask is a match, whatever else the
+    result lacks; the month and the filler count for little."""
+    rows = ["- Pune to Delhi flights daily: https://f.example/pd"]
+    kept, note = tools.rank_results(
+        "flights from pune to delhi in december", rows)
+    assert note == "", note
+    kept, note = tools.rank_results(
+        "flights pune delhi december",
+        ["- Vietnam Airlines cargo timetable: https://v.example/"])
+    assert note.startswith("OFF-TOPIC"), note
 
 
 def test_weak_then_good_search_is_delivered():

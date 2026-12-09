@@ -1419,6 +1419,48 @@ _GENERIC_TITLE = re.compile(
     r"index|untitled|just a moment|access denied)\s*(page)?\s*[:|-]")
 
 
+_SOFT_ASK = frozenset(
+    "january february march april may june july august september october "
+    "november december jan feb mar apr jun jul aug sep sept oct nov dec "
+    "monday tuesday wednesday thursday friday saturday sunday mon tue tues "
+    "wed thu thur thurs fri sat sun today tomorrow tonight morning "
+    "afternoon evening night midnight noon ist gmt utc am pm time times "
+    "timing timings schedule schedules price prices fare fares cost costs "
+    "cheap cheapest flight flights train trains bus buses hotel hotels "
+    "ticket tickets book booking bookings available availability please "
+    "need want any some many".split())
+
+
+def ask_weights(text: str) -> dict:
+    """The words that carry an ask, with a weight. Places and specific
+    nouns weigh 1; filler, months, weekdays and clock words weigh a
+    quarter, so a result naming Pune and Delhi for a Pune-Delhi ask is a
+    match whatever else it lacks (live 12-09)."""
+    out: dict = {}
+    for w in _terms(text):
+        if w in out:
+            continue
+        out[w] = 0.25 if w in _SOFT_ASK else 1.0
+    return out
+
+
+def ask_cover(text: str, ask: str) -> float:
+    """How much of the ask the text speaks to, 0..1 on weighted terms."""
+    w = ask_weights(ask)
+    if not w or not (text or "").strip():
+        return 0.0
+    low = text.lower()
+    got = sum(v for k, v in w.items() if k in low)
+    return got / sum(w.values())
+
+
+def top_result_url(text: str) -> str:
+    """The first result url in a reranked search block (the note above it
+    carries no url, so the first one is the best hit)."""
+    m = re.search(r"https?://\S+", text or "")
+    return m.group(0).rstrip(".,;)'\"") if m else ""
+
+
 def _terms(text: str) -> list[str]:
     return [w for w in dict.fromkeys(re.findall(r"[a-z0-9]{3,}", text.lower()))
             if w not in _STOP]
@@ -1429,13 +1471,15 @@ def rank_results(query: str, results: list[str]) -> tuple[list[str], str]:
     drop generic titles (Login, Home...) that match nothing in the query,
     and return (lines, note). The note says when the best hit looks
     off-topic so the model does not trust rank 1 blindly."""
-    qt = _terms(query)
+    weights = ask_weights(query)
+    qt = list(weights)
     if not qt:
         return results, ""
+    total = sum(weights.values())
     scored = []
     for i, line in enumerate(results):
         low = line.lower()
-        hit = sum(1 for w in qt if w in low)
+        hit = sum(weights[w] for w in qt if w in low)
         if hit == 0 and _GENERIC_TITLE.match(line[2:] if line.startswith("- ")
                                              else line):
             continue            # generic title, nothing to do with the query
@@ -1451,7 +1495,7 @@ def rank_results(query: str, results: list[str]) -> tuple[list[str], str]:
     if best == 0:
         note = ("OFF-TOPIC: no result mentions any of the query words ("
                 + ", ".join(qt) + "). Say you could not find it.")
-    elif best * 3 < 2 * len(qt):
+    elif best < (2.0 / 3.0) * total:
         missing = [w for w in qt if w not in kept[0].lower()]
         note = ("WEAK MATCH: the best result lacks: "
                 + ", ".join(missing[:4]) + ". IT IS PROBABLY OFF-TOPIC. "
@@ -1679,8 +1723,18 @@ async def _web_search(args, ctx, app):
     if ctx is not None and not res.startswith("error"):
         if not hasattr(ctx, "search_marks"):
             ctx.search_marks, ctx.search_tried = [], []
-        ctx.search_marks.append("weak" if search_is_weak(res) else "ok")
+        weak = search_is_weak(res)
+        ctx.search_marks.append("weak" if weak else "ok")
         ctx.search_tried.append(" ".join(str(args["query"]).split()))
+        if weak:
+            # the note is a hint, not a verdict: keep the best hit so the
+            # turn can read it before refusing (live 12-09)
+            url = top_result_url(res)
+            if url:
+                ctx.search_top = list(getattr(ctx, "search_top", None)
+                                      or []) + [url]
+            if not getattr(ctx, "search_ask", ""):
+                ctx.search_ask = " ".join(str(args["query"]).split())
     return res
 
 

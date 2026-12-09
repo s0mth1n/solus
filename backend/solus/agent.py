@@ -8697,9 +8697,30 @@ class Solus:
         reply = await self._front_loop_raw(user_content, needs_vision)
         fc = self._front_ctx
         if reply and tools.weak_only(fc):
-            self.trace("weak_search_gate", id="front")
-            return tools.not_found_text(fc)
+            ask = user_content if isinstance(user_content, str) else ""
+            if not await self._read_before_refusing(fc, ask):
+                self.trace("weak_search_gate", id="front")
+                return tools.not_found_text(fc)
         return reply
+
+    async def _read_before_refusing(self, ctx, ask: str) -> str:
+        """A weak-match note is a hint, never a verdict: read the best hit
+        and refuse only when what we read does not cover the ask (live
+        12-09, 4 of 4 origin-given first turns refused unread)."""
+        urls = [u for u in (getattr(ctx, "search_top", None) or []) if u]
+        if not urls:
+            return ""
+        url = urls[0]
+        ask = ask or getattr(ctx, "search_ask", "") or ""
+        try:
+            page = await tools.open_url(url, ctx, self)
+        except Exception as e:            # a failed read is not a verdict
+            self.trace("weak_note_read_failed", url=url,
+                       error=type(e).__name__)
+            return ""
+        cover = tools.ask_cover(page, ask)
+        self.trace("weak_note_read", url=url, cover=round(cover, 2))
+        return url if cover >= 0.5 else ""
 
     async def _prefetch_url(self, user_content):
         """"open https://x and tell me the title": the page is read in
@@ -9571,9 +9592,12 @@ class Solus:
                 self._spawn(self._supersede_check(lr[0], lr[1], lr[2]))
         fc = getattr(self, "_front_ctx", None)
         if fc is not None and name == "web_search":
-            for k in ("search_marks", "search_tried"):
+            for k in ("search_marks", "search_tried", "search_top"):
                 getattr(fc, k, None) is None and setattr(fc, k, [])
-                getattr(fc, k).extend(getattr(ctx, k, []))
+                getattr(fc, k).extend(getattr(ctx, k, []) or [])
+            if getattr(ctx, "search_ask", "") \
+                    and not getattr(fc, "search_ask", ""):
+                fc.search_ask = ctx.search_ask
         if fc is not None and name == "web_fetch" \
                 and not out.startswith("error"):
             fc.fetched_urls = (getattr(fc, "fetched_urls", None) or []) \
@@ -11113,9 +11137,12 @@ class Solus:
                 self.trace("load_failed_gate", id=task_id)
                 status = "failed"
                 text = _load_failure_text(loads[0][0], loads[-1][2])
-            if status == "done" and not real and tools.weak_only(ctx):
-                # every search came back weak or off-topic: an answer
-                # built on it would be a guess stated as fact
+            if status == "done" and not real and tools.weak_only(ctx) \
+                    and not await self._read_before_refusing(
+                        ctx, f"{title} {brief}"):
+                # every search came back weak or off-topic and reading the
+                # best hit did not cover the ask: an answer built on it
+                # would be a guess stated as fact
                 self.trace("weak_search_gate", id=task_id)
                 text = tools.not_found_text(ctx)
             gaps: list[str] = []
