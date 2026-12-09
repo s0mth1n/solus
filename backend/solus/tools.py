@@ -2528,20 +2528,45 @@ def _pdf(args, ctx, app):
         # back: a tool that decides "no rows arrived, so this must be prose"
         # has rebuilt the fallback and given it a better name (live 12-10)
         _kind = "table" if args.get("rows") else "prose"
+    # A contract refusal is structural: the same input refuses the same way
+    # every time, so retrying it burns the run to reach a conclusion that was
+    # available on the first attempt. The refusal is recorded on the task and
+    # every later call returns at once without doing any work (live 12-10,
+    # AO2: three attempts, none of which could succeed).
+    _refused = getattr(ctx, "pdf_contract_refusal", "")
+    if _refused:
+        return ("already refused for this task, do not call this tool again: "
+                + _refused)
     if _kind == "table" and not args.get("rows"):
-        return ("error: this is a table document and no rows came with it. "
-                "Send one object per row, each with the source text it was "
-                "read from; if the source does not support rows, say so in "
-                "your report instead of writing the table into the body.")
+        _msg = ("This document needs its rows sent as data, and none came "
+                "with it. Do not try again for this task: say in your report "
+                "that the rows could not be traced to the text they came "
+                "from.")
+        try:
+            ctx.pdf_contract_refusal = _msg
+            ctx.store.kv_set(f"rows_contract:{getattr(ctx, 'task_id', '')}",
+                             "refused:no-rows")
+            ctx.trace("pdf_contract_refused", reason="no-rows")
+        except Exception:
+            pass
+        return "error: " + _msg
     _state = _doc_rows_state(
         ctx, args.get("body") or "", list(args.get("sources") or []),
         date=args.get("date") or "", rows=args.get("rows"))
     if _state is None:
         # every row the worker sent failed the schema: no document is built,
-        # and the answer says so in a sentence rather than going quiet
-        return ("error: the document could not be built because none of its "
-                "rows could be traced to the text they came from. Send the "
-                "rows again with the exact source text for each one.")
+        # and the answer says so in a sentence rather than going quiet. It is
+        # the same input every time, so there is no second attempt to offer
+        _msg = ("The rows in this document could not be traced to the text "
+                "they came from, so I did not build it. Do not try again for "
+                "this task: say in your report that the rows could not be "
+                "traced to their source.")
+        try:
+            ctx.pdf_contract_refusal = _msg
+            ctx.trace("pdf_contract_refused", reason="no-span")
+        except Exception:
+            pass
+        return "error: " + _msg
     args = dict(args, body=_state)
     body = args["body"]
     from .agent import (_ask_hour_mismatch as _askm,

@@ -8892,4 +8892,28 @@ def test_a_pipe_table_with_no_rows_is_a_prose_table_and_a_table_document_is_refu
                                      "kind": "table", "body": body,
                                      "sources": ["https://ixigo.com/f"]},
                              ctx))
-    assert out.startswith("error") and "no rows" in out
+    assert out.startswith("error") and "none came" in out
+
+
+def test_a_contract_refusal_is_not_offered_a_second_attempt(tmp_path):
+    """A contract violation is structural: the same input refuses the same
+    way every time, so a retry burns the run to reach a conclusion available
+    on the first attempt (live 12-10, AO2: three attempts, none could
+    succeed). The sentence is his, not the schema's."""
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    body = ("| Flight | Airline | Departs | Arrives |\n"
+            "| --- | --- | --- | --- |\n"
+            "| 6E 2375 | IndiGo | 07:25 | 09:35 |\n")
+    call = {"title": "Flights", "filename": "t", "kind": "table",
+            "body": body, "sources": ["https://ixigo.com/f"]}
+    first = run(tools.run_tool("pdf", dict(call), ctx))
+    assert first.startswith("error")
+    assert "Do not try again" in first
+    assert "`" not in first and "span" not in first   # not the schema's words
+    assert ctx.store.kv_get(f"rows_contract:{tid}") == "refused:no-rows"
+    # the second call does no work at all
+    ctx.fetched_urls = []
+    second = run(tools.run_tool("pdf", dict(call), ctx))
+    assert second.startswith("already refused")
