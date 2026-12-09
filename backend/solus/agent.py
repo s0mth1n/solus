@@ -7464,6 +7464,7 @@ class Solus:
                 return
             self._delegated_this_turn = False
             self._searched_this_turn = False
+            self._escalated_this_turn = False
             self._probed_after_delegate = False
             self._approved_tool_failure = None
             self._front_live_tool = False
@@ -8725,9 +8726,84 @@ class Solus:
         if reply and tools.weak_only(fc):
             ask = user_content if isinstance(user_content, str) else ""
             if not await self._read_before_refusing(fc, ask):
+                # the refusal itself was the bug: he does not say "I won't
+                # guess" and then answer ninety seconds later, so a weak
+                # note hands the ask to a worker instead (live 12-09)
+                esc = await self._escalate_weak_turn(ask)
+                if esc:
+                    return esc
                 self.trace("weak_search_gate", id="front")
                 return tools.not_found_text(fc)
+        reply, bad = self._ground_front_figures(reply, fc)
+        if bad:
+            ask = user_content if isinstance(user_content, str) else ""
+            esc = await self._escalate_weak_turn(ask)
+            if esc:
+                return esc
+            return _NO_FIGURES_LINE
         return reply
+
+    async def _escalate_weak_turn(self, ask: str) -> str:
+        """A first turn whose own rows do not carry what it wants to say
+        hands the ask to a worker instead of refusing: the worker
+        retrieves and answers, which is what the next turn did anyway
+        (live 12-09, gap 1: 2 of 3 refusals, then the same ask answered)."""
+        ask = (ask or "").strip()
+        if not ask or getattr(self, "_escalated_this_turn", False):
+            return ""
+        self._escalated_this_turn = True
+        origin = getattr(self, "_current_msg_id", None)
+        _c = re.sub(r"(?i)^\s*(?:quick|q)\s*[:,-]\s*", "", ask).strip(" ?")
+        title = _canonical_title(_clean_title(_title_from(_c or ask))) or "task"
+        try:
+            await self.delegate(title, ask, origin=origin,
+                                same_origin_ok=True)
+        except Exception as e:
+            self.trace("escalate_failed", err=type(e).__name__)
+            return ""
+        self.trace("turn_escalated", title=title[:60])
+        try:
+            self._react_pick(origin, reacts.work_group(ask))
+        except Exception:
+            pass
+        return f"Looking into {title[:1].lower() + title[1:]}."
+
+    def _ground_front_figures(self, reply: str, fc) -> str:
+        """A turn-one answer states figures before any document exists, so
+        the document check cannot reach it: "IndiGo 06:15 to 14:00 (7h 45m)
+        @ Rs 6,965" shipped with none of it in the rows that turn had
+        (live 12-09, gap 4 B2). A figure the turn did not retrieve is not
+        shipped; the answer says what it can stand behind instead."""
+        if not reply or not (_doc_numbers(reply)
+                             or _SUPERL.search(reply)):
+            return reply, []
+        if not (getattr(fc, "search_marks", None) or []):
+            # a turn that looked nothing up is conversation, not a
+            # research answer: its dates and counts are not claims about
+            # retrieved rows (live 12-09: an ack with a time in it must
+            # not become an escalation)
+            return reply, []
+        led = [e for e in (getattr(fc, "ledger", None) or [])
+               if isinstance(e, dict)]
+        src = "\n".join(str(e.get("text") or "") for e in led)
+        bad = _absent_from(reply, src)
+        if not src.strip() and _SUPERL.search(reply):
+            bad = bad + _SUPERL.findall(reply)
+        elif src.strip():
+            # a comparative is a claim about the rows too: "the fastest
+            # non-stop" over a sector that is not in them is the same
+            # fabrication with the numbers dropped (live 12-09)
+            for part in re.split(r"(?<=[.!?])\s+|\n+", reply):
+                m = _SUPERL.search(part)
+                if not m:
+                    continue
+                if not _doc_numbers(part) or _absent_from(part, src):
+                    bad = bad + [f"claim:{m.group(0).lower()}"]
+        if not bad:
+            return reply, []
+        self.trace("front_figures_unread", n=len(bad),
+                   had_rows=bool(src.strip()), head=bad[:4])
+        return reply, bad
 
     async def _read_before_refusing(self, ctx, ask: str) -> str:
         """A weak-match note is a hint, never a verdict: read the best hit
@@ -9618,7 +9694,8 @@ class Solus:
                 self._spawn(self._supersede_check(lr[0], lr[1], lr[2]))
         fc = getattr(self, "_front_ctx", None)
         if fc is not None and name == "web_search":
-            for k in ("search_marks", "search_tried", "search_top"):
+            for k in ("search_marks", "search_tried", "search_top",
+                      "ledger"):
                 getattr(fc, k, None) is None and setattr(fc, k, [])
                 getattr(fc, k).extend(getattr(ctx, k, []) or [])
             if getattr(ctx, "search_ask", "") \
@@ -13508,6 +13585,15 @@ def _doc_safe_answer(prose: str, doc_text: str, regen=None) -> tuple:
         if again.strip() and not _absent_from(again, doc_text):
             return again, absent
     return (_DOC_ONLY_LINE, absent)
+
+
+_SUPERL = re.compile(
+    r"(?i)\b(fastest|slowest|cheapest|priciest|earliest|latest|quickest|"
+    r"shortest|longest|best|worst|lowest|highest|most direct)\b")
+
+_NO_FIGURES_LINE = ("I haven't got figures I can stand behind for that yet - "
+                   "nothing I read this turn has them. Say the word and I'll "
+                   "dig into it properly.")
 
 
 _DOC_ONLY_LINE = ("The figures I could stand behind are in the file below; "

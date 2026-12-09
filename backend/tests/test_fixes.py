@@ -5701,8 +5701,12 @@ def test_front_answer_from_weak_search_is_replaced(tmp_path, monkeypatch):
     out = run(app._front_loop("quick: solus agent android?", False))
     eng.shutdown()
     srv.stop()
-    assert "couldn't find a reliable answer" in out
-    assert "Top result" not in out
+    # the refusal itself was the bug: a weak note now hands the ask to a
+    # worker, and says what is happening without promising the result
+    assert out.startswith("Looking into "), out
+    assert "couldn't find a reliable answer" not in out, out
+    assert "Top result" not in out, out
+    assert app.store.tasks(), "no worker took the ask"
 
 
 def test_good_search_is_delivered_untouched(tmp_path, monkeypatch):
@@ -5791,6 +5795,64 @@ def test_one_ask_never_delivers_twice(tmp_path):
     texts2 = [b for k, b in app2.tg.sent if k == "text"]
     assert len(texts2) == 2, texts2      # the failure, then the result
     assert "Pune Delhi again" in texts2[-1], texts2
+
+
+def test_a_grounded_first_answer_ships_untouched(tmp_path, monkeypatch):
+    """the positive control: rows present and the figures in them, so the
+    guard must not touch the answer. A guard that suppresses every turn
+    without rows would turn gap 1's two refusals into three."""
+    rows = ["- Pune to Delhi flights daily: https://f.example/pd - "
+            "6E 521 departs 08:30, fares from Rs 4,999"]
+    eng = _patched_engine(monkeypatch, rows)
+    app, srv = make_app(tmp_path, {"front": [
+        _ws("pune to delhi flights"), {"content": (
+            "6E 521 leaves at 08:30 and fares start at Rs 4,999.")}]})
+    app._delegated_this_turn = app._seen_this_turn = False
+    app._current_msg_id = None
+    out = run(app._front_loop("pune to delhi flights", False))
+    eng.shutdown()
+    srv.stop()
+    assert out == "6E 521 leaves at 08:30 and fares start at Rs 4,999.", out
+    assert not app.store.tasks(), app.store.tasks()
+
+
+def test_a_figure_the_turn_never_read_is_not_shipped(tmp_path, monkeypatch):
+    """live 12-09 gap 4 B2: turn one answered "IndiGo 06:15 to 14:00
+    (7h 45m) @ Rs 6,965" and called it the fastest non-stop, and none of
+    it was in anything that turn read. The turn escalates instead of
+    declining the question."""
+    rows = ["- Pune to Delhi flights daily: https://f.example/pd - "
+            "6E 521 departs 08:30, fares from Rs 4,999"]
+    eng = _patched_engine(monkeypatch, rows)
+    app, srv = make_app(tmp_path, {"front": [
+        _ws("pune to delhi flights"), {"content": (
+            "IndiGo 06:15 to 14:00 (7h 45m) @ Rs 6,965, the fastest "
+            "non-stop.")}]})
+    app._delegated_this_turn = app._seen_this_turn = False
+    app._current_msg_id = None
+    out = run(app._front_loop("pune to delhi flights", False))
+    eng.shutdown()
+    srv.stop()
+    assert "6,965" not in out and "06:15" not in out, out
+    assert out.startswith("Looking into "), out
+    assert app.store.tasks(), "no worker took the ask"
+
+
+def test_a_superlative_with_nothing_behind_it_escalates(tmp_path,
+                                                        monkeypatch):
+    rows = ["- Pune to Delhi flights daily: https://f.example/pd - "
+            "6E 521 departs 08:30"]
+    eng = _patched_engine(monkeypatch, rows)
+    app, srv = make_app(tmp_path, {"front": [
+        _ws("pune to delhi flights"),
+        {"content": "The cheapest option is the morning one."}]})
+    app._delegated_this_turn = app._seen_this_turn = False
+    app._current_msg_id = None
+    out = run(app._front_loop("pune to delhi flights", False))
+    eng.shutdown()
+    srv.stop()
+    assert out.startswith("Looking into "), out
+    assert app.store.tasks(), "no worker took the ask"
 
 
 def test_a_two_worker_ask_delivers_once(tmp_path):
