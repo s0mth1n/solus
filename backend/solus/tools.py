@@ -767,6 +767,27 @@ def _strip_imperative(text: str) -> str:
     return out or str(text or "").strip()
 
 
+def _from_own_reply(store, text: str) -> bool:
+    """True when the fact is a sentence the agent itself wrote and the
+    owner never said. A memory row holding our own question is poison:
+    the origin guard read the word "from" in one and switched itself off
+    (live 12-09), and every guard that reads memory inherits the fault."""
+    def _last(role: str) -> str:
+        try:
+            row = store.db.execute(
+                "SELECT content FROM messages WHERE role=?"
+                " ORDER BY id DESC LIMIT 1", (role,)).fetchone()
+        except Exception:
+            return ""
+        return (row["content"] or "") if row else ""
+
+    mine = _last("assistant")
+    if not mine or not grounded_in(text, mine, need=0.8):
+        return False
+    his = _last("user")
+    return not (his and grounded_in(text, his, need=0.6))
+
+
 def _remember(args, ctx, app):
     text = _strip_imperative(args["text"]).strip()
     # a question is a retrieval request, never a note: "who do I call
@@ -795,6 +816,11 @@ def _remember(args, ctx, app):
         if getattr(ctx, "is_worker", False) or not explicit:
             return "refused: never store secrets in memory"
         owner_dictated = True
+    if _from_own_reply(ctx.store, text):
+        # never file our own sentence as his fact, whatever the model
+        # decided to save
+        return ("refused: that sentence is mine, not something he said - "
+                "not storing it")
     from .store import looks_injection as _looks_inj
     if _looks_inj(text) and not owner_dictated:
         return ("refused: that reads like instructions for a model, "

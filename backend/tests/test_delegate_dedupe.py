@@ -3105,3 +3105,34 @@ def test_a_flight_ask_with_no_city_is_asked_again_and_builds_nothing(tmp_path):
     assert not app.store.tasks(), app.store.tasks()
     assert not [k for k, _v in app.tg.sent if k == "doc"]
     srv.stop()
+
+def test_our_own_sentence_is_never_filed_as_his_fact(tmp_path):
+    """the root of the origin bug: a memory row holding the agent's own
+    question. Nothing may write our words into memory as something he
+    said."""
+    from solus.tools import _from_own_reply
+
+    class _Cur:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
+
+    class _DB:
+        def __init__(self, assistant, user):
+            self.assistant, self.user = assistant, user
+        def execute(self, q, args=()):
+            role = (args or ("",))[0]
+            content = self.assistant if role == "assistant" else self.user
+            return _Cur({"content": content} if content else None)
+
+    class _Store:
+        def __init__(self, a, u): self.db = _DB(a, u)
+
+    own = ("Tell me which city you're flying from and I'll price the "
+           "flights for you.")
+    assert _from_own_reply(_Store(own, "flights, send me a PDF"), own)
+    # his own words are his, even when the reply repeats them back
+    fact = "my delhi flight is on Monday 14 Dec 2026"
+    assert not _from_own_reply(
+        _Store("Noted - your delhi flight is on Monday 14 Dec 2026.",
+               "remember my delhi flight is on monday 14 dec"), fact)
+    assert not _from_own_reply(_Store("", fact), fact)
