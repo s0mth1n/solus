@@ -755,8 +755,12 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     run(app._plain_command("u know what to do", {"message_id": 2}))
     srv.stop()
     out = app.tg.sent[-1][1]
-    assert "youtube.com/watch?v=dQw4w9WgXcQ" in out
-    assert "gist" in out
+    # he handed over the decision: the obvious action is taken, and the
+    # reply reports it instead of asking him what he wants
+    assert "gist" in out.lower()
+    assert "?" not in out
+    rows = app.store.db.execute("SELECT title FROM tasks").fetchall()
+    assert any("gist" in (r["title"] or "").lower() for r in rows)
 
 
 def test_ruled_out_providers_are_injected_and_never_led_with(tmp_path):

@@ -5239,15 +5239,30 @@ class Solus:
                 "AND text LIKE 'link: %' ORDER BY ts DESC LIMIT 1"
             ).fetchone()
             if row and time.time() - (row["ts"] or 0) < 6 * 3600:
+                # dogfood 12-09: "u know what to do" is him handing over
+                # the decision - asking "gist or keep it?" put the work
+                # back on him. Take the obvious action (the gist of a
+                # link) and report it; never a question back.
                 mid = item.get("message_id")
-                line = ("That link you sent - "
-                        + _clip(row["text"][6:].strip(), 70)
-                        + ". Want the gist of it, or just keep it saved?")
+                url = row["text"][6:].strip()
                 self.store.add_message(CHAT_SESSION, "user", text)
+                line = "Getting the gist of it - I'll report back."
                 self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self.tg.send(line, reply_to=mid)
-                self.trace("link_followup_resolved",
-                           url=row["text"][6:][:60])
+                try:
+                    await self.delegate(
+                        "gist of the link he sent",
+                        "He sent this link and then said 'u know what to "
+                        "do' - that hands the decision over. Give him the "
+                        "gist: what it is, and the few points worth "
+                        "knowing, in 3-5 short lines.\n\nLink: " + url
+                        + "\n\nUse web_fetch (for a video, fetch the page "
+                        "and any transcript you can reach). Do not ask him "
+                        "what he wants - report what you found.",
+                        origin=mid)
+                    self.trace("link_followup_gist", url=url[:60])
+                except Exception as e:
+                    self.trace("link_followup_failed", err=str(e)[:80])
                 return True
         link = _bare_link(text)
         if link and not item.get("document_file_id"):
