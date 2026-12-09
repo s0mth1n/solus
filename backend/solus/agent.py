@@ -10218,12 +10218,19 @@ def _claims(text: str) -> list[str]:
 
 def _split_status(text: str) -> tuple[str | None, str]:
     """One STATUS: DONE|PARTIAL|BLOCKED line ends a worker report
-    (prompt survey #5/#16). Returns (declared, text without the line)."""
-    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)\s*$",
+    (prompt survey #5/#16). Returns (declared, text without the line).
+    A trailing note on the line goes with it (never owner-visible), and
+    a DONE whose own note admits unfinished work counts as PARTIAL."""
+    m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)\b([^\n]*)$",
                   text or "")
     if not m:
         return None, text
-    return m.group(1).lower(), (text[:m.start()] + text[m.end():]).strip()
+    declared = m.group(1).lower()
+    if declared == "done" and re.search(
+            r"(?i)unfinished|incomplete|not (?:done|finished)\b|partial",
+            m.group(2) or ""):
+        declared = "partial"
+    return declared, (text[:m.start()] + text[m.end():]).strip()
 
 
 def _ground(text: str, ledger: list) -> tuple[list[str], list[str]]:
