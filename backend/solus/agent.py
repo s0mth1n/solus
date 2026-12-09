@@ -12206,7 +12206,10 @@ def _parse_when(when: str, tz: str):
             zone = ZoneInfo(str(tz)) if tz else None
         except Exception:
             zone = None
-        d = datetime.now(zone) + timedelta(days=days)
+        # the same clock _wd() reads: datetime.now() ignored the faked
+        # time in the test, so "at 4" resolved against the real date and
+        # the test went red at midnight (12-10)
+        d = datetime.fromtimestamp(time.time(), zone) + timedelta(days=days)
         return d.replace(hour=hh, minute=mm, second=0,
                          microsecond=0).timestamp()
 
