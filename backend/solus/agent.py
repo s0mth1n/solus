@@ -13887,10 +13887,15 @@ def _row_problems(text: str, source: str = "") -> list[str]:
     out = []
     for r in rows:
         wrap = (r["arr"] - r["dep"]) % 1440
-        # an overnight sector is real (22:00 to 00:20): it is fine when the
-        # arrival lands within eight hours of midnight. A row that reads
-        # backwards by hours is an arrival used as a departure.
-        if r["arr"] == r["dep"] or (r["arr"] < r["dep"] and wrap > 8 * 60):
+        # an overnight sector is real (22:00 to 00:20, and a long-haul
+        # 15:30 to 01:55 at 10h 25m). Only a wrap of more than eighteen
+        # hours reads as an arrival used as a departure. A row that says
+        # next day is taken at its word: refusing a true row costs him
+        # information that was right (live 12-10)
+        _nextday = re.search(r"(?i)\+\s*1\b|next\s*day|n\s*\+\s*1|"
+                             r"following day|次日", r["line"])
+        if r["arr"] == r["dep"] or (r["arr"] < r["dep"]
+                                    and wrap > 18 * 60 and not _nextday):
             out.append(f"{r['flight']} has an arrival at or before its "
                        f"departure ({r['line']})")
     seen = {}

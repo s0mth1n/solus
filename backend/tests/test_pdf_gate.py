@@ -1003,3 +1003,17 @@ def test_one_unverifiable_row_costs_that_row_not_the_whole_document(tmp_path):
                       "body": body + "\n"}, ctx, app)
     srv.stop()
     assert out.startswith("built "), out
+
+
+def test_an_overnight_sector_is_not_refused(tmp_path):
+    """live 12-10: "15:30 to 01:55 (next day), 10h 25m" and "22:45 to
+    09:15 (next day), 10h 30m" were refused as "an arrival at or before
+    its departure". Both are correct; the check compared clock times and
+    ignored the next-day marker, so it failed closed on true rows."""
+    from solus.agent import _row_problems
+    assert _row_problems("6E 521 15:30 01:55 (next day) Rs 7,481", "") == []
+    assert _row_problems("6E 521 22:45 09:15 next day Rs 7,481", "") == []
+    # the defect it was written for still fires: an arrival used as a
+    # departure reads backwards by nearly a whole day
+    bad = _row_problems("QP1804 23:25 21:00 Rs 7,219", "")
+    assert bad and "arrival at or before" in bad[0], bad
