@@ -4859,6 +4859,9 @@ class Solus:
                     await self._turn(item)
                 finally:
                     _LOCK_HELD.reset(_ltok)
+                    # the running-turn label dies with the turn: a queued
+                    # notice sent after it finished would name a dead job
+                    self._live_turn_text = ""
                     # only release a lock THIS turn still holds: a parked
                     # card hands it back via the gate (cell cleared), and
                     # by the time this turn resumes another turn may own
