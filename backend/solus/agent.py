@@ -13720,6 +13720,12 @@ def _row_fare(line: str):
     fares, and the "one flight number once" rule never fired)."""
     m = _ROW_FARE.search(line)
     if m:
+        if re.match(r"\.\d", line[m.end():m.end() + 3]):
+            # a fare with paise in it is not a fare: no Indian domestic
+            # fare carries decimals, so that shape is a converted or
+            # estimated figure, not one read off a fare table (live
+            # 12-10, AB3 printed "Rs 5,683.09")
+            return None
         return int(m.group(1).replace(",", ""))
     if "|" not in line:
         return None
@@ -13729,6 +13735,28 @@ def _row_fare(line: str):
         m = re.fullmatch(r"[\u20b9rs.\s]*([\d,]{3,7})", c, re.I)
         if m:
             return int(m.group(1).replace(",", ""))
+    return None
+
+
+_PAISE = re.compile(r"(?:\u20b9|rs\.?|inr)\s?\d[\d,]*\.\d{1,2}\b",
+                    re.I)
+_STOP_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4}
+
+
+def _row_stops(line: str):
+    """How many stops a row states, or None when it does not say. A sector
+    length is only evidence against another row with the same stop count:
+    an 8h 35m one-stop beside 2h 15m non-stops is entirely plausible, and
+    judging them against each other refused a true row (live 12-10, AB3)."""
+    t = line or ""
+    if re.search(r"(?i)\bnon[\s-]?stop\b|\bdirect\b|\bzero stops?\b", t):
+        return 0
+    m = re.search(r"(?i)\b(\d+|one|two|three|four)\s*stops?\b", t)
+    if m:
+        v = m.group(1).lower()
+        return int(v) if v.isdigit() else _STOP_WORDS.get(v)
+    if re.search(r"\bvia\s+[A-Z]{3}\b", t):
+        return 1
     return None
 
 
@@ -13748,8 +13776,34 @@ def _rows(text: str) -> list[dict]:
         out.append({"flight": f"{m.group(1)} {m.group(2)}",
                     "dep": times[0], "arr": times[1],
                     "fare": fare,
+                    "stops": _row_stops(ln),
                     "line": ln.strip()[:80]})
     return out
+
+
+_AIRLINE_WORD = re.compile(
+    r"(?i)\b(?:flights?|airlines?|airways|air india|indigo|akasa|"
+    r"spicejet|vistara|non[\s-]?stop|departures?|arrivals?|sector|"
+    r"red[\s-]?eye)\b")
+_PRODUCT_WORD = re.compile(
+    r"(?i)\b(?:iphone|ipad|galaxy|pixel|oneplus|redmi|realme|xiaomi|"
+    r"nothing phone|macbook|laptop|smartphones?|tablets?|smartwatch|"
+    r"earbuds|headphones?|specs?|variants?|mrp|launch(?:ed|es|ing)?)\b")
+
+
+def _doc_kind(title: str = "", body: str = "") -> str:
+    """What kind of document this is, so a rule written for one kind is
+    skipped on another instead of fired at it. The price/spec guard once
+    asked a flight document for three model-specific pages (base, Plus,
+    Ultra), bounced it three times, and the final had no file at all
+    (live 12-10). A guard that cannot say what it is for is a guard that
+    fires on the wrong document."""
+    text = f"{title}\n{body}"
+    if _rows(body or "") or _AIRLINE_WORD.search(text):
+        return "flight"
+    if _PRODUCT_WORD.search(text):
+        return "product"
+    return "other"
 
 
 def _same_flight_row(seg: str, r: dict, carrier: str) -> bool:
@@ -13848,6 +13902,15 @@ def _prune_bad_rows(body: str, source: str) -> tuple:
     lines = str(body or "").split("\n")
     kept, notes, seen = [], [], {}
     for ln in lines:
+        if _PAISE.search(ln) and (_FLIGHT_NO.search(ln)
+                                  or _ROW_TIME.search(ln)):
+            # the fare is not a fare, so the row has nothing to verify: it
+            # goes, and the document says so (live 12-10, AB3)
+            fm = _FLIGHT_NO.search(ln)
+            notes.append(f"{fm.group(1)} {fm.group(2)} (its fare is not a "
+                         "whole rupee)" if fm else
+                         "(a fare is not a whole rupee)")
+            continue
         rows = _rows(ln)
         if not rows:
             kept.append(ln)
@@ -13869,7 +13932,8 @@ def _prune_bad_rows(body: str, source: str) -> tuple:
         kept.append(ln)
     if not notes:
         return body, []
-    if not _rows("\n".join(kept)):
+    if not _rows("\n".join(kept)) and any(
+            "could not be verified" in n for n in notes):
         return body, []      # nothing survives: the defect is the document
     note = ("One row was left out because it could not be verified "
             "against a source: " + "; ".join(notes[:3]) + ".")
@@ -13882,9 +13946,20 @@ def _row_problems(text: str, source: str = "") -> list[str]:
     sense, so a mis-assembled row passes the first and fails these (live
     12-09: an arrival used as a departure, six flights given one fare)."""
     rows = _rows(text)
-    if not rows:
-        return []
     out = []
+    for ln in (text or "").splitlines():
+        if not _PAISE.search(ln):
+            continue
+        if not (_FLIGHT_NO.search(ln) or _ROW_TIME.search(ln)):
+            continue
+        fm = _FLIGHT_NO.search(ln)
+        name = f"{fm.group(1)} {fm.group(2)}" if fm else "a row"
+        out.append(f"{name}'s fare has paise in it and no domestic fare "
+                   "does - that figure came from a conversion or an "
+                   "estimate, not from a fare table. Use the whole-rupee "
+                   "fare for that flight, or leave the row out")
+    if not rows:
+        return out
     for r in rows:
         wrap = (r["arr"] - r["dep"]) % 1440
         # an overnight sector is real (22:00 to 00:20, and a long-haul
@@ -13907,8 +13982,13 @@ def _row_problems(text: str, source: str = "") -> list[str]:
         elif prev != key:
             out.append(f"{r['flight']} appears twice with different times "
                        "or fares")
-    blocks = [(r["flight"], (r["arr"] - r["dep"]) % 1440) for r in rows]
-    if len(blocks) >= 2:
+    groups: dict = {}
+    for r in rows:
+        groups.setdefault(r.get("stops"), []).append(
+            (r["flight"], (r["arr"] - r["dep"]) % 1440))
+    for blocks in groups.values():
+        if len(blocks) < 2:
+            continue
         # the block times in one document are evidence about each other: a
         # row whose sector is far shorter than its neighbours' has an
         # arrival chosen to suit the hour asked for, not one that was read

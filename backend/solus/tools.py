@@ -1950,6 +1950,14 @@ def _price_guard(args, body, ctx):
     call a product unreleased when a fetched page shows it on sale. Bounced
     up to twice per task."""
     alltext = args.get("title", "") + " " + body
+    from .agent import _doc_kind as _kind
+    if _kind(args.get("title", ""), body) == "flight":
+        # this rule is about a product's price and spec pages. A flight
+        # document that mentions prices is not one, and it asked a flight
+        # document for three model-specific pages (base, Plus, Ultra),
+        # bounced it three times, and the final had no file at all (live
+        # 12-10). A guard is skipped on the kind it was not written for.
+        return None
     if not _PRICE_TASK.search(alltext) or not getattr(
             getattr(ctx, "cfg", None), "require_search", True):
         return None

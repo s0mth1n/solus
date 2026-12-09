@@ -8017,3 +8017,55 @@ def test_unreachable_fetch_fails_plainly_within_the_deadline(tmp_path,
     srv.stop()
     assert "did not answer within" in out
     assert dt < 5
+
+
+def test_a_product_price_rule_is_skipped_on_a_flight_document(tmp_path):
+    """Live 12-10: a flight pdf was asked for three model-specific pages
+    (base, Plus, Ultra), bounced three times, and the final had no file at
+    all. A guard is skipped on the kind of document it was not written
+    for."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    app.cfg.require_search = True
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.searches = 3
+    ctx.fetches = 1
+    ctx.fetched_urls = ["https://www.ixigo.com/flights/pune-delhi"]
+    args = {"title": "Flights Pune to Delhi 9am IST PDF",
+            "body": "## Prices verified on the page\n"
+                    "| 6E 6431 | IndiGo | 09:00 | 11:10 | 2h 10m | "
+                    "Non-stop | Rs 7,219 |\n",
+            "filename": "f"}
+    out = tools._pdf(args, ctx, app)
+    assert "price/spec" not in out and "model-specific" not in out
+    srv.stop()
+
+
+def test_a_one_stop_row_is_not_judged_against_non_stops():
+    """Live 12-10 (AB3): an 8h 35m one-stop beside 2h 15m non-stops was
+    refused as an invented arrival. A sector length is evidence only
+    against a row with the same stop count."""
+    from solus.agent import _row_problems
+    body = ("| 6E 6191 | IndiGo | 06:20 | 14:55 | 1 stop | Rs 8,432 |\n"
+            "| 6E 2145 | IndiGo | 07:10 | 09:25 | Non-stop | Rs 7,219 |\n"
+            "| 6E 6431 | IndiGo | 08:30 | 10:45 | Non-stop | Rs 7,899 |\n")
+    assert _row_problems(body) == []
+    # the defect it was written for still fires: two rows whose stops
+    # cannot be read are compared with each other
+    bad = ("| 6E 2145 | IndiGo | 08:30 | 09:35 | 1h 05m | Rs 7,219 |\n"
+           "| 6E 6431 | IndiGo | 07:30 | 09:40 | 2h 10m | Rs 7,899 |\n")
+    assert any("invented" in w for w in _row_problems(bad))
+
+
+def test_a_fare_with_paise_is_not_a_fare():
+    """Live 12-10 (AB3): "Rs 5,683.09" was read as 5,683. No Indian
+    domestic fare carries decimals, so that shape is a converted figure,
+    not one read off a fare table."""
+    from solus.agent import _row_problems, _rows, _prune_bad_rows
+    body = ("| 6E 6191 | IndiGo | 08:50 | 11:15 | 1 stop | Rs 5,683.09 |\n"
+            "| 6E 6861 | IndiGo | 08:40 | 10:50 | Non-stop | Rs 7,219 |\n")
+    assert [r["flight"] for r in _rows(body)] == ["6E 6861"]
+    assert any("paise" in w for w in _row_problems(body))
+    kept, notes = _prune_bad_rows(body, "6E 6861 at 7219")
+    assert "5,683" not in kept and "6E 6861" in kept
+    assert "6E 6191" in kept.splitlines()[-1]      # the note names the row
