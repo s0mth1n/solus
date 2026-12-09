@@ -1146,11 +1146,13 @@ def test_last_served_shown(tmp_path):
 
 # ---------- meaning-based reactions ----------
 
-def test_thanks_gets_reaction_only(tmp_path):
+def test_thanks_gets_reaction_and_a_word(tmp_path):
+    """Owner ruling (dogfood 12-09): a bare thanks gets the reaction AND a
+    short line back - a minute of silence reads as a dropped turn."""
     app, srv = make_app(tmp_path, [])
     run(app.handle({"text": "thanks!", "message_id": 5}))
     assert app.tg.reacts == [(5, "❤")]
-    assert not any(k == "text" for k, _ in app.tg.sent)
+    assert [t for k, t in app.tg.sent if k == "text"] == ["Any time."]
     assert srv.requests == []          # no model call burned
     srv.stop()
 
@@ -1373,11 +1375,12 @@ def test_pdf_comparison_requires_one_pick(tmp_path):
 
 
 def test_thanks_reaction_leaves_no_placeholder(tmp_path):
-    """A bare thanks reacts with no text and no history placeholder."""
+    """A bare thanks reacts, answers with one short line (owner ruling
+    12-09), and leaves no placeholder in history."""
     app, srv = make_app(tmp_path, [{"content": "next answer"}])
     run(app.handle({"text": "thanks", "message_id": 3}))
     assert app.tg.reacts and app.tg.reacts[0][1] in ("\u2764", "\U0001f64f")
-    assert app.tg.sent == []
+    assert [t for k, t in app.tg.sent if k == "text"] == ["Any time."]
     msgs = app._front_messages("next question")
     assert not any("(reacted" in str(m["content"]) for m in msgs)
     run(app.handle({"text": "next question", "message_id": 4}))

@@ -5145,6 +5145,14 @@ class Solus:
                     self.store.add_message(CHAT_SESSION, "assistant", _ty)
                     await self.tg.send(
                         _ty, reply_to=item.get("message_id"))
+                else:
+                    # dogfood 12-09: a bare thanks got no reply at all for
+                    # 60s, which reads as a dropped turn. The reaction
+                    # stays, and one short line answers him.
+                    _ty = "Any time."
+                    self.store.add_message(CHAT_SESSION, "assistant", _ty)
+                    await self.tg.send(
+                        _ty, reply_to=item.get("message_id"))
                 return
             if await self._resolve_pending_steer(text, item["message_id"]):
                 return
