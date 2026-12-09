@@ -247,3 +247,73 @@ def test_a_real_reminder_behind_the_promise_keeps_the_reply(tmp_path):
     srv.stop()
     assert out == "I'll check back tomorrow morning."
     assert len(app.store.reminders_upcoming(10)) == 1   # no duplicate row
+
+
+def _snap(app):
+    app._turn_reminder_wm = app.store.db.execute(
+        "SELECT COALESCE(MAX(id),0) FROM reminders").fetchone()[0]
+    app._turn_reminder_snap = {
+        r["id"]: (r["due"], r["fired"])
+        for r in app.store.db.execute(
+            "SELECT id, due, fired FROM reminders").fetchall()}
+    app._turn_sched_wm = app.store.db.execute(
+        "SELECT COALESCE(MAX(id),0) FROM schedules").fetchone()[0]
+    app._turn_sched_snap = {
+        r["id"]: (r["next_due"], r["active"])
+        for r in app.store.db.execute(
+            "SELECT id, next_due, active FROM schedules").fetchall()}
+
+
+def test_a_made_up_reminder_move_never_reaches_the_owner(tmp_path):
+    """dogfood 12-09 on fcf8756: both BC-04 live cases replied "moved to
+    11am" with the DB untouched and no tool call. An unbacked claim is
+    replaced with the truth."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "The 9am reminder moved to 11am."}]})
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    _now = datetime.now(ZoneInfo(app.cfg.timezone))
+    nine = _now.replace(hour=20, minute=0, second=0, microsecond=0)
+    if nine <= _now:
+        nine += timedelta(days=1)
+    nine = nine.timestamp()          # evening: "the morning one" fits nothing
+    app.store.reminder_add(nine, "call the bank")
+    run(app.handle({"text": "move the morning one to 11",
+                    "message_id": 1}))
+    srv.stop()
+    out = _said(app)
+    assert "moved to 11am" not in out
+    assert "did not go through" in out
+    assert [r["due"] for r in app.store.reminders_upcoming(10)] == [nine]
+
+
+def test_a_claimed_move_is_kept_when_the_row_really_moved(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    due = time.time() + 3600
+    rid = app.store.reminder_add(due, "call the bank")
+    _snap(app)
+    app.store.db.execute("UPDATE reminders SET due=? WHERE id=?",
+                         (due + 7200, rid))
+    app.store.db.commit()
+    out = app._back_reminder_claim("I've moved that reminder to 11am.")
+    srv.stop()
+    assert out == "I've moved that reminder to 11am."
+
+
+def test_a_claimed_set_is_kept_when_a_row_was_created(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    _snap(app)
+    app.store.reminder_add(time.time() + 600, "call the bank")
+    out = app._back_reminder_claim("Reminder set for 9am tomorrow.")
+    srv.stop()
+    assert out == "Reminder set for 9am tomorrow."
+
+
+def test_a_plain_reply_is_never_touched_by_the_claim_guard(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
+    _snap(app)
+    for t in ["Here is the gist of it.",
+              "I've scheduled that for 7am.",      # a task, not a reminder
+              "Two jobs are running."]:
+        assert app._back_reminder_claim(t) == t
+    srv.stop()
