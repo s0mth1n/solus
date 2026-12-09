@@ -8374,6 +8374,18 @@ class Solus:
                                        else "")
                                     + " If you'd rather not grant it, say"
                                       " so and I hand over what is done.")
+                                for _n2 in _miss[1:]:
+                                    # S2: every missing login/key is
+                                    # named individually, each with its
+                                    # own grant path - never one lumped
+                                    # "credentials missing" line
+                                    text += (
+                                        f" Also missing: {_n2['label']}"
+                                        + (f" - {_n2['why']}"
+                                           if _n2.get("why") else "")
+                                        + f" (reply \"granted "
+                                          f"{access_slug(_n2['label'])}"
+                                          "\" for that one).")
                         elif declared == "partial":
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",

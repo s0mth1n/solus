@@ -199,3 +199,42 @@ def test_stall_notice_names_the_work(tmp_path):
     assert "models are slow" not in stalls[0]
     assert "explain the budget" in stalls[0], stalls[0]
     srv.stop()
+
+
+def test_blocked_worker_names_every_missing_need(tmp_path):
+    """S2: a worker missing two credentials reports each one with its own
+    grant path - never one lumped 'credentials missing' line."""
+    script = {"front": [
+                  {"tool_calls": [("delegate_task", {
+                      "title": "sync dashboard",
+                      "brief": "pull metrics and post the dashboard"})]},
+                  {"content": "on it"}],
+              "worker": [
+                  {"tool_calls": [("need_access", {
+                      "kind": "login", "label": "github",
+                      "why": "pull the metrics repo"})]},
+                  {"tool_calls": [("need_access", {
+                      "kind": "key", "label": "openrouter",
+                      "why": "render the dashboard"})]},
+                  {"content": "stuck on both.\nSTATUS: BLOCKED"}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        d = asyncio.ensure_future(app._delivery_loop())
+        try:
+            await app.handle({"text": "sync the dashboard",
+                              "message_id": 1})
+            for _ in range(300):
+                if any("Blocked: I need" in b
+                       for k, b in app.tg.sent if k == "text"):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            d.cancel()
+    run(asyncio.wait_for(go(), timeout=60))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    blocked = next(t for t in texts if "Blocked: I need" in t)
+    assert "github" in blocked and "granted github" in blocked
+    assert "openrouter" in blocked and "granted openrouter" in blocked
+    assert "Never paste" in blocked
+    srv.stop()
