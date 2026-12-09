@@ -5750,6 +5750,38 @@ def test_a_note_on_distinctive_terms_is_no_note():
     assert note.startswith("OFF-TOPIC"), note
 
 
+def test_a_trailing_output_constraint_is_not_the_title():
+    """a constraint on the output is not the subject of the work: the ack
+    read as his sentence with a gerund glued on (live 12-09)."""
+    from solus.agent import _title_from, _clean_title
+    titled = _clean_title(_title_from(
+        "compare free LLM providers, short text please"))
+    assert titled == "Free LLM providers", titled
+    assert _clean_title(_title_from(
+        "compare free LLM providers")) == "Free LLM providers"
+    # an ordinary ask is untouched
+    assert _clean_title(_title_from(
+        "make a flight PDF from pune to delhi at 9am IST")) == (
+        "Flight PDF from pune to delhi at 9am IST")
+
+
+def test_a_failed_job_never_claims_no_reason_was_given():
+    """the shrug line said "its last step failed with no reason given"
+    while the reason was still on the record (live 12-09)."""
+    import inspect
+    from solus.agent import _stopped_line
+    line = _stopped_line("Free LLM providers", "")
+    assert "no reason" not in line.lower(), line
+    assert line.startswith("Free LLM providers stopped partway."), line
+    line = _stopped_line("Free LLM providers", "MemoryError: killed.")
+    assert "MemoryError: killed" in line and "no reason" not in line.lower()
+    assert _stopped_line("", "") == ("That stopped partway. Say the word "
+                                     "and I'll try it again.")
+    # one place decides the wording: no second copy left in the source
+    import solus.agent as A
+    assert inspect.getsource(A).count("no reason given") == 0
+
+
 def test_weak_then_good_search_is_delivered():
     class C:
         search_marks = ["weak", "ok"]

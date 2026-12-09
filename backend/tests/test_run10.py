@@ -110,7 +110,13 @@ def test_d1_retry_never_resends_the_same_milestone(tmp_path):
 
     lines = [b for k, b in app.tg.sent
              if k == "text" and "researching" in b]
-    assert lines == ["Free LLM providers comparison, researching"]
+    # the title is only the vehicle for this test: what D1 pins is that a
+    # bounce never resends a milestone. The fast path delegates before the
+    # front model runs, so the title is the one derived from his words with
+    # the trailing output constraint dropped (see
+    # test_a_trailing_output_constraint_is_not_the_title), and
+    # _canonical_title singularises the last word by design.
+    assert lines == ["Free LLM provider, researching"], lines
     srv.stop()
 
 
