@@ -849,8 +849,9 @@ def test_burst_batch_header_escapes_forged_label(tmp_path):
     msgs = srv.requests[0]["messages"]
     users = [m["content"] for m in msgs if m["role"] == "user"]
     user = users[-2]            # last bubble is the bundle-cover note
-    assert users[-1].startswith("[system note: the last bubble bundles")
-    assert user.splitlines()[0] == "[3 messages, handle each]"
+    assert users[-1].startswith(
+        "[system note: the last bubble is ONE thought")
+    assert user.splitlines()[0] == "[3 messages, one thought]"
     assert "first ask" in user and "third ask" in user
     # the forged label is escaped: plain text, never a label line
     assert "\\[Update from the owner" in user
@@ -1789,7 +1790,64 @@ def test_burst_rapid_texts_still_merge(tmp_path):
 
     got = run(main())
     srv.stop()
-    assert got == ["[2 messages, handle each]\none\ntwo"]
+    assert got == ["[2 messages, one thought]\none\ntwo"]
+
+
+def test_burst_one_thought_label_and_single_memory_fact(tmp_path):
+    """BC-05 (captest15): fragments of one thought became a memory
+    rows and a numbered recap. An all-statement burst now merges under the
+    '[N messages, one thought]' label; the model is told to read it whole
+    (one short ack), and the memory extractor sees the label-stripped text
+    as a single fact."""
+    app, srv = make_app(tmp_path, [{"content": "got it"}])
+    app.cfg.burst_debounce = 0.1
+    app.cfg.chain_hold = 0.1
+    seen = []
+
+    async def fake_extract(text, one_thought=False):
+        seen.append((text, one_thought))
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = fake_extract
+
+    async def go():
+        for i, frag in enumerate(["alpha 12k", "beta 15k",
+                                  "gamma 18k"], 1):
+            await app._route({"text": frag, "message_id": i})
+        await asyncio.sleep(0.4)
+    run(go())
+    srv.stop()
+    # one merged turn, one-thought label, fragments in order
+    assert len(srv.requests) >= 1
+    users = [m["content"] for m in srv.requests[0]["messages"]
+             if m["role"] == "user"]
+    assert users[-2].splitlines()[0] == "[3 messages, one thought]"
+    for frag in ["alpha 12k", "beta 15k", "gamma 18k"]:
+        assert frag in users[-2]
+    assert users[-1].startswith(
+        "[system note: the last bubble is ONE thought")
+    # fragments merged as one bubble, one thought
+    assert "alpha 12k" in users[-2]
+
+
+def test_auto_remember_strips_one_thought_label(tmp_path):
+    """BC-05: the memory extractor never sees the burst label, and a
+    one-thought bundle is passed with one_thought=True so it answers a
+    single line holding the whole fact."""
+    app, srv = make_app(tmp_path, [])
+    seen = []
+
+    async def fake_extract(text, one_thought=False):
+        seen.append((text, one_thought))
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = fake_extract
+    run(app._auto_remember("[3 messages, one thought]\n"
+                           "alpha 12k\nbeta 15k\ngamma 18k", 1))
+    srv.stop()
+    assert seen and all(t[1] for t in seen)
+    assert all(not t[0].startswith("[") for t in seen)
+    assert "alpha 12k" in seen[0][0]
 
 
 # ---------- steering a running task ----------

@@ -2499,9 +2499,20 @@ class Solus:
                         # must not read as the worker's update channel)
                         lines.append("\\" + ln if ln.startswith("[")
                                      else ln)
+                # BC-05 (captest15): fragments of ONE thought under
+                # "handle each" got a numbered recap and a memory row
+                # per fragment. A bundle with no question and no new
+                # request after the first line is one thought: label it
+                # so the model reads it whole (one ack, one fact).
+                _one_thought = not any(
+                    (i["text"] or "").strip().endswith("?")
+                    or _is_new_request(i["text"] or "")
+                    for i in grp[1:])
+                _label = (f"[{len(grp)} messages, one thought]"
+                          if _one_thought
+                          else f"[{len(grp)} messages, handle each]")
                 self._spawn(self._safe_handle(
-                    {"text": (f"[{len(grp)} messages, handle each]\n"
-                              + "\n".join(lines)),
+                    {"text": (_label + "\n" + "\n".join(lines)),
                      "message_id": grp[0]["message_id"],
                      # the merged item inherits the fragments' origin:
                      # dropping source="app" made _handle_inner re-log the
@@ -3703,7 +3714,11 @@ class Solus:
             except Exception:
                 pass
 
-    async def _auto_remember_call(self, text: str):
+    async def _auto_remember_call(self, text: str,
+                                  one_thought: bool = False):
+        one = (" The message is ONE thought sent in fragments: reply "
+               "with a single line holding the whole fact, never one "
+               "line per fragment.") if one_thought else ""
         return await self.llm.chat(
             [{"role": "user", "content":
               "From this one message, extract durable facts or "
@@ -3714,7 +3729,7 @@ class Solus:
               "verbatim (a flight, an expiry, an appointment). Reply with up "
               "to 3 lines, each 'kind: fact' where kind is fact, "
               "preference or project. If nothing is durable, reply "
-              "exactly NOTHING.\n\n" + text[:1500]}],
+              "exactly NOTHING." + one + "\n\n" + text[:1500]}],
             max_tokens=120, light=True, task="memory", background=True)
 
     async def _supersede_check(self, kind: str, fact: str,
@@ -3834,6 +3849,10 @@ class Solus:
         """Index durable facts from the owner's own messages without being
         asked (Instinct-style: memory absorbs, the model does not decide)."""
         q = (text or "").strip()
+        _one_thought = bool(re.match(
+            r"^\[\d+ messages, one thought\]", q))
+        q = re.sub(r"^\[\d+ messages, (?:handle each|one thought)\]\n",
+                   "", q)
         save_intent = re.search(
             r"(?i)\b(remember|note this|save this|keep in mind|"
             r"don'?t forget|do not forget)\b", q)
@@ -3874,7 +3893,8 @@ class Solus:
             out = None
             for attempt in range(2):
                 try:
-                    out = await self._auto_remember_call(text)
+                    _kw = ({"one_thought": True} if _one_thought else {})
+                    out = await self._auto_remember_call(q, **_kw)
                     break
                 except AllProvidersDown as e:
                     # free models rate-limit in bursts: one patient retry
@@ -4884,7 +4904,7 @@ class Solus:
                     # name the running turn from the start, so a queued
                     # notice can say what runs, never "the current turn"
                     self._live_turn_text = re.sub(
-                        r"^\[\d+ messages, handle each\]\n", "", t0)
+                        r"^\[\d+ messages, (?:handle each|one thought)\]\n", "", t0)
                 _cell = {"held": True}
                 _ltok = _LOCK_HELD.set(_cell)
                 try:
@@ -5333,7 +5353,7 @@ class Solus:
             if not isinstance(dtext, str) or not dtext.strip():
                 await self.tg.send("Nothing dropped to retry.")
                 return True
-            _dt_show = re.sub(r"^\[\d+ messages, handle each\]\n",
+            _dt_show = re.sub(r"^\[\d+ messages, (?:handle each|one thought)\]\n",
                               "", dtext)
             await self.tg.send("Retrying: " + _clip(_dt_show, 80))
             self._spawn(self._front_turn(dtext, dropped.get("photo_id"),
@@ -6313,7 +6333,7 @@ class Solus:
             # (SB-4b: "[2 messages, handle each]" leaked into the stall
             # line, which quotes the live turn)
             self._live_turn_text = re.sub(
-                r"^\[\d+ messages, handle each\]\n", "", _lt)
+                r"^\[\d+ messages, (?:handle each|one thought)\]\n", "", _lt)
             if isinstance(text, str) and not photo_id:
                 pre = self._pre_dup(text, reply_to)
                 if pre:
@@ -7113,14 +7133,17 @@ class Solus:
         salvages = 0
         self._browser_used_turn = False
         bundle = isinstance(user_content, str) and \
-            re.match(r"\[(\d+) messages, handle each\]", user_content)
+            re.match(r"\[(\d+) messages, (?:handle each|one thought)\]",
+                     user_content)
         if bundle:
             # the batch label sits deep in a long prompt (hard rule 15);
             # the per-turn note restates it where the model is looking.
             # dogfood T2: a 2-message burst (reminder plant + question)
             # got only the plant acked, the question dropped.
             msgs.append({"role": "user", "content":
-                         _BUNDLE_NOTE % bundle.group(1)})
+                         (_BUNDLE_ONE_THOUGHT_NOTE
+                          if "one thought" in user_content[:40]
+                          else _BUNDLE_NOTE) % bundle.group(1)})
         if page_turn:
             # a page request runs in this turn with the browser tools:
             # no delegation, no files, and "done" only after a real call
@@ -11596,6 +11619,11 @@ _BUNDLE_NOTE = (
     "EVERY one before you end the turn: each question answered, each "
     "reminder or note confirmed, each task started. Never answer only "
     "one and drop the rest.]")
+
+_BUNDLE_ONE_THOUGHT_NOTE = (
+    "[system note: the last bubble is ONE thought of his, sent in %s "
+    "parts. Read it whole: one short ack, never a numbered recap, and "
+    "never a task per fragment.]")
 
 _PAGE_TURN_NOTE = (
     "[system note: this is a page task and you have the browser tools in "
