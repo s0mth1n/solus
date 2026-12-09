@@ -3136,3 +3136,30 @@ def test_our_own_sentence_is_never_filed_as_his_fact(tmp_path):
         _Store("Noted - your delhi flight is on Monday 14 Dec 2026.",
                "remember my delhi flight is on monday 14 dec"), fact)
     assert not _from_own_reply(_Store("", fact), fact)
+
+def test_an_answer_about_another_route_fails_honestly():
+    """live 12-09, 0 of 15: a Pune-Delhi ask came back as Vietnam Airlines
+    and Delta Cargo timetables, delivered as fact. The positive controls
+    are the two legitimate shapes: a departures ask answered from a
+    schedule, and a timings ask answered from one."""
+    from solus.agent import _offtopic_missing, _offtopic_text
+    ask = "flights from pune to delhi at 9am IST, send me a PDF"
+    off = [{"text": "Vietnam Airlines timetable Hanoi to Saigon",
+            "place": "https://vietnamairlines.example/timetable"},
+           {"text": "Delta Cargo schedule Atlanta to Memphis",
+            "place": "https://delta.example/cargo"}]
+    assert _offtopic_missing("Here are the cheapest destinations.", ask,
+                             off) == ["pune", "delhi"]
+    line = _offtopic_text(["pune", "delhi"])
+    assert "Pune" in line and "Delhi" in line and "couldn't find" in line
+    # positive control 1: the sources cover the route he asked about
+    on = [{"text": "Pune to Delhi departures 09:00 IndiGo 6E-204",
+           "place": "https://flights.example/pnq-del"}]
+    assert _offtopic_missing("Departures Pune to Delhi at 09:00.", ask,
+                             on) == []
+    # positive control 2: a timings ask with no place is never touched
+    ask2 = "what are the departure timings for the visa appointment"
+    assert _offtopic_missing("Timings are 09:00 to 12:00.", ask2, off) == []
+    # and a place named only in a source still counts as covered
+    assert _offtopic_missing("Two carriers serve it.", ask,
+                             [{"text": "Pune Delhi daily", "place": ""}]) == []

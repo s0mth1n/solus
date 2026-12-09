@@ -11075,6 +11075,16 @@ class Solus:
             led = keep.get(task_id, []) + list(
                 getattr(ctx, "ledger", None) or [])
             keep[task_id] = led       # a bounced retry still sees run 1
+            if status == "done" and led:
+                _miss = _offtopic_missing(text, f"{title} {brief}", led)
+                if _miss:
+                    # the sources are about somewhere else entirely: an
+                    # honest failure beats a document about another route
+                    self.trace("offtopic_gate", id=task_id,
+                               missing=_miss[:4], sources=len(led))
+                    status = "failed"
+                    text = _offtopic_text(_miss)
+                    real = []
             if status == "done" and not real and led:
                 gaps, srcs = _ground(text, led)
                 gaps = gaps + [g for g in _name_gaps(text, led)
@@ -13311,6 +13321,48 @@ def _split_status(text: str) -> tuple[str | None, str]:
             m.group(2) or ""):
         declared = "partial"
     return declared, (text[:m.start()] + text[m.end():]).strip()
+
+
+_ASK_PLACE = re.compile(
+    r"(?i)\b(?:from|to|into|via|leaving|departing)\s+([a-z][a-z'\-]{2,24})")
+
+
+def _ask_places(ask: str) -> list:
+    """The places an ask names after a preposition, never the word itself
+    ("from and" names nothing)."""
+    out = []
+    for m in _ASK_PLACE.finditer(ask or ""):
+        w = m.group(1).lower()
+        if w in _PLACE_STOP or w in out:
+            continue
+        out.append(w)
+    return out
+
+
+def _offtopic_missing(text: str, ask: str, ledger: list) -> list:
+    """Places the ask names that neither the answer nor any source it read
+    mentions: the ask was about one thing and everything it found was
+    about another (live 12-09: a Pune-Delhi ask came back as Vietnam
+    Airlines and Delta Cargo timetables, 0 of 15 on topic)."""
+    places = _ask_places(ask)
+    if not places:
+        return []
+    hay = (text or "").lower()
+    for e in ledger or []:
+        hay += " " + str(e.get("text") or "").lower()
+        hay += " " + str(e.get("place") or "").lower()
+        hay += " " + str(e.get("url") or "").lower()
+    return [p for p in places if p not in hay]
+
+
+def _offtopic_text(missing: list) -> str:
+    """An honest failure that names what was asked for and what was not
+    found, never a document about something else."""
+    names = ", ".join(m.title() for m in missing[:2])
+    return (f"couldn't finish: I couldn't find anything about {names}. "
+            "Everything I could reach was about somewhere else, so I have "
+            "nothing to give you on that. Tell me the exact route or place "
+            "and I'll try again.")
 
 
 def _ground(text: str, ledger: list) -> tuple[list[str], list[str]]:
