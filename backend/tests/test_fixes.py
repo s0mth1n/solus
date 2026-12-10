@@ -13648,7 +13648,8 @@ def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
     texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
     assert "Which city are you flying from" not in texts, texts
     assert "AI999" not in texts, texts
-    assert "07:40 to 08:45" in texts and texts.count("Rs ") == 1, texts
+    assert "AI1838" in texts and "5,400" in texts, texts
+    assert "07:40 to 08:45" not in texts, texts
     # the pin that holds this path: what the turn was told. A reply assert
     # alone passes on the unfixed code, because the rows guard cleans the
     # sentence after the refusal has already asked him for the city.
@@ -13744,7 +13745,8 @@ def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
     texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
     assert "Which city are you flying from" not in texts, texts
     assert "AI999" not in texts, texts
-    assert "07:40 to 08:45" in texts and texts.count("Rs ") == 1, texts
+    assert "AI1838" in texts and "5,400" in texts, texts
+    assert "07:40 to 08:45" not in texts, texts
     assert len(app.store.tasks()) == n_tasks, "a worker was started anyway"
     # what the turn was TOLD is the contract of this path: the refusal no
     # longer asks him for the city the document already carries
@@ -13840,7 +13842,8 @@ def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
     texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
     assert "Which city are you flying from" not in texts, texts
     assert "AI999" not in texts, texts
-    assert "07:40 to 08:45" in texts and texts.count("Rs ") == 1, texts
+    assert "AI1838" in texts and "5,400" in texts, texts
+    assert "07:40 to 08:45" not in texts, texts
 
 
 def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
@@ -13924,7 +13927,8 @@ def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
     srv.stop()
     texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
     assert "AI999" not in texts, texts
-    assert "07:40 to 08:45" in texts and texts.count("Rs ") == 1, texts
+    assert "AI1838" in texts and "5,400" in texts, texts
+    assert "07:40 to 08:45" not in texts, texts
 
 
 def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tmp_path):

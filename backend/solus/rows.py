@@ -1487,9 +1487,14 @@ def cover(rows, title="", scope=""):
         return f"{_money(best.fare)}{mark}"
 
     if n == 1:
+        # a single row IS the answer, so it is named: a span answers "what
+        # did you find", and he asked about one row (main 12-10)
         r = rows[0]
         when = _hhm(r.dep) if getattr(r, "dep", None) is not None else ""
-        head = "One flight" + (f" at {when}" if when else "")
+        _name = str(getattr(r, "flight", "") or
+                    getattr(r, "airline", "") or "").strip()
+        head = ((f"{_name} at {when}" if when else _name) if _name
+                else ("One flight" + (f" at {when}" if when else "")))
         if fares:
             return f"{head}, {_lowest()}{_un}."
         return f"{head}."

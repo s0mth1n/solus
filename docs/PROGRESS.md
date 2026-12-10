@@ -183,3 +183,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q37 | The sentences he reads speak as me: counts, hedges and source notes | done |
 | Q38 | Every composed sentence is pinned for the join, not for the fact | done |
 | Q39 | The chat reply is one fare and a span, not the table again | done |
+| Q40 | A reply to an ask about one row names that row; a summary gets the span | done |

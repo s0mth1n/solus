@@ -9902,6 +9902,20 @@ class Solus:
             self.trace("rows_guard_skipped", why="not about these rows",
                        ask=str(ask)[:80])
             return reply, []
+        # an ask that names a row is answered with that row, named: a span
+        # does not answer "which is the second one" (main 12-10)
+        try:
+            _pick = _row_pick(ask, rows)
+        except Exception:
+            _pick = None
+        if _pick is not None:
+            _code = re.sub(r"\s+", "", str(rows[_pick].get("flight") or ""))
+            if _code and _code.upper() not in re.sub(r"\s+", "", reply).upper():
+                _line = _cover_from_rows(
+                    json.dumps([rows[_pick]]), scope=_scope, ask=ask)
+                if _line:
+                    self.trace("rows_answer_row", pick=_pick, code=_code)
+                    return _line, []
         today = time.strftime("%Y-%m-%d")
         viol = rowsmod.answer_check(reply, rows, today=today)
         if not viol:
@@ -9923,7 +9937,7 @@ class Solus:
                 kept = [_cover_from_rows(
                     self.store.kv_get(f"doc_rows:{row['id']}"),
                     scope=str(self.store.kv_get(
-                        f"doc_scope:{row['id']}") or ""))]
+                        f"doc_scope:{row['id']}") or ""), ask=ask)]
             except Exception:
                 kept = []
             kept = [k for k in kept if k]
@@ -15362,7 +15376,37 @@ def _ask_refers_to_delivered(store, text) -> bool:
         return False
 
 
-def _cover_from_rows(raw, scope="") -> str:
+_ORDINALS = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2,
+             "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4,
+             "last": -1}
+
+
+def _row_pick(ask, rows) -> int | None:
+    """Which row the ask points at, by designator or by position, or None
+    when it is not about one row in particular.
+
+    A span answers "what did you find"; it does not answer "which is the
+    second one". So an ask that names a row is answered with that row, and
+    an ask that does not gets the span (main 12-10). Same question the
+    referent guard asks, so it is the same helper rather than a third mode.
+    """
+    if not rows:
+        return None
+    t = str(ask or "").lower()
+    flat = re.sub(r"\s+", "", t)
+    for i, r in enumerate(rows):
+        code = str((r or {}).get("flight") or "").replace(" ", "").upper()
+        if code and code.lower() in flat:
+            return i
+    for word, idx in _ORDINALS.items():
+        if re.search(r"(?<!\w)" + word + r"(?!\w)", t):
+            i = idx if idx >= 0 else len(rows) - 1
+            if 0 <= i < len(rows):
+                return i
+    return None
+
+
+def _cover_from_rows(raw, scope="", ask="") -> str:
     """The covering sentence, composed from the document's own rows: how
     many, which flight and departure, and the fare when the row carries
     one. The worker's account of what it did is an input to the document,
@@ -15384,12 +15428,19 @@ def _cover_from_rows(raw, scope="") -> str:
     if all(isinstance(r, dict) and ("airline" in r or "fare_source" in r
                                     or "unattributed" in r) for r in rows):
         try:
-            return rowsmod.cover([rowsmod.Row.from_dict(r) for r in rows],
+            _i = _row_pick(ask, rows)
+            _rows = ([rows[_i]] if _i is not None else rows)
+            return rowsmod.cover([rowsmod.Row.from_dict(r) for r in _rows],
                                  scope=scope)
         except Exception:
             pass
     # one fare, the span, the count: a fare per row in the reply repeats the
-    # document he is holding (REG-208, the reply half)
+    # document he is holding (REG-208, the reply half). An ask that names a
+    # row gets that row, named, because a span does not answer "which is the
+    # second one"
+    _i = _row_pick(ask, rows)
+    if _i is not None:
+        rows = [rows[_i]]
     deps, fares = [], []
     for r in rows:
         try:
@@ -15402,8 +15453,11 @@ def _cover_from_rows(raw, scope="") -> str:
         except Exception:
             pass
     n = len(rows)
-    head = ("One flight in the file" if n == 1
-            else f"{n} flights in the file")
+    _nm = (str(rows[0].get("flight") or rows[0].get("carrier") or "").strip()
+           if n == 1 else "")
+    head = (_nm if (_nm and _i is not None) else
+            ("One flight in the file" if n == 1
+             else f"{n} flights in the file"))
     span = ""
     if deps:
         lo, hi = min(deps), max(deps)
