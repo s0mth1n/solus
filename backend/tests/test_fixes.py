@@ -15586,8 +15586,8 @@ def test_a_source_that_is_gone_says_so_and_starts_nothing(tmp_path):
     srv.stop()
     assert not started, "a worker was started with nothing to copy"
     texts = "\n".join(b for k, b in app.tg.sent if k == "text")
-    assert "can't reach market.pdf" in texts, texts
-    assert "nothing has been changed" in texts, texts
+    assert "market.pdf is no longer on disk" in texts, texts
+    assert "can't change it" in texts, texts
 
 
 def test_a_copy_that_fails_cancels_the_task_and_says_so(tmp_path):
@@ -15991,3 +15991,109 @@ def test_a_blocked_edit_worker_is_stopped_at_its_bound_and_the_copy_withheld(tmp
     assert os.path.isdir(held) and os.listdir(held), "the copy was not kept"
     assert hashlib.sha256(src.read_bytes()).hexdigest() == before
     assert app.store.task_get(tid)["status"] == "failed"
+
+
+def _gone_notice_app(tmp_path):
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    gone = tmp_path / "Broken-Window-Bedroom-Notice.pdf"      # deleted
+    _he_said(app, "make me a one page pdf notice about the broken window "
+                  "in my bedroom", now - 3000)
+    _deliver_at(app, "one page pdf notice about the broken window in my bedroom",
+                "make me a one page pdf notice about the broken window in my "
+                "bedroom", str(gone), now - 2900)
+    tid = app.store.task_create("revise the notice", "Edit this existing file",
+                                origin_msg=5)
+    app.store.task_finish(tid, "failed", "could not write the file", [])
+    calls = []
+
+    async def fake(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake
+    return app, srv, calls
+
+
+def test_reg262_a_creation_ask_is_not_taken_for_a_gone_file_by_topic(tmp_path):
+    """Live 12-10 on 6e22a61: after a deleted notice and a failed edit,
+    "make me a one page pdf notice about the damp patch on my bedroom
+    ceiling" shared notice, bedroom and pdf with the deleted file's name,
+    and the route answered "I can't reach Broken-Window-Bedroom-Notice.pdf"
+    with no damp-patch task."""
+    app, srv, calls = _gone_notice_app(tmp_path)
+    run(app.handle({"text": "make me a one page pdf notice about the damp "
+                            "patch on my bedroom ceiling", "message_id": 20}))
+    srv.stop()
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "can't reach" not in texts, texts
+    assert calls and "damp" in calls[0][0].lower() + calls[0][1].lower(), \
+        (calls, texts)
+    assert "broken" not in (calls[0][0] + calls[0][1]).lower(), calls
+
+
+def test_a_gone_file_is_still_reachable_by_name_and_by_pronoun(tmp_path):
+    app, srv, calls = _gone_notice_app(tmp_path)
+    run(app.handle({"text": "change the heading in Broken-Window-Bedroom-Notice.pdf",
+                    "message_id": 21}))
+    run(app.handle({"text": "make it shorter", "message_id": 22}))
+    srv.stop()
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert not calls, calls
+    assert texts.count("can't reach") + texts.count("no longer") >= 1, texts
+
+
+def test_the_audit_row_names_the_words_that_matched(tmp_path):
+    app, srv, calls = _gone_notice_app(tmp_path)
+    (tmp_path / "Broken-Window-Bedroom-Notice.pdf").write_bytes(b"%PDF x")
+    run(app.handle({"text": "make the bedroom notice less formal",
+                    "message_id": 23}))
+    srv.stop()
+    d = [r["detail"] for r in app.store.audit_list(30)
+         if r["action"] == "artefact_edit_route"]
+    assert d and "words=" in d[0] and "notice" in d[0].split("words=")[1], d
+
+
+def test_reg262_a_reported_gone_file_never_captures_later_work_asks(tmp_path):
+    """The live wedge: make a pdf letter, delete it, ask to edit it by its
+    exact filename (reported honestly), then any unrelated "make me a pdf"
+    ask got the gone-file sentence forever."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    other = tmp_path / "Broken-Window-Bedroom-Notice.pdf"          # also gone
+    letter = tmp_path / "Landlord_Letter_Broken_Gate.pdf"           # deleted
+    _he_said(app, "make me a pdf letter about the broken gate", now - 4000)
+    _deliver_at(app, "Landlord letter broken gate",
+                "make me a pdf letter about the broken gate", str(letter),
+                now - 3900)
+    _deliver_at(app, "Bedroom notice broken window",
+                "make me a pdf notice about the broken window in my bedroom",
+                str(other), now - 3000)
+    calls = []
+
+    async def fake(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 100 + len(calls)
+
+    app.delegate = fake
+    run(app.handle({"text": "change the heading in Landlord_Letter_Broken_Gate.pdf",
+                    "message_id": 30}))
+    said = "\n".join(b for k, b in app.tg.sent if k == "text")
+    # a named file that is gone is reported under its own name, not another's
+    assert "Landlord_Letter_Broken_Gate.pdf" in said, said
+    assert "Broken-Window-Bedroom-Notice" not in said, said
+    assert not calls
+    for i, ask in enumerate([
+            "make me a one page pdf notice about the damp patch on my bedroom ceiling",
+            "write me a pdf letter to the council about the broken streetlight",
+            "create a pdf summary of the noise complaints from the broken lift"]):
+        run(app.handle({"text": ask, "message_id": 31 + i}))
+        assert len(calls) == i + 1, (ask, calls, app.tg.sent[-1:])
+    srv.stop()
+    for (title, brief), key in zip(calls, ["damp", "streetlight", "lift"]):
+        assert key in (title + brief).lower(), (title, brief)
+        assert "gate" not in (title + brief).lower(), (title, brief)
+    # the gone entry is still reachable by its name, and the audit says so
+    run(app.handle({"text": "fix Landlord_Letter_Broken_Gate.pdf", "message_id": 40}))
