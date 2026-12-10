@@ -28,7 +28,9 @@ from . import (docread, lookup, memfiles, prompts, reacts, risk,
 from .redact import redact
 from .llm import AllProvidersDown, BudgetPaused, LLM, _ContextTooLong, is_void_text
 from .plan import Plan, RepeatGuard
-from .store import Store, access_slug
+from .store import Store
+from .store import strip_imperative as _store_strip_imperative
+from .store import first_person_fact as _store_first_person_fact, access_slug
 from .visible import strip_placeholders, scrub_ids
 from .telegram import Telegram
 
@@ -20729,7 +20731,11 @@ _IMPERATIVE_CUE = re.compile(
     r"\b\s*(?:that\s+)?")
 
 
-def _strip_imperative(text: str) -> str:
+def _strip_imperative(text: str) -> str:  # noqa: D401 - see store
+    return _store_strip_imperative(text)
+
+
+def _strip_imperative_old(text: str) -> str:
     """Drop the cue words from a fact before it is composed: "the remember
     my delhi flight is on ..." was stored with the instruction inside the
     fact (live 12-11). The cue is his request to remember, never part of
@@ -20752,6 +20758,10 @@ _THIRD_PERSON_LEAD = (
 
 
 def _first_person_fact(text: str) -> str:
+    return _store_first_person_fact(text)
+
+
+def _first_person_fact_old(text: str) -> str:
     """A fact about him, in the first person. The extractor answered
     "speaker has a Delhi flight" and the row was stored and read back that
     way (live 12-11): a row about him must not talk about him."""

@@ -6178,6 +6178,25 @@ def test_a_correction_survives_the_extractor_writing_the_same_sentence(tmp_path)
     srv.stop()
 
 
+def test_no_writer_can_store_the_cue_or_the_third_person(tmp_path):
+    """REG-625: the cue fix held in the composer and the live row still said
+    "the remember my delhi flight is on ..." 3/3, because a third writer
+    bypassed that composer. The rule now lives in the store, where every
+    writer meets it, so the pin drives the store directly rather than any
+    one path in the agent."""
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    st.remember("fact", "the remember my delhi flight is on Monday 14 Dec 2026",
+                source="chat")
+    st.remember("fact", "speaker has a Delhi flight", source="chat")
+    live = [r["text"] for r in st.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert live, live
+    for t in live:
+        assert "remember" not in t.lower(), live
+        assert "speaker" not in t.lower(), live
+
+
 def test_a_late_write_from_an_earlier_turn_cannot_retire_a_later_row(tmp_path):
     """REG-624: the memory step lands 13 to 29 seconds after its reply, so
     a write derived from turn 1 arrives after turn 2 has already corrected

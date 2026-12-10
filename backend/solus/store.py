@@ -522,6 +522,43 @@ def _key_token(w: str) -> str:
     return w
 
 
+_IMPERATIVE_CUE_S = re.compile(
+    r"(?i)^(?:the\s+|my\s+|a\s+|an\s+)?(?:please\s+)?"
+    r"(?:remember|note|save|keep in mind|don'?t forget|do not forget)"
+    r"\b\s*(?:that\s+)?")
+
+
+def strip_imperative(text: str) -> str:
+    """The cue words are his request to remember, never part of the fact.
+    Applied in the store so every writer is covered, not only the one
+    composer that was fixed first (live 12-11: "the remember my delhi
+    flight is on ..." survived three separate fixes in the agent)."""
+    t = (text or "").strip()
+    for _ in range(3):
+        new = _IMPERATIVE_CUE_S.sub("", t, count=1)
+        if new == t:
+            break
+        t = new.strip()
+    return t
+
+
+_THIRD_PERSON_LEAD_S = (
+    (re.compile(r"(?i)^(?:the\s+)?speaker\s+has\b"), "I have"),
+    (re.compile(r"(?i)^(?:the\s+)?speaker\s+is\b"), "I am"),
+    (re.compile(r"(?i)^(?:the\s+)?(?:speaker|owner|user)'s\b"), "my"),
+    (re.compile(r"(?i)^(?:the\s+)?(?:speaker|owner|user)\b"), "I"),
+)
+
+
+def first_person_fact(text: str) -> str:
+    """A row about him never talks about him in the third person."""
+    t = (text or "").strip()
+    for pat, rep in _THIRD_PERSON_LEAD_S:
+        if pat.search(t):
+            return pat.sub(rep, t, count=1)
+    return t
+
+
 def _fact_key(text: str) -> str:
     """Entity+value shape of a fact: lowercase alnum tokens, copulas and
     filler dropped, dates, months and currency words canonical, so
@@ -1541,6 +1578,10 @@ class Store:
         """Store a fact with its provenance. Anything the owner did not say
         himself (trust agent or web) is never confirmed on its own."""
         text = neutralize_boundaries(text)
+        # REG-625: one owner for the cue and the person. Every writer goes
+        # through here, so a composer or route added later cannot store the
+        # instruction inside the fact or the fact in the third person.
+        text = first_person_fact(strip_imperative(text))
         try:        # relative dates are pinned to the day he said them
             from . import dates as _dates
             from . import usage as _u
