@@ -3090,3 +3090,66 @@ def test_a_question_that_restates_a_count_we_never_said_is_corrected(tmp_path):
     assert "holds 3 lines, not 4" in texts, texts
     assert "four-line version" not in texts, texts
     srv.stop()
+
+
+def test_a_claim_of_change_needs_the_named_file_to_have_changed(tmp_path):
+    """REG-253, the broken-gate letter: the ask names the heading of a file
+    that exists, the reply says the heading was fixed and a date field
+    added, and the file's bytes never move. A document about the work is not
+    the work, and the turn must not be able to call that done."""
+    letter = tmp_path / "letter.txt"
+    letter.write_text("Letter to the landlord\n\nDear Sir,\n\nThe leak in the "
+                      "bathroom has not been fixed.\nDate: 9 December 2026\n",
+                      encoding="utf-8")
+    before = letter.read_bytes()
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "fix the letter",
+                                               "brief": "change the heading"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            # a rebuild in a different place: the named file is never touched
+            {"tool_calls": [("write_file", {"path": "out/letter.txt",
+                                            "content": "Water Leak Notice to "
+                                                        "Landlord\n\nDear Sir,"
+                                                        "\n\nDate: 9 December "
+                                                        "2026\n"})]},
+            {"content": "I fixed the heading of letter.txt and added a date "
+                        "field.\nSTATUS: DONE"},
+            {"content": "I fixed the heading of letter.txt and added a date "
+                        "field.\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "change the heading of letter.txt to "
+                                      "Water Leak Notice to Landlord",
+                              "message_id": 1})
+            for _ in range(100):            # 5s: the record is written first
+                row = app.store.db.execute(
+                    "SELECT status FROM tasks WHERE id=1").fetchone()
+                if row and row["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            for _ in range(40):             # 2s
+                if any(k == "text" for k, _ in app.tg.sent):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=30))
+    assert letter.read_bytes() == before, letter.read_text()
+    row = app.store.db.execute(
+        "SELECT status, result FROM tasks WHERE id=1").fetchone()
+    stored = row["result"] or ""
+    assert row["status"] == "failed", (dict(row), stored)
+    assert "did not change letter.txt" in stored, stored
+    sent = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "did not change letter.txt" in sent, sent
+    assert "I fixed the heading" not in sent, sent
+    srv.stop()

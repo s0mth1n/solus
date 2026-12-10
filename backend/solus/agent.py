@@ -11916,6 +11916,11 @@ class Solus:
             _ask_now = _owner_ask(self.store, task_id, title, brief)
             ctx.owner_ask = _ask_now
             ctx.ask_only = _asks_only(_ask_now)
+            # the artefact the ask names, as it stands before this run: a
+            # claim of change is checked against these bytes, never against
+            # the reply's own words (REG-253)
+            _ap0 = _ask_artefact(_ask_now, self.cfg.data_dir)
+            ctx.artefact_baseline = {_ap0: _sha_of(_ap0)} if _ap0 else {}
             _ref = _missing_referent(_ask_now)
             if _ref:
                 # backstop for a task created by a path the front gate does
@@ -12841,6 +12846,23 @@ class Solus:
                     self.store.kv_get(f"doc_rows:{task_id}") or "[]"))
             except Exception:
                 _has_rows = False
+            # REG-253: a claim of change to the file the ask named, with
+            # those bytes untouched in this run, is not a delivery. The
+            # reply goes out saying what is true: the change was not made.
+            try:
+                _repl = _change_claim_unsupported(
+                    _ask_now, self.cfg.data_dir, text,
+                    getattr(ctx, "artefact_baseline", None),
+                    bool(getattr(ctx, "ask_only", False)))
+            except Exception:
+                _repl = None
+            if _repl:
+                self.trace("change_claim_unsupported", id=task_id,
+                           file=os.path.basename(
+                               _ask_artefact(_ask_now, self.cfg.data_dir)
+                               or "")[:40])
+                text = _repl
+                status = "failed"
             # REG-245: a question that restates something we never said is
             # answered with the record, at the one point where the run's own
             # words become the record and the message
@@ -17977,6 +17999,60 @@ _FILE_IN_ASK = re.compile(r"(?i)\b([\w.\-]+\.(?:txt|md|csv|json|pdf))\b")
 _PAST_CUE = re.compile(
     r"(?i)\b(earlier|previous|previously|original|originally|version|"
     r"was changed|had been|used to|before|changed back)\b")
+
+
+# a claim about what this run did, in the first person: "the file was
+# changed" in an answer to a question is a description, not a claim of work
+_CHANGE_CLAIM = re.compile(
+    r"(?i)(\b(?:I|I've|I have|we|we've|we have)\s+(?:have\s+|had\s+)?"
+    r"(?:changed|fixed|updated|added|removed|renamed|edited|adjusted|"
+    r"corrected|rewrote|revised|rebuilt)\b|\bit (?:now|is now) "
+    r"(?:says|reads|has|carries)\b|\bthe (?:heading|title|date|file) is "
+    r"now\b)")
+
+
+def _ask_artefact(ask: str, base: str):
+    """The file the ask names, when it exists under the data directory."""
+    m = _FILE_IN_ASK.search(ask or "")
+    if not m:
+        return None
+    p = os.path.join(str(base or ""), m.group(1))
+    return p if os.path.isfile(p) else None
+
+
+def _sha_of(path: str) -> str:
+    import hashlib
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _change_claim_unsupported(ask: str, base: str, text: str,
+                              baseline, ask_only: bool = False):
+    """The sentence to send instead, when the reply claims a change to the
+    file the ask named and that file's bytes never moved in this run.
+
+    REG-253: a turn said it had fixed the heading and added a date field.
+    No task was spawned, the file's mtime was unchanged from the turn that
+    created it, the date field was there before the ask, and the pasted
+    letter was a different document from the attachment. A rebuild that
+    ignores what the ask named, and a claim that it was done, are the same
+    failure: the delivered object is not the artefact the ask named."""
+    if ask_only or not text or not _CHANGE_CLAIM.search(text):
+        return None
+    path = _ask_artefact(ask, base)
+    if not path:
+        return None
+    before = (baseline or {}).get(path)
+    if before is None:
+        return None
+    if _sha_of(path) != before:
+        return None
+    name = os.path.basename(path)
+    return (f"I did not change {name}. It is exactly as it was before this "
+            "turn, so the change you asked for has not been made.")
 
 
 def _premise_correction(ask: str, base: str):
