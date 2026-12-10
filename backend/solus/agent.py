@@ -6150,6 +6150,12 @@ class Solus:
         """
         if not text or not isinstance(text, str):
             return None
+        if not _EDIT_CUE.search(text):
+            # two separate questions: does this ask name a change at all,
+            # and only then, which artefact does it name. "send me the file"
+            # and a bare follow-up name no change, so they keep their own
+            # paths and never enter here (main 12-10)
+            return None
         if _NEW_FILE_ASK.search(text) and not _REFERS_BACK.search(text):
             return None        # a new request that happens to share words
         if _NEW_ARTEFACT.search(text) and not _REFERS_BACK.search(text):
@@ -15243,6 +15249,13 @@ def _caveat(text: str) -> str:
     rest = re.sub(r"^(?:the|a|an)\s+(?:actual|real|full)\s+", "the ",
                   rest, flags=re.I)
     return f"I couldn't {rest}" if rest else ""
+
+
+_EDIT_CUE = re.compile(
+    r"(?i)\b(change|edit|revise|redo|fix|update|adjust|correct|tweak|"
+    r"reword|rewrite|rename|replace|remove|delete|drop|add|append|insert|"
+    r"include|shorten|lengthen|trim|expand|cut|swap|reorder|reformat|"
+    r"restyle|soften|tighten|clarify|make|turn)\b")
 
 
 _CHANGE_CUE = re.compile(r"\b(include|including|add|adding)\b", re.I)
