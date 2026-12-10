@@ -9343,3 +9343,48 @@ def test_nothing_to_give_means_no_document_goes_out(tmp_path):
     runstate.RunState(st, tid).set(
         "nothing_to_give", "couldn't finish: nothing to give you on that.")
     assert _nothing_to_give_files(st, tid, files) == []
+
+
+def test_every_rejected_row_is_recorded_with_a_fix():
+    """B-6 (REG-159): six rows proposed, five rejected, and nothing recorded
+    which five or why. A rejection that leaves no trace cannot be fixed by
+    the model or audited by the register."""
+    from solus.tools import _rejection_records, _REJ_RULES
+    rows = [{"flight": "AI2404", "dep": "05:10", "arr": "07:25",
+             "fare": "7,396"},
+            {"flight": "AI2608", "dep": "00:35", "arr": "02:50",
+             "fare": "8,582 7,982"},
+            {"flight": "6E204", "dep": "9am", "arr": "10:40", "fare": "5,100"}]
+    rej = [(rows[1], ["the fare cell holds two values (8,582 7,982): a cell "
+                      "holds one"]),
+           (rows[2], ["the departure '9am' is not one time"])]
+    recs = _rejection_records(rows, rej)
+    assert len(recs) == 2
+    first, second = recs
+    assert first["row"] == 2 and first["field"] == "fare"
+    assert first["flight"] == "AI2608"
+    assert first["check"] and first["fix"]
+    assert second["row"] == 3 and second["field"] == "dep"
+    assert all(r["why"] for r in recs)
+
+
+def test_the_worker_is_told_which_rows_were_dropped(tmp_path):
+    """B-7 (REG-159): the tool result says which rows did not make it and
+    what would make them pass."""
+    from solus.tools import _rejection_note
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+
+    class C:
+        store = st
+        task_id = tid
+
+    assert _rejection_note(C()) == ""
+    st.kv_set(f"rows_rejected:{tid}", __import__("json").dumps([
+        {"row": 2, "flight": "AI2608", "airline": "Air India",
+         "field": "fare", "check": "a cell holds one value",
+         "why": ["the fare cell holds two values"], "fix": "give the fare "
+         "cell one value and put the second in its own row"}]))
+    note = _rejection_note(C())
+    assert "row 2" in note and "AI2608" in note
+    assert "one value" in note and "build it again" in note

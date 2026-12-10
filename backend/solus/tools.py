@@ -2367,6 +2367,109 @@ class _Bounce:
         return msg
 
 
+# what a rejected row needs, by the reason it was rejected for: a checker
+# that thins the document without saying why cannot be acted on, and the
+# model cannot fix a row it is not told about (live 12-10, REG-159: six rows
+# proposed, five rejected, and nothing recorded which five or why)
+_REJ_RULES = (
+    ("holds two values", "a cell holds one value",
+     "give the {field} cell one value and put the second in its own row"),
+    ("is not one time", "one clock time",
+     "write the {field} as one time, like 07:40"),
+    ("is not a flight", "a departure before an arrival",
+     "check the two times: an arrival is after the departure and within "
+     "12 hours"),
+    ("is not an airline code", "an airline code a schedule uses",
+     "use the code the page shows, or leave the flight empty and name the "
+     "airline"),
+    ("is not one number", "one number",
+     "give the fare as one number"),
+    ("a fare of zero", "a fare above zero",
+     "drop the row or find the fare the page states"),
+    ("names neither a flight nor an airline", "an identified flight",
+     "name the flight number or the airline the page shows"),
+    ("not held", "a span from a page this run read",
+     "read the page again, then quote the text that carries the row"),
+    ("not read by this run", "a span from a page this run read",
+     "fetch the page this row came from, then quote its text"),
+    ("names no page", "the page the row came from",
+     "pass the page URL as the row's source"),
+    ("no source text", "the text the row was read from",
+     "quote the page text the row's values appear in"),
+    ("does not appear", "a span that is in the page text",
+     "quote the page text exactly, without tidying it"),
+    ("not in the page", "a span that is in the page text",
+     "quote the page text exactly, without tidying it"),
+    ("does not hold together", "values from one page",
+     "check the row's values are on the page it cites"),
+)
+
+
+def _rejection_records(raws, rej):
+    """One record per rejected row: which row, which field, which check, and
+    what would make it pass."""
+    pos = {}
+    for i, r in enumerate(raws or [], 1):
+        pos[id(r)] = i
+    out = []
+    for raw, why in rej or []:
+        r = raw if isinstance(raw, dict) else {}
+        reasons = [str(w) for w in (why or [])]
+        first = reasons[0] if reasons else ""
+        field, check, fix = "row", "the row holds together", \
+            "make the row say one flight with one fare from one page"
+        for needle, chk, fx in _REJ_RULES:
+            if needle in first:
+                check, fix = chk, fx
+                for f, word in (("dep", "departure"), ("arr", "arrival"),
+                                ("fare", "fare"), ("flight", "flight"),
+                                ("airline", "airline")):
+                    if f" {f} " in first or f"the {f} " in first \
+                            or f" {word} " in first:
+                        field = f
+                        break
+                else:
+                    field = "source" if "page" in first or "span" in first \
+                        else "row"
+                break
+        out.append({
+            "row": pos.get(id(raw), 0),
+            "flight": str(r.get("flight") or ""),
+            "airline": str(r.get("airline") or ""),
+            "dep": str(r.get("dep") or ""), "arr": str(r.get("arr") or ""),
+            "fare": str(r.get("fare") or ""),
+            "field": field, "check": check,
+            "why": reasons, "fix": fix.format(field=field),
+        })
+    return out
+
+
+def _rejection_note(ctx) -> str:
+    """What the worker is told about the rows the document does not hold."""
+    tid = getattr(ctx, "task_id", None)
+    if not tid:
+        return ""
+    try:
+        recs = json.loads(ctx.store.kv_get(f"rows_rejected:{tid}") or "[]")
+    except Exception:
+        recs = []
+    if not recs:
+        return ""
+    parts = []
+    for r in recs[:6]:
+        who = " ".join(x for x in (r.get("flight"), r.get("airline")) if x)
+        if not who:
+            who = " ".join(x for x in (r.get("dep"), r.get("arr")) if x) \
+                or "no flight named"
+        parts.append(f"row {r.get('row')} ({who}) was rejected on its "
+                     f"{r.get('field')}: it needs {r.get('check')} - "
+                     f"{r.get('fix')}")
+    return (" The document does not hold " + str(len(recs)) +
+            " of the rows you sent, and this is why: " + "; ".join(parts) +
+            ". Fix those rows and build it again if you can; anything you "
+            "cannot fix is left out.")
+
+
 def _doc_rows_state(ctx, body, sources, date="", rows=None):
     """The document's body, with the row set it carries accepted and stored
     as the task's state.
@@ -2472,6 +2575,22 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             rej.append((_raw, _why))
         else:
             acc.append(_one)
+    _rejrec = _rejection_records(raws, rej)
+    if _rejrec:
+        # every rejected row and the reason, on the run: a rejection that
+        # leaves no trace cannot be fixed and cannot be audited
+        try:
+            store.kv_set(f"rows_rejected:{tid}",
+                         json.dumps(_rejrec[:20]))
+            ctx.trace("rows_rejected", id=tid, n=len(_rejrec),
+                      fields=sorted({r["field"] for r in _rejrec}))
+        except Exception:
+            pass
+    else:
+        try:
+            store.kv_set(f"rows_rejected:{tid}", "[]")
+        except Exception:
+            pass
     _nothing_traceable = (not acc and bool(rows))
     if acc:
         out = _rowsmod.render_body(acc)
@@ -3043,6 +3162,9 @@ def _pdf(args, ctx, app):
         note += (" The table in it is printed as the lines you wrote, and its "
                  "values were not checked against any page. If you want them "
                  "checked, send them as rows with kind=table")
+    _rejnote = _rejection_note(ctx)
+    if _rejnote:
+        note += _rejnote
     if _audit:
         note += (" Before you report: " + " ".join(_audit[:2]))
     if _uncited:
