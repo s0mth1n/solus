@@ -4584,6 +4584,10 @@ def _pdf(args, ctx, app):
         ctx.store.kv_set(f"doc_built:{tid}", json.dumps({
             "rows": _new_rows, "file": os.path.basename(path),
             "kind": str(args.get("kind") or ""),
+            # what the page draws, recorded from the body that ships: the
+            # record about this document is composed from here, never from
+            # what the worker said it was building (live 12-10, AR28)
+            "cols": _drawn_columns(args.get("body") or ""),
             "replaced": bool(_prev_build)}))
         ctx.trace("build_attempt", id=tid, rows=_new_rows,
                   replaced=bool(_prev_build),
@@ -4619,6 +4623,26 @@ def _body_has_table(args) -> bool:
                                         lines[i + 1]):
             return True
     return False
+
+def _drawn_columns(body: str) -> list[str]:
+    """The column headings the document actually prints, read out of the
+    body that ships.
+
+    A record about an artefact is composed from the artefact: a worker's
+    account of what it built is a plan, and a plan can name five rows and a
+    column of aircraft types over a page holding one row and no such column
+    (live 12-10, AR28). The body is the only witness to its own shape.
+    """
+    lines = str(body or "").split("\n")
+    for i in range(len(lines) - 1):
+        cur, nxt = lines[i].strip(), lines[i + 1].strip()
+        if "|" not in cur or "|" not in nxt:
+            continue
+        if not re.match(r"^\s*\|?[\s:-]*(?:\|[\s:-]*)+\|?\s*$", nxt):
+            continue
+        cols = [c.strip() for c in cur.strip().strip("|").split("|")]
+        return [c for c in cols if c][:12]
+    return []
 
 
 def _file_done(args, ctx, app):

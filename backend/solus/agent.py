@@ -14798,16 +14798,45 @@ def _record_of(store, tid, text: str) -> str:
     The accepted rows own the facts when the task has them: the worker's
     prose is a draft it wrote, and repeating it as the record is how a
     revision came to name a flight the delivered page did not hold (live
-    12-10, REG-161). With no rows, the words are all there is.
+    12-10, REG-161).
+
+    A task that built a document is described by that document: its rows
+    and the column headings it prints, both recorded from the body that
+    shipped. The worker's words are the plan for what it was building, and
+    a plan can say five morning departures with aircraft types over a page
+    holding one row and no such column - so once an artefact exists its own
+    page is the record, and the words are not a fallback for it (live
+    12-10, AR28). With no artefact and no rows, the words are all there is.
     """
     if not tid or store is None:
         return str(text or "")
+    try:
+        _built_raw = store.kv_get(f"doc_built:{tid}")
+        built = json.loads(_built_raw) if _built_raw else None
+    except Exception:
+        built = None
+    if not isinstance(built, dict):
+        built = None
+    cols = []
+    if built is not None:
+        cols = [str(c) for c in (built.get("cols") or [])
+                if str(c or "").strip()]
     try:
         rows = json.loads(store.kv_get(f"doc_rows:{tid}") or "[]")
     except Exception:
         rows = []
     if not rows:
-        return str(text or "")
+        if built is None:
+            return str(text or "")
+        # the honest empty: the page that was delivered carried no rows, so
+        # the record says so rather than repeating what the worker meant to
+        # put there
+        if cols:
+            return ("The document this task delivered carries no table rows. "
+                    "Its table prints these columns and no others: "
+                    + ", ".join(cols) + ".")
+        return ("The document this task delivered carries no table rows, and "
+                "no column headings of its own.")
     parts = []
     for r in rows[:12]:
         dep, arr = r.get("dep"), r.get("arr")
@@ -14830,8 +14859,13 @@ def _record_of(store, tid, text: str) -> str:
             parts.append(line)
     if not parts:
         return str(text or "")
-    return ("The document this task delivered holds these rows, and they "
+    _out = ("The document this task delivered holds these rows, and they "
             "are what it says: " + "; ".join(parts) + ".")
+    if cols:
+        # the columns are the page's own, so a later turn cannot offer a
+        # column the table does not draw
+        _out += " Its table prints these columns: " + ", ".join(cols) + "."
+    return _out
 
 
 def _doc_rows(body: str) -> list[dict]:

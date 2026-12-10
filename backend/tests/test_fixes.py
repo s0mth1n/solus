@@ -10131,6 +10131,60 @@ def test_a_build_may_replace_a_worse_one_but_never_a_better_one(tmp_path):
     assert now["rows"] == 4 and now["replaced"] is True, now
 
 
+def test_the_record_about_a_document_is_composed_from_the_document(tmp_path):
+    """AR28 item 3: the stored record described a page holding five morning
+    departures with aircraft types while the delivered page held one row and
+    drew no such column. A record about an artefact is composed from the
+    artefact - the rows it drew and the headings it printed - and the
+    worker's plan for what it was building is not a fallback for it."""
+    from solus import tools
+    from solus.agent import _record_of
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 Rs 6,965")
+    out = run(tools.run_tool("pdf", {
+        "kind": "table", "title": "Flights", "filename": "f",
+        "sources": [url],
+        "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                  "airline": "IndiGo", "fare": "6,965",
+                  "fare_source": "x.test",
+                  "span": "6E 2375 07:25 09:35 Rs 6,965",
+                  "source": url}]}, ctx))
+    assert out.startswith("built "), out
+    built = json.loads(ctx.store.kv_get(f"doc_built:{tid}"))
+    # the headings recorded are the ones the page prints
+    assert "Flight" in built["cols"] and "Fare" in built["cols"], built
+    prose = ("The document includes five morning departures with their "
+             "departure times, arrival times, durations, fares, and "
+             "aircraft types.")
+    rec = _record_of(ctx.store, tid, prose)
+    assert "6E 2375" in rec and "07:25-09:35" in rec, rec
+    assert "five" not in rec and "aircraft" not in rec.lower(), rec
+    assert "Flight" in rec and "Fare" in rec, rec
+
+
+def test_a_page_with_no_rows_is_not_described_by_the_workers_plan(tmp_path):
+    """AR28 item 3, the empty case: when the delivered page carries no table
+    rows the record says so, and it does not become the worker's account of
+    what the page was going to hold."""
+    from solus.agent import _record_of
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    st.kv_set(f"doc_built:{tid}", json.dumps(
+        {"rows": 0, "file": "f.pdf", "kind": "table",
+         "cols": ["Flight", "Departs", "Arrives", "Fare"]}))
+    prose = ("The document includes five morning departures with their "
+             "departure times, arrival times, durations, fares, and "
+             "aircraft types.")
+    rec = _record_of(st, tid, prose)
+    assert "no table rows" in rec, rec
+    assert "Flight" in rec and "Fare" in rec, rec
+    assert "five" not in rec and "aircraft" not in rec.lower(), rec
+
+
 def test_a_heading_over_nothing_is_not_printed(tmp_path):
     """B-40: a page said "Flight Schedule:" and then showed nothing. A
     heading for a table with no rows reads as a table that got lost, so it is
