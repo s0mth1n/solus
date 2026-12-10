@@ -820,20 +820,69 @@ def test_album_merges_into_one_turn(tmp_path):
     srv.stop()
 
 
+def _last_user(req: dict) -> str:
+    """The bubble this turn was given: history carries earlier texts too, so
+    a merge is proved by the last user message, not by the request body."""
+    users = [m.get("content") or "" for m in req.get("messages", [])
+             if m.get("role") == "user"]
+    # a burst turn closes with a cover note about the bubble above it
+    body = [u for u in users if not u.startswith("[system note:")]
+    return body[-1] if body else (users[-1] if users else "")
+
+
 def test_burst_texts_merge(tmp_path):
+    """Two fragments in one window are one turn, pinned without a clock.
+
+    The old version slept past a 50ms window and asserted one request; on a
+    loaded box the window expired between the two sends and it failed with
+    two whole requests - the window, not the merge. Here the window is wider
+    than any stall (so it cannot expire), both fragments are queued, and the
+    flush is called directly: the only thing under test is the grouping."""
     app, srv = make_app(tmp_path, [{"content": "got both"}])
-    app.cfg.burst_debounce = 0.05
-    app.cfg.chain_hold = 0.05
+    app.cfg.burst_debounce = 30.0     # cannot expire on its own
+    app.cfg.chain_max_hold = 0.0      # no chain hold: one flush, one burst
     async def go():
         await app._route({"text": "first half", "message_id": 1})
         await app._route({"text": "second half", "message_id": 2})
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.05)     # let both handles queue; no window runs
+        assert len(app._burst) == 2
+        if app._burst_task:
+            app._burst_task.cancel()
+        await app._flush_burst(0)
+        await asyncio.sleep(0.1)
     run(go())
     texts = [t for k, t in app.tg.sent if k == "text"]
     assert texts == ["got both"]
-    assert len(srv.requests) == 1
-    body = json.dumps(srv.requests[0])
-    assert "first half" in body and "second half" in body
+    # what this turn was given: the last user bubble of each request (history
+    # also carries earlier texts, so the whole body proves nothing)
+    inputs = [_last_user(r) for r in srv.requests]
+    carriers = [i for i in inputs
+                if "first half" in i or "second half" in i]
+    assert len(carriers) == 1, carriers
+    assert "first half" in carriers[0] and "second half" in carriers[0]
+    srv.stop()
+
+
+def test_a_fragment_after_the_window_opens_a_second_burst(tmp_path):
+    """The other half of the contract: the window is what makes two texts one
+    turn, so a fragment arriving after it closed is its own burst and never
+    joins the one already answered. Asserted as separation, so a slow box can
+    only make this pass, never fail."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}, {"content": "ok"}])
+    app.cfg.burst_debounce = 0.05
+    app.cfg.chain_hold = 0.0
+    app.cfg.chain_max_hold = 0.0
+    async def go():
+        await app._route({"text": "first half", "message_id": 1})
+        await asyncio.sleep(0.4)      # window closed, the first is answered
+        await app._route({"text": "second half", "message_id": 2})
+        await asyncio.sleep(0.4)
+    run(go())
+    carriers = [i for i in (_last_user(r) for r in srv.requests)
+                if "first half" in i or "second half" in i]
+    assert len(carriers) == 2, carriers
+    assert "first half" in carriers[0] and "second half" not in carriers[0]
+    assert "second half" in carriers[1] and "first half" not in carriers[1]
     srv.stop()
 
 
