@@ -17505,9 +17505,40 @@ _REFERENT_CONCRETE = re.compile(
     r"|\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|\b\d{1,2}(?:st|nd|rd|th)\b")
 
 
+# the words around an ask that say nothing about what it is about: the
+# function words, and the clock words a vague ask still points at
+_REFERENT_EMPTY = frozenset("""a an the my our your his her their its this
+that these those it them to for in on at of up down out off from with and
+or but please now just really quick quickly soon all some any again also
+away back over deal take care""".split())
+
+_REFERENT_TIME = frozenset("""today tonight tomorrow morning afternoon
+evening night noon midnight week weekend weekday monday tuesday wednesday
+thursday friday saturday sunday next later early late""".split())
+
+
+def _names_something_else(rest: str) -> bool:
+    """Whether what is left of an ask, once its vague phrase is taken out,
+    names an object of its own. The verb it acts on and the clock words it
+    points at are not objects, so "move my thing to tomorrow" names
+    nothing; any other word is, so "find the solus agent android thing"
+    names the solus agent android and "thing" is only the word on the end
+    (live 12-10, B-51: the phrase decided the ask instead of the ask
+    deciding the phrase, so a searchable ask was answered with a shrug)."""
+    for w in re.findall(r"[A-Za-z][A-Za-z']*", rest):
+        lw = w.lower().strip("'")
+        if lw in _REFERENT_EMPTY or lw in _REFERENT_TIME:
+            continue
+        if _REFERENT_VERB.fullmatch(lw):
+            continue
+        return True
+    return False
+
+
 def _missing_referent(text: str) -> str | None:
     """The phrase an ask points at without ever naming it: "my thing",
-    "the usual", "tidy things up". None when the ask names its object.
+    "the usual", "tidy things up". None when the ask names its object,
+    which is any noun anywhere in it besides the verb and a time word.
     A vague ask asks what the thing is; it never scans for it (REG-178)."""
     t = " ".join((text or "").split())
     if not t or t.endswith("?") or len(t.split()) > 14:
@@ -17519,6 +17550,8 @@ def _missing_referent(text: str) -> str | None:
         return None                  # a name is not a vague referent
     if not _REFERENT_VERB.search(t):
         return None
+    if _names_something_else(t.replace(m.group(0), " ", 1)):
+        return None                  # the ask names its own object
     return m.group(0).lower()
 
 

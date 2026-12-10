@@ -276,6 +276,22 @@ def test_a_named_object_is_not_a_missing_referent():
         assert _missing_referent(ask), ask
 
 
+def test_a_named_object_anywhere_beats_the_vague_word():
+    """The vague word is the referent only when the ask names nothing else
+    besides the verb and a time word. A noun anywhere in it is what the ask
+    is about, so it searches rather than asking (live 12-10, B-51)."""
+    from solus.agent import _missing_referent
+    for ask in ("find the solus agent android thing",
+                "find my stuff in the garage",
+                "order the usual coffee beans",
+                "tidy things up in downloads"):
+        assert _missing_referent(ask) is None, ask
+    for ask in ("move my thing to tomorrow", "shift my evening thing",
+                "tidy things up", "order the usual",
+                "delete the other one", "move that one to friday"):
+        assert _missing_referent(ask), ask
+
+
 def test_the_delegate_tool_refuses_a_vague_ask(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     app._current_msg_id = 9
