@@ -15309,3 +15309,35 @@ def test_a_pending_pick_by_ordinal_among_two(tmp_path):
     srv.stop()
     assert calls, "naming one did not resolve it"
     assert "letter.pdf" in calls[0][1], calls[0][1]
+
+
+def test_a_held_offer_expires_by_time(tmp_path):
+    """A yes hours later must not resolve to a forgotten offer."""
+    import json as _j
+    app, srv, real, calls = _near_miss_app(tmp_path)
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    pend = _j.loads(app.store.kv_get("pending_referent"))
+    pend["ts"] -= 3 * 3600
+    app.store.kv_set("pending_referent", _j.dumps(pend))
+    run(app.handle({"text": "yes", "message_id": 10}))
+    srv.stop()
+    assert not calls, "a three-hour-old offer was resolved"
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_pending_expired"]
+    assert detail and detail[0].startswith("by time"), detail
+
+
+def test_a_new_inbound_file_expires_the_held_offer(tmp_path):
+    """The new file is also a candidate, so the old question is stale."""
+    app, srv, real, calls = _near_miss_app(tmp_path)
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    assert app.store.kv_get("pending_referent")
+    app._note_inbound("fresh.pdf", str(tmp_path / "fresh.pdf"))
+    run(app.handle({"text": "yes", "message_id": 10}))
+    srv.stop()
+    assert not calls, "an offer older than his new file was resolved"
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_pending_expired"]
+    assert detail and "by a new inbound file=fresh.pdf" in detail[0], detail

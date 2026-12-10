@@ -6380,6 +6380,7 @@ class Solus:
         rows = [r for r in rows
                 if isinstance(r, dict) and r.get("path") != path]
         rows.append({"name": name, "path": path, "ts": time.time()})
+        self._expire_pending_for_file(name)
         keep = rows[-40:]
         gone_rows = rows[:len(rows) - len(keep)]
         dropped = len(gone_rows)
@@ -6408,6 +6409,26 @@ class Solus:
                 pass
         try:
             self.store.kv_set("inbound_files", json.dumps(keep))
+        except Exception:
+            pass
+
+    def _expire_pending_for_file(self, name: str) -> None:
+        """A new inbound file changes the referent, so it ends a held offer.
+
+        It is also a new candidate, and the question that was asked no
+        longer lists everything in play. Voice messages and callbacks do
+        not reach the hold and do not expire it: that is recorded here
+        rather than assumed (main 12-10).
+        """
+        try:
+            held = self.store.kv_get("pending_referent", "")
+            if held and held != "null":
+                pend = json.loads(held)
+                self.store.kv_del("pending_referent")
+                self.store.audit_add(
+                    "front", "artefact_pending_expired",
+                    "by a new inbound file=" + str(name)[:40] + " ask="
+                    + str((pend or {}).get("ask"))[:60])
         except Exception:
             pass
 
@@ -6475,7 +6496,8 @@ class Solus:
         try:
             self.store.kv_set("pending_referent", json.dumps(
                 {"verb": verb, "ask": ask, "cands": keep[:3],
-                 "row": self.store.last_user_row_id(CHAT_SESSION)}))
+                 "row": self.store.last_user_row_id(CHAT_SESSION),
+                 "ts": time.time()}))
         except Exception:
             pass
 
@@ -6493,6 +6515,13 @@ class Solus:
         if not isinstance(pend, dict) or not pend.get("cands"):
             return text, False
         self.store.kv_del("pending_referent")
+        age = time.time() - float(pend.get("ts") or 0)
+        if age > _PENDING_TTL_S:
+            self.store.audit_add("front", "artefact_pending_expired",
+                                 "by time, age=" + str(int(age)) + "s ask="
+                                 + str(pend.get("ask"))[:60]
+                                 + " reply=" + (text or "")[:40])
+            return text, False
         cands = pend["cands"]
         pick = None
         t = (text or "").strip()
@@ -15824,6 +15853,10 @@ _CHANGE_CUE = re.compile(r"\b(include|including|add|adding)\b", re.I)
 # deliveries that landed this close together, with nothing in the ask to
 # tell them apart, are what a pronoun cannot choose between
 _EDIT_TOGETHER_S = 900
+
+# a held which-file offer is good for this long: a "yes" hours later must
+# not resolve to a file he has forgotten being offered
+_PENDING_TTL_S = 1800
 
 # the reply that picks an offered file: a bare yes, "that one", an ordinal
 _PICK_THAT = re.compile(
