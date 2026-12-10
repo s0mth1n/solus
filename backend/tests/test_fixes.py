@@ -6431,6 +6431,45 @@ def test_a_row_holding_two_days_is_never_corrected_by_one_replace(tmp_path):
     srv.stop()
 
 
+def test_a_correction_with_no_weekday_does_not_die_in_the_prestep(tmp_path):
+    """REG-633: memory_prestep_failed "list index out of range" fired on a
+    correction turn, so the correction died before any writer was chosen and
+    only the claim guard's disclosure was left. The day-correction path
+    indexed days[0] with an empty list; a sentence naming no weekday is not
+    a day correction and now says so."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+    assert app._day_correction("actually it is at 5pm", 1) is False
+    assert app._day_correction("no wait", 1) is False
+    assert app._day_correction("i meant sunday not saturday", 1) is False
+    srv.stop()
+
+
+def test_two_dated_facts_in_one_sentence_are_two_rows(tmp_path):
+    """REG-625 regression: "my dentist is on 14 Dec and my bike service is on
+    3 Feb" wrote ONE row holding both facts, which is the row that cannot be
+    corrected. The split now covers the composer and the fallback that
+    writes his own sentence, which is the path this input took."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("my dentist is on 14 Dec and my bike service "
+                              "is on 3 Feb", None, 1)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert len(live) == 2, live
+    assert any("dentist" in t for t in live), live
+    assert any("bike" in t for t in live), live
+    srv.stop()
+
+
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
     """REG-631: "check my gmail for the invoice from Priya" with no inbox
     connected raised a worker that searched the public web for his mail.

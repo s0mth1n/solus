@@ -5752,12 +5752,20 @@ class Solus:
             _toks = {w for w in re.findall(r"\w+", (q or "").lower())
                      if len(w) > 2 and w not in _CORRECTION_WORDS
                      and w not in _WD_NUM}
+            # The row this corrects is the live row about the SAME subject.
+            # Taking the first row that shares any word picks the wrong row
+            # once two facts live in two rows: "my delhi flight moved to
+            # tuesday" shares "flight" and "dec" with the pune row and
+            # rewrote it (live 12-11). Score every candidate and take the
+            # best, so the shared word that names the subject decides.
+            _cands = []
             for r in _rows1:
                 rt = (r["text"] or "").lower()
                 if not any(re.search(r"(?i)\b" + d + r"\b", rt)
                            for d in _WD_NUM if d != days[0]):
                     continue
-                if not (_toks & set(re.findall(r"\w+", rt))):
+                _shared = _toks & set(re.findall(r"\w+", rt))
+                if not _shared:
                     continue
                 if len({d for d in _WD_NUM
                         if re.search(r"(?i)\b" + d + r"\b", rt)}) > 1:
@@ -5771,17 +5779,29 @@ class Solus:
                     days[0], r["text"], count=1)
                 if fixed == r["text"]:
                     continue
-                new_id = self.store.remember(
-                    r["kind"], fixed, source="chat", log_action=False,
-                    source_message_id=msg_id)
-                if not new_id:
-                    continue
-                self.store.supersede(r["id"], new_id)
-                self._corr_text = (q or "").strip()
-                self._corr_line = ("Changed it - " + fixed.rstrip(".") + ".")
-                self.trace("correction_swap", old=r["id"], new=new_id,
-                           text=fixed[:60])
-                return True
+                _cands.append((len(_shared), r["id"], r["kind"], fixed))
+            if not _cands:
+                return False
+            _best = max(_cands, key=lambda c: (c[0], c[1]))
+            self.trace("correction_pick", row=_best[1], score=_best[0],
+                       of=len(_cands))
+            new_id = self.store.remember(
+                _best[2], _best[3], source="chat", log_action=False,
+                source_message_id=msg_id)
+            if not new_id:
+                return False
+            self.store.supersede(_best[1], new_id)
+            self._corr_text = (q or "").strip()
+            self._corr_line = ("Changed it - " + _best[3].rstrip(".") + ".")
+            self.trace("correction_swap", old=_best[1], new=new_id,
+                       text=_best[3][:60])
+            return True
+        if len(days) < 2:
+            # no weekday named at all: this is not a day correction. It used
+            # to fall through to days[0] and raise IndexError inside the
+            # pre-step, which killed the correction before any writer was
+            # chosen and left only the claim guard's disclosure behind
+            # (live 12-11: memory_prestep_failed, list index out of range)
             return False
         if days[0] == days[1]:
             return False
@@ -6041,14 +6061,18 @@ class Solus:
                 # store. His own sentence is grounded by definition.
                 _self_line = _self_fact_sentence(q)
                 if _self_line:
-                    _self_id = self.store.remember(
-                        "fact", _self_line, source="chat",
-                        log_action=False, source_message_id=msg_id)
-                    if _self_id:
-                        self.trace("auto_remember_self_fallback",
-                                   text=_self_line[:60])
-                        await self._supersede_check(
-                            "fact", _self_line, _self_id)
+                    # REG-625 regression: his own sentence can hold two
+                    # dated facts, and one row for both is the row that
+                    # cannot be corrected. Split before the write.
+                    for _one in _split_two_facts(_self_line):
+                        _self_id = self.store.remember(
+                            "fact", _one, source="chat",
+                            log_action=False, source_message_id=msg_id)
+                        if _self_id:
+                            self.trace("auto_remember_self_fallback",
+                                       text=_one[:60])
+                            await self._supersede_check(
+                                "fact", _one, _self_id)
         except Exception as e:
             self.trace("auto_remember_error", error=str(e)[:120])
             if not getattr(self, "_ar_draining", False):
@@ -8343,6 +8367,16 @@ class Solus:
 
     def _day_fact(self, text: str, msg_id=None):
         text = _strip_imperative(text)
+        # REG-625 regression: two dated facts in one sentence were composed
+        # into one row holding both, which is the row that cannot be
+        # corrected - correcting either fact destroys the other. Each dated
+        # clause is composed on its own, exactly as if he had sent it alone.
+        _parts = _split_two_facts(text)
+        if len(_parts) > 1:
+            _lines = [x for x in (self._day_fact(p_, msg_id)
+                                  for p_ in _parts) if x]
+            if _lines:
+                return " and ".join(_lines)
         """A statement or move about a subject and a weekday is recorded
         in code: "<subject> is on <Day> <date>", with every earlier live
         row for the same subject on another day superseded. The date is
