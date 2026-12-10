@@ -9130,7 +9130,11 @@ class Solus:
         fn = getattr(rowsmod, "strip_note", None)
         if callable(fn):
             try:
-                out = str(fn(rows) or "").strip()
+                # the document path's note reads the Row type, and the task
+                # state stores rows as dicts
+                obj = [rowsmod.Row.from_dict(r) if isinstance(r, dict) else r
+                       for r in rows or []]
+                out = str(fn(obj) or "").strip()
                 if out:
                     return out
             except Exception:
