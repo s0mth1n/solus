@@ -3903,13 +3903,33 @@ def test_delegated_work_gets_eyes_not_chat_thumbs(tmp_path):
 
 
 def test_unclear_reply_reacts_unclear_not_thumbs(tmp_path):
-    app, srv = make_app(tmp_path, [{"content": "Which one do you mean?"}])
-    _capture(app)
+    """PROMISE NARROWED (BC-20): this used to say "a clarifying reply gets
+    🤔" and read that off the reply ending in a ?. It now says "a marked
+    clarifying reply gets 🤔" - the marker is how the turn says the
+    question asks what HE meant rather than offering him something."""
+    app, srv = make_app(
+        tmp_path, [{"content": "⟦ask⟧ Which one do you mean?"}])
+    sent = _capture(app)
     run(app.handle({"text": "what about that one", "message_id": 1}))
     srv.stop()
     got = [e for m, e in app.tg.reacts if m == 1]
     assert got and got[-1] in reacts.UNCLEAR
     assert "👍" not in got and "👌" not in got
+    spoken = " ".join(t for t, _r in sent if isinstance(t, str))
+    assert "⟦ask⟧" not in spoken and "Which one do you mean?" in spoken
+
+
+def test_a_question_that_offers_an_action_is_not_an_unclear_reaction(tmp_path):
+    """BC-20: the false positive this item started as. A reply ending in a
+    question mark that offers him something is not evidence that his
+    message was unclear, so it gets the plain ack instead of 🤔."""
+    app, srv = make_app(
+        tmp_path, [{"content": "Want me to check the fares?"}])
+    run(app.handle({"text": "goa in jan", "message_id": 1}))
+    srv.stop()
+    got = [e for m, e in app.tg.reacts if m == 1]
+    assert "🤔" not in got and "🤷" not in got
+    assert got and got[-1] == "👌"
 
 
 def test_preface_shape_does_not_swallow_a_steer(tmp_path):
@@ -12976,3 +12996,12 @@ def test_a_denied_win_is_not_a_win():
     for text in ("i did not pass", "it isn't fixed", "never got the job",
                  "that failed again"):
         assert reacts.classify(text) != ["🎉"], text
+
+
+def test_the_prompt_asks_for_the_marker_and_the_code_reads_the_same_one():
+    """BC-20: the marker is a promise between the prompt and the reader.
+    If one side renames it the reaction silently stops happening, and
+    nothing else would fail - so both sides are pinned to one constant."""
+    from solus import agent, prompts
+
+    assert agent.ASK_MARK in prompts.FRONT

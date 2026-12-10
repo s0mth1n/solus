@@ -1273,7 +1273,11 @@ def test_steering_gets_thumbs_up(tmp_path):
 
 
 def test_clarifying_reply_gets_thinking(tmp_path):
-    app, srv = make_app(tmp_path, [{"content": "Which city do you mean?"}])
+    """PROMISE NARROWED (BC-20): a clarifying question earns 🤔 only when
+    the turn marks it as asking what he meant; the reply's shape alone is
+    not the evidence (a question can also be an offer)."""
+    app, srv = make_app(
+        tmp_path, [{"content": "⟦ask⟧ Which city do you mean?"}])
     run(app.handle({"text": "book it", "message_id": 12}))
     assert any(mid == 12 and e == "🤔" for mid, e in app.tg.reacts)
     srv.stop()

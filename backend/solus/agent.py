@@ -8667,6 +8667,10 @@ class Solus:
             if _stripped != reply:
                 self.trace("internal_wording_stripped")
                 reply = _stripped
+            # the marker is read before the guards: _strip_injected below
+            # removes it, and a marker that reaches the text is one he can
+            # see (BC-20)
+            reply, asked = take_ask_marker(reply)
             if isinstance(text, str):
                 reply = self._back_check_back_promise(reply, text)
                 reply = self._back_reminder_claim(reply)
@@ -8961,7 +8965,7 @@ class Solus:
                 self._acted.add(reply_to)
                 await self.tg.send("Couldn't start that. Say it again?",
                                    reply_to=reply_to)
-            if reply.strip().endswith("?") and len(reply) < 200:
+            if asked and reply.strip().endswith("?"):
                 self._react_pick(reply_to, reacts.UNCLEAR)
             elif not delegated and reply_to and reply_to not in getattr(
                     self, "_reacted_ids", ()) and not (
@@ -9559,6 +9563,7 @@ class Solus:
         injected wording is removed from a reply."""
         if not reply:
             return reply
+        reply = reply.replace(ASK_MARK, "").strip()
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
         kept = [s for s in sents if not self._INJECTED_TEXT.search(s)]
         if len(kept) == len(sents):
@@ -13605,6 +13610,22 @@ def _reflow_draft(reply):
 _FAIL_WORDS = re.compile(
     r"(fail|could ?n[o']?t|couldn|did ?n[o']?t work|did not go through|"
     r"unable|no luck|error)", re.I)
+
+
+# The clarifying question's marker (BC-20). The unclear reaction used to be
+# read off the reply's own shape - "it ends with a ?" - so a legitimate
+# offer ("want me to check the fares?") was marked as if HE had been
+# unclear. The model now marks the question that asks what he meant, and
+# only a marked question earns the reaction: a missing 🤔 on a genuinely
+# vague ask is a small loss, a 🤔 on "just got the job" is the bug.
+ASK_MARK = "\u27e6ask\u27e7"
+
+
+def take_ask_marker(reply: str) -> tuple[str, bool]:
+    """(reply with the marker removed, whether it was there)."""
+    if not reply or ASK_MARK not in reply:
+        return reply, False
+    return re.sub(r"[ \t]*" + ASK_MARK + r"[ \t]*", " ", reply).strip(), True
 
 
 _EMOJI_RUN = re.compile(
