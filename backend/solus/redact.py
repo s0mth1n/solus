@@ -58,6 +58,15 @@ _PATTERNS = [
     re.compile(r"\b(?:\d[ -]?){12,18}\d\b"),
     # GitHub tokens
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    # an opaque credential of any issuer: a long unbroken run of token
+    # characters with a digit and an upper-case letter in it. The app's own
+    # 44-byte token reached the log verbatim because every pattern above
+    # expects a recognisable prefix (live 12-11). Not preceded by a URL
+    # character, so a long path or URL still reads.
+    re.compile(r"(?<![A-Za-z0-9/._:=-])"
+               r"(?=[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-]))"
+               r"(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])"
+               r"[A-Za-z0-9_-]{32,}"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
     # Authorization headers
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{10,}"),

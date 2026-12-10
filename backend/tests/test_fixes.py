@@ -6431,6 +6431,47 @@ def test_a_row_holding_two_days_is_never_corrected_by_one_replace(tmp_path):
     srv.stop()
 
 
+def test_a_worker_cannot_read_the_apps_own_data_folder(tmp_path):
+    """REG-631: a worker on a plain chat ask read the app's credential file
+    and the value went into the log in full. The data folder is the app's,
+    not the task's: a worker keeps its scratch and the shared out folder."""
+    import os
+    from solus.tools import _private_guard
+
+    class Ctx:
+        is_worker = True
+        task_id = 7
+
+        def data_path(self, rel):
+            return os.path.join(str(tmp_path), rel)
+
+    ctx = Ctx()
+    token = os.path.join(str(tmp_path), "app_token")
+    assert _private_guard(ctx, token), "the credential file was readable"
+    assert _private_guard(ctx, os.path.join(str(tmp_path), "out", "w7",
+                                            "x.txt")) is None
+    assert _private_guard(ctx, os.path.join(str(tmp_path), "out",
+                                            "y.txt")) is None
+    assert _private_guard(ctx, "/etc/hostname") is None
+
+
+def test_an_opaque_token_is_redacted_before_it_reaches_the_log():
+    """REG-631: the app's 44-byte token reached the log verbatim because
+    every redaction pattern expects a recognisable prefix. A long unbroken
+    run of token characters with a digit and an upper-case letter is now
+    hidden, and a URL or a plain sentence is not."""
+    from solus.redact import redact
+    tok = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3gH5jK7mN9p"
+    out = redact("read_file app_token " + tok)
+    assert tok not in out, out
+    assert "[redacted]" in out, out
+    url = ("see https://example.com/a/very/long/path/that/keeps/going/"
+           "and/going/1234567890")
+    assert redact(url) == url, redact(url)
+    plain = "the meeting is at 4pm"
+    assert redact(plain) == plain
+
+
 def test_the_claim_guard_reads_the_store_not_its_own_bookkeeping(tmp_path):
     """REG-630: the guard rewrote a reply about a save that had already
     committed - "That change did not save on my side" immediately before

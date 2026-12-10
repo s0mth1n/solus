@@ -1199,6 +1199,33 @@ def _write_root(ctx, path: str) -> str:
     return path
 
 
+def _private_guard(ctx, path: str) -> str | None:
+    """A worker may not read the app's own data folder. The app's
+    credential file lives there, and a worker on a plain chat ask read it
+    and put the value in the log (live 12-11). The worker keeps its own
+    scratch and the shared output folder; everything else under data is
+    the app's, not the task's."""
+    scr = _scratch(ctx)
+    if scr is None:
+        return None                 # the front is the owner's own context
+    root = os.path.abspath(ctx.data_path("."))
+    full = os.path.abspath(path)
+    try:
+        if os.path.commonpath([root, full]) != root:
+            return None
+    except ValueError:
+        return None
+    for allow in (os.path.abspath(scr), os.path.abspath(ctx.data_path("out"))):
+        try:
+            if os.path.commonpath([allow, full]) == allow:
+                return None
+        except ValueError:
+            pass
+    return ("denied: that path is inside the app's own data folder. A "
+            "worker may read its own scratch folder and the shared output "
+            "folder, and nothing else there.")
+
+
 def _scratch_guard(ctx, path: str) -> str | None:
     """Deny a worker any path inside ANOTHER worker's scratch; returns the
     denial text or None."""
@@ -1340,6 +1367,9 @@ def _read_document(args, ctx, app):
 def _read_file(args, ctx, app):
     p = read_path(ctx, args["path"])
     deny = _scratch_guard(ctx, p)
+    if deny:
+        return deny
+    deny = _private_guard(ctx, p)
     if deny:
         return deny
     # 256KB caps the read itself; over the preview budget the helper
