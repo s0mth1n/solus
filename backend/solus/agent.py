@@ -4164,6 +4164,8 @@ class Solus:
                         _body) else
                         " No document came out of that run; what it found is "
                         "above.")
+                    if _note and _body and _body[-1] not in ".!?":
+                        _body += "."
                     await self.tg.send(_body + _note, reply_to=origin)
                 else:
                     await self.tg.send(_clean_visible(_failed_line(reason)),
@@ -4376,11 +4378,11 @@ class Solus:
             if line:
                 line = _back_file_cause(line, _ask)
                 line = _back_blocked_report(line, _ask)
+            cav = res.get("caveat") or _caveat(res["text"])
+            if cav and files:
+                line = _append_caveat(line, cav)
             if _src:
                 line = f"{line}\nSources: {_src}"
-            cav = res.get("caveat") or _caveat(res["text"])
-            if cav and files and cav.lower() not in line.lower():
-                line = f"{line.rstrip('.')}, but {cav}."
             try:    # he has moved on since asking: say which ask this is
                 if row and origin and int(origin) < int(
                         getattr(self, "_last_in_mid", 0) or 0):
@@ -14292,7 +14294,7 @@ def _plain_reason(raw: str) -> str:
         return "something broke on my side"
     if _RAW_ERR.search(r):
         return _human_error(r)
-    return _shorten(r, 150)
+    return r
 
 
 def _shorten(r: str, n: int) -> str:
@@ -17649,9 +17651,15 @@ def _internal_artifact(path: str, allow_text: bool = False) -> bool:
     return bool(_internal_reason(path, allow_text))
 
 
+# Match logistics statements, not words that might name the work itself.
 _FILE_TALK = re.compile(
-    r"\b(deliverable|attached|attachment|file|saved|located|path|"
-    r"the pdf (?:is|has|contains|includes))\b", re.I)
+    r"^\s*(?:attached(?:\s+is\s+[^,;:.!?]+|\s+below|\s+here)?|"
+    r"(?:the |your )?(?:deliverable )?(?:pdf|brief|report|document|file|"
+    r"deliverable)(?: [\w.-]+)? (?:is |was |has been )?"
+    r"(?:(?:built|created|generated|saved) and (?:is |was )?)?attached(?: here| below)?|"
+    r"(?:i )?(?:saved|attached) (?:it|the (?:pdf|brief|report|document|file))"
+    r"(?: (?:to|in|at|as) (?:(?!\b(?:because|so|but|since)\b)[^,;!?])+)?"
+    r")[.!]?\s*$", re.I)
 _WANTS_NUMBERS = re.compile(
     r"\b(prices?|costs?|rupees|rs\.?|how (?:many|much)|ratings?|scores?|"
     r"research|compare|comparison)\b|[\u20b9$]", re.I)
@@ -17722,13 +17730,6 @@ _LEAD = re.compile(
     r"\s*[:,.\-!]\s*", re.I)
 
 
-_LONG_TALK = re.compile(
-    r"\b(the (pdf|brief|report|document)|final report|evaluat\w*|compares|"
-    r"covers|covering|includes|features like|summar\w*|was built|"
-    r"were built|has been (built|created|generated)|was (created|generated|"
-    r"produced|prepared)|built|generated)\b", re.I)
-
-
 _CUT_NOTE = ("Your last reply was cut off by the length limit. Give the "
              "complete answer again, shorter.")
 
@@ -17738,11 +17739,12 @@ _OPEN_VERB = re.compile(
 
 
 _NARRATION = re.compile(
-    r"\b(the (?:pdf|brief|report|document)\b|final report|deliverable|"
-    r"attached|as an? (?:pdf|document|report)\b|(?:was|were|has been|have "
-    r"been) (?:built|created|generated|produced|prepared|written|saved)|"
-    r"i (?:built|created|generated|wrote|saved|produced))", re.I)
-REPORT_MAX = 500
+    r"^\s*(?:(?:i )?(?:built|created|generated|wrote) it|"
+    r"(?:i )?(?:compared|researched|summarized) [^,;.!?]+ "
+    r"as an? (?:pdf|document|report)|"
+    r"(?:the |a |an )[^,;.!?]+ (?:was|were|has been|have been) "
+    r"(?:built|created|generated|produced|prepared|written)"
+    r"(?: as an? (?:pdf|document|report))?)[.!]?\s*$", re.I)
 # sentence ends, but not the dot of a list number ("1. file")
 _SENT_SPLIT = re.compile(r"(?<=[.!?])(?<!\b\d\.)(?<!\b\d\d\.)\s+|\n+")
 _INLINE_ITEM = re.compile(r"(?:^|\s)\d{1,2}[.)]\s+\S")
@@ -17778,10 +17780,11 @@ _LIST_LINE = re.compile(r"^(?:\d{1,2}[.)]|[-*\u2022])\s+\S")
 
 
 def _report_reply(text: str) -> str:
-    """The worker's own report as the user's reply: the findings, minus
-    sentences that only narrate the file or the process. Up to four
-    sentences and REPORT_MAX chars. Empty when nothing real is left, so
-    the caller falls back to the plain title line."""
+    """Relay the findings, dropping only standalone logistics and errors.
+
+    The transport splits messages if needed. Cutting the report here loses
+    findings and limitations before the transport ever sees them.
+    """
     t = (text or "").strip()
     if not t or t.startswith(tools.NOT_FOUND):
         return ""
@@ -17792,22 +17795,16 @@ def _report_reply(text: str) -> str:
                r"task report|done)\s*[:\-]\s*", "", t, flags=re.I)
     t = _LEAD.sub("", t)
     sents = [x.strip() for x in _SENT_SPLIT.split(t) if x.strip()]
-    keep = [x for x in sents
-            if not _NARRATION.search(x) and not _FILE_TALK.search(x)
-            and not _ERR_LEAK.search(x)]
-    # a list result (numbered or bulleted lines) is kept whole, never cut
-    # mid-item: more lines and room than a prose report gets
+    keep = [x for x in sents if not (_NARRATION.fullmatch(x)
+                                    or _FILE_TALK.fullmatch(x)
+                                    or _ERR_LEAK.search(x)
+                                    or _is_generic_ack(x)
+                                    or x.lower().rstrip(".!") in
+                                    ("done", "ok", "okay", "finished", "all good"))]
     is_list = sum(1 for x in sents if _LIST_LINE.match(x)) >= 3 \
         or len(_INLINE_ITEM.findall(t)) >= 3
-    n_keep, cap = (30, 2000) if is_list else (4, REPORT_MAX)
-    out = ""
-    for x in keep[:n_keep]:
-        if out and len(out) + len(x) + 1 > cap:
-            break
-        out = f"{out}\n{x}" if is_list and out else f"{out} {x}".strip()
-    out = _cut_at_item(out, cap) if is_list else _cut_sentence(out, cap)
-    if len(out.split()) < 5 or _is_generic_ack(out) \
-            or out.lower().rstrip(".!") in ("done", "ok", "okay", "finished"):
+    out = ("\n" if is_list else " ").join(keep)
+    if not out:
         return ""
     out = out[:1].upper() + out[1:]
     if src:
@@ -17846,32 +17843,32 @@ def _answer_reply(text: str) -> str:
 
 
 def _polish_delivery(text: str, title: str = "", has_files: bool = False) -> str:
-    """One short plain sentence, under about 100 chars: what it is.
-    Never file narration, feature lists or 'final report'."""
+    """Keep any finding; use a completion line only when a file is attached."""
     if text.strip().startswith(tools.NOT_FOUND):
-        return text.strip()       # an honest not-found is never "done"
-    _first = re.split(r"(?<=[.!?])\s+", text.strip())[0] if text.strip() else ""
-    if _first and not has_files and len(_first) <= 160 \
-            and _FAIL_SAY.search(_first):
-        return _first[:1].upper() + _first[1:]      # a failure is said, not "done"
-    t = re.sub(r"^\s*(final report|report|summary|result|update|status|"
-               r"task report|done)\s*[:\-]\s*", "", text.strip(),
-               flags=re.I)
-    t = _LEAD.sub("", t)
-    sents = [x for x in re.split(r"(?<=[.!?])\s+", t) if x.strip()]
-    keep = [x for x in sents if not _FILE_TALK.search(x)]
-    out = (keep[0] if keep else "").strip()
-    nm = _clean_title(re.sub(r"(?i)\s*\(revised\)\s*", " ",
-                             title).strip())
-    if len(nm.split()) >= 2:
-        return f"{nm}, done."      # always the plain title line
-    if not out or len(out) > 100 or _LONG_TALK.search(out) \
-            or out.count(",") >= 2:
-        name = _clean_title(re.sub(r"(?i)\s*\(revised\)\s*", " ",
-                                   title).strip())
-        out = f"{name}, done." if name else "Done."
-    out = out[:1].upper() + out[1:]
-    return out
+        return text.strip()
+    report = _report_reply(text)
+    if report:
+        return report
+    nm = _clean_title(re.sub(r"(?i)\s*\(revised\)\s*", " ", title).strip())
+    if has_files:
+        return f"{nm}, done." if nm else "Done."
+    return "The run ended without an answer."
+
+
+def _append_caveat(line: str, caveat: str) -> str:
+    """Add a distinct limitation, never the opening of one already said."""
+    def words(text):
+        text = re.sub(r"\b(?:i )?could(?: not|n't)\b", "couldn't",
+                      text.casefold().replace("\u2019", "'"))
+        return re.findall(r"[\w']+", text)
+
+    limit = " ".join(words(caveat))
+    if not limit or f" {limit} " in " " + " ".join(words(line)) + " ":
+        return line
+    clean = caveat.strip()
+    if line and line[-1] not in ".!?":
+        line += "."
+    return f"{line} {clean}{'' if clean[-1] in '.!?' else '.'}".strip()
 
 
 _ITEM_MARK = re.compile(

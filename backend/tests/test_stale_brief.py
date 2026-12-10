@@ -98,7 +98,7 @@ def test_list_reply_is_delivered_whole_not_cut_mid_item():
     assert "14. file14.txt" in out
     assert "14. file14.txt" in _answer_reply(lines)
     prose = " ".join(f"Sentence number {i} is here." for i in range(10))
-    assert len(_report_reply(prose)) <= 500
+    assert _report_reply(prose) == prose
 
 
 def test_text_file_task_never_needs_a_pdf():

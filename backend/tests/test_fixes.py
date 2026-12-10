@@ -687,7 +687,7 @@ def test_every_quoting_path_uses_task_origin(tmp_path):
     run(go())
     by_text = {t[:12]: r for t, r in sent}
     assert by_text["Still on it:"] == 201
-    assert by_text["Notion vs Ob"] == 201
+    assert by_text["Pick Obsidia"] == 201
     assert by_text["That one fai"] == 202
     # stop path reacts on the task's own message
     reacted.clear()
@@ -1489,11 +1489,11 @@ def test_delivery_prose_is_short_and_human():
     from solus.agent import _polish_delivery
     out = _polish_delivery("your task complete: compared Bose and Sony as a "
                            "PDF. The deliverable PDF is attached.",
-                           "Bose vs Sony")
+                           "Bose vs Sony", has_files=True)
     assert out == "Bose vs Sony, done."
     assert "deliverable" not in out.lower()
     assert _polish_delivery("The deliverable PDF is attached.",
-                            "Bose vs Sony") == "Bose vs Sony, done."
+                            "Bose vs Sony", has_files=True) == "Bose vs Sony, done."
 
 
 def test_titles_clean():
@@ -1567,13 +1567,13 @@ def test_pdf_asked_but_only_txt_retries_then_fails(tmp_path):
     srv.stop()
 
 
-def test_delivery_line_short_and_plain():
+def test_delivery_line_keeps_document_contents():
     from solus.agent import _polish_delivery as pd
     long = ("Final report: The PDF brief compares Notion and Obsidian for "
             "students, evaluating features like pricing, note format, "
             "sync and plugins.")
     out = pd(long, "Notion vs Obsidian for students PDF")
-    assert out == "Notion vs Obsidian for students PDF, done." and len(out) < 100
+    assert out == long.removeprefix("Final report: ")
     assert pd("Compared Bose and Sony.", "x") == "Compared Bose and Sony."
 
 
@@ -1693,7 +1693,8 @@ def test_report_prefix_and_was_built_cleaned():
     out = pd("Report: A fresh 2024 smartphone comparison PDF was built, "
              "covering price, camera and battery.",
              "Smartphone comparison 2024 PDF")
-    assert out == "Smartphone comparison 2024 PDF, done."
+    assert out == ("A fresh 2024 smartphone comparison PDF was built, "
+                   "covering price, camera and battery.")
     assert pd("Summary: Pune getaways listed.", "x") == "Pune getaways listed."
 
 
@@ -2157,7 +2158,7 @@ def test_titles_never_raw_or_cut_in_every_path(tmp_path):
              "India") == "Pixel 10 vs OnePlus 15 comparison"
     t = c("list the best filter coffee places in Bangalore as a PDF")
     assert t == "Best filter coffee places in Bangalore"
-    assert pd("", t) == "Best filter coffee places in Bangalore, done."
+    assert pd("", t, has_files=True) == "Best filter coffee places in Bangalore, done."
     assert not c("list the best filter coffee places in Bangalore as a").endswith(" a")
     app, srv = make_app(tmp_path, {"front": [], "worker": [{"content": "x"}]})
     run(app.delegate("list the best filter coffee places in Bangalore as a "
@@ -2285,10 +2286,10 @@ def test_now_include_please_is_not_a_duplicate(tmp_path):
     srv.stop()
 
 
-def test_delivery_line_is_title_even_for_sentence():
+def test_delivery_line_uses_title_if_only_narration_and_file_attached():
     from solus.agent import _polish_delivery as pd
     assert pd("A one-page history of the Hoysala empire has been written "
-              "as a PDF.", "History of the Hoysala empire") == \
+              "as a PDF.", "History of the Hoysala empire", has_files=True) == \
         "History of the Hoysala empire, done."
 
 
@@ -2380,7 +2381,7 @@ def test_title_for_make_me_a_pdf_containing():
     from solus.agent import _clean_title as c, _polish_delivery as pd
     t = c("make me a PDF containing the actual 4K video file")
     assert t == "4K video PDF"
-    assert pd("", t) == "4K video PDF, done."
+    assert pd("", t, has_files=True) == "4K video PDF, done."
 
 
 def test_unmet_requirement_gets_honest_line(tmp_path):
@@ -2950,7 +2951,7 @@ def test_limitation_notice_in_pdf_keeps_caveat(tmp_path):
     run(app._deliver({"task_id": tid, "ok": True, "files": ctx.files,
                       "text": "Built it.",
                       "caveat": ctx.limitation}))
-    assert any(t == "Carnatic concert audio PDF, done, but I couldn't "
+    assert any(t == "Carnatic concert audio PDF, done. I couldn't "
                "embed the audio." for t, _ in sent), sent
     srv.stop()
 
@@ -5835,7 +5836,7 @@ def test_one_ask_never_delivers_twice(tmp_path):
     srv2.stop()
     texts2 = [b for k, b in app2.tg.sent if k == "text"]
     assert len(texts2) == 2, texts2      # the failure, then the result
-    assert "Pune Delhi again" in texts2[-1], texts2
+    assert texts2[-1] == "The real answer", texts2
 
 
 def test_a_grounded_first_answer_ships_untouched(tmp_path, monkeypatch):
@@ -6666,7 +6667,7 @@ def test_polish_keeps_a_failure_sentence_not_a_bare_done():
                              "Open https://nope.example")
     assert "couldn't" in out.lower() and "done" not in out.lower()
     assert A._polish_delivery("All good.", "Open the pricing page") \
-        == "Open the pricing page, done."
+        == "The run ended without an answer."
     t = A._load_failure_text("https://nope.example",
                              "FAILED net::ERR_NAME_NOT_RESOLVED")
     assert t == "Couldn't open https://nope.example: that address doesn't exist."
@@ -6731,7 +6732,7 @@ def test_report_reply_keeps_findings_drops_narration():
     assert rr("Done.") == "" and rr("The PDF is attached.") == ""
     assert rr("Compared Bose and Sony as a PDF.") == ""
     big = " ".join(f"Finding number {i} is solid and clear." for i in range(30))
-    assert len(rr(big)) <= 500
+    assert rr(big) == big
     assert rr("Answer is X for these five reasons.\nSources: http://a.b"
               ).endswith("Sources: http://a.b")
 
@@ -6767,11 +6768,11 @@ def test_secret_refusal_stays_when_a_spelled_out_secret_slips_past():
         t + " Got it.", "my favourite colour is teal")
 
 
-def test_polish_failure_needs_a_failure_phrase_start():
+def test_polish_does_not_replace_a_finding_with_the_title():
     from solus import agent as A
     out = A._polish_delivery("It can't be beaten on price: Sony $90 today.",
                              "Best headphones deal")
-    assert out == "Best headphones deal, done."
+    assert out == "It can't be beaten on price: Sony $90 today."
     assert A._polish_delivery("Couldn't reach the site, it timed out.",
                               "Open the pricing page").startswith("Couldn't")
 
@@ -6836,13 +6837,13 @@ def test_resent_phone_action_never_blocked_by_a_finished_run(tmp_path):
     srv.stop()
 
 
-def test_failure_reason_is_cut_at_a_word_not_mid_sentence():
+def test_failure_reason_preserves_the_complete_explanation():
     from solus.agent import _plain_reason
     long = ("I tapped the Send button on the new message screen and waited "
             "for the chat to update several times over, but I did not see "
             "the message appear in the thread afterwards at all")
     out = _plain_reason(long)
-    assert len(out) <= 153 and out.endswith("...")
+    assert out == long
     assert not out.rstrip(".").endswith(" not")
     assert _plain_reason("short reason.") == "short reason"
 
@@ -14321,3 +14322,57 @@ def test_a_delivery_never_drops_a_need_access_line():
     # the need is already in the message: nothing is appended
     said = "I need HDFC netbanking or mobile app credentials."
     assert _keep_required_lines(stored, said) == said
+
+
+def test_plain_question_delivery_keeps_the_whole_finding(tmp_path):
+    from solus.agent import _WANTS_BACK
+
+    question = "Which route is shortest?"
+    assert not _WANTS_BACK.search(question)
+    findings = [
+        "Shortest path: OpenRouter.",
+        "The comparison file includes the quoted tiers and identifies which entries are estimates rather than current vendor quotes.",
+        "Open the pricing page to confirm the amount before committing to a tier with a recurring fee or an annual minimum.",
+        "The document leaves a blank for your account ID so that you can fill it in before sending the request to your account team.",
+        "Save the comparison for your records if you need to explain why you ruled out the other tiers and chose the direct route instead.",
+        "The public search found a summary, but no statement was available to download from the page it returned.",
+    ]
+    noise = "The document is attached. I saved the file to a local folder."
+    text = " ".join(findings + [noise])
+    assert len(text) > 500
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    try:
+        tid = app.store.task_create("Shortest route", question)
+        doc = tmp_path / "comparison.pdf"
+        doc.write_bytes(b"%PDF-1.4 x")
+        app.store.task_finish(tid, "done", text, [str(doc)])
+        sent = _capture(app)
+        run(app._deliver({"task_id": tid, "ok": True, "text": text,
+                          "files": [str(doc)],
+                          "caveat": "The public search found a summary"}))
+        payload = json.dumps(sent)
+        for finding in findings:
+            assert finding in payload, payload
+        assert payload.count("The public search found a summary") == 1
+        assert noise not in payload
+        assert "The document is attached" not in payload
+        assert "I saved the file" not in payload
+    finally:
+        srv.stop()
+
+
+def test_failed_document_delivery_keeps_reason_and_separates_outcome(tmp_path):
+    text = ("The conversion stopped after the source rejected the export. "
+            "The original notes are still available in the account settings, "
+            "but a fresh export needs to be approved by the workspace owner "
+            "before another attempt can use those original notes")
+    assert len(text) > 150
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    try:
+        tid = app.store.task_create("Notes PDF", "Make a PDF of the notes")
+        app.store.task_finish(tid, "failed", text, [])
+        sent = _capture(app)
+        run(app._deliver({"task_id": tid, "ok": False, "text": text, "files": []}))
+        assert any(t.startswith(f"{text}. No document") for t, _ in sent), sent
+    finally:
+        srv.stop()

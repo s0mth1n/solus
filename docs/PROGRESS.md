@@ -200,3 +200,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q54 | Stop lines read as English and name their tool or leave the slot out | done |
 | Q55 | A wall that has a grant route names the route | done |
 | Q56 | A need_access line survives delivery | done |
+| Q57 | A plain-question reply keeps the findings and limits all the way to delivery | done |
