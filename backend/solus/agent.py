@@ -10543,6 +10543,14 @@ class Solus:
             if self.cfg.auto_memory and isinstance(text, str) \
                     and len(text.split()) >= 4 and not text.startswith("/"):
                 self._spawn(self._auto_remember(text, reply_to))
+            else:
+                # a skipped memory step used to leave no trace at all, so a
+                # live turn with no memory event could not be told apart
+                # from a turn that never reached this line (live 12-11:
+                # REG-612's reproduction had no memory event of any kind)
+                self.trace("memory_step_skipped",
+                           auto_memory=bool(self.cfg.auto_memory),
+                           words=len(str(text).split()))
 
             user_content: object = model_text
             needs_vision = False
