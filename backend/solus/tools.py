@@ -604,11 +604,8 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         out = redact_secrets(str(out))
         if name in ("web_search", "web_fetch") and ctx is not None \
                 and not out.startswith("error"):
-            seen = getattr(ctx, "seen_urls", None)
-            if seen is None:
-                seen = ctx.seen_urls = set()
-            for u in re.findall(r"https?://[^\s)\]>\"'<]+", out):
-                seen.add(u.rstrip(".,;"))
+            _seen_add(ctx, [u.rstrip(".,;") for u in re.findall(
+                r"https?://[^\s)\]>\"'<]+", out)])
             if name == "web_search":
                 lines = getattr(ctx, "search_lines", None)
                 if lines is None:
@@ -616,7 +613,7 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
                 lines.extend(ln for ln in out.split("\n")
                              if re.search(r"https?://", ln))
             if name == "web_fetch" and args.get("url"):
-                seen.add(str(args["url"]))
+                _seen_add(ctx, [str(args["url"])])
                 if _AVAILABLE.search(out[:20000]):
                     if not hasattr(ctx, "avail_pages"):
                         ctx.avail_pages = []
@@ -1728,7 +1725,7 @@ def weak_only(ctx) -> bool:
     page, browser content) backs an answer."""
     marks = getattr(ctx, "search_marks", None) or []
     return bool(marks) and all(m == "weak" for m in marks) \
-        and not getattr(ctx, "fetched_urls", None)
+        and not _fetched_urls(ctx)
 
 
 NOT_FOUND = "I couldn't find a reliable answer"
@@ -1775,9 +1772,7 @@ async def open_url(url: str, ctx, app) -> str:
             pass
         if ok:
             if ctx is not None:
-                if not hasattr(ctx, "fetched_urls"):
-                    ctx.fetched_urls = []
-                ctx.fetched_urls.append(url)
+                _fetched_add(ctx, url)
                 # the browser is the preferred route, so a page read this
                 # way is the page a row is cut from: keeping the URL and
                 # discarding the text is how an honest row came to be
@@ -1882,6 +1877,61 @@ def _strip_audit_prose(body: str) -> tuple:
         if kept:
             out.append(" ".join(kept))
     return "\n".join(out), n
+
+
+def _fetched_urls(ctx) -> list:
+    """Every URL this run has read, kept in the run state so a later turn
+    sees them. On the context they died at the turn boundary (the REG-122 /
+    REG-138 shape), and the citation filter reads this list."""
+    from . import runstate
+    try:
+        got = runstate.for_ctx(ctx).get("fetched_urls", []) or []
+    except Exception:
+        got = []
+    got = list(got)
+    extra = list(getattr(ctx, "fetched_urls", None) or [])
+    for u in extra:
+        if u not in got:
+            got.append(u)
+    return got
+
+
+def _fetched_add(ctx, url: str) -> None:
+    from . import runstate
+    got = _fetched_urls(ctx)
+    if url and url not in got:
+        got.append(url)
+    try:
+        runstate.for_ctx(ctx).set("fetched_urls", got)
+    except Exception:
+        pass
+    try:
+        ctx.fetched_urls = got
+    except Exception:
+        pass
+
+
+def _seen_urls(ctx) -> set:
+    from . import runstate
+    try:
+        got = set(runstate.for_ctx(ctx).get("seen_urls", []) or [])
+    except Exception:
+        got = set()
+    return got | set(getattr(ctx, "seen_urls", None) or set())
+
+
+def _seen_add(ctx, urls) -> None:
+    from . import runstate
+    got = _seen_urls(ctx)
+    got.update(urls)
+    try:
+        runstate.for_ctx(ctx).set("seen_urls", sorted(got))
+    except Exception:
+        pass
+    try:
+        ctx.seen_urls = got
+    except Exception:
+        pass
 
 
 def _run_n(ctx, name: str) -> int:
@@ -2030,9 +2080,7 @@ async def _web_fetch(args, ctx, app):
                 "flipkart pages, or for Apple "
                 "apple.com/in/shop/buy-iphone/<model-slug>.")
     if ctx is not None:
-        if not hasattr(ctx, "fetched_urls"):
-            ctx.fetched_urls = []
-        ctx.fetched_urls.append(args.get("url", ""))
+        _fetched_add(ctx, args.get("url", ""))
         # the page text is the receipt for every row read from it. A span can
         # only be checked against the text it came from, and a run that keeps
         # a URL and discards the body cannot check anything (live 12-10,
@@ -2061,7 +2109,7 @@ _OFFICIAL = re.compile(
 
 def _official_fetched(ctx) -> str:
     """The first fetched official manufacturer URL, or ''."""
-    for u in getattr(ctx, "fetched_urls", []) or []:
+    for u in _fetched_urls(ctx) or []:
         if _OFFICIAL.search(u):
             return u
     return ""
@@ -2155,7 +2203,7 @@ def _price_guard(args, body, ctx):
     n = getattr(ctx, "price_bounces", 0)
     if n >= 2 or getattr(ctx, "late", False):
         return None
-    urls = getattr(ctx, "fetched_urls", [])
+    urls = _fetched_urls(ctx)
     specific = any(_model_specific(u) for u in urls)
     avail = getattr(ctx, "avail_pages", [])
     claims_unreleased = bool(_UNRELEASED.search(body)
@@ -2223,7 +2271,7 @@ _NEWS_DOMAIN = re.compile(
 
 
 def _unfetched_lines(ctx):
-    fetched = {u.rstrip("/").lower() for u in getattr(ctx, "fetched_urls", [])}
+    fetched = {u.rstrip("/").lower() for u in _fetched_urls(ctx)}
     for ln in getattr(ctx, "search_lines", []):
         u = re.search(r"https?://[^\s)\]>\"'<]+", ln)
         if u and u.group(0).rstrip(".,;/").lower() not in fetched:
@@ -2701,7 +2749,7 @@ def _pdf(args, ctx, app):
         # a named source with no address is worse than a wrong one: a wrong
         # address fails visibly, and "fetched and reviewed" is our process,
         # not evidence (live 12-10)
-        _url = (getattr(ctx, "fetched_urls", []) or [""])[0]
+        _url = (_fetched_urls(ctx) or [""])[0]
         _msg = ("error: this document names a source but carries no address "
                 "for it, so none of its figures can be checked. Put the "
                 "page's own URL on that line"
@@ -2873,7 +2921,7 @@ def _pdf(args, ctx, app):
         args = dict(args, body=body)
     if args.get("sources") and getattr(getattr(ctx, "cfg", None),
                                        "require_search", True):
-        seen = {u.rstrip("/").lower() for u in getattr(ctx, "seen_urls", [])}
+        seen = {u.rstrip("/").lower() for u in sorted(_seen_urls(ctx))}
         kept = []
         for src in args["sources"]:
             urls = re.findall(r"https?://[^\s)\]>\"'<]+", str(src))

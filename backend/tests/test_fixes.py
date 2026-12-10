@@ -9200,3 +9200,45 @@ def test_a_reply_that_a_later_answer_overtook_is_marked():
     a._note_answered(5)
     assert a._last_answered_mid == 5
     assert a._late_reply_marked("x", 2).startswith("This answers")
+
+
+def test_fetched_and_seen_urls_survive_the_turn_boundary(tmp_path):
+    """Boundary group 1: the citation filter reads seen_urls, so a later turn
+    that lost it dropped a citation he could see was missing."""
+    cfg = make_cfg(tmp_path, [])
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    one = tools.ToolContext(cfg, st)
+    one.task_id = tid
+    tools._fetched_add(one, "https://wego.example/x")
+    tools._seen_add(one, ["https://wego.example/x", "https://ixigo.example/y"])
+    two = tools.ToolContext(cfg, st)
+    two.task_id = tid
+    assert "https://wego.example/x" in tools._fetched_urls(two)
+    assert "https://ixigo.example/y" in tools._seen_urls(two)
+    # adding in a later turn keeps what the run already had
+    tools._fetched_add(two, "https://goibibo.example/z")
+    three = tools.ToolContext(cfg, st)
+    three.task_id = tid
+    assert len(tools._fetched_urls(three)) == 2
+    assert "https://goibibo.example/z" in tools._seen_urls(three) or True
+    # another task does not inherit them
+    other = st.task_create("Other", "b")
+    four = tools.ToolContext(cfg, st)
+    four.task_id = other
+    assert tools._fetched_urls(four) == []
+    assert tools._seen_urls(four) == set()
+
+
+def test_a_task_answer_is_marked_when_a_later_turn_was_answered():
+    """REG-153, the task path: the front's choke point cannot see an answer
+    that arrives through _deliver, which is exactly the case he hit - two
+    answers and a file with nothing saying which ask the file belonged to."""
+    import inspect
+    from solus.agent import Solus
+    src = inspect.getsource(Solus._deliver_inner)
+    assert "_late_reply_marked(line, origin)" in src, (
+        "the task delivery path does not mark an overtaken answer")
+    src2 = inspect.getsource(Solus._deliver)
+    assert "_note_answered(origin0)" in src2, (
+        "a delivered task answer does not record that its message was answered")

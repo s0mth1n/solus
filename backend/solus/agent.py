@@ -3492,6 +3492,9 @@ class Solus:
         try:
             await self._deliver_inner(res)
             if origin0 is not None:
+                # this message is now answered: a later turn can tell it has
+                # overtaken it
+                self._note_answered(origin0)
                 # the record the next worker's result is judged against
                 self.store.kv_set(
                     f"ask_delivered:{origin0}",
@@ -4085,6 +4088,12 @@ class Solus:
                     line = f"{_lbl}: {line.lstrip()}"
                     self.trace("dangling_line_labelled", id=tid,
                                head=line[:50])
+            if line:
+                # a task answer can land after a later turn was answered -
+                # the same finding as REG-153 on the path the front's choke
+                # point does not see (two answers and a file, nothing saying
+                # which ask the file belongs to)
+                line = self._late_reply_marked(line, origin)
             if line:
                 # the same two corrections the front turn gets, on a
                 # worker's own answer: the live B3 sentence shipped as
