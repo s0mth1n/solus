@@ -9427,3 +9427,19 @@ def test_the_prose_is_labelled_when_the_rows_are_the_record(tmp_path):
     row2 = st.db.execute("SELECT result_kind FROM tasks WHERE id=?",
                          (tid2,)).fetchone()
     assert row2["result_kind"] == "result"
+
+
+def test_the_row_owns_the_attribution_fact(tmp_path):
+    """B-10 (REG-160): the page printed "(unattributed)" while the stored
+    row said unattributed false and the provenance trace said 1 - three
+    records of one fact, two answers."""
+    from solus.rows import Row, render_body
+    r = Row(dep=35, arr=170, flight="AI2608", airline="Air India",
+            fare=798200, fare_source="https://x.test/p",
+            source_url="https://x.test/p", unattributed=False)
+    body = render_body([r])
+    assert "(unattributed)" not in body          # the row says attributed
+    r2 = Row(dep=35, arr=170, flight="AI2608", airline="Air India",
+             fare=798200, fare_source="", source_url="https://x.test/p",
+             unattributed=True)
+    assert "(unattributed)" in render_body([r2])

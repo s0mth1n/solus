@@ -3008,12 +3008,33 @@ def _pdf(args, ctx, app):
         # silent page must not turn the table into a wall of the same words
         _marks.append(_nsnote)
     from .agent import _fare_provenance as _faresrc
-    body, _na, _nn = _faresrc(body, list(args.get("sources") or []))
-    if _na or _nn:
-        # a fare names the source that carries it, in its own row: the
-        # document's citation is not evidence for a cell (live 12-10, AH2)
-        ctx.trace("fare_provenance", unattributed=_na, not_cited=_nn)
-        args = dict(args, body=body)
+    # one owner for the attribution fact: when the body was rendered from
+    # accepted rows, the row carries it and the renderer already printed it
+    # from that field. Re-deriving it from the line and the source list gave
+    # the same fact two answers - the page said "(unattributed)" while the
+    # row said unattributed false and the trace said 1 (live 12-10, REG-160)
+    _rowowner = []
+    try:
+        _rowowner = json.loads(
+            ctx.store.kv_get(f"doc_rows:{getattr(ctx, 'task_id', '')}")
+            or "[]")
+    except Exception:
+        _rowowner = []
+    if _rowowner:
+        _na = sum(1 for _r in _rowowner if _r.get("unattributed"))
+        _nn = sum(1 for _r in _rowowner
+                  if _r.get("fare") and not _r.get("fare_source"))
+        if _na or _nn:
+            ctx.trace("fare_provenance", unattributed=_na, not_cited=_nn,
+                      owner="row")
+    else:
+        body, _na, _nn = _faresrc(body, list(args.get("sources") or []))
+        if _na or _nn:
+            # a fare names the source that carries it, in its own row: the
+            # document's citation is not evidence for a cell (live 12-10, AH2)
+            ctx.trace("fare_provenance", unattributed=_na, not_cited=_nn,
+                      owner="line")
+            args = dict(args, body=body)
     body, _nrel = _norel(body)
     if _nrel:
         # a countdown scraped off a page is not a schedule: it goes stale
