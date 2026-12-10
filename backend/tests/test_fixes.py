@@ -15341,3 +15341,93 @@ def test_a_new_inbound_file_expires_the_held_offer(tmp_path):
     detail = [r["detail"] for r in app.store.audit_list(30)
               if r["action"] == "artefact_pending_expired"]
     assert detail and "by a new inbound file=fresh.pdf" in detail[0], detail
+
+
+_NOTE = ("Dear Sir,\nDate: [DATE]\nRe: the deposit for flat 4B\n\n"
+         "I am writing about the deposit. Please confirm when it will be "
+         "returned.\n\nRegards,\nCormac")
+
+
+def _he_got_inline(app, body, when):
+    app.store.db.execute(
+        "INSERT INTO messages(session, role, content, ts) VALUES (?,?,?,?)",
+        ("chat", "assistant", body, when))
+    app.store.db.commit()
+
+
+def test_one_document_one_inline_note_and_a_pronoun_asks(tmp_path):
+    """REG-258, the live shape: a delegated document and an inline note.
+
+    The picker only knew file deliveries, so the note was invisible and
+    "change the date at the top of it" fell through to the model, which
+    pasted the letter's header placeholders as if it had edited. With both
+    in play since he last spoke, the turn asks which.
+    """
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "write the landlord letter and a short note", now - 3600)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                str(tmp_path / "letter.pdf"), now - 900)
+    _he_got_inline(app, _NOTE, now - 600)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    assert not calls, "it picked one of two"
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "Which file should I change" in joined, joined
+    assert "Landlord letter" in joined and "Dear Sir" in joined, joined
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "cands=2" in detail, detail
+
+
+def test_an_inline_note_is_edited_inline_and_the_change_is_in_the_reply(
+        tmp_path):
+    """Alone in play, the note is the referent: edited against its stored
+    text, and the reply carries the changed text, not a fragment."""
+    import time as _t
+    now = _t.time()
+    changed = _NOTE.replace("[DATE]", "Monday 14 December 2026")
+    app, srv = make_app(tmp_path, [{"content": changed}])
+    _he_said(app, "write a short note to the landlord", now - 3600)
+    _he_got_inline(app, _NOTE, now - 600)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    assert not calls, "an inline edit started a worker"
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "Monday 14 December 2026" in joined, joined
+    assert "I am writing about the deposit" in joined, joined   # whole text
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "side=inline" in detail and "edited inline" in detail, detail
+
+
+def test_an_inline_edit_that_changes_nothing_says_so(tmp_path):
+    """A reply that claims a change must contain it."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": _NOTE}])
+    _he_said(app, "write a short note to the landlord", now - 3600)
+    _he_got_inline(app, _NOTE, now - 600)
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "nothing has changed" in joined, joined
+    assert "Dear Sir" not in joined, joined

@@ -6233,6 +6233,8 @@ class Solus:
                           "title": str(r["title"] or ""),
                           "brief": str(r["brief"] or ""), "gone": False,
                           "ts": float(r["finished"] or r["created"] or 0)})
+        for m in self._inline_artefacts():
+            items.append(m)
         for f in self._inbound_files():
             items.append({"row": None, "path": str(f["path"]), "side": "his",
                           "title": str(f.get("name") or ""), "brief": "",
@@ -6240,12 +6242,12 @@ class Solus:
                           "ts": float(f.get("ts") or 0)})
         if not items:
             return None
-        best, best_score = None, 0
+        best, best_score, tied = None, 0, False
         for it in items:
             hay = (f"{it['title']} {it['brief']} "
                    + os.path.basename(it["path"])).lower()
             if named:
-                if all(n in hay for n in named):
+                if it["side"] != "inline" and all(n in hay for n in named):
                     # a filename named outright beats every other signal:
                     # the ask names the file it means (main 12-10)
                     return self._picked(it, cue, "named the file")
@@ -6258,7 +6260,16 @@ class Solus:
             # the market report and not the letter delivered after it
             score = _topic_overlap(text, it)
             if score > best_score:
-                best, best_score = it, score
+                best, best_score, tied = it, score, False
+            elif score and score == best_score:
+                tied = True
+        if best and (tied or (best_score < 2 and _PRONOUN_REF.search(text))):
+            # a tie, or one shared word under a pronoun, is not a reference:
+            # "change the date at the top of it" shares "date" with a note
+            # and a letter alike, and picking one is the confident-wrong
+            # edit. It falls to the since-his-last-message rule, which asks
+            # when more than one candidate is in play (REG-258, main 12-10)
+            best = None
         if named and not best:
             # the ask names a file and nothing matched it. Falling into the
             # pronoun branch would pick the last delivery - the same
@@ -6268,6 +6279,8 @@ class Solus:
             import difflib
             near = []
             for it in items:
+                if it["side"] == "inline":
+                    continue
                 base = os.path.basename(it["path"]).lower()
                 if any(difflib.SequenceMatcher(None, n, base).ratio() >= 0.7
                        for n in named):
@@ -6576,6 +6589,91 @@ class Solus:
                              + os.path.basename(pick["path"])[:40]
                              + " side=" + str(pick.get("side")))
         return str(pend.get("ask") or text), False
+
+    def _inline_artefacts(self) -> list:
+        """Text he was given in a reply, as candidates beside the files.
+
+        The picker only knew file deliveries, so an inline note was
+        invisible to it and "change the date at the top of it" fell through
+        to the model, which pasted a fragment as if it had edited
+        (REG-258, live 12-10). A reply counts when it is a piece of writing:
+        long enough, more than a line, not a question and not a read-back
+        of a file (main 12-10).
+        """
+        try:
+            rows = self.store.db.execute(
+                "SELECT id, content, ts FROM messages WHERE session=? AND "
+                "role='assistant' ORDER BY id DESC LIMIT 20",
+                (CHAT_SESSION,)).fetchall()
+        except Exception:
+            return []
+        out = []
+        for r in rows:
+            body = str(r["content"] or "")
+            if not body.strip() or body.rstrip().endswith("?"):
+                continue
+            if _READBACK_HEAD.match(body):
+                continue
+            if len(body) < _INLINE_MIN_CHARS \
+                    and body.count("\n") + 1 < _INLINE_MIN_LINES:
+                continue
+            first = next((l.strip() for l in body.splitlines()
+                          if l.strip()), "")
+            out.append({"row": None, "path": f"inline:{r['id']}",
+                        "side": "inline",
+                        "title": f"the text that starts \"{first[:30]}\"",
+                        "brief": body[:600], "gone": False,
+                        "ts": float(r["ts"] or 0)})
+        return out
+
+    def _inline_text(self, path: str) -> str:
+        try:
+            mid = int(str(path).split(":", 1)[1])
+            r = self.store.db.execute(
+                "SELECT content FROM messages WHERE id=? AND session=?"
+                " AND role='assistant'", (mid, CHAT_SESSION)).fetchone()
+            return str(r["content"]) if r else ""
+        except Exception:
+            return ""
+
+    async def _edit_inline(self, text: str, item: dict, edit: dict) -> None:
+        """Change inline text against the stored text, and show the result.
+
+        The referent is text he was given in a reply, so the edit is made
+        against that stored text and the reply carries the changed text.
+        A reply that claims a change must contain it: if the result is
+        empty or identical to the original the turn says no change was
+        made instead of claiming one (REG-258, main 12-10).
+        """
+        mid = item.get("message_id")
+        orig = self._inline_text(edit["path"])
+        new = ""
+        if orig:
+            try:
+                out = await self.llm.chat(
+                    [{"role": "user", "content":
+                      "Here is a text I gave the owner:\n<<<\n" + orig
+                      + "\n>>>\nHe now asks: \"" + text.strip()[:300]
+                      + "\"\nToday is "
+                      + time.strftime("%A %d %B %Y") + ". Make only that "
+                      "change and keep everything else exactly as it is. "
+                      "Reply with the full changed text and nothing else."}],
+                    max_tokens=1500, task="inline_edit")
+                new = (out.get("content") or "").strip()
+            except Exception:
+                new = ""
+        self.store.add_message(CHAT_SESSION, "user", text)
+        if new and new != orig.strip():
+            reply = new
+            edit["why"] += ", edited inline against the stored text"
+        else:
+            reply = ("I couldn't make that change to the text, so nothing "
+                     "has changed.")
+            edit["why"] += ", inline edit made no change"
+        self.store.add_message(CHAT_SESSION, "assistant", reply)
+        await self._send_and_record(reply, reply_to=mid, path="inline_edit")
+        self._react_pick(mid, reacts.CHAT)
+        self._record_edit_route(text, edit)
 
     async def _say_missing(self, target, text, item) -> None:
         """No file by that name: say so, name an evicted match and any near
@@ -7573,6 +7671,9 @@ class Solus:
             self._react_pick(mid, reacts.UNCLEAR)
             self._record_edit_route(text, _edit)
             return True
+        if _edit and _edit.get("side") == "inline":
+            await self._edit_inline(text, item, _edit)
+            return True
         if _edit:
             # an ask that changes a delivered artefact goes to a worker with
             # that file's path and the named change, and the front has no
@@ -7640,6 +7741,16 @@ class Solus:
             self._react_pick(mid, reacts.CHAT)
             _path = _resend["path"]
             _name = os.path.basename(str(_path))
+            if _resend.get("side") == "inline":
+                # the text he was given, shown again from the store
+                _t = self._inline_text(_path)
+                await self._send_and_record(
+                    _t or "I no longer have that text.", reply_to=mid,
+                    path="inline_reshow")
+                _resend["why"] += ", inline text shown again"
+                self._record_edit_route(text, _resend,
+                                        action="artefact_resend_route")
+                return True
             if _READ_CUE.search(text):
                 _body = self._read_back_lines(_path)
                 if _body:
@@ -15857,6 +15968,16 @@ _EDIT_TOGETHER_S = 900
 # a held which-file offer is good for this long: a "yes" hours later must
 # not resolve to a file he has forgotten being offered
 _PENDING_TTL_S = 1800
+
+# "it", "that": the ask points at something, so one shared common word
+# ("date") is not enough to say what
+_PRONOUN_REF = re.compile(r"(?i)\b(it|that|this|these|those)\b")
+
+# text he was given inline in a reply counts as an artefact when it is long
+# enough to be a piece of writing rather than a one-line answer
+_INLINE_MIN_CHARS = 150
+_INLINE_MIN_LINES = 3
+_READBACK_HEAD = re.compile(r"^\S+\.(?:txt|md|csv|json)(?: - [^\n]*)?:\n")
 
 # the reply that picks an offered file: a bare yes, "that one", an ordinal
 _PICK_THAT = re.compile(
