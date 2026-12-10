@@ -197,3 +197,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q51 | Bookkeeping may accompany an answer, never be it | done |
 | Q52 | An overclaim on a worker's evidence is shown, not withdrawn | done |
 | Q53 | A bare follow-up is answered from the conversation, not with a question | done |
+| Q54 | Stop lines read as English and name their tool or leave the slot out | done |

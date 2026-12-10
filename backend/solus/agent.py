@@ -3965,6 +3965,12 @@ class Solus:
                            files=len(_files0),
                            names=[os.path.basename(str(f)) for f in _files0][:6])
                 res = dict(res, files=[])
+        if tid and isinstance(res.get("text"), str):
+            # a stored result can carry a slot the composer would refuse
+            _fixed = _scrub_tool_slot(res["text"])
+            if _fixed != res["text"]:
+                self.trace("tool_slot_scrubbed", id=tid)
+                res = dict(res, text=_fixed)
         if tid:
             self.trace("deliver_step", id=tid, step="payload",
                        keys=sorted(str(k) for k in res.keys())[:12],
@@ -13258,8 +13264,19 @@ class Solus:
                  "time": "the time cap"}[reason]
         where = f" after {steps} steps" if steps else ""
         _lt = _tool_name_slot(last_tool)
-        tail = f" Stopped by {limit}{where}" \
-            + (f", last tool {_lt}" if _lt else "") + "."
+        # plain English: what happened, in a clause a person would say. The
+        # old line read "Stopped by it kept repeating one step after 13
+        # steps, last tool a tool" (REG-250, live 12-10)
+        _said = {"repeat": f"It kept repeating one step{where}, so I stopped",
+                 "errors": f"The tool calls kept failing{where}, so I stopped",
+                 "steps": f"It ran out of steps{where}",
+                 "stall": f"The model stopped answering{where}",
+                 "time": f"It ran out of time{where}",
+                 "filed": f"It finished without a file{where}"}[reason]
+        tail = f" {_said} it." if reason in ("repeat", "errors") \
+            else f" {_said}."
+        if _lt:
+            tail += f" The last tool was {_lt}."
         return "failed", (text + "\n\n" if text else "") \
             + (f"Couldn't finish: {why}." if not text else "") + tail
 
@@ -18443,6 +18460,29 @@ def _run_has_something_to_say(ctx, text: str = "") -> bool:
         if len(str(e.get("text") or "")) >= 200:
             return True
     return False
+
+
+_LAST_TOOL_SLOT = re.compile(r"(?i),?\s*last tool ([^.,;]{1,60})")
+
+
+def _scrub_tool_slot(text: str) -> str:
+    """Drop a "last tool ..." clause whose slot is not a tool name.
+
+    REG-250: the step-cap line named its tool and the repeat line printed
+    "last tool a tool" - a model's phrase sitting in an identifier slot. The
+    composer refuses it now, but a stored result written before that can
+    still carry it, and what is stored reaches him: the clause goes, the
+    sentence stays."""
+    if not text:
+        return text
+    out = text
+    for m in list(_LAST_TOOL_SLOT.finditer(text)):
+        word = m.group(1).strip()
+        if _tool_name_slot(word) and word.lower() not in (
+                "a", "the", "tool", "one", "it", "this", "that"):
+            continue
+        out = out.replace(m.group(0), "")
+    return re.sub(r"\s+([.,;])", r"\1", out)
 
 
 def _tool_name_slot(raw: str) -> str:

@@ -14268,3 +14268,17 @@ def test_the_guard_asks_whether_the_run_has_something_to_say(tmp_path):
     assert _run_has_something_to_say(NS(files=[]), "Done.") is False
     assert _run_has_something_to_say(
         NS(files=[], ledger=[{"text": "short"}]), "") is False
+
+
+def test_a_stop_line_names_its_tool_or_leaves_the_slot_out():
+    """REG-250: the repeat line printed "last tool a tool" - a model's phrase
+    in an identifier slot - while the step-cap line named its tool. A stored
+    result can still carry it, and what is stored reaches him."""
+    from solus.agent import _scrub_tool_slot
+    bad = ("Stopped by it kept repeating one step after 13 steps, "
+           "last tool a tool.")
+    out = _scrub_tool_slot(bad)
+    assert "last tool" not in out, out
+    assert out.endswith("after 13 steps."), out
+    good = "It ran out of steps after 13 steps, last tool shell."
+    assert _scrub_tool_slot(good) == good
