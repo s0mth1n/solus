@@ -481,3 +481,22 @@ def test_a_span_must_be_in_the_text_the_run_read_from_that_page():
     # and a span with no stored page behind it cannot be checked, so it fails
     got2, why2 = R.accept(raw, span_text="")
     assert got2 is None and any("cannot be checked" in w for w in why2)
+
+
+def test_a_two_fare_cell_is_accepted_and_prints_both(tmp_path):
+    """REG-217: the page prints a fare and its twin in one cell
+    ("Rs 11,346 (Rs 10,746)"). The contract rejected it as "not one
+    number", so every row on that page was refused and the document only
+    appeared after a repair round.
+
+    Fails when the shape check goes back to a single-number fare: the row
+    is refused with field "fare"."""
+    raws = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+             "airline": "IndiGo", "fare": "Rs 11,346 (Rs 10,746)",
+             "fare_source": "ixigo"}]
+    rows, rejected = R.accept_all(raws, ["https://www.ixigo.com/flights"])
+    assert not rejected, rejected
+    assert len(rows) == 1
+    cells = R._cell_values(rows[0])
+    # both numbers, in the page's order, neither dropped
+    assert "11,346" in cells["fare"] and "10,746" in cells["fare"], cells

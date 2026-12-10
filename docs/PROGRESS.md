@@ -158,3 +158,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q12 | Owner-rule merge: model elaboration merges, rule change keeps both + flags | done (3239c20) |
 | Q13 | Ask routing: the rules decide on every path (R1, R4, R5, R8 of docs/ASK-ROUTING-RULES.md) | done |
 | Q14 | REG-216: the verify line reads the run's fetch record, at the front turn and at delivery | done |
+| Q15 | REG-217: the fare check accepts the page's two-fare cell, both numbers kept | done |

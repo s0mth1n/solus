@@ -151,6 +151,21 @@ def _paise(v):
     return int(whole) * 100 + int((frac + "00")[:2])
 
 
+def _fare_numbers(v):
+    """Every number in a fare cell, in the page's order.
+
+    The page prints a fare and its twin in one cell ("Rs 11,346 (Rs
+    10,746)"), and a contract that rejects the page's own format refuses
+    every row on it and only prints on a repair round (live 12-10, REG-217).
+    """
+    out = []
+    for m in re.finditer(r"\d[\d,]*(?:\.\d{1,2})?", str(v or "")):
+        p = _paise(m.group(0))
+        if p:
+            out.append(p)
+    return out
+
+
 def _duration_minutes(v):
     """Minutes from "2h 10m", "02:10", "130 min" or an int, or None."""
     if v in (None, ""):
@@ -405,13 +420,25 @@ class Row:
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
         self.airline = str(airline or "").strip()
-        self.fare = _paise(fare) if fare not in (None, "") else None
+        if fare not in (None, ""):
+            self.fare = _paise(fare)
+            if self.fare is None:
+                # the page's own two-fare cell ("Rs 11,346 (Rs 10,746)"):
+                # the first number is the fare, the rest go beside it in the
+                # page's order (live 12-10, REG-217)
+                _nums = _fare_numbers(fare)
+                if len(_nums) == 2:
+                    self.fare, fare_also = _nums[0], list(_nums[1:])
+        else:
+            self.fare = None
         # every other price the page prints for this row, in the page's own
         # order. A page showing two fares for a flight is printed as two:
         # dropping one, whichever one, leaves the reader a number the page
         # does not state alone (live 12-10, AR32)
-        self.fare_also = [p for p in (_paise(x) for x in (fare_also or []))
-                          if p]
+        # a caller may hand paise (our own store) or a page string; an int
+        # is already paise and must not be read as rupees (REG-217)
+        self.fare_also = [p for p in (x if isinstance(x, int) else _paise(x)
+                                      for x in (fare_also or [])) if p]
         # the stops the page stated for this row, or None when it stated
         # none: the set check needs it and nothing else may invent it
         try:
@@ -610,11 +637,20 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 check="shape", field="flight"))
     fare = raw.get("fare")
     fare_i = None
+    fare_also = []
     if fare not in (None, ""):
         fare_i = _paise(fare)
         if fare_i is None:
-            problems.append(Problem(f"the fare {fare!r} is not one number",
-                                    check="shape", field="fare"))
+            _nums = _fare_numbers(fare)
+            if len(_nums) == 2:
+                # the page's own shape: a fare and its twin in one cell.
+                # Both are kept, in the page's order, and neither is
+                # dropped - the cell prints what the page prints
+                fare_i, fare_also = _nums[0], _nums[1:]
+            else:
+                problems.append(Problem(
+                    f"the fare {fare!r} is not one number",
+                    check="shape", field="fare"))
         elif fare_i <= 0:
             problems.append(Problem("a fare of zero is not a fare",
                                     check="shape", field="fare"))
@@ -900,6 +936,7 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                # document refuses to print
                airline=("" if "airline" in _strip
                         else (raw.get("airline") or "")), fare=fare,
+               fare_also=fare_also,
                fare_from=_fare_from(fare), stops=raw.get("stops"),
                span_widened=(_quoted if _norm_ws(span) != _norm_ws(_quoted)
                              else ""),
