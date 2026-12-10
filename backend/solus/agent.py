@@ -3264,7 +3264,7 @@ class Solus:
             raw.pop(str(task_id), None)
         self.store.kv_set("sched_reduced", json.dumps(raw))
 
-    def _artefact_block(self) -> str:
+    def _artefact_block(self, ask=None) -> str:
         """What was delivered most recently, as a block the front turn
         reads. The artefact is part of the task's state, so a message that
         answers for a delivered task reads the document it delivered rather
@@ -3273,6 +3273,17 @@ class Solus:
         different site with different flights, none of them in the file he
         was holding."""
         import json as _json
+        cur = ask if ask is not None else (
+            getattr(self, "_live_turn_text", "") or "")
+        if (cur and _CREATION_ASK.search(cur)
+                and not _PRONOUN_REF.search(cur)
+                and not _REFERS_BACK.search(cur)
+                and not _FILENAME.search(cur)):
+            # a new document ask is not about the last one: handing the
+            # front the previous artefact and what it said invites an answer
+            # made of that summary, while the new file is built and never
+            # announced (REG-262 control lane, main 12-10)
+            return ""
         try:
             row = self.store.last_delivered_task()
         except Exception:
@@ -7041,6 +7052,13 @@ class Solus:
         if _NEW_FILE_ASK.search(text) and not _REFERS_BACK.search(text):
             # "make a text file notes.txt with the word world" is a new
             # request that happens to share words with an old task
+            return False
+        if (_CREATION_ASK.search(text) and not _REFERS_BACK.search(text)
+                and not _PRONOUN_REF.search(text)
+                and not _FILENAME.search(text)):
+            # "make me a one page pdf notice about damp, with photos" is a
+            # new ask with its own subject, not a revision of the last
+            # notice that shares a few words (REG-263, main 12-10)
             return False
         best, best_n = None, 0
         has_named = bool(_named(text))
@@ -13068,6 +13086,16 @@ class Solus:
                 same_msg = False      # 8K Mumbai is not 4K Bangalore
             if not (same_title or same_msg):
                 continue
+            if same_title and not same_msg and cur:
+                # a title the front gave two different asks ("One page pdf
+                # notice" for a broken window, then for a damp patch) is
+                # not the same request. The ask's own words have to be
+                # mostly in the old task, or the new ask is told the old
+                # one's summary and artefact (REG-262 control lane,
+                # main 12-10)
+                cw = _words(_clean_title(cur)) - _FILE_KIND_WORDS
+                if cw and len(cw & theirs) / len(cw) < 0.6:
+                    continue
             if r["status"] == "running":
                 return "running", r
             if r["status"] == "done" and _fresh_done(r) \
