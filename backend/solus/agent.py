@@ -363,6 +363,21 @@ from . import protect  # noqa: E402
 from . import compact as _compact  # noqa: E402
 
 
+# a recorded value is either whole or it says it was cut, and how much. A
+# silent slice is a record that reads as complete: the model's own submitted
+# rows were cut before the trace kept them, so the rejection lines could be
+# read back while the rows they were about could not (live 12-10)
+_TRACE_ARGS_CAP = {"pdf": 8000, "write_file": 4000}
+_TRACE_RESULT_CAP = {"pdf": 1200, "web_fetch": 800, "web_search": 800}
+
+
+def _trace_cap(text, n: int) -> str:
+    t = str(text or "")
+    if len(t) <= n:
+        return t
+    return t[:n] + f" ... [cut: {n} of {len(t)} chars]"
+
+
 def _tool_args_view(name: str, args: str) -> str:
     if name in ("phone_text", "browser_type", "browser_fill"):
         return "(typed text hidden)"
@@ -12189,8 +12204,13 @@ class Solus:
             # The app event carries the same redacted, truncated summaries as
             # the trace, so the chat tool bubble can show what ran without
             # ever seeing secrets or typed text.
-            args_r = redact(args)[:200]
-            result_r = redact(out)[:300]
+            # the arguments of a document call are the evidence: the rows
+            # the model submitted have to be readable afterwards, or no
+            # rejection can be traced back to the row it refused
+            args_r = _trace_cap(redact(args),
+                                _TRACE_ARGS_CAP.get(name, 200))
+            result_r = _trace_cap(redact(out),
+                                  _TRACE_RESULT_CAP.get(name, 300))
             shell = name == "shell"
             extra: dict = {}
             if call_id:

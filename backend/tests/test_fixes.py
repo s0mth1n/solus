@@ -10142,3 +10142,25 @@ def test_a_sentence_about_fares_over_no_fare_is_dropped():
               "6E 2375 departs 07:25.\n")
     out3, gone3 = _claims_without_values(denied)
     assert gone3 == [] and "No fares are listed" in out3, (gone3, out3)
+
+
+def test_a_document_call_is_recorded_whole_or_says_it_was_cut():
+    """B-43: tool-call arguments were cut before the trace kept them, so the
+    rejection lines could be read back while the rows they refused could not.
+    A recorded value is now whole, or it says how much was cut."""
+    from solus.agent import _trace_cap, _TRACE_ARGS_CAP, _TRACE_RESULT_CAP
+    rows = [{"dep": "07:25", "arr": "09:35", "flight": f"6E {6670 + i}",
+             "airline": "IndiGo", "fare": "6,965",
+             "span": "6E 2375 07:25 09:35 Rs 6,965",
+             "source": "https://x.test/p"} for i in range(6)]
+    args = json.dumps({"kind": "table", "title": "Flights", "rows": rows})
+    cap = _TRACE_ARGS_CAP.get("pdf", 200)
+    assert len(args) < cap, len(args)          # a real row set fits
+    assert _trace_cap(args, cap) == args       # and is kept whole
+    # a value over the cap says so rather than looking complete
+    long = json.dumps({"rows": rows * 40})
+    cut = _trace_cap(long, cap)
+    assert cut.endswith(f"[cut: {cap} of {len(long)} chars]"), cut[-60:]
+    # a tool with no larger cap keeps the short one
+    assert len(_trace_cap("x" * 500, _TRACE_ARGS_CAP.get("shell", 200))) < 260
+    assert "pdf" in _TRACE_RESULT_CAP
