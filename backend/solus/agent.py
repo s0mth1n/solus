@@ -11914,6 +11914,8 @@ class Solus:
             ctx.rec_asked = bool(tools.REC_ASK.search(f"{title} {brief}"))
             ctx.is_worker = True
             _ask_now = _owner_ask(self.store, task_id, title, brief)
+            ctx.owner_ask = _ask_now
+            ctx.ask_only = _asks_only(_ask_now)
             _ref = _missing_referent(_ask_now)
             if _ref:
                 # backstop for a task created by a path the front gate does
@@ -13391,6 +13393,16 @@ class Solus:
             return ("noted - the owner is being asked for exactly that. "
                     "End your report with STATUS: BLOCKED and one line on "
                     "what is already done and waiting.")
+        if getattr(ctx, "ask_only", False) and _is_mutation(name, args):
+            # REG-245: a question asks what happened or why. Nothing may be
+            # written on a question, whatever the model decided to do: the
+            # write is the thing the owner never asked for, and an older
+            # copy over his own edit is damage he has to notice and undo
+            self.trace("question_write_refused", id=task_id, tool=name)
+            return ("error: this turn is a question, so nothing may be "
+                    "written or changed. Answer it from what is already on "
+                    "disk and in the record; a change needs the owner to "
+                    "ask for one in words.")
         denied = await self._tentative_gate(name, args, ctx, task_id)
         if denied:
             return denied
@@ -17921,6 +17933,39 @@ def _chain_open(items: list, in_chain: bool = False) -> bool:
     if in_chain and not last.endswith("?") and not _is_new_request(last):
         return True
     return False
+
+
+_ASK_QUESTION = re.compile(
+    r"(?i)\b(why|what|which|how|when|where|who|whose|did|does|do|was|"
+    r"were|is|are|can|could|should|would|explain|tell me)\b")
+# a sentence that opens with one of these asks for a change, so the turn is
+# an instruction and not a question. "why did you change that?" opens with
+# why: it describes a change he did not ask for, which is the case this
+# predicate exists for (REG-245)
+_ASK_IMPERATIVE = re.compile(
+    r"(?i)^\s*(?:please\s+|kindly\s+|can you\s+|could you\s+|would you\s+|"
+    r"will you\s+|go ahead and\s+|just\s+|also\s+|and\s+|then\s+|"
+    r"so\s+|now\s+)?(change|edit|update|add|remove|delete|rename|rewrite|"
+    r"write|make|fix|replace|set|move|create|save|send|post|draft|build|"
+    r"generate|put|append|insert|clear|redo|convert|modify|correct|amend|"
+    r"apply|do)\b")
+
+
+def _asks_only(ask: str) -> bool:
+    """True when the ask asks a question and no sentence in it asks for a
+    change.
+
+    REG-245: a question once ran list_files then write_file and put an older
+    copy back over the owner's own edit. A question must never mutate, so
+    the whole turn is read-only; a write needs an explicit instruction to
+    write, which is a sentence that opens with the verb."""
+    t = str(ask or "").strip()
+    if "?" not in t or not _ASK_QUESTION.search(t):
+        return False
+    for sent in re.split(r"(?<=[.!?])\s+", t):
+        if _ASK_IMPERATIVE.search(sent):
+            return False
+    return True
 
 
 _MUTATE_TOOLS = {"write_file", "edit_file", "apply_patch", "pdf"}

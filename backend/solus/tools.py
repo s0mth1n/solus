@@ -530,6 +530,8 @@ class ToolContext:
         self.disabled_toolsets = None
         self.toolset_ceiling = None     # delegate pin: enable never exceeds it
         self.scheduled_reduced = False  # fired by an unmarked schedule
+        self.owner_ask = ""          # his own words, never our brief
+        self.ask_only = False        # a question: nothing may be written
 
     # run-level facts live in one object, not on this context: a context is
     # per worker turn, so evidence kept here was invisible to the next turn
@@ -538,6 +540,26 @@ class ToolContext:
     def _runstate(self):
         from . import runstate
         return runstate.for_ctx(self)
+
+    @property
+    def read_paths(self):
+        """Absolute paths this run has read the contents of."""
+        return set(self._runstate().get("read_paths", []) or [])
+
+    def note_read(self, path: str) -> None:
+        got = self.read_paths
+        got.add(os.path.abspath(path))
+        self._runstate().set("read_paths", sorted(got))
+
+    @property
+    def written_paths(self):
+        """Absolute paths this run itself wrote (so it knows the content)."""
+        return set(self._runstate().get("written_paths", []) or [])
+
+    def note_write(self, path: str) -> None:
+        got = self.written_paths
+        got.add(os.path.abspath(path))
+        self._runstate().set("written_paths", sorted(got))
 
     @property
     def ledger(self):
@@ -1282,7 +1304,13 @@ def read_path(ctx, p: str) -> str:
 
 def _read_document(args, ctx, app):
     from . import docread
-    return docread.extract_text(read_path(ctx, args["path"]))
+    p = read_path(ctx, args["path"])
+    out = docread.extract_text(p)
+    if not str(out).startswith("error"):
+        _nr = getattr(ctx, "note_read", None)
+        if _nr:
+            _nr(p)
+    return out
 
 
 def _read_file(args, ctx, app):
@@ -1304,6 +1332,10 @@ def _read_file(args, ctx, app):
                 "(permission denied)")
     except IsADirectoryError:
         return f"error: {shown} is a folder, not a file"
+    # this run now knows what is in the file: a later write may replace it
+    _nr = getattr(ctx, "note_read", None)
+    if _nr:
+        _nr(p)
     return _bounded_preview(text, 20000, app, "file")
 
 
@@ -1367,7 +1399,30 @@ def _write_file(args, ctx, app):
     deny = _scratch_guard(ctx, path)
     if deny:
         return deny
+    # the path the model named, before the write root reroutes it: the file
+    # it is about to overwrite is the one it named, wherever it lands
+    _named = os.path.abspath(path)
     path = _write_root(ctx, path)
+    _ap = os.path.abspath(path)
+    # REG-245: an edit reads first. A write that never read the file cannot
+    # keep the parts it did not touch, and a question about a file once
+    # replaced the owner's own edit with an older copy he had already
+    # changed (live 12-10: three lines went back over his four).
+    _both = {_named, _ap}
+    try:
+        _exists = any(os.path.exists(x) and os.path.getsize(x) > 0
+                      for x in _both)
+    except OSError:
+        _exists = False
+    _seen = (set(getattr(ctx, "read_paths", ()) or ())
+             | set(getattr(ctx, "written_paths", ()) or ()))
+    if _exists and not (_both & _seen):
+        ctx.trace("write_without_read", name=os.path.basename(_ap)[:40])
+        return ("error: that file already exists and this run has not read "
+                "it. Read it first with read_file, then write the change: a "
+                "write that never read the file cannot keep the parts it did "
+                "not touch. If it cannot be read, say so instead of writing "
+                "over it.")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     content = _coded_list(ctx, args["content"], False) or args["content"]
     # a worker's own bookkeeping never leaves in an artefact of any kind: the
@@ -1424,18 +1479,28 @@ def _write_file(args, ctx, app):
             txt = os.path.splitext(path)[0] + ".txt"
             with open(txt, "w", encoding="utf-8") as f:
                 f.write(content)
+            _nw = getattr(ctx, "note_write", None)
+            if _nw:
+                _nw(txt)
             ctx.files.append(txt)
             rel_txt = os.path.relpath(
                 txt, ctx.data_path(".")).replace(os.sep, "/")
             ctx.trace("write_pdf_as_text", name=os.path.basename(txt)[:40])
             return (f"wrote {rel_txt} (as text: a real pdf could not be "
                     "built here, so the file is .txt and its name says so)")
+        _nw = getattr(ctx, "note_write", None)
+        if _nw:
+            _nw(path)
         ctx.files.append(path)
         rel_out = os.path.relpath(
             path, ctx.data_path(".")).replace(os.sep, "/")
         return f"wrote {rel_out} (real pdf)"
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
+    _nw = getattr(ctx, "note_write", None)
+    if _nw:
+        _nw(_named)
+        _nw(path)
     ctx.files.append(path)
     # the model quotes tool results: never hand it a host path to repeat
     rel_out = os.path.relpath(path, ctx.data_path(".")).replace(os.sep, "/")

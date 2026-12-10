@@ -2921,3 +2921,108 @@ def test_a_repeated_step_does_not_kill_a_run_that_has_its_answer(tmp_path):
     assert not any("Stopped by" in t for t in texts), texts
     assert app.store.tasks()[0]["status"] == "done"
     srv.stop()
+
+
+def _trace_seen(app):
+    """Record the trace events a test cares about without losing them."""
+    seen = []
+    real = app.trace
+
+    def spy(ev, **kw):
+        seen.append((ev, kw))
+        return real(ev, **kw)
+    app.trace = spy
+    return seen
+
+
+def test_a_question_never_writes_over_the_file_it_asks_about(tmp_path):
+    """REG-245, live 12-10: he asked why the app had changed a file, and the
+    turn ran list_files then write_file with an older copy - silently
+    undoing his own edit ninety seconds earlier. A question must never
+    mutate, so the file on disk is byte-identical after the turn."""
+    f = tmp_path / "shopping.txt"
+    f.write_text("milk\neggs and butter\nbread\n", encoding="utf-8")
+    before = f.read_bytes()
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "why shopping.txt",
+                                               "brief": "he asks about it"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("list_files", {"path": "."})]},
+            {"tool_calls": [("write_file", {"path": "shopping.txt",
+                                            "content": "milk\neggs\nbread\n"})]},
+            {"content": "shopping.txt holds three lines: milk, eggs and "
+                        "butter, then bread.\nSTATUS: DONE"},
+            {"content": "shopping.txt holds three lines: milk, eggs and "
+                        "butter, then bread.\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    seen = _trace_seen(app)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "earlier you said shopping.txt had "
+                                      "four lines, why did you change that?",
+                              "message_id": 1})
+            for _ in range(400):
+                if any(k == "text" and "three lines" in b
+                       for k, b in app.tg.sent):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no delivery: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    assert f.read_bytes() == before, f.read_text()
+    assert any(ev == "question_write_refused" for ev, _ in seen), seen
+    srv.stop()
+
+
+def test_an_edit_reads_the_file_before_it_writes_it(tmp_path):
+    """REG-245: a write over a file the run never read cannot keep the parts
+    it did not touch. The write is refused, so his own edit survives even
+    when the model retypes an older copy."""
+    f = tmp_path / "shopping.txt"
+    f.write_text("milk\neggs and butter\nbread\n", encoding="utf-8")
+    before = f.read_bytes()
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "t",
+                                               "brief": "change line two"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("write_file", {"path": "shopping.txt",
+                                            "content": "milk\neggs\nbread\n"})]},
+            {"content": "I could not read shopping.txt, so I did not change "
+                        "it. It still holds three lines.\nSTATUS: DONE"},
+            {"content": "I could not read shopping.txt, so I did not change "
+                        "it. It still holds three lines.\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+    seen = _trace_seen(app)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "change the second line of shopping.txt "
+                                      "to eggs and butter", "message_id": 1})
+            for _ in range(400):
+                if any(k == "text" and "shopping.txt" in b
+                       for k, b in app.tg.sent):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no delivery: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    assert f.read_bytes() == before, f.read_text()
+    assert any(ev == "write_without_read" for ev, _ in seen), seen
+    srv.stop()
