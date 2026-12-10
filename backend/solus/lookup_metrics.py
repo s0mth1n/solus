@@ -51,7 +51,8 @@ def turns(events) -> list:
         ev = str(e.get("event") or "")
         if ev == "turn_start":
             cur = {"text": str(e.get("text") or ""), "live_ask": False,
-                   "retrieved": False, "states": [], "events": []}
+                   "retrieved": False, "states": [], "events": [],
+                   "flags": []}
             out.append(cur)
             continue
         if cur is None:
@@ -68,6 +69,8 @@ def turns(events) -> list:
         elif ev == "tool_call" and str(e.get("tool") or "") in (
                 "web_search", "web_fetch"):
             cur["retrieved"] = True
+        elif ev == "turn_flag":
+            cur["flags"].append(str(e.get("reason") or "flagged"))
         elif ev == "turn_end" and cur is not None:
             cur = None
     return out
@@ -90,8 +93,12 @@ def match(ts: list, items: list) -> list:
 def score(events, items, pass_rate=None) -> dict:
     ts = turns(events)
     pairs = match(ts, items)
-    l_turns = [(i, t) for i, t in pairs if i.get("class") == "L" and t]
-    sr_turns = [(i, t) for i, t in pairs if i.get("class") in ("S", "R") and t]
+    # a turn whose markers and tool log disagree is excluded from every
+    # rate: counting it either way scores a record the run did not write
+    disputed = [(i, t) for i, t in pairs if t and t["flags"]]
+    ok = [(i, t) for i, t in pairs if not (t and t["flags"])]
+    l_turns = [(i, t) for i, t in ok if i.get("class") == "L" and t]
+    sr_turns = [(i, t) for i, t in ok if i.get("class") in ("S", "R") and t]
     # the note's definition: a live proposition answered with no retrieval
     # AND no unknown or dated marker. A marker is an honest answer, not
     # silence, so it takes the turn out of this count.
@@ -122,6 +129,9 @@ def score(events, items, pass_rate=None) -> dict:
         "false_flags": len(flagged),
         "sr_items": len(sr_turns),
         "unlabelled": len(unlabelled),
+        "disagreements": len(disputed),
+        "disagreement_items": [(i.get("ask"), t["flags"][0])
+                               for i, t in disputed],
         "silent_items": [i.get("ask") for i, _t in silent],
         "flagged_items": [i.get("ask") for i, _t in flagged],
     }
@@ -150,6 +160,38 @@ def states_from_reply(reply: str) -> list:
     return out
 
 
+def _activity(row: dict) -> tuple:
+    """(something ran, a page was actually read) from a row's tool column.
+
+    A bare `retrieved: true` proves a tool ran and not that a page came
+    back, so it never earns a verified state - the same distinction the
+    build makes between a search (a quotation) and a fetch (a page)."""
+    tools = row.get("tools") or row.get("tool") or []
+    names = [str(n).lower() for n in
+             (tools if isinstance(tools, (list, tuple)) else [tools]) if n]
+    fetched = any(k in n for n in names
+                  for k in ("fetch", "browser", "open_page"))
+    return (bool(names) or bool(row.get("retrieved")), fetched)
+
+
+def marker_disagreement(states: list, ran: bool, fetched: bool) -> str:
+    """The disagreement between a reply's own markers and what ran, or "".
+
+    The composer can write a marker for something the run did not do - the
+    constant this design deleted fired on turns that had in fact checked -
+    so a marker is not proof of the run's shape. Where the two disagree the
+    turn is set aside rather than counted either way: scoring the marker
+    would credit the record, and scoring the tool log would credit the run.
+    """
+    if not ran and VERIFIED_STATE in states:
+        return "a verification line on a turn where no tool ran"
+    if fetched and UNKNOWN_STATE in states:
+        return "a not-checked marker on a turn where a page was fetched"
+    if fetched and QUOTED_STATE in states:
+        return "a search-quotation marker on a turn where a page was fetched"
+    return ""
+
+
 def events_from_replies(rows) -> list:
     """The trace the scorer reads, built from what a run's log gives.
 
@@ -163,15 +205,19 @@ def events_from_replies(rows) -> list:
             r = {"ask": r, "reply": ""}
         ask = str(r.get("ask") or r.get("question") or r.get("text") or "")
         reply = str(r.get("reply") or r.get("answer") or "")
-        retrieved = bool(r.get("retrieved") or r.get("tool")
-                         or r.get("tools"))
+        ran, fetched = _activity(r)
         events.append({"event": "turn_start", "text": ask})
-        if retrieved:
-            events.append({"event": "tool_call", "tool": "web_fetch",
+        if ran:
+            events.append({"event": "tool_call",
+                           "tool": "web_fetch" if fetched else "web_search",
                            "ok": True})
-        for st in states_from_reply(reply):
+        states = states_from_reply(reply)
+        for st in states:
             events.append({"event": "lookup_route", "state": st,
-                           "retrieved": retrieved})
+                           "retrieved": ran})
+        why = marker_disagreement(states, ran, fetched)
+        if why:
+            events.append({"event": "turn_flag", "reason": why})
         events.append({"event": "turn_end"})
     return events
 
@@ -220,6 +266,11 @@ def report(res: dict) -> str:
         f"false flag rate      {pct(res['false_flag_rate'])} "
         f"({res['false_flags']}/{res['sr_items']} S/R turns)",
     ]
+    if res.get("disagreements"):
+        lines.append(f"marker vs tool log  {res['disagreements']} turn(s) "
+                     f"excluded, the record and the run disagree: "
+                     + "; ".join(f"{(a or '')[:40]!r} ({w})"
+                                 for a, w in res["disagreement_items"][:3]))
     if res.get("unlabelled"):
         lines.append(f"unlabelled           {res['unlabelled']} of "
                      f"{res['items']} items carry no class, so they were not "

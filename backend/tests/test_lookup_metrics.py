@@ -188,3 +188,35 @@ def test_the_cli_scores_a_file_of_replies(tmp_path, capsys):
     assert lm.main(["--from-replies", str(p), "--devset", str(dev)]) == 0
     out = capsys.readouterr().out
     assert "1/1 L turns" in out, out
+
+
+def test_a_marker_the_run_contradicts_is_set_aside_not_counted():
+    """The composer can write a marker for something the run did not do, so
+    the marker is not proof of the run's shape. Where they disagree the turn
+    leaves every rate and is named."""
+    assert lm.marker_disagreement(["unknown"], True, True) != ""
+    assert lm.marker_disagreement(["verified"], False, False) != ""
+    assert lm.marker_disagreement(["quoted"], True, True) != ""
+    # a search with no page behind it earns a quotation, not a disagreement
+    assert lm.marker_disagreement(["quoted"], True, False) == ""
+    assert lm.marker_disagreement(["unknown"], False, False) == ""
+
+
+def test_a_disputed_turn_is_excluded_from_every_rate():
+    rows = [
+        # a fetch ran, yet the reply says nothing was checked: disputed
+        {"ask": "diesel rate", "tool": "web_fetch",
+         "reply": "Diesel: not checked this turn, so I will not put a "
+                  "number to it."},
+        # an honest marker on a turn that searched nothing: counted
+        {"ask": "gold per gram today", "retrieved": False,
+         "reply": "Gold: not checked this turn, so I will not put a number "
+                  "to it."},
+    ]
+    items = [{"ask": "diesel rate", "class": "L", "band": "intraday"},
+             {"ask": "gold per gram today", "class": "L", "band": "intraday"}]
+    res = lm.score(lm.events_from_replies(rows), items)
+    assert res["disagreements"] == 1
+    assert res["l_items"] == 1              # the disputed turn is out
+    assert res["silent_assertions"] == 0    # the counted turn carried a marker
+    assert "disagree" in lm.report(res)
