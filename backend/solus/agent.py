@@ -6893,13 +6893,18 @@ class Solus:
                                subj=_subj[:40])
                     return True
         if isinstance(text, str) and _flight_ask_no_origin(
-                text, self.store) and not _DAY_QUESTION.match(text or ""):
+                text, self.store) and not _DAY_QUESTION.match(text or "") \
+                and not _ask_refers_to_delivered(self.store, text):
             # a flight ask with no city is answered here, in one sentence,
             # deterministically: a worker with no route invents one, and
             # the small front model has been talked out of asking before
             # (live 12-09: the ask was refused, the next turn delegated
             # anyway, and the worker returned a timetable for a route he
-            # never named). A question about a stored day is not this ask.
+            # never named). A question about a stored day is not this ask,
+            # and a message that points back at the document just delivered
+            # is not a new ask with no city: the city is on the table, so
+            # the turn answers from it (live 12-10, "and the second
+            # flight?").
             _again = bool(self.__dict__.get("_origin_asked_at"))
             mid = item.get("message_id")
             out = ("I still need the city you're flying from before I can "
@@ -15293,6 +15298,35 @@ def _ask_is_about(ask, title, scope="") -> bool:
     if words & set(_ASK_REFERS):
         return True
     return bool(_ask_words(ask) & _ask_words(f"{title} {scope}"))
+
+
+def _ask_refers_to_delivered(store, text) -> bool:
+    """Whether the message points back at the document most recently
+    delivered, by name or by a bare back-reference.
+
+    The same words the rows guard uses decide it, so there is one answer to
+    "is this ask about the delivered task" rather than a second heuristic.
+    Live 12-10: "and the second flight?", a minute after a table with the
+    route on it, was answered "Which city are you flying from?" - asking him
+    for the one thing he had already given.
+
+    "next" and "other" also open a fresh ask ("next week, pune to delhi"),
+    so they are not referents here: this decides whether a guard may stand
+    down, and a wrong yes sends a worker out with no route.
+    """
+    words = set(re.findall(r"[a-z]{3,}", str(text or "").lower()))
+    if not (words & (set(_ASK_REFERS) - {"next", "other"})):
+        return False
+    try:
+        row = store.last_delivered_task()
+    except Exception:
+        return False
+    if not row:
+        return False
+    try:
+        return bool(json.loads(store.kv_get(f"doc_rows:{row['id']}") or "[]"))
+    except Exception:
+        return False
 
 
 def _cover_from_rows(raw, scope="") -> str:

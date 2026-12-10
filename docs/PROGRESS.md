@@ -174,3 +174,5 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q28 | Every page read records itself: route, the count the page states, the rows the run read | done |
 | Q29 | The model's own row choice is recorded: rows held, rows sent, pages | done |
 | Q30 | The rows guard answers only for the task the message is about, pinned in both directions | done |
+| Q31 | A bare follow-up is answered from the delivered table, not with a question for what it holds | done |
+| Q32 | The album merge test waits for its send instead of sleeping a fixed 0.1s | done |

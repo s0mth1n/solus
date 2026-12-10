@@ -826,7 +826,14 @@ def test_album_merges_into_one_turn(tmp_path):
             t.cancel()
         app.cfg.album_debounce = 0.0   # the flush itself, no wait
         await app._flush_album("g1")
-        await asyncio.sleep(0.1)
+        # the turn the flush started runs on its own task, so wait for its
+        # send and its request instead of sleeping a fixed 0.1s: on a loaded
+        # box the sleep expired first and the assertions below read an empty
+        # list (flaked once in a -n 8 run on 12-10, never alone)
+        for _ in range(500):
+            if app.tg.sent and srv.requests:
+                break
+            await asyncio.sleep(0.01)
     run(go())
     texts = [t for k, t in app.tg.sent if k == "text"]
     assert texts == ["nice photos"]

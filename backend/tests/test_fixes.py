@@ -13377,6 +13377,93 @@ def test_the_models_row_choice_is_recorded(tmp_path):
     assert recs[-1]["sent"] == 1, recs
 
 
+def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
+    """The sentence he will actually type, pinned.
+
+    "and the second flight?" a minute after a table with the route on it was
+    answered "Which city are you flying from?" - the guard for a flight ask
+    with no city fired on a message that pointed back at a document already
+    holding one. Asking him for what he just gave is the fastest way to lose
+    him, and it happens on the ordinary follow-up.
+    """
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Pune Delhi flights",
+                          "brief": "flights from pune to delhi as a pdf"})]},
+        {"content": "On it."}],
+        "worker": [
+            {"tool_calls": [("pdf", {
+                "kind": "table", "title": "Pune to Delhi flights",
+                "filename": "f.pdf", "body": "",
+                "rows": [{"flight": "6E2375", "airline": "IndiGo",
+                          "dep": "07:40", "arr": "09:55", "fare": "4,999",
+                          "source": "https://ixigo.test/f",
+                          "date": "2026-12-11",
+                          "span": "6E 2375 IndiGo 07:40 09:55 Rs 4,999"},
+                         {"flight": "AI1838", "airline": "Air India",
+                          "dep": "08:45", "arr": "11:10", "fare": "5,400",
+                          "source": "https://ixigo.test/f",
+                          "date": "2026-12-11",
+                          "span": "AI 1838 Air India 08:45 11:10 Rs 5,400"}]})]},
+            {"tool_calls": [("file_done", {"path": "out/f.pdf"})]},
+            {"content": "Two flights in the table."}]}
+    import asyncio as _aio
+    from test_core import ordered_workers
+    from solus import tools as _T
+    _page = ("6E 2375 IndiGo 07:40 09:55 Rs 4,999\n"
+             "AI 1838 Air India 08:45 11:10 Rs 5,400\n")
+    _orig_get = _T._page_text_get
+    _orig_fetched = _T._fetched_urls
+
+    def _get(ctx, url):
+        if "ixigo.test" in str(url):
+            return ("deadbeef", _page)
+        return _orig_get(ctx, url)
+
+    def _fetched(ctx):
+        got = list(_orig_fetched(ctx) or [])
+        if "https://ixigo.test/f" not in got:
+            got.append("https://ixigo.test/f")
+        return got
+
+    _T._page_text_get = _get
+    _T._fetched_urls = _fetched
+    app, srv = make_app(tmp_path, script)
+    ordered_workers(app)
+
+    async def _first():
+        delivery = _aio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "flights from pune to delhi as a pdf",
+                              "message_id": 1})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await _aio.sleep(0.05)
+            await _aio.sleep(0.3)
+        finally:
+            delivery.cancel()
+
+    run(_aio.wait_for(_first(), timeout=60))
+    tid = app.store.tasks()[0]["id"]
+    assert json.loads(app.store.kv_get(f"doc_rows:{tid}") or "[]")
+    seen = len(app.tg.sent)
+    # the model's answer is wrong on purpose: the table holds AI1838, so a
+    # reply that reads the rows cannot carry AI999
+    app.llm_script = [{"content": "The second one is AI999 at 09:00 for "
+                                  "Rs 3,000."}]
+    if isinstance(srv.script, dict):
+        srv.script.setdefault("front", []).extend(
+            [{"content": "The second one is AI999 at 09:00 for Rs 3,000."}])
+    run(app.handle({"text": "and the second flight?", "message_id": 2}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
+    assert "Which city are you flying from" not in texts, texts
+    assert "AI999" not in texts, texts
+    assert "AI1838" in texts or "6E2375" in texts, texts
+
+
 def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
     """The other direction of the scope check, pinned.
 
