@@ -14210,3 +14210,26 @@ def test_the_offtopic_gate_reads_the_owner_ask_not_our_instructions():
     assert _offtopic_missing("Vietnam Airlines timetables and Delta Cargo",
                              "flights from Pune to Delhi", []) == \
         ["pune", "delhi"]
+
+
+def test_the_gate_reads_the_stored_request_not_a_stripped_brief(tmp_path):
+    """REG-239, the structural half: a list of append markers goes stale the
+    day someone adds a check with different wording, and then the gate reads
+    our words as his ask again. The request text is stored when the task is
+    made, and the gate reads that field; stripping is the fallback for
+    records that predate it."""
+    import json as _json
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("t", "b", origin_msg=51)
+    brief = ("sort out my travel stuff for next week\n\nCitation check: "
+             "every fare must cite the page it came from")
+    # with the field: the owner's words, whole
+    app.store.kv_set("origin_text", _json.dumps(
+        {str(tid): "sort out my travel stuff for next week"}))
+    assert app._owner_ask_text(tid, "t", brief) == \
+        "sort out my travel stuff for next week"
+    # without it: the fallback still drops an appended instruction
+    app.store.kv_set("origin_text", _json.dumps({}))
+    assert "Citation check" not in app._owner_ask_text(tid, "t", brief)
+    assert "travel stuff" in app._owner_ask_text(tid, "t", brief)
+    srv.stop()

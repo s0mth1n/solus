@@ -4812,6 +4812,22 @@ class Solus:
         self.trace("flight_route_cut", n=cut)
         return (out + " " + ask).strip() if out else ask
 
+    def _owner_ask_text(self, task_id, title: str, brief: str) -> str:
+        """The owner's own words for this task.
+
+        The request text is stored when the task is made, so the gates read
+        a field instead of stripping our appended instructions out of the
+        brief: a list of append markers goes stale the day someone adds a
+        fifth check, and then the gate reads our words as his ask again
+        (live 12-10, REG-239). Stripping stays as the fallback for records
+        that predate the field."""
+        try:
+            raw = json.loads(self.store.kv_get("origin_text", "{}"))
+            said = str(raw.get(str(task_id)) or "").strip()
+        except Exception:
+            said = ""
+        return said or _original_brief(f"{title} {brief}")
+
     def _ground_deliverable(self, path: str, task_id) -> None:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
@@ -12691,7 +12707,7 @@ class Solus:
                 # and "Fetch" 63 times in the live archive, never once on a
                 # genuinely off-topic run (live 12-10, REG-239)
                 _miss = _offtopic_missing(
-                    text, _original_brief(f"{title} {brief}"), led)
+                    text, self._owner_ask_text(task_id, title, brief), led)
                 if _miss:
                     # the sources are about somewhere else entirely: an
                     # honest failure beats a document about another route
