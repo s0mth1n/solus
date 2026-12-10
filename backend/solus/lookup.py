@@ -527,6 +527,38 @@ def _shape_of(sentence: str) -> Shape | None:
     return None
 
 
+# A reply can be a figure and nothing else - "12060 (22 carat per gram in
+# Pune, 10 December 2026)" - and no shape above matches it: money needs a
+# currency marker, version needs a dot. The numeric path used to fall
+# through untouched, so the quoted-only sentence that the prose path carried
+# on the turn before was dropped for no reason but the answer's shape
+# (REG-231, 12-10). A figure that opens the sentence is a claim like any
+# other, and after a search with no page behind it, it is a quotation.
+_BARE_FIGURE = re.compile(
+    r"^\s*[\u20b9$\u20ac\u00a3]?\s?\d[\d,]*(?:\.\d+)?\b")
+_PAREN = re.compile(r"\(([^)]{2,120})\)")
+
+
+def _figure_parts(sentence: str) -> tuple:
+    """(value, subject) for a sentence that opens with a bare figure.
+
+    The subject comes from the sentence's own words - the parenthetical the
+    figure was explained in, or the words after it - because a marker with a
+    subject invented for it is the constant sentence wearing a hat."""
+    m = _BARE_FIGURE.match(sentence)
+    if not m:
+        return "", ""
+    val = m.group(0).strip()
+    rest = sentence[m.end():].strip(" .,:;-")
+    par = _PAREN.search(rest)
+    if par:
+        subj = par.group(1).split(",")[0].strip()
+    else:
+        subj = " ".join(w for w in _tokens(rest)
+                        if w.lower() not in _STOP)[:60].strip()
+    return val, (subj or "that figure")
+
+
 _STOP = {
     "i", "we", "you", "it", "its", "they", "that", "this", "there", "here",
     "the", "a", "an", "and", "but", "so", "also", "now", "currently",
@@ -668,6 +700,20 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                                 "state": UNKNOWN})
                 continue
         sh = _shape_of(s)
+        if sh is None and searched and not fetched_ok:
+            # the numeric path: a figure with no currency marker and no
+            # version dot used to keep its value and lose the sentence that
+            # says where it came from, while the same turn's prose answer
+            # carried it (REG-231). A number with a city and a date beside
+            # it is exactly where a reader assumes a page was read.
+            val, subj = _figure_parts(s)
+            line = compose(QUOTED, subj, value=val) if (val and subj) else None
+            if line:
+                out.append(line)
+                records.append({"proposition": subj, "class": "L",
+                                "action": "answer-quoted", "retrieved": True,
+                                "tool": "web_search", "state": QUOTED})
+                continue
         if sh is None:
             if fetched_ok and _is_hedge_only(s):
                 records.append({"proposition": s[:60], "class": "L",

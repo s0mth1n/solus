@@ -598,3 +598,30 @@ def test_no_memory_row_can_answer_a_class_it_cannot_vouch_for():
         assert decide_row("R", src, tr, stored_value="92.40").action == DECLARE
         assert decide_row("L", src, tr, stored_value="92.40",
                           band="intraday", stored_age_days=0.1).action == FETCH
+
+
+def test_a_reply_that_is_only_a_figure_still_carries_its_label():
+    """REG-231: one turn answered a live ask with a bare figure - a number, a
+    city and a date, no source - while the prose answer on the turn before
+    carried the quoted-only sentence. The only difference was the shape of
+    the answer, and a number with a city beside it is exactly where a reader
+    assumes a page was read."""
+    said = "12060 (22 carat per gram in Pune, 10 December 2026)"
+    out, recs = back_claims(said, fetched_ok=False, searched=True)
+    assert "12060" in out, out                      # the value stays
+    assert lookup.QUOTED_CLAUSE in out, out         # the label comes with it
+    assert "22 carat per gram in Pune" in out, out  # subject from its words
+    assert recs[0]["state"] == lookup.QUOTED
+    assert recs[0]["action"] == "answer-quoted"
+    assert recs[0]["tool"] == "web_search"
+    # the prose answer carries the same label, so shape is no longer the
+    # difference between a labelled and an unlabelled figure
+    prose, _ = back_claims("The gold rate is Rs 12,060 per gram in Pune.",
+                           fetched_ok=False, searched=True)
+    assert lookup.QUOTED_CLAUSE in prose, prose
+    # a page that came back earns the value outright
+    assert back_claims(said, fetched_ok=True, searched=True)[0] == said
+    # and a figure with no search behind it is not a quotation: "408" to an
+    # arithmetic ask needs no retrieval. That boundary belongs to the wired
+    # route, which knows the class
+    assert back_claims(said, fetched_ok=False, searched=False)[0] == said
