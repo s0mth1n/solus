@@ -4432,7 +4432,26 @@ class Solus:
         for sent in re.split(r"(?<=[.!?])\s+", reply):
             claim = sent.strip()
             if claim and _ABSENCE_CUE.search(claim):
-                for label, kind, ev in _KIND_EVIDENCE:
+                # the fact denied is the one the cue names, so the kinds are
+                # tried nearest-first within the words after the cue: "does
+                # not state the number of stops for these flights" is a claim
+                # about stops, and reading it as a claim about flights checked
+                # the wrong thing and withdrew the right sentence for the
+                # wrong reason (live 12-10, AR25)
+                _cue = _ABSENCE_CUE.search(claim)
+                _after = claim[_cue.end():] if _cue else claim
+                # the object of the cue, not its prepositional tail ("for
+                # these flights" is where the flights are, not what is
+                # missing), and the longest word named wins: "the flight
+                # duration" denies a duration, not flights
+                _obj = re.split(r"(?i)\b(?:for|in|on|at|from|about|with|"
+                                r"under|per)\b", _after)[0]
+
+                def _rank(k):
+                    m = k[1].search(_obj)
+                    return (-(m.end() - m.start())) if m else 10 ** 6
+                _order = sorted(_KIND_EVIDENCE, key=_rank)
+                for label, kind, ev in _order:
                     if not kind.search(claim):
                         continue
                     hit = ""
@@ -17225,7 +17244,8 @@ _PLAIN_SHRUG = re.compile(
 
 _ABSENCE_CUE = re.compile(
     r"(?i)\b(?:does not|doesn't|did not|didn't|no longer|never)\s+"
-    r"(?:contain|provide|include|list|show|carry|have|state|offer)"
+    r"(?:contain|provide|include|list|show|carry|have|state|offer|give|"
+    r"supply|report)"
     r"|\bnot (?:available|present|listed|included|provided|stated|shown)\b"
     r"|\bbut not\b")
 
@@ -17241,6 +17261,17 @@ _KIND_EVIDENCE = (
     ("times",
      re.compile(r"(?i)\b(?:times?|departures?|arrivals?)\b"),
      re.compile(r"\b\d{1,2}:\d{2}\b")),
+    # a page that says "Non Stop" eight times was reported as not stating the
+    # number of stops: the cue check knew three kinds of fact and a sentence
+    # about a fourth was never looked up (live 12-10, AR25)
+    ("a stop count",
+     re.compile(r"(?i)\b(?:stops?|stopovers?|non[\s-]?stop)\b"),
+     re.compile(r"(?i)\bnon[\s-]?stop\b|\b\d+\s*stops?\b|"
+                r"\bvia\b|\bdirect\b")),
+    ("a flight duration",
+     re.compile(r"(?i)\bdurations?\b"),
+     re.compile(r"(?i)\b\d+\s*(?:h|hr|hrs|hours?)\b\s*\d*\s*"
+                r"(?:m|min|mins|minutes)?")),
 )
 
 

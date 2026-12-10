@@ -11265,3 +11265,31 @@ def test_the_covering_sentence_says_which_airline_it_covers():
     assert "2 Air India flights" in line, line
     assert "2 flights" not in line.replace("2 Air India flights", ""), line
     assert "2 flights" in cover(rows), cover(rows)
+
+
+def test_a_claim_that_a_held_page_lacks_stops_is_checked(tmp_path):
+    """AR25: the text said the page did not state the number of stops while
+    the page said "Non Stop" eight times. The absence check knew three kinds
+    of fact and a fourth kind was never looked up, so the claim stood."""
+    import types as _types
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    url = "https://www.ixigo.com/flights/pune-to-delhi"
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tools._page_text_put(ctx, url,
+                         "Pune to Delhi flights\n"
+                         "AI2608 Air India 00:35 02:50 Non Stop Rs 7,982\n"
+                         "AI1804 Air India 05:10 07:40 Non Stop Rs 7,396")
+    app._front_ctx = _types.SimpleNamespace(fetched_urls=[url])
+    said = "The page does not state the number of stops for these flights."
+    out = app._back_page_absence_claims(said)
+    assert "does not state the number of stops" not in out, out
+    assert "does carry a stop count" in out, out
+    assert "Non Stop" in out, out
+    # a duration claim against a page that states durations is withdrawn too
+    tools._page_text_put(ctx, url, "AI2608 00:35 02:50 2h 15m Non Stop")
+    dur = "The page does not give the flight duration."
+    out2 = app._back_page_absence_claims(dur)
+    assert "does not give the flight duration" not in out2, out2
+    assert "does carry a flight duration" in out2, out2
+    srv.stop()
