@@ -9853,23 +9853,22 @@ def test_a_page_the_run_never_fetched_is_a_provenance_fact(tmp_path):
     assert "fetch" in r["fix"], r
 
 
-def test_a_field_off_the_cited_page_is_an_evidence_fact_that_names_it(
-        tmp_path):
-    """B-35: the fare is not on the page the row cites, and the row has to be
-    told which field, not that the whole row is wrong."""
+def test_a_field_off_the_cited_page_is_named_and_stripped(tmp_path):
+    """B-35 + REG-183: the fare is not on the page the row cites. The row is
+    not thrown away - it is a flight that exists - the field is stripped with
+    the state that says so, and the artifact's own note names the field and
+    the page it was looked for in."""
+    from solus.rows import accept, strip_note
     page = "6E 2375 07:25 09:35 Rs 4,999"
-    recs = _rej_of(tmp_path,
-                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
-                     "airline": "IndiGo", "fare": "6,965",
-                     "span": "6E 2375 07:25 09:35",
-                     "source": "https://x.test/p"}],
-                   page=page)
-    assert len(recs) == 1
-    r = recs[0]
-    assert r["kind"] == "evidence", r
-    assert r["field"] == "fare", r
-    assert "6,965" in r["why"][0], r
-    assert "https://x.test/p" in r["why"][0], r
+    raw = {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+           "fare": "6,965", "span": "6E 2375 07:25 09:35",
+           "source": "https://x.test/p", "source_url": "https://x.test/p"}
+    row, why = accept(raw, ["https://x.test/p"], span_text=page)
+    assert row is not None, [str(w) for w in why]
+    assert row.stripped.get("fare") == "carried no basis"
+    assert row.flight and row.dep and row.arr      # the sourced fields stay
+    note = strip_note([row])
+    assert "fare" in note and "https://x.test/p" in note, note
 
 
 def test_the_three_facts_never_read_the_same(tmp_path):
@@ -9887,8 +9886,15 @@ def test_the_three_facts_never_read_the_same(tmp_path):
     provenance = _rej_of(tmp_path / "p",
                          [dict(row, source="https://x.test/never")],
                          page=None)[0]
-    evidence = _rej_of(tmp_path / "e", [dict(row, source="https://x.test/p")],
-                       page=page)[0]
+    # evidence: the name the page does not carry, with no code to infer it
+    # from, is still refused and still names the airline. A value the page
+    # does not carry is otherwise stripped from a row that stands, which is
+    # a different fact from these three (REG-183)
+    evidence = _rej_of(tmp_path / "e",
+                       [dict(row, source="https://x.test/p", flight="",
+                             airline="IndiGo", span="07:25 09:35")],
+                       page="07:25 09:35 Rs 6,965",
+                       url="https://x.test/p")[0]
     kinds = (structure["kind"], provenance["kind"], evidence["kind"])
     assert kinds == ("structure", "provenance", "evidence"), kinds
     checks = {structure["check"], provenance["check"], evidence["check"]}
@@ -10530,11 +10536,85 @@ def test_a_value_that_passes_the_page_check_passes_the_span_check():
         assert row is not None, (written, [str(w) for w in why])
         assert not [w for w in why if getattr(w, "field", "") == "flight"], \
             (written, [str(w) for w in why])
-    # a flight the page does not carry still fails, so the agreement is not a
-    # blanket pass
+    # a flight the page does not carry is not accepted as read: it is
+    # stripped with the state that says the page carries a flight and not
+    # this one, so the agreement is not a blanket pass
     raw = {"dep": "07:40", "arr": "10:05", "flight": "6E-9999",
            "fare": "4899", "source_url": url, "span": page}
     row, why = accept(raw, [url], span_text=page)
-    assert row is None and [w for w in why
-                            if getattr(w, "field", "") == "flight"]
+    # the flight is not accepted as read, and with no airline either the row
+    # is left identifying nothing, so it fails as that fact rather than as a
+    # value that was quietly kept
+    assert row is None and any(getattr(w, "field", "") == "row"
+                               for w in why)
 
+
+
+def test_a_rejection_line_is_never_cut_mid_sentence(tmp_path):
+    """REG-172 fourth site (live 12-10): a row_rejected line carried three
+    reasons, ran to 729 characters and the trace cut it at "the quot". A
+    rejection is what the model repairs from, so it is bounded by dropping
+    whole reasons, never by slicing text (B-54)."""
+    from solus.rows import Problem
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 7
+    long_why = [Problem("the flight 6E 6671 is not in the page this row "
+                        "cites (https://ixigo.com/f), so that field was not "
+                        "read from the page it names", check="evidence",
+                        field="flight", layer="page"),
+                Problem("the dep 07:40 is not in the page this row cites, "
+                        "so that field was not read from the page it names",
+                        check="evidence", field="dep", layer="page"),
+                Problem("the fare 4,899 is not in the page this row cites, "
+                        "so that field was not read from the page it names",
+                        check="evidence", field="fare", layer="page")]
+    raw = {"flight": "6E 6671", "dep": "07:40", "arr": "10:05",
+           "fare": "4899", "source_url": "https://ixigo.com/f"}
+    recs = tools._rejection_records([raw], [(raw, long_why)], ctx=ctx)
+    joined = tools._why_join(recs[0]["why"])
+    # whole reasons, and a count for the ones that did not fit
+    assert "the quot" not in joined
+    assert joined.endswith(")") or joined.endswith(".")
+    assert "more reason" in joined
+    line = json.dumps({"event": "row_rejected", "id": 7, "row": 1,
+                       "flight": "6E 6671", "field": "flight",
+                       "check": "every field on the page it cites",
+                       "why": joined, "fix": recs[0]["fix"]})
+    assert len(line) < 1400, len(line)
+    # and the note the worker reads carries whole reasons too
+    app.store.kv_set("rows_rejected:7", json.dumps(recs))
+    note = tools._rejection_note(ctx)
+    assert "the quot" not in note and "is not in the page" in note
+    srv.stop()
+
+
+def test_a_field_the_page_cannot_supply_is_stripped_not_refused():
+    """REG-183 (live 12-10): five rows died on the flight column because the
+    page lists airlines and no per-row flight numbers, while every other
+    field on those rows was on the page verbatim. A field the page cannot
+    supply is stripped with its state, and the row stands (B-54)."""
+    from solus.rows import accept
+    url = "https://ixigo.com/f"
+    page = ("IndiGo and Air India fly this route. Departures 07:40 and "
+            "10:05, fares 4,899 and 5,250 rupees.")
+    raw = {"dep": "07:40", "arr": "10:05", "flight": "6E 6671",
+           "airline": "IndiGo", "fare": "4899", "source_url": url,
+           "span": page}
+    row, why = accept(raw, [url], span_text=page)
+    assert row is not None, [str(w) for w in why]
+    assert row.stripped.get("flight") == "not stated"
+    assert row.dep and row.fare          # the sourced fields survive
+    # a page that carries a flight number and not this one is a removal,
+    # which reads differently to the reader
+    page2 = ("6E-9999 departs 07:40, arrives 10:05, fare 4,899 rupees.")
+    raw2 = dict(raw, source_url=url, span=page2)
+    row2, why2 = accept(raw2, [url], span_text=page2)
+    assert row2 is not None, [str(w) for w in why2]
+    assert row2.stripped.get("flight") == "carried no basis"
+    # a row left with no flight and no airline after the strip still fails:
+    # it cannot say what it is about
+    raw3 = dict(raw, airline="", span=page)
+    row3, why3 = accept(raw3, [url], span_text=page)
+    assert row3 is None and any(getattr(w, "field", "") == "row"
+                                for w in why3)

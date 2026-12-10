@@ -3041,6 +3041,32 @@ def _rejection_records(raws, rej, ctx=None):
     return out
 
 
+def _why_join(reasons, limit: int = 260) -> str:
+    """The reasons, whole, as many as fit inside the bound.
+
+    A rejection line is what the model repairs from, so it may never end
+    mid-sentence: a line cut at "the quot" is a repair that cannot be
+    finished, and it is the same family as every other truncation we have
+    fixed (live 12-10, REG-172 fourth site). When they do not all fit, the
+    reasons that did not fit are counted rather than sliced."""
+    out, used = [], 0
+    total = len(reasons or [])
+    for r in reasons or []:
+        txt = str(r).strip()
+        if not txt:
+            continue
+        if out and used + len(txt) + 2 > limit:
+            break
+        out.append(txt)
+        used += len(txt) + 2
+    joined = "; ".join(out)
+    dropped = total - len(out)
+    if dropped > 0:
+        joined = (f"{joined} (+{dropped} more reason"
+                  + ("" if dropped == 1 else "s") + ")")
+    return joined
+
+
 def _rejection_note(ctx) -> str:
     """What the worker is told about the rows the document does not hold."""
     tid = getattr(ctx, "task_id", None)
@@ -3060,7 +3086,7 @@ def _rejection_note(ctx) -> str:
                 or "no flight named"
         # the reason travels with the row: the worker has to hear which
         # page, or which field, so that its one repair is the right one
-        why = str((r.get("why") or [""])[0])[:200].strip()
+        why = _why_join((r.get("why") or [""])[:2])
         parts.append(f"row {r.get('row')} ({who}) was rejected on its "
                      f"{r.get('field')}: {why + '. ' if why else ''}"
                      f"it needs {r.get('check')} - {r.get('fix')}")
@@ -3261,7 +3287,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                           airline=_r.get("airline"), dep=_r.get("dep"),
                           arr=_r.get("arr"), fare=_r.get("fare"),
                           field=_r.get("field"), check=_r.get("check"),
-                          why="; ".join(_r.get("why") or [])[:400],
+                          why=_why_join(_r.get("why") or []),
                           fix=_r.get("fix"))
             ctx.trace("rows_rejected", id=tid, n=len(_rejrec))
         except Exception:

@@ -220,6 +220,22 @@ class Problem(str):
         return self
 
 
+_FIELD_SHAPE = {
+    "flight": re.compile(r"\b[A-Z0-9]{2}\s?-?\s?\d{2,4}\b", re.I),
+    "dep": re.compile(r"\b\d{1,2}[:.]\d{2}\b"),
+    "arr": re.compile(r"\b\d{1,2}[:.]\d{2}\b"),
+    "fare": re.compile(r"(?:\u20b9|\$|\brs\.?\s?)\s?\d", re.I),
+}
+
+
+def _field_on_page(page: str, field: str) -> bool:
+    """Whether the page carries any value of this kind at all, which is what
+    separates "this page never states a flight number" from "this page states
+    a different one". The test is the field's own shape, not a word list."""
+    rx = _FIELD_SHAPE.get(field)
+    return bool(rx and rx.search(str(page or "")))
+
+
 def _on_page(hay, field, value):
     """Whether this value appears in the page's stored text, in any of the
     forms a page writes it. A page that says 7:40 AM and a row that says
@@ -468,6 +484,10 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
     # be told which field, because "the row is not in the page" sends it back
     # to re-quote a row whose only wrong part was one cell (live 12-10)
     page_failed = set()
+    # the strip record for this row, built here: accept() never mutates the
+    # dict it was handed, because a caller that retries the same row would
+    # otherwise inherit the previous attempt's strips
+    _strip = dict(raw.get("stripped") or {})
     air_derived = False
     air_basis = ""
     if page.strip():
@@ -506,18 +526,31 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 continue
             if _on_page(page, field, value):
                 continue
+            if field == "airline":
+                # the airline is not stripped: with no code behind it the
+                # name is the only thing that says what the row is about, so
+                # a name the page does not carry stays an evidence refusal of
+                # its own (B-36), not a stripped cell
+                page_failed.add(field)
+                problems.append(Problem(
+                    f"the airline {value} is not in the page this row cites"
+                    + (f" ({url})" if url else "")
+                    + ", so that field was not read from the page it names",
+                    check="evidence", field=field, layer="page"))
+                continue
             page_failed.add(field)
-            if field in ("dep", "arr"):
-                shown = _hhm(value)
-            elif field == "fare":
-                shown = _money(_paise(value))
-            else:
-                shown = str(value)
-            problems.append(Problem(
-                f"the {field} {shown} is not in the page this row cites"
-                + (f" ({url})" if url else "")
-                + ", so that field was not read from the page it names",
-                check="evidence", field=field, layer="page"))
+            # a field the page cannot supply is stripped, not refused: the
+            # row's other fields were read off the page, and killing the row
+            # for one cell says the flight does not exist. Refusing was how a
+            # page that lists airlines and no per-row flight numbers produced
+            # no document at all, five rows out of five, each of them right
+            # about its times and its fare (live 12-10, REG-183). Which of
+            # the two states it is decides the reader's next move: a page
+            # that carries no value of this kind for any row is a gap
+            # ("not stated in the pages read"), while a page that carries
+            # the field and not this value is a removal to be seen
+            _strip[field] = (NOT_STATED if not _field_on_page(page, field)
+                             else CARRIED_NO_BASIS)
     if span and span_text is not None:
         # the only check that can establish a span came from the page: the
         # span must appear in the stored text, character for character. A
@@ -561,6 +594,18 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 problems.append(Problem(
                     f"the fare {_money(_paise(fare))} is not in the text this "
                     "row came from", check="evidence", field="fare"))
+    _gone = _strip
+    _has_flight = bool(flight) and "flight" not in _gone
+    _has_air = bool(str(raw.get("airline") or "").strip()) \
+        and "airline" not in _gone
+    if (_gone.get("flight") or _gone.get("airline")) \
+            and not _has_flight and not _has_air:
+        # after the strip the row names nothing: that is REG-89's fact, and
+        # it is true of the row the document would print
+        problems.append(Problem(
+            "the row names neither a flight nor an airline that the page it "
+            "cites carries, so it does not identify one",
+            check="shape", field="row"))
     src = str(raw.get("fare_source") or "").strip()
     if src and cited and not any(src.lower() in c.lower()
                                  or c.lower() in src.lower() for c in cited):
@@ -586,7 +631,7 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                derived=(["airline"] if air_derived else []),
                derived_basis=({"airline": air_basis} if air_basis else None),
                stated_duration=_stated,
-               stripped=raw.get("stripped") or {}), []
+               stripped=_strip), []
 
 
 def accept_all(raws, cited_sources=None, codes=None):
@@ -796,8 +841,14 @@ def strip_note(rows):
         if u and u not in pages:
             pages.append(u)
     plural = len(pages) > 1
-    searched = (f"the {len(pages)} pages this table was built from" if plural
-                else "the page this table was built from")
+    if not pages:
+        searched = "the page this table was built from"
+    elif plural:
+        searched = f"the {len(pages)} pages this table was built from"
+    else:
+        # one page: name it, because "the page" leaves the reader to guess
+        # which one was searched (B4: what was searched, not how many)
+        searched = f"the page {pages[0]} this table was built from"
     basis = states.get(fields[0], "")
     if basis == CARRIED_NO_BASIS:
         said = (f"{n} of the {len(rows)} rows carried a value for it that "
