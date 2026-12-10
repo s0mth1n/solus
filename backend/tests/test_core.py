@@ -575,6 +575,43 @@ def test_repeat_call_detection_and_delivery(tmp_path):
     srv.stop()
 
 
+def test_identical_refusals_do_not_kill_a_run_that_has_its_answer(tmp_path):
+    """Live 12-10: no tool failed; plan_update was refused three times in a
+    row with the same sentence and the third ended the run, after the answer
+    was already in hand. An identical refusal is a guard arguing with itself,
+    so it stops the retry loop and keeps what the run has."""
+    script = [
+        {"tool_calls": [("delegate_task", {"title": "t",
+                                           "brief": "find the fare"})]},
+        {"content": "On it."},
+        {"tool_calls": [("plan_update", {"done": ["read the page"]})]},
+        {"tool_calls": [("plan_update", {"done": ["read the page"]})]},
+        {"tool_calls": [("plan_update", {"done": ["read the page"]})]},
+        {"content": "The fare is Rs 5,499 on the page."},
+    ]
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "do it", "message_id": 1})
+            for _ in range(400):
+                if any("5,499" in b for k, b in app.tg.sent if k == "text"):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no delivery: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("5,499" in t for t in texts), texts
+    # the run ended on the model's own report, not on the error streak
+    assert not any("Stopped by" in t for t in texts), texts
+    assert app.store.tasks()[0]["status"] == "done"
+    srv.stop()
+
+
 def test_step_exhaustion_still_delivers(tmp_path):
     """Worker hits the step cap after producing a file: the file and a
     human line are still delivered."""

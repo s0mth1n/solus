@@ -12032,6 +12032,7 @@ class Solus:
             last_compact = -99
             down_waits = 0
             err_streak = 0
+            refusal_seen = {}
             page_ver = 0
             empty_nudged = False
             fact_nudges = 0
@@ -12414,11 +12415,34 @@ class Solus:
                                    result_kb=len(out) // 1024,
                                    rss_mb=_rss_mb())
                         if out.startswith("error"):
-                            err_streak += 1
-                            out += (f"\n\n[attempt {err_streak} of "
-                                    f"{REPEAT_HARD_BREAK} for this step; "
-                                    "change approach or end with the "
-                                    "reason]")
+                            _rk = f"{fname}\u0000{out.strip()[:200]}"
+                            _n = refusal_seen[_rk] = \
+                                refusal_seen.get(_rk, 0) + 1
+                            if _n >= 2 and fname in _NON_ACTIONS:
+                                # the same refusal, word for word, from a
+                                # bookkeeping call is a guard arguing with
+                                # itself: nothing it does changes the state
+                                # the guard is reading, so repeating it can
+                                # never succeed. It does not count toward the
+                                # streak that ends the run, and the loop
+                                # tells the model to write its report (live
+                                # 12-10: three identical plan_update refusals
+                                # killed a run whose answer was in hand). A
+                                # tool that acts still counts: its arguments
+                                # can be fixed, and three refusals mean the
+                                # model is not fixing them
+                                self.trace("refusal_repeat", id=task_id,
+                                           tool=fname, n=_n)
+                                out += ("\n\n[the same refusal again. "
+                                        "This call will not change: stop "
+                                        "calling it and write the final "
+                                        "report with what you have]")
+                            else:
+                                err_streak += 1
+                                out += (f"\n\n[attempt {err_streak} of "
+                                        f"{REPEAT_HARD_BREAK} for this step; "
+                                        "change approach or end with the "
+                                        "reason]")
                         else:
                             err_streak = 0
                         if not out.startswith("error") and (
@@ -12847,9 +12871,14 @@ class Solus:
                             last_tool: str = "") -> tuple[str, str]:
         """Tool-free closing turn after a loop, an error streak or the step
         cap. Whatever file exists is still delivered."""
+        # a count on the record says what it counted: the files this run
+        # holds on disk, not the files it will hand over - the hand-over is
+        # decided later, and a record that claimed a delivery the delivery
+        # records do not have is a count the reader cannot trust (live
+        # 12-10: files:1 here, delivered [] there)
         self.trace("worker_forced_final", id=task_id, reason=reason,
-                   files=len(ctx.files), step=steps, cap=cap,
-                   last_tool=last_tool)
+                   files_on_disk=_files_on_disk(ctx.files), step=steps,
+                   cap=cap, last_tool=_tool_name_slot(last_tool))
         # the stop is a fact about the run, recorded where it happens: the
         # sentence he reads comes from here, never from the worker's own note
         # (live 12-10, AR22: a step cap reached him as "something broke on my
@@ -12965,8 +12994,9 @@ class Solus:
                  "filed": "the file hand-over",
                  "time": "the time cap"}[reason]
         where = f" after {steps} steps" if steps else ""
+        _lt = _tool_name_slot(last_tool)
         tail = f" Stopped by {limit}{where}" \
-            + (f", last tool {last_tool}" if last_tool else "") + "."
+            + (f", last tool {_lt}" if _lt else "") + "."
         return "failed", (text + "\n\n" if text else "") \
             + (f"Couldn't finish: {why}." if not text else "") + tail
 
@@ -17883,6 +17913,20 @@ def _verify_kind(fname: str, args: str, files: list) -> str:
 
 # a report that already says the run ended does not need the stop line
 # stapled on after it
+def _tool_name_slot(raw: str) -> str:
+    """The tool name, or nothing. A tool name is an identifier: the slot used
+    to print whatever the last message carried, and a model that wrote "a
+    tool" reached him as "last tool a tool" (live 12-10)."""
+    t = str(raw or "").strip()
+    return t if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,39}", t) else ""
+
+
+def _files_on_disk(paths) -> int:
+    """How many of these paths exist. A count on the record counts what it
+    can check, never what it hopes for (live 12-10)."""
+    return len([p for p in (paths or []) if p and os.path.exists(str(p))])
+
+
 _STOP_SAID_IN = re.compile(
     r"(?i)\b(stopped|failed|ran out|couldn'?t finish|could not finish|"
     r"unable to (?:finish|complete)|cut short)\b")

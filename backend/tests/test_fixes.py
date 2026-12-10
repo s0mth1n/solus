@@ -14168,3 +14168,19 @@ def test_a_fare_attribution_naming_the_fetched_page_is_cited():
     row2, problems2 = rows.accept(other, cited, span_text=page)
     assert row2 is None
     assert any("does not cite" in str(p) for p in problems2), problems2
+
+
+def test_a_tool_slot_names_a_tool_and_a_count_counts_the_disk(tmp_path):
+    """Live 12-10: the stop line read "last tool a tool", and the
+    forced-final record said files:1 while the delivery records said
+    delivered []. A slot that cannot be filled is left out, and a count says
+    what it counted."""
+    from solus.agent import _tool_name_slot, _files_on_disk
+    assert _tool_name_slot("a tool") == ""
+    assert _tool_name_slot("") == ""
+    assert _tool_name_slot("shell") == "shell"
+    assert _tool_name_slot("plan_update") == "plan_update"
+    real = tmp_path / "f.txt"
+    real.write_text("x")
+    assert _files_on_disk([str(real), str(tmp_path / "gone.txt")]) == 1
+    assert _files_on_disk([]) == 0
