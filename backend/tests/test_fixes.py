@@ -16859,3 +16859,28 @@ def test_a_cut_title_never_ends_on_an_unfinished_clause():
     # a title that fits is untouched: the near miss
     assert _clean_title("add a date to the gate letter") == \
         "add a date to the gate letter"
+
+
+def test_an_inherited_revision_title_stops_before_an_unfinished_clause(tmp_path):
+    """REG-268, second half: a revision keeps the previous subject when the
+    ask adds nothing new, but the cut that shortens it must be the same cut
+    every other route uses - otherwise the same title ends differently
+    depending on which route made it (main 12-10)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "x"}]})
+    try:
+        long_subject = ("One page document about the water leak in the kitchen "
+                        "ceiling that the landlord should repair before the "
+                        "winter")
+        tid = app.store.task_create(long_subject, "PDF about the leak")
+        app.store.task_finish(tid, "done", "r", [])
+        ok = run(app._revise_finished(
+            "add the date to the water leak document", 951))
+        assert ok is True
+        title = app.store.tasks(5)[0]["title"]
+        assert title.endswith("(revised)"), title
+        assert title == "One page document about the water leak (revised)", title
+        # the inherited subject is still the subject: the ask's words are not
+        assert "date" not in title, title
+    finally:
+        srv.stop()

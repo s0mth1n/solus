@@ -7346,7 +7346,7 @@ class Solus:
                     f"{_record_of(self.store, _row_id(prev), prev['result'])[:500]}"
                     if prev else ""))
         title = best["title"] if best["title"].endswith("(revised)") \
-            else f"{best['title'][:50]} (revised)"
+            else f"{_title_cut(best['title'], 50)} (revised)"
         await self.delegate(title, brief, origin=msg_id)
         self.store.add_message(CHAT_SESSION, "user", text)
         self._react_pick(msg_id, reacts.work_group(title))
@@ -20260,6 +20260,27 @@ def _clean_title(title: str) -> str:
     return t
 
 
+def _title_cut(t: str, n: int = 50) -> str:
+    """A title cut to fit, never ending on an unfinished clause (live 12-10,
+    REG-244 and REG-268). One cut for every route that shortens a title, so
+    the same title does not end differently depending on which route made
+    it."""
+    t = " ".join(str(t or "").split())
+    if len(t) <= n:
+        return t
+    cut = t[:n].rsplit(" ", 1)[0] if " " in t[:n] else t[:n]
+    m = _TITLE_CLAUSE.search(cut, 12) if len(cut) > 12 else None
+    if m and len(cut[:m.start()].split()) >= 2:
+        cut = cut[:m.start()]
+    # and never on a word that needs one after it: "…the water leak in the"
+    for _ in range(6):
+        n = _DANGLING.sub("", cut).strip(" ,.-:")
+        if n == cut or not n:
+            break
+        cut = n
+    return cut
+
+
 def _clean_title_raw(title: str) -> str:
     """A short noun-phrase title: no leading verbs (also, list, make,
     compare...), no trailing 'as a PDF', no 'include ...' clause, never
@@ -20321,12 +20342,9 @@ def _clean_title_raw(title: str) -> str:
     if re.search(r"\b(?:of|a|an) pdf$", t, re.I):
         t = re.sub(r"\s+(?:of|a|an) pdf$", " PDF", t, flags=re.I)
     if len(t) > 60:
-        t = t[:60].rsplit(" ", 1)[0]
         # a cut must not leave an unfinished clause behind: "…the water
         # leak i can", "…so it says" (live 12-10, REG-244 and REG-268)
-        m = _TITLE_CLAUSE.search(t, 12) if len(t) > 12 else None
-        if m and len(t[:m.start()].split()) >= 2:
-            t = t[:m.start()]
+        t = _title_cut(t, 60)
     for _ in range(4):
         t2 = _DANGLING.sub("", t)
         if t2 == t:
