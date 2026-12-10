@@ -787,6 +787,17 @@ class Solus:
                     line = (f"\"{_clip(title, 50)}\" was cut off before it "
                             "could answer. I've picked it up again.")
                     self.trace("silence_resumed", id=tid)
+                elif (row["status"] in ("failed", "interrupted")
+                      and str(row["result"] or "").strip()
+                      and not _SILENCE_OWN.search(str(row["result"]))):
+                    # REG-265: a row that carries its own result is reported
+                    # with it. The sweep described every silent row as an
+                    # interruption, so a failed task whose own result had
+                    # already gone out was told twice - the second time
+                    # asking him to retry work whose failure had just been
+                    # explained differently.
+                    line = str(row["result"]).strip()
+                    self.trace("silence_own_result", id=tid)
                 else:
                     line = (f"\"{_clip(title, 50)}\" stopped before it "
                             "could answer: the run was interrupted. Say "
@@ -4288,6 +4299,11 @@ class Solus:
             await self.tg.send(line, reply_to=origin)
             self._react_pick(origin, reacts.FAILED, failure=True)
             self.trace("empty_delivery_told", id=tid)
+            if tid:
+                # the message went out, so the row is delivered: without
+                # this the silence sweep spoke for the same task again
+                # twenty seconds later with a different cause (REG-265)
+                self.store.task_mark_delivered(tid, [])
             return
         if files and (not line or _is_generic_ack(line)
                       or line.strip().lower().rstrip(".!")
@@ -20705,6 +20721,11 @@ def _files_on_disk(paths) -> int:
     """How many of these paths exist. A count on the record counts what it
     can check, never what it hopes for (live 12-10)."""
     return len([p for p in (paths or []) if p and os.path.exists(str(p))])
+
+
+# the sweep's own sentence, recognised so a row that already carries it is
+# not quoted back as if it were the run's own result (REG-265)
+_SILENCE_OWN = re.compile(r"(?i)stopped before it could answer")
 
 
 _STOP_SAID_IN = re.compile(

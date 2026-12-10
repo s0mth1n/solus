@@ -16681,3 +16681,46 @@ def test_reg262_a_reported_gone_file_is_not_matched_by_topic_again(tmp_path):
     after = "\n".join(b for k, b in app.tg.sent[n:] if k == "text")
     srv.stop()
     assert "no longer on disk" not in after, after
+def test_a_failed_task_is_described_once(tmp_path):
+    """REG-265 (live 12-10): task 6's own result said nothing had been
+    changed and that the page could not be changed; twenty seconds later a
+    second message said the run was interrupted and offered a retry. Nothing
+    was interrupted, the task had a result of its own, and the second line
+    asked him to retry work whose failure had already been explained
+    differently - the assistant losing track of its own task."""
+    import time as _time
+    app, srv = make_app(tmp_path, {"front": []})
+
+    def _aged(tid, secs=120):
+        app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
+                             (_time.time() - secs, tid))
+        app.store.db.commit()
+
+    try:
+        # 1. a task that ended failed with its own words is reported with them
+        t1 = app.store.task_create("one page pdf notice about noise",
+                                   "notice", origin_msg=5)
+        own = ("Nothing has been changed: noise-notice.pdf is as it was. I "
+               "could not actually do that on the page.")
+        app.store.task_finish(t1, "failed", own, [])
+        _aged(t1)
+        run(app._silence_sweep())
+        texts = [b for k, b in app.tg.sent if k == "text"]
+        assert texts, texts
+        assert "Nothing has been changed" in texts[0], texts
+        assert "interrupted" not in texts[0], texts
+        assert "Say retry" not in texts[0], texts
+        # 2. the empty-result path marks its row delivered, so nothing speaks
+        #    for it afterwards: one task, one message
+        t2 = app.store.task_create("another notice", "notice", origin_msg=6)
+        app.store.task_finish(t2, "failed", "", [])
+        app.store.kv_set(f"empty_bounce:{t2}", "1")
+        run(app._deliver({"task_id": t2, "ok": True, "text": "", "files": []}))
+        assert app.store.task_get(t2)["delivered"] == 1, \
+            "the message went out but the row still reads undelivered"
+        _aged(t2)
+        before = len(app.tg.sent)
+        run(app._silence_sweep())
+        assert len(app.tg.sent) == before, app.tg.sent[before:]
+    finally:
+        srv.stop()
