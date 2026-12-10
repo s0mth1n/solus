@@ -1604,6 +1604,22 @@ class Store:
                     (kind, time.time() - 48 * 3600)):
                 rt = _fact_key(r["text"])
                 rt_len = len(_fact_norm(r["text"]))
+                if (source_message_id and r["source_message_id"]
+                        and int(source_message_id)
+                        < int(r["source_message_id"]) and rt):
+                    # REG-624: a write derived from an earlier message that
+                    # arrives after a newer one has no business existing.
+                    # Dropped at insert rather than allowed to exist and be
+                    # refused later, because two live rows for one fact is
+                    # worse than the race it comes from.
+                    _ns, _rs = set(nt.split()), set(rt.split())
+                    if _ns and _rs and len(_ns & _rs) >= max(
+                            1, min(len(_ns), len(_rs)) - 1):
+                        self.audit_add(
+                            "model", "late_write_dropped",
+                            f"msg={source_message_id} after "
+                            f"{r['source_message_id']}: {text[:60]}")
+                        return None
                 if source_message_id and \
                         r["source_message_id"] == source_message_id and rt:
                     # dogfood run10 K3: one message made several rows for

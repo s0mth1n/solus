@@ -529,6 +529,11 @@ class Solus:
         self._handling: set[asyncio.Task] = set()  # fire-and-forget refs
         self._claim_by_msg: dict = {}  # reply_to -> what the store took
         self._last_forget: dict | None = None
+        # REG-624: the messages that reached the front turn. An answer for
+        # one that did not was routed away from the memory step, and that
+        # used to be invisible - a fact could be lost with no trace at all
+        self._front_seen: set = set()
+        self._no_front_logged: set = set()
 
         self._stopped_tasks: set = set()   # turns the owner stopped
         self._albums: dict[str, list] = {}
@@ -10248,6 +10253,13 @@ class Solus:
                                _queue: bool = True) -> None:
         self.trace("turn_start", text=text[:80], photo=bool(photo_id),
                    retry=not _queue, msg=reply_to)
+        try:
+            self._front_seen.add(reply_to)
+            if len(self._front_seen) > 500:
+                self._front_seen = {reply_to}
+                self._no_front_logged = set()
+        except Exception:
+            pass
         # a claim recorded for an earlier message must not guard this one
         self._claim_by_msg.clear()
         if not _queue and reply_to and reply_to in self._origin_task:
@@ -12404,6 +12416,19 @@ class Solus:
     async def _say(self, text, reply_to=None, **kw):
         """Every reply leaves through here, so the claim guard is one place
         rather than a check at each branch that answers him (REG-622)."""
+        try:
+            # REG-624: an answer for a message the front turn never saw was
+            # answered by another route, and that route is where a fact can
+            # be dropped without the memory step ever running. Name it, so
+            # "no memory event" stops meaning "no fact".
+            if (reply_to is not None
+                    and reply_to not in self._front_seen
+                    and reply_to not in self._no_front_logged):
+                self._no_front_logged.add(reply_to)
+                self.trace("answered_without_front_turn", msg=reply_to,
+                           text=str(text or "")[:60])
+        except Exception:
+            pass
         try:
             text = self._claim_guard(text, reply_to)
         except Exception as e:

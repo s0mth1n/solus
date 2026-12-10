@@ -6190,7 +6190,9 @@ def test_a_late_write_from_an_earlier_turn_cannot_retire_a_later_row(tmp_path):
                         source="chat", source_message_id=2)
     earlier = st.remember("fact", "the delhi flight is on monday",
                           source="chat", source_message_id=1)
-    assert st.supersede(later, earlier) is False, "out-of-order supersede ran"
+    # dropped at insert: a write from an earlier message that arrives after
+    # a newer one has no business existing
+    assert earlier is None, "the late write was stored"
     live = [r["text"] for r in st.db.execute(
         "SELECT text FROM memory WHERE superseded_by IS NULL")]
     assert any("tuesday" in t for t in live), live
