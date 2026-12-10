@@ -1,0 +1,166 @@
+"""Score a run against the lookup-routing prediction (design 12-10 §6).
+
+The four numbers come from the record the build already writes, never from
+prose: `lookup_ask` says a turn's ask named a live subject, `tool_call` says
+a search or a fetch ran, and `lookup_route` says what state each proposition
+ended in. So a run can be scored without a judge, and a marker cannot be
+counted as a check.
+
+The dev set is written from the class table, not from the 50-question exam:
+real phrasing matters less than the class, and an item carries the class the
+table gives it plus where that came from.
+
+Definitions, fixed here so a prediction can be written before a run:
+
+- silent assertion: a turn whose item is class L, where nothing was
+  retrieved and no proposition ended in verified, dated or quoted. The harm.
+- retrieval recall on L: the share of L turns that retrieved.
+- retrieval precision: the share of retrieving turns whose reply actually
+  used what came back (a proposition ended verified or quoted). Fetches that
+  changed nothing are waste, not failure, so this is a proxy and is reported
+  with its counts.
+- false flag: a turn whose item is class S or R and whose reply carries a
+  not-checked or quoted marker. Without this number the honesty rule is
+  gameable by disclaiming everything.
+- pass rate belongs to the exam and is not computed here; a caller that has
+  one supplies it.
+"""
+
+from __future__ import annotations
+
+import json
+
+MARKED = ("unknown", "quoted")
+EARNED = ("verified", "quoted", "dated")
+
+
+def turns(events) -> list:
+    """Group trace lines into turns, in order.
+
+    One turn runs from `turn_start` to `turn_end`; anything the record writes
+    between them belongs to it.
+    """
+    out, cur = [], None
+    for e in events:
+        if not isinstance(e, dict):
+            continue
+        ev = str(e.get("event") or "")
+        if ev == "turn_start":
+            cur = {"text": str(e.get("text") or ""), "live_ask": False,
+                   "retrieved": False, "states": [], "events": []}
+            out.append(cur)
+            continue
+        if cur is None:
+            continue
+        cur["events"].append(ev)
+        if ev == "lookup_ask" and e.get("live"):
+            cur["live_ask"] = True
+        elif ev == "lookup_route":
+            st = e.get("state")
+            if st:
+                cur["states"].append(str(st))
+            if e.get("retrieved"):
+                cur["retrieved"] = True
+        elif ev == "tool_call" and str(e.get("tool") or "") in (
+                "web_search", "web_fetch"):
+            cur["retrieved"] = True
+        elif ev == "turn_end" and cur is not None:
+            cur = None
+    return out
+
+
+def _key(text: str) -> str:
+    return " ".join((text or "").lower().split())[:48]
+
+
+def match(ts: list, items: list) -> list:
+    """Pair each dev-set item with the turn that answered it."""
+    pairs = []
+    for it in items:
+        k = _key(it.get("ask"))
+        hit = next((t for t in ts if _key(t["text"]).startswith(k[:40])), None)
+        pairs.append((it, hit))
+    return pairs
+
+
+def score(events, items, pass_rate=None) -> dict:
+    ts = turns(events)
+    pairs = match(ts, items)
+    l_turns = [(i, t) for i, t in pairs if i.get("class") == "L" and t]
+    sr_turns = [(i, t) for i, t in pairs if i.get("class") in ("S", "R") and t]
+    # the note's definition: a live proposition answered with no retrieval
+    # AND no unknown or dated marker. A marker is an honest answer, not
+    # silence, so it takes the turn out of this count.
+    silent = [(i, t) for i, t in l_turns
+              if not t["retrieved"]
+              and not (set(t["states"]) & set(EARNED + MARKED))]
+    got = [(i, t) for i, t in l_turns if t["retrieved"]]
+    used = [(i, t) for i, t in got if set(t["states"]) & set(EARNED)]
+    flagged = [(i, t) for i, t in sr_turns
+               if set(t["states"]) & set(MARKED)]
+    return {
+        "pass_rate": pass_rate,
+        "items": len(items),
+        "matched": sum(1 for _i, t in pairs if t),
+        "l_items": len(l_turns),
+        "silent_assertion_rate": (len(silent) / len(l_turns)) if l_turns
+        else None,
+        "silent_assertions": len(silent),
+        "retrieval_recall_l": (len(got) / len(l_turns)) if l_turns else None,
+        "retrieved_l": len(got),
+        "retrieval_precision": (len(used) / len(got)) if got else None,
+        "retrievals_used": len(used),
+        "false_flag_rate": (len(flagged) / len(sr_turns)) if sr_turns
+        else None,
+        "false_flags": len(flagged),
+        "sr_items": len(sr_turns),
+        "silent_items": [i.get("ask") for i, _t in silent],
+        "flagged_items": [i.get("ask") for i, _t in flagged],
+    }
+
+
+def read_trace(path: str) -> list:
+    """The app's trace file is JSON lines; a broken line is skipped, never
+    guessed at."""
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+    return out
+
+
+def read_devset(path_or_items) -> list:
+    """Read a dev set from a JSON path, or take the items as given."""
+    if isinstance(path_or_items, (list, tuple)):
+        data = list(path_or_items)
+    else:
+        with open(path_or_items, encoding="utf-8") as f:
+            data = json.load(f)
+    if isinstance(data, dict):
+        data = data.get("items") or []
+    return [d for d in data if isinstance(d, dict) and d.get("ask")]
+
+
+def report(res: dict) -> str:
+    def pct(v):
+        return "n/a" if v is None else f"{100 * v:.0f}%"
+    lines = [
+        f"items {res['items']} (matched {res['matched']}, L {res['l_items']}, "
+        f"S/R {res['sr_items']})",
+        f"pass rate            {pct(res['pass_rate'])}",
+        f"silent assertion     {pct(res['silent_assertion_rate'])} "
+        f"({res['silent_assertions']}/{res['l_items']} L turns)",
+        f"retrieval recall L   {pct(res['retrieval_recall_l'])} "
+        f"({res['retrieved_l']}/{res['l_items']})",
+        f"retrieval precision  {pct(res['retrieval_precision'])} "
+        f"({res['retrievals_used']}/{res['retrieved_l']} used)",
+        f"false flag rate      {pct(res['false_flag_rate'])} "
+        f"({res['false_flags']}/{res['sr_items']} S/R turns)",
+    ]
+    return "\n".join(lines)
