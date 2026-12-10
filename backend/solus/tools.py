@@ -1903,6 +1903,54 @@ _AUDIT_PROSE = re.compile(
     r"the table states every figure)\b")
 
 
+# a sentence about what the document lists, where the document carries no
+# value of that kind. The claim is checked against the page's own content,
+# not against its wording: "All fares in INR as listed on ixigo" over a
+# document with no money figure anywhere is a sentence asserting content the
+# document does not hold (live 12-10).
+_CLAIM_NOUNS = (("fare", r"(?i)\b(?:fares?|prices?|pricing|costs?|tariffs?)\b"),)
+# a money value, not any number: a year and a flight number are numbers the
+# page holds and they are not a fare, so the currency marker or a grouped or
+# decimal amount is what counts
+_VALUE_IN_TEXT = re.compile(
+    r"(?:Rs\.?|INR|\u20b9)\s?[\d,]+"
+    r"|\b\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?\b"
+    r"|\b\d+\.\d{1,2}\b")
+_CLAIM_NEGATED = re.compile(
+    r"(?i)\b(?:no|not|none|nothing|without|missing|unavailable|unknown|"
+    r"could not|couldn't|did not|doesn't|isn't|aren't|wasn't|never)\b")
+
+
+def _claims_without_values(body: str) -> tuple:
+    """(body with the unsupported claims removed, the claims removed).
+
+    A line that names a kind of value and asserts the document carries it is
+    kept only when a value of that kind is somewhere in the document. A line
+    that denies it is left alone: the failure is a document claiming more
+    than it holds, and a sentence saying what is missing is the opposite of
+    that."""
+    lines = str(body or "").splitlines()
+    kept, gone = [], []
+    has_money = bool(_VALUE_IN_TEXT.search(body or ""))
+    for ln in lines:
+        t = ln.strip()
+        is_table_row = "|" in t
+        if (t and not is_table_row and not has_money
+                and not _CLAIM_NEGATED.search(t)):
+            for field, pat in _CLAIM_NOUNS:
+                if re.search(pat, t):
+                    gone.append((field, t[:120]))
+                    break
+            else:
+                kept.append(ln)
+                continue
+            continue
+        kept.append(ln)
+    if not gone:
+        return str(body or ""), []
+    return "\n".join(kept), gone
+
+
 def _strip_audit_prose(body: str) -> tuple:
     """(body with audit sentences removed, how many). A sentence about our
     checking is ours, whichever producer wrote it."""
@@ -3176,6 +3224,13 @@ def _pdf(args, ctx, app):
     body = args.get("body") or ""
     _b = _Bounce(ctx)
     body, _naudit = _strip_audit_prose(body)
+    body, _claims = _claims_without_values(body)
+    if _claims:
+        # a sentence about the source's content is built from what the
+        # document holds, never from what the model says about the source
+        args = dict(args, body=body)
+        for _field, _line in _claims[:4]:
+            ctx.trace("claim_without_values", field=_field, line=_line)
     if _naudit:
         # the worker writes these into the body as content, so the renderer
         # never sees them: the check has to be where the content arrives

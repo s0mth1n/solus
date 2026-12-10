@@ -10116,3 +10116,26 @@ def test_a_heading_over_nothing_is_not_printed(tmp_path):
                           capture_output=True, text=True).stdout
     assert "Notes" not in txt2, txt2
     assert "6E 2375" in txt2, txt2
+
+
+def test_a_sentence_about_fares_over_no_fare_is_dropped():
+    """B-41: the page said "All fares in INR as listed on ixigo for 11 Dec
+    2026" over a document holding no fare in any row. The claim is checked
+    against the document's own content, and a sentence that denies it stays."""
+    from solus.tools import _claims_without_values
+    body = ("Flights Pune to Delhi.\n"
+            "All fares in INR as listed on ixigo for 11 Dec 2026.\n"
+            "| Flight | Departs |\n| --- | --- |\n| 6E 2375 | 07:25 |\n")
+    out, gone = _claims_without_values(body)
+    assert len(gone) == 1 and gone[0][0] == "fare", gone
+    assert "All fares in INR" not in out, out
+    assert "Flights Pune to Delhi." in out and "6E 2375" in out, out
+    # a document that does carry a fare keeps the sentence about them
+    with_money = body.replace("07:25 |", "07:25 | Rs 6,965 |")
+    out2, gone2 = _claims_without_values(with_money)
+    assert gone2 == [] and "All fares in INR" in out2, (gone2, out2)
+    # and a sentence saying what is missing is never removed
+    denied = ("No fares are listed on the page this came from.\n"
+              "6E 2375 departs 07:25.\n")
+    out3, gone3 = _claims_without_values(denied)
+    assert gone3 == [] and "No fares are listed" in out3, (gone3, out3)
