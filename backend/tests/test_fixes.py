@@ -15236,3 +15236,76 @@ def test_a_near_miss_name_asks_and_never_picks_the_near_one(tmp_path):
     detail = [r["detail"] for r in app.store.audit_list(30)
               if r["action"] == "artefact_missing"][0]
     assert "near miss offered" in detail, detail
+
+
+def _near_miss_app(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    real = tmp_path / "market-report.pdf"
+    real.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Pune data", "data", origin_msg=1)
+    app.store.task_finish(tid, "done", "in it", [str(real)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    return app, srv, real, calls
+
+
+def test_a_yes_after_the_offered_near_miss_picks_it(tmp_path):
+    """The question is not a dead end: "yes" picks what was offered."""
+    app, srv, real, calls = _near_miss_app(tmp_path)
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    assert not calls
+    run(app.handle({"text": "yes", "message_id": 10}))
+    srv.stop()
+    assert calls, "the yes did not resolve the offer"
+    assert str(real) in calls[0][1], calls[0][1]
+    assert "change the heading in market_report.pdf" in calls[0][1]
+    acts = {r["action"]: r["detail"] for r in app.store.audit_list(30)}
+    assert "artefact_pending_resolved" in acts, acts
+    assert "picked=market-report.pdf" in acts["artefact_pending_resolved"]
+    assert "picked from a pending choice" in acts["artefact_edit_route"]
+
+
+def test_an_unrelated_message_expires_the_offer(tmp_path):
+    """A later yes must not resurrect an offer he walked away from."""
+    app, srv, real, calls = _near_miss_app(tmp_path)
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    run(app.handle({"text": "what time is it", "message_id": 10}))
+    run(app.handle({"text": "yes", "message_id": 11}))
+    srv.stop()
+    assert not calls, "an expired offer was resolved"
+    acts = [r["action"] for r in app.store.audit_list(30)]
+    assert "artefact_pending_expired" in acts, acts
+    assert "artefact_pending_resolved" not in acts, acts
+
+
+def test_a_pending_pick_by_ordinal_among_two(tmp_path):
+    """"the second one" picks from a which-file question; a bare yes asks again."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "make me a market report and a letter", now - 3600)
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                str(tmp_path / "market.pdf"), now - 600)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                str(tmp_path / "letter.pdf"), now - 540)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    run(app.handle({"text": "yes", "message_id": 10}))
+    assert not calls, "a bare yes picked one of two"
+    run(app.handle({"text": "the landlord one", "message_id": 11}))
+    srv.stop()
+    assert calls, "naming one did not resolve it"
+    assert "letter.pdf" in calls[0][1], calls[0][1]

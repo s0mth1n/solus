@@ -6208,6 +6208,11 @@ class Solus:
         in the same list as what we delivered: "fix that" after he sent a
         file means his file (main 12-10).
         """
+        forced = getattr(self, "_forced_pick", None)
+        if forced:
+            # a pending choice he just answered: the file he picked, not a
+            # fresh guess (main 12-10)
+            return self._picked(forced, cue, "picked from a pending choice")
         named = [m.lower() for m in _FILENAME.findall(text)]
         items = []
         try:
@@ -6451,6 +6456,98 @@ class Solus:
             out.append(item)
         return sorted(out, key=lambda r: float(r.get("ts") or 0), reverse=True)
 
+    def _hold_pending(self, verb: str, ask: str, cands: list) -> None:
+        """Keep what was offered, so his next yes or "that one" picks it.
+
+        Without this the question is a dead end: he has to retype the whole
+        ask (main 12-10). It carries the ask, what was offered, and the
+        last user row at the time, so it can be expired.
+        """
+        keep = [{"path": str(c.get("path") or ""),
+                 "title": str(c.get("title") or
+                              os.path.basename(str(c.get("path") or ""))),
+                 "side": str(c.get("side") or ""),
+                 "row_id": (c["row"]["id"] if c.get("row") is not None
+                            else None)}
+                for c in cands or [] if c.get("path")]
+        if not keep:
+            return
+        try:
+            self.store.kv_set("pending_referent", json.dumps(
+                {"verb": verb, "ask": ask, "cands": keep[:3],
+                 "row": self.store.last_user_row_id(CHAT_SESSION)}))
+        except Exception:
+            pass
+
+    async def _pending_pick(self, text: str, item: dict):
+        """Resolve or expire a held choice. Returns (text, handled).
+
+        A reply that picks one of the offered files turns the turn back
+        into the original ask with that file forced. Anything else expires
+        the hold. The audit row says which happened (main 12-10).
+        """
+        try:
+            pend = json.loads(self.store.kv_get("pending_referent", "") or "null")
+        except ValueError:
+            pend = None
+        if not isinstance(pend, dict) or not pend.get("cands"):
+            return text, False
+        self.store.kv_del("pending_referent")
+        cands = pend["cands"]
+        pick = None
+        t = (text or "").strip()
+        if _PICK_THAT.match(t):
+            if len(cands) == 1:
+                pick = cands[0]
+            else:
+                # a bare yes to "A or B?" picks nothing: ask again, keep it
+                names = " or ".join(c["title"][:40] for c in cands)
+                out = f"Which one: {names}?"
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=item.get("message_id"),
+                                            path="pending_which")
+                self.store.kv_set("pending_referent", json.dumps(pend))
+                self.store.audit_add("front", "artefact_pending_reasked",
+                                     "reply=" + t[:40])
+                return text, True
+        else:
+            m = _PICK_ORD.search(t)
+            if m and len(t.split()) <= 4 and _ORD[m.group(1).lower()] < len(cands):
+                pick = cands[_ORD[m.group(1).lower()]]
+            else:
+                tw = _words(t)
+                hits = [c for c in cands
+                        if tw and tw & _words(c["title"] + " "
+                                              + os.path.basename(c["path"]))]
+                if len(hits) == 1 and len(t.split()) <= 6:
+                    pick = hits[0]
+        if pick is None:
+            self.store.audit_add("front", "artefact_pending_expired",
+                                 "ask=" + str(pend.get("ask"))[:60]
+                                 + " reply=" + t[:40])
+            return text, False
+        row = None
+        if pick.get("row_id") is not None:
+            try:
+                row = self.store.db.execute(
+                    "SELECT id, title, brief, files, finished, created FROM "
+                    "tasks WHERE id=?", (pick["row_id"],)).fetchone()
+            except Exception:
+                row = None
+        self._forced_pick = {"row": row, "path": pick["path"],
+                             "side": pick.get("side") or "",
+                             "title": pick["title"],
+                             "gone": (pick.get("side") == "his"
+                                      and not os.path.exists(pick["path"]))}
+        self._forced_verb = pend.get("verb")
+        self.store.audit_add("front", "artefact_pending_resolved",
+                             "ask=" + str(pend.get("ask"))[:60]
+                             + " reply=" + t[:40] + " picked="
+                             + os.path.basename(pick["path"])[:40]
+                             + " side=" + str(pick.get("side")))
+        return str(pend.get("ask") or text), False
+
     async def _say_missing(self, target, text, item) -> None:
         """No file by that name: say so, name an evicted match and any near
         miss, and stop. A near miss is offered as a question, never picked
@@ -6469,6 +6566,9 @@ class Solus:
         self.store.add_message(CHAT_SESSION, "user", text)
         self.store.add_message(CHAT_SESSION, "assistant", out)
         await self._send_and_record(out, reply_to=mid, path="referent_missing")
+        if near:
+            self._hold_pending(target.get("verb") or "edit", text,
+                               target.get("candidates") or [])
         self._react_pick(mid, reacts.UNCLEAR)
         self._record_edit_route(text, target, action="artefact_missing")
 
@@ -7369,6 +7469,20 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        self._forced_pick = None
+        self._forced_verb = None
+        if isinstance(text, str):
+            text, _done = await self._pending_pick(text, item)
+            if _done:
+                return True
+            try:
+                return await self._plain_command_inner(text, item)
+            finally:
+                self._forced_pick = None
+                self._forced_verb = None
+        return await self._plain_command_inner(text, item)
+
+    async def _plain_command_inner(self, text: str, item: dict) -> bool:
         if isinstance(text, str) and _CLOCK_Q.match(text):
             # a clock question needs no model, no tool and no lock, so it
             # is answered now even while a long turn holds the front
@@ -7407,6 +7521,7 @@ class Solus:
             return True
         _edit = self._edit_target(text) if isinstance(text, str) else None
         if _edit and _edit["kind"] == "missing":
+            _edit["verb"] = "edit"
             await self._say_missing(_edit, text, item)
             return True
         if _edit and _edit["kind"] == "gone":
@@ -7425,6 +7540,7 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="edit_which")
+            self._hold_pending("edit", text, _edit["candidates"])
             self._react_pick(mid, reacts.UNCLEAR)
             self._record_edit_route(text, _edit)
             return True
@@ -7465,6 +7581,7 @@ class Solus:
                    if isinstance(text, str) and not _FILE_REQ.search(text)
                    else None)
         if _resend and _resend["kind"] == "missing":
+            _resend["verb"] = "resend"
             await self._say_missing(_resend, text, item)
             return True
         if _resend and _resend["kind"] == "gone":
@@ -7481,6 +7598,7 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="resend_which")
+            self._hold_pending("resend", text, _resend["candidates"])
             self._react_pick(mid, reacts.UNCLEAR)
             self._record_edit_route(text, _resend,
                                     action="artefact_resend_route")
@@ -15706,6 +15824,15 @@ _CHANGE_CUE = re.compile(r"\b(include|including|add|adding)\b", re.I)
 # deliveries that landed this close together, with nothing in the ask to
 # tell them apart, are what a pronoun cannot choose between
 _EDIT_TOGETHER_S = 900
+
+# the reply that picks an offered file: a bare yes, "that one", an ordinal
+_PICK_THAT = re.compile(
+    r"(?i)^\s*(yes|yeah|yep|yup|ok(ay)?|sure|that one|the one|this one|"
+    r"that'?s it|that file|haan|ha)[.! ]*$")
+_PICK_ORD = re.compile(
+    r"(?i)\b(?:the )?(first|1st|one|second|2nd|two|third|3rd|three)\b")
+_ORD = {"first": 0, "1st": 0, "one": 0, "second": 1, "2nd": 1, "two": 1,
+        "third": 2, "3rd": 2, "three": 2}
 
 # what he says when he wants the last delivery shown again rather than
 # changed: the verb goes in the record, the boundary does the picking
