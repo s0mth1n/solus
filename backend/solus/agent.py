@@ -4393,31 +4393,33 @@ class Solus:
         names = _unheld_source_names(reply, urls)
         if not names:
             return reply
-        kept, gone = [], []
+        kept, stripped = [], 0
         for sent in re.split(r"(?<=[.!?])\s+", reply.strip()):
             hit = [n for n in names if n in sent]
             if not hit:
                 kept.append(sent)
-                continue
-            if _FIGURE_NOTE.search(sent) or _LIMIT_CONTEXT.search(sent):
-                # a load-bearing number with no page behind it: the sentence
-                # is the claim, so the sentence goes, not just the name
-                gone.append((sent, hit[0]))
                 continue
             cleaned = sent
             for n in hit:
                 cleaned = re.sub(
                     r"(?i)\b(?:sources?\s*:\s*|according to\s+|as per\s+"
                     r"|per\s+)" + re.escape(n), "", cleaned)
+            if cleaned != sent:
+                stripped += 1
+            # the value stays: only the citation goes. A reply that deletes
+            # its own numbers is a different failure from one that invents
+            # them, and a load-bearing figure with the false credit removed
+            # plus a marker is the honest version of the sentence (main
+            # 12-10)
             kept.append(cleaned.strip())
-        if not gone and kept == [x for x in re.split(
-                r"(?<=[.!?])\s+", reply.strip())]:
+        if not stripped:
             return reply                  # nothing was actually removed
         self.trace("unheld_source_stripped", names=names[:3],
-                   dropped=len(gone))
+                   sentences=stripped)
         said = ", ".join(names[:3])
         line = (f"{said} is not a source this run read, so nothing here is "
-                "credited to it.")
+                "credited to it and no figure here is checked against a "
+                "page.")
         return " ".join([x for x in kept if x.strip()] + [line]).strip()
 
     def _back_flight_origin(self, reply: str, text: str) -> str:

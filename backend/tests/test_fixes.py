@@ -10665,8 +10665,11 @@ def test_a_source_the_run_never_read_is_not_credited(tmp_path):
     out2 = app._back_unheld_sources(
         "24k gold is Rs 7,480 per gram, according to India Bullion "
         "Association.")
-    assert "7,480" not in out2 and "according to" not in out2
+    # the value stays and only the citation goes: deleting the number would
+    # leave him with nothing where he had something
+    assert "7,480" in out2 and "according to" not in out2
     assert "not a source this run read" in out2
+    assert "no figure here is checked against a page" in out2
     # a source the run did read is left alone
     keep = ("Gold is Rs 7,480 per gram, according to Goodreturns.")
     assert app._back_unheld_sources(keep) == keep
