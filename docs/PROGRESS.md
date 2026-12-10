@@ -208,3 +208,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q62 | An empty output-folder claim needs a listing from the same task and scope | done |
 | Q66 | REG-265: a failed task is described once, in its own words | done |
 | Q67 | REG-266: a no-change edit is failed, not done, and says which state it found | done |
+| Q68 | REG-257: what a folder holds comes from a listing made in the run, not from a phrasing list | done |

@@ -16770,3 +16770,44 @@ def test_a_no_change_edit_is_never_filed_done(tmp_path):
     run(app._silence_sweep())
     srv.stop()
     assert len(app.tg.sent) == before, app.tg.sent[before:]
+
+
+def test_a_statement_about_what_a_folder_holds_comes_from_a_listing(tmp_path):
+    """REG-257 (live 12-10): two tasks on two asks told him the disk held
+    nothing - "The data directory only contains an empty out/ folder, and no
+    PDF matching that name exists on the system", and "I could not locate any
+    documents or files in the workspace" - while out/ held four worker
+    folders with the letters delivered that evening. The guard that existed
+    asked whether the sentence matched a known way of saying "out/ is
+    empty", so neither sentence was touched. The claim is now read off the
+    place and the absence, and the default is that this run did not verify
+    it."""
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    try:
+        tid = app.store.task_create("Find the letter", "revise the letter")
+        said = ("The data directory only contains an empty out/ folder, and "
+                "no PDF matching that name exists on the system.")
+        got = app._back_out_claim(tid, said)
+        assert "only contains an empty out/" not in got, got
+        assert "no PDF matching that name" not in got, got
+        assert "didn't verify" in got, got
+        # a way of saying it that nobody would think to put on a list
+        odd = "Not a single item whatsoever is sitting in the output folder."
+        back = app._back_out_claim(tid, odd)
+        assert "Not a single item" not in back, back
+        assert "didn't verify" in back, back
+        # a shared listing made in this run answers for the output folder
+        app.store.kv_set(f"out_listing:{tid}",
+                         json.dumps({"scope": "shared", "count": 4}))
+        got = app._back_out_claim(tid, "The out/ folder is empty.")
+        assert "showed 4 entries" in got, got
+        # a task's own folder listing never answers for the shared one
+        app.store.kv_set(f"out_listing:{tid}",
+                         json.dumps({"scope": "task", "count": 4}))
+        got = app._back_out_claim(tid, "The out/ folder is empty.")
+        assert "didn't verify" in got and "4 entries" not in got, got
+        # a sentence that claims nothing about a place is left alone
+        plain = "I read the letter and sent it back with one change."
+        assert app._back_out_claim(tid, plain) == plain
+    finally:
+        srv.stop()

@@ -5024,8 +5024,20 @@ class Solus:
         return said or _original_brief(f"{title} {brief}")
 
     def _back_out_claim(self, tid: int, text: str) -> str:
-        """The global out/ and a task's private out/ are not the same listing."""
-        if not _OUT_EMPTY.search(text):
+        """A statement about what a place holds comes from a listing made in
+        this run, never from the model's sense of the disk (live 12-10,
+        REG-257).
+
+        The old shape asked whether a sentence matched a known way of saying
+        "out/ is empty", so a sentence nobody had thought of - "the data
+        directory only contains an empty out/ folder" - went out unguarded,
+        twice in one run. The claim is read off its two parts instead: a
+        place, and a statement that it holds nothing or only certain things.
+        The default is that this run did not verify it; only a shared out/
+        listing recorded in this run may answer for the output folder, and it
+        answers with the count it saw. The global out/ and a task's private
+        out/ are not the same listing."""
+        if not text:
             return text
         try:
             shown = json.loads(self.store.kv_get(f"out_listing:{tid}") or "{}")
@@ -5034,14 +5046,24 @@ class Solus:
         if not isinstance(shown, dict):
             shown = {}
         n = shown.get("count")
-        if shown.get("scope") != "shared" or not isinstance(n, int):
-            replacement = "I didn't verify whether the output folder was empty."
-        elif n:
-            replacement = f"The output folder listing showed {n} {'entry' if n == 1 else 'entries'}."
-        else:
-            replacement = "The output folder was empty when I listed it."
-        return " ".join(replacement if _OUT_EMPTY.search(part) else part
-                        for part in _SENT_SPLIT.split(text) if part)
+        listed = shown.get("scope") == "shared" and isinstance(n, int)
+        out = []
+        for part in _SENT_SPLIT.split(text):
+            if not part.strip():
+                continue
+            m = _LOC_CLAIM.search(part)
+            if not m or not _NONE_CLAIM.search(part):
+                out.append(part)
+                continue
+            place = _place_name(m.group(1))
+            if listed and _OUT_PLACE.search(place):
+                out.append(f"The output folder listing showed {n} "
+                           f"{'entry' if n == 1 else 'entries'}." if n else
+                           "The output folder was empty when I listed it.")
+            else:
+                out.append(f"I didn't verify what {place} holds in that "
+                           "run, so I can't tell you.")
+        return " ".join(out)
 
     def _named_question_file(self, task_id: int, ask: str, *,
                              allow_root: bool = True):
@@ -19753,9 +19775,37 @@ _NULL_TEXT = re.compile(
     r"(?i)^\s*(?:null|none|undefined|nil|nan|n/?a|-+)\s*$")
 
 
-_OUT_EMPTY = re.compile(
-    r"(?i)(?:\bout/(?![\w/])(?:[ `]*folder)?\s+(?:is|was|appears|looks)\s+empty"
-    r"|\b(?:nothing|no (?:files|folders|entries)) (?:in|under) [ `]*out/(?![\w/]))")
+# A claim about what a place holds is read off its two parts, never off a
+# list of the ways someone might word it (live 12-10, REG-257): a place...
+_LOC_CLAIM = re.compile(
+    r"(?i)(\bout/|\boutput (?:folder|directory)\b|"
+    r"\bdata director(?:y|ies)\b|\bworkspace\b|"
+    r"\bworking (?:folder|directory)\b|\bfilesystem\b|\bfile system\b|"
+    r"\bsystem\b|\bdisk\b|\bdrive\b|"
+    r"\bscratch (?:folder|directory)\b|\bthat folder\b)")
+# ...and a statement that it holds nothing, or only certain things.
+_NONE_CLAIM = re.compile(
+    r"(?i)(\bempty\b|\bnothing\b|\bnot a single\b|\bnot one\b|\bnone\b|"
+    r"\bonly (?:contains|contained|holds|has|had)\b|"
+    r"\bno (?:files?|folders?|director(?:y|ies)|documents?|pdfs?|entries|"
+    r"items?|content|anything|such)\b|\bcould not (?:locate|find|see)\b|"
+    r"\bdid(?:n't| not) (?:find|locate|see)\b|\bthere (?:is|are|was|were) no\b)")
+_OUT_PLACE = re.compile(r"(?i)out/|output")
+_PLACE_WORD = {
+    "out/": "the output folder",
+    "system": "the filesystem",
+    "disk": "the disk",
+    "drive": "the drive",
+    "that folder": "that folder",
+}
+
+
+def _place_name(word: str) -> str:
+    """The place a claim is about, in words that read inside a sentence."""
+    w = (word or "").strip().lower()
+    if w in _PLACE_WORD:
+        return _PLACE_WORD[w]
+    return w if w.startswith("the ") else "the " + w
 
 
 _NO_ANSWER_PREFACE = re.compile(
