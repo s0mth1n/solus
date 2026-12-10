@@ -13137,3 +13137,23 @@ def test_a_delegated_answer_names_the_tasks_that_are_running(tmp_path):
     texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     assert "Both tasks are now running" not in texts, texts
     assert "Goa trip" in texts or "Phone prices" in texts, texts
+
+
+def test_a_delivered_answer_hedges_in_its_own_words(tmp_path):
+    """The hedge describes the thing it is about.
+
+    A delivered answer describes the run that produced it, so its hedge says
+    "this run" - "this turn" there is a sentence about a turn that does not
+    exist. And the claim keeps its words: the sentence the worker wrote is
+    still a prefix of what ships, which is the whole point of appending.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Plan price", "what the plan costs now",
+                               origin_msg=1)
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "The Pro plan is Rs 499 a month."}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "The Pro plan is Rs 499 a month." in texts, texts
+    assert "not checked this run" in texts, texts
+    assert "not checked this turn" not in texts, texts

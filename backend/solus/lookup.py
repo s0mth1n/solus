@@ -239,6 +239,15 @@ UNKNOWN_TMPL = ("{subject}: not checked this turn{tried}, so I will not put "
 QUOTED_TMPL = ("{subject}: {value} - quoted from a search result, not read "
                "off the page")
 QUOTED_CLAUSE = "quoted from a search result, not read off the page"
+# The appended form: the sentence stays exactly as written and the state
+# follows it. A rewrite can lose content (live 12-10: a restatement dropped
+# "OpenRouter" from a sentence that named it twice), and a sentence that
+# survives verbatim cannot. What the appended form gives up is the claim
+# that the reply itself was corrected - the hedge is a second sentence, so
+# the narrowing is stated where he reads it.
+APPEND_UNKNOWN = ("That is not checked {when}, so treat it as unconfirmed; "
+                  "it needs {need}.")
+APPEND_QUOTED = "That is quoted from a search result, not read off the page."
 MISATTRIBUTED_TMPL = ("{subject}: {value} - {source} is not a source this "
                      "run read, so this figure is not checked against a page")
 MISATTRIBUTED_PLAIN = ("{source} is not a source this run read, so nothing "
@@ -521,7 +530,8 @@ def _drop_hedge(sentence: str) -> str:
 
 
 def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
-                need: str | None = None) -> tuple:
+                need: str | None = None, append: bool = False,
+                when: str = "this turn") -> tuple:
     """Layer 2 on the reply: what it asserts, against what the turn did.
 
     Returns (reply, records). A claim the turn cannot support is replaced
@@ -569,8 +579,13 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             # quotation of a page nobody opened, so the value may stay and
             # the label that says what it is must stay with it
             val = _value_of(s, sh)
-            line = compose(QUOTED, subject, value=val) if val else (
-                s.rstrip(" .!?") + ", " + QUOTED_CLAUSE + ".")
+            if append:
+                # the sentence stays; the state follows it
+                line = (s if QUOTED_CLAUSE in s else
+                        s.rstrip(" .!?") + ". " + APPEND_QUOTED)
+            else:
+                line = compose(QUOTED, subject, value=val) if val else (
+                    s.rstrip(" .!?") + ", " + QUOTED_CLAUSE + ".")
             if line:
                 out.append(line)
                 records.append({"proposition": subject, "class": "L",
@@ -585,7 +600,12 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                             "action": DATED, "retrieved": False,
                             "state": DATED_STATE})
             continue
-        line = compose(UNKNOWN, subject, tried=tried, need=need)
+        if append:
+            line = (s if "not checked" in s else
+                    s.rstrip(" .!?") + ". " + APPEND_UNKNOWN.format(
+                        when=when, need=(need or CLASSES["L"].need)))
+        else:
+            line = compose(UNKNOWN, subject, tried=tried, need=need)
         records.append({"proposition": subject or s[:60], "class": "L",
                         "action": DECLARE, "retrieved": False,
                         "state": UNKNOWN,

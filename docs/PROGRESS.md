@@ -167,3 +167,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q21 | Reactions: the marker covers every question needing his detail, and the decision is recorded | done |
 | Q22 | The evidence guards are one chain, and the delegated answer passes it | done |
 | Q23 | The four app-state guards are in the chain, so the delegated answer names what is running | done |
+| Q24 | The claim-state guard appends its hedge instead of rewriting, in the run's own words, on every path | done |

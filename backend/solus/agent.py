@@ -4439,33 +4439,19 @@ class Solus:
             return bool(ctx.get("searched"))
         return bool(getattr(self, "_searched_this_turn", False))
 
+    def _guard_when(self) -> str:
+        """The words the hedge uses for its own scope: a turn's own work is
+        "this turn"; a delivered answer describes the run that produced it."""
+        ctx = getattr(self, "_guard_ctx", None)
+        if ctx is not None and ctx.get("when"):
+            return str(ctx["when"])
+        return "this turn"
+
     def _guard_delegated(self) -> bool:
         ctx = getattr(self, "_guard_ctx", None)
         if ctx is not None:
             return bool(ctx.get("delegated"))
         return bool(getattr(self, "_delegated_this_turn", False))
-
-    def _limits_guard(self, reply: str, where: str) -> str:
-        """The claim-state guard, on the path that owns the claim.
-
-        Its sentence ("not checked this turn") is composed from the turn's
-        own tool use, and a delegated answer's citations are owned by the
-        run's rows guard - the reason it stands down on a delegated turn.
-        On the delivery path the run's record is what "this turn" means, so
-        the guard runs with the delegated flag set: it stands down rather
-        than assert that a run which did check never looked (REG-217).
-        """
-        if where != "delegated":
-            return self._back_unverified_limits(reply)
-        ctx = getattr(self, "_guard_ctx", None)
-        prev = ctx.get("delegated") if ctx is not None else None
-        try:
-            if ctx is not None:
-                ctx["delegated"] = True
-            return self._back_unverified_limits(reply)
-        finally:
-            if ctx is not None:
-                ctx["delegated"] = prev
 
     def _evidence_chain(self, reply: str, text: str = "", *,
                         urls=None, searched=None, delegated=None,
@@ -4488,6 +4474,7 @@ class Solus:
                          else self._guard_searched()),
             "delegated": (bool(delegated) if delegated is not None
                           else self._guard_delegated()),
+            "when": "this run" if where != "front" else "this turn",
         }
         steps = (
             ("check_back_promise", lambda r: self._back_check_back_promise(
@@ -4498,7 +4485,7 @@ class Solus:
             ("verify_line", lambda r: self._back_verify_line(r)),
             ("unheld_sources", lambda r: self._back_unheld_sources(r)),
             ("page_absence", lambda r: self._back_page_absence_claims(r)),
-            ("unverified_limits", lambda r: self._limits_guard(r, where)),
+            ("unverified_limits", lambda r: self._back_unverified_limits(r)),
             ("stripped_aggregates", lambda r: self._back_stripped_aggregates(r)),
             ("expired_offers", lambda r: self._back_expired_offers(r)),
             ("price_asof", lambda r: self._back_price_asof(r)),
@@ -9417,19 +9404,19 @@ class Solus:
         cannot survive a successful fetch."""
         if not reply:
             return reply
-        if self._guard_delegated():
-            # the turn handed its research to a task, so the reply reports
-            # the task's finding: the task's own rows and citations own that
-            # claim (see _task_rows_guard), and marking it here would put a
-            # not-checked sentence on work that was in fact checked
-            self.trace("lookup_skipped_delegated", text=reply[:60])
-            return reply
         urls = self._guard_urls()
         searched = self._guard_searched()
         # a page that came back with content is the only thing that earns
-        # verified-now; a search alone is a quotation, whatever it returned
+        # verified-now; a search alone is a quotation, whatever it returned.
+        # The hedge is APPENDED: the sentence stays as written and the state
+        # follows it, because a rewrite lost content (12-10: "OpenRouter",
+        # named twice in the sentence, was gone from the restatement). And
+        # it runs on every path - the stand-down that spared a delivered
+        # answer was the last place a claim could go out with no state at
+        # all, and the hedge now says which run it describes.
         out, records = lookup.back_claims(
-            reply, fetched_ok=bool(urls), searched=searched)
+            reply, fetched_ok=bool(urls), searched=searched, append=True,
+            when=self._guard_when())
         if searched and not urls:
             self.trace("lookup_quoted_only",
                        label=bool(getattr(self, "_search_quoted_this_turn",

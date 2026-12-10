@@ -849,22 +849,31 @@ def test_a_bare_ack_that_hits_a_standing_rule_asks_the_question(tmp_path):
     assert app._back_rule_clash("Noted", "book a call on Tuesday") == "Noted"
 
 
-def test_a_rate_limit_claim_without_a_search_is_not_sent(tmp_path):
+def test_a_rate_limit_claim_without_a_search_carries_its_state(tmp_path):
     """BC-09 live (dogfood 12-09): the answer claimed Groq's "quota resets
     monthly" with no search behind it, and Groq limits are per minute and
-    per day. An unchecked limit claim is stripped and said so."""
+    per day.
+
+    PROMISE NARROWED (12-10): this used to promise "an unchecked limit claim
+    is removed from the reply". It now promises "an unchecked limit claim
+    keeps its words and carries the state that says so" - the sentence is
+    the original, verbatim, and the hedge follows it. The reason is that the
+    rewrite lost content: a restatement dropped "OpenRouter" from a sentence
+    that named it twice. The old promise was stronger and the mechanism that
+    kept it could not keep it."""
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     app._searched_this_turn = False
     out = app._back_unverified_limits(
         "Groq's quota resets monthly. Ollama runs locally.")
     srv.stop()
-    assert "resets monthly" not in out
+    assert "Groq's quota resets monthly." in out      # verbatim, kept
     assert "Ollama runs locally." in out
     # the marker is composed from this turn: it names the thing and says
     # what the claim would need, instead of one constant sentence
-    assert "Groq's quota" in out
     assert "not checked this turn" in out
     assert "a live page that carries it" in out
+    # the sentence he would have read is still a prefix of what ships
+    assert out.startswith("Groq's quota resets monthly."), out
     # a searched turn keeps its claim, labelled as a quotation: a search
     # result is a page nobody opened, so it is not verified-now
     app._searched_this_turn = True
@@ -926,17 +935,21 @@ def test_undo_that_reverses_the_last_action_not_a_standing_rule(tmp_path):
     assert app.tg.sent[-1][1] == "Nothing recent to undo."
 
 
-def test_an_unchecked_tier_or_cap_claim_is_not_sent(tmp_path):
+def test_an_unchecked_tier_or_cap_claim_carries_its_state(tmp_path):
     """BC-09 live (dogfood 12-09): the pick was justified with "unlimited
-    messages, no daily cap" and nothing was searched that turn."""
+    messages, no daily cap" and nothing was searched that turn.
+
+    PROMISE NARROWED (12-10): the claim is kept verbatim and hedged, not
+    removed - see the rate-limit pin above for why."""
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     app._searched_this_turn = False
     out = app._back_unverified_limits(
         "ChatGPT is the pick. It has unlimited messages, no daily cap.")
     srv.stop()
-    assert "unlimited" not in out and "daily cap" not in out
+    assert "It has unlimited messages, no daily cap." in out
     assert "ChatGPT is the pick." in out
     assert "not checked this turn" in out
+    assert out.startswith("ChatGPT is the pick."), out
 
 
 def test_a_bare_url_in_the_ask_is_fetched_not_searched(tmp_path, monkeypatch):

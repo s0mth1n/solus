@@ -1297,7 +1297,12 @@ def test_specific_ack_survives_delegate(tmp_path):
     # no chain hold)
     run(app.handle({"text": "i'd like the thing ordered for me!",
                     "message_id": 1}))
-    assert ("text", "One catch: only the 128GB model is in stock.") in app.tg.sent
+    # PROMISE NARROWED (12-10): the ack's words are kept and the state of
+    # its live claim follows them, so the pin is the prefix rather than the
+    # exact line - "in stock" is a live value with nothing behind it
+    assert any(k == "text" and str(v).startswith(
+        "One catch: only the 128GB model is in stock.") for k, v in app.tg.sent), \
+        app.tg.sent
     srv.stop()
 
 

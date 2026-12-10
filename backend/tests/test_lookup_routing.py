@@ -85,9 +85,14 @@ def test_boundary_b_a_live_fact_he_wants_from_our_own_record():
     # the sentence that carries who said it and when is left exactly as is
     reply = "Diesel: Rs 92.40, what you told me on 8 Dec."
     assert back_claims(reply, fetched_ok=False)[0] == reply
-    # and the same number with no date and no fetch is not sent as current
-    out, _ = back_claims("Diesel is Rs 92.40 a litre.", fetched_ok=False)
-    assert "92.40" not in out and "not checked this turn" in out
+    # and the same number with no date and no fetch carries that state.
+    # PROMISE NARROWED (12-10): the value used to be removed; it is now kept
+    # verbatim with the hedge appended, because the rewrite that removed it
+    # also dropped content the sentence held
+    out, _ = back_claims("Diesel is Rs 92.40 a litre.", fetched_ok=False,
+                         append=True)
+    assert out.startswith("Diesel is Rs 92.40 a litre."), out
+    assert "not checked this turn" in out
 
 
 def test_boundary_c_a_slow_value_inside_its_band_is_answered_dated():
@@ -249,17 +254,23 @@ def test_an_unearned_provenance_claim_is_not_left_standing():
 # ------------------------------------------------- the reply check itself
 
 def test_the_reply_check_attaches_to_the_claim_not_the_reply():
-    """The old backstop stripped the sentence and appended one blanket line
-    at the end. The marker now sits where the claim was, and the rest of
-    the reply is untouched."""
+    """The state belongs to the claim it describes, not to the whole reply.
+
+    PROMISE NARROWED (12-10): the old backstop stripped the sentence; the
+    marker then replaced it in place; now the sentence stays verbatim and
+    the hedge follows it immediately, before the next sentence. What this
+    pin still holds is the placement - the state sits with its claim and the
+    rest of the reply is untouched - and what it no longer holds is that the
+    claim is removed."""
     reply = ("Groq's quota resets monthly. Ollama runs locally, so it has "
              "no per-minute limit to hit.")
     app, srv = make_app(tmp_path_factory(), {"front": [{"content": "x"}]})
     app._searched_this_turn = False
     out = app._back_unverified_limits(reply)
     srv.stop()
-    assert "resets monthly" not in out
-    assert out.index("Groq's quota") < out.index("Ollama runs locally")
+    assert out.startswith("Groq's quota resets monthly."), out
+    assert out.index("not checked this turn") < out.index(
+        "Ollama runs locally"), out
     assert not out.endswith("treat them as unverified.")
 
 
