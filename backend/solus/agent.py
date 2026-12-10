@@ -10941,6 +10941,19 @@ class Solus:
             # numbers and times, and it attaches them to an origin it
             # invented (live 12-09, "what flights at 9am IST" came back
             # with an Istanbul-Zurich route he never mentioned)
+            if _ask_refers_to_delivered(self.store,
+                                        _TURN_TEXT.get() or ""):
+                # the route is on the document just delivered, so the search
+                # is still refused (a page hands the model airlines and times
+                # to hang on a route it would invent) and the turn is sent to
+                # the rows instead of asking him for what he gave (live
+                # 12-10, the same ask one path further in)
+                self.trace("no_origin_search_answered_from_doc",
+                           q=str((args or {}).get("query") or "")[:60])
+                return ("not searched: this message points back at the "
+                        "document just delivered, which carries the route and "
+                        "the flights. Answer from that document's rows, and "
+                        "do not ask him for the city.")
             self.trace("no_origin_search_refused",
                        q=str((args or {}).get("query") or "")[:60])
             return ("not searched: his message asks about flights but names "

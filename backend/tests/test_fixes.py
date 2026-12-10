@@ -13377,6 +13377,99 @@ def test_the_models_row_choice_is_recorded(tmp_path):
     assert recs[-1]["sent"] == 1, recs
 
 
+def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
+    """The same ask again, on the search path.
+
+    The front model answers the follow-up by searching. The no-origin guard
+    refuses the search, rightly - a page hands it airlines and times to hang
+    on a route it would invent - and then asks him for the city the
+    delivered table already carries. The refusal stays and points at the
+    rows instead.
+    """
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Pune Delhi flights",
+                          "brief": "flights from pune to delhi as a pdf"})]},
+        {"content": "On it."},
+        {"tool_calls": [("web_search", {"query": "second flight pune delhi"})]},
+        {"content": "The second one is AI999 at 09:00 for Rs 3,000."}],
+        "worker": [
+            {"tool_calls": [("pdf", {
+                "kind": "table", "title": "Pune to Delhi flights",
+                "filename": "f.pdf", "body": "",
+                "rows": [{"flight": "6E2375", "airline": "IndiGo",
+                          "dep": "07:40", "arr": "09:55", "fare": "4,999",
+                          "source": "https://ixigo.test/f",
+                          "date": "2026-12-11",
+                          "span": "6E 2375 IndiGo 07:40 09:55 Rs 4,999"},
+                         {"flight": "AI1838", "airline": "Air India",
+                          "dep": "08:45", "arr": "11:10", "fare": "5,400",
+                          "source": "https://ixigo.test/f",
+                          "date": "2026-12-11",
+                          "span": "AI 1838 Air India 08:45 11:10 Rs 5,400"}]})]},
+            {"tool_calls": [("file_done", {"path": "out/f.pdf"})]},
+            {"content": "Two flights in the table."}]}
+    import asyncio as _aio
+    from test_core import ordered_workers
+    from solus import tools as _T
+    _page = ("6E 2375 IndiGo 07:40 09:55 Rs 4,999\n"
+             "AI 1838 Air India 08:45 11:10 Rs 5,400\n")
+    _orig_get = _T._page_text_get
+    _orig_fetched = _T._fetched_urls
+
+    def _get(ctx, url):
+        if "ixigo.test" in str(url):
+            return ("deadbeef", _page)
+        return _orig_get(ctx, url)
+
+    def _fetched(ctx):
+        got = list(_orig_fetched(ctx) or [])
+        if "https://ixigo.test/f" not in got:
+            got.append("https://ixigo.test/f")
+        return got
+
+    _T._page_text_get = _get
+    _T._fetched_urls = _fetched
+    app, srv = make_app(tmp_path, script)
+    ordered_workers(app)
+
+    async def _first():
+        delivery = _aio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "flights from pune to delhi as a pdf",
+                              "message_id": 1})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await _aio.sleep(0.05)
+            await _aio.sleep(0.3)
+        finally:
+            delivery.cancel()
+
+    run(_aio.wait_for(_first(), timeout=60))
+    tid = app.store.tasks()[0]["id"]
+    assert json.loads(app.store.kv_get(f"doc_rows:{tid}") or "[]")
+    seen = len(app.tg.sent)
+    app.llm_script = [{"content": "The second one is AI999 at 09:00 for "
+                                  "Rs 3,000."}]
+    run(app.handle({"text": "and the second flight?", "message_id": 2}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
+    assert "Which city are you flying from" not in texts, texts
+    assert "AI999" not in texts, texts
+    assert "AI1838" in texts or "6E2375" in texts, texts
+    # the pin that holds this path: what the turn was told. A reply assert
+    # alone passes on the unfixed code, because the rows guard cleans the
+    # sentence after the refusal has already asked him for the city.
+    told = " ".join(str(m.get("content") or "")
+                    for r in srv.requests for m in r.get("messages", [])
+                    if str(m.get("role")) == "tool")
+    assert "not searched" in told, told[-400:]
+    assert "Ask him which city" not in told, told[-400:]
+    assert "Answer from that document's rows" in told, told[-400:]
+
+
 def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
     """The same ask, one path further in.
 

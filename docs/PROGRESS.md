@@ -177,3 +177,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q31 | A bare follow-up is answered from the delivered table, not with a question for what it holds | done |
 | Q32 | The album merge test waits for its send instead of sleeping a fixed 0.1s | done |
 | Q33 | The delegate refusal points the turn at the delivered document instead of asking him for the city | done |
+| Q34 | The search refusal points the turn at the delivered document, the third site of the same guard | done |
