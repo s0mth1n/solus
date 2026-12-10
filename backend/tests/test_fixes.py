@@ -10787,3 +10787,48 @@ def test_an_unmatched_citation_does_not_claim_the_run_never_fetched(tmp_path):
     assert "never fetched" not in recs, recs
     assert "could not be matched to a page this run read" in recs, recs
     srv.stop()
+
+
+def test_a_page_showing_two_prices_says_so(tmp_path):
+    """AR21: every row carried two prices on the page ("₹9,728 ₹9,128") and
+    the document printed the first with no word about the second, so the
+    reader was quoted a number that may be the pre-discount one. The page
+    does not say which is charged, so the document says what it saw."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "pune to delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://www.airindiaexpress.com/en-in/book-flights/pune-to-delhi"
+    tools._page_text_put(ctx, url,
+                         "IX 2706 05:45 08:10 2h 25m ₹9,728 ₹9,128\n"
+                         "IX 1040 09:20 11:45 2h 25m ₹8,582 ₹7,982")
+    tools._fetched_add(ctx, url)
+    out = tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "08:10", "flight": "IX 2706",
+               "fare": "9,728", "duration": "2h 25m",
+               "span": "IX 2706 05:45 08:10 2h 25m ₹9,728 ₹9,128",
+               "source": url},
+              {"dep": "09:20", "arr": "11:45", "flight": "IX 1040",
+               "fare": "8,582", "duration": "2h 25m",
+               "span": "IX 1040 09:20 11:45 2h 25m ₹8,582 ₹7,982",
+               "source": url}])
+    body = out if isinstance(out, str) else json.dumps(out)
+    assert "two prices" in body, body
+    assert "9,128" in body and "7,982" in body, body
+    assert "does not say which" in body, body
+    srv.stop()
+
+
+def test_a_worker_status_line_never_reaches_the_page(tmp_path):
+    """AR21: "STATUS: DONE" was printed on a document he reads. What the
+    worker says to the runtime is not part of the document."""
+    from solus import docgen
+    out = str(tmp_path / "d.pdf")
+    docgen.build_pdf("Flights", "Rows below.\n\nSTATUS: DONE\n", out,
+                     kind="prose", log=lambda *a, **k: None)
+    import subprocess as _sp
+    txt = _sp.run(["pdftotext", out, "-"], capture_output=True, text=True).stdout
+    assert "STATUS" not in txt, txt
+    assert "Rows below." in txt, txt

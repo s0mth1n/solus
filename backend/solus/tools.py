@@ -2266,6 +2266,59 @@ def _unheld_reason(ctx, url: str) -> str:
             "you read, or fetch it again")
 
 
+_MONEY_IN = re.compile(r"(?:₹|\bRs\.?|\$)\s?(\d[\d,]*(?:\.\d+)?)")
+
+
+def _other_prices(txt: str, span: str, fare) -> list:
+    """The prices the page shows for this row besides the one it prints.
+
+    A flight row on a page carrying two prices per flight ("₹9,728
+    ₹9,128") was printed with the first and no word about the second, so
+    the reader got a number that may be the pre-discount one (live 12-10,
+    AR21). The page does not say which is charged, so the document says what
+    it saw rather than choosing in silence."""
+    body = str(txt or "")
+    sp = str(span or "").strip()
+    if not body or not sp:
+        return []
+    line = ""
+    if sp in body:
+        line = sp
+    else:
+        head = sp[:40]
+        for ln in body.splitlines():
+            if head and head in ln:
+                line = ln
+                break
+    if not line:
+        return []
+    seen = []
+    for m in _MONEY_IN.finditer(line):
+        v = m.group(1).strip()
+        if v and v not in seen:
+            seen.append(v)
+    if len(seen) < 2:
+        return []
+    want = str(fare or "").replace(",", "").strip()
+    return [v for v in seen if v.replace(",", "") != want]
+
+
+def _fare_choice_note(pairs: list, total: int) -> str:
+    """The sentence about a page that shows two prices for a flight."""
+    if not pairs:
+        return ""
+    shown = []
+    for flight, printed, others in pairs[:3]:
+        shown.append(f"{flight or 'a flight'} shows {printed}"
+                     + (" and " + " and ".join(others) if others else ""))
+    n = len(pairs)
+    head = (f"{n} of the {total} rows carry two prices on the page"
+            if n != total else
+            f"Every row carries two prices on the page")
+    return (head + " (" + "; ".join(shown) + "). The price printed is the "
+            "one the row carried, and the page does not say which of the two "
+            "is charged.")
+
 def _page_text_put(ctx, url: str, text: str) -> str:
     """Keep the fetched page text, content addressed, and remember which text
     this URL produced. The row then points at text that can be found again
@@ -3206,6 +3259,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         # from is not traceable, so it fails here rather than arriving as an
         # unattributed value: a check that is optional for the producer is a
         # check that never runs
+        _fare_notes = []
         for r in rows if isinstance(rows, list) else []:
             if not isinstance(r, dict):
                 continue
@@ -3256,6 +3310,11 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                         pass
                 r = dict(r)
                 r.pop("_stripped", None)
+                _alt = _other_prices(_txt, str(r.get("span") or ""),
+                                     r.get("fare"))
+                if _alt:
+                    _fare_notes.append((str(r.get("flight") or ""),
+                                        str(r.get("fare") or ""), _alt))
             if not _txt:
                 # the marker has to be truthy even when the citation could
                 # not be resolved to any URL: a falsy marker let the row
@@ -3396,6 +3455,9 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         _stripnote = _rowsmod.strip_note(acc)
         if _stripnote:
             out = out + "\n\n" + _stripnote
+        _farenote = _fare_choice_note(_fare_notes, len(acc))
+        if _farenote:
+            out = out + "\n\n" + _farenote
         _fields = _missing_fields_note(ctx, acc)
         if _fields:
             out = out + "\n\n" + _fields

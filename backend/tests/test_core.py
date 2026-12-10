@@ -804,19 +804,29 @@ def test_wyd_command(tmp_path):
 
 
 def test_album_merges_into_one_turn(tmp_path):
+    """Two photos in one album are one turn, pinned without a clock: the
+    window is wider than any stall, both items are queued, and the flush is
+    driven by hand. The 50ms window this used to rely on expired between the
+    two spawns on a loaded box and the album answered as two turns."""
     app, srv = make_app(tmp_path, [{"content": "nice photos"}])
-    app.cfg.album_debounce = 0.05
+    app.cfg.album_debounce = 30.0      # cannot expire on its own
     async def go():
         await app._route({"media_group_id": "g1", "photo_id": "a",
                           "text": "", "message_id": 1})
         await app._route({"media_group_id": "g1", "photo_id": "b",
                           "text": "", "message_id": 2})
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.05)      # both queued; no window runs
+        assert len(app._albums.get("g1") or []) == 2
+        for t in list(app._album_tasks.values()):
+            t.cancel()
+        app.cfg.album_debounce = 0.0   # the flush itself, no wait
+        await app._flush_album("g1")
+        await asyncio.sleep(0.1)
     run(go())
     texts = [t for k, t in app.tg.sent if k == "text"]
     assert texts == ["nice photos"]
-    assert len(srv.requests) == 1
-    assert "album of 2" in json.dumps(srv.requests[0])
+    body = _last_user(srv.requests[0])
+    assert "album of 2" in body, body
     srv.stop()
 
 

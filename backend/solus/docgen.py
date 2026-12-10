@@ -172,6 +172,10 @@ def _has_content_under(lines, i):
     return False
 
 
+_WORKER_MARK = re.compile(
+    r"(?i)[ \t]*\bSTATUS\s*:\s*(?:DONE|PARTIAL|BLOCKED)\b\.?[ \t]*")
+
+
 def build_pdf(title: str, body: str, out_path: str,
               pick: str | None = None, sources: list[str] | None = None,
               data_dir: str | None = None, log=print,
@@ -192,6 +196,11 @@ def build_pdf(title: str, body: str, out_path: str,
         body = pdf_safe(body)
         pick = pdf_safe(pick) if pick else pick
         sources = [pdf_safe(x) for x in sources] if sources else sources
+    # a worker's own bookkeeping never reaches the page: "STATUS: DONE" is
+    # what it says to the runtime, not to the person reading the document
+    # (live 12-10, AR21 printed it)
+    title = _WORKER_MARK.sub("", title or "").strip()
+    body = _WORKER_MARK.sub("", body or "")
     # the page footer must never leak into body text (copied from a PDF the
     # worker read back)
     body = re.sub(r"(?im)^.*\bsolus\s*-\s*\d{4}-\d{2}-\d{2}\s*-\s*page\s*\d+.*$\n?",
