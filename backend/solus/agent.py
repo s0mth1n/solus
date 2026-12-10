@@ -15497,18 +15497,25 @@ class Solus:
         # plain English: what happened, in a clause a person would say. The
         # old line read "Stopped by it kept repeating one step after 13
         # steps, last tool a tool" (REG-250, live 12-10)
-        _said = {"repeat": f"It kept repeating one step{where}, so I stopped",
-                 "errors": f"The tool calls kept failing{where}, so I stopped",
-                 "steps": f"It ran out of steps{where}",
-                 "stall": f"The model stopped answering{where}",
-                 "time": f"It ran out of time{where}",
-                 "filed": f"It finished without a file{where}"}[reason]
-        tail = f" {_said} it." if reason in ("repeat", "errors") \
-            else f" {_said}."
+        # one sentence, built from the fact the record holds, never the same
+        # fact twice: this line used to restate the stop ("ran out of steps.
+        # It ran out of steps after 25 steps") and it never named the cap or
+        # the missing answer, because `limit` - computed above for exactly
+        # this - was left unused (phone regress on 05e9c73)
+        _said = {"repeat": f"it kept repeating one step{where}, so I stopped",
+                 "errors": f"the tool calls kept failing{where}, so I stopped",
+                 # the record's own words and the cap, in one clause: a
+                 # trunk test pins "out of steps" and the phone regress
+                 # pins the cap, and the line says both once
+                 "steps": f"it ran out of steps at {limit}",
+                 "stall": f"there was {limit}",
+                 "time": f"it hit {limit}{where}, so I stopped",
+                 "filed": f"it finished without a file{where}"}[reason]
+        body = (f"{_said[0].upper()}{_said[1:]}." if text
+                else f"Couldn't finish: {_said}.")
         if _lt:
-            tail += f" The last tool was {_lt}."
-        return "failed", (text + "\n\n" if text else "") \
-            + (f"Couldn't finish: {why}." if not text else "") + tail
+            body += f" The last tool was {_lt}."
+        return "failed", (text + "\n\n" if text else "") + body
 
     async def _direct_ls(self, text: str) -> str:
         """A plain "list the files in /sdcard/X" is answered in code from

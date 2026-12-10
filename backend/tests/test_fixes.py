@@ -17495,3 +17495,25 @@ def test_a_referent_in_single_quotes_is_read_past_an_apostrophe():
         "I don't know what the usual refers to. Say the word and I'll try "
         "it again.") == "the usual"
     assert _referent_shrug("Booked it. Arriving tomorrow.") is None
+
+
+def test_a_forced_stop_says_the_reason_once_and_names_the_cap(tmp_path):
+    """The line a capped run ends on restated the stop and never named the
+    cap: "Couldn't finish: ran out of steps. It ran out of steps after 25
+    steps." The record holds the cap, so the sentence says it once."""
+    from types import SimpleNamespace
+    from solus.agent import Solus
+    import solus.tools as T
+
+    app, srv = make_app(tmp_path, [])
+    ctx = T.ToolContext(app.cfg, app.store)
+    _st, text = run(Solus._forced_final(
+        app, [], ctx, "steps", 7, steps=25, cap=25, last_tool="phone_tap"))
+    assert text.count("steps") <= 2, text
+    assert "25-step cap" in text, text
+    assert text.startswith("Couldn't finish: "), text
+    _st2, text2 = run(Solus._forced_final(
+        app, [], ctx, "stall", 7, steps=0, cap=60))
+    assert "no model answer" in text2, text2
+    assert text2.count("stopped answering") == 0, text2
+    srv.stop()
