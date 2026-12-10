@@ -586,3 +586,35 @@ def test_a_stop_line_never_replaces_a_report_with_substance(tmp_path):
     # the stop line is said beside the report, in its own words
     assert "ran out of steps" in out.lower(), out
     srv.stop()
+
+
+def test_the_message_describes_the_document_from_its_own_rows(tmp_path):
+    """Live 12-10: a six-row document went out under a message that said five
+    flights and named a flight the kept page does not carry, because the
+    message was the worker's prose whenever no pdf happened to be in that
+    payload's file list. The document's record decides what the message says
+    about the document."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("compare fares", "compare fares",
+                                origin_msg=41)
+    rows = [{"dep": "00:35", "arr": "02:45", "flight": "6E 2375",
+             "airline": "IndiGo", "fare": "5,499",
+             "fare_source": "https://www.goibibo.com/f", "span": "x"},
+            {"dep": "06:10", "arr": "08:20", "flight": "6E 6671",
+             "airline": "IndiGo", "fare": "6,100",
+             "fare_source": "https://www.goibibo.com/f", "span": "x"},
+            {"dep": "21:35", "arr": "23:55", "flight": "6E 2244",
+             "airline": "IndiGo", "fare": "7,250",
+             "fare_source": "https://www.goibibo.com/f", "span": "x"}]
+    app.store.kv_set(f"doc_rows:{tid}", json.dumps(rows))
+    prose = ("Five flights found. Air India AI 2404 leaves at 00:35 and is "
+             "the cheapest option on the page.")
+    app.store.task_finish(tid, "done", prose, [])
+    run(app._deliver({"task_id": tid, "ok": True, "text": prose,
+                      "files": []}))
+    texts = _texts(app)
+    assert texts, texts
+    out = texts[0]
+    assert "AI 2404" not in out, out
+    assert "3 flights" in out, out
+    srv.stop()

@@ -4235,13 +4235,19 @@ class Solus:
                           "file is also delivered."))
                 return
         _composed = ""
-        if files and tid and any(str(f).lower().endswith(".pdf")
-                                 for f in files):
-            _raw_rows = self.store.kv_get(f"doc_rows:{tid}")
-            try:
-                _row_list = json.loads(_raw_rows or "[]")
-            except Exception:
-                _row_list = []
+        # a document's message is composed from the document's own record
+        # whenever that record exists. It used to depend on a pdf being in
+        # this payload's file list, so a run whose file was handed over by
+        # another path described its document from the worker's prose - five
+        # flights over a six-row table, one of them a flight the kept page
+        # does not carry (live 12-10)
+        _raw_rows = self.store.kv_get(f"doc_rows:{tid}") if tid else None
+        try:
+            _row_list = json.loads(_raw_rows or "[]")
+        except Exception:
+            _row_list = []
+        if tid and (_row_list or (files and any(
+                str(f).lower().endswith(".pdf") for f in files))):
             try:
                 _scope = str(self.store.kv_get(f"doc_scope:{tid}") or "")
             except Exception:
