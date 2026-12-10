@@ -254,14 +254,15 @@ def test_an_unearned_provenance_claim_is_not_left_standing():
 # ------------------------------------------------- the reply check itself
 
 def test_the_reply_check_attaches_to_the_claim_not_the_reply():
-    """The state belongs to the claim it describes, not to the whole reply.
+    """The state is about the claims it covers, and it is said once.
 
-    PROMISE NARROWED (12-10): the old backstop stripped the sentence; the
-    marker then replaced it in place; now the sentence stays verbatim and
-    the hedge follows it immediately, before the next sentence. What this
-    pin still holds is the placement - the state sits with its claim and the
-    rest of the reply is untouched - and what it no longer holds is that the
-    claim is removed."""
+    PROMISE NARROWED (12-10, twice in one day): the old backstop stripped
+    the sentence; then the marker replaced it in place; now the sentence
+    stays verbatim and ONE hedge at the end covers every claim it applies
+    to. What this pin holds is that the rest of the reply is untouched and
+    that the state is stated once, not once per claim - three hedges in one
+    reply read as hedging everything. What it no longer holds is that the
+    claim is removed, or that the hedge sits immediately after it."""
     reply = ("Groq's quota resets monthly. Ollama runs locally, so it has "
              "no per-minute limit to hit.")
     app, srv = make_app(tmp_path_factory(), {"front": [{"content": "x"}]})
@@ -269,8 +270,7 @@ def test_the_reply_check_attaches_to_the_claim_not_the_reply():
     out = app._back_unverified_limits(reply)
     srv.stop()
     assert out.startswith("Groq's quota resets monthly."), out
-    assert out.index("not checked this turn") < out.index(
-        "Ollama runs locally"), out
+    assert out.count("not checked this turn") == 1, out
     assert not out.endswith("treat them as unverified.")
 
 

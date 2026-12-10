@@ -245,9 +245,10 @@ QUOTED_CLAUSE = "quoted from a search result, not read off the page"
 # survives verbatim cannot. What the appended form gives up is the claim
 # that the reply itself was corrected - the hedge is a second sentence, so
 # the narrowing is stated where he reads it.
-APPEND_UNKNOWN = ("That is not checked {when}, so treat it as unconfirmed; "
-                  "it needs {need}.")
-APPEND_QUOTED = "That is quoted from a search result, not read off the page."
+APPEND_UNKNOWN = ("{those} not checked {when}, so treat {them} as "
+                  "unconfirmed; that needs {need}.")
+APPEND_QUOTED = ("{those} quoted from a search result, not read off the "
+                 "page.")
 MISATTRIBUTED_TMPL = ("{subject}: {value} - {source} is not a source this "
                      "run read, so this figure is not checked against a page")
 MISATTRIBUTED_PLAIN = ("{source} is not a source this run read, so nothing "
@@ -548,6 +549,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
     tried = (" (I looked and nothing came back that carries it)" if searched
              else "")
     out, records = [], []
+    pending: dict = {}
     for s in split_sentences(reply):
         if not fetched_ok and _PROVENANCE.search(s):
             # the sentence claims a check this turn did not make; the claim
@@ -580,9 +582,15 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             # the label that says what it is must stay with it
             val = _value_of(s, sh)
             if append:
-                # the sentence stays; the state follows it
-                line = (s if QUOTED_CLAUSE in s else
-                        s.rstrip(" .!?") + ". " + APPEND_QUOTED)
+                # the sentence stays exactly as written; its state is
+                # stated once at the end, scoped to the claims it covers
+                out.append(s)
+                if QUOTED_CLAUSE not in s:
+                    pending[QUOTED] = pending.get(QUOTED, 0) + 1
+                records.append({"proposition": subject, "class": "L",
+                                "action": "answer-quoted", "retrieved": True,
+                                "tool": "web_search", "state": QUOTED})
+                continue
             else:
                 line = compose(QUOTED, subject, value=val) if val else (
                     s.rstrip(" .!?") + ", " + QUOTED_CLAUSE + ".")
@@ -601,9 +609,13 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                             "state": DATED_STATE})
             continue
         if append:
-            line = (s if "not checked" in s else
-                    s.rstrip(" .!?") + ". " + APPEND_UNKNOWN.format(
-                        when=when, need=(need or CLASSES["L"].need)))
+            out.append(s)
+            if "not checked" not in s:
+                pending[UNKNOWN] = pending.get(UNKNOWN, 0) + 1
+            records.append({"proposition": subject or s[:60], "class": "L",
+                            "action": DECLARE, "retrieved": False,
+                            "state": UNKNOWN, "dropped": False})
+            continue
         else:
             line = compose(UNKNOWN, subject, tried=tried, need=need)
         records.append({"proposition": subject or s[:60], "class": "L",
@@ -613,6 +625,20 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
         if line is None:
             continue        # no subject: the value is not stated at all
         out.append(line)
+    if pending:
+        # one hedge per state, however many claims it covers: three hedges
+        # in one reply read as hedging everything (main 12-10)
+        need_txt = need or CLASSES["L"].need
+        for state, n in pending.items():
+            if state == QUOTED:
+                out.append(APPEND_QUOTED.format(
+                    those="That is" if n == 1 else "Those are",
+                    them="it" if n == 1 else "them"))
+            else:
+                out.append(APPEND_UNKNOWN.format(
+                    those="That is" if n == 1 else "Those are",
+                    them="it" if n == 1 else "them", when=when,
+                    need=need_txt))
     return " ".join(out).strip(), records
 
 

@@ -13157,3 +13157,23 @@ def test_a_delivered_answer_hedges_in_its_own_words(tmp_path):
     assert "The Pro plan is Rs 499 a month." in texts, texts
     assert "not checked this run" in texts, texts
     assert "not checked this turn" not in texts, texts
+
+
+def test_three_unchecked_claims_get_one_hedge_not_three(tmp_path):
+    """He does not want detail, so the state is said once.
+
+    Three claims, one hedge at the end scoped to all of them, and every
+    claim keeps its own words. One hedge per claim would read as hedging
+    everything; no hedge would be the old hole.
+    """
+    from solus import lookup
+
+    reply = ("Groq free tier resets monthly. The daily cap is 1000 requests. "
+             "The rate limit is 30 per minute. Ollama runs locally.")
+    out, _recs = lookup.back_claims(reply, fetched_ok=False, searched=False,
+                                    append=True)
+    assert out.startswith("Groq free tier resets monthly."), out
+    assert "The daily cap is 1000 requests." in out, out
+    assert out.count("not checked this turn") == 1, out
+    assert "Those are not checked this turn" in out, out
+    assert out.rstrip().endswith("a live page that carries it."), out
