@@ -7756,14 +7756,25 @@ def test_burst_reminder_plus_question_both_reach_model(tmp_path):
     app, srv = make_app(tmp_path, script)
     app.store.remember("fact", "Imran at Tablecraft: +91 98220 12345",
                        source="chat", trust="owner")
-    app.cfg.burst_debounce = 0.05
-    app.cfg.chain_hold = 0.05
+    # the window is wider than any stall and the flush is driven by hand: a
+    # 50ms window expired between the two sends on a loaded box and the
+    # bundle arrived as two turns
+    app.cfg.burst_debounce = 30.0
+    app.cfg.chain_max_hold = 0.0
 
     async def go():
         await app._route({"text": "remind me in an hour to call the "
                                   "electrician", "message_id": 1})
         await app._route({"text": "Imran's number at Tablecraft?",
                           "message_id": 2})
+        for _ in range(200):
+            if len(app._burst) == 2:
+                break
+            await asyncio.sleep(0.01)
+        assert len(app._burst) == 2
+        if app._burst_task:
+            app._burst_task.cancel()
+        await app._flush_burst(0)
         await asyncio.sleep(0.6)
     run(asyncio.wait_for(go(), timeout=20))
     # one merged turn, both lines, and the bundle note on top
@@ -10922,3 +10933,38 @@ def test_a_step_cap_is_recorded_as_running_out_of_steps(tmp_path):
     assert app.store.kv_get(f"task_stop:{tid}") == "ran out of steps"
     assert "out of steps" in text.lower(), text
     srv.stop()
+
+
+def test_a_stripped_field_is_not_printed_and_no_column_of_placeholders(tmp_path):
+    """AR23: the row data marked the flight as carried no basis, the note
+    said the flight was left out, and the table printed a Flight column with
+    "6E XXXX" and a repeated number. One state, two surfaces."""
+    from solus import rows as _rows
+    r = _rows.Row(dep="07:25", arr="09:35", flight="6E XXXX", airline="",
+                  fare=4999, stripped={"flight": "carried no basis"})
+    body = _rows.render_body([r])
+    assert "XXXX" not in body, body
+    assert "Flight" not in body.split("\n")[0], body
+    assert "Departs" in body.split("\n")[0], body
+    # a placeholder is not a value even when nothing marked it
+    r2 = _rows.Row(dep="07:25", arr="09:35", flight="AI XXXX", airline="",
+                   fare=None)
+    body2 = _rows.render_body([r2])
+    assert "XXXX" not in body2, body2
+
+
+def test_no_verification_sentence_over_a_stripped_field(tmp_path):
+    """AR23: "The flight number and the times above are checked against the
+    pages cited" vouched for a column with nothing behind it. The sentence is
+    generated from the check results and cannot exist in any form when a
+    field was stripped."""
+    from solus import rows as _rows
+    r = _rows.Row(dep="07:25", arr="09:35", flight="", airline="",
+                  fare=4999, stripped={"flight": "carried no basis"})
+    said = _rows.checked_close([r])
+    assert "flight number" not in said.lower(), said
+    assert "checked against the pages cited" in said, said
+    # a row with nothing stripped keeps the full claim
+    ok = _rows.Row(dep="07:25", arr="09:35", flight="6E 2375",
+                   airline="IndiGo", fare=None)
+    assert "Everything above is checked" in _rows.checked_close([ok])

@@ -755,6 +755,16 @@ def in_window(rows, lo, hi):
     return [r for r in rows if r.dep is not None and lo <= r.dep <= hi]
 
 
+_PLACEHOLDER = re.compile(r"(?i)\bx{3,}\b|\bunknown\b|\btbd\b|\bn/?a\b")
+
+
+def _placeholder(value) -> bool:
+    """Whether a cell carries a stand-in instead of a value. A row that does
+    not know a flight number sends "XXXX", and a placeholder on a page reads
+    as a value the page stated (live 12-10, AR23)."""
+    return bool(_PLACEHOLDER.search(str(value or "")))
+
+
 def _cell_values(row):
     """Every printed value, derived from the row's own fields. The renderer
     prints from this dict and checks the cells it built against it, so a
@@ -873,13 +883,29 @@ def checked_close(rows):
         for f in getattr(r, "derived", ()) or ():
             if f not in derived:
                 derived.append(f)
+    stripped = set()
+    for r in rows or []:
+        stripped |= set((getattr(r, "stripped", None) or {}).keys())
+    if stripped & set(FIELDS):
+        # a claim of verification is generated from the check results, never
+        # written: a field that was stripped has nothing behind it, so the
+        # sentence names only the columns that survived, and says nothing at
+        # all when none did (live 12-10, AR23: a table whose flight column
+        # printed placeholders was closed by "the flight number and the
+        # times above are checked"). A field outside the printed columns
+        # takes nothing away from the claim about them.
+        kept = [f for f in FIELDS if f not in stripped]
+        if not kept:
+            return ""
+        words = {"flight": "flight number", "airline": "airline",
+                 "dep": "departure time", "arr": "arrival time",
+                 "duration": "duration", "fare": "fare"}
+        named = [words.get(f, f) for f in kept]
+        what = (named[0] if len(named) == 1
+                else ", ".join(named[:-1]) + " and " + named[-1])
+        return (f"The {what} above {'is' if len(named) == 1 else 'are'} "
+                "checked against the pages cited.")
     if not derived:
-        # a field that was stripped leaves the artifact short of a cell it
-        # was sent with, so no sentence may say the whole table is checked -
-        # that sentence is the aggregate the strip exists to withdraw
-        if any(getattr(r, "stripped", None) for r in rows or []):
-            return ("The flight number and the times above are checked "
-                    "against the pages cited.")
         return "Everything above is checked against the pages it cites."
     held = ("The flight number and the times above are checked against the "
             "pages cited.")
@@ -915,15 +941,35 @@ def render_body(rows, notes=None):
     appear."""
     if not rows:
         return "No rows to list."
-    out = ["| Flight | Airline | Departs | Arrives | Duration | Fare |",
-           "| --- | --- | --- | --- | --- | --- |"]
+    # the table and the note come from one record: a field the row marks as
+    # stripped has no value to print, and a column with nothing but "not
+    # stated" is not a column (live 12-10, AR23: a Flight column printed
+    # placeholders while the note under it said the flight was left out)
+    heads = {"flight": "Flight", "airline": "Airline", "dep": "Departs",
+             "arr": "Arrives", "duration": "Duration", "fare": "Fare"}
+    table = []
     for r in rows:
-        vals = _cell_values(r)
-        cells = [vals[f] for f in FIELDS]
+        vals = dict(_cell_values(r))
+        for f in (getattr(r, "stripped", None) or {}):
+            if f in vals:
+                vals[f] = NOT_STATED
+        for f in FIELDS:
+            if f in vals and _placeholder(vals[f]):
+                vals[f] = NOT_STATED
+        table.append(vals)
+    cols = [f for f in FIELDS
+            if not (all(v[f] == NOT_STATED for v in table)
+                    and any(f in (getattr(r, "stripped", None) or {})
+                            for r in rows))]
+    if not cols:
+        return "No rows to list."
+    out = ["| " + " | ".join(heads[f] for f in cols) + " |",
+           "| " + " | ".join("---" for _ in cols) + " |"]
+    for vals in table:
+        cells = [vals[f] for f in cols]
         # every printed cell came from a field of this row, and a field the
         # row does not carry says so rather than printing a blank
         assert set(cells) <= set(vals.values()), "a cell came from nowhere"
-        assert len(cells) == len(FIELDS), "a row prints every declared field"
         out.append("| " + " | ".join(cells) + " |")
     for n in notes or []:
         if not str(n or "").strip():
