@@ -2817,6 +2817,13 @@ def _rejection_records(raws, rej):
             p = typed[0]
             check, fix = _CHECK_WORDS[p.check]
             field = getattr(p, "field", "row") or "row"
+            if p.check == "evidence" and field == "source":
+                # the row's quote is not the page's words: its own fact, and
+                # its own fix, because "read the source off the page" is not
+                # something a model can do (live 12-10)
+                check = "the row's quote from the page it cites"
+                fix = ("quote the page's words for this row exactly as they "
+                       "appear, or leave the row out")
             # the reason the record leads with is the one for the check it
             # names, so a reader sees the fact that has to be fixed first and
             # not whichever check happened to run first

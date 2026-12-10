@@ -10024,3 +10024,24 @@ def test_the_search_tool_opens_with_the_snippet_label(tmp_path, monkeypatch):
     out = run(tools._web_search_core({"query": "flights pune delhi"}, ctx,
                                      None))
     assert out.startswith(tools.SEARCH_SNIPPETS_PRE), out[:120]
+
+
+def test_a_quote_that_is_not_the_page_names_the_page_not_a_field(tmp_path):
+    """B-38: a stitched quote and a snippet citation must not read the same.
+    The row whose quoted text is not in its page gets that fact, in the
+    page's own words, and not a sentence about a field with no field in it."""
+    page = "6E 2375 07:25 09:35 Rs 6,965"
+    recs = _rej_of(tmp_path,
+                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                     "airline": "IndiGo", "fare": "6,965",
+                     "fare_source": "x.test",
+                     "span": "6E 2375 departs 07:25 and arrives 09:35",
+                     "source": "https://x.test/p"}],
+                   page=page)
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["kind"] == "evidence", r
+    assert r["field"] == "source", r
+    assert "quote" in r["why"][0] and "https://x.test/p" in r["why"][0], r
+    assert r["check"] == "the row's quote from the page it cites", r
+    assert "quote the page's words" in r["fix"], r

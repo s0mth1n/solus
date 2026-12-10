@@ -439,8 +439,11 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 "be checked", check="provenance", field="source"))
         elif needle not in page:
             problems.append(Problem(
-                "the span is not in the text this run read from the page it "
-                "names", check="evidence", field="source"))
+                "the text this row quotes is not in the page it cites"
+                + (f" ({url})" if url else "")
+                + ": the quote is not what the page says, so the row was not "
+                "read off it", check="evidence", field="source",
+                layer="page"))
     if span:
         for field, value in (("dep", dep), ("arr", arr),
                              ("flight", flight)):
