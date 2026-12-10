@@ -14594,10 +14594,11 @@ def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_p
         if text in edits:
             assert calls, f"not routed: {text!r} replied {sent!r}"
             _title, brief = calls[0]
-            assert "/tmp/critique.pdf" in brief, brief
+            assert "critique-revised.pdf" in brief and "/tmp/critique.pdf" not in brief, brief
             assert text in brief, brief
             assert "in place" in brief and "Do not rebuild" in brief, brief
-            assert not sent.strip(), f"the front answered too: {sent!r}"
+            assert sent.strip().startswith("Working on a changed copy of critique.pdf"), sent
+            assert "answered" not in sent and len(sent) < 100, sent
         else:
             # a new ask may still become a task - that is right - but never
             # as an edit of the old file
@@ -14638,8 +14639,8 @@ def test_the_edit_routes_to_the_file_the_ask_names(tmp_path):
     srv.stop()
     assert calls, "the ask did not route"
     _title, brief = calls[0]
-    assert "/tmp/market.pdf" in brief, brief
-    assert "/tmp/letter.pdf" not in brief, brief
+    assert "market-revised.pdf" in brief, brief
+    assert "letter-revised.pdf" not in brief, brief
     assert "If that file is not there, say so and stop" in brief, brief
     assert "do not create it" in brief, brief
 
@@ -14699,7 +14700,7 @@ def test_a_pronoun_edit_reaches_the_last_delivery(tmp_path):
     run(app.handle({"text": "make it shorter", "message_id": 9}))
     srv.stop()
     assert calls, "the pronoun did not reach the edit route"
-    assert "/tmp/budget.csv" in calls[0][1], calls[0][1]
+    assert "budget-revised.csv" in calls[0][1], calls[0][1]
 
 
 def test_a_pronoun_with_two_deliveries_asks_which_file(tmp_path):
@@ -14806,8 +14807,8 @@ def test_a_message_between_the_deliveries_leaves_one_file(tmp_path):
     run(app.handle({"text": "fix that", "message_id": 9}))
     srv.stop()
     assert calls, "the pronoun did not reach the edit route"
-    assert "/tmp/letter.pdf" in calls[0][1], calls[0][1]
-    assert "/tmp/market.pdf" not in calls[0][1], calls[0][1]
+    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
+    assert "market-revised.pdf" not in calls[0][1], calls[0][1]
 
 
 def test_an_ask_already_stored_does_not_move_the_boundary_back(tmp_path):
@@ -14840,7 +14841,7 @@ def test_an_ask_already_stored_does_not_move_the_boundary_back(tmp_path):
     run(app.handle({"text": "fix that", "message_id": 9}))
     srv.stop()
     assert calls, "the pronoun did not reach the edit route"
-    assert "/tmp/letter.pdf" in calls[0][1], calls[0][1]
+    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert not any("Which file should I change" in t for t in texts), texts
 
@@ -15038,8 +15039,8 @@ def test_a_pronoun_after_his_own_attachment_means_his_file(tmp_path):
     run(app.handle({"text": "fix that", "message_id": 9}))
     srv.stop()
     assert calls, "the pronoun did not reach the edit route"
-    assert str(his) in calls[0][1], calls[0][1]
-    assert str(ours) not in calls[0][1], calls[0][1]
+    assert "his-budget-revised.csv" in calls[0][1], calls[0][1]
+    assert "our-report-revised.pdf" not in calls[0][1], calls[0][1]
     detail = [r["detail"] for r in app.store.audit_list(20)
               if r["action"] == "artefact_edit_route"][0]
     assert "side=his" in detail, detail
@@ -15263,7 +15264,7 @@ def test_a_yes_after_the_offered_near_miss_picks_it(tmp_path):
     run(app.handle({"text": "yes", "message_id": 10}))
     srv.stop()
     assert calls, "the yes did not resolve the offer"
-    assert str(real) in calls[0][1], calls[0][1]
+    assert "market-report-revised.pdf" in calls[0][1], calls[0][1]
     assert "change the heading in market_report.pdf" in calls[0][1]
     acts = {r["action"]: r["detail"] for r in app.store.audit_list(30)}
     assert "artefact_pending_resolved" in acts, acts
@@ -15295,6 +15296,8 @@ def test_a_pending_pick_by_ordinal_among_two(tmp_path):
                 str(tmp_path / "market.pdf"), now - 600)
     _deliver_at(app, "Landlord letter", "letter to the landlord",
                 str(tmp_path / "letter.pdf"), now - 540)
+    (tmp_path / "market.pdf").write_bytes(b"m")
+    (tmp_path / "letter.pdf").write_bytes(b"l")
     calls = []
 
     async def fake_delegate(title, brief, origin=None, **kw):
@@ -15308,7 +15311,7 @@ def test_a_pending_pick_by_ordinal_among_two(tmp_path):
     run(app.handle({"text": "the landlord one", "message_id": 11}))
     srv.stop()
     assert calls, "naming one did not resolve it"
-    assert "letter.pdf" in calls[0][1], calls[0][1]
+    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
 
 
 def test_a_held_offer_expires_by_time(tmp_path):
@@ -15510,3 +15513,168 @@ def test_the_asked_values_skip_what_the_text_already_holds(tmp_path):
     assert "5C" in labels and "Cormac" in labels, labels
     assert "4B" not in labels, labels         # the old value is not asserted
     srv.stop()
+
+
+def _copy_app(tmp_path):
+    """A real delegate, with only the worker start stubbed out."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    src = tmp_path / "market.pdf"
+    src.write_bytes(b"%PDF-1.4 original heading")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in market.pdf", [str(src)])
+    started = []
+    app._start_worker = lambda *a, **k: started.append(a)
+    return app, srv, src, started
+
+
+def test_the_edit_works_on_a_copy_in_the_new_workers_scratch(tmp_path):
+    """The worker may not write another worker's scratch, and isolation is
+    not loosened: the file is copied into the new worker's own scratch, the
+    brief names the copy, and the original is left alone."""
+    import hashlib
+    app, srv, src, started = _copy_app(tmp_path)
+    before = hashlib.sha256(src.read_bytes()).hexdigest()
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    assert started, "the worker was not started"
+    new_tid = started[0][0]
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{new_tid}",
+                        "market-revised.pdf")
+    assert os.path.isfile(copy), "the copy is not in the new worker's scratch"
+    assert hashlib.sha256(open(copy, "rb").read()).hexdigest() == before
+    brief = started[0][2]
+    assert "market-revised.pdf" in brief and str(src) not in brief, brief
+    # the worker edits its copy; the delivery check then compares hashes
+    open(copy, "wb").write(b"%PDF-1.4 changed heading")
+    note = app._audit_edit_result({"task_id": new_tid, "files": [copy]})
+    assert note == "", note
+    after = hashlib.sha256(open(copy, "rb").read()).hexdigest()
+    assert after != before, "the delivered file did not change"
+    assert hashlib.sha256(src.read_bytes()).hexdigest() == before, \
+        "the source moved"
+    acts = {r["action"]: r["detail"] for r in app.store.audit_list(40)}
+    assert "src=" + str(src) in acts["artefact_edit_copy"], acts
+    assert "src_unchanged=True" in acts["artefact_edit_result"], acts
+    assert "changed=True" in acts["artefact_edit_result"], acts
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "changed copy of market.pdf" in texts, texts
+    assert "original stays as it is" in texts, texts
+    srv.stop()
+
+
+def test_an_identical_copy_is_not_reported_as_a_change(tmp_path):
+    app, srv, src, started = _copy_app(tmp_path)
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    new_tid = started[0][0]
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{new_tid}",
+                        "market-revised.pdf")
+    note = app._audit_edit_result({"task_id": new_tid, "files": [copy]})
+    assert "identical to the original" in note, note
+    d = [r["detail"] for r in app.store.audit_list(40)
+         if r["action"] == "artefact_edit_result"][0]
+    assert "changed=False" in d, d
+    srv.stop()
+
+
+def test_a_source_that_is_gone_says_so_and_starts_nothing(tmp_path):
+    app, srv, src, started = _copy_app(tmp_path)
+    src.unlink()
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    srv.stop()
+    assert not started, "a worker was started with nothing to copy"
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "can't reach market.pdf" in texts, texts
+    assert "nothing has been changed" in texts, texts
+
+
+def test_a_copy_that_fails_cancels_the_task_and_says_so(tmp_path):
+    app, srv, src, started = _copy_app(tmp_path)
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    app._stage_copy = boom
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    srv.stop()
+    assert not started, "a worker started after the copy failed"
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "couldn't copy market.pdf" in texts, texts
+    assert "nothing has been changed" in texts, texts
+
+
+@pytest.fixture(autouse=True)
+def _delivered_stub_files(monkeypatch):
+    """Tests name delivered files like /tmp/market.pdf without writing them.
+    The edit route now copies the file, so one that is not there is a
+    different (and tested) case. Stub the bare /tmp ones, remove after."""
+    made = []
+    real = Solus.handle
+
+    async def handle(self, item):
+        try:
+            for r in self.store.db.execute(
+                    "SELECT files FROM tasks").fetchall():
+                for f in json.loads(r[0] or "[]"):
+                    if (isinstance(f, str) and os.path.dirname(f) == "/tmp"
+                            and not os.path.exists(f)):
+                        open(f, "wb").write(b"stub " + f.encode())
+                        made.append(f)
+        except Exception:
+            pass
+        return await real(self, item)
+
+    monkeypatch.setattr(Solus, "handle", handle)
+    yield
+    for f in made:
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
+
+
+def test_reg262_an_unrelated_ask_after_a_failed_revision_is_a_new_task(tmp_path):
+    """Live 12-10 (REG-262): a revision of a gate letter failed, and then
+    "make me a one page pdf notice about the broken window in my bedroom"
+    created a task titled and briefed as the gate letter's revision. Nothing
+    in the new ask refers to the gate letter, so the task has to carry the
+    new ask's own words and the audit row has to say which route made it."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    gate = tmp_path / "gate_letter.pdf"
+    gate.write_bytes(b"gate")
+    _he_said(app, "save that gate letter as a pdf file in your data folder",
+             now - 3000)
+    _deliver_at(app, "save that gate letter as a pdf file in your data f",
+                "save that gate letter as a pdf file in your data folder",
+                str(gate), now - 2000)
+    # the failed revision turn that came right before
+    tid = app.store.task_create(
+        "save that gate letter as a pdf file in your data f (revised)",
+        "Edit this existing file in place: " + str(gate)
+        + "\nChange only this, from the owner: make the gate letter shorter",
+        origin_msg=5)
+    app.store.task_finish(tid, "failed", "could not write the file", [])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "make me a one page pdf notice about the broken "
+                            "window in my bedroom", "message_id": 20}))
+    srv.stop()
+    assert calls, "the new ask created no task at all"
+    title, brief = calls[0]
+    assert "gate" not in title.lower() and "gate" not in brief.lower(), \
+        (title, brief)
+    assert "window" in brief.lower() and "window" in title.lower(), \
+        (title, brief)
+    rows = [r["detail"] for r in app.store.audit_list(40)]
+    assert any("route=new task from this ask" in d for d in rows), rows
+    assert not any("gate_letter" in d and "of=" in d for d in rows), rows

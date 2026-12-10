@@ -3594,6 +3594,12 @@ class Solus:
             pass
 
     async def _deliver(self, res: dict) -> None:
+        try:
+            _edit_line = self._audit_edit_result(res)
+            if _edit_line:
+                await self.tg.send(_edit_line)
+        except Exception:
+            pass
         # the parent's side of a done turn was invisible in the log for a
         # whole evening of theories: delivery announces itself
         try:
@@ -6179,7 +6185,8 @@ class Solus:
                     return None
         except Exception:
             pass
-        return self._referent_pick(text, cue)
+        self._edit_skip = ""
+        return self._referent_pick(text, cue, need_ref=True)
 
     def _resend_target(self, text: str):
         """The delivered artefact this ask wants shown again, or None.
@@ -6197,7 +6204,7 @@ class Solus:
             return None
         return self._referent_pick(text, (m.group(0) or "").lower())
 
-    def _referent_pick(self, text: str, cue: str):
+    def _referent_pick(self, text: str, cue: str, need_ref: bool = False):
         """Which file the ask means - ours or his - and why.
 
         Returns kind "file" with the row (None when the file is his), the
@@ -6299,6 +6306,17 @@ class Solus:
         # newest thing is the referent - unless more than one arrived since
         # he last spoke, and then the turn asks instead of picking one
         # (main 12-10)
+        if need_ref and not best_score and not (_PRONOUN_REF.search(text)
+                             or _REFERS_BACK.search(text)):
+            # REG-262: this fallback is for an ask that POINTS at something
+            # ("fix that", "make it shorter"). A cue word alone ("make me a
+            # one page pdf notice about ...") points at nothing, and taking
+            # the last delivery for it ran the previous turn's brief again
+            # under a new ask. No topic word, no pronoun, no file named: it
+            # is a new ask (main 12-10)
+            self._edit_skip = ("no topic word, pronoun or file named: "
+                               "a new ask, not an edit")
+            return None
         cands = sorted(items, key=lambda it: it["ts"], reverse=True)
         # the rule a person would state is "what I was handed since my last
         # message", so that decides. A time window would misjudge the case it
@@ -7772,7 +7790,17 @@ class Solus:
             await self._send_and_record(out, reply_to=mid, path="rule")
             self.trace("standing_rule_stored", id=rid, text=text[:60])
             return True
+        self._edit_skip = ""
         _edit = self._edit_target(text) if isinstance(text, str) else None
+        if _edit is None and self._edit_skip:
+            try:
+                self.store.audit_add(
+                    "front", "artefact_edit_route",
+                    "ask=" + str(text)[:80] + " cue="
+                    + self._edit_cue(text) + " side=none route=new task "
+                    "from this ask why=" + self._edit_skip)
+            except Exception:
+                pass
         if _edit and _edit["kind"] == "missing":
             _edit["verb"] = "edit"
             await self._say_missing(_edit, text, item)
@@ -7807,22 +7835,57 @@ class Solus:
             # rather than answering from its own text (main 12-10)
             _row, _path = _edit["row"], _edit["path"]
             mid = item.get("message_id")
-            brief = ("Edit this existing file in place: " + str(_path) + "\n"
+            _stem, _ext = os.path.splitext(os.path.basename(str(_path)))
+            _copy = f"{_stem}-revised{_ext}"
+            if not (os.path.isfile(str(_path))
+                    and os.access(str(_path), os.R_OK)):
+                # nothing to copy: say so and stop, never start a worker to
+                # create a file out of the brief
+                out = (f"I can't reach {os.path.basename(str(_path))} to "
+                       "make a changed copy of it, so nothing has been "
+                       "changed.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="edit_copy_failed")
+                self._react_pick(mid, reacts.UNCLEAR)
+                _edit["why"] += ", source not readable"
+                self._record_edit_route(text, _edit)
+                return True
+            brief = ("Your working directory holds a copy of the file to "
+                     "change: " + _copy + "\n"
                      "Change only this, from the owner: "
                      + text.strip() + "\n"
-                     "Do not rebuild the document and do not write a new "
-                     "one. Open that file, make the named change, save it, "
-                     "and report what changed. Everything else in it stays "
-                     "as it is. If that file is not there, say so and stop: "
-                     "do not create it and do not write a replacement.")
+                     "Edit that copy in place. Do not rebuild the document "
+                     "and do not write a new one. Open it, make the named "
+                     "change, save it, and report what changed. Everything "
+                     "else in it stays as it is. If that file is not there, "
+                     "say so and stop: do not create it and do not write a "
+                     "replacement.")
             _base = (str(_row["title"]) if _row is not None
                      else os.path.basename(str(_path)))
             _title = (_base if _base.endswith("(revised)")
                       else _base[:50] + " (revised)")
             try:
-                await self.delegate(_title, brief, origin=mid)
+                await self.delegate(_title, brief, origin=mid,
+                                    seed=(str(_path), _copy))
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self._react_pick(mid, reacts.work_group(_title))
+                _edit["why"] += ", worked on a copy"
+                self._record_edit_route(text, _edit)
+                await self._send_and_record(
+                    "Working on a changed copy of "
+                    + os.path.basename(str(_path)) + ". The original stays "
+                    "as it is.", reply_to=mid, path="edit_copy_note")
+            except _StageError as e:
+                self.trace("artefact_edit_copy_failed", error=str(e)[:80])
+                out = ("I couldn't copy " + os.path.basename(str(_path))
+                       + " to work on, so nothing has been changed.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="edit_copy_failed")
+                _edit["why"] += ", copy failed"
                 self._record_edit_route(text, _edit)
             except Exception as e:  # noqa: BLE001
                 self.trace("artefact_edit_failed", error=str(e)[:80])
@@ -12279,7 +12342,8 @@ class Solus:
                        max_steps: int | None = None,
                        timeout: float | None = None,
                        toolsets=None,
-                       model: str | None = None) -> int:
+                       model: str | None = None,
+                       seed=None) -> int:
         """origin is the owner's message this task answers; schedule and
         watch tasks have none, so they never quote a stale message.
         One message makes one task: a second delegate call for the same
@@ -12349,9 +12413,93 @@ class Solus:
             # worse than the duplicate it would prevent
             self.__dict__.setdefault("_origin_ask", {})[origin] = title
         self.trace("task_origin", id=task_id, origin=origin)
+        if seed is not None:
+            # a file the worker must change is copied into the worker's own
+            # scratch before it starts: isolation denies a write to another
+            # worker's scratch and is not loosened for this (main 12-10)
+            try:
+                self._stage_copy(task_id, seed[0], seed[1])
+            except Exception as e:  # noqa: BLE001
+                try:
+                    self.store.task_finish(task_id, "cancelled",
+                                           "could not stage the file", [])
+                except Exception:
+                    pass
+                raise _StageError(str(e)) from e
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
         return task_id
+
+    @staticmethod
+    def _sha(path: str) -> str:
+        import hashlib
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def _stage_copy(self, task_id: int, src: str, dest_name: str) -> None:
+        """Copy src into the new task's own scratch, and record the hashes.
+
+        The source is never touched. The record carries source, destination
+        and the hash before and after the copy, so a later check can say
+        whether the source moved and whether the delivered file differs
+        (main 12-10)."""
+        import shutil
+        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        os.makedirs(scratch, exist_ok=True)
+        dst = os.path.join(scratch, dest_name)
+        before = self._sha(src)
+        shutil.copyfile(src, dst)
+        after = self._sha(dst)
+        if before != after:
+            raise OSError("the copy does not match its source")
+        self.store.kv_set(f"edit_copy:{task_id}", json.dumps(
+            {"src": src, "src_hash": before, "dst": dst,
+             "dst_hash": after}))
+        self.store.audit_add(
+            "front", "artefact_edit_copy",
+            f"src={src} dst={dst} src_hash={before[:16]} "
+            f"copy_hash={after[:16]} task={task_id}")
+
+    def _audit_edit_result(self, res: dict) -> str:
+        """When a copied-for-edit task delivers: did the file change, and
+        is the source as it was. Returns a line to tell him when the copy
+        came back identical, else ''."""
+        tid = res.get("task_id")
+        try:
+            rec = json.loads(self.store.kv_get(f"edit_copy:{tid}", "") or "null")
+        except ValueError:
+            rec = None
+        if not isinstance(rec, dict):
+            return ""
+        name = os.path.basename(rec["dst"])
+        got = next((f for f in (res.get("files") or [])
+                    if os.path.basename(str(f)) == name
+                    and os.path.exists(str(f))), None)
+        if got is None and os.path.exists(rec["dst"]):
+            got = rec["dst"]
+        try:
+            after = self._sha(got) if got else ""
+            src_now = self._sha(rec["src"]) if os.path.exists(
+                rec["src"]) else ""
+        except OSError:
+            after, src_now = "", ""
+        changed = bool(after) and after != rec["dst_hash"]
+        self.store.audit_add(
+            "front", "artefact_edit_result",
+            f"src={rec['src']} src_unchanged="
+            f"{src_now == rec['src_hash']} copy_hash_before="
+            f"{rec['dst_hash'][:16]} copy_hash_after={after[:16]} "
+            f"changed={changed} task={tid}")
+        if after and not changed:
+            return ("The copy came back identical to the original, so no "
+                    "change was made.")
+        if not after:
+            return ("The changed copy did not come back, so nothing was "
+                    "changed.")
+        return ""
 
     async def _delegate_group(self, args: dict) -> str:
         """Benchmark B4: 2-6 sibling tasks on one goal, sharing a kv
@@ -16096,6 +16244,10 @@ _EDIT_TOGETHER_S = 900
 # a held which-file offer is good for this long: a "yes" hours later must
 # not resolve to a file he has forgotten being offered
 _PENDING_TTL_S = 1800
+
+
+class _StageError(Exception):
+    """A file could not be copied into the new worker's scratch."""
 
 # an ask that PRODUCES something he keeps: the reply to it is an inline
 # artefact, marked when the front writes it, so a long explanation is never
