@@ -112,6 +112,13 @@ def _clock(v):
     return h * 60 + mi
 
 
+def _hm(mins):
+    """A duration for a reader: 2h 15m."""
+    if mins is None:
+        return "an unstated time"
+    return f"{int(mins) // 60}h {int(mins) % 60:02d}m"
+
+
 def _hhm(mins):
     return f"{int(mins) // 60:02d}:{int(mins) % 60:02d}"
 
@@ -342,18 +349,24 @@ class Row:
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
                  "date", "derived", "span", "unverified",
                  "source_url", "source_hash", "stated_duration", "stripped",
-                 "derived_basis", "fare_from")
+                 "derived_basis", "fare_from", "stops")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
                  fare_source="", date="", unattributed=False, span="",
                  unverified=None, source_url="", source_hash="",
                  derived=None, stated_duration=None, stripped=None,
-                 derived_basis=None, fare_from=False):
+                 derived_basis=None, fare_from=False, stops=None):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
         self.airline = str(airline or "").strip()
         self.fare = _paise(fare) if fare not in (None, "") else None
+        # the stops the page stated for this row, or None when it stated
+        # none: the set check needs it and nothing else may invent it
+        try:
+            self.stops = int(stops) if stops not in (None, "") else None
+        except (TypeError, ValueError):
+            self.stops = None
         # the page wrote this fare as a starting price, so the cell says so
         self.fare_from = bool(fare_from) or _fare_from(fare)
         self.fare_source = str(fare_source or "").strip()
@@ -442,7 +455,8 @@ class Row:
                 stated_duration=d.get("stated_duration"),
                 stripped=d.get("stripped"),
                 derived_basis=d.get("derived_basis"),
-                fare_from=bool(d.get("fare_from")))
+                fare_from=bool(d.get("fare_from")),
+                stops=d.get("stops"))
         f = d.get("fare")
         if f in (None, ""):
             r.fare = None
@@ -466,6 +480,7 @@ class Row:
         return {"dep": self.dep, "arr": self.arr, "flight": self.flight,
                 "airline": self.airline, "fare": self.fare,
                 "fare_from": bool(getattr(self, "fare_from", False)),
+                "stops": getattr(self, "stops", None),
                 "fare_source": self.fare_source, "date": self.date,
                 "unattributed": self.unattributed,
                 "derived": sorted(self.derived), "span": self.span,
@@ -729,7 +744,7 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
         _stated = _dval
     return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,
                airline=raw.get("airline") or "", fare=fare,
-               fare_from=_fare_from(fare),
+               fare_from=_fare_from(fare), stops=raw.get("stops"),
                fare_source=src, date=raw.get("date") or "",
                span=span, source_url=raw.get("source_url") or "",
                source_hash=raw.get("source_hash") or "",
@@ -984,7 +999,78 @@ def strip_note(rows):
     return f"The {what} is not shown: {said}."
 
 
-def checked_close(rows):
+# the contradictions this run refuses, as a closed list. A page that
+# disagrees with itself in a way that is fine must still build, so the list
+# is closed on purpose and every refusal names the rule that fired: a wrong
+# refusal then reads as a wrong refusal, not as "the page was inconsistent"
+# (main 12-10, AR26)
+SET_RULES = (
+    "the same flight number with different times in one set",
+    "a non-stop row slower than a stopped one on the same route",
+    "a stated duration that contradicts the row's own times",
+)
+
+
+def _set_rule(n: int, text: str) -> Problem:
+    return Problem(f"[{SET_RULES[n]}] {text}", check="set", field="row")
+
+
+def check_set(rows) -> list:
+    """Contradictions across the assembled row set, after the per-row checks.
+
+    Every row can be individually faithful to its page and the set still be
+    nonsense: cleartrip's route schedule said Non-Stop on every row, ran
+    4h45m to 10h30m on a two-hour route, and listed 6E-819 three times at
+    01:10 with three different arrivals, and the document printed all of it
+    under a vouching sentence (live 12-10, AR26). That is why the check is
+    over the set: no per-row check could have caught it.
+    """
+    out = []
+    rows = [r for r in (rows or [])]
+    by_flight = {}
+    for r in rows:
+        fl = str(getattr(r, "flight", "") or "").strip()
+        if fl:
+            by_flight.setdefault(fl, []).append(r)
+    for fl, group in by_flight.items():
+        if len(group) < 2:
+            continue
+        deps = sorted({r.dep for r in group if r.dep is not None})
+        arrs = sorted({r.arr for r in group if r.arr is not None})
+        if len(deps) > 1 or len(arrs) > 1:
+            shown = ", ".join(
+                f"{_hhm(r.dep) if r.dep is not None else '--'} to "
+                f"{_hhm(r.arr) if r.arr is not None else '--'}"
+                for r in group[:3])
+            out.append(_set_rule(
+                0, f"{fl} is listed {len(group)} times with different times "
+                   f"({shown}); one flight number is one flight"))
+    nonstop = [r for r in rows
+               if getattr(r, "stops", None) == 0 and r.duration is not None]
+    stopped = [r for r in rows
+               if isinstance(getattr(r, "stops", None), int)
+               and r.stops > 0 and r.duration is not None]
+    if nonstop and stopped:
+        best = min(r.duration for r in stopped)
+        for r in nonstop:
+            if r.duration > best:
+                out.append(_set_rule(
+                    1, f"{r.flight or 'a row'} is labelled non-stop and "
+                       f"takes {_hm(r.duration)} where a row with stops "
+                       f"takes {_hm(best)} on the same route"))
+    for r in rows:
+        stated = getattr(r, "stated_duration", None)
+        if stated is None or r.duration is None:
+            continue
+        sm = _duration_minutes(stated)
+        if sm is not None and abs(sm - r.duration) > 5:
+            out.append(_set_rule(
+                2, f"{r.flight or 'a row'} says {stated} and its own times "
+                   f"{_hhm(r.dep)} to {_hhm(r.arr)} are {_hm(r.duration)}"))
+    return out
+
+
+def checked_close(rows, set_checked=False):
     """The sentence about what the table does not claim, built from the
     cells' own state.
 
@@ -1021,6 +1107,13 @@ def checked_close(rows):
         return (f"The {what} above {'is' if len(named) == 1 else 'are'} "
                 "checked against the pages cited.")
     if not derived:
+        if set_checked:
+            # the sentence covers exactly the checks that ran: the per-row
+            # page checks and the set check, and nothing else (live 12-10,
+            # AR26: "everything above is checked" sat over a set that
+            # contradicted itself)
+            return ("Everything above is checked against the pages it cites, "
+                    "and the rows agree with each other.")
         return "Everything above is checked against the pages it cites."
     held = ("The flight number and the times above are checked against the "
             "pages cited.")

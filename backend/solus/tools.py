@@ -2298,7 +2298,7 @@ def _resolve_cited_page(ctx, src: str) -> tuple:
 _ROW_KEYS = frozenset(("dep", "arr", "flight", "airline", "fare",
                        "fare_source", "date", "span", "source", "source_url",
                        "source_hash", "unattributed", "derived", "unverified",
-                       "duration"))
+                       "duration", "stops"))
 
 
 def _as_reject(row, date, **marks) -> dict:
@@ -3149,7 +3149,7 @@ def _left_out_note(recs, acc=None, ask: str = "") -> str:
     was closed by "everything above is checked against the pages it cites")."""
     recs = list(recs or [])
     from .rows import checked_close as _checked_close
-    close = _checked_close(acc or [])
+    close = _checked_close(acc or [], set_checked=bool(acc))
     if not recs:
         return ""
     n = len(recs)
@@ -3478,6 +3478,11 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                          "airline": r.get("airline"),
                          "fare": r.get("fare") or None,
                          "duration": r.get("duration"),
+                         # the page's own stop count travels with the row:
+                         # the set check reads it, and a field this rebuild
+                         # drops is a field nothing downstream can check
+                         # (live 12-10, AR26)
+                         "stops": r.get("stops"),
                          "stripped": _strip,
                          "fare_source": r.get("fare_source") or "",
                          "date": r.get("date") or date,
@@ -3610,6 +3615,26 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         store.kv_set(f"doc_cite:{tid}", json.dumps(_keep_cite[:8]))
     except Exception:
         pass
+    # the set check runs after every per-row check, because each row can be
+    # faithful to its page and the set still be nonsense: a page that lists
+    # one flight number three times at three arrivals, or calls a ten-hour
+    # row non-stop where a two-hour row has stops, is refused whole rather
+    # than printed under a vouching sentence (live 12-10, AR26)
+    _setprob = _rowsmod.check_set(acc) if acc else []
+    if _setprob:
+        try:
+            store.kv_set(f"rows_set:{tid}",
+                         json.dumps([str(p) for p in _setprob[:6]]))
+            ctx.trace("rows_set_refused", id=tid, n=len(_setprob),
+                      rules=sorted({p.check for p in _setprob}),
+                      first=str(_setprob[0])[:200])
+        except Exception:
+            pass
+        _said = " ".join(str(p) for p in _setprob[:2])
+        return ("error: the rows from this page contradict each other, so "
+                f"nothing was built from it. {_said}. Read a page that agrees "
+                "with itself for this route, or report that the page "
+                "contradicts itself and what it says.")
     if acc:
         out = _rowsmod.render_body(acc)
         # one split decides what the reader sees: a sentence about what the
@@ -3617,7 +3642,8 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         # did not include goes to the record (live 12-10, AR25)
         _notes = [n for n in (_rowsmod.strip_note(acc),
                               _missing_fields_note(ctx, acc),
-                              _rowsmod.checked_close(acc),
+                              _rowsmod.checked_close(acc,
+                                                     set_checked=bool(acc)),
                               _left_out_note(_rejrec, acc, _ask_phrase(ctx)),
                               _fare_choice_note(_fare_notes, len(acc)),
                               _missing_flights_note(acc, ctx))

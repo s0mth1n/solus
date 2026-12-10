@@ -10326,19 +10326,24 @@ def test_a_stated_duration_is_read_and_beats_the_computed_one(tmp_path):
     tid = ctx.store.task_create("Flights", "flights as a pdf")
     ctx.task_id = tid
     url = "https://x.test/p"
-    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 1h 50m Rs 6,965")
+    # AR26: a stated duration is the page's own reading of the same flight,
+    # so it wins - but only inside the set check's tolerance. A stated
+    # duration that contradicts the row's own times is a contradiction and
+    # refuses the set (pinned by the next test), so this pair differs by the
+    # minute a page's rounding accounts for
+    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 2h 08m Rs 6,965")
     tools._doc_rows_state(
         ctx, "", [url],
         rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
                "airline": "IndiGo", "fare": "6,965", "fare_source": "x.test",
-               "duration": "1h 50m",
-               "span": "6E 2375 07:25 09:35 1h 50m Rs 6,965",
+               "duration": "2h 08m",
+               "span": "6E 2375 07:25 09:35 2h 08m Rs 6,965",
                "source": url}])
     held = [R.Row.from_dict(r)
             for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
-    assert held and held[0].stated_duration == 110, held
-    assert R._cell_values(held[0])["duration"] == "1h 50m"
-    # the row's own times say 2h 10m; the page's 1h 50m is what is printed
+    assert held and held[0].stated_duration == 128, held
+    assert R._cell_values(held[0])["duration"] == "2h 08m"
+    # the row's own times say 2h 10m; the page's 2h 08m is what is printed
     assert held[0].duration == 130
 
 
@@ -11417,3 +11422,99 @@ def test_a_fare_the_parser_cannot_read_is_refused_not_a_crash(tmp_path,
         assert "no fare to print" in str(e), e
     else:
         raise AssertionError("_money(None) did not refuse")
+
+
+def test_a_set_that_contradicts_itself_is_refused_whole(tmp_path):
+    """AR26: every row was individually faithful to cleartrip's page, and
+    the page contradicted itself - 6E-819 three times at 01:10 with three
+    arrivals, every row Non-Stop while durations ran 4h45m to 10h30m on a
+    two-hour route. The document printed all of it under "Everything above
+    is checked". The set is checked after the rows, and a contradiction
+    refuses the build with the rule that fired named."""
+    from solus import rows as R
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    page = ("6E 819 01:10 05:10 Non Stop\n"
+            "6E 819 01:10 11:35 Non Stop\n"
+            "6E 636 04:30 06:40 Non Stop")
+    tools._page_text_put(ctx, url, page)
+    out = tools._doc_rows_state(ctx, "", [url], rows=[
+        {"dep": "01:10", "arr": "05:10", "flight": "6E 819",
+         "airline": "IndiGo", "fare": "7,219", "fare_source": url,
+         "stops": 0, "span": "6E 819 01:10 05:10 Non Stop", "source": url},
+        {"dep": "01:10", "arr": "11:35", "flight": "6E 819",
+         "airline": "IndiGo", "fare": "7,996", "fare_source": url,
+         "stops": 0, "span": "6E 819 01:10 11:35 Non Stop", "source": url},
+        {"dep": "04:30", "arr": "06:40", "flight": "6E 636",
+         "airline": "IndiGo", "fare": "7,400", "fare_source": url,
+         "stops": 0, "span": "6E 636 04:30 06:40 Non Stop", "source": url}])
+    assert str(out).startswith("error:"), out
+    assert R.SET_RULES[0] in str(out), out       # the rule that fired
+    assert "6E 819" in str(out), out
+    assert "nothing was built" in str(out), out
+    rec = json.loads(ctx.store.kv_get(f"rows_set:{tid}") or "[]")
+    assert any(R.SET_RULES[0] in r for r in rec), rec
+    # nothing was stored as the document's rows, so nothing can be delivered
+    assert (ctx.store.kv_get(f"doc_rows:{tid}") or "") == "", \
+        ctx.store.kv_get(f"doc_rows:{tid}")
+
+
+def test_a_non_stop_row_slower_than_a_stopped_one_is_refused(tmp_path):
+    """The second rule on the closed list: a non-stop row cannot take longer
+    than a row with stops on the same route."""
+    from solus import rows as R
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url,
+                         "6E 101 01:10 03:20 1 stop\n"
+                         "6E 202 04:30 14:55 Non Stop")
+    out = tools._doc_rows_state(ctx, "", [url], rows=[
+        {"dep": "01:10", "arr": "03:20", "flight": "6E 101",
+         "airline": "IndiGo", "fare": "7,219", "fare_source": url,
+         "stops": 1, "span": "6E 101 01:10 03:20 1 stop", "source": url},
+        {"dep": "04:30", "arr": "14:55", "flight": "6E 202",
+         "airline": "IndiGo", "fare": "7,996", "fare_source": url,
+         "stops": 0, "span": "6E 202 04:30 14:55 Non Stop", "source": url}])
+    assert str(out).startswith("error:"), out
+    assert R.SET_RULES[1] in str(out), out
+    assert "non-stop" in str(out), out
+
+
+def test_a_page_that_disagrees_with_itself_in_other_ways_still_builds(tmp_path):
+    """The list is closed on purpose: two rows with different fares for
+    different flights, or a page whose times differ from each other in ways
+    that are not contradictions, must still build. A check that refuses
+    every inconsistent page refuses the internet."""
+    from solus import rows as R
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url,
+                         "6E 101 01:10 03:20 Rs 7,219\n"
+                         "6E 202 04:30 06:40 Rs 7,996")
+    out = tools._doc_rows_state(ctx, "", [url], rows=[
+        {"dep": "01:10", "arr": "03:20", "flight": "6E 101",
+         "airline": "IndiGo", "fare": "7,219", "fare_source": url,
+         "span": "6E 101 01:10 03:20 Rs 7,219", "source": url},
+        {"dep": "04:30", "arr": "06:40", "flight": "6E 202",
+         "airline": "IndiGo", "fare": "7,996", "fare_source": url,
+         "span": "6E 202 04:30 06:40 Rs 7,996", "source": url}])
+    assert not str(out).startswith("error:"), out
+    assert "6E 101" in str(out) and "6E 202" in str(out), out
+    # the vouching sentence covers the checks that ran: a document whose
+    # rows passed the set check says so, and one whose rows did not is never
+    # built at all (pinned by the refused test above)
+    assert "the rows agree with each other" in str(
+        R.checked_close([R.Row(dep="01:10", arr="03:20", flight="6E 101",
+                               span="x")], set_checked=True))
+    assert "the rows agree with each other" not in str(
+        R.checked_close([R.Row(dep="01:10", arr="03:20", flight="6E 101",
+                               span="x")]))
