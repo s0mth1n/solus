@@ -136,6 +136,70 @@ def _money(paise):
     return f"Rs {whole:,}" if rem == 0 else f"Rs {whole:,}.{rem:02d}"
 
 
+class Problem(str):
+    """A reason a row was not accepted, carrying which fact failed.
+
+    Three facts about a citation are different facts and point at different
+    fixes: the row cites more than one page (structure), the page it cites
+    was never fetched by this run (provenance), and a value in the row is
+    not in that page's stored text (evidence). Read as one string they
+    collapse into the last one, and the model then repairs the wrong thing -
+    told a flight was not in the text it came from when the deeper fact was
+    that the page had never been opened (live 12-10).
+
+    A Problem is a str, so every existing reader of a reason still reads it;
+    it also names its check and its field, so no later reader has to work
+    either one out from the wording.
+    """
+
+    __slots__ = ("check", "field", "layer")
+
+    def __new__(cls, text, check="shape", field="row", layer=""):
+        self = super().__new__(cls, text)
+        self.check = str(check)
+        self.field = str(field)
+        # where the fact was established: the page the row cites, or the span
+        # the row quotes. Both can fail on the same field, and the page is
+        # the one a reader can act on
+        self.layer = str(layer)
+        return self
+
+
+def _on_page(hay, field, value):
+    """Whether this value appears in the page's stored text, in any of the
+    forms a page writes it. A page that says 7:40 AM and a row that says
+    07:40 are the same fact, and so are 6E2174 and 6E 2174: the check asks
+    whether the page carries the value, not whether it spells it the way we
+    do."""
+    if value in (None, ""):
+        return True
+    if field in ("dep", "arr"):
+        mins = value if isinstance(value, int) else _clock(value)
+        if mins is None:
+            return True
+        h, m = divmod(int(mins), 60)
+        low = hay.lower()
+        forms = [f"{h:02d}:{m:02d}", f"{h}:{m:02d}"]
+        twelve = h % 12 or 12
+        for suffix in ("am", "pm"):
+            forms.append(f"{twelve}:{m:02d} {suffix}")
+            forms.append(f"{twelve}:{m:02d}{suffix}")
+            forms.append(f"{twelve}:{m:02d} {suffix}.m.")
+        return any(f in low for f in forms)
+    if field == "fare":
+        paise = value if isinstance(value, int) else _paise(value)
+        if paise is None:
+            return True
+        want = re.sub(r"\D", "", _money(paise))
+        return bool(want) and want in re.sub(r"\D", "", hay)
+    if field == "flight":
+        want = re.sub(r"[^A-Z0-9]", "", str(value).upper())
+        return bool(want) and want in re.sub(r"[^A-Z0-9]", "",
+                                             hay.upper())
+    want = re.sub(r"\s+", " ", str(value)).strip().lower()
+    return bool(want) and want in re.sub(r"\s+", " ", hay).lower()
+
+
 class Row:
     """One flight row, as data. Every field is optional; a field that was
     not sourced says so, and nothing downstream can invent one."""
@@ -240,84 +304,135 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
     for key in ("dep", "arr", "fare", "flight", "airline"):
         v = raw.get(key)
         if v not in (None, "") and _TWO_VALUES.search(str(v)):
-            problems.append(f"the {key} cell holds two values ({v}): a "
-                            "cell holds one")
+            problems.append(Problem(
+                f"the {key} cell holds two values ({v}): a cell holds one",
+                check="shape", field=key))
     dep, arr = _clock(raw.get("dep")), _clock(raw.get("arr"))
     if raw.get("dep") not in (None, "") and dep is None:
-        problems.append(f"the departure {raw.get('dep')!r} is not one time")
+        problems.append(Problem(
+            f"the departure {raw.get('dep')!r} is not one time",
+            check="shape", field="dep"))
     if raw.get("arr") not in (None, "") and arr is None:
-        problems.append(f"the arrival {raw.get('arr')!r} is not one time")
+        problems.append(Problem(
+            f"the arrival {raw.get('arr')!r} is not one time",
+            check="shape", field="arr"))
     if dep is not None and arr is not None:
         span = (arr - dep) % 1440
         if span == 0 or span > 12 * 60:
-            problems.append(f"{_hhm(dep)} to {_hhm(arr)} is not a flight")
+            problems.append(Problem(
+                f"{_hhm(dep)} to {_hhm(arr)} is not a flight",
+                check="shape", field="arr"))
     flight = str(raw.get("flight") or "").strip().upper().replace("-", " ")
     known = codes if codes is not None else _AIRLINES
     if flight:
         m = _FLIGHT.fullmatch(flight)
         if m and m.group(1) not in known:
-            problems.append(f"{flight} is not an airline code any schedule "
-                            "uses")
+            problems.append(Problem(
+                f"{flight} is not an airline code any schedule uses",
+                check="shape", field="flight"))
         elif not m and _FLIGHT3.fullmatch(flight):
-            problems.append(f"{flight} is not an airline code any schedule "
-                            "uses")
+            problems.append(Problem(
+                f"{flight} is not an airline code any schedule uses",
+                check="shape", field="flight"))
     fare = raw.get("fare")
     if fare not in (None, ""):
         fare_i = _paise(fare)
         if fare_i is None:
-            problems.append(f"the fare {fare!r} is not one number")
+            problems.append(Problem(f"the fare {fare!r} is not one number",
+                                    check="shape", field="fare"))
         elif fare_i <= 0:
-            problems.append("a fare of zero is not a fare")
+            problems.append(Problem("a fare of zero is not a fare",
+                                    check="shape", field="fare"))
     # REG-89 (live 12-10): eight rows reached the store with no flight and
     # no carrier, holding only two numbers each. A row that cannot say what
     # it is about is not a row, and a check that only asks whether a field
     # is obviously wrong lets one through. This asks what the row can
     # identify, which is the property the document needs.
     if not flight and not str(raw.get("airline") or "").strip():
-        problems.append("the row names neither a flight nor an airline, so "
-                        "it does not identify one")
+        problems.append(Problem(
+            "the row names neither a flight nor an airline, so it does not "
+            "identify one", check="shape", field="row"))
     # a value that does not appear in the span it claims was not read from
     # that span, and a row whose flight and times cannot be found together in
     # the page text is the pairing REG-88 keeps producing: two flights at the
     # same minute, one fare each, every field individually plausible
     span = str(raw.get("span") or "").strip()
+    page = (re.sub(r"\s+", " ", str(span_text))
+            if span_text is not None else "")
+    url = str(raw.get("source_url") or "").strip()
+    # the evidence check: every field in the row must be in the stored text
+    # of the one page it cites. A field that is on some other page is a value
+    # the row cannot show came from the page it names, and the model has to
+    # be told which field, because "the row is not in the page" sends it back
+    # to re-quote a row whose only wrong part was one cell (live 12-10)
+    page_failed = set()
+    if page.strip():
+        # the airline name is a label for the designator, and a page that
+        # carries the designator carries the flight: a page showing "6E 2375"
+        # and no logo text is not missing anything. So the name is checked
+        # only when the row has no code to identify itself with, which is
+        # when the name is the only thing that says what the row is about.
+        _checks = [("flight", flight), ("dep", dep), ("arr", arr),
+                   ("fare", fare)]
+        if not flight:
+            _checks.append(("airline", str(raw.get("airline") or "").strip()))
+        for field, value in _checks:
+            if value in (None, ""):
+                continue
+            if _on_page(page, field, value):
+                continue
+            page_failed.add(field)
+            if field in ("dep", "arr"):
+                shown = _hhm(value)
+            elif field == "fare":
+                shown = _money(_paise(value))
+            else:
+                shown = str(value)
+            problems.append(Problem(
+                f"the {field} {shown} is not in the page this row cites"
+                + (f" ({url})" if url else "")
+                + ", so that field was not read from the page it names",
+                check="evidence", field=field, layer="page"))
     if span and span_text is not None:
         # the only check that can establish a span came from the page: the
         # span must appear in the stored text, character for character. A
         # span that is well formed, carries the right flight number and the
         # right times can still be invented, and every check that reads it
         # would pass it (live 12-10)
-        hay = re.sub(r"\s+", " ", str(span_text or ""))
         needle = re.sub(r"\s+", " ", span)
-        if not hay.strip():
-            problems.append("the page this row came from is not held, so its "
-                            "span cannot be checked")
-        elif needle not in hay:
-            problems.append("the span is not in the text this run read from "
-                            "the page it names")
+        if not page.strip():
+            problems.append(Problem(
+                "the page this row came from is not held, so its span cannot "
+                "be checked", check="provenance", field="source"))
+        elif needle not in page:
+            problems.append(Problem(
+                "the span is not in the text this run read from the page it "
+                "names", check="evidence", field="source"))
     if span:
         for field, value in (("dep", dep), ("arr", arr),
                              ("flight", flight)):
-            if value in (None, ""):
+            if value in (None, "") or field in page_failed:
                 continue
             shown = (_hhm(value) if field in ("dep", "arr")
                      else str(value))
             if shown not in span:
-                problems.append(
+                problems.append(Problem(
                     f"the {field} {shown} is not in the text this row came "
-                    "from, so the row's own fields were not read together")
-        if fare not in (None, ""):
+                    "from, so the row's own fields were not read together",
+                    check="evidence", field=field))
+        if fare not in (None, "") and "fare" not in page_failed:
             digits = re.sub(r"\D", "", span)
             want = re.sub(r"\D", "", _money(_paise(fare)))
             if want and want not in digits:
-                problems.append(
+                problems.append(Problem(
                     f"the fare {_money(_paise(fare))} is not in the text this "
-                    "row came from")
+                    "row came from", check="evidence", field="fare"))
     src = str(raw.get("fare_source") or "").strip()
     if src and cited and not any(src.lower() in c.lower()
                                  or c.lower() in src.lower() for c in cited):
-        problems.append(f"the fare is attributed to {src}, which the "
-                        "document does not cite")
+        problems.append(Problem(
+            f"the fare is attributed to {src}, which the document does not "
+            "cite", check="provenance", field="fare"))
     if problems:
         return None, problems
     return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,

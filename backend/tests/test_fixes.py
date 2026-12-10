@@ -9794,3 +9794,118 @@ def test_every_rejection_fits_on_a_line_you_can_read():
                            "fix": r["fix"]})
         assert len(line) < 1400, len(line)
         assert r["flight"] in line and r["field"] in line
+
+
+def _rej_of(tmp_path, rows, page=None, url="https://x.test/p", extra_pages=()):
+    """The rejection records a build leaves for these proposed rows."""
+    import json
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi as a pdf")
+    ctx.task_id = tid
+    for u, txt in list(extra_pages) + ([(url, page)] if page else []):
+        tools._page_text_put(ctx, u, txt)
+    tools._doc_rows_state(ctx, "", [url], rows=rows)
+    return json.loads(ctx.store.kv_get(f"rows_rejected:{tid}") or "[]")
+
+
+def test_one_row_citing_two_pages_is_a_structure_fact(tmp_path):
+    """B-35: a row that borrowed a field from a second page has to be split.
+    Told "the value is not in the page", the model re-quotes a row that
+    cannot be re-quoted into being one page."""
+    a = "https://x.test/a"
+    b = "https://x.test/b"
+    recs = _rej_of(tmp_path,
+                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                     "airline": "IndiGo", "fare": "6,965",
+                     "span": "6E 2375 07:25 09:35 6,965",
+                     "source": [a, b]}],
+                   page="6E 2375 07:25 09:35 6,965", url=a)
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["kind"] == "structure", r
+    assert a in r["why"][0] and b in r["why"][0], r
+    assert "one page per row" in r["check"], r
+    assert "split" in r["fix"], r
+    # the row it is about is named, not just its position
+    assert r["flight"] == "6E 2375" and r["dep"] == "07:25", r
+
+
+def test_a_page_the_run_never_fetched_is_a_provenance_fact(tmp_path):
+    """B-35: the row's page was never opened by this run. The fix is to fetch
+    it, and the sentence has to say the URL and say that much."""
+    recs = _rej_of(tmp_path,
+                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                     "airline": "IndiGo", "fare": "6,965",
+                     "span": "6E 2375 07:25 09:35 6,965",
+                     "source": "https://x.test/never"}],
+                   page=None)
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["kind"] == "provenance", r
+    assert "never fetched" in r["why"][0], r
+    assert "https://x.test/never" in r["why"][0], r
+    assert "fetch" in r["fix"], r
+
+
+def test_a_field_off_the_cited_page_is_an_evidence_fact_that_names_it(
+        tmp_path):
+    """B-35: the fare is not on the page the row cites, and the row has to be
+    told which field, not that the whole row is wrong."""
+    page = "6E 2375 07:25 09:35 Rs 4,999"
+    recs = _rej_of(tmp_path,
+                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                     "airline": "IndiGo", "fare": "6,965",
+                     "span": "6E 2375 07:25 09:35",
+                     "source": "https://x.test/p"}],
+                   page=page)
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["kind"] == "evidence", r
+    assert r["field"] == "fare", r
+    assert "6,965" in r["why"][0], r
+    assert "https://x.test/p" in r["why"][0], r
+
+
+def test_the_three_facts_never_read_the_same(tmp_path):
+    """B-35: structure, provenance and evidence are three facts with three
+    fixes. Two of them reading as the third is how 653750c sent the model to
+    repair the wrong one."""
+    page = "6E 2375 07:25 09:35 Rs 4,999"
+    a = "https://x.test/a"
+    b = "https://x.test/b"
+    row = {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+           "airline": "IndiGo", "fare": "6,965",
+           "span": "6E 2375 07:25 09:35"}
+    structure = _rej_of(tmp_path / "s", [dict(row, source=[a, b])],
+                        page=page, url=a)[0]
+    provenance = _rej_of(tmp_path / "p",
+                         [dict(row, source="https://x.test/never")],
+                         page=None)[0]
+    evidence = _rej_of(tmp_path / "e", [dict(row, source="https://x.test/p")],
+                       page=page)[0]
+    kinds = (structure["kind"], provenance["kind"], evidence["kind"])
+    assert kinds == ("structure", "provenance", "evidence"), kinds
+    checks = {structure["check"], provenance["check"], evidence["check"]}
+    fixes = {structure["fix"], provenance["fix"], evidence["fix"]}
+    assert len(checks) == 3 and len(fixes) == 3, (checks, fixes)
+
+
+def test_a_row_found_whole_on_its_page_is_accepted(tmp_path):
+    """B-35: the checks have to let the good row through, or they are just a
+    thinner with three names."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, "IndiGo 6E 2375 07:25 09:35 Rs 6,965")
+    tools._doc_rows_state(
+        ctx, "", [url],
+        rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+               "airline": "IndiGo", "fare": "6,965",
+               "span": "6E 2375 07:25 09:35 Rs 6,965", "source": url}])
+    assert ctx.store.kv_get(f"rows_rejected:{tid}") == "[]"
+    held = json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))
+    assert held and held[0]["flight"] == "6E 2375", held

@@ -2016,21 +2016,68 @@ def _mark_unusable(ctx, url: str, why: str) -> None:
         pass
 
 
+_URL_IN = re.compile(r"https?://[^\s,;\]\)\"'<>]+", re.I)
+
+
+def _cited_pages(row) -> list:
+    """The pages one proposed row says it came from.
+
+    A row comes from one page. A row that names two borrowed a field from
+    somewhere else, and the fix is to split it or drop the borrowed field -
+    not to re-quote it, which is what a single "not in the page" sentence
+    tells a model to do (live 12-10)."""
+    raw = row.get("source")
+    if raw in (None, ""):
+        raw = row.get("source_url")
+    if isinstance(raw, (list, tuple, set)):
+        out = []
+        for u in raw:
+            t = str(u or "").strip()
+            if t and t not in out:
+                out.append(t)
+        return out
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    found = [u.rstrip(".,;:)") for u in _URL_IN.findall(text)]
+    if found:
+        out = []
+        for u in found:
+            if u not in out:
+                out.append(u)
+        return out
+    # no scheme: one bare host, or several separated by space or a comma
+    return [p for p in re.split(r"[\s,;]+", text) if p][:6]
+
+
+def _as_reject(row, date, **marks) -> dict:
+    """The proposed row as a rejection records it, with the marker that says
+    why it was not accepted. A rejection that carries only a position leaves
+    a reader with nothing to act on (live 12-10)."""
+    d = {"dep": row.get("dep"), "arr": row.get("arr"),
+         "flight": str(row.get("flight") or ""),
+         "airline": str(row.get("airline") or ""),
+         "fare": row.get("fare"), "date": row.get("date") or date}
+    d.update(marks)
+    return d
+
+
 def _unheld_reason(ctx, url: str) -> str:
     """Why a row's page text could not be found, in the terms of what
     actually happened. The model's mistake and the world's are different
     facts and point at different fixes (live 12-10)."""
     want = _norm_url(url)
+    shown = want or str(url or "").strip()
     try:
         from . import runstate
         for u in runstate.items(ctx, "unusable_pages") or []:
             if isinstance(u, dict) and u.get("url") == want:
                 if u.get("why") == "wall":
-                    return ("the page this row came from came back as a "
-                            "challenge or consent wall, so it holds no text "
+                    return (f"this run fetched {shown} and it came back as a "
+                            "challenge or consent wall, so there is no text "
                             "to check")
-                return ("the page this row came from came back with no "
-                        "readable text, so there is nothing to check")
+                return (f"this run fetched {shown} and it returned nothing "
+                        "usable, so there is no text to check")
     except Exception:
         pass
     store = getattr(ctx, "store", None)
@@ -2040,9 +2087,10 @@ def _unheld_reason(ctx, url: str) -> str:
         except Exception:
             sha = ""
         if sha:
-            return ("the page this row came from was fetched, but the text "
-                    "stored for it is empty")
-    return "this run never fetched the page this row came from"
+            return (f"this run fetched {shown} but the text stored for it is "
+                    "empty, so there is no text to check")
+    return (f"this run never fetched {shown}, so this row has no page "
+            "behind it")
 
 
 def _page_text_put(ctx, url: str, text: str) -> str:
@@ -2564,6 +2612,28 @@ _REJ_RULES = (
 )
 
 
+# the three facts a citation can fail on, each with the check it means and
+# the fix that fact needs. They are kept apart because they send the model
+# to three different places: split the row (structure), fetch the page
+# (provenance), re-quote or drop the field (evidence). One sentence for all
+# three is a sentence that names the wrong repair (live 12-10)
+_CHECK_WORDS = {
+    "structure": ("one page per row",
+                  "split it so each row cites the single page its values "
+                  "came from, or drop the field that came from the other "
+                  "page"),
+    "provenance": ("a page this run fetched",
+                   "fetch the page this row cites in this run, then quote "
+                   "its text"),
+    "evidence": ("every field on the page it cites",
+                 "read the {field} off the page this row cites, or leave the "
+                 "row out"),
+}
+# when a row fails more than one, the shallowest fact is the one that has to
+# be fixed first: splitting a row makes the other two questions answerable
+_CHECK_ORDER = ("structure", "provenance", "evidence")
+
+
 _LEFT_OUT_WHY = {
     "source": "the details could not be found on the page it came from",
     "fare": "the fare it showed is not on the page it came from",
@@ -2728,6 +2798,34 @@ def _rejection_records(raws, rej):
         first = reasons[0] if reasons else ""
         field, check, fix = "row", "the row holds together", \
             "make the row say one flight with one fare from one page"
+        typed = [p for p in (why or []) if getattr(p, "check", None)
+                 in _CHECK_WORDS]
+        if typed:
+            # the reason names its own check, so nothing here has to work one
+            # out from the wording. Two different facts reading the same was
+            # the defect; a second reader guessing at the first one's words
+            # is how it comes back (live 12-10)
+            typed.sort(key=lambda p: (_CHECK_ORDER.index(p.check),
+                                      0 if getattr(p, "layer", "") == "page"
+                                      else 1))
+            p = typed[0]
+            check, fix = _CHECK_WORDS[p.check]
+            field = getattr(p, "field", "row") or "row"
+            # the reason the record leads with is the one for the check it
+            # names, so a reader sees the fact that has to be fixed first and
+            # not whichever check happened to run first
+            reasons = [str(p)] + [x for x in reasons if x != str(p)]
+            out.append({
+                "row": pos.get(id(raw), 0),
+                "flight": str(r.get("flight") or ""),
+                "airline": str(r.get("airline") or ""),
+                "dep": str(r.get("dep") or ""),
+                "arr": str(r.get("arr") or ""),
+                "fare": str(r.get("fare") or ""),
+                "field": field, "check": check, "kind": p.check,
+                "why": reasons, "fix": fix.format(field=field),
+            })
+            continue
         for needle, chk, fx in _REJ_RULES:
             if needle in first:
                 check, fix = chk, fx
@@ -2748,7 +2846,7 @@ def _rejection_records(raws, rej):
             "airline": str(r.get("airline") or ""),
             "dep": str(r.get("dep") or ""), "arr": str(r.get("arr") or ""),
             "fare": str(r.get("fare") or ""),
-            "field": field, "check": check,
+            "field": field, "check": check, "kind": "shape",
             "why": reasons, "fix": fix.format(field=field),
         })
     return out
@@ -2771,9 +2869,12 @@ def _rejection_note(ctx) -> str:
         if not who:
             who = " ".join(x for x in (r.get("dep"), r.get("arr")) if x) \
                 or "no flight named"
+        # the reason travels with the row: the worker has to hear which
+        # page, or which field, so that its one repair is the right one
+        why = str((r.get("why") or [""])[0])[:200].strip()
         parts.append(f"row {r.get('row')} ({who}) was rejected on its "
-                     f"{r.get('field')}: it needs {r.get('check')} - "
-                     f"{r.get('fix')}")
+                     f"{r.get('field')}: {why + '. ' if why else ''}"
+                     f"it needs {r.get('check')} - {r.get('fix')}")
     return (" The document does not hold " + str(len(recs)) +
             " of the rows you sent, and this is why: " + "; ".join(parts) +
             ". Fix those rows and build it again if you can; anything you "
@@ -2812,26 +2913,27 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             if not isinstance(r, dict):
                 continue
             if not str(r.get("span") or "").strip():
-                raws.append({"dep": None, "arr": None, "flight": "",
-                             "airline": "", "fare": None, "date": date,
-                             "_no_span": True})
+                raws.append(_as_reject(r, date, _no_span=True))
                 continue
             # the row names the page it came from, and that page's stored
             # text is what its span is checked against: a URL with no stored
             # text behind it is a citation, not a receipt (live 12-10,
             # REG-93 + REG-99)
-            _src = str(r.get("source") or r.get("source_url") or "").strip()
+            _pages = _cited_pages(r)
+            if len(_pages) > 1:
+                # structure: one row, one page. Said as its own fact with its
+                # own fix, because "the value is not in the page" would send
+                # the model back to re-quote a row that has to be split
+                raws.append(_as_reject(r, date, _multi_source=_pages))
+                continue
+            _src = _pages[0] if _pages else ""
             _sha, _txt = _page_text_get(ctx, _src) if _src else ("", "")
             if not _src:
-                raws.append({"dep": None, "arr": None, "flight": "",
-                             "airline": "", "fare": None, "date": date,
-                             "_no_source": True})
+                raws.append(_as_reject(r, date, _no_source=True))
                 continue
             if not _txt:
-                raws.append({"dep": None, "arr": None, "flight": "",
-                             "airline": "", "fare": None, "date": date,
-                             "_unheld_source": _src,
-                             "_unheld_why": _unheld_reason(ctx, _src)})
+                raws.append(_as_reject(r, date, _unheld_source=_src,
+                                       _unheld_why=_unheld_reason(ctx, _src)))
                 continue
             raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
                          "flight": r.get("flight"),
@@ -2866,19 +2968,33 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         store.kv_set(f"doc_sources:{tid}",
                      json.dumps(list(sources or [])[:8]))
         return body
+    from .rows import Problem as _Problem
     acc, rej = [], []
     for _raw in raws:
+        if _raw.get("_multi_source"):
+            _ps = [str(u) for u in _raw.get("_multi_source") or []]
+            rej.append((_raw, [_Problem(
+                f"this row cites {len(_ps)} pages ({', '.join(_ps[:3])}): a "
+                "row comes from one page, so split it into one row per page "
+                "or drop the field that came from the other one",
+                check="structure", field="source")]))
+            continue
         if _raw.get("_no_span"):
-            rej.append((_raw, ["the row carries no source text, so no value "
-                               "in it can be traced"]))
+            rej.append((_raw, [_Problem(
+                "the row carries no source text, so no value in it can be "
+                "traced", check="evidence", field="source")]))
             continue
         if _raw.get("_no_source"):
-            rej.append((_raw, ["the row names no page it came from"]))
+            rej.append((_raw, [_Problem(
+                "the row names no page it came from", check="provenance",
+                field="source")]))
             continue
         if _raw.get("_unheld_source"):
-            rej.append((_raw, [_raw.get("_unheld_why")
-                               or "this run never fetched the page this row "
-                                  "came from"]))
+            rej.append((_raw, [_Problem(
+                _raw.get("_unheld_why")
+                or ("this run never fetched "
+                    f"{_raw.get('_unheld_source')}, so this row has no page "
+                    "behind it"), check="provenance", field="source")]))
             continue
         _txt = _raw.pop("_span_text", None)
         _one, _why = _rowsmod.accept(_raw, list(sources or []),
