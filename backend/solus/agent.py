@@ -6953,8 +6953,7 @@ class Solus:
         if isinstance(text, str) and _flight_ask_no_origin(
                 text, self.store) and not _DAY_QUESTION.match(text or "") \
                 and not _ask_refers_to_delivered(self.store, text) \
-                and not (self._FOLLOWUP.search(text or "")
-                         and self._recent_turns()):
+                and not self._followup_turns(text, "front_gate"):
             # a flight ask with no city is answered here, in one sentence,
             # deterministically: a worker with no route invents one, and
             # the small front model has been talked out of asking before
@@ -8445,11 +8444,11 @@ class Solus:
             if isinstance(text, str) and not photo_id:
                 _ref = _missing_referent(text)
                 _past = self._history_about(_ref) if _ref else []
-                if _ref and not _past and self._FOLLOWUP.search(text or ""):
+                if _ref and not _past:
                     # a follow-up ("which flight did i settle on?") refers to
                     # the turn before it, and the words it uses need not
                     # appear there at all: the conversation is the subject
-                    _past = self._recent_turns()
+                    _past = self._followup_turns(text or "", "front_referent")
                 if _ref and _past:
                     # REG-248: the subject is in the conversation he is
                     # continuing, not missing. A follow-up with no subject of
@@ -9293,6 +9292,21 @@ class Solus:
         r"(?i)\b(did i|did we|have i|had i|earlier|you said|you told|"
         r"that one|the same|which one|again|before i|we settled|i settled|"
         r"i chose|i picked)\b")
+
+    def _followup_turns(self, ask: str, site: str) -> list:
+        """The turns a follow-up resolves to, or [] when the ask is not
+        shaped as one.
+
+        Every use is recorded with what it resolved to. This gate will
+        sometimes read a fresh ask as a follow-up, and that is the failure
+        it will produce; without a count it is invisible (main 12-10)."""
+        if not self._FOLLOWUP.search(ask or ""):
+            return []
+        turns = self._recent_turns()
+        self.trace("followup_used", site=site, turns=len(turns),
+                   ask=str(ask or "")[:60],
+                   resolved=(turns[-1][:80] if turns else ""))
+        return turns
 
     def _recent_turns(self, limit: int = 8) -> list:
         """The last few turns of this conversation, newest last."""
@@ -10795,8 +10809,8 @@ class Solus:
                             "route and the flights. Answer from that "
                             "document's rows, and do not ask him for the "
                             "city.")
-                if self._FOLLOWUP.search(_TURN_TEXT.get() or "") \
-                        and self._recent_turns():
+                if self._followup_turns(_TURN_TEXT.get() or "",
+                                        "delegate_gate"):
                     # REG-248: he is not asking a fresh route question - he
                     # is asking what he settled a turn ago. The answer is in
                     # this conversation, so asking him for the city repeats
@@ -12025,9 +12039,8 @@ class Solus:
             ctx.artefact_baseline = {_ap0: _sha_of(_ap0)} if _ap0 else {}
             _ref = _missing_referent(_ask_now)
             if _ref:
-                _past = self._history_about(_ref) or (
-                    self._recent_turns()
-                    if self._FOLLOWUP.search(_ask_now or "") else [])
+                _past = self._history_about(_ref) or self._followup_turns(
+                    _ask_now or "", "worker_gate")
                 if _past:
                     # REG-248: the subject is not missing - it was settled in
                     # the conversation. A follow-up with no subject of its
