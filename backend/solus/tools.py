@@ -2866,7 +2866,8 @@ def _pdf(args, ctx, app):
                      pick=args.get("pick") or None,
                      sources=args.get("sources") or None,
                      data_dir=getattr(ctx.cfg, "data_dir", None),
-                     log=lambda m: print(f"solus docgen: {m}"))
+                     log=lambda m: print(f"solus docgen: {m}"),
+                     kind=str(args.get("kind") or "table"))
     if not getattr(ctx, "multi", False):
         # one request, one PDF: the newest build replaces earlier ones
         ctx.files = [f for f in ctx.files if not f.lower().endswith(".pdf")]

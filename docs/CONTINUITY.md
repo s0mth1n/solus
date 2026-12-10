@@ -35,3 +35,7 @@ narrows REG-81, which forbade a note describing what a guard did: a count of
 what was removed is a fact about the document the reader is holding, while the
 guard's reasoning about it is not. Main's order of 2026-12-10 6:22 AM is the
 authority for the count.
+
+## A prose document shows its words as words
+
+Chosen outcome for REG-132: the prose path keeps the body's lines as written rather than refusing the call. The table layout is reserved for a table document, whose rows were sent as data and checked against the pages they came from; a prose body has no such rows, so drawing its pipes as columns would dress unchecked words as a checked table. Nothing of the worker's is deleted - the pipes and separators stay in the text, which is the test's second accepted outcome.

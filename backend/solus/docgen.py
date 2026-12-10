@@ -148,7 +148,8 @@ def _dev_font(data_dir: str | None, log=print) -> str | None:
 
 def build_pdf(title: str, body: str, out_path: str,
               pick: str | None = None, sources: list[str] | None = None,
-              data_dir: str | None = None, log=print) -> str:
+              data_dir: str | None = None, log=print,
+              kind: str = "table") -> str:
     # survey 9: briefs outside Latin-1 get the Devanagari TTF registered
     # for every style; without it the Helvetica core fonts and the
     # Latin-1 mapping stay, with one log line
@@ -212,6 +213,12 @@ def build_pdf(title: str, body: str, out_path: str,
         _mc(doc, 0, 7, f"Pick: {pick}", fill=True)
         doc.ln(4)
 
+    # a prose document shows its words as words. The table layout is a shape
+    # that says its rows were sent as data and checked against the pages they
+    # came from; a prose body carrying a markdown table has no such rows, so
+    # laying it out as columns dresses unchecked words as a checked table
+    # (live 12-10, AQ6, REG-132). The pipes stay in the text, so nothing of
+    # the worker's is lost and the page cannot be read as a checked table.
     lines = body.split("\n")
     i = 0
     while i < len(lines):
@@ -246,7 +253,7 @@ def build_pdf(title: str, body: str, out_path: str,
             _mc(doc, 0, 7 if level <= 2 else 6, hm.group(2))
             i += 1
             continue
-        if _is_table_start(lines, i):
+        if kind != "prose" and _is_table_start(lines, i):
             i = _render_table(doc, lines, i)
             continue
         bm = re.match(r"^(\s*)[-*+]\s+(.*)", line)
