@@ -98,6 +98,9 @@ def score(events, items, pass_rate=None) -> dict:
     used = [(i, t) for i, t in got if set(t["states"]) & set(EARNED)]
     flagged = [(i, t) for i, t in sr_turns
                if set(t["states"]) & set(MARKED)]
+    # an item with no class scores nothing, so a file of them would report a
+    # clean run. Counted and named instead.
+    unlabelled = [i for i in items if not i.get("class")]
     return {
         "pass_rate": pass_rate,
         "items": len(items),
@@ -114,6 +117,7 @@ def score(events, items, pass_rate=None) -> dict:
         else None,
         "false_flags": len(flagged),
         "sr_items": len(sr_turns),
+        "unlabelled": len(unlabelled),
         "silent_items": [i.get("ask") for i, _t in silent],
         "flagged_items": [i.get("ask") for i, _t in flagged],
     }
@@ -163,6 +167,10 @@ def report(res: dict) -> str:
         f"false flag rate      {pct(res['false_flag_rate'])} "
         f"({res['false_flags']}/{res['sr_items']} S/R turns)",
     ]
+    if res.get("unlabelled"):
+        lines.append(f"unlabelled           {res['unlabelled']} of "
+                     f"{res['items']} items carry no class, so they were not "
+                     f"scored - label them from the class table first")
     return "\n".join(lines)
 
 
