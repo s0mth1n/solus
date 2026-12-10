@@ -542,11 +542,13 @@ def strip_imperative(text: str) -> str:
     return t
 
 
+# "speaker" is the extractor talking about him; "Owner" and "user" are
+# names in his own data and are left alone
 _THIRD_PERSON_LEAD_S = (
     (re.compile(r"(?i)^(?:the\s+)?speaker\s+has\b"), "I have"),
     (re.compile(r"(?i)^(?:the\s+)?speaker\s+is\b"), "I am"),
-    (re.compile(r"(?i)^(?:the\s+)?(?:speaker|owner|user)'s\b"), "my"),
-    (re.compile(r"(?i)^(?:the\s+)?(?:speaker|owner|user)\b"), "I"),
+    (re.compile(r"(?i)^(?:the\s+)?speaker'?s\b"), "my"),
+    (re.compile(r"(?i)^(?:the\s+)?speaker\b"), "I"),
 )
 
 

@@ -20064,8 +20064,23 @@ def _back_blocked_report(reply: str, ask: str) -> str:
         return reply
     label = _access_label_from(ask) or _access_label_from(reply)
     if not label:
-        return stripped or reply     # nothing named: keep the honest text
+        # nothing named: keep the honest text, without the internal label
+        _clean = _INTERNAL_LABEL.sub("", stripped or reply).strip()
+        _line = ("That job needs a login I do not have. Tell me which one "
+                 "and I will carry on from where it stopped.")
+        if _clean and _clean[-1] not in ".!?":
+            _clean += "."
+        return (_clean + " " + _line).strip() if _clean else _line
     service = re.sub(r"(?i)\s*log ?in$", "", label).strip()
+    if not _plausible_service(service):
+        # no service named, so there is no sentence to fill: say the honest
+        # thing and never print the internal label (REG-627)
+        _clean = _INTERNAL_LABEL.sub("", stripped or reply).strip()
+        _line = ("That job needs a login I do not have. Tell me which one "
+                 "and I will carry on from where it stopped.")
+        if _clean and _clean[-1] not in ".!?":
+            _clean += "."
+        return (_clean + " " + _line).strip() if _clean else _line
     return (f"I need your {service} login to do that. Type it on the "
             f"{service}'s own sign-in page when I hand over, or tell me if "
             "there is a saved login I should use. What is done so far is "
@@ -23387,6 +23402,26 @@ _BLOCKED_WORD = re.compile(
     r"\b(?:log ?in|login|access|credential|password|session|api key)\b")
 
 
+_SERVICE_STOP = frozenset(
+    "is are was were be been being in on at to for of the a an and or but "
+    "it that this there here your my his her their our with from as if "
+    "place order order? now still already".replace("?", "").split())
+
+
+def _plausible_service(name: str) -> bool:
+    """A service name, not a sentence fragment: one to four words, no
+    leading stopword, at least three letters, and not a bare verb phrase
+    like "is in place"."""
+    words = [w for w in re.split(r"\s+", (name or "").strip()) if w]
+    if not words or len(words) > 4:
+        return False
+    if words[0].lower() in _SERVICE_STOP:
+        return False
+    if sum(len(w) for w in words) < 3:
+        return False
+    return bool(re.search(r"[a-z]", " ".join(words), re.I))
+
+
 def _access_label_from(text: str) -> str | None:
     """Name the login a blocked job is missing: 'log into my hdfc bank
     account and download ...' -> 'hdfc bank login'."""
@@ -23403,7 +23438,11 @@ def _access_label_from(text: str) -> str | None:
     if not m:
         return None
     label = " ".join(m.group(1).split())
-    if len(label) < 2:
+    if not _plausible_service(label):
+        # a fragment of a sentence is not a service name: the live lane
+        # printed "I need your is in place login ..." because the regex
+        # caught the words after "sign in" in a sentence that named no
+        # service (REG-627). No label is better than a placeholder.
         return None
     return label + " login"
 

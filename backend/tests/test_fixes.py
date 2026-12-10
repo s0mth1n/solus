@@ -6178,6 +6178,28 @@ def test_a_correction_survives_the_extractor_writing_the_same_sentence(tmp_path)
     srv.stop()
 
 
+def test_a_missing_login_name_never_prints_a_placeholder():
+    """REG-627: he was shown "I need your is in place login to do that. Type
+    it on the is in place's own sign-in page" - a template formatted with a
+    value that never arrived. A label that is a sentence fragment is now
+    refused, and the reply says the honest thing instead."""
+    from solus.agent import _back_blocked_report, _plausible_service
+    assert _plausible_service("is in place") is False
+    assert _plausible_service("hdfc bank") is True
+    out = _back_blocked_report(
+        "Need_access: cannot proceed without the login",
+        "sign in is in place then download the statement")
+    assert "is in place login" not in out, out
+    assert "your  login" not in out, out
+    assert "Need_access" not in out, out
+    assert "login" in out.lower(), out
+    # a real service name still produces the handover line
+    good = _back_blocked_report(
+        "Need_access: cannot proceed",
+        "log into my hdfc bank account and download the statement")
+    assert "hdfc bank login" in good, good
+
+
 def test_no_writer_can_store_the_cue_or_the_third_person(tmp_path):
     """REG-625: the cue fix held in the composer and the live row still said
     "the remember my delhi flight is on ..." 3/3, because a third writer
