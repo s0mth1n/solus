@@ -10,7 +10,7 @@ import pytest
 import time
 
 from test_core import make_app, run  # noqa: E402
-from test_pdf_gate import _drain, _texts  # noqa: E402
+from test_core import _drain, _texts  # noqa: E402
 
 
 def _at(app, hh, mm=0):

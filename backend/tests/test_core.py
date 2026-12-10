@@ -3417,3 +3417,25 @@ def test_single_named_delivery_holds_two_disagreeing_copies(tmp_path):
         assert row["files"] == "[]", row["files"]
     finally:
         srv.stop()
+
+# two helpers that lived in test_pdf_gate.py until that file was taken off the
+# trunk ahead of its code (main 12-11); they are not about pdf, they drive a
+# turn and read what was sent, so they belong here where both files can use them
+def _drain(app, pred, ticks=400):
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "do this for me", "message_id": 1})
+            for _ in range(ticks):
+                if pred():
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no delivery: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    return asyncio.wait_for(go(), timeout=60)
+
+
+def _texts(app):
+    return [b for k, b in app.tg.sent if k == "text"]
