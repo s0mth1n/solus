@@ -9059,3 +9059,33 @@ def test_a_page_read_through_the_browser_is_kept_like_a_fetched_one(tmp_path):
     later.task_id = tid
     assert "07:40" in tools._page_text_get(
         later, "https://wego.example/flights")[1]
+
+
+def test_the_run_keeps_its_search_count_across_turns(tmp_path):
+    """REG-138: a counter kept on the tool context resets every turn, so ten
+    searches in earlier turns left the document tool telling the model that
+    no search had run for the task. The model believed it and changed what it
+    was doing. The count belongs to the run, not to the call."""
+    cfg = make_cfg(tmp_path, [])
+    st = Store(str(tmp_path))
+    tid = st.task_create("Diesel price", "price as a pdf")
+    turn1 = tools.ToolContext(cfg, st)
+    turn1.task_id = tid
+    for _ in range(3):
+        tools._run_bump(turn1, "searches")
+    assert tools._run_n(turn1, "searches") == 3
+    # a later turn, a fresh context, still knows the run searched
+    turn2 = tools.ToolContext(cfg, st)
+    turn2.task_id = tid
+    assert tools._run_n(turn2, "searches") == 3
+    assert tools._run_n(turn2, "fetches") == 0
+    tools._run_bump(turn2, "fetches")
+    turn3 = tools.ToolContext(cfg, st)
+    turn3.task_id = tid
+    assert tools._run_n(turn3, "searches") == 3
+    assert tools._run_n(turn3, "fetches") == 1
+    # and another task's count is its own
+    other = st.task_create("Other", "b")
+    t4 = tools.ToolContext(cfg, st)
+    t4.task_id = other
+    assert tools._run_n(t4, "searches") == 0

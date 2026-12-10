@@ -39,3 +39,7 @@ authority for the count.
 ## A prose document shows its words as words
 
 Chosen outcome for REG-132: the prose path keeps the body's lines as written rather than refusing the call. The table layout is reserved for a table document, whose rows were sent as data and checked against the pages they came from; a prose body has no such rows, so drawing its pipes as columns would dress unchecked words as a checked table. Nothing of the worker's is deleted - the pipes and separators stay in the text, which is the test's second accepted outcome.
+
+## Run-level facts belong to the run, not to the tool call
+
+A tool context is created per worker turn. Anything a later turn needs and that is stored on it dies with the turn. This produced REG-122 (the url -> page-text map, so honest rows were refused as unattributable) and REG-138 (the search and fetch counts, so a document was refused for having searched nothing when the run had searched ten times). One cause, two symptoms, two commits. REG-126 was a separate gap on the same route: the browser never stored its page at all. Still on the context and not yet moved: seen_urls (the citation filter reads it, so a citation can be dropped in a later turn), avail_pages, search_marks and ledger.

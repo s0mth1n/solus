@@ -1576,7 +1576,7 @@ def rank_results(query: str, results: list[str]) -> tuple[list[str], str]:
 
 async def _web_search_core(args, ctx, app):
     if ctx is not None:
-        ctx.searches = getattr(ctx, "searches", 0) + 1
+        _run_bump(ctx, "searches")
     query = " ".join(str(args["query"]).split())
     key = query.lower()
     ttl = ctx.cfg.web_search_cache_ttl_s if ctx is not None else 1800
@@ -1835,7 +1835,7 @@ async def _web_search_inner(args, ctx, app):
                               if ctx is not None else ".")
             if not out.startswith(("BLOCKED", "error:")):
                 if ctx is not None:
-                    ctx.searches = getattr(ctx, "searches", 0) + 1
+                    _run_bump(ctx, "searches")
                 return f"Results from {label} in the browser:\n" + out
             prefix = (f"{label} blocked the browser, results are from the "
                       "fallback search.\n" if out.startswith("BLOCKED") else
@@ -1876,6 +1876,44 @@ def _strip_audit_prose(body: str) -> tuple:
         if kept:
             out.append(" ".join(kept))
     return "\n".join(out), n
+
+
+def _run_n(ctx, name: str) -> int:
+    """A count of what this run did, read from the store rather than from the
+    tool call's context.
+
+    A context is created per worker turn, so a counter kept on it resets
+    every turn: ten searches in earlier turns and the document tool told the
+    model no search had run for the task, and the model believed it and
+    changed what it was doing (live 12-10, REG-138). The same shape refused
+    honest rows (REG-122). Run-level facts belong to the run.
+    """
+    tid = getattr(ctx, "task_id", None)
+    store = getattr(ctx, "store", None)
+    if tid and store is not None:
+        try:
+            return int(store.kv_get(f"run_n:{tid}:{name}") or 0)
+        except Exception:
+            pass
+    return int(getattr(ctx, name, 0) or 0)
+
+
+def _run_bump(ctx, name: str, n: int = 1) -> int:
+    """Count one more, in the store and on the context."""
+    tid = getattr(ctx, "task_id", None)
+    store = getattr(ctx, "store", None)
+    val = int(getattr(ctx, name, 0) or 0) + n
+    if tid and store is not None:
+        val = _run_n(ctx, name) + n
+        try:
+            store.kv_set(f"run_n:{tid}:{name}", str(val))
+        except Exception:
+            pass
+    try:
+        setattr(ctx, name, val)
+    except Exception:
+        pass
+    return val
 
 
 def _page_text_put(ctx, url: str, text: str) -> str:
@@ -1943,8 +1981,8 @@ async def _web_fetch(args, ctx, app):
     if why:
         return f"error: blocked by the domain policy: {why}."
     if ctx is not None:
-        ctx.searches = getattr(ctx, "searches", 0) + 1
-        ctx.fetches = getattr(ctx, "fetches", 0) + 1
+        _run_bump(ctx, "searches")
+        _run_bump(ctx, "fetches")
     try:
         # N3 (captest13): an unreachable host hung the fetch for ~15 min -
         # httpx's read timeout never trips on a host that drips bytes, and
@@ -2581,7 +2619,7 @@ def _pdf(args, ctx, app):
         args = dict(args, body=coded)
     if (_NEEDS_FACTS.search(args.get("title", "") + " " + body)
             and getattr(getattr(ctx, "cfg", None), "require_search", True)
-            and getattr(ctx, "searches", 0) == 0
+            and _run_n(ctx, "searches") == 0
             and not getattr(ctx, "search_bounced", False) and not _b.spent):
         ctx.search_bounced = True
         return _b("error: no web_search or web_fetch has run for this task. "
@@ -2593,7 +2631,7 @@ def _pdf(args, ctx, app):
                   args.get("title", "") + " " + body, re.I)
             and re.search(r"could not verify", body, re.I)
             and getattr(getattr(ctx, "cfg", None), "require_search", True)
-            and getattr(ctx, "fetches", 0) == 0
+            and _run_n(ctx, "fetches") == 0
             and not getattr(ctx, "late", False)
             and getattr(ctx, "price_bounces", 0) < 2
             and not getattr(ctx, "fetch_bounced", False) and not _b.spent):
