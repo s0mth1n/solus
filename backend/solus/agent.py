@@ -12846,6 +12846,15 @@ class Solus:
                     self.store.kv_get(f"doc_rows:{task_id}") or "[]"))
             except Exception:
                 _has_rows = False
+            # a stated word count is counted, never estimated
+            try:
+                _objs = list(ctx.files) + sorted(
+                    getattr(ctx, "written_paths", ()) or ())
+                text, _counted = _self_count_fix(text, _objs)
+            except Exception:
+                _counted = False
+            if _counted:
+                self.trace("self_count_corrected", id=task_id)
             # REG-253: a claim of change to the file the ask named, with
             # those bytes untouched in this run, is not a delivery. The
             # reply goes out saying what is true: the change was not made.
@@ -18053,6 +18062,45 @@ def _change_claim_unsupported(ask: str, base: str, text: str,
     name = os.path.basename(path)
     return (f"I did not change {name}. It is exactly as it was before this "
             "turn, so the change you asked for has not been made.")
+
+
+_WORD_CLAIM = re.compile(
+    r"(?i)(\b(?:it(?:'s| is)|that(?:'s| is)|this (?:note|message|reply|text|"
+    r"answer|letter) is|the (?:note|message|reply|text|answer|letter) is)\s+)"
+    r"(?:about |around |roughly |approximately )?(\d{1,4})\s+words?\b")
+
+
+def _self_count_fix(text: str, files) -> tuple:
+    """A stated word count comes from counting the file, never from an
+    estimate (REG-254's second half).
+
+    A turn delivered a 24-word note and then wrote "it's about 18 words and
+    has no brackets". The brackets check was right; the count was not, and
+    "about 18" for 24 is a false statement he could rely on. Only the object
+    this run delivered is counted, and the hedge is dropped: an approximate
+    wrong number is still wrong."""
+    if not text:
+        return text, False
+    m = _WORD_CLAIM.search(text)
+    if not m:
+        return text, False
+    have = None
+    for f in (files or []):
+        if not str(f).lower().endswith((".txt", ".md")):
+            continue
+        try:
+            with open(str(f), encoding="utf-8", errors="replace") as fh:
+                have = len(fh.read().split())
+            break
+        except OSError:
+            continue       # a recorded path that is not there: try the next
+    if have is None:
+        return text, False
+    said = int(m.group(2))
+    if said == have:
+        return text, False
+    fixed = f"{m.group(1)}{have} words"
+    return text[:m.start()] + fixed + text[m.end():], True
 
 
 def _premise_correction(ask: str, base: str):

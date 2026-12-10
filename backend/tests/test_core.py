@@ -3163,3 +3163,53 @@ def test_a_claim_of_change_needs_the_named_file_to_have_changed(tmp_path):
     assert "did not change letter.txt" in sent, sent
     assert "I fixed the heading" not in sent, sent
     srv.stop()
+
+
+def test_a_stated_word_count_is_counted_not_estimated(tmp_path):
+    """REG-254: a 24-word note went out with "it's about 18 words and has no
+    brackets". The brackets check was right; the count was not, and an
+    approximate wrong number is still a false statement."""
+    note = "One two three four five six seven eight nine ten eleven twelve " \
+           "thirteen fourteen fifteen sixteen seventeen eighteen nineteen " \
+           "twenty twentyone twentytwo twentythree twentyfour"
+    assert len(note.split()) == 24
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "note",
+                                               "brief": "write the note"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("write_file", {"path": "out/note.txt",
+                                            "content": note})]},
+            {"content": "The note is saved. It's about 18 words and has no "
+                        "brackets.\nSTATUS: DONE"},
+            {"content": "The note is saved. It's about 18 words and has no "
+                        "brackets.\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "write a short note about the leak",
+                              "message_id": 1})
+            for _ in range(100):
+                row = app.store.db.execute(
+                    "SELECT status FROM tasks WHERE id=1").fetchone()
+                if row and row["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            for _ in range(40):
+                if any(k == "text" for k, _ in app.tg.sent):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=30))
+    sent = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "24 words" in sent, sent
+    assert "18 words" not in sent, sent
+    srv.stop()

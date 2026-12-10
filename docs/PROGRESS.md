@@ -193,3 +193,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q47 | A question never mutates, and an edit reads before it writes | done |
 | Q48 | A restated count is corrected from the record, never narrated | done |
 | Q49 | A claim of change needs the named artefact to have changed | done |
+| Q50 | A stated word count is counted from the file, not estimated | done |
