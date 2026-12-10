@@ -2466,7 +2466,7 @@ def _pdf(args, ctx, app):
             # contract; text stays text. Matched on the phrase rather than
             # one exact wording, and the ask is read BEFORE the scope line
             # (a scope line that says "PDFs" is not a request for one).
-            return ("the brief says no files for this one - he asked "
+            return ("error: the brief says no files for this one - he asked "
                     "for a text answer. Put the answer in your final "
                     "report as plain text, no pdf.")
         if brief:
@@ -2480,7 +2480,7 @@ def _pdf(args, ctx, app):
                              f"{row['title'] if row else ''} {_pre}") \
                     and not _explicit_doc_ask(
                         row["title"] if row else "", _pre):
-                return ("the brief does not ask for a pdf or document - "
+                return ("error: the brief does not ask for a pdf or document - "
                         "he gets exactly what he asked for. Put the "
                         "answer in your final report as plain text.")
         if brief and re.search(r"(?i)\.\s*(txt|md|csv|json|py|html)\b",
@@ -2490,7 +2490,7 @@ def _pdf(args, ctx, app):
             # five fruit names" also built an unasked
             # fruit_names_brief.pdf. He gets exactly the deliverable
             # the brief names.
-            return ("the brief asks for a plain file, not a pdf - he "
+            return ("error: the brief asks for a plain file, not a pdf - he "
                     "gets exactly the deliverable he named. Anything "
                     "extra goes in your final report as text.")
     except Exception:
@@ -2500,7 +2500,7 @@ def _pdf(args, ctx, app):
         # brief that asks for text are refused the same way on every box,
         # and the two statements mean different things (live 12-09)
         ctx.trace("pdf_renderer_missing")
-        return ("no pdf renderer on this box: write the document with "
+        return ("error: no pdf renderer on this box: write the document with "
                 "write_file as a .txt file, and say in your final report "
                 "that it is text rather than a pdf. Do not look for a "
                 "renderer in the shell.")
