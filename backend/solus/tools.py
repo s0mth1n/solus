@@ -3541,24 +3541,29 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         pass
     if acc:
         out = _rowsmod.render_body(acc)
-        _stripnote = _rowsmod.strip_note(acc)
-        if _stripnote:
-            out = out + "\n\n" + _stripnote
-        _farenote = _fare_choice_note(_fare_notes, len(acc))
-        if _farenote:
-            out = out + "\n\n" + _farenote
-        _missnote = _missing_flights_note(acc, ctx)
-        if _missnote:
-            out = out + "\n\n" + _missnote
-        _fields = _missing_fields_note(ctx, acc)
-        if _fields:
-            out = out + "\n\n" + _fields
-        _left = _left_out_note(_rejrec, acc, _ask_phrase(ctx))
-        if _left:
-            # never nothing, never silent: the rows that verified are the
-            # document, and the page says what is missing from it and why
-            # (live 12-10, the widened ask ended with no document at all)
-            out = out + "\n\n" + _left
+        # one split decides what the reader sees: a sentence about what the
+        # source covers stays, a sentence about what this table dropped or
+        # did not include goes to the record (live 12-10, AR25)
+        _notes = [n for n in (_rowsmod.strip_note(acc),
+                              _missing_fields_note(ctx, acc),
+                              _rowsmod.checked_close(acc),
+                              _left_out_note(_rejrec, acc, _ask_phrase(ctx)),
+                              _fare_choice_note(_fare_notes, len(acc)),
+                              _missing_flights_note(acc, ctx))
+                  if str(n or "").strip()]
+        _audit = [n for n in _notes if _is_audit_mark(n)]
+        _meaning = [n for n in _notes if n not in _audit]
+        for _n in _meaning:
+            out = out + "\n\n" + _n
+        try:
+            if _audit:
+                ctx.trace("doc_audit_notes", n=len(_audit),
+                          head=[n[:60] for n in _audit[:3]])
+            # written every build, empty included: a stale record would say
+            # this build left something out when it did not
+            ctx.store.kv_set(f"doc_audit:{tid}", json.dumps(_audit[:8]))
+        except Exception:
+            pass
         store.kv_set(f"doc_rows:{tid}",
                      json.dumps([r.to_dict() for r in acc][:12]))
         if rows:
@@ -3606,7 +3611,13 @@ def _is_audit_mark(text: str) -> bool:
     t = str(text or "").lower()
     return bool(re.search(r"\bremoved\b|\bwas dropped\b|\bdropped the\b|"
                           r"not found in anything|\bwe could not\b|"
-                          r"\bthe parser\b|\bguard\b", t))
+                          r"\bthe parser\b|\bguard\b|"
+                          # a note about what this table does not contain is
+                          # about the artefact, not the source: the reader is
+                          # owed what the source says, never our account of
+                          # what we left out (live 12-10, AR25)
+                          r"\bnot in this table\b|\bis left out\b|"
+                          r"\bare left out\b|\bof the \d+ rows\b", t))
 
 
 def _pdf(args, ctx, app):
@@ -4180,9 +4191,16 @@ def _pdf(args, ctx, app):
                 "it again from the rows you read, and keep every sentence to "
                 "figures those rows state.")
     if _rbnote:
-        ctx.trace("read_back_dropped_line")
-        body = body.rstrip() + "\n\n" + _rbnote
-        args = dict(args, body=body)
+        # what the read-back removed is a fact about this artefact, so it is
+        # recorded and never printed: the reader is owed what the source
+        # says, not our account of our own removals (live 12-10, AR25)
+        ctx.trace("read_back_dropped_line", note=_rbnote[:120])
+        try:
+            _t = getattr(ctx, "task_id", None)
+            if _t and getattr(ctx, "store", None) is not None:
+                ctx.store.kv_set(f"read_back_note:{_t}", _rbnote)
+        except Exception:
+            pass
     dropped = 0
     if len(_BRANCH.findall(body)) >= 2:
         # fix it for the model instead of bouncing it: drop the branch

@@ -9484,10 +9484,12 @@ def test_a_page_says_what_it_left_out_and_why(tmp_path, monkeypatch):
     srv.stop()
     assert body and "AI2608" in body, body          # the row that verified
     assert "AI2404" not in body.split("One flight")[0]  # never the dropped one
-    assert "is not in this table" in body, body
-    # the close says what was asked for, so a reader can tell what of it is
-    # here, not only that something went missing
-    assert "You asked for Pune to Delhi flights." in body, body
+    # AR25: what the table left out is a fact about the artefact, so it is
+    # recorded and not printed; the page keeps the close about its cells
+    assert "is not in this table" not in body, body
+    assert "not in this table" in str(
+        ctx.store.kv_get(f"doc_audit:{tid}") or ""), \
+        ctx.store.kv_get(f"doc_audit:{tid}")
     # this row's fare has no source of its own, so the close says which part
     # is checked and which is not rather than claiming everything
     assert "The fare is not." in body, body
@@ -11038,8 +11040,10 @@ def test_a_flight_on_the_page_that_is_not_in_the_table_is_named(tmp_path):
                "fare": "5,410", "span": "IX 2706 09:20 11:45 Rs 5,410",
                "source": url}])
     body = out if isinstance(out, str) else json.dumps(out)
-    assert "AI2404" in body or "AI 2404" in body, body
-    assert "not in this table" in body, body
+    # AR25: the flight the table left out is recorded, never printed
+    assert "not in this table" not in body, body
+    audit = json.dumps(json.loads(ctx.store.kv_get(f"doc_audit:{tid}") or "[]"))
+    assert "AI2404" in audit or "AI 2404" in audit, audit
     # a table that holds every flight on the page says nothing
     out2 = tools._doc_rows_state(
         ctx, "", [],
@@ -11054,6 +11058,8 @@ def test_a_flight_on_the_page_that_is_not_in_the_table_is_named(tmp_path):
                "source": url}])
     body2 = out2 if isinstance(out2, str) else json.dumps(out2)
     assert "not in this table" not in body2, body2
+    assert "AI2404" not in str(ctx.store.kv_get(f"doc_audit:{tid}") or ""), \
+        ctx.store.kv_get(f"doc_audit:{tid}")
     srv.stop()
 
 
@@ -11135,3 +11141,65 @@ def test_a_wrapped_row_is_taken_whole_or_refused(tmp_path):
                            "span": logical, "source": "https://x.test/p"},
                           ["https://x.test/p"], span_text=page)
     assert row2 is not None, why2
+
+
+def test_no_process_note_prints_on_the_readers_page(tmp_path):
+    """AR25: "One line that quoted a figure no row states was removed" and
+    "also lists 72 flights not in this table" are notes about what the
+    artefact did or left out. They belong in the record, never on the page;
+    what the page may say is what the source covers."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "pune to delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://www.ixigo.com/flights/pune-to-delhi"
+    tools._page_text_put(ctx, url,
+                         "6E 2375 05:45 08:10 Rs 4,999\n"
+                         "IX 2706 09:20 11:45 Rs 5,410\n"
+                         "AI 2404 00:10 02:35 Rs 6,100")
+    tools._fetched_add(ctx, url)
+    out = tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "08:10", "flight": "6E 2375",
+               "fare": "4,999", "span": "6E 2375 05:45 08:10 Rs 4,999",
+               "source": url},
+              {"dep": "09:20", "arr": "11:45", "flight": "IX 2706",
+               "fare": "5,410", "span": "IX 2706 09:20 11:45 Rs 5,410",
+               "source": url}])
+    page = out if isinstance(out, str) else json.dumps(out)
+    assert "not in this table" not in page, page
+    assert "left out" not in page.lower(), page
+    # the record holds what the page no longer says
+    audit = json.dumps(json.loads(ctx.store.kv_get(f"doc_audit:{tid}") or "[]"))
+    assert "not in this table" in audit, audit
+    assert "AI2404" in audit or "AI 2404" in audit, audit
+    srv.stop()
+
+
+def test_a_read_back_note_never_prints_on_the_page(tmp_path, monkeypatch):
+    """AR25: "One line that quoted a figure no row states was removed" was
+    printed on the page. It is a fact about the artefact, so it goes to the
+    record."""
+    from solus import tools, docgen
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "pune to delhi as a pdf")
+    ctx.task_id = tid
+    seen = {}
+    real = docgen.build_pdf
+
+    def _cap(title, body, path, *a, **k):
+        seen["body"] = str(body or "")
+        return real(title, body, path, *a, **k)
+    monkeypatch.setattr(docgen, "build_pdf", _cap)
+    body = ("| Flight | Departs |\n| --- | --- |\n| 6E 2375 | 05:45 |\n\n"
+            "The cheapest fare is 4,999 and the flight holds 180 seats.")
+    run(tools.run_tool("pdf", {"kind": "prose", "title": "Flights",
+                               "filename": "f", "body": body}, ctx))
+    srv.stop()
+    page = seen.get("body", "")
+    assert page, "no document was written"
+    assert "removed" not in page.lower(), page
+    rec = str(ctx.store.kv_get(f"read_back_note:{tid}") or "")
+    assert "removed" in rec.lower(), (rec, page)
