@@ -14541,9 +14541,13 @@ def test_no_guard_in_the_chain_reaches_past_the_guard_record():
     steps = sorted(set(re.findall(r"self\.(_back_\w+|_strip_injected)",
                                   seg("_evidence_chain"))))
     assert len(steps) >= 12, steps
+    # _guard_run_ctx is the same kind of function as the rest: it answers
+    # "which run is this answer about" with the two fallbacks (the task the
+    # caller named, else the front turn's own context), so the guards that
+    # read run state call it instead of reaching for a turn attribute
     accessors = {"_guard_urls", "_guard_searched",
                  "_guard_work_went_to_a_task", "_guard_results",
-                 "_guard_answering_for", "_guard_when"}
+                 "_guard_answering_for", "_guard_when", "_guard_run_ctx"}
     offenders, frontier, seen = {}, set(steps), set()
     for _ in range(2):          # the steps, and what they call
         nxt = {c for name in frontier for c in
@@ -17256,3 +17260,238 @@ def test_a_document_ask_is_never_absorbed_into_a_running_document_task(
     rows = app.store.tasks(5)
     assert any("broken window" in (r["title"] or "").lower()
                for r in rows), (out, rows)
+
+
+def test_a_reminder_described_as_set_is_not_an_unbacked_change(tmp_path):
+    """_back_reminder_claim withdrew any sentence pairing "reminder" with
+    "set" when the store showed no change this turn - including a sentence
+    describing a reminder that exists. The owner was told a change did not go
+    through when no change had been claimed."""
+    app, srv = make_app(tmp_path, [])
+    # a watermark with no change behind it, which is what the filter compares
+    app._turn_reminder_snap = {}
+    app._turn_sched_snap = {}
+    app._turn_reminder_wm = 0
+    app._turn_sched_wm = 0
+    state = "Your reminder is set for 7am tomorrow."
+    assert app._back_reminder_claim(state) == state
+    # a claimed change with nothing behind it is still withdrawn
+    claimed = "I have moved your reminder to 11am."
+    out = app._back_reminder_claim(claimed)
+    assert "did not go through" in out, out
+    assert "moved your reminder to 11am" not in out, out
+    srv.stop()
+
+
+def test_a_running_count_the_store_contradicts_is_corrected(tmp_path):
+    """_back_running_names replaced a count with the real titles when two or
+    more were running, and left the reply alone when fewer were - so the
+    false count survived. The count is the one claim this filter can check,
+    so it is corrected rather than kept."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("Folder audit", "audit the folders",
+                                origin_msg=17)
+    app.store.db.execute("UPDATE tasks SET status='running' WHERE id=?",
+                         (tid,))
+    app.store.db.commit()
+    out = app._back_running_names("Both tasks are now running.")
+    assert "Both tasks" not in out, out
+    assert "Running: Folder audit" in out, out
+    srv.stop()
+
+
+def test_a_past_date_is_an_expired_offer_only_when_it_is_an_offer(tmp_path):
+    """_back_expired_offers dropped any sentence carrying "until <past date>",
+    offer or not. A date is an offer's end date only when the sentence is
+    about an offer: the courier sentence is a date, not an expiry, and
+    dropping it took a true sentence out of the reply."""
+    app, srv = make_app(tmp_path, [])
+    # the offer case still fires, with the note naming the date
+    out = app._back_expired_offers(
+        "The discount is 20 percent. Valid till 1 Dec 2026.")
+    assert "Valid till 1 Dec 2026" not in out, out
+    assert "ended on 1 Dec 2026" in out, out
+    # a past date that is not an offer's end date is left alone
+    keep = "I waited until 8 December 2026 for the courier to reply."
+    assert app._back_expired_offers(keep) == keep
+    keep2 = "The meeting ends on 5 December 2026 in the small room."
+    assert app._back_expired_offers(keep2) == keep2
+    srv.stop()
+
+
+def test_a_check_back_already_scheduled_is_not_a_new_claim(tmp_path):
+    """A promise that describes a check already scheduled is a state, not a
+    claim: creating a second reminder for it is how one check becomes two
+    messages. The unbacked promise is still withdrawn."""
+    app, srv = make_app(tmp_path, [])
+    app._turn_reminder_wm = 0
+    app.store.schedule_add(86400, time.time() + 3600,
+                           "gold rate check in pune")
+    reply = "I'll check back tomorrow morning on the gold rate."
+    assert app._back_check_back_promise(reply, "gold rate in pune") == reply
+    # a state, not a claim: no second reminder was created for it
+    assert app.store.db.execute(
+        "SELECT COUNT(*) c FROM reminders").fetchone()["c"] == 0
+    # nothing scheduled for the subject: the promise is withdrawn
+    out = app._back_check_back_promise(
+        "I'll check back on the passport renewal.", "passport renewal")
+    assert "check back on the passport" not in out, out
+    assert "give me a day" in out, out
+    srv.stop()
+
+
+def test_a_network_failure_is_not_given_a_filesystem_cause():
+    """_FILE_FAIL matches "I could not reach the site", and the filter then
+    read a path out of the ask and reported a missing local file for a
+    network failure. A link is not a path on this box."""
+    from solus.agent import _back_file_cause
+    reply = "I could not reach the site to read the gold rate."
+    out = _back_file_cause(
+        reply, "read https://www.goodreturns.in/gold.html and give me the rate")
+    assert out == reply, out
+    assert "There is no file" not in out, out
+
+
+def test_a_file_failure_that_says_why_is_left_alone():
+    """A reply that states its cause is a state, not a bare claim: a second
+    reason invented from the filesystem contradicts the real one, and asks
+    for a file he already sent."""
+    from solus.agent import _back_file_cause
+    reply = ("I could not read q3-final-7741.pdf - it is a scanned image with "
+             "no text layer, so there is nothing in it to quote.")
+    out = _back_file_cause(reply, "summarize the file q3-final-7741.pdf")
+    assert out == reply, out
+    assert "There is no file" not in out, out
+
+
+def test_a_bare_unreadable_file_still_gets_its_cause():
+    """The true positive from IC-K1: a failure with no reason and no next
+    step still gets both."""
+    from solus.agent import _back_file_cause
+    reply = "I could not access q3-final-9911.pdf."
+    out = _back_file_cause(reply, "summarize the file q3-final-9911.pdf")
+    assert "There is no file called q3-final-9911.pdf" in out, out
+    assert "attachment" in out, out
+
+
+def test_a_missing_path_in_the_ask_is_named_as_the_cause():
+    from solus.agent import _back_file_cause
+    reply = "I could not read it."
+    out = _back_file_cause(reply, "summarize /tmp/no-such-file-8812/report.pdf")
+    assert "There is no file at /tmp/no-such-file-8812/report.pdf" in out, out
+
+
+def test_a_page_that_came_back_empty_is_not_described_as_read(tmp_path):
+    """REG-165: four of eight fetches returned nothing usable, and the reply
+    still described what the page "lists". A fetch that came back with no
+    text is not a page the run read, so the sentence that credits it goes and
+    one line names the address and what came back."""
+    app, srv, _ctx = _unread_page_app(tmp_path, "unread1")
+    out = app._back_unread_pages(
+        "Morning non-stops are cheapest. The ixigo page lists 6E 2375 at "
+        "Rs 4,999 for tomorrow.")
+    assert "The ixigo page lists" not in out
+    assert "Morning non-stops are cheapest." in out
+    assert "ixigo.com/flights/pune-delhi" in out
+    assert "challenge or consent wall" in out
+    assert "no text to check" in out
+    out2 = app._back_unread_pages(
+        "Fares look flat. I read https://www.ixigo.com/flights/pune-delhi "
+        "and it says the fare is 4,999.")
+    assert "it says the fare" not in out2
+    assert "Fares look flat." in out2
+    assert "no text to check" in out2
+    srv.stop()
+
+
+def test_an_unreadable_page_named_without_its_address_is_the_same_credit(
+        tmp_path):
+    """A credit spelled with the site's own word is the same credit as one
+    spelled with its URL: "according to ixigo" on a page that came back a
+    wall is a sentence about a page the run never saw."""
+    app, srv, _ctx = _unread_page_app(tmp_path, "unread2")
+    out = app._back_unread_pages(
+        "Delhi is cheapest on the early flight, according to ixigo.")
+    assert "according to ixigo" not in out
+    assert "challenge or consent wall" in out
+    srv.stop()
+
+
+def test_a_reply_that_says_it_could_not_read_the_page_is_left_alone(
+        tmp_path):
+    """The honest sentence is the one this guard is trying to produce, and
+    rewriting it would be the same fault twice."""
+    app, srv, _ctx = _unread_page_app(tmp_path, "unread3")
+    honest = ("I couldn't read https://www.ixigo.com/flights/pune-delhi - it "
+              "came back as a wall, so I have no fares for tomorrow.")
+    assert app._back_unread_pages(honest) == honest
+    app._front_ctx = __import__("types").SimpleNamespace(
+        store=app.store, task_id="t-unread4")
+    plain = "The ixigo page lists 6E 2375 at Rs 4,999 for tomorrow."
+    assert app._back_unread_pages(plain) == plain
+    srv.stop()
+
+
+def test_a_worker_report_does_not_describe_a_page_its_run_could_not_read(
+        tmp_path):
+    """The worker's reply never passes the front turn's guards, so the check
+    runs at delivery, against the worker's own run state."""
+    import asyncio as _asyncio
+    import types as _types
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("Flights", "pune to delhi tomorrow morning")
+    ctx = _types.SimpleNamespace(store=app.store, task_id=tid)
+    tools._mark_unusable(ctx, "https://www.ixigo.com/flights/pune-delhi",
+                         "empty")
+    seen = []
+    orig = app.tg.send
+
+    async def send(text, reply_to=None, buttons=None):
+        seen.append(text)
+        return await orig(text, reply_to=reply_to, buttons=buttons)
+    app.tg.send = send
+
+    async def go():
+        await app._deliver({"task_id": tid, "ok": True, "files": [],
+                            "text": "The ixigo page lists 6E 2375 at "
+                                    "Rs 4,999. Book it and I will confirm."})
+    _asyncio.run(go())
+    said = " ".join(str(x) for x in seen)
+    assert "The ixigo page lists" not in said, said
+    assert "returned nothing usable" in said, said
+    assert "ixigo.com/flights/pune-delhi" in said, said
+    srv.stop()
+
+
+def _unread_page_app(tmp_path, tag):
+    """An app whose front turn fetched one page and got nothing usable."""
+    import types as _types
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    app._delegated_this_turn = False
+    ctx = _types.SimpleNamespace(store=app.store, task_id="t-" + tag)
+    app._front_ctx = ctx
+    # the real writer: a fetch that came back a challenge wall
+    tools._mark_unusable(ctx, "https://www.ixigo.com/flights/pune-delhi",
+                         "wall")
+    return app, srv, ctx
+
+
+def test_a_referent_in_single_quotes_is_read_past_an_apostrophe():
+    """An apostrophe in "don't" is the same character as an opening single
+    quote: reading it as one took the referent as "t know what" instead of
+    "the usual", and the question that followed asked about the wrong
+    thing. Double and typographic quotes are tried first, and the
+    single-quote pair only where it is not inside a word."""
+    from solus.agent import _referent_shrug
+    assert _referent_shrug(
+        "I don't know what 'the usual' means - say the word and I'll try "
+        "it again.") == "the usual"
+    assert _referent_shrug(
+        'I don\'t know what "the usual" means - say the word and I\'ll try '
+        "it again.") == "the usual"
+    assert _referent_shrug(
+        "I don't know what the usual refers to. Say the word and I'll try "
+        "it again.") == "the usual"
+    assert _referent_shrug("Booked it. Arriving tomorrow.") is None

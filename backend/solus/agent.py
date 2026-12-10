@@ -777,6 +777,32 @@ class Solus:
                                            "interrupted mid-run", [])
                     self.trace("silence_orphan", id=tid)
                 title = (row["title"] or "that task").strip()
+                if row["status"] == "done":
+                    # a done row whose message never went out: the delivery
+                    # raised after the row was written and nothing retries
+                    # it. The answer is in the row, so it is spoken rather
+                    # than reported as an interruption that never happened
+                    _res = str(row["result"] or "").strip()
+                    if _res and len(_res.split()) >= 3:
+                        line = (f"\"{_clip(title, 50)}\" finished but the "
+                                f"message didn't reach you. {_res}")
+                        self.trace("silence_delivered_result", id=tid,
+                                   chars=len(_res))
+                    else:
+                        line = (f"\"{_clip(title, 50)}\" finished without "
+                                "an answer")
+                        _why0 = self._task_last_outcome(tid, plain=False)
+                        if _why0:
+                            line += f". Its last step said: {_clip(_why0, 160)}"
+                        line += ". Say retry and I'll run it again."
+                        self.trace("silence_done_no_answer", id=tid)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self.tg.send(line, reply_to=row["origin_msg"])
+                    self._react_pick(row["origin_msg"], reacts.FAILED,
+                                     failure=True)
+                    self.store.task_mark_delivered(tid)
+                    spoke += 1
+                    continue
                 ck = self.store.kv_get(f"task_ckpt_{tid}")
                 if ck and not self.store.kv_get(f"silence_resumed:{tid}"):
                     self.store.kv_set(f"silence_resumed:{tid}", "1")
@@ -800,10 +826,15 @@ class Solus:
                     self.trace("silence_own_result", id=tid)
                 else:
                     line = (f"\"{_clip(title, 50)}\" stopped before it "
-                            "could answer: the run was interrupted. Say "
-                            "retry and I'll run it again.")
+                            "could answer: the run was interrupted")
+                    # say why, when the record has it: "interrupted" alone
+                    # leaves him guessing whether the work even started
+                    _why = self._task_last_outcome(tid, plain=False)
+                    if _why:
+                        line += f". Its last step said: {_clip(_why, 160)}"
+                    line += ". Say retry and I'll run it again."
                     self.trace("silence_told", id=tid,
-                               status=row["status"])
+                               status=row["status"], reason=bool(_why))
                 self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self.tg.send(line, reply_to=row["origin_msg"])
                 self._react_pick(row["origin_msg"], reacts.FAILED,
@@ -4282,7 +4313,8 @@ class Solus:
                    row=bool(trow))
         self.trace("deliver_step", id=tid, step="empty_checked",
                    empty=not files, line_empty=not line)
-        if not files and (not line or _is_generic_ack(line)
+        _ack = bool(line) and _is_ack_only(line)
+        if not files and (not line or _is_generic_ack(line) or _ack
                           or line.strip().lower().rstrip(".!")
                           in ("done", "ok", "okay", "finished")):
             # a done with nothing to show: bounce once, then plain words
@@ -4295,17 +4327,33 @@ class Solus:
                     self._worker_run(
                         tid, row0["title"],
                         (_original_brief(row0["brief"]) or row0["title"])
-                        + "\n\nYour last attempt finished with no answer "
-                          "text and no file. Write the actual answer as "
-                          "your final message, or produce the file."))
+                        + ("\n\nYour last attempt answered with a promise "
+                           "to do the work and nothing else. Write the "
+                           "actual answer as your final message, or produce "
+                           "the file." if _ack else
+                           "\n\nYour last attempt finished with no answer "
+                           "text and no file. Write the actual answer as "
+                           "your final message, or produce the file.")))
                 return
             self.trace("empty_delivery", id=tid,
                        registered=len(res.get("files") or []),
                        line_empty=not line,
                        generic=bool(line and _is_generic_ack(line)),
+                       ack=_ack,
                        bounced=bool(self.store.kv_get(f"empty_bounce:{tid}")))
-            line = ("Couldn't finish: the work came back with no answer "
-                    "and no file. Say the word and I'll try another way.")
+            # a run that produced nothing says why, from the record it
+            # left: "came back with no answer" alone tells him the work
+            # failed but not what stopped it (live 12-10)
+            _why = self._task_last_outcome(tid, plain=False) if tid else ""
+            line = (("That one came back with a promise to look and not "
+                     "with the answer.") if _ack else
+                    ("Couldn't finish: the work came back with no answer "
+                     "and no file."))
+            if _why:
+                line += f" Its last step said: {_clip(_why, 160)}."
+                self.trace("empty_delivery_reason", id=tid,
+                           chars=len(_why))
+            line += " Say the word and I'll try another way."
             self.store.add_message(CHAT_SESSION, "assistant", line)
             await self.tg.send(line, reply_to=origin)
             self._react_pick(origin, reacts.FAILED, failure=True)
@@ -4597,8 +4645,15 @@ class Solus:
         except Exception:
             return reply
         if len(names) < 2:
-            return reply
+            # the reply counts more tasks than the store holds: leaving the
+            # false count in place is worse than naming what is really
+            # running, and the count is the one claim this filter can check
+            line = ("Running: " + " and ".join(names[:3]) + "." if names
+                    else "Nothing is running now.")
+            self.trace("running_names_corrected", n=len(names))
+            return reply[:m.start()] + line + reply[m.end():]
         line = "Running: " + " and ".join(names[:3]) + "."
+        self.trace("running_names_rewritten", n=len(names))
         return reply[:m.start()] + line + reply[m.end():]
 
     # --- the evidence guards' inputs, from one place ---------------------
@@ -4608,6 +4663,23 @@ class Solus:
     # looked up" and stood down. The chain sets these three facts for the
     # reply it is cleaning, whichever path produced it; outside the chain
     # they fall back to the turn's own state.
+    def _guard_run_ctx(self):
+        """A context the run-state readers accept, for whichever path is
+        answering: the task named by answering_for when the caller named one,
+        otherwise the front turn's own context, which is where a front turn's
+        tool evidence lands. A context with no task id keys its run state on
+        the app (runstate.for_ctx), so a front turn before anything is
+        delegated still reads one object."""
+        tid = self._guard_answering_for()
+        if tid:
+            return types.SimpleNamespace(store=self.store, task_id=tid,
+                                         app=self)
+        fc = getattr(self, "_front_ctx", None)
+        if fc is not None:
+            return fc
+        return types.SimpleNamespace(store=self.store, task_id=None, app=self)
+
+
     def _guard_urls(self) -> list:
         ctx = getattr(self, "_guard_ctx", None)
         if ctx is not None:
@@ -4710,6 +4782,9 @@ class Solus:
             ("flight_origin", lambda r: self._back_flight_origin(r, text)),
             ("running_names", lambda r: self._back_running_names(r)),
             ("verify_line", lambda r: self._back_verify_line(r)),
+            # a page the run fetched and got nothing usable from is
+            # narrower than a source the run never read, so it speaks first
+            ("unread_pages", lambda r: self._back_unread_pages(r)),
             ("unheld_sources", lambda r: self._back_unheld_sources(r)),
             ("page_absence", lambda r: self._back_page_absence_claims(r)),
             ("unverified_limits", lambda r: self._back_unverified_limits(r)),
@@ -4940,6 +5015,29 @@ class Solus:
             return ""
         return self._local_now().fromtimestamp(
             newest, self._local_now().tzinfo).strftime("%-d %b %Y")
+
+    def _back_unread_pages(self, reply: str) -> str:
+        """A page this run fetched and got nothing usable from is not a page
+        the reply may describe (REG-165). See _unread_pages_out.
+
+        The run's record is what says a page came back unusable, and the
+        chain hands this guard whichever run is answering: the front turn's
+        own context, or the task named by answering_for on a delivered
+        answer. The stand-down on _delegated_this_turn is gone with the other
+        guards' - a delegated answer is the one whose run has a record worth
+        checking."""
+        if not reply:
+            return reply
+        # no fetch list is needed here: the record this guard reads is the
+        # pages that came back unusable, and a run with none has nothing to
+        # strip (a fetched_urls gate stood here first and made the guard a
+        # no-op on any path whose context does not carry that list)
+        out, credited = _unread_pages_out(reply, self._guard_run_ctx())
+        if credited:
+            self.trace("unread_page_stripped", n=len(credited),
+                       url=credited[0][:80])
+        return out
+
 
     def _back_unheld_sources(self, reply: str) -> str:
         """A source the reply names has to be a page this run read.
@@ -11341,6 +11439,11 @@ class Solus:
             rows, field, rec[field]) + "."
         return " ".join(kept + [line]).strip()
 
+    _OFFER_SUBJECT = re.compile(
+        r"(?i)\b(?:offer|deal|discount|coupon|promo|sale|price|prices|"
+        r"fare|fares|rate|rates|valid|available|availability|free|"
+        r"membership|subscription|pass|ticket)\b")
+
     _OFFER_END = re.compile(
         r"(?i)\b(?:valid\s+(?:till|until|through|up\s+to)|expires?(?:\s+on)?|"
         r"ends?(?:\s+on)?|offer\s+ends|until)\s+"
@@ -11417,7 +11520,7 @@ class Solus:
         for x in sents:
             m = self._OFFER_END.search(x)
             d = None
-            if m:
+            if m and self._OFFER_SUBJECT.search(x):
                 raw = re.sub(r"(?<=\d)(st|nd|rd|th)", "", m.group(1))
                 raw = raw.replace(".", "").replace(",", "")
                 for f in ("%d %b %Y", "%d %B %Y", "%b %d %Y", "%B %d %Y"):
@@ -11903,7 +12006,12 @@ class Solus:
         wm = getattr(self, "_turn_reminder_wm", 0)
         wms = getattr(self, "_turn_sched_wm", 0)
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
-        claim = next((s for s in sents if _REMINDER_CLAIM.search(s)), "")
+        claim = next((s for s in sents
+                      if _REMINDER_CLAIM.search(s)
+                      and not _REMINDER_STATE.search(s)), "")
+        if not claim:
+            return reply     # every match described a reminder, none claimed
+                             # a change to one
 
         def _changed(old, new) -> bool:
             # a move or a cancel changes or removes something that
@@ -11919,7 +12027,9 @@ class Solus:
                       or any(i > wms for i in nows))
         if backed:
             return reply
-        kept = [s for s in sents if not _REMINDER_CLAIM.search(s)]
+        kept = [s for s in sents
+                if not _REMINDER_CLAIM.search(s)
+                or _REMINDER_STATE.search(s)]
         out = " ".join(kept).strip()
         line = ("That reminder change did not go through - your reminders "
                 "are unchanged.")
@@ -11961,6 +12071,23 @@ class Solus:
                 return reply        # a real reminder is behind the promise
         except Exception:
             return reply
+        # a promise that describes a check already scheduled is a state, not
+        # a claim: creating a second reminder for it is how one check becomes
+        # two messages (the same distinction as a reminder described as set).
+        # The match is on the ask's subject words, not its grammar, so an
+        # unrelated scheduled check does not swallow a real promise
+        try:
+            words = [w for w in re.findall(r"[A-Za-z]{4,}", text or "")
+                     if w.lower() not in _CHECK_BACK_WORDS]
+            for row in self.store.schedules() or []:
+                body = str(row["text"] or "").lower()
+                if words and any(w.lower() in body for w in words):
+                    self.trace("check_back_already_scheduled",
+                               id=row["id"])
+                    return reply
+        except Exception:
+            pass
+
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
         promise = next((s for s in sents if _CHECK_BACK.search(s)), "")
         due = (_check_back_due(promise, self.cfg.timezone)
@@ -13936,11 +14063,15 @@ class Solus:
             useful.append("I wasn't allowed to write to that file from this task.")
         return " ".join(useful)
 
-    def _task_last_outcome(self, task_id: int) -> str:
+    def _task_last_outcome(self, task_id: int, plain: bool = True) -> str:
         """The last thing a task's tools actually said, for a failed job
         whose final text came back empty or generic (D902: a MemoryError
         job reported 'something broke on my side' when its shell had the
-        real outcome). Error rows first, then the last tool result."""
+        real outcome). Error rows first, then the last tool result.
+
+        plain=False keeps the tool's own words when _plain_reason would
+        collapse them to 'something broke on my side': a line that says
+        why needs the reason the tool gave, not a shrug about it."""
         try:
             self._flush_task_events()   # rows buffer per loop; read them now
         except Exception:
@@ -13963,7 +14094,8 @@ class Solus:
                         # outcome; keep looking for a real one, and fall
                         # back to it below when nothing real exists
                         continue
-                    return _plain_reason(d)
+                    return _outcome_words(d) if not plain \
+                        else _plain_reason(d)
         for e in reversed(evs):     # nothing failure-looking: last tool
             if e["kind"] != "tool":
                 continue
@@ -13971,7 +14103,7 @@ class Solus:
             if " -> " in d:
                 d = d.split(" -> ", 1)[1].strip()
             if d and d not in ("(args hidden)",):
-                return _plain_reason(d)
+                return _outcome_words(d) if not plain else _plain_reason(d)
         return ""
 
     def _task_registered_files(self, task_id: int) -> list:
@@ -16194,6 +16326,9 @@ _SCAFFOLD_LEAD = re.compile(
     r"the (?:task )?brief[,:]?\s*")
 
 
+_REMINDER_STATE = re.compile(
+    r"\b(?:is|are|was|were|has\s+been|have\s+been)\s+(?:set|scheduled|"
+    r"created|still)\b", re.I)
 _REMINDER_CLAIM = re.compile(
     r"\breminders?\b[^.!?]{0,80}?\b(?:moved|rescheduled|shifted|"
     r"cancell?ed|deleted|removed|set|created|scheduled)\b"
@@ -16236,6 +16371,9 @@ _OFFER_QUESTION = re.compile(
     r"\blet me know if you(?:'d| would)? (?:like|want)\b|"
     r"\bif you(?:'d| would)? like,? i(?:'ll| can| could)\b)")
 
+_CHECK_BACK_WORDS = frozenset("""about after again check checking could
+every follow going morning night please right should still their there
+these thing things today tomorrow tonight want would your""".split())
 _CHECK_BACK = re.compile(
     r"\b(?:i'?ll|i will|i'?m going to)\s+(?:check back|check in|"
     r"follow up|get back to you|ping you|nudge you|come back to you)\b",
@@ -16483,6 +16621,55 @@ def _task_part(brief: str) -> str:
 
 
 DONE_DEDUPE_S = 90      # an identical ask after this is a real re-ask
+
+
+def _outcome_words(raw: str) -> str:
+    """A tool's own outcome in its own words, for a line that has to say
+    why: the first clause, without the "error:" prefix, never a
+    traceback and never a shrug when the tool named the reason."""
+    d = (raw or "").strip()
+    if not d or "Traceback" in d:
+        return ""
+    d = d.split("\n", 1)[0].strip()
+    d = re.sub(r"^(?:error|failed|denied)\s*:\s*", "", d, flags=re.I)
+    d = d.rstrip(". ")
+    if not d or d.lower() in ("something broke on my side",
+                              "unknown error", "the job came back with "
+                              "nothing to say"):
+        return ""
+    return _shorten(d, 160)
+
+
+_ACK_PROMISE = re.compile(
+    r"(?i)\b(?:i'?ll|i will|i'?m going to|let me|on it|will do|sure thing|"
+    r"working on|work on it|get (?:back to|started|right on)|look into|"
+    r"dig into|check (?:it|that|this) (?:out|for you)|one moment|"
+    r"give me (?:a|an|one)|hold on|start(?:ing)? on|"
+    r"i'?m on it|leave it with me|delegat(?:ed|ing)|spawned|"
+    r"handed (?:it|that|this) (?:off|to)|(?:started|launched|kicked off) "
+    r"(?:a|an|the) (?:sub)?(?:task|agent|worker|run)|"
+    r"results? will follow|report back)\b")
+
+_ACK_CONTENT = re.compile(
+    r"(?i)\b(?:done|finished|sent|built|created|saved|found|booked|ordered|"
+    r"moved|deleted|updated|scheduled|checked|searched|fetched|read|opened|"
+    r"wrote|replied|cancelled|canceled|added|removed|"
+    r"installed|downloaded|uploaded)\b|\d")
+
+
+def _is_ack_only(text: str) -> bool:
+    """A finished run whose whole answer is a promise to do the work.
+
+    The empty-delivery bounce catches a blank line and a two-word ack; this
+    catches the same nothing written out at length ("Sure - I'll dig into the
+    folder sizes and get back to you with the numbers"). A sentence with a
+    figure or a completed action in it is an answer, however it opens."""
+    t = " ".join((text or "").split())
+    if not t or len(t.split()) > 30:
+        return False
+    if not _ACK_PROMISE.search(t):
+        return False
+    return not _ACK_CONTENT.search(t)
 
 
 def _fresh_done(r) -> bool:
@@ -19607,6 +19794,23 @@ _FILE_FAIL = re.compile(
     r"(?i)\b(could not|couldn't|cannot|can't|unable to|did not)\b"
     r"[^.\n]{0,40}\b(access|read|open|find|locate|reach)\b")
 
+_FILE_SUBJECT = re.compile(
+    r"(?i)[\w./~-]*[\w-]+\.(?:pdf|txt|md|csv|xlsx?|docx?|pptx?|json|png|"
+    r"jpe?g|gif|log|py|rs|sh|ya?ml|toml|html?|ts|js|sql|ini|cfg|zip|epub|"
+    r"mp3|mp4|wav)\b")
+
+_URL_TALK = re.compile(
+    r"(?i)\b(https?://|www\.|site|website|page|link|url|endpoint|server|"
+    r"online|download|browser)\b")
+
+_FILE_WHY = re.compile(
+    r"(?i)(\bbecause\b|\bwhich (?:is|means)\b|\bso (?:i|it) (?:cannot|can't)\b"
+    r"|\bit'?s (?:a|an)\b[^.\n]{0,30}\b(?:scan|image|photo|password|lock|"
+    r"corrupt|empty|binary|format|encrypt|huge|large|zip)\w*"
+    r"|\b(?:scanned|image[- ]only|encrypted|password[- ]protected|corrupt|"
+    r"zero[- ]byte|empty|no text layer|permission denied|unsupported|locked|"
+    r"binary|not (?:a )?(?:text|pdf|readable))\b)")
+
 
 # the airline is derivable from the flight-number prefix: small and
 # stable, so a stated airline can be checked against the number it is
@@ -19729,17 +19933,134 @@ def _back_asked_time(reply: str, ask: str) -> tuple:
             f"{m.group(0).strip()}; the closest are at {shown}."), True
 
 
+_SITE_GENERIC = {
+    "flight", "flights", "hotel", "hotels", "travel", "search", "google",
+    "news", "shop", "store", "world", "times", "india", "today", "online",
+    "booking", "compare", "cheap", "price", "prices", "latest",
+}
+
+_UNREAD_SAID = re.compile(
+    r"(?i)\b(?:could\s*n[o']?t|couldn't|can't|cannot|didn'?t|did not|"
+    r"failed|unable|no readable text|nothing usable|no text|empty|blocked|"
+    r"wall|interstitial|won'?t load|wouldn'?t load)\b")
+
+
+def _unread_pages_out(reply: str, ctx) -> tuple:
+    """The reply with every sentence that credits a page this run fetched and
+    got nothing usable from taken out, and the pages it credited.
+
+    REG-165: four of eight fetches came back with no text at all - a bot
+    wall, a consent interstitial, an empty shell - and the reply went on
+    describing what "the page lists", which is a sentence about a page the
+    run never saw. The fetch result is the receipt for that sentence, and a
+    receipt that says "nothing usable" refutes it the same way a missing
+    fetch refutes a citation (G2).
+
+    The crediting sentence goes rather than being patched: unlike a source
+    credited from a search snippet, here the run holds no text at all from
+    that page, so there is nothing in the sentence it can stand behind. One
+    line names the address and what came back, and a sentence that already
+    says it could not read the page is left alone - that is the honest
+    version of the same sentence."""
+    if not reply or ctx is None:
+        return reply, []
+    from . import runstate
+    from .tools import _norm_url, _unheld_reason
+    dead = []
+    for u in runstate.items(ctx, "unusable_pages") or []:
+        if isinstance(u, dict) and str(u.get("url") or "").strip():
+            # keyed the way the fetch recorded it, so the address the reply
+            # spells is found however it is written
+            dead.append(_norm_url(str(u["url"]).strip()))
+    if not dead:
+        return reply, []
+    out, credited = [], []
+    for sent in re.split(r"(?<=[.!?])\s+", reply.strip()):
+        hit = _dead_page_in(sent, dead)
+        if not hit or _UNREAD_SAID.search(sent):
+            out.append(sent)
+            continue
+        if hit not in credited:
+            credited.append(hit)
+    if not credited:
+        return reply, []
+    said = " ".join(_unheld_reason(ctx, u) for u in credited[:2])
+    return " ".join([x for x in out if x.strip()]
+                    + ["One thing I could not check: " + said + "."]), credited
+
+
+def _dead_page_in(sent: str, dead) -> str:
+    """Which page a sentence credits, when that page came back unusable.
+
+    The address itself counts, and so does the site's own word where the
+    sentence uses it as a page ("the ixigo page", "on ixigo", "per ixigo"):
+    a credit spelled without its URL is the same credit."""
+    hay = re.sub(r"^[a-z]+://", "", sent.lower())
+    for u in dead:
+        bare = re.sub(r"^[a-z]+://", "", u.lower()).rstrip("/")
+        if bare and bare in hay:
+            return u
+    for u in dead:
+        for w in _site_words(u):
+            if re.search(r"(?i)\b(?:the\s+|this\s+|that\s+)?"
+                         + re.escape(w) + r"\s+(?:page|site|listing|"
+                         r"website|search)\b", sent):
+                return u
+            if re.search(r"(?i)\b(?:on|at|from|per|according to)\s+"
+                         r"(?:the\s+)?" + re.escape(w) + r"\b", sent):
+                return u
+    return ""
+
+
+def _site_words(url: str) -> list:
+    """The words in a URL's host that could stand for the site in prose."""
+    host = re.sub(r"^[a-z]+://", "", str(url or "").strip().lower())
+    host = host.split("/")[0].split(":")[0]
+    if host.startswith("www."):
+        host = host[4:]
+    out = []
+    for w in re.split(r"[.\-]", host):
+        if len(w) < 5 or w in _SITE_GENERIC or w.isdigit():
+            continue
+        if w not in out:
+            out.append(w)
+    return out
+
+
 def _back_file_cause(reply: str, ask: str) -> str:
     """IC-K1 (dogfood 12-09): "summarize the file <path>" answered "I
     could not access q3-final.pdf" with no cause and no next step. The
-    path is on this box, so the cause is a fact, not a guess."""
+    path is on this box, so the cause is a fact, not a guess.
+
+    The cause is only a fact about a file this reply is failing on, and only
+    where the reply does not give one itself. Two things went wrong with the
+    first version: _FILE_FAIL also matches "I could not reach the site", and
+    the body then reported a missing local file for a network failure; and a
+    reply that already said why it could not read the file had a second,
+    contradicting reason stapled on. A reply that states its cause is a
+    state, not a bare claim (12-10)."""
     if not reply or not _FILE_FAIL.search(reply):
         return reply
-    paths = re.findall(r"(?:~|/)[^\s,)'\"]+", ask or "")
+    # the sentence carrying the failure, so the subject is what this reply
+    # is failing on and not any other file it happens to name
+    fail = next((x for x in re.split(r"(?<=[.!?])\s+", reply)
+                 if _FILE_FAIL.search(x)), reply)
+    if _FILE_WHY.search(fail):
+        return reply        # it says why: a state, not a bare claim
+    _named = _FILE_SUBJECT.findall(fail)
+    if not _named and _URL_TALK.search(fail):
+        # a page, a site or a link failed - nothing here is a fact about a
+        # file on this box, and saying there is no such file is a fact made
+        # up for the wrong subject
+        return reply
+    # a link in the ask is not a path on this box: strip it before reading
+    # paths out of the ask, or a URL becomes a missing file
+    _ask = re.sub(r"(?i)\b(?:https?://|www\.)\S+", " ", ask or "")
+    paths = re.findall(r"(?:~|/)[^\s,)'\"]+", _ask)
     if not paths:
         # "summarize the file q3-final.pdf": the name is in the reply,
         # not a path in the ask
-        paths = re.findall(
+        paths = _named or re.findall(
             r"[\w.-]+\.(?:pdf|txt|md|csv|xlsx?|docx?|json|png|jpe?g|log|py|"
             r"rs|sh|ya?ml|toml|html?|ts|js|sql|ini|cfg)\b"
             r"|\b[\w-]+\.(?!(?:com|org|net|io|dev|ai|co)\b)[a-z]{2,4}\b",
@@ -22001,7 +22322,13 @@ def _referent_shrug(text: str) -> str | None:
     t = text or ""
     if not _REFERENT_SHRUG.search(t):
         return None
-    m = re.search(r"[\"'\u201c\u201d]([^\"'\u201c\u201d]{2,60})[\"'\u201c\u201d]", t)
+    # the double and typographic quotes first: an apostrophe in "don't" is
+    # the same character as an opening single quote, and reading it as one
+    # took the referent as "t know what" instead of "the usual"
+    m = re.search(r"[\"\u201c\u201d]([^\"\u201c\u201d]{2,60})[\"\u201c\u201d]",
+                  t)
+    if not m:
+        m = re.search(r"(?<!\w)'([^']{2,60})'(?!\w)", t)
     if m:
         return m.group(1).strip()
     m = re.search(r"(?i)(?:know|clear|reference to|tell)\s+what\s+"

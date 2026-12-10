@@ -618,3 +618,124 @@ def test_the_message_describes_the_document_from_its_own_rows(tmp_path):
     assert "AI 2404" not in out, out
     assert "3 flights" in out, out
     srv.stop()
+
+
+def test_a_run_that_produced_nothing_says_why(tmp_path):
+    """Silence is fixed; a bare "no answer and no file" is still a shrug.
+    The record usually holds the reason, and it goes in the message."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Storage usage across folder",
+                                "what is taking up the most space",
+                                origin_msg=21)
+    app.store.task_event_add(
+        tid, "tool", "shell", False,
+        "du -sh /data -> error: permission denied on /data/Android")
+    app.store.task_finish(tid, "done", "", [])
+    app.store.kv_set(f"empty_bounce:{tid}", "1")     # the bounce already ran
+    run(app._deliver({"task_id": tid, "ok": True, "text": "", "files": []}))
+    texts = _texts(app)
+    assert texts, texts
+    assert "Its last step said:" in texts[0], texts
+    assert "permission denied" in texts[0], texts
+    srv.stop()
+
+
+def test_a_run_with_no_recorded_reason_does_not_invent_one(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Storage usage", "count the files",
+                                origin_msg=22)
+    app.store.task_finish(tid, "done", "", [])
+    app.store.kv_set(f"empty_bounce:{tid}", "1")
+    run(app._deliver({"task_id": tid, "ok": True, "text": "", "files": []}))
+    texts = _texts(app)
+    assert texts and "Its last step said:" not in texts[0], texts
+    assert "no answer and no file" in texts[0]
+    srv.stop()
+
+
+def test_an_interrupted_task_says_why_when_the_record_has_it(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Tidy up overview", "tidy things up",
+                                origin_msg=23)
+    app.store.task_event_add(tid, "tool", "list_files", False,
+                             "list_files /sdcard -> error: outside the "
+                             "data directory")
+    _park(app.store, tid)
+    run(app._silence_sweep())
+    texts = _texts(app)
+    assert texts and "interrupted" in texts[0], texts
+    assert "Its last step said:" in texts[0] and "outside the data" in texts[0]
+    srv.stop()
+
+
+def test_a_done_row_whose_message_never_went_out_still_reaches_him(tmp_path):
+    """The delivery path can raise after the row is written, and nothing
+    retries it: the ask ends in silence with its answer sitting in the row.
+    The sweep speaks for it, and speaks the answer rather than reporting an
+    interruption that never happened."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Cheapest beans", "find the cheapest beans",
+                                origin_msg=11)
+    app.store.task_finish(tid, "done", "Blue Tokai at 480 a bag, in stock.",
+                          [])
+    _park(app.store, tid, status="done", ago=400)
+    assert run(app._silence_sweep()) == 1
+    texts = _texts(app)
+    assert texts, "a done row with no delivery must not stay silent"
+    assert "Blue Tokai at 480 a bag" in texts[0]
+    assert "interrupted" not in texts[0].lower()
+    assert app.store.task_get(tid)["delivered"] == 1
+    # and it is spoken once
+    assert run(app._silence_sweep()) == 0
+    srv.stop()
+
+
+def test_a_done_row_with_no_answer_says_it_finished_without_one(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Tidy up", "tidy things up", origin_msg=12)
+    app.store.task_finish(tid, "done", "", [])
+    _park(app.store, tid, status="done", ago=400)
+    assert run(app._silence_sweep()) == 1
+    said = _texts(app)[0]
+    assert "finished without an answer" in said
+    assert "interrupted" not in said.lower()
+    srv.stop()
+
+
+def test_a_long_ack_is_not_an_answer(tmp_path):
+    """The empty-delivery bounce sees a blank line and a two-word ack. The
+    same nothing written out at length - a promise to do the work - reads as
+    an answer and is not one: the row is done and the answer is still owed
+    (REG-177)."""
+    from solus.agent import _is_ack_only
+    assert _is_ack_only(
+        "Sure - I'll dig into the folder sizes and get back to you with "
+        "the numbers.")
+    assert _is_ack_only("Let me look into that and report back.")
+    # a run that hands the work to a subagent and stops has not answered:
+    # the subagent's own result is the answer, and it arrives separately
+    assert _is_ack_only(
+        "Delegated the folder audit to a subagent - results will follow.")
+    assert _is_ack_only("I've started a worker on that and it will report "
+                        "back shortly.")
+    # an answer that opens with a promise but carries a figure is an answer
+    assert not _is_ack_only("I'll take the 07:25 IndiGo - 4,999 with fees.")
+    assert not _is_ack_only("Booked the Blue Tokai beans, arriving tomorrow.")
+    assert not _is_ack_only("")
+
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Folder sizes", "what is taking up space",
+                                origin_msg=13)
+    # the bounce already happened once: this is the second time round
+    app.store.kv_set(f"empty_bounce:{tid}", "1")
+
+    async def go():
+        await app._deliver({
+            "task_id": tid, "ok": True, "files": [],
+            "text": "Sure - I'll dig into the folder sizes and get back to "
+                    "you with the numbers."})
+    run(go())
+    said = _texts(app)[0]
+    assert "dig into the folder sizes" not in said
+    assert "promise to look" in said
+    srv.stop()

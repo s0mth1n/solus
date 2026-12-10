@@ -4067,8 +4067,8 @@ class Store:
     def tasks_silent(self, now: float, window: float = 86400,
                      stale_running: float = 180) -> list:
         """Finished without a reply, or running with nothing left to run:
-        an owner task that ended interrupted or failed and never had a
-        result delivered, plus a row left 'running' whose worker is gone
+        an owner task that ended interrupted, failed or done and never had
+        a result delivered, plus a row left 'running' whose worker is gone
         (a cancel or a kill that wrote nothing). The app speaks for these
         itself, so no ask ends in silence (REG-177)."""
         return self.db.execute(
@@ -4078,9 +4078,15 @@ class Store:
             " AND ( (status IN ('interrupted', 'failed')"
             "        AND finished IS NOT NULL AND finished > ?"
             "        AND finished < ?)"
-            "    OR (status = 'running' AND created < ?) )"
+            "    OR (status = 'running' AND created < ?)"
+            # a done row whose message never went out: the delivery raised
+            # after the row was written and nothing retries it, so the ask
+            # ended in silence with its answer sitting in the row
+            "    OR (status = 'done' AND finished IS NOT NULL"
+            "        AND finished < ? AND finished > ?) )"
             " ORDER BY id",
-            (now - window, now - 20, now - stale_running)).fetchall()
+            (now - window, now - 20, now - stale_running,
+             now - 180, now - window)).fetchall()
 
     def tasks_lost_at_boot(self) -> list:
         """Tasks a restart cut off that the owner has not been told about:
