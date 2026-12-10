@@ -3469,6 +3469,48 @@ def _pdf(args, ctx, app):
         except Exception:
             pass
         return "error: " + _msg
+    # a second build may replace the first, but never with a lesser one.
+    # The degrade-escape is real: a model that had 4 rows kept called this
+    # tool again with a prose page holding none and overwrote the deliverable
+    # (live 12-10, REG-137). Plain refusal in both directions is wrong too -
+    # if the first build was the bad one, the model could never fix it upward
+    # - so the rule is monotonic: replace when the new build keeps at least
+    # as many accepted rows as the document it would replace, refuse when it
+    # keeps fewer. Every attempt is recorded, with what it would have
+    # replaced: a replacement nobody can see afterwards is how the first
+    # document was lost with no way to say what was in it.
+    _new_rows = 0
+    try:
+        _new_rows = len(json.loads(
+            ctx.store.kv_get(f"doc_rows:{getattr(ctx, 'task_id', '')}")
+            or "[]"))
+    except Exception:
+        _new_rows = 0
+    _prev_build = {}
+    try:
+        _prev_build = json.loads(
+            ctx.store.kv_get(f"doc_built:{getattr(ctx, 'task_id', '')}")
+            or "{}") or {}
+    except Exception:
+        _prev_build = {}
+    if _prev_build and _new_rows < int(_prev_build.get("rows") or 0):
+        try:
+            ctx.trace("build_refused", id=getattr(ctx, "task_id", None),
+                      rows=_new_rows, current_rows=int(_prev_build.get("rows")
+                                                      or 0),
+                      current_file=str(_prev_build.get("file") or ""),
+                      kind=str(args.get("kind") or ""))
+        except Exception:
+            pass
+        _held = int(_prev_build.get("rows") or 0)
+        _was = str(_prev_build.get("file") or "the document")
+        return (f"error: nothing was replaced. This task already has {_was} "
+                f"holding {_held} flight"
+                + ("" if _held == 1 else "s")
+                + f", and this build keeps {_new_rows}: a build that holds "
+                "fewer rows than the document it would replace is not built. "
+                "Fix the rows that were left out and send them again, or "
+                "leave the document you have.")
     args = dict(args, body=_state)
     body = args["body"]
     from .agent import (_ask_hour_mismatch as _askm,
@@ -3704,6 +3746,17 @@ def _pdf(args, ctx, app):
         note += (" The fares in it have no source page cited, so they are "
                  "printed unattributed: pass the page URLs in sources and "
                  "build it again if you have them.")
+    try:
+        ctx.store.kv_set(f"doc_built:{tid}", json.dumps({
+            "rows": _new_rows, "file": os.path.basename(path),
+            "kind": str(args.get("kind") or ""),
+            "replaced": bool(_prev_build)}))
+        ctx.trace("build_attempt", id=tid, rows=_new_rows,
+                  replaced=bool(_prev_build),
+                  current_rows=int(_prev_build.get("rows") or 0),
+                  kind=str(args.get("kind") or ""))
+    except Exception:
+        pass
     return (f"built {os.path.basename(path)} ({os.path.getsize(path)} B){note}. "
             "This file is the deliverable: STOP calling tools and write "
             "the final report now. Never mention paths in the report.")

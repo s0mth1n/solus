@@ -10045,3 +10045,48 @@ def test_a_quote_that_is_not_the_page_names_the_page_not_a_field(tmp_path):
     assert "quote" in r["why"][0] and "https://x.test/p" in r["why"][0], r
     assert r["check"] == "the row's quote from the page it cites", r
     assert "quote the page's words" in r["fix"], r
+
+
+def test_a_build_may_replace_a_worse_one_but_never_a_better_one(tmp_path):
+    """B-39: a model with four rows kept called the tool again with a prose
+    page holding none and overwrote the deliverable. Refusing both ways
+    would lock in a bad first build, so the rule is monotonic: replace at
+    equal or more rows, refuse at fewer, and record every attempt."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    page = ("6E 2375 07:25 09:35 Rs 6,965; AI 807 10:15 12:25 Rs 7,400")
+    tools._page_text_put(ctx, url, page)
+
+    def row(flight, dep, arr, fare, span):
+        return {"dep": dep, "arr": arr, "flight": flight, "airline": "",
+                "fare": fare, "fare_source": "x.test", "span": span,
+                "source": url}
+
+    two = [row("6E 2375", "07:25", "09:35", "6,965",
+               "6E 2375 07:25 09:35 Rs 6,965"),
+           row("AI 807", "10:15", "12:25", "7,400",
+               "AI 807 10:15 12:25 Rs 7,400")]
+    first = run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
+                                       "filename": "f", "sources": [url],
+                                       "rows": two}, ctx))
+    assert first.startswith("built "), first
+    kept = json.loads(ctx.store.kv_get(f"doc_built:{tid}"))
+    assert kept["rows"] == 2 and kept["replaced"] is False, kept
+    # the degrade-escape: a prose page holding no rows
+    worse = run(tools.run_tool("pdf", {"kind": "prose", "title": "Flights",
+                                       "filename": "f",
+                                       "body": "Flights Pune to Delhi."},
+                               ctx))
+    assert worse.startswith("error: nothing was replaced"), worse
+    assert "holding 2 flights" in worse, worse
+    # the good direction still works: a better build replaces
+    better = run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
+                                        "filename": "f", "sources": [url],
+                                        "rows": two + two}, ctx))
+    assert better.startswith("built "), better
+    now = json.loads(ctx.store.kv_get(f"doc_built:{tid}"))
+    assert now["rows"] == 4 and now["replaced"] is True, now
