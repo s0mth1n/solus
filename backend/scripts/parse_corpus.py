@@ -67,13 +67,30 @@ def report(pages):
                             if "airline" in r.cells else None),
                 "problems": pageparse.check_row(r, text),
             })
+        printed = sum(1 for r in rows if not r["problems"])
+        problems = [p for r in rows for p in r["problems"]]
+        # the flag is the thing a reader of this harness acts on, so it says
+        # what happened: "ok" only when every row the page produced printed.
+        # It used to say "ok" whenever the page recorded no unread line,
+        # which printed "ok" over four pages the parser could not read
+        # (main 12-10, AR31 stage 2)
+        if rows and printed == len(rows) and not res.unread:
+            flag = "ok"
+        elif printed:
+            flag = "PARTIAL"
+        else:
+            flag = "UNREAD"
         out.append({
             "page": name[:80],
             "chars": len(text),
             "rows": len(res.rows),
-            "printable": sum(1 for r in rows if not r["problems"]),
+            "printable": printed,
+            "flagged": len(rows) - printed,
+            "loose": len(res.loose),
+            "flag": flag,
             "unread": [w for _n, w in res.unread][:6],
-            "reader_sentence": pageparse.reader_sentence(res),
+            "reader_sentence": pageparse.reader_sentence(
+                res, printed=printed, problems=problems),
             "detail": rows[:20],
         })
     return out
@@ -96,13 +113,15 @@ def main(argv=None):
     printable = sum(p["printable"] for p in got)
     print(f"{len(got)} pages, {total_rows} rows parsed, "
           f"{printable} printable, "
-          f"{sum(1 for p in got if p['unread'])} pages with unread lines")
+          f"{sum(p['flagged'] for p in got)} flagged, "
+          f"{sum(1 for p in got if p['unread'])} pages with unread rows")
     for p in got:
-        flag = "ok" if p["rows"] and not p["unread"] else "PARTIAL"
-        print(f"  {flag:8} rows={p['rows']:3} printable={p['printable']:3} "
-              f"{p['page']}")
+        print(f"  {p['flag']:8} rows={p['rows']:3} printable={p['printable']:3} "
+              f"flagged={p['flagged']:3} loose={p['loose']:3} {p['page']}")
         if p["unread"]:
             print(f"           unread: {p['unread'][0]}")
+        if p["reader_sentence"]:
+            print(f"           says: {p['reader_sentence']}")
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump(got, fh, indent=1)

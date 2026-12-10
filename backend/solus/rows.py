@@ -288,6 +288,30 @@ def _logical_line(lines: list, i: int, flight: str) -> str:
     return " ".join(out)
 
 
+def _page_block_for(page: str, flight: str) -> list:
+    """The page's own block for this flight: the line that names it and the
+    lines under it until the next flight's line.
+
+    On a page laid out as a browser prints it, one cell is one line - a
+    departure, an airport, a duration, a fare each on their own - so the unit
+    a row is cut on is its block, not one line. Cutting on the line is what
+    refused six correct rows on a page that carried every value (live 12-10,
+    AR31: the same defect as comparing a quote against the model's prose
+    instead of the page)."""
+    lines = str(page or "").splitlines()
+    out = []
+    for i, ln in enumerate(lines):
+        if not _designator_in(ln, flight):
+            continue
+        block = [ln]
+        for nxt in lines[i + 1:i + 40]:
+            if _FLIGHT_ON_ANY.search(nxt) or _designator_in(nxt, flight):
+                break
+            block.append(nxt)
+        out.append(" ".join(x for x in block if x.strip()))
+    return out
+
+
 def _page_lines_for(page: str, flight: str) -> list:
     lines = str(page or "").splitlines()
     return [_logical_line(lines, i, flight) for i, ln in enumerate(lines)
@@ -695,7 +719,10 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 _cands = [ln for ln in str(span_text or "").splitlines()
                           if _designator_in(ln, flight)]
                 for ln in _cands + [x for x in _page_lines_for(page, flight)
-                                    if x not in _cands]:
+                                    if x not in _cands] \
+                        + [x for x in _page_block_for(str(span_text or page),
+                                                      flight)
+                           if x not in _cands]:
                     whole = _norm_ws(ln)
                     # one row, one page line: a "line" that carries another
                     # flight is two rows, and widening to it would give this

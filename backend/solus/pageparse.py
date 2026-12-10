@@ -25,14 +25,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from html import unescape as html_unescape
 
 VERSION = "p1"
 
 _FLIGHT = re.compile(r"\b((?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?-?\s?\d{2,4})\b")
 _CLOCK = re.compile(r"\b(\d{1,2})[:.](\d{2})\b")
 _MONEY = re.compile(r"(?:\u20b9|\bRs\.?|\bINR|\$)\s?(\d[\d,]*(?:\.\d{1,2})?)")
-_DURATION = re.compile(r"\b(\d{1,2})\s*h\s*(\d{1,2})?\s*m?\b|\b(\d{2,3})\s*min",
-                       re.I)
+# "2h 5m", "2.1h" and "125 min" are all durations a page prints, and reading
+# "2.1h" as "1h" made a correct row fail its own arithmetic (AR31 stage 2)
+_DURATION = re.compile(r"\b(\d{1,2}(?:\.\d+)?)\s*h(?:\s*(\d{1,2})\s*m?)?\b"
+                       r"|\b(\d{2,3})\s*min", re.I)
 _STOPS = re.compile(r"\b(non[\s-]?stop|direct|1\s*stop|one\s*stop|"
                     r"2\s*stops|via\s+\w+)\b", re.I)
 _AIRLINE = re.compile(r"\b(IndiGo|Air\s?India|SpiceJet|Vistara|Akasa(?: Air)?|"
@@ -56,6 +59,7 @@ class ParsedRow:
     line_end: int
     cells: dict = field(default_factory=dict)
     prices: list = field(default_factory=list)
+    pair: list = field(default_factory=list)     # the row's second price
 
     @property
     def flight(self) -> str:
@@ -67,7 +71,34 @@ class ParsedRow:
 class ParseResult:
     rows: list = field(default_factory=list)
     unread: list = field(default_factory=list)   # (line_no, reason)
+    loose: list = field(default_factory=list)    # (line_no, flight): not rows
+    repeats: list = field(default_factory=list)  # flights the page lists twice
     version: str = VERSION
+
+
+def _trimmed(body: str, base: int, m, name: str) -> Cell:
+    """A cell cut from the raw text with its whitespace trimmed and its
+    offsets moved with it: the offsets are the whole point, and a stripped
+    text beside untrimmed offsets re-finds nothing."""
+    raw = m.group(0)
+    lead = len(raw) - len(raw.lstrip())
+    trail = len(raw) - len(raw.rstrip())
+    start = base + m.start(0) + lead
+    end = base + m.end(0) - trail
+    return Cell(name, body[start:end], start, end)
+
+
+def _stated_minutes(text: str):
+    """The duration a page printed, in minutes, decimals included."""
+    m = _DURATION.search(str(text or ""))
+    if not m:
+        return None
+    if m.group(1):
+        hours = float(m.group(1))
+        return int(round(hours * 60)) + (int(m.group(2)) if m.group(2) else 0)
+    if m.group(3):
+        return int(m.group(3))
+    return None
 
 
 def _minutes(hh: str, mm: str):
@@ -80,79 +111,180 @@ def _minutes(hh: str, mm: str):
     return h * 60 + m
 
 
+_BLOCK = ("p|div|li|ul|ol|tr|td|th|table|thead|tbody|h[1-6]|section|"
+          "article|header|footer|nav|br|hr|dd|dt|dl|option|label|form|"
+          "figure|figcaption|blockquote|pre|main|aside|time|span")
+
+
+def page_text(html: str) -> str:
+    """The page's text in the shape a browser gives for it.
+
+    `document.body.innerText` is the definition this follows: one line per
+    block the page lays out, no tags, no scripts, no comments, and nothing
+    from the head. It is the same text the browser route hands over, so both
+    routes produce one text source (main 12-10, AR31 stage 2).
+
+    Nothing is flattened. Collapsing every run of whitespace into one space
+    is what turned a page of 495 lines into a single string, and a row that
+    cannot be told from its neighbour cannot be checked, segmented or read
+    (main 12-10).
+    """
+    body = str(html or "")
+    body = re.sub(r"(?is)<!--.*?-->", " ", body)
+    body = re.sub(r"(?is)<(script|style|noscript|head)\b[^>]*>.*?</\1\s*>",
+                  " ", body)
+    body = re.sub(r"(?is)<head\b[^>]*/?>", " ", body)
+    # a block boundary is a line break; an inline tag is not
+    body = re.sub(r"(?is)</?(?:" + _BLOCK + r")\b[^>]*>", "\n", body)
+    body = re.sub(r"(?s)<[^>]+>", "", body)
+    body = html_unescape(body)
+    out = []
+    for ln in body.splitlines():
+        # innerText's own rule: runs of spaces inside a line are one space,
+        # and the line breaks stay
+        ln = " ".join(ln.split())
+        if ln:
+            out.append(ln)
+    return "\n".join(out)
+
+
+_JOIN = re.compile(r"\s*[,\u2013\u2014/]\s*")
+_ROW_CAP = 400
+
+
+def body_gap(text: str, a: int, b: int) -> str:
+    """The text between two designators, which says whether they name one
+    row."""
+    return str(text or "")[a:b]
+
+
+def _segments(text: str):
+    """(start, end, flight) for each row the page prints.
+
+    A row runs from the flight designator that names it to the next
+    designator on the page. Nothing here depends on line breaks: a page that
+    arrives as one string with no newlines at all still segments, and a page
+    whose every cell is its own line segments the same way. The unit a row is
+    cut on has to be the unit the page uses to tell rows apart, which is the
+    flight number (main 12-10, AR31 stage 2).
+    """
+    marks = [(m.start(), m.end(), m.group(1).strip())
+             for m in _FLIGHT.finditer(text)]
+    # a connecting row is named by two designators in one list ("6E6117,
+    # 6E521"), and the row is the list, not its second half: cutting between
+    # them leaves the first leg with no times and the row attributed to the
+    # wrong flight (AR31 stage 2, measured on the stored ixigo pages)
+    runs = []
+    for start, end, flight in marks:
+        if runs and _JOIN.fullmatch(body_gap(text, runs[-1][1], start)):
+            runs[-1] = (runs[-1][0], end, runs[-1][2] + text[runs[-1][1]:end])
+        else:
+            runs.append((start, end, flight))
+    out = []
+    for i, (start, _end, name) in enumerate(runs):
+        nxt = runs[i + 1][0] if i + 1 < len(runs) else len(text)
+        # the last row on a page has no next designator to stop it, and the
+        # page's prose after the timetable would otherwise land inside the
+        # row: a row is a block of a few dozen characters, not a chapter
+        end = min(nxt, start + _ROW_CAP)
+        out.append((start, end, name, nxt > end))
+    return out
+
+
+def _lineno(text: str, pos: int) -> int:
+    return str(text or "").count("\n", 0, max(0, pos)) + 1
+
+
 def parse_page(text: str) -> ParseResult:
     """Every flight row the page prints, with the offsets each value came
-    from, and a reason for every line that looked like a row and was not
-    readable."""
+    from, and a reason for every row that could not be read.
+
+    A designator with no time anywhere in its row is not a row: pages carry
+    flight numbers in links, headers and prose, and counting those as
+    unreadable rows would say the page could not be read when it could. They
+    are counted in `loose`, which the harness reports and the document does
+    not print."""
     body = str(text or "")
     res = ParseResult()
     if not body.strip():
         res.unread.append((0, "the page carried no text"))
         return res
-    off = 0
-    for lineno, line in enumerate(body.splitlines(keepends=True), 1):
-        start, end = off, off + len(line)
-        off = end
-        stripped = line.strip()
-        if not stripped:
+    for start, end, flight, capped in _segments(body):
+        seg = body[start:end]
+        clocks = list(_CLOCK.finditer(seg))
+        # a timetable row carries both times (or a duration). A designator
+        # with one time in prose - "AI2470 (07:50) Air India Express: S/M/T"
+        # in a weekly-schedule sentence - is a mention, not a row, and
+        # counting it as a row the parser could not read would say the page
+        # failed when it did not
+        if len(clocks) < 2 and not _DURATION.search(seg):
+            res.loose.append((_lineno(body, start), flight))
             continue
-        fl = _FLIGHT.search(line)
-        clocks = list(_CLOCK.finditer(line))
-        money = list(_MONEY.finditer(line))
-        if not fl and not clocks:
-            continue
-        if fl and not clocks:
+        dep = clocks[0]
+        if _minutes(dep.group(1), dep.group(2)) is None:
             res.unread.append(
-                (lineno, "a flight number with no departure time on its line"))
-            continue
-        if clocks and not fl:
-            # a schedule line for a flight we cannot name
+                (_lineno(body, start),
+                 "a departure time that is not a clock"))
             continue
         row = ParsedRow(line_start=start, line_end=end)
-        row.cells["flight"] = Cell("flight", fl.group(1).strip(),
-                                   start + fl.start(1), start + fl.end(1))
-        dep = clocks[0]
-        dep_min = _minutes(dep.group(1), dep.group(2))
-        if dep_min is None:
-            res.unread.append((lineno, "a departure time that is not a clock"))
-            continue
+        row.cells["flight"] = Cell("flight", flight, start, start + len(flight))
         row.cells["dep"] = Cell("dep", dep.group(0),
                                 start + dep.start(0), start + dep.end(0))
         if len(clocks) > 1:
             arr = clocks[1]
-            arr_min = _minutes(arr.group(1), arr.group(2))
-            if arr_min is None:
-                res.unread.append((lineno, "an arrival that is not a clock"))
+            if _minutes(arr.group(1), arr.group(2)) is None:
+                res.unread.append(
+                    (_lineno(body, start), "an arrival that is not a clock"))
             else:
                 row.cells["arr"] = Cell("arr", arr.group(0),
                                         start + arr.start(0),
                                         start + arr.end(0))
+        money = list(_MONEY.finditer(seg))
         if money:
             row.prices = [Cell("fare", m.group(1).strip(),
                                start + m.start(1), start + m.end(1))
                           for m in money]
-            if len(row.prices) == 1:
+            if row.prices:
                 row.cells["fare"] = row.prices[0]
-        dur = _DURATION.search(line)
+            if len(row.prices) == 2:
+                row.pair = [row.prices[1]]
+        dur = _DURATION.search(seg)
         if dur:
-            row.cells["duration"] = Cell("duration", dur.group(0).strip(),
-                                         start + dur.start(0),
-                                         start + dur.end(0))
-        stops = _STOPS.search(line)
+            row.cells["duration"] = _trimmed(body, start, dur, "duration")
+        stops = _STOPS.search(seg)
         if stops:
-            row.cells["stops"] = Cell("stops", stops.group(0).strip(),
-                                      start + stops.start(0),
-                                      start + stops.end(0))
-        air = _AIRLINE.search(line)
+            row.cells["stops"] = _trimmed(body, start, stops, "stops")
+        air = _AIRLINE.search(seg)
         if air:
-            row.cells["airline"] = Cell("airline", air.group(0).strip(),
-                                        start + air.start(0),
-                                        start + air.end(0))
+            row.cells["airline"] = _trimmed(body, start, air, "airline")
+        if capped and "arr" not in row.cells:
+            # the row was cut before its arrival: say so rather than print a
+            # row that looks like it has none
+            res.unread.append(
+                (_lineno(body, start),
+                 "an arrival printed too far from its flight to read"))
         res.rows.append(row)
+    # one page can print the same flight in more than one block - the
+    # combined Pune-Delhi page lists 6E6671 four times - and the same flight
+    # at the same time is one row, not four. The repeats are counted, not
+    # silently dropped, so the harness can show them
+    kept, seen = [], set()
+    for row in res.rows:
+        key = (row.flight, row.cells["dep"].text,
+               row.cells["arr"].text if "arr" in row.cells else "")
+        if key in seen:
+            res.repeats.append(key)
+            continue
+        seen.add(key)
+        kept.append(row)
+    res.rows = kept
     if not res.rows and not res.unread:
         res.unread.append(
-            (0, "no line carried a flight number and a time together"))
+            (0, "no row carried a flight number and a time together"))
     return res
+
+
+_POSITIONAL = ("dep", "arr", "fare")
 
 
 def locate(text: str, cell: Cell, row: ParsedRow) -> str:
@@ -172,7 +304,11 @@ def locate(text: str, cell: Cell, row: ParsedRow) -> str:
     if not (row.line_start <= cell.start and cell.end <= row.line_end):
         return "the cell was cut from outside the row's own line"
     segment = body[row.line_start:row.line_end]
-    if segment.count(cell.text) != 1:
+    # only a field whose POSITION carries its meaning is ambiguous when the
+    # text appears twice: two clocks or two prices on one row cannot be told
+    # apart, while a name or a stops count printed twice says the same thing
+    # both times
+    if cell.field in _POSITIONAL and segment.count(cell.text) != 1:
         return ("the row's line prints this text more than once, so which one "
                 "it is cannot be said")
     return ""
@@ -206,12 +342,13 @@ def re_extract(text: str, row: ParsedRow, name: str) -> str:
                     f"extractor took {cell.text}")
         return ""
     if name == "flight":
-        # spacing around the designator is what the two methods disagree
-        # about, so this one removes it and asks for the value in the line
-        flat = re.sub(r"(?<=[A-Z0-9])\s+(?=\d)", "", line.upper())
-        flat = flat.replace("-", "")
-        want = re.sub(r"[\s-]+", "", cell.text).upper()
-        if want and want not in flat:
+        # spacing, commas and dashes around a designator are what the two
+        # methods disagree about ("6E6117, 6E521"), so this one keeps the
+        # letters and digits only and asks whether the value is in the line
+        def _bare(v):
+            return re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+        want = _bare(cell.text)
+        if want and want not in _bare(line):
             return (f"flight: the row's line does not carry {cell.text} when "
                     "its spacing is normalised")
         return ""
@@ -235,7 +372,11 @@ def check_row(row: ParsedRow, text: str) -> list:
         why = re_extract(text, row, name)
         if why:
             out.append(why)
-    if len(row.prices) > 1:
+    # a row printing a pair is what these pages do, and the document prints
+    # the one the row carries with a note naming the other (AR21, AR29). More
+    # than a pair cannot be resolved to a fare, and printing the page's whole
+    # price set as a row's fare is the wall AR30 refused.
+    if len(row.prices) > 2:
         out.append(f"fare: the row prints {len(row.prices)} prices and the "
                    "page does not say which is charged")
     # arithmetic, which needs no page: the check a self-consistent swap fails
@@ -248,13 +389,13 @@ def check_row(row: ParsedRow, text: str) -> list:
             dur = row.cells.get("duration")
             span = (a - d) % 1440
             if dur is not None:
-                m = _DURATION.search(dur.text)
-                stated = None
-                if m and m.group(1):
-                    stated = int(m.group(1)) * 60 + int(m.group(2) or 0)
-                elif m and m.group(3):
-                    stated = int(m.group(3))
-                if stated is not None and abs(stated - span) > 5:
+                stated = _stated_minutes(dur.text)
+                # a row that lands the next day prints its full elapsed time
+                # (08:10 to 09:15 next day is 25h 5m), so the row's own
+                # times have to be read both ways before its duration is
+                # called wrong
+                if stated is not None and min(abs(stated - span),
+                                              abs(stated - span - 1440)) > 5:
                     out.append(
                         f"duration: the row's own times are {span} minutes "
                         f"and it states {stated}, so its times or its "
@@ -262,9 +403,50 @@ def check_row(row: ParsedRow, text: str) -> list:
     return out
 
 
-def reader_sentence(res: ParseResult) -> str:
+_READER_WORDS = (
+    ("prices and the page does not say which is charged",
+     "each flight prints more than one price and the page does not say "
+     "which is charged"),
+    ("prints this text more than once",
+     "the same value is printed more than once for one flight"),
+    ("wrong columns",
+     "the times and the duration printed for a flight disagree"),
+    ("does not carry this text",
+     "a value could not be found again on the page"),
+    ("outside the row",
+     "a value was read from outside the flight it belongs to"),
+)
+
+
+def _reader_reason(problems) -> str:
+    """The most common refusal, in the reader's words."""
+    counts = {}
+    for p in problems or ():
+        for key, words in _READER_WORDS:
+            if key in str(p):
+                counts[words] = counts.get(words, 0) + 1
+                break
+    if not counts:
+        return ""
+    return max(counts, key=counts.get)
+
+
+def reader_sentence(res: ParseResult, printed: int = None,
+                    problems=()) -> str:
     """What to tell the reader when the page could not be read, in their
-    words: never a shorter table pretending to be the whole page."""
+    words: never a shorter table pretending to be the whole page.
+
+    `printed` is how many of the rows this page produced made it into the
+    document. A page that produced rows and printed none says so and says
+    why: an empty sentence over an empty table is the page claiming it held
+    nothing (main 12-10, AR31)."""
+    if res.rows and printed is not None and printed == 0:
+        n = len(res.rows)
+        why = _reader_reason(problems)
+        return (f"This page lists {n} flight{'s' if n != 1 else ''}, and "
+                "none of them could be read off it with certainty, so the "
+                "document does not show them"
+                + (f" ({why})." if why else "."))
     if not res.unread:
         return ""
     fields = []
@@ -273,7 +455,7 @@ def reader_sentence(res: ParseResult) -> str:
         for key, words in (("departure", "departure times"),
                            ("arrival", "arrival times"),
                            ("flight number", "flight numbers"),
-                           ("no line", "any flight rows")):
+                           ("no row", "any flight rows")):
             if key in w and words not in fields:
                 fields.append(words)
     named = (", ".join(fields[:-1]) + " and " + fields[-1] if len(fields) > 1

@@ -10295,15 +10295,32 @@ def test_a_swapped_column_fails_its_own_arithmetic(tmp_path):
 def test_a_page_the_parser_cannot_read_says_so_in_reader_words():
     """AR31 condition 2: a layout the parser cannot handle must not look like
     a page holding fewer flights. Fewer rows looking like a regression is
-    survivable; fewer rows looking like the truth is not."""
+    survivable; fewer rows looking like the truth is not.
+
+    The case changed on AR31 stage 2: a row whose times sit on the lines
+    under its flight number is read now, because rows are cut on the flight
+    number rather than on a line. What this parser still cannot read is a
+    page whose timetable carries no time for its flights at all."""
     from solus import pageparse as pp
-    wrapped = "SpiceJet SG 8191\n07:10 09:20\nRs 7,450"
+    wrapped = "SpiceJet SG 8191\nDeparture to be announced\nRs 7,450"
     res = pp.parse_page(wrapped)
     assert not res.rows
     assert res.unread, "a layout that could not be read left no reason"
     said = pp.reader_sentence(res)
     assert "could not be read" in said, said
     assert "SG 8191" not in said
+
+
+def test_a_row_whose_times_sit_under_its_flight_number_is_read():
+    """The same layout that used to be refused is a row: the page prints it
+    in the order a browser lays it out, and a row is cut on the flight
+    number, not on a line break (AR31 stage 2)."""
+    from solus import pageparse as pp
+    laid = ("SpiceJet SG 8191\n07:10 09:20\n2h 10m Non-stop\nRs 7,450")
+    res = pp.parse_page(laid)
+    assert [r.flight for r in res.rows] == ["SG 8191"], res.rows
+    assert pp.check_row(res.rows[0], laid) == [], pp.check_row(res.rows[0],
+                                                              laid)
 
 
 def test_a_cell_the_page_does_not_carry_is_refused_not_printed():
@@ -10333,7 +10350,8 @@ def test_the_parse_corpus_harness_reports_every_page(tmp_path):
     d.mkdir()
     (d / "a.txt").write_text(
         "IndiGo 6E 2375 07:25 09:35 2h 10m Non-stop Rs 9,728\n", "utf-8")
-    (d / "b.txt").write_text("SG 8191\n07:10 09:20\nRs 7,450\n", "utf-8")
+    (d / "b.txt").write_text("SG 8191\nDeparture to be announced\n",
+                             "utf-8")
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = subprocess.run(
         [sys.executable, os.path.join(repo, "scripts", "parse_corpus.py"),
@@ -10341,7 +10359,7 @@ def test_the_parse_corpus_harness_reports_every_page(tmp_path):
     assert out.returncode == 0, out.stderr[-400:]
     assert "2 pages" in out.stdout, out.stdout
     assert "1 rows parsed" in out.stdout, out.stdout
-    assert "PARTIAL" in out.stdout, out.stdout
+    assert "PARTIAL" in out.stdout or "UNREAD" in out.stdout, out.stdout
 
 
 def test_a_row_refused_for_its_page_names_the_page_that_carries_it(tmp_path):
@@ -12192,3 +12210,169 @@ def test_a_truncated_quote_is_widened_from_the_page_not_refused():
     said = " ".join(str(p) for p in probs2)
     assert "page's line" in said or "span this row quoted" in said, said
     assert "not in the text this row came from" not in said, said
+
+
+def test_a_fetched_page_keeps_the_lines_the_page_lays_out(monkeypatch,
+                                                          tmp_path):
+    """AR31 stage 2: the fetch extractor stripped the tags and then collapsed
+    every run of whitespace into one space, so a page of 495 lines reached
+    the run as a single string - with the <title> and the tails of HTML
+    comments mixed into the body, because the strip ran over the whole
+    document. The page's line structure is what a row is cut on: without it
+    every row of a page is one row."""
+    app, srv = make_app(tmp_path, [])
+    body = ("<html><head><title>IndiGo Pune to New Delhi Flights</title>"
+            "<style>.x{display:none}</style></head><body>"
+            "<div>IndiGo</div><div>6E6671</div><div>00:10</div>"
+            "<div>2h 5m</div><div>Non Stop</div><div>02:15</div>"
+            "<div>\u20b99,728</div>"
+            "<!-- a note that runs after the body scripts -->"
+            "<div>IndiGo</div><div>6E2419</div><div>05:05</div>"
+            "<div>2h 10m</div><div>Non Stop</div><div>07:15</div>"
+            "<div>\u20b99,728</div>"
+            "<div>IndiGo</div><div>6E2418</div><div>01:50</div>"
+            "<div>2h 5m</div><div>Non Stop</div><div>03:55</div>"
+            "<div>\u20b910,500</div></body></html>")
+    _mock_get(monkeypatch, {"ixigo.com": (200, body)}, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    url = "https://ixigo.com/flights/pune-new_delhi-indigo-6e-flights"
+    out = run(tools._web_fetch({"url": url}, ctx, app))
+    assert not out.startswith("error"), out[:200]
+    sha, text = tools._page_text_get(ctx, url)
+    lines = text.splitlines()
+    assert len(lines) >= 10, text
+    assert "00:10" in lines and "02:15" in lines, lines
+    assert "IndiGo Pune to New Delhi Flights" not in text, text[:200]
+    assert "a note that runs after" not in text, text[:200]
+    # the flattened form is kept beside the structured one, derived, so a
+    # comparison that wants it has it and nothing parses from it by default
+    flat = app.store.kv_get(f"page_flat:{sha}")
+    assert flat and "\n" not in flat, flat
+    assert "00:10" in flat and "6E6671" in flat
+    srv.stop()
+
+
+def test_a_one_line_page_and_its_laid_out_twin_parse_to_the_same_rows():
+    """Two shapes of one page: a capture that flattened it into a single
+    string, and the page laid out one cell per line. The rows are the page's
+    rows either way, because a row is cut on the flight number (AR31 stage
+    2)."""
+    from solus import pageparse as pp
+    one = ("IndiGo 6E6671 00:10 PNQ 2h 5m Non Stop 02:15 DEL \u20b99,728 "
+           "IndiGo 6E2419 05:05 PNQ 2h 10m Non Stop 07:15 DEL \u20b99,728")
+    laid = "\n".join(one.split())
+    for page in (one, laid):
+        res = pp.parse_page(page)
+        assert [r.flight for r in res.rows] == ["6E6671", "6E2419"], page
+        assert res.unread == [], res.unread
+        for row in res.rows:
+            assert pp.check_row(row, page) == [], pp.check_row(row, page)
+        assert res.rows[0].cells["dep"].text == "00:10"
+        assert res.rows[0].cells["arr"].text == "02:15"
+        assert [c.text for c in res.rows[0].prices] == ["9,728"]
+
+
+def test_a_row_named_by_two_flights_is_one_row():
+    """A connecting row is printed as "6E6117, 6E521" and it is one row. Cut
+    at the second number, the first leg has no times and the row is
+    attributed to the wrong flight - measured on the stored ixigo pages,
+    54 designators on one page read as unreadable rows for this reason."""
+    from solus import pageparse as pp
+    page = ("IndiGo \u2022 6E6117, 6E521 02:00 PNQ 7h 35m 1 Stop 09:35 DEL "
+            "\u20b97,820 \u20b97,220 IndiGo \u2022 6E2418 01:50 PNQ 2h 5m "
+            "Non Stop 03:55 DEL \u20b99,728 \u20b99,128")
+    res = pp.parse_page(page)
+    assert [r.flight for r in res.rows] == ["6E6117, 6E521", "6E2418"]
+    assert res.loose == [], res.loose
+    assert res.rows[0].cells["dep"].text == "02:00"
+    assert res.rows[0].cells["stops"].text == "1 Stop"
+    for row in res.rows:
+        assert pp.check_row(row, page) == [], pp.check_row(row, page)
+
+
+def test_a_page_that_lists_a_flight_twice_is_one_row():
+    """The combined Pune-Delhi page prints 6E6671 four times in four blocks.
+    The same flight at the same time is one row; the repeats are counted, so
+    a reader of the harness sees them rather than wondering where they
+    went."""
+    from solus import pageparse as pp
+    row = ("6E6671 00:10 PNQ 2h 5m Non Stop 02:15 DEL \u20b99,728 ")
+    res = pp.parse_page(row * 3 + "6E2419 05:05 PNQ 2h 10m Non Stop 07:15 "
+                        "DEL \u20b99,728")
+    assert [r.flight for r in res.rows] == ["6E6671", "6E2419"], res.rows
+    assert len(res.repeats) == 2, res.repeats
+
+
+def test_a_page_whose_rows_all_fail_says_so_in_reader_words():
+    """AR31 stage 2: a page that produced rows and printed none said nothing
+    at all, so a document could draw an empty table over a page full of
+    flights. The sentence names how many the page listed and why they are
+    not shown, and it never prints the page's internals."""
+    from solus import pageparse as pp
+    page = ("IndiGo 6E6671 00:10 02:15 2h 5m Non Stop \u20b99,728 \u20b99,128 "
+            "\u20b98,500 IndiGo 6E2419 05:05 07:15 2h 10m Non Stop "
+            "\u20b99,728 \u20b99,128 \u20b98,500")
+    res = pp.parse_page(page)
+    assert len(res.rows) == 2
+    problems = [p for r in res.rows for p in pp.check_row(r, page)]
+    assert problems, "the fixture has to fail for this test to mean anything"
+    said = pp.reader_sentence(res, printed=0, problems=problems)
+    assert said.startswith("This page lists 2 flights"), said
+    assert "price" in said, said
+    assert "6E6671" not in said and "9,728" not in said, said
+    # a page that printed its rows says nothing
+    ok = pp.parse_page("IndiGo 6E6671 00:10 02:15 2h 5m Non Stop \u20b99,728")
+    assert pp.reader_sentence(ok, printed=1) == ""
+
+
+def test_the_harness_never_says_ok_over_a_page_it_could_not_read(tmp_path):
+    """AR31 stage 2: the flag column said "ok" whenever a page recorded no
+    unread line, so the harness printed "ok" over four pages it could not
+    read. The flag now says what happened: every row printed, some printed,
+    or none did."""
+    import subprocess, sys, os
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "good.txt").write_text(
+        "IndiGo 6E 2375 07:25 09:35 2h 10m Non-stop Rs 9,728\n", "utf-8")
+    (d / "fails.txt").write_text(
+        "IndiGo 6E6671 00:10 02:15 2h 5m Non Stop \u20b99,728 \u20b99,128 "
+        "\u20b98,500\n", "utf-8")
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run(
+        [sys.executable, os.path.join(repo, "scripts", "parse_corpus.py"),
+         "--dir", str(d)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-400:]
+    assert "2 pages" in out.stdout, out.stdout
+    assert "1 printable" in out.stdout, out.stdout
+    assert "1 flagged" in out.stdout, out.stdout
+    assert "UNREAD" in out.stdout, out.stdout
+    assert "This page lists 1 flight" in out.stdout, out.stdout
+
+
+def test_a_row_read_off_a_page_laid_out_one_cell_per_line_is_widened():
+    """AR31: the widening shipped for the six refused rows could not fire on
+    the pages the run actually holds, because the page's "line" was the whole
+    page. With the capture keeping the page's own lines, a row quoted with
+    different spacing is widened to the page's block for its flight - the
+    block stops at the next flight, so it can never carry two rows'
+    evidence."""
+    from solus import rows as rowsmod
+    page = "\n".join([
+        "IndiGo", "6E6671", "00:10", "PNQ", "2h 5m", "Non Stop", "02:15",
+        "DEL", "\u20b99,728", "\u20b99,128", "Book",
+        "IndiGo", "6E2419", "05:05", "PNQ", "2h 10m", "Non Stop", "07:15",
+        "DEL", "\u20b99,728", "\u20b99,128", "Book"])
+    raw = {"flight": "6E6671", "dep": "00:10", "arr": "02:15",
+           "fare": "9,728", "airline": "IndiGo",
+           "span": "6E6671 00:10 02:15 \u20b99,728",
+           "source": "https://x.test/p"}
+    row, probs = rowsmod.accept(dict(raw), ["https://x.test/p"],
+                                span_text=page)
+    assert row is not None, [str(p) for p in probs]
+    assert row.span.startswith("6E6671 00:10"), row.span
+    assert "6E2419" not in row.span, row.span
+    # a fare the page does not carry for this flight is still refused
+    bad = dict(raw, fare="9,999", span="6E6671 00:10 02:15 \u20b99,999")
+    row2, probs2 = rowsmod.accept(bad, ["https://x.test/p"], span_text=page)
+    assert row2 is None and probs2, "an invented fare was accepted"

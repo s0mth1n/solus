@@ -2783,10 +2783,23 @@ def _fare_choice_note(pairs: list, total: int) -> str:
             "one the row carried, and the page does not say which of the two "
             "is charged.")
 
-def _page_text_put(ctx, url: str, text: str) -> str:
+def _page_flat(text: str) -> str:
+    """The page text with every run of whitespace made one space: DERIVED,
+    kept in the record so a comparison that wants it has it, and never the
+    thing a row is checked against (main 12-10, AR31 stage 2)."""
+    return " ".join(str(text or "").split())
+
+
+def _page_text_put(ctx, url: str, text: str, flat: str = "") -> str:
     """Keep the fetched page text, content addressed, and remember which text
     this URL produced. The row then points at text that can be found again
-    rather than at a string that only looks like a receipt."""
+    rather than at a string that only looks like a receipt.
+
+    The text kept is the page's own shape, line breaks included. Its
+    flattened form is kept beside it under `page_flat:<sha>`, labelled as
+    derived: losing the line structure once cost a whole stage of this work,
+    and a record that cannot show what was thrown away cannot prove it was
+    not (main 12-10)."""
     import hashlib
     body = str(text or "")
     if not body.strip():
@@ -2796,6 +2809,9 @@ def _page_text_put(ctx, url: str, text: str) -> str:
     if store is not None:
         try:
             store.kv_set(f"page_text:{sha}", body[:400_000])
+            _flat = flat or _page_flat(body)
+            if _flat and _flat != body:
+                store.kv_set(f"page_flat:{sha}", _flat[:400_000])
         except Exception as e:
             # a page that came back with content and stored nothing is the
             # record failing, not the page. Silence here is what makes a
@@ -2973,9 +2989,15 @@ async def _web_fetch(args, ctx, app):
                 "Do not install anything; try another source or report it.")
     tm = re.search(r"(?is)<title[^>]*>(.*?)</title>", r.text)
     title = html.unescape(re.sub(r"\s+", " ", tm.group(1))).strip() if tm else ""
-    text = re.sub(r"(?s)<(script|style)[^>]*>.*?</\1>", " ", r.text)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+    # the page's text in the shape a browser gives for it: one line per block
+    # the page lays out, head, scripts, styles and comments gone, nothing
+    # flattened. The old strip-then-collapse produced a single string for a
+    # page of 495 lines, with the <title> and HTML comment tails left in the
+    # body, and a row that cannot be told from its neighbour cannot be
+    # checked, segmented or read (main 12-10, AR31 stage 2). One text source,
+    # two ways of reaching it.
+    from .pageparse import page_text as _page_text_of
+    text = _page_text_of(r.text)
     why = _error_page(text)
     if why:
         return (f"error: that page is an error page ({why}), so it verifies "
