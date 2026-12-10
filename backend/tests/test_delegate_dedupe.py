@@ -1010,7 +1010,12 @@ def test_routed_brief_carries_his_ruled_out_providers(tmp_path):
 
 def test_rec_brief_demands_provider_docs_over_aggregators():
     from solus.agent import _REC_BRIEF, _AGGREGATOR_HINT
-    assert "provider's own docs" in _REC_BRIEF and "unverified" in _REC_BRIEF
+    assert "provider's own docs" in _REC_BRIEF
+    # the brief asks the worker for what it actually read, never for a fixed
+    # phrase: a sentence emitted in the same words on any run tells the
+    # reader nothing about this run (main 12-10, B-52)
+    assert "unverified" not in _REC_BRIEF
+    assert "name each site you actually read" in _REC_BRIEF
     assert _AGGREGATOR_HINT.search("https://medium.com/x/best-free-llm-apis")
     assert not _AGGREGATOR_HINT.search("https://console.groq.com/docs/rate-limits")
 

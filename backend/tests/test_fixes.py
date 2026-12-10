@@ -10431,3 +10431,26 @@ def test_a_rows_argument_that_cannot_be_parsed_is_a_shape_error(tmp_path):
                                       "filename": "f",
                                       "rows": json.dumps({"a": 1})}, ctx))
     assert "not a list of rows" in out2 and "dict" in out2, out2
+
+
+def test_the_roundup_note_names_the_pages_this_run_read():
+    """Main 12-10: when every source a research answer read was a
+    third-party roundup, the note was one constant sentence, emitted in the
+    same words whatever the run had read, which tells the reader nothing
+    about this run. It is composed from the source list now, and a note that
+    cannot name a page says nothing (B-52)."""
+    from solus.agent import _aggregator_note
+    note = _aggregator_note(
+        ["https://medium.com/@x/groq-limits", "https://dev.to/y/groq"],
+        "The free tier allows 30 requests per minute.")
+    assert "medium.com" in note and "dev.to" in note
+    assert "the 2 pages this run read" in note
+    assert "all 2 are third-party roundups" in note
+    assert note.startswith("Those figures")
+    one = _aggregator_note(["https://www.reddit.com/r/x"], "A cap of 5.")
+    assert "reddit.com" in one and "www." not in one
+    assert "the page this run read" in one
+    assert one.startswith("Those limits")
+    # nothing to name: no note, rather than a sentence about nothing
+    assert _aggregator_note([], "A cap of 5.") == ""
+    assert _aggregator_note(["not a url"], "A cap of 5.") == ""

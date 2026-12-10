@@ -12177,16 +12177,11 @@ class Solus:
                 _agg = bool(srcs) and all(_AGGREGATOR_HINT.search(u)
                                           for u in srcs)
                 if _agg and "unverified" not in text.lower():
-                    if _FIGURE_NOTE.search(text):
-                        # B1/B5 (captest16): a research answer quoted
-                        # numbers with no word on what was not verified
-                        text = (f"{text.rstrip()} (Those figures come from "
-                                "third-party roundups, not the provider's "
-                                "own docs, so treat them as unverified.)")
-                    else:
-                        text = (f"{text.rstrip()} (Limits are unverified: "
-                                "only third-party roundups were reachable, "
-                                "not the provider's own docs.)")
+                    _note = _aggregator_note(srcs, text)
+                    if _note:
+                        text = f"{text.rstrip()} ({_note})"
+                        self.trace("aggregator_note", sources=len(srcs),
+                                   note=_note[:90])
                 if srcs and re.search(
                         r"[\u20b9$]\s?\d|\bRs\.?\s?\d|\b(rupees|dollars)\b",
                         text) and "as of" not in text.lower():
@@ -13659,8 +13654,9 @@ _REC_BRIEF = (
     "could not check. No menu and no clarifying question: if a detail is "
     "missing, take the sensible reading and say which. Limits and tiers "
     "come from the provider's own docs or pricing page, never from a "
-    "roundup blog or aggregator: if you could only reach aggregators, "
-    "state the limits as unverified.")
+    "roundup blog or aggregator: if you could only reach aggregators, name "
+    "each site you actually read and say plainly that the provider's own "
+    "docs were not reachable.")
 _FIGURE_NOTE = re.compile(
     r"(?i)([$₹]\s?\d|\d[\d,]*\s?(?:%|k\b|m\b|b\b|gb|mb|tb|ms\b|"
     r"requests|tokens|calls|users|queries|images|characters|words|"
@@ -13669,6 +13665,41 @@ _AGGREGATOR_HINT = re.compile(
     r"(?i)(medium\.com|dev\.to|reddit\.com|substack|blogspot|wordpress|"
     r"github\.com/.*(awesome|free-llm)|free-?llm|top-?\d+|best-?free|"
     r"roundup|alternatives|compare)")
+_AGG_NOTE_HOST = re.compile(r"(?i)^(?:https?://)?(?:www\.)?([^/?#]+)")
+
+
+def _aggregator_note(srcs: list, text: str) -> str:
+    """The note a research answer carries when every page it read was a
+    third-party roundup. Built from the run's own source list, so it names
+    this run: which pages, how many, and that none is the provider's own.
+    It used to be one constant sentence emitted in the same words whatever
+    the run had read (main 12-10), which is the shape that produced the
+    fabricated prices. A note that cannot name a page says nothing."""
+    hosts = []
+    for u in srcs or []:
+        m = _AGG_NOTE_HOST.match(str(u).strip())
+        h = (m.group(1) if m else "").strip().lower()
+        if h.startswith("www."):
+            h = h[4:]
+        if "." not in h or " " in h or h in hosts:
+            continue
+        hosts.append(h)
+    if not hosts:
+        return ""
+    n = len(srcs or [])
+    pages = ("the page this run read" if n == 1
+             else f"the {n} pages this run read")
+    what = ("Those figures" if _FIGURE_NOTE.search(text or "")
+            else "Those limits")
+    if n == 1:
+        return (f"{what} come from {pages}, {hosts[0]}: a third-party "
+                "roundup rather than the provider's own page, so this is "
+                "that site's account of them and not the provider's.")
+    return (f"{what} come from {pages}, {', '.join(hosts)}: all {n} are "
+            "third-party roundups rather than the provider's own page, so "
+            "this is those sites' account of them and not the provider's.")
+
+
 _HOSTED_RULE = (
     " This is a hosted service, tier or API question: local runtimes that "
     "run on his own machine (Ollama, LM Studio, llama.cpp) are out of scope "
