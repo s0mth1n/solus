@@ -8472,9 +8472,12 @@ def test_the_covering_sentence_comes_from_the_documents_rows(tmp_path):
     rows = [{"flight": "6E 6431", "dep": 545, "arr": 675, "fare": 7219},
             {"flight": "AI 806", "dep": 525, "arr": 655, "fare": 8097}]
     line = _cover_from_rows(_j.dumps(rows))
-    assert "2 flights in the file" in line
-    assert "6E 6431 at 09:05 (Rs 7,219)" in line, line
-    assert "AI 806 at 08:45 (Rs 8,097)" in line, line
+    # one fare for the reply, not one per row: the document he is holding
+    # carries the rest (REG-208, the reply half)
+    assert "2 flights in the file" in line, line
+    assert "08:45 to 09:05" in line, line
+    assert line.count("Rs ") == 1, line
+    assert "from Rs 7,219" in line, line
     # prose is never the fallback: no rows means saying so, not describing
     # what the worker said it did
     assert "no rows I can check" in _cover_from_rows("[]")
@@ -8503,8 +8506,8 @@ def test_the_covering_sentence_needs_no_flight_number_and_never_falls_back_to_pr
     assert [r["carrier"] for r in rows] == ["IndiGo", "SpiceJet"], rows
     line = _cover_from_rows(_j.dumps(rows))
     assert "2 flights in the file" in line, line
-    assert "IndiGo at 07:40 (Rs 7,219)" in line, line
-    assert "SpiceJet at 07:30 (Rs 6,619)" in line, line
+    assert "07:30 to 07:40" in line, line
+    assert line.count("Rs ") == 1, line
     empty = _cover_from_rows("[]")
     assert "no rows I can check" in empty, empty
 
@@ -8680,7 +8683,8 @@ def test_the_composed_sentence_is_not_overwritten_by_the_worker(tmp_path):
                             "files": [pdf], "caveat": "",
                             "verbatim": False}))
     texts = [t for k, t in app.tg.sent if k == "text"]
-    assert any("QP 1802 at 08:50" in t for t in texts), texts
+    assert any("08:40 to 08:50" in t for t in texts), texts
+    assert any(t.count("Rs ") == 1 for t in texts), texts
     assert not any("6,619" in t for t in texts), texts
     srv.stop()
 
@@ -13644,7 +13648,7 @@ def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
     texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
     assert "Which city are you flying from" not in texts, texts
     assert "AI999" not in texts, texts
-    assert "AI1838" in texts or "6E2375" in texts, texts
+    assert "07:40 to 08:45" in texts and texts.count("Rs ") == 1, texts
     # the pin that holds this path: what the turn was told. A reply assert
     # alone passes on the unfixed code, because the rows guard cleans the
     # sentence after the refusal has already asked him for the city.
@@ -13740,7 +13744,7 @@ def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
     texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
     assert "Which city are you flying from" not in texts, texts
     assert "AI999" not in texts, texts
-    assert "AI1838" in texts or "6E2375" in texts, texts
+    assert "07:40 to 08:45" in texts and texts.count("Rs ") == 1, texts
     assert len(app.store.tasks()) == n_tasks, "a worker was started anyway"
     # what the turn was TOLD is the contract of this path: the refusal no
     # longer asks him for the city the document already carries
@@ -13836,7 +13840,7 @@ def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
     texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
     assert "Which city are you flying from" not in texts, texts
     assert "AI999" not in texts, texts
-    assert "AI1838" in texts or "6E2375" in texts, texts
+    assert "07:40 to 08:45" in texts and texts.count("Rs ") == 1, texts
 
 
 def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
@@ -13920,7 +13924,7 @@ def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
     srv.stop()
     texts = " ".join(str(b) for k, b in app.tg.sent[seen:] if k == "text")
     assert "AI999" not in texts, texts
-    assert "AI1838" in texts or "6E2375" in texts, texts
+    assert "07:40 to 08:45" in texts and texts.count("Rs ") == 1, texts
 
 
 def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tmp_path):

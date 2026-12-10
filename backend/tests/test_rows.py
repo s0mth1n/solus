@@ -33,7 +33,9 @@ def test_a_document_is_rendered_from_rows_we_hold(tmp_path):
     # a fare with no source of its own says so, in its own cell
     assert "Rs 9,454 (unattributed)" in txt, txt
     # and the count in the sentence is the length of the list
-    assert R.cover(rows).startswith("2 flights:"), R.cover(rows)
+    # the reply is one fare, not the table again (REG-208, reply half)
+    assert R.cover(rows).startswith("2 flights,"), R.cover(rows)
+    assert R.cover(rows).count("Rs ") == 1, R.cover(rows)
 
 
 def test_a_row_cannot_carry_two_values_in_one_cell():

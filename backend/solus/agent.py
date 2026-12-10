@@ -15388,26 +15388,30 @@ def _cover_from_rows(raw, scope="") -> str:
                                  scope=scope)
         except Exception:
             pass
-    bits = []
-    for r in rows[:3]:
+    # one fare, the span, the count: a fare per row in the reply repeats the
+    # document he is holding (REG-208, the reply half)
+    deps, fares = [], []
+    for r in rows:
         try:
-            dep = f"{int(r['dep']) // 60:02d}:{int(r['dep']) % 60:02d}"
+            deps.append(int(r["dep"]))
         except Exception:
-            continue
-        name = str(r.get("flight") or r.get("carrier") or "").strip()
-        fare = int(r.get("fare") or 0)
-        bit = (f"{name} at {dep}" if name else f"a departure at {dep}")
-        if fare:
-            bit += f" (Rs {fare:,})"
-        bits.append(bit)
-    if not bits:
-        return ("The file carries no rows I can check, so I am not going to "
-                "describe its contents to you.")
+            pass
+        try:
+            if r.get("fare"):
+                fares.append(int(r["fare"]))
+        except Exception:
+            pass
     n = len(rows)
     head = ("One flight in the file" if n == 1
             else f"{n} flights in the file")
-    tail = "." if n <= 3 else f", and {n} in all."
-    return f"{head}: " + "; ".join(bits) + tail
+    span = ""
+    if deps:
+        lo, hi = min(deps), max(deps)
+        span = (f" at {lo // 60:02d}:{lo % 60:02d}" if n == 1
+                else f", {lo // 60:02d}:{lo % 60:02d} to "
+                     f"{hi // 60:02d}:{hi % 60:02d}")
+    fare = f", from Rs {min(fares):,}" if fares else ""
+    return f"{head}{span}{fare}."
 
 
 ASK_WINDOW_MINUTES = 90

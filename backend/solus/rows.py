@@ -1469,19 +1469,35 @@ def cover(rows, title="", scope=""):
         return "There are no rows I could check in this document."
     n = len(rows)
     _sc = f" {scope}" if str(scope or "").strip() else ""
-    head = ("One flight" if n == 1 else f"{n}{_sc} flights")
-    bits = []
-    for r in rows[:3]:
-        name = r.flight or r.airline or "a flight"
-        when = _hhm(r.dep) if r.dep is not None else "an unstated time"
-        bit = f"{name} at {when}"
-        if r.fare is not None:
-            _from = " onwards" if getattr(r, "fare_from", False) else ""
-            bit += (f" ({_money(r.fare)}{_from})" if not r.unattributed
-                    else f" ({_money(r.fare)}{_from}, unattributed)")
-        bits.append(bit)
-    tail = "." if n <= 3 else f", and {n} in all."
-    return f"{head}: " + "; ".join(bits) + tail
+    # the reply is one line, not the table again: a fare per row in the
+    # message duplicates the document he is holding and reads as detail he
+    # did not ask for (REG-208, the reply half). One fare, the span the rows
+    # cover, and the count - the table carries the rest
+    deps = [r.dep for r in rows if getattr(r, "dep", None) is not None]
+    fares = [r.fare for r in rows if getattr(r, "fare", None) is not None]
+    _un = (", unattributed"
+           if fares and all(getattr(r, "unattributed", False)
+                            for r in rows if getattr(r, "fare", None) is not None)
+           else "")
+    # "onwards" is the page saying the price starts there: it travels with
+    # the number, never stripped (AR26)
+    def _lowest():
+        best = min(rows, key=lambda r: (r.fare is None, r.fare or 0))
+        mark = " onwards" if getattr(best, "fare_from", False) else ""
+        return f"{_money(best.fare)}{mark}"
+
+    if n == 1:
+        r = rows[0]
+        when = _hhm(r.dep) if getattr(r, "dep", None) is not None else ""
+        head = "One flight" + (f" at {when}" if when else "")
+        if fares:
+            return f"{head}, {_lowest()}{_un}."
+        return f"{head}."
+    head = f"{n}{_sc} flights"
+    span = (f", {_hhm(min(deps))} to {_hhm(max(deps))}" if deps else "")
+    if fares:
+        return f"{head}{span}, from {_lowest()}{_un}."
+    return f"{head}{span}."
 
 _CLOCK_IN_TEXT = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b",
                            re.IGNORECASE)
