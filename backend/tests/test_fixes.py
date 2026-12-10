@@ -16082,8 +16082,8 @@ def _deliver_copy_case(tmp_path, change):
 def test_deliver_says_differently_for_an_unchanged_and_a_changed_copy(tmp_path):
     same = _deliver_copy_case(tmp_path / "a", False) if (tmp_path / "a").mkdir() is None else []
     diff = _deliver_copy_case(tmp_path / "b", True) if (tmp_path / "b").mkdir() is None else []
-    assert any("identical to the original" in t for t in same), same
-    assert not any("identical to the original" in t for t in diff), diff
+    assert any("No change was made" in t for t in same), same
+    assert not any("No change was made" in t for t in diff), diff
     assert same != diff
 
 
@@ -16159,9 +16159,164 @@ def test_worker_edit_records_format_not_readable_and_value_not_checkable(tmp_pat
         tmp_path / "a", "market.pdf",
         'change the heading in the market report to "Pune Q3"', b"%PDF new")
     assert line == "" and rows and rows[0].startswith("format not readable"), rows
+    (tmp_path / "c").mkdir()
+    line, rows = _worker_values_case(
+        tmp_path / "c", "market.docx",
+        'change the heading in the market report to "Pune Q3"', b"not a zip")
+    assert rows and rows[0].startswith("format not readable"), rows
     (tmp_path / "b").mkdir()
     line, rows = _worker_values_case(
         tmp_path / "b", "market.txt",
         "change the heading in the market report to better prices",
         b"new heading\n")
     assert rows and rows[0].startswith("value not checkable"), rows
+
+
+def _tiny_pdf(text: str) -> bytes:
+    """A real one-page pdf with a text layer, stdlib only."""
+    stream = f"BT /F1 18 Tf 72 720 Td ({text}) Tj ET".encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(stream) + stream
+            + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out = b"%PDF-1.4\n"
+    offs = []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    for o in offs:
+        out += b"%010d 00000 n \n" % o
+    out += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF"
+            % (len(objs) + 1, xref))
+    return out
+
+
+def test_worker_edit_reads_a_real_pdf_for_the_asked_value(tmp_path):
+    ask = 'change the heading in the market report to "Pune Q3"'
+    orig = _tiny_pdf("Old heading and the rest of the notice text")
+    (tmp_path / "a").mkdir()
+    line, rows = _worker_values_case(tmp_path / "a", "market.pdf", ask,
+                                     _tiny_pdf("Pune Q3 and the rest of the notice text"), orig=orig)
+    assert line == "" and "missing=none" in rows[0], (line, rows)
+    (tmp_path / "b").mkdir()
+    line, rows = _worker_values_case(tmp_path / "b", "market.pdf", ask,
+                                     _tiny_pdf("Another heading and the rest of the notice text"), orig=orig)
+    assert '"Pune Q3" is not in it' in line, (line, rows)
+    assert "missing=Pune Q3" in rows[0], rows
+
+
+def test_worker_edit_reads_a_real_docx_for_the_asked_value(tmp_path):
+    import io, zipfile
+    ask = 'change the heading in the market report to "Pune Q3"'
+
+    def docx(text):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("word/document.xml",
+                       "<w:document><w:body><w:p><w:r><w:t>" + text
+                       + "</w:t></w:r></w:p></w:body></w:document>")
+        return b.getvalue()
+
+    (tmp_path / "a").mkdir()
+    line, rows = _worker_values_case(tmp_path / "a", "market.docx", ask,
+                                     docx("Pune Q3"), orig=docx("Old"))
+    assert line == "" and "missing=none" in rows[0], (line, rows)
+    (tmp_path / "b").mkdir()
+    line, rows = _worker_values_case(tmp_path / "b", "market.docx", ask,
+                                     docx("Other"), orig=docx("Old"))
+    assert '"Pune Q3" is not in it' in line, (line, rows)
+
+
+def _pdf_app(tmp_path, body):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    src = tmp_path / "letter.pdf"
+    src.write_bytes(_tiny_pdf(body))
+    tid = app.store.task_create("Gate letter", "letter about the gate",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in letter.pdf", [str(src)])
+    started = []
+    kws = []
+
+    async def fake(title, brief, origin=None, **kw):
+        started.append((title, brief))
+        kws.append(kw)
+        return 99
+
+    return app, srv, src, started, kws, fake
+
+
+def test_a_pdf_that_already_holds_the_field_starts_no_edit(tmp_path):
+    """Live 12-10: the letter already had a [Date] placeholder, the worker
+    could not change anything, ran five minutes and handed back a copy with
+    the source's hash. The premise is read first."""
+    import hashlib
+    app, srv, src, started, kws, fake = _pdf_app(
+        tmp_path, "[Date] Dear neighbour about the gate letter text here")
+    app.delegate = fake
+    before = hashlib.sha256(src.read_bytes()).hexdigest()
+    run(app.handle({"text": "add a date to the gate letter", "message_id": 9}))
+    srv.stop()
+    assert not started, "an edit that cannot change anything was started"
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "already has a date" in texts.lower() and "nothing" in texts.lower(), texts
+    assert not [1 for k, _b in app.tg.sent if k == "doc"], app.tg.sent
+    assert hashlib.sha256(src.read_bytes()).hexdigest() == before
+    d = [r["detail"] for r in app.store.audit_list(30)
+         if r["action"] == "artefact_edit_route"][0]
+    assert "premise: a date field is already in the file" in d, d
+
+
+def test_a_pdf_that_lacks_the_field_still_gets_an_edit_with_a_ten_minute_bound(tmp_path):
+    app, srv, src, started, kws, fake = _pdf_app(
+        tmp_path, "Dear neighbour about the gate letter text here")
+    app.delegate = fake
+    run(app.handle({"text": "add a date to the gate letter", "message_id": 9}))
+    srv.stop()
+    assert started and kws[0].get("timeout") == 600, (started, kws)
+
+
+def test_an_identical_pdf_copy_is_withheld_and_never_sent_as_revised(tmp_path):
+    app, srv, src, started, kws, fake = _pdf_app(
+        tmp_path, "Dear neighbour about the gate letter text here")
+    app.delegate = app.delegate  # real delegate, worker start stubbed
+    app._start_worker = lambda *a, **k: started.append(a)
+    run(app.handle({"text": "add a date to the gate letter", "message_id": 9}))
+    tid = started[0][0]
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{tid}", "letter-revised.pdf")
+    assert os.path.isfile(copy)
+    n = len(app.tg.sent)
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "Added a date to the letter.",
+                      "files": [copy]}))
+    out = app.tg.sent[n:]
+    srv.stop()
+    assert not [1 for k, b in out if k == "doc"], out
+    texts = "\n".join(b for k, b in out if k == "text")
+    assert "No change was made" in texts and "no revised file is sent" in texts, texts
+    assert "letter.pdf either already had" in texts, texts
+    assert "Added a date" not in texts, texts
+    row = app.store.db.execute("SELECT files FROM tasks WHERE id=?",
+                               (tid,)).fetchone()
+    assert "revised" not in (row[0] or ""), row[0]
+
+
+def test_an_edit_worker_that_hits_the_cap_says_nothing_changed(tmp_path):
+    app, srv, src, started, kws, fake = _pdf_app(
+        tmp_path, "Dear neighbour about the gate letter text here")
+    app._start_worker = lambda *a, **k: started.append(a)
+    run(app.handle({"text": "add a date to the gate letter", "message_id": 9}))
+    tid = started[0][0]
+    n = len(app.tg.sent)
+    run(app._deliver({"task_id": tid, "ok": False, "files": [],
+                      "text": "Gate letter (revised) hit the 10-minute cap "
+                              "and was stopped."}))
+    out = app.tg.sent[n:]
+    srv.stop()
+    texts = "\n".join(b for k, b in out if k == "text")
+    assert "Nothing has been changed" in texts and "letter.pdf is as it was" in texts, texts
+    assert not [1 for k, b in out if k == "doc"], out

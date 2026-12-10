@@ -3595,9 +3595,9 @@ class Solus:
 
     async def _deliver(self, res: dict) -> None:
         try:
-            _edit_line = self._audit_edit_result(res)
-            if _edit_line:
-                await self.tg.send(_edit_line)
+            res = await self._edit_delivery(res)
+            if res is None:
+                return          # told plainly; nothing to assemble
         except Exception:
             pass
         # the parent's side of a done turn was invisible in the log for a
@@ -8121,6 +8121,19 @@ class Solus:
                 _edit["why"] += ", source not readable"
                 self._record_edit_route(text, _edit)
                 return True
+            _why_not = self._edit_premise(text, str(_path))
+            if _why_not:
+                # the change is already there: an edit that cannot change
+                # anything is not started (main 12-10)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant",
+                                       _why_not[0])
+                await self._send_and_record(_why_not[0], reply_to=mid,
+                                            path="edit_premise")
+                self._react_pick(mid, reacts.CHAT)
+                _edit["why"] += ", premise: " + _why_not[1]
+                self._record_edit_route(text, _edit)
+                return True
             brief = ("Your working directory holds a copy of the file to "
                      "change: " + _copy + "\n"
                      "Change only this, from the owner: "
@@ -8137,7 +8150,8 @@ class Solus:
                       else _base[:50] + " (revised)")
             try:
                 await self.delegate(_title, brief, origin=mid,
-                                    seed=(str(_path), _copy, text))
+                                    seed=(str(_path), _copy, text),
+                                    timeout=600)
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self._react_pick(mid, reacts.work_group(_title))
                 _edit["why"] += ", worked on a copy"
@@ -12872,6 +12886,90 @@ class Solus:
             f"src={src} dst={dst} src_hash={before[:16]} "
             f"copy_hash={after[:16]} task={task_id}")
 
+    _EDIT_NOOP = ("The copy came back identical to the original",
+                  "The changed copy did not come back")
+
+    async def _say_edit_end(self, res: dict, rec: dict, text: str,
+                            status: str):
+        """Tell him how a copied-for-edit task ended, as text. A done-turn
+        delivery would turn a long enough statement into a document, and a
+        statement that no change was made must never ship as one."""
+        tid = res.get("task_id")
+        self.store.task_finish(tid, status, text[:500], [])
+        origin = self._origin(tid)
+        await self.tg.send(text, reply_to=origin)
+        self.store.add_message(CHAT_SESSION, "assistant", text)
+        self._react_pick(origin, reacts.CHAT if status == "done"
+                         else reacts.UNCLEAR)
+        self._emit_app("task_status", id=tid, status=status)
+        return None
+
+    def _withhold_copy(self, rec: dict, tid) -> None:
+        """Move a copy that must not be delivered out of the worker's
+        scratch: the delivery assembly scans the disk, so a withheld file
+        left there would still go out. Kept, not deleted, for the record."""
+        import shutil
+        try:
+            if os.path.exists(rec["dst"]):
+                d = os.path.join(self.cfg.data_dir, "withheld", f"w{tid}")
+                os.makedirs(d, exist_ok=True)
+                shutil.move(rec["dst"], os.path.join(
+                    d, os.path.basename(rec["dst"])))
+        except OSError:
+            pass
+
+    def _edit_rec(self, tid):
+        try:
+            rec = json.loads(self.store.kv_get(f"edit_copy:{tid}", "")
+                             or "null")
+        except ValueError:
+            return None
+        return rec if isinstance(rec, dict) else None
+
+    async def _edit_delivery(self, res: dict) -> dict:
+        """What a copied-for-edit task is allowed to deliver.
+
+        An identical copy is never a delivered "-revised" file: it is
+        withheld, the task row stops listing it, and the message says no
+        change was made and why. A worker that failed or hit the cap says
+        nothing has been changed and the original is as it was (main
+        12-10)."""
+        tid = res.get("task_id")
+        rec = self._edit_rec(tid)
+        if rec is None:
+            return res
+        name = os.path.basename(rec["dst"])
+        keep = [f for f in (res.get("files") or [])
+                if os.path.basename(str(f)) != name]
+        if not res.get("ok"):
+            self._withhold_copy(rec, tid)
+            self.store.audit_add(
+                "front", "artefact_edit_result",
+                f"src={rec['src']} worker did not finish, copy withheld "
+                f"task={tid}")
+            return await self._say_edit_end(
+                res, rec, "Nothing has been changed: "
+                + os.path.basename(rec["src"]) + " is as it was. "
+                + str(res.get("text") or ""), "failed")
+        line = self._audit_edit_result(res)
+        if line.startswith(self._EDIT_NOOP):
+            self._withhold_copy(rec, tid)
+            try:
+                self.store.db.execute(
+                    "UPDATE tasks SET files=? WHERE id=?",
+                    (json.dumps(keep), tid))
+                self.store.db.commit()
+            except Exception:
+                pass
+            return await self._say_edit_end(
+                res, rec, "No change was made, so no revised file is "
+                "sent: " + os.path.basename(rec["src"]) + " either "
+                "already had what you asked for or the edit could not be "
+                "made.", "done")
+        if line:
+            await self.tg.send(line)
+        return res
+
     def _audit_edit_result(self, res: dict) -> str:
         """When a copied-for-edit task delivers: did the file change, and
         is the source as it was. Returns a line to tell him when the copy
@@ -12910,6 +13008,64 @@ class Solus:
                     "changed.")
         return self._check_copy_values(rec, got, tid)
 
+    def _readable_text(self, path: str):
+        """The file's text, or None when no reader here can give it."""
+        from . import docread
+        try:
+            if str(path).lower().endswith(self._TEXT_EXT):
+                with open(path, "rb") as fh:
+                    return fh.read(400000).decode("utf-8")
+            t = docread.extract_text(str(path))
+        except Exception:  # noqa: BLE001
+            return None
+        if not t.strip() or (t.startswith("(") and t.rstrip().endswith(")")):
+            return None
+        return t
+
+    def _edit_premise(self, ask: str, path: str):
+        """(message, record) when the asked change is already in the file,
+        else None. Only values that mean the same wherever they sit count:
+        a quoted string, a time, a date in words, or a named field with a
+        placeholder already in the text. A bare number or weekday never
+        does, so "add 2 rows" is not called done."""
+        orig = self._readable_text(path)
+        if not orig:
+            return None
+        low = orig.lower()
+        fname = os.path.basename(path)
+        quoted = {a or b for a, b in re.findall(
+            r'"([^"]{1,80})"|\u201c([^\u201d]{1,80})\u201d', ask or "")}
+        mon = (r"jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec")
+        vals = []
+        for label, forms in self._asked_values(ask, ""):
+            if (label in quoted or re.search(r"\d\s*(am|pm)|\d:\d\d",
+                                             label, re.I)
+                    or re.search(r"\b(" + mon + r")", label, re.I)):
+                vals.append((label, forms))
+        if vals and all(any(f.lower() in low for f in forms)
+                        for _l, forms in vals):
+            names = ", ".join(f'"{l}"' for l, _f in vals)
+            return (f"{fname} already has {names}, so there is nothing to "
+                    "change. Tell me what else you want different.",
+                    "the asked value is already in the file")
+        for m in re.finditer(
+                r"(?i)\b(?:add|include|insert|append)\b[^.?!]{0,40}?"
+                r"\b(?:a|an|the)\s+(\w+)(\s+(?:field|placeholder|line|slot))?",
+                ask or ""):
+            noun = re.escape(m.group(1).lower())
+            if noun in ("new", "little", "bit", "few", "more", "short"):
+                continue
+            br = re.search(r"[\[{<(]\s*" + noun + r"\s*[\]}>)]", low)
+            co = m.group(2) and re.search(r"\b" + noun + r"\s*:", low)
+            hit = br or co
+            if hit:
+                return (f"{fname} already has a {m.group(1)} "
+                        f"({hit.group(0).strip()}), so adding one would "
+                        "change nothing. Tell me what it should say or "
+                        "where it should go.",
+                        f"a {m.group(1)} field is already in the file")
+        return None
+
     _TEXT_EXT = (".txt", ".md", ".csv", ".json", ".html", ".htm", ".py",
                  ".tsv", ".xml", ".yaml", ".yml", ".rst")
 
@@ -12927,17 +13083,33 @@ class Solus:
                 "front", "artefact_edit_values",
                 f"{note} file={os.path.basename(got)} task={tid}{extra}")
 
-        if not str(got).lower().endswith(self._TEXT_EXT):
-            audit("format not readable")
-            return ""
-        try:
-            with open(got, "rb") as fh:
-                new = fh.read(400000).decode("utf-8")
-            with open(rec["src"], "rb") as fh:
-                orig = fh.read(400000).decode("utf-8", "replace")
-        except (OSError, UnicodeDecodeError):
-            audit("format not readable")
-            return ""
+        from . import docread
+        capped = False
+        if str(got).lower().endswith(self._TEXT_EXT):
+            try:
+                with open(got, "rb") as fh:
+                    new = fh.read(400000).decode("utf-8")
+                with open(rec["src"], "rb") as fh:
+                    orig = fh.read(400000).decode("utf-8", "replace")
+            except (OSError, UnicodeDecodeError):
+                audit("format not readable")
+                return ""
+        else:
+            # pdf and docx go through the reader the attachments already
+            # use (pypdf, zip+xml): no new dependency
+            try:
+                new = docread.extract_text(str(got))
+                orig = docread.extract_text(str(rec["src"]))
+            except Exception as e:  # noqa: BLE001  (a broken pdf raises)
+                audit("format not readable", " reader=" + type(e).__name__)
+                return ""
+            if (not new.strip() or (new.startswith("(")
+                                    and new.rstrip().endswith(")"))):
+                audit("format not readable", " reader=" + new[:60])
+                return ""
+            capped = len(new) >= docread.MAX_CHARS
+            if orig.startswith("(") and orig.rstrip().endswith(")"):
+                orig = ""
         wanted = self._asked_values(ask, orig)
         if not wanted:
             audit(self._value_note or "no value named")
@@ -12945,6 +13117,9 @@ class Solus:
         low = new.lower()
         missing = [lab for lab, forms in wanted
                    if not any(f.lower() in low for f in forms)]
+        if missing and capped:
+            audit("text only partly read", " unverified=" + ", ".join(missing))
+            return ""
         audit("checked " + str(len(wanted)) + " value(s)",
               " missing=" + (", ".join(missing) if missing else "none"))
         if missing:
