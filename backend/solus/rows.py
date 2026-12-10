@@ -349,13 +349,14 @@ class Row:
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
                  "date", "derived", "span", "unverified",
                  "source_url", "source_hash", "stated_duration", "stripped",
-                 "derived_basis", "fare_from", "stops")
+                 "derived_basis", "fare_from", "stops", "span_widened")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
                  fare_source="", date="", unattributed=False, span="",
                  unverified=None, source_url="", source_hash="",
                  derived=None, stated_duration=None, stripped=None,
-                 derived_basis=None, fare_from=False, stops=None):
+                 derived_basis=None, fare_from=False, stops=None,
+                 span_widened=""):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
@@ -387,6 +388,11 @@ class Row:
         # span, so the pairing is structural - two flights' details cannot
         # share one contiguous span unless the source put them together.
         self.span = str(span or "").strip()
+        # the quote the tool replaced when it widened a truncated span from
+        # the page: a silent widen is the same fault as a silent fill, so the
+        # record says the evidence was assembled by the tool rather than
+        # quoted by the model (main 12-10, AR28)
+        self.span_widened = str(span_widened or "").strip()
         # a row with no span is not a pass: every value it carries is
         # unattributed, the same rule the fare follows
         self.unverified = (not self.span) if unverified is None \
@@ -456,7 +462,8 @@ class Row:
                 stripped=d.get("stripped"),
                 derived_basis=d.get("derived_basis"),
                 fare_from=bool(d.get("fare_from")),
-                stops=d.get("stops"))
+                stops=d.get("stops"),
+                span_widened=d.get("span_widened"))
         f = d.get("fare")
         if f in (None, ""):
             r.fare = None
@@ -481,6 +488,7 @@ class Row:
                 "airline": self.airline, "fare": self.fare,
                 "fare_from": bool(getattr(self, "fare_from", False)),
                 "stops": getattr(self, "stops", None),
+                "span_widened": getattr(self, "span_widened", ""),
                 "fare_source": self.fare_source, "date": self.date,
                 "unattributed": self.unattributed,
                 "derived": sorted(self.derived), "span": self.span,
@@ -654,6 +662,7 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
             # the field and not this value is a removal to be seen
             _strip[field] = (NOT_STATED if not _field_on_page(page, field)
                              else CARRIED_NO_BASIS)
+    _quoted = span
     if span and span_text is not None:
         # the only check that can establish a span came from the page: the
         # span must appear in the stored text, character for character. A
@@ -679,20 +688,48 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
             # the page's second price (live 12-10, AR24)
             for ln in _page_lines_for(str(span_text or ""), flight):
                 whole = _norm_ws(ln)
-                if whole.startswith(needle) and len(whole) > len(needle):
-                    problems.append(Problem(
-                        f"the quote stops before the end of the page's line "
-                        f"for {flight}: quote the whole line, {whole!r}, so "
-                        "the row's evidence is the row the page prints",
-                        check="evidence", field="span"))
+                if not (whole.startswith(needle) and len(whole) > len(needle)):
+                    continue
+                # the quote was truncated, not invented. The rule was never
+                # meant to punish a short quote: it guarantees the row's
+                # evidence carries everything the page says about the flight,
+                # and widening reaches that deterministically where refusing
+                # made the model retype a line it had already fetched - which
+                # is what killed a live run at 25 of 25 (live 12-10, AR28)
+                _vals = [("dep", dep), ("arr", arr), ("flight", flight)]
+                if fare_i is not None:
+                    _vals.append(("fare", _money(fare_i)))
+                if all(_on_page(whole, f, v) for f, v in _vals
+                       if v not in (None, "")):
+                    span = whole
                     break
+                problems.append(Problem(
+                    f"the quote stops before the end of the page's line "
+                    f"for {flight}: quote the whole line, {whole!r}, so "
+                    "the row's evidence is the row the page prints",
+                    check="evidence", field="span"))
+                break
     if span:
+        def _widen(field, value) -> bool:
+            nonlocal span
+            if not page.strip() or not flight:
+                return False
+            if not _on_page(page, field, value):
+                return False
+            for ln in _page_lines_for(page, flight):
+                if _on_page(ln, field, value):
+                    span = _norm_ws(ln)
+                    return True
+            return False
+
         for field, value in (("dep", dep), ("arr", arr),
                              ("flight", flight)):
             if value in (None, "") or field in page_failed:
                 continue
             shown = (_hhm(value) if field in ("dep", "arr")
                      else str(value))
+            if not _on_page(span, field, value):
+                _widen(field, value)
             # the same comparator the page check uses, on the span: the row's
             # flight is canonicalised on construction ("6E-6671" becomes
             # "6E 6671"), so comparing the printed form against a raw span
@@ -700,19 +737,28 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
             # refused a row that matched character for character (live 12-10,
             # REG-183). One fact, one comparator.
             if not _on_page(span, field, value):
+                # the searched text is named: "not in the span" and "not on
+                # the page" are different findings with different repairs
+                # (live 12-10, AR28)
                 problems.append(Problem(
-                    f"the {field} {shown} is not in the text this row came "
-                    "from, so the row's own fields were not read together",
-                    check="evidence", field=field))
+                    f"the {field} {shown} is not in the span this row "
+                    "quoted, and not on the page it cites either: read the "
+                    "value off the page, or quote the page's whole line for "
+                    "this flight", check="evidence", field=field))
         if fare_i is not None and "fare" not in page_failed:
             # the fare the shape check parsed, not a second parse that can
             # come back None: one value, one owner (live 12-10, AR26)
             digits = re.sub(r"\D", "", span)
             want = re.sub(r"\D", "", _money(fare_i))
             if want and want not in digits:
-                problems.append(Problem(
-                    f"the fare {_money(fare_i)} is not in the text this "
-                    "row came from", check="evidence", field="fare"))
+                _widen("fare", _money(fare_i))
+                if want not in re.sub(r"\D", "", span):
+                    problems.append(Problem(
+                        f"the fare {_money(fare_i)} is not in the span this "
+                        "row quoted and not on the page it cites either: "
+                        "read the fare off the page, or quote the page's "
+                        "whole line for this flight",
+                        check="evidence", field="fare"))
     _gone = _strip
     _has_flight = bool(flight) and "flight" not in _gone
     _has_air = bool(str(raw.get("airline") or "").strip()) \
@@ -745,6 +791,8 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
     return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,
                airline=raw.get("airline") or "", fare=fare,
                fare_from=_fare_from(fare), stops=raw.get("stops"),
+               span_widened=(_quoted if _norm_ws(span) != _norm_ws(_quoted)
+                             else ""),
                fare_source=src, date=raw.get("date") or "",
                span=span, source_url=raw.get("source_url") or "",
                source_hash=raw.get("source_hash") or "",

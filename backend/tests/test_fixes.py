@@ -11101,10 +11101,12 @@ def test_a_name_where_a_flight_number_belongs_is_not_a_flight_number(tmp_path):
 
 
 def test_a_span_must_be_the_pages_whole_line_for_the_flight(tmp_path):
-    """AR24: the row's quote stopped immediately before the page's second
-    price, so the row's own evidence excluded the contradicting figure. A
-    span that is a strict prefix of the page's line for that flight is
-    refused, whatever it leaves out."""
+    """AR24, as widened by AR28: the row's quote stopped immediately before
+    the page's second price, so the row's own evidence excluded the
+    contradicting figure. The property is that the evidence carries the
+    whole line; the run reaches it by widening the quote from the page it
+    holds, and records the quote it replaced, rather than making the model
+    retype a line it had already fetched."""
     from solus import rows as R
     page = ("IX 2706 05:45 08:10 Non stop 02:15 New Delhi 7,219 7,004\n"
             "IX 1040 09:20 11:45 Non stop 02:25 New Delhi 7,420 7,190")
@@ -11113,8 +11115,12 @@ def test_a_span_must_be_the_pages_whole_line_for_the_flight(tmp_path):
                          "airline": "Air India Express", "fare": "7,219",
                          "span": short, "source": "https://x.test/p"},
                         ["https://x.test/p"], span_text=page)
-    assert row is None, row
-    assert any("quote the whole line" in str(w) for w in why), why
+    assert row is not None, why
+    assert row.span == "IX 2706 05:45 08:10 Non stop 02:15 New Delhi 7,219 " \
+        "7,004", row.span
+    assert "7,004" in row.span, row.span          # the second price is inside
+    # the widen is recorded: the quote the tool replaced is on the row
+    assert row.span_widened == short, row.span_widened
     # the whole line passes, and then the second price is in the evidence
     whole = "IX 2706 05:45 08:10 Non stop 02:15 New Delhi 7,219 7,004"
     row2, why2 = R.accept({"dep": "05:45", "arr": "08:10",
@@ -11129,7 +11135,9 @@ def test_a_span_must_be_the_pages_whole_line_for_the_flight(tmp_path):
 def test_a_wrapped_row_is_taken_whole_or_refused(tmp_path):
     """A page that wraps one flight over several visual lines: the rule takes
     the whole logical row, so the truncation is not rebuilt one level up. A
-    span quoting only the first visual line is refused."""
+    span quoting only the first visual line is widened to the logical row
+    from the page, and the quote it replaced is recorded (AR24, as widened by
+    AR28). A row the page cannot be identified for is still refused."""
     from solus import rows as R
     page = ("IX 2706 05:45 08:10 Non stop\n"
             "02:15 New Delhi 7,219 7,004\n"
@@ -11140,8 +11148,17 @@ def test_a_wrapped_row_is_taken_whole_or_refused(tmp_path):
                          "airline": "Air India Express", "fare": "7,219",
                          "span": first_only, "source": "https://x.test/p"},
                         ["https://x.test/p"], span_text=page)
-    assert row is None, row
-    assert any("quote the whole line" in str(w) for w in why), why
+    assert row is not None, why
+    assert "02:15" in row.span and "7,004" in row.span, row.span
+    assert row.span_widened == first_only, row.span_widened
+    # a flight the page does not carry cannot be widened, so it is refused
+    # rather than guessed at
+    rowx, whyx = R.accept({"dep": "05:45", "arr": "08:10",
+                           "flight": "IX 9999",
+                           "airline": "Air India Express", "fare": "7,219",
+                           "span": first_only, "source": "https://x.test/p"},
+                          ["https://x.test/p"], span_text=page)
+    assert rowx is None and whyx, rowx
     logical = ("IX 2706 05:45 08:10 Non stop 02:15 New Delhi 7,219 7,004")
     row2, why2 = R.accept({"dep": "05:45", "arr": "08:10",
                            "flight": "IX 2706",
@@ -11666,3 +11683,31 @@ def test_a_document_says_what_it_covers_in_its_title(tmp_path, monkeypatch):
     assert "basis" in rec, rec
     # a document that carries every row it read says nothing about coverage
     assert tools._coverage_sentence(4, 4) == ""
+
+
+def test_a_truncated_quote_is_widened_from_the_page_not_refused():
+    """AR28: five rows were rejected with "the fare Rs 7,731 is not in the
+    text this row came from" while 7,731 appears nine times on the page, in
+    the very row quoted. The sentence named the page and meant the span, and
+    the repair it gave had already been done, so the run died with nothing to
+    correct. A quote that stops short of the page's line is widened from the
+    page the run holds, and the quote it replaced is recorded."""
+    from solus.rows import accept
+    page = ("AI2608 Air India 00:35 02:50 Rs 7,731\n"
+            "AI1804 Air India 05:10 07:40 Rs 7,396")
+    short = "AI2608 Air India 00:35 02:50"
+    raw = {"dep": "00:35", "arr": "02:50", "flight": "AI2608",
+           "airline": "Air India", "fare": "7,731", "span": short,
+           "source_url": "https://x.test/p"}
+    row, problems = accept(raw, span_text=page)
+    assert not problems, [str(p) for p in problems]
+    assert row is not None
+    assert row.span == "AI2608 Air India 00:35 02:50 Rs 7,731", row.span
+    assert row.span_widened == short, row.span_widened   # recorded, not silent
+    # a value the page does not carry is still refused, and the sentence says
+    # which text was searched
+    row2, probs2 = accept(dict(raw, fare="9,999"), span_text=page)
+    assert row2 is None and probs2
+    said = " ".join(str(p) for p in probs2)
+    assert "page's line" in said or "span this row quoted" in said, said
+    assert "not in the text this row came from" not in said, said

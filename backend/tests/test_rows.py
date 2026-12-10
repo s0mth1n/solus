@@ -353,12 +353,12 @@ def test_a_row_is_checked_against_the_one_span_it_came_from():
     bad, why = R.accept({"dep": "07:25", "arr": "09:35",
                          "flight": "QP 1802", "airline": "IndiGo",
                          "fare": "6,965.50", "span": span})
-    assert bad is None and "not in the text this row came from" in why[0]
+    assert bad is None and "not in the span this row quoted" in why[0]
     # a fare the span does not carry is refused too
     bad2, why2 = R.accept({"dep": "07:25", "arr": "09:35",
                            "flight": "6E 2375", "airline": "IndiGo",
                            "fare": "9,454", "span": span})
-    assert bad2 is None and "is not in the text" in why2[0]
+    assert bad2 is None and "not in the span this row quoted" in why2[0]
 
 
 def test_a_row_with_no_span_is_unattributed_rather_than_verified():
@@ -466,7 +466,10 @@ def test_a_span_must_be_in_the_text_the_run_read_from_that_page():
     # the same row with a price that is not on the page is refused
     bad = dict(raw, span="IndiGo 6E 2375 07:25 09:35 Rs 5,999")
     got, why = R.accept(bad, span_text=page)
-    assert got is None and any("not in the text" in w for w in why)
+    # the quote itself is not in the page, so the refusal names the page it
+    # searched - the finding is about the page, not about the span (AR28)
+    assert got is None and any("is not in the page it cites" in w
+                               for w in why), why
     # and a span with no stored page behind it cannot be checked, so it fails
     got2, why2 = R.accept(raw, span_text="")
     assert got2 is None and any("cannot be checked" in w for w in why2)
