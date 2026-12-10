@@ -9878,7 +9878,7 @@ def test_a_field_off_the_cited_page_is_named_and_stripped(tmp_path):
     from solus.rows import accept, strip_note
     page = "6E 2375 07:25 09:35 Rs 4,999"
     raw = {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
-           "fare": "6,965", "span": "6E 2375 07:25 09:35",
+           "fare": "6,965", "span": "6E 2375 07:25 09:35 Rs 4,999",
            "source": "https://x.test/p", "source_url": "https://x.test/p"}
     row, why = accept(raw, ["https://x.test/p"], span_text=page)
     assert row is not None, [str(w) for w in why]
@@ -10088,7 +10088,8 @@ def test_a_build_may_replace_a_worse_one_but_never_a_better_one(tmp_path):
                                 "flights pune delhi as a pdf")
     ctx.task_id = tid
     url = "https://x.test/p"
-    page = ("6E 2375 07:25 09:35 Rs 6,965; AI 807 10:15 12:25 Rs 7,400")
+    page = ("6E 2375 07:25 09:35 Rs 6,965\n"
+            "AI 807 10:15 12:25 Rs 7,400")
     tools._page_text_put(ctx, url, page)
 
     def row(flight, dep, arr, fare, span):
@@ -10756,7 +10757,7 @@ def test_a_citation_is_matched_to_the_page_by_identity(tmp_path):
     ctx.task_id = tid
     read = ("https://www.airindiaexpress.com/en-in/book-flights/"
             "pune-to-delhi-flights")
-    tools._page_text_put(ctx, read, "IX 2706 05:45 08:10 Rs 8,552 "
+    tools._page_text_put(ctx, read, "IX 2706 05:45 08:10 Rs 8,552\n"
                                     "IX 1040 09:20 11:45 Rs 8,552")
     tools._fetched_add(ctx, read)
     cited = "https://airindiaexpress.com/en-in/pune-to-delhi-flights"
@@ -10984,12 +10985,17 @@ def test_the_two_price_note_comes_from_the_page_not_the_span(tmp_path):
                          "IX 2706 05:45 08:10 2h 25m \u20b99,728 \u20b99,128\n"
                          "IX 1040 09:20 11:45 2h 25m \u20b98,582 \u20b97,982")
     tools._fetched_add(ctx, url)
-    # the span quotes the fare alone: one price, on a page that shows two
+    # the detector on its own: a span quoting one price on a page that shows
+    # two still finds the page's second price
+    assert tools._other_prices(
+        "IX 2706 05:45 08:10 2h 25m ₹9,728 ₹9,128",
+        "IX 2706 05:45 08:10 2h 25m ₹9,728", "9,728", "IX 2706") == \
+        ["9,128"]
     out = tools._doc_rows_state(
         ctx, "", [],
         rows=[{"dep": "05:45", "arr": "08:10", "flight": "IX 2706",
                "fare": "9,728", "duration": "2h 25m",
-               "span": "IX 2706 05:45 08:10 2h 25m ₹9,728",
+               "span": "IX 2706 05:45 08:10 2h 25m ₹9,728 ₹9,128",
                "source": url}])
     body = out if isinstance(out, str) else json.dumps(out)
     assert "two prices" in body, body
@@ -11078,3 +11084,54 @@ def test_a_name_where_a_flight_number_belongs_is_not_a_flight_number(tmp_path):
     row2, _p2 = R.accept(ok, ["https://x.test/p"], span_text=page)
     assert row2 is not None and row2.flight.replace(" ", "") == "6E2375"
     assert not row2.stripped.get("flight")
+
+
+def test_a_span_must_be_the_pages_whole_line_for_the_flight(tmp_path):
+    """AR24: the row's quote stopped immediately before the page's second
+    price, so the row's own evidence excluded the contradicting figure. A
+    span that is a strict prefix of the page's line for that flight is
+    refused, whatever it leaves out."""
+    from solus import rows as R
+    page = ("IX 2706 05:45 08:10 Non stop 02:15 New Delhi 7,219 7,004\n"
+            "IX 1040 09:20 11:45 Non stop 02:25 New Delhi 7,420 7,190")
+    short = "IX 2706 05:45 08:10 Non stop 02:15 New Delhi 7,219"
+    row, why = R.accept({"dep": "05:45", "arr": "08:10", "flight": "IX 2706",
+                         "airline": "Air India Express", "fare": "7,219",
+                         "span": short, "source": "https://x.test/p"},
+                        ["https://x.test/p"], span_text=page)
+    assert row is None, row
+    assert any("quote the whole line" in str(w) for w in why), why
+    # the whole line passes, and then the second price is in the evidence
+    whole = "IX 2706 05:45 08:10 Non stop 02:15 New Delhi 7,219 7,004"
+    row2, why2 = R.accept({"dep": "05:45", "arr": "08:10",
+                           "flight": "IX 2706",
+                           "airline": "Air India Express", "fare": "7,219",
+                           "span": whole, "source": "https://x.test/p"},
+                          ["https://x.test/p"], span_text=page)
+    assert row2 is not None, why2
+    assert "7,004" in row2.span, row2.span
+
+
+def test_a_wrapped_row_is_taken_whole_or_refused(tmp_path):
+    """A page that wraps one flight over several visual lines: the rule takes
+    the whole logical row, so the truncation is not rebuilt one level up. A
+    span quoting only the first visual line is refused."""
+    from solus import rows as R
+    page = ("IX 2706 05:45 08:10 Non stop\n"
+            "02:15 New Delhi 7,219 7,004\n"
+            "IX 1040 09:20 11:45 Non stop\n"
+            "02:25 New Delhi 7,420 7,190")
+    first_only = "IX 2706 05:45 08:10 Non stop"
+    row, why = R.accept({"dep": "05:45", "arr": "08:10", "flight": "IX 2706",
+                         "airline": "Air India Express", "fare": "7,219",
+                         "span": first_only, "source": "https://x.test/p"},
+                        ["https://x.test/p"], span_text=page)
+    assert row is None, row
+    assert any("quote the whole line" in str(w) for w in why), why
+    logical = ("IX 2706 05:45 08:10 Non stop 02:15 New Delhi 7,219 7,004")
+    row2, why2 = R.accept({"dep": "05:45", "arr": "08:10",
+                           "flight": "IX 2706",
+                           "airline": "Air India Express", "fare": "7,219",
+                           "span": logical, "source": "https://x.test/p"},
+                          ["https://x.test/p"], span_text=page)
+    assert row2 is not None, why2

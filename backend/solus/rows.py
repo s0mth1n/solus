@@ -228,6 +228,51 @@ _FIELD_SHAPE = {
 }
 
 
+def _norm_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def _designator_in(line: str, flight: str) -> bool:
+    """Whether this line names the flight, however it is written."""
+    f = re.sub(r"[\s-]+", "", str(flight or "")).upper()
+    if not f:
+        return False
+    return f in re.sub(r"[\s-]+", "", str(line or "")).upper()
+
+
+def _logical_line(lines: list, i: int, flight: str) -> str:
+    """The page's whole logical row for a flight, starting at line i.
+
+    A page that wraps one flight over several visual lines must not be read
+    as a truncated row - that is the same truncation one level up (main
+    12-10). A continuation is a following line that names no flight; a line
+    that names a flight starts a new row."""
+    out = [_norm_ws(lines[i])]
+    j = i + 1
+    while j < len(lines) and j <= i + 3:
+        nxt = _norm_ws(lines[j])
+        if not nxt or _designator_in(nxt, flight) \
+                or _FLIGHT_ON_ANY.search(nxt):
+            break
+        # only a line that carries no designator of its own continues a row
+        if not _CLOCK_ANY.search(nxt) and not _MONEY_ANY.search(nxt):
+            break
+        out.append(nxt)
+        j += 1
+    return " ".join(out)
+
+
+def _page_lines_for(page: str, flight: str) -> list:
+    lines = str(page or "").splitlines()
+    return [_logical_line(lines, i, flight) for i, ln in enumerate(lines)
+            if _designator_in(ln, flight)]
+
+
+_FLIGHT_ON_ANY = re.compile(r"\b(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4}\b")
+_CLOCK_ANY = re.compile(r"\b\d{1,2}:\d{2}\b")
+_MONEY_ANY = re.compile(r"(?:\u20b9|\bRs\.?|\$)\s?\d|\b\d[\d,]{2,}\b")
+
+
 def _field_on_page(page: str, field: str) -> bool:
     """Whether the page carries any value of this kind at all, which is what
     separates "this page never states a flight number" from "this page states
@@ -588,6 +633,20 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 + ": the quote is not what the page says, so the row was not "
                 "read off it", check="evidence", field="source",
                 layer="page"))
+        elif flight:
+            # the quote must be the page's whole line for this flight: a span
+            # that stops mid-line is honest and excludes whatever came next,
+            # which is how a row's evidence came to end immediately before
+            # the page's second price (live 12-10, AR24)
+            for ln in _page_lines_for(str(span_text or ""), flight):
+                whole = _norm_ws(ln)
+                if whole.startswith(needle) and len(whole) > len(needle):
+                    problems.append(Problem(
+                        f"the quote stops before the end of the page's line "
+                        f"for {flight}: quote the whole line, {whole!r}, so "
+                        "the row's evidence is the row the page prints",
+                        check="evidence", field="span"))
+                    break
     if span:
         for field, value in (("dep", dep), ("arr", arr),
                              ("flight", flight)):

@@ -457,7 +457,8 @@ def test_a_span_must_be_in_the_text_the_run_read_from_that_page():
             "discounted")
     raw = {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
            "airline": "IndiGo", "fare": "6,965.50",
-           "span": "IndiGo 6E 2375 07:25 09:35 Rs 6,965.50",
+           "span": ("IndiGo 6E 2375 07:25 09:35 Rs 6,965.50 base "
+                    "Rs 6,465.50 discounted"),
            "source_url": "https://www.ixigo.com/f", "source_hash": "abc"}
     row, problems = R.accept(raw, span_text=page)
     assert row is not None, problems
