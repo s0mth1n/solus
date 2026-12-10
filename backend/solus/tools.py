@@ -2122,6 +2122,49 @@ def _host_of(url: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
+def _path_of(url: str) -> str:
+    import urllib.parse as _up
+    raw = str(url or "").strip()
+    if "://" not in raw:
+        raw = "https://" + raw.lstrip("/")
+    try:
+        return (_up.urlsplit(raw).path or "/").rstrip("/") or "/"
+    except ValueError:
+        return "/"
+
+
+def _same_page(a: str, b: str) -> bool:
+    """Whether two addresses name the same page, not the same string.
+
+    The run keeps a page and a row cites it, and the same page is spelled
+    several ways: http or https, with or without www, and with a path
+    segment the other address omits - a site serves
+    /en-in/pune-to-delhi-flights and /en-in/book-flights/pune-to-delhi-flights
+    for the same content (live 12-10, AR20). Identity is the host plus the
+    path, never the characters: comparing strings here refused two rows whose
+    page the run had read and kept in full."""
+    na, nb = _norm_url(a), _norm_url(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    ha = _host_of(na)
+    if not ha or ha != _host_of(nb):
+        return False
+    pa, pb = _path_of(na), _path_of(nb)
+    if pa == pb:
+        return True
+    sa = [x for x in pa.split("/") if x]
+    sb = [x for x in pb.split("/") if x]
+    if not sa or not sb:
+        return False
+    # one path is a prefix of the other, at a segment boundary
+    if sa[:len(sb)] == sb or sb[:len(sa)] == sa:
+        return True
+    # or one names the page with a segment the other omits
+    return set(sa) <= set(sb) or set(sb) <= set(sa)
+
+
 def _resolve_cited_page(ctx, src: str) -> tuple:
     """(the URL this row's citation means, why it means nothing).
 
@@ -2138,18 +2181,20 @@ def _resolve_cited_page(ctx, src: str) -> tuple:
         return "", ""
     got = _fetched_urls(ctx)
     if "://" in s:
-        # the scheme is part of the key, and http and https are different
-        # pages - but a page the run read at one scheme is still the page
-        # this row is about when the host and path agree
+        # the run read this page under some spelling of it; the question is
+        # identity, not characters (REG-187). An exact spelling still wins,
+        # then the same page spelled differently, then the host's single page
         want = _norm_url(s)
         for u in got:
             if _norm_url(u) == want:
                 return u, ""
-        tail = want.split("://", 1)[-1]
-        hits = [u for u in got
-                if _norm_url(u).split("://", 1)[-1] == tail]
+        hits = [u for u in got if _same_page(u, s)]
         if len(hits) == 1:
             return hits[0], ""
+        if len(hits) > 1:
+            return s, (f"the row cites {s} and this run read {len(hits)} "
+                       "pages that could be that one: cite the full address "
+                       "you read, including https")
         return s, ""
     host = _host_of(s)
     if not host:
@@ -2216,8 +2261,9 @@ def _unheld_reason(ctx, url: str) -> str:
         if sha:
             return (f"this run fetched {shown} but the text stored for it is "
                     "empty, so there is no text to check")
-    return (f"this run never fetched {shown}, so this row has no page "
-            "behind it")
+    return (f"the citation {shown} could not be matched to a page this run "
+            "read, so there is no text to check it against - cite the address "
+            "you read, or fetch it again")
 
 
 def _page_text_put(ctx, url: str, text: str) -> str:
@@ -2312,7 +2358,24 @@ def _url_key(url: str) -> str:
 
 
 def _page_text_get(ctx, url: str) -> tuple:
-    """(hash, text) for a URL this run fetched, or ("", "")."""
+    """(hash, text) for a URL this run fetched, or ("", "").
+
+    The citation and the fetched address are often two spellings of one page,
+    so a miss on the exact key is followed by the identity check across what
+    the run read - one place decides what a citation points at."""
+    sha, text = _page_text_exact(ctx, url)
+    if sha or text:
+        return sha, text
+    for u in _fetched_urls(ctx):
+        if u and str(u) != str(url) and _same_page(u, url):
+            sha, text = _page_text_exact(ctx, u)
+            if sha or text:
+                return sha, text
+    return "", ""
+
+
+def _page_text_exact(ctx, url: str) -> tuple:
+    """(hash, text) for this exact URL key, or ("", "")."""
     m = getattr(ctx, "page_texts", None) or {}
     sha = m.get(str(url or ""), "")
     if not sha:
@@ -3271,9 +3334,11 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         if _raw.get("_unheld_source"):
             rej.append((_raw, [_Problem(
                 _raw.get("_unheld_why")
-                or ("this run never fetched "
-                    f"{_raw.get('_unheld_source')}, so this row has no page "
-                    "behind it"), check="provenance", field="source")]))
+                or ("the citation "
+                    f"{_raw.get('_unheld_source')} could not be matched to a "
+                    "page this run read, so there is no text to check it "
+                    "against - cite the address you read, or fetch it again"),
+                check="provenance", field="source")]))
             continue
         _txt = _raw.pop("_span_text", None)
         _one, _why = _rowsmod.accept(_raw, list(sources or []),

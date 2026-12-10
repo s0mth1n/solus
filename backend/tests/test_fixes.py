@@ -9767,7 +9767,12 @@ def test_a_rejection_says_which_page_fact_happened(tmp_path):
     never = "https://x.test/never"
     walled = "https://x.test/walled"
     tools._mark_unusable(ctx, walled, "wall")
-    assert "never fetched" in tools._unheld_reason(ctx, never)
+    # the sentence may not claim the run never fetched unless it checked
+    # every address that could be the same page (REG-187)
+    _said = tools._unheld_reason(ctx, never)
+    assert "never fetched" not in _said, _said
+    assert "could not be matched to a page this run read" in _said, _said
+    assert never in _said, _said
     assert "wall" in tools._unheld_reason(ctx, walled)
     # fetched, but the stored text is empty
     st.kv_set(f"page_url_sha:{tools._url_key('https://x.test/empty')}", "sha-x")
@@ -9848,7 +9853,8 @@ def test_a_page_the_run_never_fetched_is_a_provenance_fact(tmp_path):
     assert len(recs) == 1
     r = recs[0]
     assert r["kind"] == "provenance", r
-    assert "never fetched" in r["why"][0], r
+    assert "never fetched" not in r["why"][0], r
+    assert "could not be matched to a page this run read" in r["why"][0], r
     assert "https://x.test/never" in r["why"][0], r
     assert "fetch" in r["fix"], r
 
@@ -10723,4 +10729,61 @@ def test_price_as_of_asserts_no_date_without_a_page(tmp_path):
     out = app._back_price_asof("The Nimbus costs Rs 4,999.")
     assert "as of" not in out.lower(), out
     assert "4,999" in out
+    srv.stop()
+
+
+def test_a_citation_is_matched_to_the_page_by_identity(tmp_path):
+    """REG-187 (AR20): two rows were refused with "this run never fetched
+    <url>" while the run had read that page, kept 32,384 characters of it,
+    and the only differences were "www." and a path segment. The citation
+    and the fetched address are two spellings of one page, so the check
+    decides identity, not characters."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "pune to delhi flights as a pdf")
+    ctx.task_id = tid
+    read = ("https://www.airindiaexpress.com/en-in/book-flights/"
+            "pune-to-delhi-flights")
+    tools._page_text_put(ctx, read, "IX 2706 05:45 08:10 Rs 8,552 "
+                                    "IX 1040 09:20 11:45 Rs 8,552")
+    tools._fetched_add(ctx, read)
+    cited = "https://airindiaexpress.com/en-in/pune-to-delhi-flights"
+    assert tools._same_page(cited, read)
+    assert not tools._same_page(
+        cited, "https://www.airindiaexpress.com/en-in/delhi-to-mumbai-flights")
+    tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "08:10", "flight": "IX 2706",
+               "fare": "8552", "span": "IX 2706 05:45 08:10 Rs 8,552",
+               "source": cited},
+              {"dep": "09:20", "arr": "11:45", "flight": "IX 1040",
+               "fare": "8552", "span": "IX 1040 09:20 11:45 Rs 8,552",
+               "source": cited}])
+    assert json.loads(ctx.store.kv_get(f"rows_rejected:{tid}") or "[]") == [], \
+        ctx.store.kv_get(f"rows_rejected:{tid}")
+    # the kept page is what the document cites, not the row's spelling of it
+    assert json.loads(ctx.store.kv_get(f"doc_cite:{tid}")) == [read]
+    srv.stop()
+
+
+def test_an_unmatched_citation_does_not_claim_the_run_never_fetched(tmp_path):
+    """The sentence may not say the run never fetched unless it checked every
+    address that could be the same page: a rejection states what it knows,
+    which is that the citation could not be matched to a page this run read."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "pune to delhi flights as a pdf")
+    ctx.task_id = tid
+    tools._page_text_put(ctx, "https://example.com/a", "nothing useful")
+    tools._fetched_add(ctx, "https://example.com/a")
+    tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "21:55", "flight": "IX 2706",
+               "fare": "8552", "span": "IX 2706 05:45 21:55 Rs 8,552",
+               "source": "https://never-read.example/f"}])
+    recs = json.dumps(json.loads(ctx.store.kv_get(f"rows_rejected:{tid}")))
+    assert "never fetched" not in recs, recs
+    assert "could not be matched to a page this run read" in recs, recs
     srv.stop()
