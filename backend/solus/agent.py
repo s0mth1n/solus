@@ -3969,7 +3969,22 @@ class Solus:
                            len=len(str(res.get("text") or "")))
                 self.store.task_mark_delivered(tid)
                 return
-            reason = _plain_reason(res["text"])
+            _stop_said = ""
+            if tid:
+                try:
+                    _stop_said = str(self.store.kv_get(f"task_stop:{tid}")
+                                     or "")
+                except Exception:
+                    _stop_said = ""
+            _wtext = str(res.get("text") or "").strip()
+            _generic = (not _wtext
+                        or bool(_PLAIN_SHRUG.match(_wtext))
+                        or _wtext.lower().startswith("couldn't finish"))
+            # the record decides the sentence only when the worker left
+            # nothing usable: a real report is delivered as it stands, and a
+            # shrug is never the explanation he reads (live 12-10, AR22)
+            reason = (_stop_said if (_stop_said and _generic)
+                      else _plain_reason(res["text"]))
             if reason.lower().startswith("couldn't finish: "):
                 reason = reason.split(":", 1)[1].strip()
             _pdfdrops = [n for n, w in
@@ -4035,9 +4050,11 @@ class Solus:
                     # sources were used and never told there was no document
                     # (live 12-10)
                     self.trace("noerror_report_relayed", id=tid)
+                    _ndr = _no_doc_reason(reason)
+                    _ndr = _ndr[:1].upper() + _ndr[1:] if _ndr else _ndr
                     await self.tg.send(_clean_visible(
                         "That one produced no document and no answer. "
-                        + _no_doc_reason(reason)), reply_to=origin)
+                        + _ndr), reply_to=origin)
                 else:
                     await self.tg.send(_clean_visible(_failed_line(reason)),
                                        reply_to=origin)
@@ -4373,6 +4390,67 @@ class Solus:
                 doms.append(d)
         return reply.rstrip() + "\n\nChecked against: " + \
             ", ".join(doms[:3]) + "."
+
+    def _back_page_absence_claims(self, reply: str) -> str:
+        """A claim that a page this run holds does not contain something is
+        checked against that page before he reads it.
+
+        AR22 delivered "the ixigo page provides daily price aggregates but not
+        the structured per-flight data required" about a page held in full at
+        24,409 characters, with the per-flight table in it, from which a
+        five-row document had been built an hour earlier. Telling him a page
+        lacks what it holds is a false statement about the record, the same
+        family as "this run never fetched". So the claim is looked up: when
+        the page carries the kind of thing the sentence says it lacks, the
+        sentence is withdrawn and what was found is quoted in its place."""
+        if not reply or not _ABSENCE_CUE.search(reply):
+            return reply
+        store = getattr(self, "store", None)
+        urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
+                                    "fetched_urls", None) or []) if u]
+        if store is None or not urls:
+            return reply
+        from . import tools as _t
+        texts = []
+        for u in urls:
+            try:
+                sha = str(store.kv_get(
+                    f"page_url_sha:{_t._url_key(u)}") or "")
+                body = str(store.kv_get(f"page_text:{sha}") or "") if sha \
+                    else ""
+            except Exception:
+                body = ""
+            if body.strip():
+                texts.append((u, body))
+        if not texts:
+            return reply
+        out, found = [], []
+        for sent in re.split(r"(?<=[.!?])\s+", reply):
+            claim = sent.strip()
+            if claim and _ABSENCE_CUE.search(claim):
+                for label, kind, ev in _KIND_EVIDENCE:
+                    if not kind.search(claim):
+                        continue
+                    hit = ""
+                    for u, body in texts:
+                        m = ev.search(body)
+                        if m:
+                            hit = (u, _line_at(body, m.start()))
+                            break
+                    if hit:
+                        found.append((hit[0], label, hit[1]))
+                        claim = ""          # the claim is withdrawn
+                        break
+            if claim:
+                out.append(claim)
+        if not found:
+            return reply
+        self.trace("page_absence_withdrawn", n=len(found),
+                   url=found[0][0][:80])
+        said = [f"{u} does carry {label} - for example \"{line[:120]}\""
+                for u, label, line in found[:2]]
+        out.append("One correction: " + "; ".join(said) + ".")
+        return " ".join(out)
 
     def _read_date(self) -> str:
         """The date the newest page this turn read was fetched, or "".
@@ -8526,6 +8604,7 @@ class Solus:
                 reply = self._back_running_names(reply)
                 reply = self._back_verify_line(reply)
                 reply = self._back_unheld_sources(reply)
+                reply = self._back_page_absence_claims(reply)
                 reply = self._back_unverified_limits(reply)
                 reply = self._back_stripped_aggregates(reply)
                 reply = self._back_expired_offers(reply)
@@ -12425,6 +12504,20 @@ class Solus:
         self.trace("worker_forced_final", id=task_id, reason=reason,
                    files=len(ctx.files), step=steps, cap=cap,
                    last_tool=last_tool)
+        # the stop is a fact about the run, recorded where it happens: the
+        # sentence he reads comes from here, never from the worker's own note
+        # (live 12-10, AR22: a step cap reached him as "something broke on my
+        # side")
+        _stop = {"steps": "ran out of steps",
+                 "time": "ran out of time",
+                 "repeat": "got stuck repeating one step",
+                 "errors": "kept hitting tool errors",
+                 "stall": "the model stopped answering"}.get(reason, "")
+        if _stop and task_id:
+            try:
+                self.store.kv_set(f"task_stop:{task_id}", _stop)
+            except Exception:
+                pass
         why = {"repeat": "You repeated the same call.",
                "errors": "Your last tool calls kept failing.",
                "steps": "You are out of steps.",
@@ -12480,6 +12573,11 @@ class Solus:
             text = ""      # a model that stalled gets no say in its report
         if text and (len(text) < 15 or _is_generic_ack(text)):
             text = ""      # a capped model's one-word junk is not a report
+        if text and _PLAIN_SHRUG.match(text.strip()):
+            # a worker's shrug is not the explanation he reads: the run's own
+            # stop reason is (live 12-10, AR22 - a step cap reached him as
+            # "something broke on my side")
+            text = ""
         if ctx.files and reason in ("filed", "repeat"):
             # the deliverable exists and is handed over: a repeat break
             # only stopped redundant regeneration, so the outcome is done
@@ -17111,6 +17209,41 @@ def _verify_kind(fname: str, args: str, files: list) -> str:
             if base and base in low:
                 return "readback"
     return ""
+
+
+_PLAIN_SHRUG = re.compile(
+    r"(?i)^\W*(?:something (?:broke|went wrong) on my side|unknown error|"
+    r"an? (?:unknown )?error occurred)\b")
+
+
+_ABSENCE_CUE = re.compile(
+    r"(?i)\b(?:does not|doesn't|did not|didn't|no longer|never)\s+"
+    r"(?:contain|provide|include|list|show|carry|have|state|offer)"
+    r"|\bnot (?:available|present|listed|included|provided|stated|shown)\b"
+    r"|\bbut not\b")
+
+# what a sentence says the page lacks, and the evidence that it does not:
+# a kind of thing the page can be checked for, not a list of phrasings
+_KIND_EVIDENCE = (
+    ("per-flight rows",
+     re.compile(r"(?i)\b(?:per[- ]flight|flights?|schedules?|timetables?)\b"),
+     re.compile(r"\b[A-Z0-9]{2}[\s-]?\d{2,4}\b")),
+    ("fares",
+     re.compile(r"(?i)\b(?:fares?|prices?|pricing|costs?)\b"),
+     re.compile(r"(?:\u20b9|\bRs\.?|\$)\s?\d")),
+    ("times",
+     re.compile(r"(?i)\b(?:times?|departures?|arrivals?)\b"),
+     re.compile(r"\b\d{1,2}:\d{2}\b")),
+)
+
+
+def _line_at(body: str, pos: int, span: int = 140) -> str:
+    """The line a match sits on, trimmed, so a correction quotes the page."""
+    body = str(body or "")
+    start = body.rfind("\n", 0, pos) + 1
+    end = body.find("\n", pos)
+    line = body[start:end if end != -1 else len(body)].strip()
+    return line[:span]
 
 
 def _burst_groups(items: list) -> list:

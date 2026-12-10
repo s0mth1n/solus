@@ -2470,7 +2470,7 @@ def test_a_generic_failure_names_the_work_instead_of_a_shrug(tmp_path):
     srv.stop()
     out = " ".join(_texts(app))
     assert "something broke on my side" not in out.lower(), out
-    assert "summarise the file solus66.log" in out, out
+    assert "summarise the file solus66.log" in out.lower(), out
     assert "try it again" in out.lower(), out
 
 

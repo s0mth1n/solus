@@ -1276,6 +1276,14 @@ def _write_file(args, ctx, app):
     path = _write_root(ctx, path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     content = _coded_list(ctx, args["content"], False) or args["content"]
+    # a worker's own bookkeeping never leaves in an artefact of any kind: the
+    # pdf scrub covered only the pdf path, so a .txt carried "STATUS: PARTIAL"
+    # to him (live 12-10, AR22). This is the one place every artefact passes.
+    try:
+        from .docgen import strip_worker_marks as _swm
+        content = _swm(content)
+    except Exception:
+        pass
     low = path.lower()
     from .agent import (_duplicate_cells as _dupc2,
                         _row_problems as _rowp2, _rows as _rows2)
@@ -3377,9 +3385,19 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                 "traced", check="evidence", field="source")]))
             continue
         if _raw.get("_no_source"):
-            rej.append((_raw, [_Problem(
-                "the row names no page it came from", check="provenance",
-                field="source")]))
+            # a repair that says what is wrong without saying what to write
+            # cannot be acted on: when the run holds a page, name it (live
+            # 12-10, AR22 - eleven rows told "no page" and never given the
+            # address the run had read)
+            _held = [str(u) for u in _fetched_urls(ctx) if u]
+            _say = "the row names no page it came from"
+            if _held:
+                _say += (f"; this run read {_held[0]}" if len(_held) == 1
+                         else f"; this run read {len(_held)} pages, starting "
+                              f"with {_held[0]}")
+                _say += ", so put that address in the row's source field"
+            rej.append((_raw, [_Problem(_say, check="provenance",
+                                        field="source")]))
             continue
         if _raw.get("_unheld_field"):
             _f = str(_raw.get("_unheld_field"))

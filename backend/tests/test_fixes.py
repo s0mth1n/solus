@@ -10832,3 +10832,93 @@ def test_a_worker_status_line_never_reaches_the_page(tmp_path):
     txt = _sp.run(["pdftotext", out, "-"], capture_output=True, text=True).stdout
     assert "STATUS" not in txt, txt
     assert "Rows below." in txt, txt
+
+
+def test_a_claim_that_a_held_page_lacks_something_is_checked(tmp_path):
+    """AR22: the delivered text said the page "provides daily price
+    aggregates but not the structured per-flight data required" about a page
+    held in full, with the per-flight table in it, from which a five-row
+    document had been built an hour earlier. A claim that a held page lacks
+    something is looked up before he reads it."""
+    import types as _types
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    url = "https://www.ixigo.com/flights/pune-to-delhi"
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tools._page_text_put(ctx, url,
+                         "Pune to Delhi flights\n"
+                         "6E 2375 05:45 08:10 Rs 4,999\n"
+                         "IX 2706 09:20 11:45 Rs 5,410")
+    app._front_ctx = _types.SimpleNamespace(fetched_urls=[url])
+    said = ("The ixigo page provides daily price aggregates but not the "
+            "structured per-flight data required. Try a booking page.")
+    out = app._back_page_absence_claims(said)
+    assert "not the structured per-flight data" not in out, out
+    assert "does carry per-flight rows" in out, out
+    assert "6E 2375" in out, out
+    assert "Try a booking page." in out, out      # the rest of the reply stays
+    # a claim the run cannot check against the page is left alone: the guard
+    # only withdraws what it can refute from the page itself
+    other = "The page does not contain aircraft types."
+    assert app._back_page_absence_claims(other) == other
+    srv.stop()
+
+
+def test_a_row_with_no_page_is_told_which_page_to_cite(tmp_path):
+    """AR22: eleven rows were refused with "the row names no page it came
+    from" and the repair never named the address the run had read, so it
+    could not be acted on."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "pune to delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://www.ixigo.com/flights/pune-to-delhi"
+    tools._page_text_put(ctx, url, "6E 2375 05:45 08:10 Rs 4,999")
+    tools._fetched_add(ctx, url)
+    tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "08:10", "flight": "6E 2375",
+               "fare": "4999", "span": "6E 2375 05:45 08:10 Rs 4,999"}])
+    recs = json.dumps(json.loads(ctx.store.kv_get(f"rows_rejected:{tid}")))
+    assert "names no page it came from" in recs, recs
+    assert url in recs, recs
+    assert "source field" in recs, recs
+    srv.stop()
+
+
+def test_a_worker_status_line_never_leaves_in_a_text_file(tmp_path):
+    """AR22: the scrub covered the pdf path only, so "STATUS: PARTIAL"
+    reached him at the foot of a .txt. Every artefact is scrubbed where they
+    all pass through."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = ctx.store.task_create("Flights", "notes")
+    out = tools._write_file({"path": "out/notes.txt",
+                             "content": "Rows below.\nSTATUS: PARTIAL\n"},
+                            ctx, app)
+    path = [f for f in ctx.files if f.endswith(".txt")][0]
+    body = open(path, encoding="utf-8").read()
+    assert "STATUS" not in body, body
+    assert "Rows below." in body, body
+    srv.stop()
+
+
+def test_a_step_cap_is_recorded_as_running_out_of_steps(tmp_path):
+    """AR22: a run that hit the step cap reached him as "something broke on
+    my side". The stop is a fact the run knows at the moment it happens, so
+    it is recorded there and the sentence he reads comes from the record, not
+    from the worker's own note."""
+    import types as _types
+    app, srv = make_app(tmp_path, [{"content": "Something broke on my side."}])
+    tid = app.store.task_create("Flights", "pune to delhi as a pdf")
+    ctx = _types.SimpleNamespace(files=[], brief_text="", ledger=[],
+                                 multi=False, task_id=tid)
+    async def go():
+        return await app._forced_final([], ctx, "steps", tid,
+                                       steps=25, cap=25)
+    outcome, text = run(go())
+    assert app.store.kv_get(f"task_stop:{tid}") == "ran out of steps"
+    assert "out of steps" in text.lower(), text
+    srv.stop()

@@ -176,6 +176,18 @@ _WORKER_MARK = re.compile(
     r"(?i)[ \t]*\bSTATUS\s*:\s*(?:DONE|PARTIAL|BLOCKED)\b\.?[ \t]*")
 
 
+def strip_worker_marks(text: str) -> str:
+    """What the worker says to the runtime, removed from what leaves.
+
+    "STATUS: DONE" is bookkeeping for the pipeline, never for the person
+    reading the file. One function, called by the document builder and by the
+    file writer, so no artefact kind can miss it (live 12-10, AR21 pdf, AR22
+    txt)."""
+    if not text or "status" not in str(text).lower():
+        return text
+    return _WORKER_MARK.sub("", str(text))
+
+
 def build_pdf(title: str, body: str, out_path: str,
               pick: str | None = None, sources: list[str] | None = None,
               data_dir: str | None = None, log=print,
@@ -199,8 +211,8 @@ def build_pdf(title: str, body: str, out_path: str,
     # a worker's own bookkeeping never reaches the page: "STATUS: DONE" is
     # what it says to the runtime, not to the person reading the document
     # (live 12-10, AR21 printed it)
-    title = _WORKER_MARK.sub("", title or "").strip()
-    body = _WORKER_MARK.sub("", body or "")
+    title = strip_worker_marks(title or "").strip()
+    body = strip_worker_marks(body or "")
     # the page footer must never leak into body text (copied from a PDF the
     # worker read back)
     body = re.sub(r"(?im)^.*\bsolus\s*-\s*\d{4}-\d{2}-\d{2}\s*-\s*page\s*\d+.*$\n?",

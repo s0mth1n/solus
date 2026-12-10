@@ -815,7 +815,12 @@ def test_album_merges_into_one_turn(tmp_path):
                           "text": "", "message_id": 1})
         await app._route({"media_group_id": "g1", "photo_id": "b",
                           "text": "", "message_id": 2})
-        await asyncio.sleep(0.05)      # both queued; no window runs
+        # wait for both to queue: the window is 30s, so waiting cannot merge
+        # or split anything - only the spawns are racing here
+        for _ in range(200):
+            if len(app._albums.get("g1") or []) == 2:
+                break
+            await asyncio.sleep(0.01)
         assert len(app._albums.get("g1") or []) == 2
         for t in list(app._album_tasks.values()):
             t.cancel()
@@ -854,7 +859,10 @@ def test_burst_texts_merge(tmp_path):
     async def go():
         await app._route({"text": "first half", "message_id": 1})
         await app._route({"text": "second half", "message_id": 2})
-        await asyncio.sleep(0.05)     # let both handles queue; no window runs
+        for _ in range(200):          # both queued; the 30s window cannot run
+            if len(app._burst) == 2:
+                break
+            await asyncio.sleep(0.01)
         assert len(app._burst) == 2
         if app._burst_task:
             app._burst_task.cancel()
