@@ -237,7 +237,13 @@ def _segments(text: str):
 # departure, origin, duration, stops, arrival, destination, fares - so the
 # row is cut there and its identity is the airline and the departure, which
 # are what the page gives (main 12-10, AR33)
-_AIR_GAP = 40            # how close a row's first clock sits to its airline
+# what may sit between a row's airline and that row's departure: nothing, or
+# the layover line a connecting row prints. Proximity alone is not enough -
+# a neighbouring row's airline is a few characters away on a flattened page,
+# and that is how a row came to carry another flight's times (main 12-10,
+# AR33). The airline cell is the block the row starts with, and this is the
+# test that it really is.
+_GAP_OK = re.compile(r"\s*(?:\d{1,2}\s*h[^\n]*layover[^\n]*\s*)?", re.I)
 _DISCOUNT = re.compile(r"(?i)\b(off|coupon|promo|code|cashback|emi|upi)\b")
 
 
@@ -254,7 +260,11 @@ def _air_rows(text: str):
         nxt = marks[i + 1][0] if i + 1 < len(marks) else len(text)
         seg = text[end:min(nxt, end + _ROW_CAP)]
         clocks = list(_CLOCK.finditer(seg))
-        if len(clocks) < 2 or clocks[0].start() > _AIR_GAP:
+        if len(clocks) < 2:
+            continue
+        # the airline and the departure are in the same block: nothing but
+        # whitespace, or the connecting row's layover line, between them
+        if not _GAP_OK.fullmatch(seg[:clocks[0].start()]):
             continue
         between = seg[clocks[0].end():clocks[1].start()]
         if not (_DURATION.search(between) or _STOPS.search(between)):

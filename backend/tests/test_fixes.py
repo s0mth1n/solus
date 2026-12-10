@@ -12326,6 +12326,93 @@ def test_identity_on_a_page_with_no_designator_is_airline_and_departure():
 
 
 def test_a_page_with_no_designator_reads_its_rows_without_inventing_a_flight():
+    """AR33: the goibibo Pune-Delhi page carries eight non-stop rows in
+    31,598 characters and not one flight designator anywhere. A row is cut
+    at the airline's name, which is where the page starts it, and the row's
+    identity is what the page gives - the airline and the departure. Nothing
+    invents a flight number for it, and the sentence in the page's own prose
+    that names an airline is not a row.
+
+    The pairing is checked as the page's, not the parser's: every row names
+    its own airline, the airline cell is the block the row begins with, and
+    nothing but whitespace sits between that airline and that row's own
+    departure. A neighbouring row's airline is one character of drift away on
+    a flattened page, which is how a row came to carry another flight's
+    times."""
+    from solus import pageparse as pp
+    cells = [
+        ("IndiGo", "00:10", "Pune", "2h 5m", "Non stop", "02:15",
+         "New Delhi", "7,219", "7,004"),
+        ("IndiGo", "22:50", "Pune", "2h 15m", "Non stop", "01:05",
+         "New Delhi", "7,219", "7,004"),
+        ("Air India", "00:35", "Pune", "2h 15m", "Non stop", "02:50",
+         "New Delhi", "7,420", "7,190"),
+        ("Air India", "22:00", "Pune", "2h 15m", "Non stop", "00:15",
+         "New Delhi", "7,420", "7,190"),
+        ("IndiGo", "21:35", "Pune", "2h 20m", "Non stop", "23:55",
+         "New Delhi", "7,481", "7,266"),
+        ("Air India Express", "01:20", "Pune", "2h 25m", "Non stop", "03:45",
+         "New Delhi", "7,731", "7,531"),
+        ("IndiGo", "01:50", "Pune", "2h 5m", "Non stop", "03:55",
+         "New Delhi", "7,796", "7,581"),
+        ("Air India", "05:10", "Pune", "2h 20m", "Non stop", "07:30",
+         "New Delhi", "7,996", "7,766"),
+    ]
+    page = ("Pune - New Delhi\n14 Dec | 1 Adult | Economy\n"
+            "Pune to Delhi flights on Goibibo start from \u20b97004, with "
+            "today\u2019s lowest fare available from \u20b98656 on IndiGo. "
+            "Around 16 flights operate daily on this route.\n")
+    for air, dep, org, dur, stops, arr, dest, a, b in cells:
+        page += (f"{air}\n{dep}\n{org}\n{dur}\n{stops}\n{arr}\n{dest}\n"
+                 f"\u20b9 {a}\n\u20b9 {b}\n"
+                 "Rs 215 OFF using code SAVEMORE | Rs 500 per person OFF on "
+                 "UPI paymode using code UPIPAY\n")
+    res = pp.parse_page(page)
+    got = [(r.cells["airline"].text, r.cells["dep"].text,
+            r.cells["arr"].text) for r in res.rows]
+    assert got == [(c[0], c[1], c[5]) for c in cells], got
+    for row, (air, dep, org, dur, stops, arr, dest, a, b) in zip(res.rows,
+                                                                 cells):
+        # the airline is the block the row begins with, and that block is
+        # this row's own: only whitespace between it and this row's
+        # departure
+        assert row.line_start == row.cells["airline"].start
+        gap = page[row.cells["airline"].end:row.cells["dep"].start]
+        assert gap.strip() == "", (air, dep, gap)
+        assert row.cells["airline"].text == air
+        assert row.cells["duration"].text == dur
+        assert row.cells["stops"].text == stops
+        assert [c.text for c in row.prices] == [a, b]
+        # no designator is invented for a page that prints none
+        assert "flight" not in row.cells, row.cells
+        assert pp.check_row(row, page) == [], pp.check_row(row, page)
+    # the drift this guards against: two airlines side by side with one row's
+    # cells after them. Proximity hands the second airline the first row's
+    # times; the block rule refuses both, because a neighbouring airline is
+    # not whitespace
+    flat = ("IndiGo Air India 00:35 Pune 2h 15m Non stop 02:50 New Delhi "
+            "\u20b9 7,420 \u20b9 7,190")
+    assert pp.parse_page(flat).rows == [], pp.parse_page(flat).rows
+
+
+def test_identity_on_a_page_with_no_designator_is_airline_and_departure():
+    """AR33: on a page that prints no designator the row's identity is the
+    airline and the departure. The set rule then compares rows the page
+    actually distinguishes, and two rows it cannot tell apart are named by
+    that identity rather than by a flight number nobody printed."""
+    from solus.rows import Row, check_set
+    a = Row(dep="00:10", arr="02:15", airline="IndiGo", fare="7,219")
+    b = Row(dep="00:10", arr="03:05", airline="IndiGo", fare="7,500")
+    problems = check_set([a, b])
+    assert problems, "the same airline at the same minute twice is a clash"
+    assert "IndiGo 00:10" in str(problems[0]), problems
+    # different departures are different flights, and no flight number is
+    # invented to tell them apart
+    c = Row(dep="05:10", arr="07:30", airline="IndiGo", fare="7,996")
+    assert check_set([a, c]) == [], check_set([a, c])
+
+
+def test_a_page_with_no_designator_reads_its_rows_without_inventing_a_flight():
     """AR33: the goibibo Pune-Delhi page carries eight non-stop rows and two
     connecting ones in 31,598 characters, and not one flight designator
     anywhere. A row is cut at the airline's name, which is where the page
