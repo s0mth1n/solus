@@ -11293,3 +11293,54 @@ def test_a_claim_that_a_held_page_lacks_stops_is_checked(tmp_path):
     assert "does not give the flight duration" not in out2, out2
     assert "does carry a flight duration" in out2, out2
     srv.stop()
+
+
+def test_a_tool_that_raises_refuses_instead_of_naming_an_exception(tmp_path):
+    """AR26: an int() on a null raised inside the pdf tool three times and
+    the worker read "error: TypeError: int() argument must be ..." each
+    time. That names nothing it could fix, so it retried and the run died at
+    step 21 of 25 with reason "errors". A tool that raises has not refused."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+
+    def _boom(args, c, a):
+        return int(None)                    # the live failure, exactly
+    tools._IMPLS["probe_boom"] = _boom
+    try:
+        out = run(tools.run_tool("probe_boom", {"fare": None}, ctx))
+    finally:
+        tools._IMPLS.pop("probe_boom", None)
+    assert out.startswith("error: "), out
+    assert "TypeError" not in out, out
+    assert "fare" in out and "null" in out, out
+    assert "Nothing was built" in out, out
+    rec = json.loads(ctx.store.kv_get(f"tool_fault:{tid}") or "{}")
+    assert rec.get("tool") == "probe_boom", rec
+    assert rec.get("frame"), rec              # the site is recorded for the fix
+    srv.stop()
+
+
+def test_a_tool_that_raises_with_no_null_names_what_to_check(tmp_path):
+    """The refusal does not need a null to be actionable: when no numeric
+    argument is blank it still says the call built nothing and what to look
+    at, instead of handing the worker an exception type."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+
+    def _boom(args, c, a):
+        raise ValueError("invalid literal for int() with base 10: 'lots'")
+    tools._IMPLS["probe_boom2"] = _boom
+    try:
+        out = run(tools.run_tool("probe_boom2", {"fare": "7,982"}, ctx))
+    finally:
+        tools._IMPLS.pop("probe_boom2", None)
+    assert "ValueError" not in out, out
+    assert "could not read as a number" in out, out
+    assert "Nothing was built" in out, out
+    srv.stop()

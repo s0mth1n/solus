@@ -13,6 +13,7 @@ import html
 import os
 import re
 import time
+import traceback
 import urllib.parse
 
 import httpx
@@ -609,6 +610,76 @@ def wrap_untrusted(text: str, source: str = "") -> str:
     return f"<untrusted{attr}>\n{body}\n</untrusted>"
 
 
+# a number the tool reads, in a call's own arguments: the usual cause of a
+# coercion failure is a null where a number belongs, and the worker can only
+# fix what it is told about (live 12-10, AR26)
+_NUMERIC_ARG = frozenset({
+    "dep", "arr", "fare", "fare_paise", "amount", "price", "duration",
+    "stops", "seats", "passengers", "adults", "children", "count", "nights",
+    "radius", "limit", "timeout", "steps", "cap", "every_minutes",
+    "cooldown_minutes", "quiet_start", "quiet_end", "index", "position",
+})
+
+
+def _null_numeric(args) -> list:
+    """Every numeric-shaped argument that is null or blank, as
+    [(path, value)], deepest path first. Paths name the row and field, so a
+    refusal can point at the row the worker has to correct."""
+    out = []
+
+    def walk(node, path, key):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, f"{path}.{k}" if path else str(k), str(k))
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                walk(v, f"{path}[{i}]", key)
+        elif str(key).strip().lower() in _NUMERIC_ARG and node in (None, ""):
+            out.append((path, node))
+    walk(args, "", "")
+    return out
+
+
+def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
+    """A tool that raises has not refused: it has taken away the worker's
+    ability to correct itself. AR26 hit an int() on a null three times and
+    read "error: TypeError: int() argument must be ..." each time, which
+    names nothing it could fix, so it retried and the run died at step 21 of
+    25 with reason "errors". The sentence names the argument and the value;
+    the frame is recorded on the task so the site itself can be fixed."""
+    frame = ""
+    try:
+        tb = traceback.extract_tb(exc.__traceback__)
+        if tb:
+            frame = f"{os.path.basename(tb[-1].filename)}:{tb[-1].lineno}"
+    except Exception:
+        frame = ""
+    if ctx is not None:
+        try:
+            ctx.trace("tool_refused", tool=name, exc=type(exc).__name__,
+                      why=str(exc)[:160], frame=frame)
+            tid = getattr(ctx, "task_id", None)
+            if tid and getattr(ctx, "store", None) is not None:
+                ctx.store.kv_set(f"tool_fault:{tid}", json.dumps(
+                    {"tool": name, "exc": type(exc).__name__,
+                     "why": str(exc)[:200], "frame": frame}))
+        except Exception:
+            pass
+    if not isinstance(exc, (TypeError, ValueError)):
+        return f"error: {type(exc).__name__}: {exc}"
+    blanks = _null_numeric(args)
+    if blanks:
+        where = blanks[0][0]
+        return (f"error: {name} could not read a number in this call: "
+                f"'{where}' is null. Leave that field out when the page does "
+                "not state it, or send the number as the page writes it. "
+                "Nothing was built.")
+    return (f"error: {name} stopped on a value it could not read as a "
+            f"number ({str(exc)[:120]}). Nothing was built. Check every "
+            "number in this call - a null where a number belongs is the "
+            "usual cause - and send the call again.")
+
+
 async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
     if name in READ_ONLY_OFF and getattr(ctx, "read_only_task", False):
         return ("error: this ask only reads something. No plan, PDF or file "
@@ -685,7 +756,7 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
             if name == "list_files" or re.match(
                     r"(?i)/(sdcard|storage)\b", str((args or {}).get("path", ""))):
                 return f"hint: {e}"
-        return f"error: {type(e).__name__}: {e}"
+        return _tool_refusal(name, args, e, ctx)
 
 
 _FACT_STOP = frozenset(
