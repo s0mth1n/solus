@@ -13454,7 +13454,7 @@ def test_coverage_is_decided_from_the_record_not_guessed(tmp_path):
     assert "may hold more than this run read" not in said, said
     # the third count, and the drop named: the model chose the one row, so
     # the line says so rather than attributing it to a rule
-    assert "the document carries 1 of them, the rows the run chose" in said, said
+    assert "the document carries 1 of them, the rows I kept" in said, said
 
 
 def _join_faults(label, said, parts):
@@ -14497,3 +14497,57 @@ def test_one_verdict_per_row_and_the_status_line_never_ships():
     # no STATUS line: nothing changes, and nothing is invented
     assert _one_verdict("done", "The file is updated.") == \
         ("done", "The file is updated.", None)
+
+
+def test_the_sentences_he_reads_speak_as_me_in_all_three_places(tmp_path):
+    """Row 475, built as a turn: the wording pass was incomplete.
+
+    The coverage line, the hedge and the source note all used to report on
+    the machinery ("this run read 3 flights", "not checked this turn", "not
+    a source this run read"). The first two were changed; the coverage
+    line's two less common branches still said "the run chose the rest" and
+    "the rows the run chose", and an existing test asserted that wording -
+    which is how a sentence survives a wording pass: the pin was written to
+    the old words. What matters is not just "no 'the run'" but that the
+    scope distinction survives: a delivered answer says "in this answer", a
+    front turn says nothing extra, because "I have not checked that" is
+    already true of it.
+    """
+    from solus import lookup, tools
+
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        ctx = tools.ToolContext(app.cfg, app.store)
+        ctx.task_id = 1
+        page = ("IndiGo 6E 2375 07:40 09:55 Rs 4,999\n"
+                "AI 1838 08:45 11:10 Rs 5,400\n( 23 flights found )")
+        tools._page_text_put(ctx, "https://ixigo.test/f", page)
+
+        class _Row:
+            source_url = "https://ixigo.test/f"
+            flight = "6E2375"
+
+        said = tools._page_claim_sentence(ctx, [_Row()])
+        assert "I read 2 flights" in said, said
+        assert "the run" not in said, said
+        assert "the rows I kept" in said, said
+
+        # the hedge: the subject is me on both paths, and the scope word is
+        # the only difference between them
+        front, _ = lookup.back_claims("Diesel is Rs 92.40.", fetched_ok=False,
+                                      searched=False, append=True)
+        delivered, _ = lookup.back_claims("Diesel is Rs 92.40.",
+                                          fetched_ok=False, searched=False,
+                                          append=True, when=" in this answer")
+        assert "I have not checked that" in front, front
+        assert "in this answer" not in front, front
+        assert "in this answer" in delivered, delivered
+        for line in (front, delivered):
+            assert "this run" not in line and "this turn" not in line, line
+
+        # the source note names me, not a run
+        assert "this run" not in lookup.MISATTRIBUTED_PLAIN
+        assert lookup.MISATTRIBUTED_PLAIN.startswith(
+            "{source} is not a source I read"), lookup.MISATTRIBUTED_PLAIN
+    finally:
+        srv.stop()
