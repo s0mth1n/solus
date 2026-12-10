@@ -6405,6 +6405,17 @@ class Solus:
                     for i in ids:
                         self._pending("del", i)
                     return
+                # a clock question and a standing instruction are answered
+                # by the code itself, so a long turn holding the front is no
+                # reason to queue them: REG-251 held "what time is it now?"
+                # behind an empty job for ninety seconds and never answered
+                # it, and the same turn's rule had been turned into a job
+                _t0 = item.get("text") or ""
+                if (_CLOCK_Q.match(_t0) or _STANDING_RULE.match(_t0)) \
+                        and await self._plain_command(_t0, item):
+                    for i in ids:
+                        self._pending("del", i)
+                    return
                 if await self._quick_lane(item):
                     for i in ids:
                         self._pending("del", i)
@@ -6915,6 +6926,44 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        if isinstance(text, str) and _CLOCK_Q.match(text):
+            # a clock question needs no model, no tool and no lock, so it
+            # is answered now even while a long turn holds the front
+            # (REG-251: "what time is it now?" waited behind an empty job
+            # for ninety seconds and was never answered)
+            mid = item.get("message_id")
+            now = self._local_now()
+            out = ("It's " + now.strftime("%H:%M") + " on "
+                   + now.strftime("%A %-d %B %Y") + ".")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="clock")
+            self.trace("clock_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _STANDING_RULE.match(text):
+            # a standing instruction is a write, not a job: it changes how
+            # every later answer is given, and dispatching it hands the
+            # rule to a worker that can only report on it (REG-251)
+            mid = item.get("message_id")
+            rid = None
+            try:
+                rid = self.store.remember("preference", text,
+                                          source="chat", trust="owner",
+                                          source_message_id=mid)
+            except Exception as e:  # noqa: BLE001
+                self.trace("standing_rule_failed", error=str(e)[:80])
+            if rid:
+                out = ("Noted as a rule, not a job: \"" + _clip(
+                    text.strip(), 160) + "\".")
+            else:
+                out = ("I could not store that as a rule just now, so it is "
+                       "not in effect. Say it again and I will try once "
+                       "more.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="rule")
+            self.trace("standing_rule_stored", id=rid, text=text[:60])
+            return True
         _pm = _PLAN_STMT.match(text or "") if isinstance(text, str) else None
         if _pm:
             # "i fly to delhi on monday" is a statement, always: it is
@@ -13980,6 +14029,20 @@ _LIMIT_CONTEXT = lookup._LIVE_CUE
 # the shapes that make a question an offer to act rather than a request
 # for something only he can supply: "Want me to check the fares?", "Shall I
 # book it?", "Say the word and I'll try it again."
+# a clock question and a standing instruction are both answered in code:
+# neither is work to dispatch, and a running job is no reason to withhold
+# either of them (REG-251)
+_CLOCK_Q = re.compile(
+    r"(?i)^\s*(?:what(?:'s| is) the time(?: now)?|what time is it(?: now)?|"
+    r"what(?:'s| is) the date(?: today)?|what day is it(?: today)?|"
+    r"what(?:'s| is) today(?:'s date)?)\s*\??\s*$")
+
+_STANDING_RULE = re.compile(
+    r"(?i)^\s*(?:from now on|going forward|from here on|henceforth|"
+    r"always\s+(?:give|use|say|answer|reply|send|write|call|put|keep|show|"
+    r"tell)\b|never\s+(?:give|use|say|answer|reply|send|write|call|put|"
+    r"keep|show|tell)\b|don'?t ever\s+\w+)")
+
 _OFFER_QUESTION = re.compile(
     r"(?i)(?:\bwant me to\b|\bshall i\b|\bshould i\b|"
     r"\bwould you like me to\b|\bdo you want me to\b|\bsay the word\b|"

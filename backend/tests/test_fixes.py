@@ -14360,3 +14360,61 @@ def test_the_plain_command_funnel_records_every_ask_it_sends(tmp_path):
     assert recs[0]["path"] == "code_composed", recs
     sent = [str(b) for k, b in app.tg.sent if k == "text"]
     assert sent == ["Which one?", "Done."], sent
+
+
+def test_a_standing_instruction_is_stored_as_a_rule_and_never_dispatched(tmp_path):
+    """REG-251, built as a turn: a rule is a write, not a job.
+
+    "from now on always give me times in 24-hour format, never am or pm"
+    was stored correctly AND dispatched as a background task, so the next
+    unrelated question waited behind a job that had nothing to do. The
+    title was cut mid-phrase, which is REG-244's fault and not this one;
+    what is pinned here is that nothing is dispatched at all, the rule is
+    one owner-trust row carrying his words verbatim, and the reply says
+    which of the two things happened.
+    """
+    rule = "from now on always give me times in 24-hour format, never am or pm"
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    run(app.handle({"text": rule, "message_id": 11}))
+    srv.stop()
+    assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    rows = app.store.db.execute(
+        "SELECT kind, text, source, trust FROM memory").fetchall()
+    assert len(rows) == 1, [tuple(r) for r in rows]
+    assert rows[0]["kind"] == "preference", tuple(rows[0])
+    assert rows[0]["trust"] == "owner", tuple(rows[0])
+    assert rows[0]["text"] == rule, rows[0]["text"]
+    sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "Noted as a rule, not a job" in sent, sent
+    assert rule in sent, sent
+    assert "researching" not in sent.lower(), sent
+
+
+def test_a_clock_question_is_answered_while_a_long_turn_holds_the_front(tmp_path):
+    """The other half of REG-251: a stuck job is not a reason to withhold
+    the next answer. "what time is it now?" was queued behind an empty job,
+    met with "Still on it", and never answered at all - a question the code
+    can answer without a model, a tool or the lock.
+    """
+    import asyncio
+    import re
+
+    app, srv = make_app(tmp_path, [{"content": "working"}])
+
+    async def scenario():
+        app._turn_started = asyncio.get_event_loop().time() - 30
+        await app._handle_lock.acquire()
+        app._live_turn_text = "from now on always give me times in 24-hour format"
+        app.store.task_create("a job that never finishes", "x")
+        try:
+            await app.handle({"text": "what time is it now?", "message_id": 12})
+        finally:
+            app._handle_lock.release()
+
+    run(scenario())
+    srv.stop()
+    sent = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert sent, "the question was never answered"
+    assert re.match(r"^It's \d\d:\d\d on ", sent[-1]), sent
+    assert not any("Queued:" in s for s in sent), sent
+    assert not any("Still on it" in s for s in sent), sent
