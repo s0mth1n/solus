@@ -4215,9 +4215,30 @@ class Solus:
                 _why = "" if (_FAIL_DONE_CLAIM.search(reason)
                               or _NO_ARTEFACT_CLAIM.search(reason)) else (
                     f" Its last note: {reason}")
-                await self.tg.send(
-                    "That one stopped before it finished - this much "
-                    "came out of it." + _why, reply_to=origin)
+                # a run that stopped early still has an answer when its
+                # text carries one: sending the canned line over the top of
+                # it is the work not reaching him ("make notes.txt with the
+                # word world, then read it back" arrived as "this much came
+                # out of it" with no answer at all). The canned line stays
+                # for the shapes it was written for - a done-claim, a
+                # shrug, a one-word ack
+                _ans = str(res.get("text") or "").strip()
+                # a caveat ("it finished without a file...") rides along at
+                # the end of the line and is about the stop, not the answer:
+                # a claim only blocks the send when it opens the line, which
+                # is where a claim stands in place of an answer
+                if _ans and len(_ans.split()) >= 3 \
+                        and not _FAIL_DONE_CLAIM.match(_ans) \
+                        and not _NO_ARTEFACT_CLAIM.match(_ans) \
+                        and not _RAW_ERR.search(_ans) \
+                        and not _is_generic_ack(_ans):
+                    self.trace("partial_with_answer", id=tid,
+                               chars=len(_ans))
+                    await self.tg.send(_ans, reply_to=origin)
+                else:
+                    await self.tg.send(
+                        "That one stopped before it finished - this much "
+                        "came out of it." + _why, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 sent_files = await self._deliver_files(partial, origin)
             else:
