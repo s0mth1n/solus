@@ -18487,6 +18487,12 @@ _ROUTE_NAMED = re.compile(
     r"\buse a login you have saved\b|\bwhich one you\b|\balternative\b")
 
 
+_WORKED_AROUND = re.compile(
+    r"(?i)\b(instead|so i (?:read|used|got|found|took|downloaded|pulled)|"
+    r"from the (?:cache|copy|screenshot|snapshot)|i (?:read|got|used|found) "
+    r"it (?:from|in)|but i (?:could|was able to)|i already)\b")
+
+
 def _name_the_grant_route(text: str) -> str:
     """A wall with a grant route behind it must name the route.
 
@@ -18496,6 +18502,12 @@ def _name_the_grant_route(text: str) -> str:
     stopping is the least useful shape there is."""
     if not text or not _ACCESS_WALL.search(text) \
             or _ROUTE_NAMED.search(text):
+        return text
+    if _WORKED_AROUND.search(text):
+        # the wall is not why the answer stopped: he does not need to grant
+        # anything, and a route tacked onto a sentence that already worked
+        # around it reads as a machine that did not understand itself
+        # (main 12-10)
         return text
     return (text.rstrip() + " If you want me to go ahead, reply \"granted\" "
             "once the login is in place and I resume from there; if you "

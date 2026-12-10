@@ -14299,3 +14299,7 @@ def test_a_wall_with_a_grant_route_names_the_route():
     assert _name_the_grant_route(routed) == routed
     plain = "The fare is Rs 5,499 on the page."
     assert _name_the_grant_route(plain) == plain
+    # the wall is not why it stopped: he needs to grant nothing
+    worked = ("The site blocked me so I read it from the cache instead, "
+              "and the statement is attached.")
+    assert _name_the_grant_route(worked) == worked
