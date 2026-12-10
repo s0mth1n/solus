@@ -38,9 +38,9 @@ _DURATION = re.compile(r"\b(\d{1,2}(?:\.\d+)?)\s*h(?:\s*(\d{1,2})\s*m?)?\b"
                        r"|\b(\d{2,3})\s*min", re.I)
 _STOPS = re.compile(r"\b(non[\s-]?stop|direct|1\s*stop|one\s*stop|"
                     r"2\s*stops|via\s+\w+)\b", re.I)
-_AIRLINE = re.compile(r"\b(IndiGo|Air\s?India|SpiceJet|Vistara|Akasa(?: Air)?|"
-                      r"AirAsia(?: India)?|Go\s?First|Air India Express)\b",
-                      re.I)
+_AIRLINE = re.compile(r"\b(IndiGo|Air\s?India\s?Express|Air\s?India|SpiceJet|"
+                      r"Vistara|Akasa(?: Air)?|AirAsia(?: India)?|"
+                      r"Go\s?First)\b", re.I)
 
 
 @dataclass
@@ -231,6 +231,51 @@ def _segments(text: str):
     return out
 
 
+# a page can carry no flight designator at all. The goibibo Pune-Delhi page
+# is that shape: 31,598 characters, eight rows, and not one designator. Its
+# row is a stack of cells that starts at the airline's name - airline,
+# departure, origin, duration, stops, arrival, destination, fares - so the
+# row is cut there and its identity is the airline and the departure, which
+# are what the page gives (main 12-10, AR33)
+_AIR_GAP = 40            # how close a row's first clock sits to its airline
+_DISCOUNT = re.compile(r"(?i)\b(off|coupon|promo|code|cashback|emi|upi)\b")
+
+
+def _air_rows(text: str):
+    """(start, airline_end, airline, row_text) for each row on a page with
+    no designators. A row needs the airline's own clock close by, a duration
+    or a stops count between its two clocks, and a fare after them: that is
+    the shape, and a sentence that names an airline in prose does not have
+    it."""
+    marks = [(m.start(), m.end(), m.group(0).strip())
+             for m in _AIRLINE.finditer(text)]
+    out = []
+    for i, (start, end, name) in enumerate(marks):
+        nxt = marks[i + 1][0] if i + 1 < len(marks) else len(text)
+        seg = text[end:min(nxt, end + _ROW_CAP)]
+        clocks = list(_CLOCK.finditer(seg))
+        if len(clocks) < 2 or clocks[0].start() > _AIR_GAP:
+            continue
+        between = seg[clocks[0].end():clocks[1].start()]
+        if not (_DURATION.search(between) or _STOPS.search(between)):
+            continue
+        # the fares sit after the arrival, and the line after them is often a
+        # discount that reads like a price ("Rs 215 OFF using code ..."): a
+        # discount is not one of the row's fares
+        tail = seg[clocks[1].end():]
+        stop_at, pos = len(tail), 0
+        for line in tail.splitlines(True):
+            if _DISCOUNT.search(line):
+                stop_at = pos
+                break
+            pos += len(line)
+        seg = seg[:clocks[1].end() + stop_at]
+        if not _MONEY.search(seg):
+            continue
+        out.append((start, end, name, seg))
+    return out
+
+
 _CLAIM = re.compile(r"(?i)\b(\d{1,3})\s+(?:flights?|results?|options?)\b"
                     r"(?:\s+(?:found|available|listed|shown))?")
 
@@ -264,6 +309,39 @@ def parse_page(text: str) -> ParseResult:
         return res
     res.claimed, res.claimed_text = _claim(body)
     runs = _runs(body)
+    if not runs:
+        # no designator anywhere on the page: the row shape is the page's
+        # own stack of cells, and the identity is the airline and the
+        # departure because those are the fields the page carries. Nothing
+        # here invents a flight number for a page that prints none (main
+        # 12-10, AR33)
+        for _start, _aend, _name, _seg in _air_rows(body):
+            _clocks = list(_CLOCK.finditer(_seg))
+            _dep, _arr = _clocks[0], _clocks[1]
+            _between = _seg[_dep.end():_arr.start()]
+            _row = ParsedRow(line_start=_start, line_end=_aend + len(_seg))
+            _row.cells["airline"] = Cell("airline", _name, _start, _aend)
+            _row.cells["dep"] = Cell("dep", _dep.group(0),
+                                     _aend + _dep.start(), _aend + _dep.end())
+            _row.cells["arr"] = Cell("arr", _arr.group(0),
+                                     _aend + _arr.start(), _aend + _arr.end())
+            _dur = _DURATION.search(_between)
+            if _dur:
+                _row.cells["duration"] = _trimmed(
+                    body, _aend + _dep.end(), _dur, "duration")
+            _st = _STOPS.search(_between)
+            if _st:
+                _row.cells["stops"] = _trimmed(
+                    body, _aend + _dep.end(), _st, "stops")
+            _money = list(_MONEY.finditer(_seg))
+            if _money:
+                _row.prices = [Cell("fare", m.group(1).strip(),
+                                    _aend + m.start(1), _aend + m.end(1))
+                               for m in _money]
+                _row.cells["fare"] = _row.prices[0]
+                if len(_row.prices) == 2:
+                    _row.pair = [_row.prices[1]]
+            res.rows.append(_row)
     # every clock goes to at most one row: a page that prints a time once has
     # said it once, and a row that took it must not hand it to its neighbour
     # as well (main 12-10, AR32)

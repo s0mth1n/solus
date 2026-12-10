@@ -12308,6 +12308,56 @@ def test_a_page_that_lists_a_flight_twice_is_one_row():
     assert len(res.repeats) == 2, res.repeats
 
 
+def test_identity_on_a_page_with_no_designator_is_airline_and_departure():
+    """AR33: on a page that prints no designator the row's identity is the
+    airline and the departure. The set rule then compares rows the page
+    actually distinguishes, and two rows it cannot tell apart are named by
+    that identity rather than by a flight number nobody printed."""
+    from solus.rows import Row, check_set
+    a = Row(dep="00:10", arr="02:15", airline="IndiGo", fare="7,219")
+    b = Row(dep="00:10", arr="03:05", airline="IndiGo", fare="7,500")
+    problems = check_set([a, b])
+    assert problems, "the same airline at the same minute twice is a clash"
+    assert "IndiGo 00:10" in str(problems[0]), problems
+    # different departures are different flights, and no flight number is
+    # invented to tell them apart
+    c = Row(dep="05:10", arr="07:30", airline="IndiGo", fare="7,996")
+    assert check_set([a, c]) == [], check_set([a, c])
+
+
+def test_a_page_with_no_designator_reads_its_rows_without_inventing_a_flight():
+    """AR33: the goibibo Pune-Delhi page carries eight non-stop rows and two
+    connecting ones in 31,598 characters, and not one flight designator
+    anywhere. A row is cut at the airline's name, which is where the page
+    starts it, and the row's identity is what the page gives - the airline
+    and the departure. Nothing invents a flight number for it, and the
+    sentence in the page's own prose that names an airline is not a row."""
+    from solus import pageparse as pp
+    page = (
+        "Pune - New Delhi\n14 Dec | 1 Adult | Economy\n"
+        "Pune to Delhi flights on Goibibo start from \u20b97004, with "
+        "today\u2019s lowest fare available from \u20b98656 on IndiGo. "
+        "Around 16 flights operate daily on this route.\n"
+        "IndiGo\n00:10\nPune\n2h 5m\nNon stop\n02:15\nNew Delhi\n"
+        "\u20b9 7,219\n\u20b9 7,004\nRs 215 OFF using code SAVEMORE\n"
+        "Air India Express\n01:20\nPune\n2h 25m\nNon stop\n03:45\n"
+        "New Delhi\n\u20b9 7,731\n\u20b9 7,531\nRs 200 OFF using code "
+        "SAVEMORE\n")
+    res = pp.parse_page(page)
+    got = [(r.cells["airline"].text, r.cells["dep"].text,
+            r.cells["arr"].text) for r in res.rows]
+    assert got == [("IndiGo", "00:10", "02:15"),
+                   ("Air India Express", "01:20", "03:45")], got
+    # no designator is invented for a page that prints none
+    assert all("flight" not in r.cells for r in res.rows), res.rows
+    first = res.rows[0]
+    assert first.cells["stops"].text == "Non stop"
+    assert first.cells["duration"].text == "2h 5m"
+    assert [c.text for c in first.prices] == ["7,219", "7,004"]
+    for row in res.rows:
+        assert pp.check_row(row, page) == [], pp.check_row(row, page)
+
+
 def test_an_aircraft_the_page_states_is_not_stripped_for_the_writers_aside():
     """AR33: a row's aircraft was stripped when the page states it. The value
     carried a gloss after it - "Airbus A321-271NX (typical IndiGo PNQ-DEL)" -

@@ -1171,6 +1171,26 @@ def _set_rule(n: int, text: str) -> Problem:
     return Problem(f"[{SET_RULES[n]}] {text}", check="set", field="row")
 
 
+def _identity(r) -> str:
+    """What this row is about, in the page's own terms.
+
+    The designator when the page prints one. When it prints none - the
+    goibibo page carries eight rows and not one designator - the identity is
+    the airline and the departure, because those are the fields the page
+    gives. A value the page does not carry is never an identity key: the
+    model's flight number was used as one and the set rule then found a
+    contradiction between two rows the model itself had made look like the
+    same flight (live 12-10, AR33)."""
+    fl = str(getattr(r, "flight", "") or "").strip()
+    if fl:
+        return fl
+    air = str(getattr(r, "airline", "") or "").strip()
+    dep = getattr(r, "dep", None)
+    if air and dep is not None:
+        return f"{air} {_hhm(dep)}"
+    return ""
+
+
 def check_set(rows) -> list:
     """Contradictions across the assembled row set, after the per-row checks.
 
@@ -1185,7 +1205,7 @@ def check_set(rows) -> list:
     rows = [r for r in (rows or [])]
     by_flight = {}
     for r in rows:
-        fl = str(getattr(r, "flight", "") or "").strip()
+        fl = _identity(r)
         if fl:
             by_flight.setdefault(fl, []).append(r)
     for fl, group in by_flight.items():
