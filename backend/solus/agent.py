@@ -4041,16 +4041,25 @@ class Solus:
                 # bare failure
                 _, body = _split_status(res["text"])
                 line = _keep_required_lines(body, _clean_visible(body))
+                # A partial artifact is not success, but it is still useful.
+                # Keep the validated candidates separately from sent files.
+                drafts = [p for p in _unique_files(res.get("files") or [])
+                          if _partial_draft_ok(p)]
+                if drafts:
+                    self.store.kv_set(f"blocked_drafts:{tid}", json.dumps(drafts))
+                    names = list(dict.fromkeys(os.path.basename(p) for p in drafts))
+                    if len(drafts) == 1:
+                        line = _append_caveat(
+                            line, f'I have a partial draft. Reply "send the partial file {names[0]}" to get it')
+                    else:
+                        line = _append_caveat(
+                            line, "I have partial drafts. Ask for the partial file by name: "
+                            + ", ".join(names))
+                    self.trace("blocked_files_held", id=tid, n=len(drafts))
+                self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self.tg.send(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                # a blocked task ships no files: whatever it produced
-                # is not the thing he asked for (dogfood 12-09 SB-1: a
-                # stand-in "guide" pdf was delivered as the result)
-                if res.get("files"):
-                    self.trace("blocked_files_held", id=tid,
-                               n=len(res["files"]))
-                if tid:
-                    self.store.task_mark_delivered(tid, [])
+                self.store.task_mark_delivered(tid, [])
                 return
             if tid and origin and self.store.kv_get(f"ask_said:{origin}"):
                 # one ask, one message: this ask has already been answered,
@@ -5069,6 +5078,37 @@ class Solus:
         its output files, so find them and send, or explain the limit."""
         if not _FILE_REQ.search(text):
             return False
+        partial = re.fullmatch(r'(?i)send (?:me )?(?:the )?partial file (.+?)\s*[.!?]*',
+                               text.strip())
+        if partial:
+            name = partial.group(1).strip().strip('"')
+            drafts = {}
+            for row in self.store.db.execute(
+                    "SELECT id FROM tasks WHERE status='blocked' AND delivered=1 "
+                    "ORDER BY id DESC"):
+                try:
+                    keep = json.loads(self.store.kv_get(
+                        f"blocked_drafts:{row['id']}") or "[]")
+                except (ValueError, TypeError):
+                    continue
+                for path in keep:
+                    if os.path.basename(path) == name and _partial_draft_ok(path):
+                        drafts.setdefault(_sha_of(path) or path, (path, row["id"]))
+            self.store.add_message(CHAT_SESSION, "user", text)
+            if len(drafts) != 1:
+                line = ("More than one partial draft has that name, so I didn't send a copy."
+                        if drafts else "I couldn't find that partial draft to send.")
+                await self.tg.send(line, reply_to=msg_id)
+            else:
+                path, tid = next(iter(drafts.values()))
+                self._ground_deliverable(path, tid)
+                if _partial_draft_ok(path):
+                    await self.tg.send("Here is the partial draft, not the finished result.",
+                                       reply_to=msg_id)
+                    await self._deliver_files([path], msg_id)
+                else:
+                    await self.tg.send("I couldn't send that draft safely.", reply_to=msg_id)
+            return True
         rows = self.store.db.execute(
             "SELECT id, title, brief, files FROM tasks WHERE "
             "status='done' ORDER BY id DESC LIMIT 30").fetchall()
@@ -17540,6 +17580,17 @@ def _only_provenance(text: str) -> bool:
     if not sents or len(sents) > 3:
         return False
     return all(_PROV_SENT.search(x) for x in sents)
+
+
+def _partial_draft_ok(path: str) -> bool:
+    """Only offer a readable draft that passes the normal document checks."""
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return False
+    except OSError:
+        return False
+    body = _deliverable_text(path)
+    return bool(body.strip() and not _final_check("", "", "", [path]))
 
 
 def _final_check(title: str, brief: str, text: str,

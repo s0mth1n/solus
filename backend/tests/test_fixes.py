@@ -14400,5 +14400,11 @@ def test_filed_exit_does_not_override_blocked_worker_report(tmp_path):
         assert not [b for k, b in app.tg.sent if k == "doc"]
         assert any("archive is offline" in b for k, b in app.tg.sent if k == "text")
         assert not any("STATUS: BLOCKED" in b for k, b in app.tg.sent if k == "text")
+        assert any('send the partial file outline.txt' in b
+                   for k, b in app.tg.sent if k == "text"), app.tg.sent
+        assert run(app._maybe_send_file("send the partial file outline.txt", 2))
+        assert [b for k, b in app.tg.sent if k == "doc"] == [str(draft)]
+        saved = app.store.db.execute("SELECT status,files FROM tasks WHERE id=?", (tid,)).fetchone()
+        assert tuple(saved) == ("blocked", "[]")
     finally:
         srv.stop()
