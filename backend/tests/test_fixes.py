@@ -14843,3 +14843,64 @@ def test_an_ask_already_stored_does_not_move_the_boundary_back(tmp_path):
     assert "/tmp/letter.pdf" in calls[0][1], calls[0][1]
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert not any("Which file should I change" in t for t in texts), texts
+
+
+def test_send_me_that_again_re_shows_it_without_an_edit(tmp_path):
+    """"send me that again" is a re-show: same file back, no worker.
+
+    The ask has a verb for showing and nothing to match on, so it needs the
+    same boundary as an edit - but a re-show must not reach the edit path,
+    or the worker gets an edit brief for a file he only wanted to see.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    budget = tmp_path / "budget.csv"
+    budget.write_text("item,cost\n")
+    tid = app.store.task_create("Budget for the trip", "budget for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in budget.csv", [str(budget)])
+    docs, calls = [], []
+
+    async def doc(path, caption=""):
+        docs.append(path)
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.tg.send_document = doc
+    app.delegate = fake_delegate
+    run(app.handle({"text": "send me that again", "message_id": 9}))
+    srv.stop()
+    assert docs == [str(budget)], docs
+    assert not calls, "a re-show ran the edit path"
+    acts = [r["action"] for r in app.store.audit_list(20)]
+    assert "artefact_resend_route" in acts, acts
+    assert "artefact_edit_route" not in acts, acts
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_resend_route"][0]
+    assert "cue=send" in detail, detail
+    assert "file=budget.csv" in detail, detail
+
+
+def test_open_it_asks_when_two_files_were_handed_over(tmp_path):
+    """The re-show keeps the same ask-don't-guess rule as the edit."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "make me a market report and a letter for the landlord",
+             now - 3600)
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                "/tmp/market.pdf", now - 600)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                "/tmp/letter.pdf", now - 540)
+    docs = []
+
+    async def doc(path, caption=""):
+        docs.append(path)
+
+    app.tg.send_document = doc
+    run(app.handle({"text": "open it", "message_id": 9}))
+    srv.stop()
+    assert not docs, "it re-showed a guess"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Which file do you mean" in t for t in texts), texts

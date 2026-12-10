@@ -6158,11 +6158,6 @@ class Solus:
         that the work was done with no file behind it. The trigger is the
         artefact: an ask that refers back to something this app delivered is
         an edit to that file, whatever verb it uses (main 12-10).
-
-        Returns a dict: kind "file" carries the row, the path, the cue that
-        opened the route and why that file was chosen; kind "ask" carries
-        the candidates when a pronoun cannot tell them apart, and the turn
-        asks rather than guessing.
         """
         if not text or not isinstance(text, str):
             return None
@@ -6184,6 +6179,32 @@ class Solus:
                     return None
         except Exception:
             pass
+        return self._referent_pick(text, cue)
+
+    def _resend_target(self, text: str):
+        """The delivered artefact this ask wants shown again, or None.
+
+        "send me that again", "open it", "what did it say", "show me the
+        file" want the last delivery re-shown, not changed. Same referent
+        problem as an edit and the same boundary, but a re-show is not an
+        edit: it never reaches the edit route and it starts no worker (main
+        12-10).
+        """
+        if not text or not isinstance(text, str):
+            return None
+        m = _RESEND_CUE.search(text)
+        if not m:
+            return None
+        return self._referent_pick(text, (m.group(0) or "").lower())
+
+    def _referent_pick(self, text: str, cue: str):
+        """Which delivered file the ask means, and why.
+
+        Returns kind "file" with the row, path, cue and reason, or kind
+        "ask" with the candidates when a pronoun cannot tell them apart. The
+        same picker serves an edit and a re-show, so the boundary cannot
+        drift between them.
+        """
         named = [m.lower() for m in _FILENAME.findall(text)]
         try:
             rows = self.store.db.execute(
@@ -6224,10 +6245,10 @@ class Solus:
                     "cue": cue, "why": "shared a topic with the ask",
                     "candidates": []}
         # nothing in the ask to match on: "fix that", "make it shorter",
-        # "change the heading in it". A pronoun points at what he was just
-        # handed, so the last delivery is the referent - unless more than one
-        # landed together and the ask holds nothing to tell them apart, and
-        # then the turn asks instead of picking one (main 12-10)
+        # "open it". A pronoun points at what he was just handed, so the
+        # last delivery is the referent - unless more than one was handed
+        # over since he last spoke, and then the turn asks instead of
+        # picking one (main 12-10)
         cands = []
         for r in rows:
             try:
@@ -6298,7 +6319,7 @@ class Solus:
             return float(r["ts"] or 0), "by its words, no turn id"
         return None, "no boundary"
 
-    def _record_edit_route(self, ask, edit) -> None:
+    def _record_edit_route(self, ask, edit, action="artefact_edit_route") -> None:
         """One record row every time the artefact route fires.
 
         Over-reach should show up as data - the ask, the cue that opened the
@@ -6315,10 +6336,10 @@ class Solus:
                   + " of=" + str(row["id"] if row is not None else "")
                   + " cands=" + str(len(edit.get("candidates") or [])))
         try:
-            self.store.audit_add("front", "artefact_edit_route", detail)
+            self.store.audit_add("front", action, detail)
         except Exception:
             pass
-        self.trace("artefact_edit_route", ask=str(ask or "")[:80],
+        self.trace(action, ask=str(ask or "")[:80],
                    cue=edit.get("cue"), file=fname, why=edit.get("why"),
                    cands=len(edit.get("candidates") or []))
 
@@ -7206,6 +7227,33 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "assistant", out)
                 await self._send_and_record(out, reply_to=mid,
                                             path="edit_failed")
+            return True
+        _resend = (self._resend_target(text)
+                   if isinstance(text, str) and not _FILE_REQ.search(text)
+                   else None)
+        if _resend and _resend["kind"] == "ask":
+            # more than one file was handed over since he last spoke: ask,
+            # never re-show a guess (main 12-10)
+            mid = item.get("message_id")
+            names = " or ".join(str(c["row"]["title"])[:40]
+                                for c in _resend["candidates"])
+            out = f"Which file do you mean: {names}?"
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="resend_which")
+            self._react_pick(mid, reacts.UNCLEAR)
+            self._record_edit_route(text, _resend,
+                                    action="artefact_resend_route")
+            return True
+        if _resend:
+            # a re-show, not an edit: the same file goes back out and no
+            # worker is started (main 12-10)
+            mid = item.get("message_id")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self._react_pick(mid, reacts.CHAT)
+            await self._deliver_files([_resend["path"]], mid)
+            self._record_edit_route(text, _resend,
+                                    action="artefact_resend_route")
             return True
         _pm = _PLAN_STMT.match(text or "") if isinstance(text, str) else None
         if _pm:
@@ -15397,6 +15445,13 @@ _CHANGE_CUE = re.compile(r"\b(include|including|add|adding)\b", re.I)
 # deliveries that landed this close together, with nothing in the ask to
 # tell them apart, are what a pronoun cannot choose between
 _EDIT_TOGETHER_S = 900
+
+# what he says when he wants the last delivery shown again rather than
+# changed: the verb goes in the record, the boundary does the picking
+_RESEND_CUE = re.compile(
+    r"(?i)\b(send|resend|re-send|again|open|show|display|read|reread|"
+    r"re-read|pull up|bring up|what did it say|what does it say|"
+    r"what did that say)\b")
 
 
 def _origin_ok(cur: str, row) -> bool:
