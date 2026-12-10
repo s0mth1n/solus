@@ -13005,3 +13005,60 @@ def test_the_prompt_asks_for_the_marker_and_the_code_reads_the_same_one():
     from solus import agent, prompts
 
     assert agent.ASK_MARK in prompts.FRONT
+
+
+def test_a_marked_question_for_a_detail_he_holds_gets_the_unclear_reaction(tmp_path):
+    """BC-20, live 12-10: of three clarifying questions in the run, only
+    the one asking what he meant was marked, and two asking which city he
+    is flying from were not. Both need something only he can supply, so
+    both are marked - the criterion is "the reply ends on a question that
+    needs his detail, name or choice", not "asks what he meant"."""
+    app, srv = make_app(
+        tmp_path, [{"content": "⟦ask⟧ Which city are you flying from?"}])
+    run(app.handle({"text": "book it", "message_id": 3}))
+    srv.stop()
+    got = [e for m, e in app.tg.reacts if m == 3]
+    assert got and got[-1] in reacts.UNCLEAR, got
+
+
+def test_the_prompt_marks_his_details_and_not_an_offer():
+    """The two shapes the marker rule has to separate, pinned in the text
+    the model reads: a question needing a detail only he can supply is
+    marked, an offer to take an action is not."""
+    from solus import prompts
+
+    rule = prompts.FRONT
+    assert "only he can supply" in rule
+    assert "Which city are you flying from?" in rule
+    assert "Want me to check the fares?" in rule
+
+
+def test_the_marker_decision_is_recorded_not_inferred(tmp_path):
+    """The dogfood lane could only tell whether a reply was marked by
+    looking at the reaction, because the decision was made in code and
+    thrown away. It is now a recorded fact: found (was a marker in the
+    reply), question (did the reply end on one), reacted."""
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Which one do you mean?"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    run(app.handle({"text": "what about that one", "message_id": 4}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs, seen
+    assert recs[-1]["found"] is True and recs[-1]["reacted"] is True, recs
+
+
+def test_an_unmarked_question_is_recorded_as_unmarked(tmp_path):
+    """The other side of the same record: a question with no marker is
+    recorded as found=False and reacted=False, so a live run can count the
+    questions the model asked without marking."""
+    app, srv = make_app(tmp_path, [{"content": "Want me to check the fares?"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    run(app.handle({"text": "goa in jan", "message_id": 5}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs and recs[-1]["found"] is False, recs
+    assert recs[-1]["question"] is True and recs[-1]["reacted"] is False, recs

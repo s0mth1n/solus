@@ -8965,7 +8965,14 @@ class Solus:
                 self._acted.add(reply_to)
                 await self.tg.send("Couldn't start that. Say it again?",
                                    reply_to=reply_to)
-            if asked and reply.strip().endswith("?"):
+            # the decision, recorded where a live run can read it: the
+            # dogfood lane could only infer the marker from the emoji, and
+            # an inference is not evidence that the read happened (12-10)
+            _ask_reacted = bool(asked and reply.strip().endswith("?"))
+            self.trace("ask_marker", msg=reply_to, found=bool(asked),
+                       question=bool(reply.strip().endswith("?")),
+                       reacted=_ask_reacted)
+            if _ask_reacted:
                 self._react_pick(reply_to, reacts.UNCLEAR)
             elif not delegated and reply_to and reply_to not in getattr(
                     self, "_reacted_ids", ()) and not (

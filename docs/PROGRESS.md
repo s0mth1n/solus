@@ -164,3 +164,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q18 | Phone lane end to end: the ask drives from handle() to an approval card, denial leaves the phone untouched | done |
 | Q19 | Reactions: a life win is a win, and a denied win is not | done |
 | Q20 | Reactions: only a marked clarifying question earns 🤔, so an offer is not "he was unclear" | done |
+| Q21 | Reactions: the marker covers every question needing his detail, and the decision is recorded | done |
