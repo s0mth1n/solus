@@ -12496,10 +12496,36 @@ class Solus:
         except Exception:
             pass
         try:
+            # a loose statement that disagrees with a dated row is not a
+            # silent pick: the one reply asks which day he means (main
+            # 12-11). Appended here because every reply leaves through
+            # this funnel, so no branch can answer past it.
+            _dc = self.store.take_date_conflict()
+            if _dc:
+                text = (str(text or "").rstrip() + " "
+                        + self._date_conflict_line(_dc)).strip()
+                self.trace("date_conflict_asked", old=_dc["old"][:60])
+        except Exception as e:
+            self.trace("date_conflict_failed", err=str(e)[:200])
+        try:
             text = self._claim_guard(text, reply_to)
         except Exception as e:
             self.trace("claim_guard_failed", err=str(e)[:200])
         return await self.tg.send(text, reply_to=reply_to, **kw)
+
+    @staticmethod
+    def _date_conflict_line(dc: dict) -> str:
+        """The question a disagreement has to ask, in the days he named."""
+        def _when(row: str) -> str:
+            # the day he named, with its number: a question that says
+            # "Tuesday Dec 2026" and "tuesday dec" asks him nothing
+            row = (row or "").strip()
+            m = re.search(r"(?i)\b(?:on|to)\s+([^,;]+)$", row)
+            return (m.group(1) if m else row).strip(" .")[:40]
+
+        return (f"One thing I need from you: I have it as {_when(dc['old'])} "
+                f"and also as {_when(dc['new'])}. Which day is right? "
+                "I have kept both until you say.")
 
     def _claim_guard(self, text, reply_to):
         """REG-622: a reply may only claim the store changed if the write

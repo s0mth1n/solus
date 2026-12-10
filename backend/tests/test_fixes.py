@@ -6513,6 +6513,58 @@ def test_an_unresolved_row_never_retires_a_resolved_one(tmp_path):
     srv.stop()
 
 
+def test_a_loose_statement_that_agrees_is_dropped_not_kept_live(tmp_path):
+    """One fact stays one live row. A loose restatement that names nothing
+    the dated row does not already hold adds nothing, so it is retired at
+    the refusal and the drop is recorded rather than invisible."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+    dated = app.store.remember("fact", "the delhi flight is on Tuesday "
+                                        "15 Dec 2026", source="chat")
+    loose = app.store.remember("fact", "delhi flight is on tuesday 15 dec",
+                               source="chat")
+    assert dated
+    assert loose is None, "the loose restatement must not become a row"
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert live == ["the delhi flight is on Tuesday 15 Dec 2026"], live
+    audit = [r["action"] for r in app.store.db.execute(
+        "SELECT action FROM audit WHERE action LIKE 'loose_row%'")]
+    assert audit, "the drop must be recorded"
+    assert app.store.take_date_conflict() is None
+    srv.stop()
+
+
+def test_a_disagreeing_loose_statement_asks_instead_of_picking(tmp_path):
+    """A loose statement that disagrees with the dated row is a real
+    correction without a resolvable date. His words are kept, the dated row
+    stops being live-and-certain, and the reply asks which day he means
+    rather than the store picking one silently."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+    dated = app.store.remember("fact", "the delhi flight is on Tuesday "
+                                        "15 Dec 2026", source="chat")
+    loose = app.store.remember("fact", "delhi flight moved to tuesday 16 dec",
+                               source="chat")
+    assert dated and loose
+    assert app.store.supersede(dated, loose) is False
+    rows = {r["id"]: dict(r) for r in app.store.db.execute(
+        "SELECT id, text, status, superseded_by FROM memory")}
+    assert rows[dated]["superseded_by"] is None, rows[dated]
+    assert rows[loose]["superseded_by"] is None, rows[loose]
+    assert rows[dated]["status"] == "tentative", rows[dated]
+    # the one reply asks, and it says both days
+    run(app._say("Noted.", reply_to=1))
+    sent = [t for k, t in app.tg.sent if k == "text"]
+    assert sent and "Which day is right?" in sent[-1], sent[-1]
+    assert "15" in sent[-1] and "16" in sent[-1], sent[-1]
+    # the ask is spent: the next reply does not repeat it
+    run(app._say("Anything else?", reply_to=2))
+    sent = [t for k, t in app.tg.sent if k == "text"]
+    assert "Which day is right?" not in sent[-1], sent[-1]
+    srv.stop()
+
+
 def test_the_extraction_prompt_forbids_the_cue_and_the_merge(tmp_path):
     """The extractor still writes "the remember my delhi flight ...". Every
     path in the memory step strips the cue before the store boundary, so no

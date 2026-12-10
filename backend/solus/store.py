@@ -730,6 +730,21 @@ def has_date(text: str) -> bool:
 _YEAR_TOKEN = re.compile(r"\b(?:19|20)\d{2}\b")
 
 
+def dates_agree(loose: str, dated: str) -> bool:
+    """Whether every day, month, date or time the loose statement names is
+    also in the dated row: the same fact, less resolved."""
+    def _marks(row: str) -> set:
+        # bare numbers count: "tuesday 16 dec" against "Tuesday 15 Dec
+        # 2026" agrees on the weekday and the month and differs only in
+        # the number, which is exactly the disagreement that matters
+        out = {m.group(0).lower() for m in _DATE_TOKEN.finditer(row or "")}
+        out |= set(re.findall(r"\d+", row or ""))
+        return out
+
+    got, have = _marks(loose), _marks(dated)
+    return bool(got) and got <= have
+
+
 def date_quality(text: str) -> int:
     """How resolved the date in a fact is: 2 carries a year, 1 carries a
     day or a date without one, 0 carries none. A fact that lost its year
@@ -1644,6 +1659,30 @@ class Store:
             text = _dates.annotate(text, _day)
         except Exception:
             pass
+        # a loose restatement of a fact we already hold in a more resolved
+        # form adds nothing the store does not have: one live row, and the
+        # drop is recorded rather than invisible (main 12-11). A loose
+        # statement that DISAGREES falls through to the supersede path,
+        # which keeps his words and asks which day he means.
+        if date_quality(text) < 2:
+            _new_keys = set(_fact_key(text).split())
+            for _r in self.db.execute(
+                    "SELECT id, text FROM memory WHERE kind=? AND"
+                    " superseded_by IS NULL ORDER BY id DESC LIMIT 100",
+                    (kind,)).fetchall():
+                if date_quality(_r["text"]) <= date_quality(text):
+                    continue
+                _old_keys = set(_fact_key(_r["text"]).split())
+                if not _new_keys or not _old_keys:
+                    continue
+                if len(_new_keys & _old_keys) / len(_new_keys | _old_keys) < 0.8:
+                    continue
+                if not dates_agree(text, _r["text"]):
+                    continue
+                self.audit_add("model", "loose_row_dropped_agrees",
+                               f"row={_r['id']} {text[:60]!r} under "
+                               f"{_r['text'][:60]!r}")
+                return None
         trust = trust or self._TRUST_OF.get(source or "", "agent")
         if trust not in ("owner", "agent", "web", "peer"):
             trust = "agent"
@@ -2234,7 +2273,33 @@ class Store:
             new = self.db.execute("SELECT text FROM memory WHERE id=?",
                                   (int(new_id),)).fetchone()
             if new and date_quality(old["text"]) > date_quality(new["text"]):
-                self.audit_add("model", "supersede_undated_refused",
+                if dates_agree(new["text"], old["text"]):
+                    # the loose statement adds nothing the dated row does
+                    # not already hold: retire it so one fact stays one
+                    # live row, and record it so the drop is visible
+                    cur = self.db.execute(
+                        "UPDATE memory SET superseded_by=?, valid_to=?"
+                        " WHERE id=? AND superseded_by IS NULL",
+                        (int(old_id), vt, int(new_id)))
+                    self.db.commit()
+                    if cur.rowcount > 0:
+                        self.vault_fts_del("memory", str(int(new_id)))
+                    self.audit_add(
+                        "model", "loose_row_dropped_agrees",
+                        f"old={old_id} new={new_id} "
+                        f"{new['text'][:60]!r} under {old['text'][:60]!r}")
+                    return False
+                # a genuine correction that arrived without a resolvable
+                # date: keep his words, stop the dated row from being
+                # live-and-certain, and let the reply ask which day he
+                # means. Picking one silently is the failure being fixed.
+                self.db.execute(
+                    "UPDATE memory SET status='tentative' WHERE id=?"
+                    " AND status!='tentative'", (int(old_id),))
+                self.db.commit()
+                self._date_conflict = {"old": old["text"],
+                                       "new": new["text"]}
+                self.audit_add("model", "date_conflict_asks",
                                f"old={old_id} new={new_id} "
                                f"{old['text'][:60]!r} vs {new['text'][:60]!r}")
                 return False
@@ -2252,6 +2317,13 @@ class Store:
             except Exception:
                 pass
         return cur.rowcount > 0
+
+    def take_date_conflict(self) -> dict | None:
+        """The last loose statement that disagreed with a dated row, cleared
+        on read: the reply has to ask which day he means."""
+        out = getattr(self, "_date_conflict", None)
+        self._date_conflict = None
+        return out
 
     def supersede_candidates(self, text: str, exclude_id: int | None = None,
                              limit: int = 5) -> list:
