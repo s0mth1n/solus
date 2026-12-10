@@ -181,6 +181,29 @@ class Decision:
     why: str
 
 
+# The memory table already records where a fact came from - `source` is
+# chat | dream | tool | app | whatsapp_import, `trust` is owner | agent | web
+# | peer (store.SCHEMA, store._TRUST_OF) - so the population side of the
+# origin rule is a mapping over columns that exist, not a new field to add.
+# Two of those values are not evidence for any class: a dream row is our own
+# summary and a peer row is someone else's word, so neither can fill his
+# record or a live ask.
+def origin_of(source: str | None, trust: str | None) -> str:
+    """The origin of a stored fact, from the store's own columns.
+
+    Returns "" when the row cannot say, which means it answers nothing: a
+    guess here would be the conflation REG-189 was about."""
+    src = str(source or "").strip().lower()
+    tr = str(trust or "").strip().lower()
+    if tr == "owner" or src in ("chat", "app", "whatsapp_import"):
+        return HIS_WORD
+    if tr == "web" or src == "tool":
+        return PAGE
+    if src == "dream" or tr == "peer":
+        return ""            # our own summary, or another person's word
+    return ""
+
+
 def _origin(p: Proposition) -> str:
     """Where a stored copy came from, from either field.
 

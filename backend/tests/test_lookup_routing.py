@@ -21,7 +21,7 @@ from solus.lookup import (  # noqa: E402
     ASK, ATTEMPT, BANDS, CLASSES, DATED, DATED_STATE, DECLARE, FETCH,
     HIS_WORD, ORIGINS, OUR_STORE, OWN, PAGE, PLAIN, UNKNOWN, VERIFIED,
     Proposition, back_claims, compose, decide, in_band, live_ask, may_mark,
-    quick_ok, route_record)
+    origin_of, quick_ok, route_record)
 
 
 # ---------------------------------------------------------------- the table
@@ -560,3 +560,41 @@ def test_a_copy_with_no_recorded_origin_answers_nothing():
     assert "does not say where it came from" in d.why
     bare = Proposition(text="x", cls="R", stored_value="1")
     assert route_record(bare, decide(bare))["stored_origin"] == ""
+
+
+def test_a_stored_fact_gets_its_origin_from_the_stores_own_columns():
+    """The population side: the memory table already records source and
+    trust, so the origin is a mapping over columns that exist."""
+    assert origin_of("chat", "owner") == HIS_WORD
+    assert origin_of("app", "owner") == HIS_WORD
+    assert origin_of("whatsapp_import", "owner") == HIS_WORD
+    assert origin_of("tool", "agent") == PAGE
+    assert origin_of(None, "web") == PAGE
+    # our own summary and another person's word are not evidence for
+    # anything, so they carry no origin and answer no class
+    assert origin_of("dream", "agent") == ""
+    assert origin_of(None, "peer") == ""
+    # a legacy row with nothing recorded, or a combination nobody documented
+    assert origin_of(None, None) == ""
+    assert origin_of("something-new", "agent") == ""
+
+
+def test_no_memory_row_can_answer_a_class_it_cannot_vouch_for():
+    """The two halves joined: a dream row and a peer row reach no class, a
+    chat row answers his record but not a live price, and a tool row answers
+    a live ask but never his record."""
+    def decide_row(cls, source, trust, **kw):
+        return decide(Proposition(cls=cls, stored_origin=origin_of(source, trust),
+                                  **kw))
+
+    assert decide_row("R", "chat", "owner", stored_value="92.40").action == DATED
+    assert decide_row("L", "chat", "owner", stored_value="92.40",
+                      band="intraday", stored_age_days=0.1).action == FETCH
+    assert decide_row("L", "tool", "agent", stored_value="98.55",
+                      band="intraday", stored_age_days=0.1).action == DATED
+    assert decide_row("R", "tool", "agent", stored_value="98.55").action \
+        == DECLARE
+    for src, tr in (("dream", "agent"), (None, "peer")):
+        assert decide_row("R", src, tr, stored_value="92.40").action == DECLARE
+        assert decide_row("L", src, tr, stored_value="92.40",
+                          band="intraday", stored_age_days=0.1).action == FETCH
