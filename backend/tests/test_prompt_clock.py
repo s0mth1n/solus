@@ -74,3 +74,40 @@ def test_the_front_prompt_carries_the_instant_not_only_the_date():
     n = code.count("prompts.FRONT.format")
     assert code.count("now=self._local_now()") >= n, (n, code.count(
         "now=self._local_now()"))
+
+
+def test_a_time_in_another_zone_is_computed_not_recalled(tmp_path):
+    """REG-149: the front said "New York is currently 9:30 AM (UTC-5)" when it
+    was 7:56 PM there. The zone name is knowledge the model may supply; the
+    conversion is arithmetic and has to come back computed, with the zone it
+    converted into named, and with no offset baked in at build time."""
+    import re
+    from solus import tools
+    from solus.store import Store
+    from test_core import make_cfg, run
+
+    class _App:
+        cfg = None
+
+        def _local_now(self):
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            return datetime.now(ZoneInfo("Asia/Kolkata"))
+
+    cfg = make_cfg(tmp_path, [])
+    app = _App()
+    app.cfg = cfg
+    ctx = tools.ToolContext(cfg, Store(str(tmp_path)))
+    out = run(tools.run_tool("device_status", {"zone": "America/New_York"},
+                             ctx, app=app))
+    assert "in America/New_York:" in out, out
+    assert re.search(r"\d{2}:\d{2}", out), out
+    # the same instant, two zones, both named
+    assert "Asia/Calcutta" in out or "Asia/Kolkata" in out, out
+    # an unknown zone is refused in words rather than guessed
+    bad = run(tools.run_tool("device_status", {"zone": "Nowhere/Land"},
+                             ctx, app=app))
+    assert bad.startswith("error") and "IANA" in bad, bad
+    # and no offset table is baked in anywhere: the zone db decides
+    src = open(tools.__file__).read()
+    assert "UTC-5" not in src and "UTC+5:30" not in src

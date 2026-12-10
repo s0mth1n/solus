@@ -203,7 +203,10 @@ FRONT_TOOLS = [
          "enabled": {"type": "boolean"}}, ["service", "enabled"]),
     _fn("device_status", "The current local date, time and timezone, and "
         "the battery level when this device reports it. Use this for 'what "
-        "time is it' or 'battery', never phone_* screen tools.", {}, []),
+        "time is it' or 'battery', never phone_* screen tools. Pass zone "
+        "with an IANA name (America/New_York, Asia/Kolkata) for the time "
+        "somewhere else: it comes back already converted, so never convert "
+        "a time yourself.", {"zone": {"type": "string"}}, []),
     _fn("list_schedules", "List scheduled jobs: id, cadence, next run, "
         "paused state, last status.", {}, []),
     _fn("manage_schedule", "Pause, resume or delete a scheduled job by id "
@@ -253,7 +256,10 @@ FRONT_TOOLS = [
 WORKER_TOOLS = [
     _fn("device_status", "The current local date, time and timezone, and "
         "the battery level when this device reports it. Use this for 'what "
-        "time is it' or 'battery', never phone_* screen tools.", {}, []),
+        "time is it' or 'battery', never phone_* screen tools. Pass zone "
+        "with an IANA name (America/New_York, Asia/Kolkata) for the time "
+        "somewhere else: it comes back already converted, so never convert "
+        "a time yourself.", {"zone": {"type": "string"}}, []),
     _fn("shell", "Run a shell command inside the data directory.",
         {"command": {"type": "string"}, "timeout": {"type": "integer"}},
         ["command"]),
@@ -3418,9 +3424,42 @@ def _battery() -> str:
         return ""
 
 
+def _zone_time(zone: str, now=None) -> tuple:
+    """(line, error) for a time in another zone, computed from the owner's
+    own instant. The model supplies the zone name, which is knowledge; the
+    conversion is arithmetic and is done here, because a model doing it from
+    a recalled offset gave 9:30 AM in New York at 7:56 PM there (live 12-10).
+    No offset is ever baked in: the zone database knows the daylight rules.
+    """
+    from datetime import datetime
+    try:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    except ImportError:
+        return "", ("the zone database is not available on this box, so a "
+                    "conversion cannot be computed here")
+    try:
+        there = datetime.now(ZoneInfo(str(zone)))
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
+        return "", (f"{zone} is not a zone name this box knows. Use an IANA "
+                    "name like America/New_York or Asia/Kolkata")
+    here = now or datetime.now(ZoneInfo("UTC"))
+    diff = there.utcoffset() or 0
+    return (f"{there.strftime('%H:%M')} on {there.strftime('%A %d %B %Y')} "
+            f"in {zone} (UTC{diff.total_seconds() / 3600:+g})"), ""
+
+
 def _device_status(args, ctx, app):
     now = app._local_now()
     out = [now.strftime("%A %d %B %Y, %H:%M"), f"timezone {app.cfg.timezone}"]
+    zone = str((args or {}).get("zone") or "").strip()
+    if zone:
+        line, err = _zone_time(zone, now)
+        if err:
+            return "error: " + err
+        # the instant is the same one: what changes is the zone it is read in
+        return (f"in {zone}: {line}; in {app.cfg.timezone}: "
+                f"{now.strftime('%A %d %B %Y, %H:%M')} (this is the same "
+                "instant read in two zones)")
     b = _battery()
     if not b:
         try:
