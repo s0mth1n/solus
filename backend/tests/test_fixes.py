@@ -10454,3 +10454,60 @@ def test_the_roundup_note_names_the_pages_this_run_read():
     # nothing to name: no note, rather than a sentence about nothing
     assert _aggregator_note([], "A cap of 5.") == ""
     assert _aggregator_note(["not a url"], "A cap of 5.") == ""
+
+
+def test_a_page_under_the_extract_budget_is_still_stored(monkeypatch, tmp_path):
+    """AR18 (live 12-10): a fetch came back ok=true with 12,946 characters
+    twice and previews/ was empty, which was read as "the page was not
+    kept". previews/ is not the record - a preview file is written only for
+    output over the injection budget. The record is the store: every fetch
+    that returned content keeps its text whatever its size, and the budget
+    bounds only what is injected (B-53)."""
+    app, srv = make_app(tmp_path, [])
+    body = ("<html><body><h1>Fares</h1><p>"
+            + ("Delhi to Goa 4,899 rupees one way. " * 400)
+            + "</p></body></html>")
+    _mock_get(monkeypatch, {"makemytrip.com": (200, body)}, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    url = "https://www.makemytrip.com/flights/"
+    out = run(tools._web_fetch({"url": url}, ctx, app))
+    assert not out.startswith("error"), out[:200]
+    assert "[TRUNCATED" not in out          # under the injection budget
+    sha, text = tools._page_text_get(ctx, url)
+    assert sha and "4,899 rupees" in text
+    assert 12000 < len(text) < app.cfg.fetch_extract_chars
+    # and it is in the store, not only in this call's context
+    ctx2 = tools.ToolContext(app.cfg, app.store)
+    sha2, text2 = tools._page_text_get(ctx2, url)
+    assert sha2 == sha and text2 == text
+    # the empty previews/ directory is the expected shape for a short page
+    pv = os.path.join(app.cfg.data_dir, "previews")
+    assert not os.path.isdir(pv) or not os.listdir(pv)
+    srv.stop()
+
+
+def test_a_rejected_row_carries_the_page_words_the_repair_must_quote(tmp_path):
+    """AR18 (live 12-10): the repair was told to quote the page and had
+    nothing to quote from. The page's stored words travel with the reason,
+    bounded where they are injected, so the one repair attempt is made
+    against evidence (B-53)."""
+    from solus.rows import Problem
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 4
+    url = "https://www.makemytrip.com/flights/"
+    tools._page_text_put(
+        ctx, url, "IndiGo 6E 501 departs 07:40 and the fare is 4,899 rupees.")
+    raw = {"flight": "6E 501", "airline": "IndiGo", "dep": "07:40",
+           "arr": "10:05", "fare": "4899", "source_url": url,
+           "span": "a span the page never carried"}
+    rej = [(raw, [Problem("the span is not in the text this run read",
+                          check="evidence", field="source", layer="page")])]
+    recs = tools._rejection_records([raw], rej, ctx=ctx)
+    assert recs and recs[0]["page"] == url
+    assert "4,899 rupees" in recs[0]["page_excerpt"]
+    app.store.kv_set("rows_rejected:4", json.dumps(recs))
+    note = tools._rejection_note(ctx)
+    assert url in note and "4,899 rupees" in note
+    assert "quote the page text exactly" in note or "quote" in note
+    srv.stop()

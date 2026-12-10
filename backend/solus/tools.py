@@ -2233,7 +2233,16 @@ def _page_text_put(ctx, url: str, text: str) -> str:
     if store is not None:
         try:
             store.kv_set(f"page_text:{sha}", body[:400_000])
-        except Exception:
+        except Exception as e:
+            # a page that came back with content and stored nothing is the
+            # record failing, not the page. Silence here is what makes a
+            # later provenance check find an empty shelf and refuse an
+            # honest row (live 12-10, AR18)
+            try:
+                ctx.trace("page_text_store_failed", chars=len(body),
+                          err=type(e).__name__)
+            except Exception:
+                pass
             return ""
     if not hasattr(ctx, "page_texts"):
         ctx.page_texts = {}
@@ -2908,9 +2917,49 @@ def _rows_repair_allowed(ctx) -> bool:
     return True
 
 
-def _rejection_records(raws, rej):
-    """One record per rejected row: which row, which field, which check, and
-    what would make it pass."""
+_PAGE_EXCERPT_CHARS = 900
+
+
+def _page_excerpt(ctx, url: str) -> str:
+    """The words of the page a rejected row cites, from the run's stored
+    copy, so a repair told to quote the page has the text in front of it.
+    Bounded here, where the text is injected, never in the store where it
+    is kept (live 12-10, AR18: the repair was told to quote a page whose
+    text it never saw, and the page had been read twice)."""
+    if not url or ctx is None:
+        return ""
+    try:
+        _sha, _txt = _page_text_get(ctx, url)
+    except Exception:
+        return ""
+    t = re.sub(r"\s+", " ", str(_txt or "")).strip()
+    if not t:
+        return ""
+    if len(t) <= _PAGE_EXCERPT_CHARS:
+        return t
+    head = int(_PAGE_EXCERPT_CHARS * 0.75)
+    tail = _PAGE_EXCERPT_CHARS - head
+    return (f"{t[:head]} ... {t[-tail:]} "
+            f"[{len(t)} characters on the page]")
+
+
+def _add_page_excerpt(rec: dict, row: dict, ctx) -> None:
+    """The page a rejected row cites and the words it holds, on the record
+    the repair reads. A fix that says "quote the page" without the page is
+    an instruction the worker cannot follow (live 12-10, AR18)."""
+    src = str((row or {}).get("source_url") or (row or {}).get("source")
+              or "").strip()
+    if not src:
+        return
+    rec["page"] = src
+    ex = _page_excerpt(ctx, src)
+    if ex:
+        rec["page_excerpt"] = ex
+
+
+def _rejection_records(raws, rej, ctx=None):
+    """One record per rejected row: which row, which field, which check,
+    what would make it pass, and the page text the repair has to quote."""
     pos = {}
     for i, r in enumerate(raws or [], 1):
         pos[id(r)] = i
@@ -2951,7 +3000,7 @@ def _rejection_records(raws, rej):
             # names, so a reader sees the fact that has to be fixed first and
             # not whichever check happened to run first
             reasons = [str(p)] + [x for x in reasons if x != str(p)]
-            out.append({
+            rec = {
                 "row": pos.get(id(raw), 0),
                 "flight": str(r.get("flight") or ""),
                 "airline": str(r.get("airline") or ""),
@@ -2960,7 +3009,9 @@ def _rejection_records(raws, rej):
                 "fare": str(r.get("fare") or ""),
                 "field": field, "check": check, "kind": p.check,
                 "why": reasons, "fix": fix.format(field=field),
-            })
+            }
+            _add_page_excerpt(rec, r, ctx)
+            out.append(rec)
             continue
         for needle, chk, fx in _REJ_RULES:
             if needle in first:
@@ -2976,7 +3027,7 @@ def _rejection_records(raws, rej):
                     field = "source" if "page" in first or "span" in first \
                         else "row"
                 break
-        out.append({
+        rec = {
             "row": pos.get(id(raw), 0),
             "flight": str(r.get("flight") or ""),
             "airline": str(r.get("airline") or ""),
@@ -2984,7 +3035,9 @@ def _rejection_records(raws, rej):
             "fare": str(r.get("fare") or ""),
             "field": field, "check": check, "kind": "shape",
             "why": reasons, "fix": fix.format(field=field),
-        })
+        }
+        _add_page_excerpt(rec, r, ctx)
+        out.append(rec)
     return out
 
 
@@ -3011,9 +3064,18 @@ def _rejection_note(ctx) -> str:
         parts.append(f"row {r.get('row')} ({who}) was rejected on its "
                      f"{r.get('field')}: {why + '. ' if why else ''}"
                      f"it needs {r.get('check')} - {r.get('fix')}")
+    ex = next((r for r in recs if r.get("page_excerpt")), None)
+    quoted = ""
+    if ex:
+        # the repair is told to quote the page, so the page's words travel
+        # with the reason: a fix the worker has no evidence for is a fix it
+        # can only guess at (live 12-10, AR18)
+        quoted = (f" The page {ex.get('page')} says, in the copy this run "
+                  f"stored: \"{ex['page_excerpt']}\"")
     return (" The document does not hold " + str(len(recs)) +
             " of the rows you sent, and this is why: " + "; ".join(parts) +
-            ". Fix those rows and build it again if you can; anything you "
+            "." + quoted +
+            " Fix those rows and build it again if you can; anything you "
             "cannot fix is left out.")
 
 
@@ -3182,7 +3244,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             rej.append((_raw, _why))
         else:
             acc.append(_one)
-    _rejrec = _rejection_records(raws, rej)
+    _rejrec = _rejection_records(raws, rej, ctx=ctx)
     if _rejrec:
         # every rejected row and the reason, on the run: a rejection that
         # leaves no trace cannot be fixed and cannot be audited
