@@ -77,3 +77,13 @@ The register's counts were measured on runs made before the fetch stopped counti
 
 ## variance is its own line of work
 Same ask, byte-identical row code, five rows kept on one run and none on the next, because the two runs reached different pages. A fixed question is not a fixed test, and the score moves with the evidence. Two open questions in the register, neither fixed yet: for each lane, what decided which pages it reached, so the page set can be called deterministic or not for a given ask; and how many of the recorded fails and untested would change verdict if a run had reached the baseline's pages. The second is the measure of how much of the register measures the model and how much measures luck.
+
+## a refusal is about the call, never about what the task already holds
+A build that refuses to replace a better document must leave that document exactly as it was. The rows are accepted (and the task's row state written) before the monotonic check can say whether this build may replace the last one, so the check snapshots `doc_rows`, `doc_cite`, `rows_rejected` and `rows_contract` first and puts them back when it refuses. Anything that mutates state before deciding whether to refuse has to snapshot and restore.
+
+The test for a refusal asserts the state after it, not the sentence of it. Item 2 was gated green with this defect inside because the test read the refusal's words and never looked at what the refusal left behind.
+
+One mutation can produce two records that look unrelated: the stored result describing six morning flights with aircraft types over a four-row page with no table was not the result composer lying. The row state had been cleared by a refusal that then declined to happen, so the composer read an empty document and fell back to the worker's words.
+
+## a snippet is a pointer, not evidence, so a row is not refused for citing one
+A row whose fields are all found in the page's stored text was read from that page, whatever led the model to open it. The snippet was the pointer; the page is the evidence. Refusing a row for how its page was found would be the word-list mistake in another form - deciding by provenance-of-discovery instead of by what the row says. What is worth having is the record: how a page was reached is a fact to trace, not a ground to refuse a row. Do not reopen this.
