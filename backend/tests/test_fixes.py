@@ -9242,3 +9242,44 @@ def test_a_task_answer_is_marked_when_a_later_turn_was_answered():
     src2 = inspect.getsource(Solus._deliver)
     assert "_note_answered(origin0)" in src2, (
         "a delivered task answer does not record that its message was answered")
+
+
+def test_a_refused_table_cannot_be_reshipped_as_prose(tmp_path):
+    """AR7: the row check refused the table for three flights sharing a fare,
+    the worker sent the same content as prose, the prose path printed the
+    pipes and said the values were unchecked, and the document shipped. A
+    refused table must not be re-shippable as words in the same run."""
+    cfg = make_cfg(tmp_path, [])
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    ctx = tools.ToolContext(cfg, st)
+    ctx.task_id = tid
+    # a table whose own cells repeat a time: the content guard bounces it
+    table = ("| Airline | Flight | Departs | Arrives | Fare |\n"
+             "| --- | --- | --- | --- | --- |\n"
+             "| IndiGo | 6E 2375 | 07:40 | 07:40 | 5,300 |")
+    # a bounce records the refusal on the run
+    first = run(tools.run_tool("pdf", {"title": "T", "filename": "t",
+                                       "kind": "table",
+                                       "body": table}, ctx))
+    assert first.startswith("error"), first
+    assert st.kv_get(f"doc_refused:{tid}"), "the refusal was not recorded"
+    # the same content as prose is refused, and it names the earlier refusal
+    later = tools.ToolContext(cfg, st)
+    later.task_id = tid
+    # the same content reformatted as a clean table would trip no other
+    # guard, so only the recorded refusal can stop it
+    clean = ("| Airline | Flight | Departs | Arrives | Fare |\n"
+             "| --- | --- | --- | --- | --- |\n"
+             "| IndiGo | 6E 2375 | 07:40 | 09:55 | 5,300 |")
+    second = run(tools.run_tool("pdf", {"title": "T", "filename": "t2",
+                                        "kind": "prose",
+                                        "body": clean}, later))
+    assert second.startswith("error"), second
+    assert "already refused" in second and "kind=table" in second, second
+    assert not [f for f in later.files if f.endswith(".pdf")], later.files
+    # prose with no table in it still goes out: his words are not blocked
+    third = run(tools.run_tool("pdf", {"title": "T", "filename": "t3",
+                                       "kind": "prose",
+                                       "body": "Two carriers fly it."}, later))
+    assert not third.startswith("error"), third

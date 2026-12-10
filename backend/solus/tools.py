@@ -2340,6 +2340,17 @@ class _Bounce:
 
     def __call__(self, msg: str) -> str:
         self.ctx.doc_bounces = getattr(self.ctx, "doc_bounces", 0) + 1
+        # the refusal belongs to the run: sending the same content again as
+        # prose must not get past it (live 12-10, AR7 - the table was
+        # refused for three flights sharing a fare, the worker resent it as
+        # a prose body, the prose path printed the pipes and said so in the
+        # tool result, and the document shipped anyway)
+        try:
+            self.ctx.store.kv_set(
+                f"doc_refused:{getattr(self.ctx, 'task_id', '')}",
+                str(msg).replace("error: ", "")[:140])
+        except Exception:
+            pass
         try:
             self.ctx.trace("doc_bounce", n=self.ctx.doc_bounces,
                            why=str(msg)[:80])
@@ -2827,6 +2838,17 @@ def _pdf(args, ctx, app):
         except Exception:
             pass
         return "error: " + _msg
+    if _kind == "prose" and _body_has_table(args):
+        try:
+            _prev = str(ctx.store.kv_get(
+                f"doc_refused:{getattr(ctx, 'task_id', '')}") or "")
+        except Exception:
+            _prev = ""
+        if _prev:
+            return ("error: a table was already refused for this task ("
+                    + _prev + "). Sending the same content as prose does not "
+                    "fix it: fix the rows and send them with kind=table, or "
+                    "leave the table out and answer in words.")
     _state = _doc_rows_state(
         ctx, args.get("body") or "", list(args.get("sources") or []),
         date=args.get("date") or "", rows=args.get("rows"))
