@@ -1187,8 +1187,12 @@ def checked_close(rows, set_checked=False):
     names = [what.get(f, f"the {f}") for f in derived]
     if len(names) == 1:
         return held + f" {names[0].capitalize()} is not."
-    return (held + " " + ", ".join(names[:-1]) + " and " + names[-1]
-            + " are not.")
+    # a sentence that follows a full stop starts with a capital: the reader
+    # sees this on the page, and "cited. the fare and the airline name are
+    # not." reads like a line the tool could not be bothered to finish
+    # (live 12-10, AR29)
+    return (held + " " + ", ".join(names[:-1]).capitalize() + " and "
+            + names[-1] + " are not.")
 
 
 def render_body(rows, notes=None):

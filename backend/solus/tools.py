@@ -2715,10 +2715,18 @@ def _fare_choice_note(pairs: list, total: int) -> str:
     """The sentence about a page that shows two prices for a flight."""
     if not pairs:
         return ""
+    def _money_in(v):
+        # the page's own string, with the currency the page printed: a bare
+        # "9,728" beside "Rs 9,728" reads as a different kind of number
+        # (live 12-10, AR29)
+        t = str(v or "").strip()
+        return t if re.match(r"^(?:\u20b9|Rs\.?|INR|\$)", t, re.I) \
+            else f"Rs {t}"
     shown = []
     for flight, printed, others in pairs[:3]:
-        shown.append(f"{flight or 'a flight'} shows {printed}"
-                     + (" and " + " and ".join(others) if others else ""))
+        shown.append(f"{flight or 'a flight'} shows {_money_in(printed)}"
+                     + (" and " + " and ".join(_money_in(x) for x in others)
+                        if others else ""))
     n = len(pairs)
     head = (f"{n} of the {total} rows carry two prices on the page"
             if n != total else
@@ -3972,6 +3980,12 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             pass
         _audit = [n for n in _notes if _is_audit_mark(n)]
         _meaning = [n for n in _notes if n not in _audit]
+        # the sentences this tool composed, so the read-back judges the
+        # worker's prose and not its own notes (live 12-10, AR29)
+        try:
+            ctx.doc_notes = list(_meaning)
+        except Exception:
+            pass
         for _n in _meaning:
             out = out + "\n\n" + _n
         try:
@@ -4626,7 +4640,8 @@ def _pdf(args, ctx, app):
         if len(kept) != len(args["sources"]):
             args = dict(args, sources=kept)       # no citation without a fetch
     from .agent import _read_back as _readback
-    body, _rbnote, _rbfatal = _readback(body, _asks)
+    body, _rbnote, _rbfatal = _readback(
+        body, _asks, own=getattr(ctx, "doc_notes", ()) or ())
     if _rbfatal:
         # the last resort, and it still speaks: a document whose table went
         # with the sentences that could not be accounted for is not shipped

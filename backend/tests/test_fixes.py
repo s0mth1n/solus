@@ -10025,7 +10025,7 @@ def test_the_fare_and_the_airline_are_one_kind_of_fact(tmp_path):
     assert r.unattributed is True
     close = checked_close([r])
     assert "Everything above is checked" not in close, close
-    assert "the fare" in close and "airline name" in close, close
+    assert "the fare" in close.lower() and "airline name" in close, close
     # and the old spelling still answers for the fare alone
     only_fare = Row(dep=445, arr=575, flight="6E 2375", fare=696500)
     assert only_fare.derived == {"fare"}
@@ -10170,6 +10170,39 @@ def test_a_denominator_comes_from_the_parse_not_a_sweep_of_the_page(tmp_path):
         [type("R", (), {"flight": "6E 2375", "source_url": url})()],
         ctx)) == ("This document covers 1 of the 2 flights read from the "
                   "page.")
+
+
+def test_a_page_with_two_prices_says_so_on_the_page(tmp_path):
+    """AR29: the two-price note was composed from the page and then eaten by
+    the read-back, because the second price is by definition not in the table.
+    The tool's own sentences are not claims to be checked, so the page now
+    says what it saw - with the currency the page printed, and a sentence that
+    starts with a capital after a full stop."""
+    from solus import tools, docgen
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi at 08:00 as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url,
+                         "6E 2375 07:25 09:35 \u20b99,728 \u20b99,128")
+    import subprocess
+    out = run(tools.run_tool("pdf", {
+        "kind": "table", "title": "Flights", "filename": "f",
+        "sources": [url],
+        "rows": [{"flight": "6E 2375", "airline": "IndiGo", "dep": "07:25",
+                  "arr": "09:35", "fare": "9,728", "source": url,
+                  "span": "6E 2375 07:25 09:35 \u20b99,728"}]}, ctx))
+    assert out.startswith("built "), out
+    body = subprocess.run(["pdftotext", ctx.files[-1], "-"],
+                          capture_output=True, text=True).stdout
+    assert "two prices" in body, body
+    assert "Rs 9,128" in body, body
+    assert "Rs 9,728" in body, body
+    # the row keeps its own value: the note says what the page saw, it does
+    # not choose
+    assert "Rs 9,728" in body, body
+    assert "cited. The fare" in body, body
 
 
 def test_a_figure_in_the_title_must_be_one_the_tool_holds(tmp_path):

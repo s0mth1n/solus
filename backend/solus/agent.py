@@ -15159,7 +15159,7 @@ def _drop_unknown_code_rows(body: str) -> tuple:
     return "\n".join(kept), gone
 
 
-def _read_back(body: str, asks: list[str]) -> tuple:
+def _read_back(body: str, asks: list[str], own=()) -> tuple:
     """(body, note, fatal): the document, just assembled, read back against
     the rows it was built from.
 
@@ -15195,8 +15195,17 @@ def _read_back(body: str, asks: list[str]) -> tuple:
             known.add(f"{int(h):02d}:{mi}")
     if not has_rows:
         return body, "", False
+    # the sentences the tool composed itself are not claims to be checked:
+    # every figure in them was read from the artefact or the page it holds,
+    # and checking them against the table dropped the note that says a page
+    # shows two prices for a flight, because the second price is by
+    # definition not in the table (live 12-10, AR29)
+    _own = {str(x or "").strip() for x in (own or ()) if str(x or "").strip()}
     out, dropped, span = [], 0, 0
     for ln in lines:
+        if ln.strip() in _own:
+            out.append(ln)
+            continue
         if not _row_shaped(ln):
             _sp = _span_minutes(ln)
             if _sp is not None and _sp > 12 * 60:
