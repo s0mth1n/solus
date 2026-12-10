@@ -8926,7 +8926,9 @@ def test_a_contract_refusal_is_not_offered_a_second_attempt(tmp_path):
     # the second call does no work at all
     ctx.fetched_urls = []
     second = run(tools.run_tool("pdf", dict(call), ctx))
-    assert second.startswith("already refused")
+    # REG-142: a blocked call is not a success - it is an error naming the
+    # refusal that blocked it
+    assert second.startswith("error") and "already refused" in second
 
 
 def test_an_audit_line_the_worker_wrote_as_prose_is_stripped(tmp_path):
@@ -9091,3 +9093,31 @@ def test_the_run_keeps_its_search_count_across_turns(tmp_path):
     t4 = tools.ToolContext(cfg, st)
     t4.task_id = other
     assert tools._run_n(t4, "searches") == 0
+
+
+def test_a_call_blocked_by_a_refusal_is_recorded_as_blocked(tmp_path):
+    """REG-142: one refusal recorded ok=false, then three calls that came back
+    ok=true carrying "already refused for this task". Nothing was built and
+    the record said three succeeded, so every later reading of that run is
+    wrong. A blocked call must not report success, and it names the refusal
+    that blocked it."""
+    cfg = make_cfg(tmp_path, [])
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    ctx = tools.ToolContext(cfg, st)
+    ctx.task_id = tid
+    first = run(tools.run_tool("pdf", {"title": "T", "filename": "t",
+                                       "kind": "table",
+                                       "body": "Flights at nine."}, ctx))
+    assert first.startswith("error"), first
+    rid = st.kv_get(f"pdf_refusal_id:{tid}")
+    assert rid, "no refusal id recorded"
+    # a later turn, a fresh context: blocked, not ok, and it names the refusal
+    later = tools.ToolContext(cfg, st)
+    later.task_id = tid
+    second = run(tools.run_tool("pdf", {"title": "T", "filename": "t",
+                                        "kind": "prose",
+                                        "body": "Flights."}, later))
+    assert second.startswith("error"), second
+    assert rid in second, (rid, second)
+    assert not [f for f in later.files if f.endswith(".pdf")], later.files

@@ -2725,8 +2725,27 @@ def _pdf(args, ctx, app):
     # every later call returns at once without doing any work (live 12-10,
     # AO2: three attempts, none of which could succeed).
     _refused = getattr(ctx, "pdf_contract_refusal", "")
+    if not _refused:
+        # the refusal belongs to the run, not to this turn: a call in the
+        # next turn has to be blocked by the same refusal
+        try:
+            _refused = str(ctx.store.kv_get(
+                f"pdf_refusal:{getattr(ctx, 'task_id', '')}") or "")
+        except Exception:
+            _refused = ""
     if _refused:
-        return ("already refused for this task, do not call this tool again: "
+        # a blocked call is not a success. It used to be returned without an
+        # "error:" prefix, so the record said three calls succeeded while
+        # nothing was built (live 12-10, REG-142)
+        _rid = ""
+        try:
+            _rid = str(ctx.store.kv_get(
+                f"pdf_refusal_id:{getattr(ctx, 'task_id', '')}") or "")
+            ctx.trace("pdf_call_blocked", refusal_id=_rid)
+        except Exception:
+            pass
+        return (f"error: blocked by refusal {_rid or 'recorded'}: already "
+                "refused for this task, do not call this tool again. "
                 + _refused)
     if _kind == "table" and not args.get("rows"):
         _msg = ("This document needs its rows sent as data, and none came "
@@ -2735,9 +2754,10 @@ def _pdf(args, ctx, app):
                 "from.")
         try:
             ctx.pdf_contract_refusal = _msg
+            _rid = _record_refusal(ctx, "no-rows", _msg)
             ctx.store.kv_set(f"rows_contract:{getattr(ctx, 'task_id', '')}",
                              "refused:no-rows")
-            ctx.trace("pdf_contract_refused", reason="no-rows")
+            ctx.trace("pdf_contract_refused", reason="no-rows", refusal_id=_rid)
         except Exception:
             pass
         return "error: " + _msg
@@ -2754,7 +2774,8 @@ def _pdf(args, ctx, app):
                 "traced to their source.")
         try:
             ctx.pdf_contract_refusal = _msg
-            ctx.trace("pdf_contract_refused", reason="no-span")
+            _rid = _record_refusal(ctx, "no-span", _msg)
+            ctx.trace("pdf_contract_refused", reason="no-span", refusal_id=_rid)
         except Exception:
             pass
         return "error: " + _msg
@@ -2953,6 +2974,20 @@ def _pdf(args, ctx, app):
     return (f"built {os.path.basename(path)} ({os.path.getsize(path)} B){note}. "
             "This file is the deliverable: STOP calling tools and write "
             "the final report now. Never mention paths in the report.")
+
+
+def _record_refusal(ctx, reason: str, msg: str) -> str:
+    """Record a structural refusal on the run and return its id, so every
+    later call can say which refusal blocked it (live 12-10, REG-142)."""
+    import hashlib
+    tid = getattr(ctx, "task_id", "")
+    rid = f"{reason}-{hashlib.sha256(str(msg).encode()).hexdigest()[:6]}"
+    try:
+        ctx.store.kv_set(f"pdf_refusal:{tid}", str(msg))
+        ctx.store.kv_set(f"pdf_refusal_id:{tid}", rid)
+    except Exception:
+        pass
+    return rid
 
 
 def _body_has_table(args) -> bool:
