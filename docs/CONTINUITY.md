@@ -128,3 +128,41 @@ report contradicts, and a stop line is said beside the report rather than
 instead of it. Replacing a substantive report with a template loses what
 the run actually found, and a composed reason asserts something nothing
 established, which is the fault the rest of that night was spent removing.
+
+## REG-632: the memory step split (next piece, design fixed 12-11)
+
+The live trace settled why facts vanish: the memory step routinely exceeds
+its 8s cap, so the reply goes out before the write, and the next message
+arrives while that turn is still settling, gets parked, and is answered by
+`_safe_handle` without the front turn - and therefore without the memory
+step at all. Slow store -> next message parked -> parked turn skips memory.
+The split fixes the parking route and the late-write class together.
+
+The shape, decided rather than open:
+
+1. The local half is deterministic and fast: the correction swap, the
+   forget, and the deterministic fallbacks (`_event_sentences`,
+   `_self_fact_sentence`). The turn waits for this half with a tight cap of
+   a second or two. If that cap is hit something is broken: the reply must
+   not claim the change and the trace must say so loudly. That path should
+   be unreachable in normal operation.
+2. Extraction (the provider call and the line processing) runs after, not
+   awaited, carrying the turn's sequence. REG-624's turn-ordered writes
+   make that safe: a late extraction can no longer retire a later turn's
+   row.
+3. No second message, ever. He gets one reply per turn; a "still saving"
+   follow-up and a confirmation is three bubbles for one thought.
+4. The reply speaks only for the local half, and `_claim_guard` reads the
+   store's live rows rather than any path's return value (REG-630).
+
+Pins that must be rewritten with the split, not before it: REG-614's pins
+assert the write has landed before the turn ends. Under the split the
+promise is narrower - the local half has landed, and the extraction is
+ordered rather than awaited - so those pins assert the local half plus the
+ordering, and the row text says which promise it holds.
+
+The trace line for the parking route goes on the decision that parks the
+message: the turn was answered without the front turn, and `_safe_handle`
+is the site. `answered_without_front_turn` already fires from the send
+funnel; the parking line must name why the turn was parked rather than
+leave it to be inferred.
