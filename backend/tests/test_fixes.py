@@ -6146,6 +6146,60 @@ def test_auto_remember_drops_invented_and_secret_facts(tmp_path):
     assert saved == ["lives in Pune"]
 
 
+def test_a_fact_he_just_gave_is_readable_when_the_turn_returns(tmp_path):
+    """REG-614: the memory step was only spawned, so the reply could land
+    before the row and an immediate "when is my appointment?" got nothing.
+    The turn now waits for the write, capped. No sleep here on purpose:
+    the row has to be there the moment the turn returns."""
+    import asyncio
+    app, srv = make_app(tmp_path,
+                        {"front": [{"content": "Noted - Monday 14 Dec."}]})
+    app.cfg.auto_memory = True
+
+    async def slow_extract(text, one_thought=False):
+        await asyncio.sleep(0.3)
+        return {"content": "fact: the dentist appointment is on Monday "
+                           "14 Dec 2026"}
+
+    app._auto_remember_call = slow_extract
+
+    async def go():
+        # the turn itself, awaited: _route only schedules it, so a test
+        # that awaits _route measures nothing about when the write lands
+        await app._front_turn("my dentist appointment is next monday",
+                              None, 1)
+    run(go())
+    srv.stop()
+    rows = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
+    assert any("dentist" in r.lower() for r in rows), rows
+
+
+def test_a_memory_step_that_outlives_the_cap_is_traced(tmp_path):
+    """The cap is the compromise: a slow provider must not hold the turn,
+    but the wait it cut has to show up as a line."""
+    import asyncio
+    import pathlib
+    app, srv = make_app(tmp_path,
+                        {"front": [{"content": "Noted."}]})
+    app.cfg.auto_memory = True
+    app.cfg.memory_settle_cap = 0.05
+
+    async def very_slow(text, one_thought=False):
+        await asyncio.sleep(1.5)
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = very_slow
+
+    async def go():
+        await app._front_turn("my dentist appointment is next monday",
+                              None, 1)
+    run(go())
+    srv.stop()
+    log = pathlib.Path(app._log_path).read_text()
+    assert "memory_settle_cap_hit" in log, log[-600:]
+
+
 def test_a_raising_delegated_guard_is_traced_not_swallowed(tmp_path):
     """Crux review of 2ea3f5a: the REG-216 block is the only thing that
     stops a delegated answer shipping unguarded, and its except was a

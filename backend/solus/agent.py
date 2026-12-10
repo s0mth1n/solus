@@ -10095,7 +10095,30 @@ class Solus:
         try:
             await self._front_turn_body(text, photo_id, reply_to, _queue)
         finally:
+            # REG-614: whatever branch answered, the memory write for this
+            # message has to have landed before the turn is over - a turn
+            # that split the message into items or answered it from the
+            # conversation never reached the front turn's own step
+            await self._settle_memory()
             _TURN_GEN.reset(tok)
+
+    async def _settle_memory(self) -> None:
+        """REG-614: the memory step is spawned so it runs alongside the
+        model call, but the turn does not end until it lands. A write he
+        cannot read in the next turn is a promise, not a fact. Capped,
+        because a slow provider must not hold the turn, and traced when
+        the cap is hit so a slow extractor shows up as a line instead of
+        a fact that quietly never arrived."""
+        task = getattr(self, "_memory_task", None)
+        if task is None or task.done():
+            return
+        cap = float(getattr(self.cfg, "memory_settle_cap", 8.0))
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=cap)
+        except asyncio.TimeoutError:
+            self.trace("memory_settle_cap_hit", after=cap)
+        except Exception as e:
+            self.trace("memory_settle_failed", error=type(e).__name__)
 
     async def _front_turn_body(self, text, photo_id, reply_to,
                                _queue: bool = True) -> None:
@@ -10133,6 +10156,25 @@ class Solus:
             # line, which quotes the live turn)
             self._live_turn_text = re.sub(
                 r"^\[\d+ messages, (?:handle each|one thought)\]\n", "", _lt)
+            # REG-614: the memory step starts here, above every branch
+            # that can answer him - the multi-item split, the referent
+            # branches, the front turn itself. A write that sits downstream
+            # of a classifier is suppressed by the classifier, which is how
+            # a first-person dated fact was answered conversationally and
+            # never stored.
+            self._memory_task = None
+            if self.cfg.auto_memory and isinstance(text, str) \
+                    and len(text.split()) >= 4 and not text.startswith("/") \
+                    and not photo_id:
+                self._memory_task = self._spawn(
+                    self._auto_remember(text, reply_to))
+            elif isinstance(text, str):
+                # a skipped memory step used to leave no trace at all, so a
+                # live turn with no memory event could not be told apart
+                # from a turn that never reached this line
+                self.trace("memory_step_skipped",
+                           auto_memory=bool(self.cfg.auto_memory),
+                           words=len(str(text).split()))
             if isinstance(text, str) and not photo_id:
                 pre = self._pre_dup(text, reply_to)
                 if pre:
@@ -10557,17 +10599,8 @@ class Solus:
                     await self._correction_swap(text, reply_to)
                 except Exception:
                     pass
-            if self.cfg.auto_memory and isinstance(text, str) \
-                    and len(text.split()) >= 4 and not text.startswith("/"):
-                self._spawn(self._auto_remember(text, reply_to))
-            else:
-                # a skipped memory step used to leave no trace at all, so a
-                # live turn with no memory event could not be told apart
-                # from a turn that never reached this line (live 12-11:
-                # REG-612's reproduction had no memory event of any kind)
-                self.trace("memory_step_skipped",
-                           auto_memory=bool(self.cfg.auto_memory),
-                           words=len(str(text).split()))
+            # the memory step for this message already started in the turn
+            # body, above every branch that can answer (REG-614)
 
             user_content: object = model_text
             needs_vision = False
