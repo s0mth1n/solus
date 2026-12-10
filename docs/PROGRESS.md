@@ -201,3 +201,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q55 | A wall that has a grant route names the route | done |
 | Q56 | A need_access line survives delivery | done |
 | Q57 | A plain-question reply keeps the findings and limits all the way to delivery | done |
+| Q58 | A question about a named file uses the version sent, and conflicting copies do not ship | done |

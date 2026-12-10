@@ -3363,3 +3363,57 @@ def test_a_bare_followup_is_answered_from_the_conversation(tmp_path):
     assert "settled on the 7am flight" in sent, sent
     assert "which city" not in sent.lower(), sent
     srv.stop()
+
+
+def test_named_question_reads_the_delivered_revision_not_a_same_name_copy(tmp_path):
+    from solus.agent import _premise_correction
+
+    app, srv = make_app(tmp_path, {})
+    try:
+        name = "shopping.txt"
+        old = tmp_path / name
+        old.write_text("milk\neggs\nbread\napples\n")
+        prev = app.store.task_create("Shopping list", "Make a text file shopping.txt")
+        revised = tmp_path / "out" / f"w{prev}" / name
+        revised.parent.mkdir(parents=True)
+        revised.write_text("milk\neggs and butter\nbread\n")
+        app.store.task_finish(prev, "done", "Revised the shopping list.", [str(revised)])
+        run(app._deliver({"task_id": prev, "ok": True, "text": "Revised the shopping list.",
+                          "files": [str(revised)]}))
+        assert ("doc", str(revised)) in app.tg.sent
+        ask = "Earlier you said shopping.txt had four lines. Why did you change it?"
+        tid = app.store.task_create("Line count", ask)
+        path = app._named_question_file(tid, ask)
+        assert path == str(revised)
+        corrected, _ = _premise_correction(ask, str(tmp_path), path=path)
+        assert "holds 3 lines, not 4" in corrected
+        assert "eggs and butter" in revised.read_text()
+        assert "apples" in old.read_text()
+        revised.unlink()
+        path = app._named_question_file(tid, ask)
+        assert path == ""
+        assert _premise_correction(ask, str(tmp_path), path=path) is None
+    finally:
+        srv.stop()
+
+
+def test_single_named_delivery_holds_two_disagreeing_copies(tmp_path):
+    app, srv = make_app(tmp_path, {})
+    try:
+        tid = app.store.task_create("Shopping list", "Make a text file shopping.txt")
+        base = tmp_path / "out" / f"w{tid}"
+        files = [base / side / "shopping.txt" for side in ("one", "two")]
+        for i, p in enumerate(files):
+            p.parent.mkdir(parents=True)
+            p.write_text(f"Shopping list version {i}\n")
+        paths = [str(p) for p in files]
+        app.store.task_finish(tid, "done", "I wrote the shopping list.", paths)
+        run(app._deliver({"task_id": tid, "ok": True,
+                          "text": "I wrote the shopping list.", "files": paths}))
+        assert not [p for kind, p in app.tg.sent if kind == "doc"]
+        assert any("different copies of shopping.txt" in t.lower()
+                   for kind, t in app.tg.sent if kind == "text"), app.tg.sent
+        row = app.store.db.execute("SELECT files FROM tasks WHERE id=?", (tid,)).fetchone()
+        assert row["files"] == "[]", row["files"]
+    finally:
+        srv.stop()

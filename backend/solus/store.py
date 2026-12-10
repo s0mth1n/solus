@@ -4014,7 +4014,8 @@ class Store:
         self.db.commit()
 
     def task_mark_delivered(self, task_id: int,
-                            files: list | None = None) -> None:
+                            files: list | None = None, *,
+                            index_files: bool = False) -> None:
         """Mark a task delivered, and write the files that actually went out
         in the same statement.
 
@@ -4030,6 +4031,17 @@ class Store:
             self.db.execute(
                 "UPDATE tasks SET delivered=1, files=? WHERE id=?",
                 (json.dumps(list(files)), task_id))
+        if index_files and files:
+            by_name = {}
+            for path in files:
+                name = os.path.basename(path)
+                by_name[name] = "" if name in by_name else path
+            self.db.executemany(
+                "INSERT INTO kv(k,v) VALUES(?,?) "
+                "ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                [(f"last_sent_file:{name}", json.dumps([task_id, path]))
+                 for name, path in by_name.items()],
+            )
         self.db.commit()
 
     def tasks_undelivered(self, now: float) -> list:

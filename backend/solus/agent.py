@@ -3643,33 +3643,24 @@ class Solus:
                 # message rather than dropped or sent again (live 12-09:
                 # two pune-delhi pdfs 38 seconds apart; and a second worker
                 # finding a cheaper fare must not vanish)
-                await self._fold_later_result(origin0, res)
+                folded = await self._fold_later_result(origin0, res)
                 try:
-                    self.store.task_mark_delivered(res.get("task_id"))
+                    self.store.task_mark_delivered(res.get("task_id"), folded)
                 except Exception:
                     pass
                 if tok is not None:
                     _TURN_HIST.reset(tok)
                 return
         try:
-            await self._deliver_inner(res)
-            # the row and the delivery are written from one place: what went
-            # out is what the row says went out (live 12-10, a delivered file
-            # with the row reading failed, delivered 1, files [])
-            if res.get("task_id"):
-                try:
-                    self.store.task_mark_delivered(
-                        res.get("task_id"), res.get("files") or [])
-                except Exception:
-                    pass
+            delivered_ok = await self._deliver_inner(res)
             if origin0 is not None:
                 # this message is now answered: a later turn can tell it has
                 # overtaken it
                 self._note_answered(origin0)
                 # the record the next worker's result is judged against
-                self.store.kv_set(
-                    f"ask_delivered:{origin0}",
-                    f"{res.get('task_id')}:{'ok' if res.get('ok') else 'fail'}")
+                verdict = "ok" if res.get("ok") and delivered_ok is not False else "fail"
+                self.store.kv_set(f"ask_delivered:{origin0}",
+                                  f"{res.get('task_id')}:{verdict}")
         finally:
             try:
                 self._close_turn_if_done(
@@ -3679,7 +3670,7 @@ class Solus:
             if tok is not None:
                 _TURN_HIST.reset(tok)
 
-    async def _fold_later_result(self, origin, res: dict) -> None:
+    async def _fold_later_result(self, origin, res: dict) -> list:
         """Compare, never discard: if the later result carries a figure the
         delivered message does not, one short line naming it is appended to
         that same message. Two workers phrasing the same fare differently
@@ -3698,7 +3689,7 @@ class Solus:
                    files=len(res.get("files") or []))
         mid = rec.get("mid")
         if not new or not mid:
-            return
+            return []
         line = ("Also found on a second look: "
                 + ", ".join(_as_shown(f) for f in new[:4]) + ".")
         try:
@@ -3713,7 +3704,8 @@ class Solus:
                   if p and os.path.exists(p)]
         if _files:
             self.trace("fold_files_sent", origin=origin, n=len(_files))
-            await self._deliver_files(_files, origin)
+            return await self._deliver_files(_files, origin)
+        return []
 
     def _document_from_answer(self, tid, title: str, res: dict) -> str:
         """A document built from the answer the turn already produced, for
@@ -3883,6 +3875,20 @@ class Solus:
                     self.trace("txt_delivered_as_written", id=tid,
                                name=os.path.basename(_real)[:40])
                     break
+        named = _FILE_IN_ASK.findall(ask)
+        if len(set(named)) == 1 and not _MULTI_FILES.search(ask):
+            name = named[0]
+            copies = [p for p in kept if os.path.basename(p) == name]
+            if len(copies) > 1:
+                unique = {}
+                for path in copies:
+                    unique.setdefault(_sha_of(path) or path, path)
+                if len(unique) == 1:
+                    kept = [p for p in kept if p not in copies or p == copies[0]]
+                else:
+                    res["ambiguous_artifact"] = name
+                    kept = []
+                    self.trace("same_name_artifacts_held", id=tid, n=len(copies))
         if pdfask and len(kept) > 1:
             # one request, one deliverable: a working note, a findings.txt
             # or an intermediate prose file beside the document is input
@@ -3913,7 +3919,7 @@ class Solus:
                    delivered=[os.path.basename(p) for p in kept][:8],
                    dropped=[n for n, _w in dropped][:8],
                    why=[w for _n, w in dropped][:8])
-        if pdfask and not kept and res.get("ok"):
+        if pdfask and not kept and res.get("ok") and not res.get("ambiguous_artifact"):
             # he asked for a document and none exists: build it from the
             # answer he is about to read rather than delivering an apology
             # with nothing attached (live 12-09: registered 0 on 1 of 3
@@ -3942,7 +3948,7 @@ class Solus:
         except Exception:
             pass
 
-    async def _deliver_inner(self, res: dict) -> None:
+    async def _deliver_inner(self, res: dict) -> bool | None:
         tid = res.get("task_id")
         origin = self._origin(tid)
         # the disk is the source of truth at the moment of delivery: a file
@@ -3956,7 +3962,17 @@ class Solus:
             # one assembly point decides a done turn's files, whichever
             # path produced them: the registered list, the disk scan, the
             # internal filter and the stub check all happen here once
-            res = dict(res, files=self._assemble_deliverables(tid, res))
+            res = dict(res)
+            res["files"] = self._assemble_deliverables(tid, res)
+            name = res.get("ambiguous_artifact")
+            if name:
+                line = (f"This run produced different copies of {name}. "
+                        "I couldn't tell which was the result, so I didn't send them.")
+                await self.tg.send(line, reply_to=origin)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                self._react_pick(origin, reacts.FAILED, failure=True)
+                self.store.task_mark_delivered(tid, [])
+                return False
             # one record of what he was told: if the run already said there
             # is nothing to give, no document goes out after it
             _files0 = res.get("files") or []
@@ -3986,7 +4002,7 @@ class Solus:
         if tid and res.get("ok") and self.store.kv_get(f"task_silent:{tid}"):
             # a schedule set to silent: the result is in its run history
             # (/runs <id>); only a failure reaches the chat
-            self.store.task_mark_delivered(tid)
+            self.store.task_mark_delivered(tid, [])
             self.trace("schedule_silent_delivery", id=tid)
             return
         if not res["ok"]:
@@ -3999,7 +4015,7 @@ class Solus:
                 await self.tg.send(_line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 if tid:
-                    self.store.task_mark_delivered(tid)
+                    self.store.task_mark_delivered(tid, [])
                 self.trace("say_as_is", id=tid, chars=len(_line))
                 return
             _shrug = _referent_shrug(str(res.get("text") or ""))
@@ -4013,7 +4029,7 @@ class Solus:
                 await self.tg.send(_q, reply_to=origin)
                 self._react_pick(origin, reacts.UNCLEAR)
                 if tid:
-                    self.store.task_mark_delivered(tid)
+                    self.store.task_mark_delivered(tid, [])
                 return
             _br = (self.store.db.execute(
                 "SELECT status FROM tasks WHERE id=?", (tid,)).fetchone()
@@ -4032,7 +4048,7 @@ class Solus:
                     self.trace("blocked_files_held", id=tid,
                                n=len(res["files"]))
                 if tid:
-                    self.store.task_mark_delivered(tid)
+                    self.store.task_mark_delivered(tid, [])
                 return
             if tid and origin and self.store.kv_get(f"ask_said:{origin}"):
                 # one ask, one message: this ask has already been answered,
@@ -4041,7 +4057,7 @@ class Solus:
                 # 49 seconds after the answer that had already shipped.
                 self.trace("late_failure_suppressed", id=tid,
                            len=len(str(res.get("text") or "")))
-                self.store.task_mark_delivered(tid)
+                self.store.task_mark_delivered(tid, [])
                 return
             _stop_said = ""
             if tid:
@@ -4093,6 +4109,7 @@ class Solus:
                     reason = f"{reason}. Its last step said: {_out}"
             partial = [p for p in _unique_files(res.get("files") or [])
                        if p and os.path.exists(p)]
+            sent_files = []
             if partial:
                 # the true state: stopped early, but this much exists
                 # (SB-7: a "failed" line that quotes a done-claim)
@@ -4103,7 +4120,7 @@ class Solus:
                     "That one stopped before it finished - this much "
                     "came out of it." + _why, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                await self._deliver_files(partial, origin)
+                sent_files = await self._deliver_files(partial, origin)
             else:
                 if _FAIL_DONE_CLAIM.search(reason):
                     # a claim with nothing behind it is dropped, never
@@ -4172,7 +4189,7 @@ class Solus:
                                        reply_to=origin)
                     self._react_pick(origin, reacts.FAILED, failure=True)
             if tid:
-                self.store.task_mark_delivered(tid)
+                self.store.task_mark_delivered(tid, sent_files)
             return
         # a composed result is delivered as written: it was cut to its first
         # sentence here, mid-flow, with none of the data it carried (live
@@ -4465,7 +4482,7 @@ class Solus:
                        len=len(line or ""))
         for _p in files:
             self._ground_deliverable(_p, tid)
-        await self._deliver_files(files, origin)
+        sent_files = await self._deliver_files(files, origin)
         self.trace("deliver_step", id=tid, step="files_done",
                    n=len(files))
         # big finish (delivered files) gets 🎉, a plain finish 💯
@@ -4473,7 +4490,7 @@ class Solus:
         if tid:
             # durable delivery: a crash before this mark means the boot
             # sweep re-delivers the result once
-            self.store.task_mark_delivered(tid)
+            self.store.task_mark_delivered(tid, sent_files, index_files=True)
             self.trace("deliver_step", id=tid, step="marked")
 
     def _back_running_names(self, reply: str) -> str:
@@ -4844,6 +4861,26 @@ class Solus:
             said = ""
         return said or _original_brief(f"{title} {brief}")
 
+    def _named_question_file(self, task_id: int, ask: str):
+        """Resolve a bare filename from delivery provenance, not a scan.
+
+        Return an empty path for a known delivery whose file is now missing,
+        so a stale copy at the data root cannot stand in for that version.
+        """
+        names = set(_FILE_IN_ASK.findall(ask or ""))
+        if len(names) != 1:
+            return None
+        name = next(iter(names))
+        record = self.store.kv_get(f"last_sent_file:{name}")
+        if record:
+            try:
+                prior, path = json.loads(record)
+                if prior < task_id:
+                    return path if os.path.isfile(path) else ""
+            except (ValueError, TypeError):
+                pass
+        return _ask_artefact(ask, self.cfg.data_dir)
+
     def _ground_deliverable(self, path: str, task_id) -> None:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
@@ -4929,11 +4966,12 @@ class Solus:
             return
         self.trace("deliverable_grounded", id=task_id, notes=len(notes))
 
-    async def _deliver_files(self, paths, reply_to) -> None:
+    async def _deliver_files(self, paths, reply_to) -> list:
         """Send finished files: consecutive photos go as one album (Telegram
         media group), the rest one by one. Anything still downloading or
         oversized gets a plain note instead."""
         album: list[str] = []
+        sent: list[str] = []
 
         async def flush():
             nonlocal album
@@ -4943,7 +4981,10 @@ class Solus:
             try:
                 if len(group) == 1:
                     await self.tg.send_photo(group[0])
-                elif not await self.tg.send_album(group):
+                    sent.extend(group)
+                elif await self.tg.send_album(group):
+                    sent.extend(group)
+                else:
                     self.trace("attach_error", error="album send failed")
                     names = ", ".join(os.path.basename(p) for p in group)
                     await self.tg.send(f"Couldn't attach {names}.")
@@ -4987,6 +5028,7 @@ class Solus:
                 # file (live 12-09)
                 await self.tg.send_document(
                     path, caption=os.path.basename(str(path))[:120])
+                sent.append(path)
                 self.trace("deliver_step", step="attached",
                            name=os.path.basename(str(path))[:40])
             except Exception as e:
@@ -4995,6 +5037,7 @@ class Solus:
                     f"Couldn't attach {os.path.basename(path)}: "
                     f"{_human_error(str(e))}.")
         await flush()
+        return sent
 
     async def _final_size(self, path: str):
         """Size of a finished file, or None while it is still being
@@ -12052,6 +12095,8 @@ class Solus:
             _ask_now = _owner_ask(self.store, task_id, title, brief)
             ctx.owner_ask = _ask_now
             ctx.ask_only = _asks_only(_ask_now)
+            _question_file = (self._named_question_file(task_id, _ask_now)
+                              if ctx.ask_only else None)
             # the artefact the ask names, as it stands before this run: a
             # claim of change is checked against these bytes, never against
             # the reply's own words (REG-253)
@@ -13058,7 +13103,9 @@ class Solus:
             # words become the record and the message
             try:
                 _corr = _premise_correction(
-                    _ask_now, self.cfg.data_dir) if text else None
+                    _ask_now, self.cfg.data_dir,
+                    path=_question_file,
+                ) if text else None
             except Exception:
                 _corr = None
             if _corr:
@@ -18338,7 +18385,7 @@ def _self_count_fix(text: str, files) -> tuple:
     return text[:m.start()] + fixed + text[m.end():], True
 
 
-def _premise_correction(ask: str, base: str):
+def _premise_correction(ask: str, base: str, *, path: str | None = None):
     """A question that restates a count we never delivered is corrected from
     the record, not narrated into a history that fits it.
 
@@ -18360,7 +18407,8 @@ def _premise_correction(ask: str, base: str):
             want = int(raw)
         except ValueError:
             return None
-    path = os.path.join(str(base or ""), name)
+    if path is None:
+        path = os.path.join(str(base or ""), name)
     if not os.path.isfile(path):
         return None
     try:
