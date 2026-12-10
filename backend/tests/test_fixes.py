@@ -14783,6 +14783,7 @@ def test_two_deliveries_a_quarter_hour_apart_still_ask_which_file(tmp_path):
             if r["action"] == "artefact_edit_route"]
     assert rows and "cands=2" in rows[0]["detail"], [dict(r) for r in rows]
     assert "since his last message" in rows[0]["detail"], rows[0]["detail"]
+    assert "by the turn's message id" in rows[0]["detail"], rows[0]["detail"]
 
 
 def test_a_message_between_the_deliveries_leaves_one_file(tmp_path):
@@ -14807,3 +14808,38 @@ def test_a_message_between_the_deliveries_leaves_one_file(tmp_path):
     assert calls, "the pronoun did not reach the edit route"
     assert "/tmp/letter.pdf" in calls[0][1], calls[0][1]
     assert "/tmp/market.pdf" not in calls[0][1], calls[0][1]
+
+
+def test_an_ask_already_stored_does_not_move_the_boundary_back(tmp_path):
+    """The boundary is an id, not a string match.
+
+    Some paths have the ask in the messages table before the turn opens. If
+    the boundary is found by skipping a row whose words match the ask, any
+    difference in trimming or whitespace stops the skip and the boundary
+    moves back a turn - and the files from his previous ask then look like
+    they are still in play, which shows up as a sensible-looking question.
+    Comparing ids cannot do that.
+    """
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "make me a market report and a letter for the landlord",
+             now - 3600)
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                "/tmp/market.pdf", now - 2400)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                "/tmp/letter.pdf", now - 1200)
+    _he_said(app, "fix that ", now - 600)      # the ask, already stored
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert calls, "the pronoun did not reach the edit route"
+    assert "/tmp/letter.pdf" in calls[0][1], calls[0][1]
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert not any("Which file should I change" in t for t in texts), texts

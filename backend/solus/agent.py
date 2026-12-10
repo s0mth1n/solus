@@ -6244,10 +6244,10 @@ class Solus:
         # exists for - two files from one ask landing a quarter of an hour
         # apart - so it is only the fallback for a path with no user-message
         # bookkeeping, and the record says which one decided (main 12-10)
-        since = self._last_user_ts(text)
+        since, since_how = self._last_user_ts(text)
         if since is not None:
             near = [c for c in cands if c[2] >= since]
-            how = "since his last message"
+            how = "since his last message, " + since_how
             if not near:
                 near, how = [cands[0]], "nothing since his last message"
         else:
@@ -6265,24 +6265,38 @@ class Solus:
                                for c in near[:3]]}
 
     def _last_user_ts(self, text: str):
-        """When he last spoke before this ask, or None if the store cannot say.
+        """When he last spoke before this ask, and how that was settled.
 
-        The ask itself may already be stored as a user message, so a row with
-        the same words is skipped rather than counted as the boundary.
+        The id the turn captured when it opened is the boundary, so a row the
+        turn stores itself is excluded by id and not by comparing words - a
+        trim difference must never move the boundary back a turn. The word
+        comparison survives only for a path that carries no turn id, and the
+        caller records which of the two decided (main 12-10).
         """
+        row_id = getattr(self, "_turn_user_row", None)
+        if row_id is not None:
+            try:
+                r = self.store.db.execute(
+                    "SELECT ts FROM messages WHERE session=? AND role='user'"
+                    " AND id<=? ORDER BY id DESC LIMIT 1",
+                    (CHAT_SESSION, row_id)).fetchone()
+            except Exception:
+                r = None
+            if r is not None:
+                return float(r["ts"] or 0), "by the turn's message id"
         try:
             rows = self.store.db.execute(
                 "SELECT content, ts FROM messages WHERE session=?"
                 " AND role='user' ORDER BY id DESC LIMIT 12",
                 (CHAT_SESSION,)).fetchall()
         except Exception:
-            return None
+            return None, "no boundary"
         want = (text or "").strip()
         for r in rows:
             if str(r["content"] or "").strip() == want:
                 continue
-            return float(r["ts"] or 0)
-        return None
+            return float(r["ts"] or 0), "by its words, no turn id"
+        return None, "no boundary"
 
     def _record_edit_route(self, ask, edit) -> None:
         """One record row every time the artefact route fires.
@@ -6720,6 +6734,14 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        try:
+            # the boundary for "what was I handed since I last spoke" is the
+            # last user row at the moment the turn opened: the ask this turn
+            # is about to store lands after it, so ids separate them and a
+            # trim difference cannot move the boundary back a turn
+            self._turn_user_row = self.store.last_user_row_id(CHAT_SESSION)
+        except Exception:
+            self._turn_user_row = None
         try:    # newest inbound id: a result for an older ask names its task
             if t and not item.get("callback_id") and item.get("message_id"):
                 self._last_in_mid = int(item["message_id"])
