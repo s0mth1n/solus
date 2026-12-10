@@ -527,6 +527,25 @@ class Solus:
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
         self._front_tasks: set[asyncio.Task] = set()  # live handle() runs
         self._handling: set[asyncio.Task] = set()  # fire-and-forget refs
+        self._claim_by_msg: dict = {}  # reply_to -> what the store took
+        self._last_forget: dict | None = None
+        # one funnel for the words: every branch that answers him calls
+        # tg.send, so the claim guard is installed here rather than at each
+        # branch, which is how a branch added later stays guarded (REG-622)
+        self._tg_send_raw = self.tg.send
+        _raw_send = self._tg_send_raw
+
+        async def _guarded_send(text, reply_to=None, **kw):
+            try:
+                text = self._claim_guard(text, reply_to)
+            except Exception as e:
+                self.trace("claim_guard_failed", err=str(e)[:200])
+            return await _raw_send(text, reply_to=reply_to, **kw)
+
+        try:
+            self.tg.send = _guarded_send
+        except Exception:
+            pass
         self._stopped_tasks: set = set()   # turns the owner stopped
         self._albums: dict[str, list] = {}
         self._album_tasks: dict[str, asyncio.Task] = {}
@@ -5785,6 +5804,34 @@ class Solus:
         self.trace("correction_noted", text=text[:60])
         return True
 
+    async def _memory_prestep(self, q: str, msg_id) -> dict:
+        """The writes a reply is allowed to claim, run on their own so the
+        turn can wait for them before it answers (REG-622). Local work
+        only - the swap and the forget - so this costs no provider call
+        and the answer is composed knowing whether the store changed."""
+        out = {"kind": None, "changed": False, "ok": True, "gone": 0}
+        if _FORGET_CUE.search(q):
+            out["kind"] = "forget"
+            self._last_forget = None
+            try:
+                out["changed"] = bool(await self._forget_from_text(q))
+            except Exception as e:
+                out["ok"] = False
+                self.trace("memory_prestep_failed", err=str(e)[:200])
+            lf = getattr(self, "_last_forget", None) or {}
+            out["ok"] = bool(lf.get("ok", out["ok"]))
+            out["gone"] = int(lf.get("gone", 0))
+            return out
+        if _CORRECTION_CUE.search(q):
+            out["kind"] = "correction"
+            try:
+                out["changed"] = bool(await self._correction_swap(q, msg_id))
+            except Exception as e:
+                self.trace("memory_prestep_failed", err=str(e)[:200])
+            if not out["changed"]:
+                out["ok"] = False
+        return out
+
     async def _forget_from_text(self, q: str) -> bool:
         """A forget he asked for in chat, applied through the same
         forget_now the forget tool calls (REG-620). Returns whether the
@@ -5801,12 +5848,14 @@ class Solus:
         removed = (out or {}).get("removed") or {}
         gone = sum(v for v in removed.values()
                    if isinstance(v, int))
+        self._last_forget = {"topic": topic, "gone": gone,
+                             "ok": bool((out or {}).get("ok"))}
         self.trace("forget_from_text", topic=topic[:60], gone=gone,
                    ok=bool((out or {}).get("ok")))
         return bool(gone)
 
-    async def _auto_remember(self, text: str, msg_id: int | None = None
-                             ) -> None:
+    async def _auto_remember(self, text: str, msg_id: int | None = None,
+                             _pre_done: bool = False) -> None:
         """Index durable facts from the owner's own messages without being
         asked (Instinct-style: memory absorbs, the model does not decide)."""
         q = (text or "").strip()
@@ -5830,7 +5879,8 @@ class Solus:
             # (dogfood C2 12-09: the 7pm never became a row and both live
             # rows kept saying 6pm). Code applies the swap; the
             # extractor still runs for anything else in the message.
-            await self._correction_swap(q, msg_id)
+            if not _pre_done:
+                await self._correction_swap(q, msg_id)
         if _FORGET_CUE.search(q):
             # REG-620: "forget the electrician" reached the extractor, which
             # has no delete verb, so the reply said it was forgotten and the
@@ -5839,7 +5889,8 @@ class Solus:
             # the forget tool calls - one writer, one settle. The
             # extractor is skipped for this message: it would read the
             # same sentence as a fact and write the row straight back.
-            await self._forget_from_text(q)
+            if not _pre_done:
+                await self._forget_from_text(q)
             return
         if not getattr(self, "_ar_draining", False):
             # failed extractions queue up (congested providers dropped
@@ -10162,6 +10213,8 @@ class Solus:
                                _queue: bool = True) -> None:
         self.trace("turn_start", text=text[:80], photo=bool(photo_id),
                    retry=not _queue, msg=reply_to)
+        # a claim recorded for an earlier message must not guard this one
+        self._claim_by_msg.clear()
         if not _queue and reply_to and reply_to in self._origin_task:
             # a retried turn whose message already made a task: reuse it
             self.trace("turn_retry_skipped", origin=reply_to)
@@ -10215,8 +10268,34 @@ class Solus:
                     and (len(text.split()) >= 4 or _correcting
                          or _forgetting) \
                     and not text.startswith("/") and not photo_id:
+                if _correcting or _forgetting:
+                    # REG-622: the reply is composed after this, and it may
+                    # only claim a change the store actually took. The
+                    # local half of the memory step runs here, before the
+                    # answer, so the wording can be held to it; the slow
+                    # extraction half stays in the spawned step.
+                    try:
+                        _pre = await asyncio.wait_for(
+                            self._memory_prestep(text, reply_to),
+                            timeout=float(getattr(
+                                self.cfg, "memory_prestep_cap", 4.0)))
+                    except asyncio.TimeoutError:
+                        _pre = {"kind": "correction" if _correcting
+                                else "forget", "changed": False, "ok": False,
+                                "gone": 0}
+                        self.trace("memory_prestep_cap_hit")
+                    except Exception as e:
+                        _pre = {"kind": "correction" if _correcting
+                                else "forget", "changed": False, "ok": False,
+                                "gone": 0}
+                        self.trace("memory_prestep_failed",
+                                   err=str(e)[:200])
+                    if _pre.get("kind"):
+                        self._claim_by_msg[reply_to] = _pre
                 self._memory_task = self._spawn(
-                    self._auto_remember(text, reply_to))
+                    self._auto_remember(text, reply_to,
+                                        _pre_done=bool(_correcting
+                                                       or _forgetting)))
             elif isinstance(text, str):
                 # a skipped memory step used to leave no trace at all, so a
                 # live turn with no memory event could not be told apart
@@ -12275,12 +12354,49 @@ class Solus:
         silent again (main 12-10).
         """
         try:
+            text = self._claim_guard(text, reply_to)
+        except Exception as e:
+            self.trace("claim_guard_failed", err=str(e)[:200])
+        try:
             if "?" in str(text or ""):
                 self._record_ask(text, reply_to, path, asked=False,
                                  reacted=False)
         except Exception:
             pass
         return await self.tg.send(text, reply_to=reply_to, **kw)
+
+    def _claim_guard(self, text, reply_to):
+        """REG-622: a reply may only claim the store changed if the write
+        committed. The claim was true of the model's intention and false of
+        the store, and nothing checked the two against each other. The
+        turn records what the local memory step actually did for this
+        message; this reads it back before the words go out, and where the
+        claim is unbacked it is replaced rather than left standing."""
+        try:
+            claim = self._claim_by_msg.get(reply_to)
+        except Exception:
+            return text
+        if not claim or claim.get("changed"):
+            return text
+        body = str(text or "")
+        if claim.get("kind") == "forget":
+            line = ("There was nothing in memory on that to delete."
+                    if claim.get("ok") and not claim.get("gone")
+                    else "That did not delete on my side - it is still in "
+                         "memory.")
+        else:
+            line = ("That change did not save on my side - memory still "
+                    "holds the old version.")
+        if not _CLAIM_SAID.search(body):
+            # nothing was claimed, so there is nothing to take back; the
+            # line is only owed to a reply that says it changed something
+            return text
+        keep = [x for x in re.split(r"(?<=[.!?])\s+", body)
+                if x.strip() and not _CLAIM_SAID.search(x)]
+        self.trace("claim_guard_rewrote", kind=claim.get("kind"),
+                   kept=len(keep))
+        rest = " ".join(x.strip() for x in keep).strip()
+        return (rest + "\n\n" + line).strip() if rest else line
 
     def _time_rule(self) -> dict:
         """The owner's stored time-format rule, read before the clock line.
@@ -23088,6 +23204,11 @@ _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"
     r"that'?s wrong|it'?s actually)\b")
+
+
+_CLAIM_SAID = re.compile(
+    r"(?i)\b(?:updated|changed|corrected|saved|stored|remembered|"
+    r"forgotten|deleted|removed|erased|superseded|is now|now says)\b")
 
 
 _FORGET_CUE = re.compile(

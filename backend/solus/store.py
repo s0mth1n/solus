@@ -1549,11 +1549,21 @@ class Store:
             text = _dates.annotate(text, _day)
         except Exception:
             pass
-        if source != "app" and self._tombstoned(text):
-            return None               # the owner told us to forget this
         trust = trust or self._TRUST_OF.get(source or "", "agent")
         if trust not in ("owner", "agent", "web", "peer"):
             trust = "agent"
+        if trust != "owner" and self._tombstoned(text):
+            # a passive source may not resurrect a fact he told us to
+            # forget: a summary, a consolidate pass, a worker, a web page.
+            # His own statement is different - it is a new instruction and
+            # it wins, so the tombstone is lifted rather than kept and the
+            # fact is live again (main, 12-11: a false refusal, not a
+            # privacy feature).
+            return None
+        if trust == "owner" and self._tombstoned(text):
+            # he is stating the fact again: his instruction wins over the
+            # earlier forget, and the topic stops being refused
+            self._tombstone_lift(text)
         if trust != "owner" and looks_injection(text):
             # unprompted paths (auto-extract, dream, consolidate, worker)
             # never store instruction-shaped text; an owner-dictated
@@ -2656,6 +2666,28 @@ class Store:
         items.append({"id": _sec.token_hex(4), "words": words,
                       "label": (topic or "")[:60], "ts": time.time()})
         self._tombstones_save(items)
+
+    def _tombstone_lift(self, text: str) -> int:
+        """Lift the tombstones a statement covers: his own words bring a
+        forgotten fact back, so a later passive learn of it is not refused
+        by a tombstone he has already overridden."""
+        norm = self._norm_text(text)
+        have = set(norm.split())
+        items = self._tombstones_load()
+        keep, lifted = [], 0
+        for t in items:
+            if t.get("text") is not None and t["text"] == norm:
+                lifted += 1
+                continue
+            w = t.get("words")
+            if w and all(x in have for x in w):
+                lifted += 1
+                continue
+            keep.append(t)
+        if lifted:
+            self._tombstones_save(keep)
+            self.audit_add("owner", "tombstone_lift", text[:80])
+        return lifted
 
     def _tombstoned(self, text: str) -> bool:
         norm = self._norm_text(text)

@@ -6146,6 +6146,102 @@ def test_auto_remember_drops_invented_and_secret_facts(tmp_path):
     assert saved == ["lives in Pune"]
 
 
+def test_a_reply_never_claims_a_change_the_store_did_not_take(tmp_path):
+    """REG-622: the reply said "Updated - ... 5pm" while the store still
+    held 4pm. The claim was true of the model's intention and false of the
+    store, and nothing compared the two. The write is forced to fail here
+    and the delivered words are read back, because a guard that only
+    checks the store would pass while the lie still went out."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "Updated - the electrician is coming at 5pm."}]})
+    app.cfg.auto_memory = True
+    app.store.remember("fact", "the electrician is coming at 4pm",
+                       source="chat")
+
+    async def extract(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def dead_swap(q, mid):
+        return False
+
+    app._correction_swap = dead_swap
+
+    async def go():
+        await app._front_turn("no wait, 5pm", None, 1)
+    run(go())
+    said = [b for k, b in app.tg.sent if k == "text"][-1]
+    assert "updated" not in said.lower(), said
+    assert "did not save" in said.lower(), said
+    # and the store read back: nothing was written, so nothing to hide
+    rows = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert any("4pm" in t for t in rows), rows
+    srv.stop()
+
+
+def test_the_claim_stands_when_the_write_did_commit(tmp_path):
+    """The other side of REG-622: a guard that always softens the wording
+    would pass the test above and make every real change read as a
+    failure. Here the write commits, the claim stays, and the store read
+    back agrees with it."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "Updated - the electrician is coming at 5pm."}]})
+    app.cfg.auto_memory = True
+    app.store.remember("fact", "the electrician is coming at 4pm",
+                       source="chat")
+
+    async def extract(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("no wait, 5pm", None, 1)
+    run(go())
+    said = [b for k, b in app.tg.sent if k == "text"][-1]
+    assert "updated" in said.lower(), said
+    assert "did not save" not in said.lower(), said
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert any("5pm" in t for t in live), live
+    srv.stop()
+
+
+def test_a_forgotten_fact_returns_when_he_states_it_again(tmp_path):
+    """REG-621: the tombstone refused every re-learn, including his own. If
+    he forgets the dentist appointment and later says "my dentist
+    appointment is on tuesday", that is his instruction and it wins. A
+    summary or a consolidate pass still must not resurrect a forgotten
+    fact - both sides are pinned here, because the cheap way to pass the
+    first half is to delete the tombstone entirely."""
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    st.remember("fact", "the dentist appointment is on tuesday", source="chat")
+    st.forget_now("dentist appointment")
+    assert not [r["text"] for r in st.db.execute("SELECT text FROM memory")]
+    # passive source: refused, still forgotten
+    assert st.remember("fact", "the dentist appointment is on tuesday",
+                       source="consolidate") is None
+    assert not [r["text"] for r in st.db.execute("SELECT text FROM memory")]
+    # his own statement: comes back
+    assert st.remember("fact", "the dentist appointment is on wednesday",
+                       source="chat")
+    live = [r["text"] for r in st.db.execute("SELECT text FROM memory")]
+    assert any("wednesday" in t for t in live), live
+    # the same wording he used before the forget also comes back
+    st.forget_now("dentist appointment")
+    assert st.remember("fact", "the dentist appointment is on wednesday",
+                       source="chat")
+    assert [r["text"] for r in st.db.execute("SELECT text FROM memory")]
+    # and the tombstone still does its real job on a different topic
+    st.remember("fact", "the car service is booked for friday", source="chat")
+    st.forget_now("car service")
+    assert st.remember("fact", "the car service is booked for friday",
+                       source="consolidate") is None
+
+
 def test_forget_in_chat_actually_deletes_and_dont_forget_does_not(tmp_path):
     """REG-620: "forget that the electrician is coming at 4pm" got
     "Forgotten." and the row stayed. The extractor has no delete verb, so
