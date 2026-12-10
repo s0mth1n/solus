@@ -6178,6 +6178,31 @@ def test_a_correction_survives_the_extractor_writing_the_same_sentence(tmp_path)
     srv.stop()
 
 
+def test_a_late_write_from_an_earlier_turn_cannot_retire_a_later_row(tmp_path):
+    """REG-624: the memory step lands 13 to 29 seconds after its reply, so
+    a write derived from turn 1 arrives after turn 2 has already corrected
+    it and superseded the correction. Arrival time decided the truth. The
+    turn's message id is the order, and a write from an older message may
+    not retire a row from a newer one."""
+    from solus.store import Store
+    st = Store(str(tmp_path))
+    later = st.remember("fact", "the delhi flight is on tuesday",
+                        source="chat", source_message_id=2)
+    earlier = st.remember("fact", "the delhi flight is on monday",
+                          source="chat", source_message_id=1)
+    assert st.supersede(later, earlier) is False, "out-of-order supersede ran"
+    live = [r["text"] for r in st.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert any("tuesday" in t for t in live), live
+    # in turn order it still works
+    third = st.remember("fact", "the delhi flight is on friday",
+                        source="chat", source_message_id=3)
+    assert st.supersede(later, third) is True
+    live2 = [r["text"] for r in st.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert not any("tuesday" in t for t in live2), live2
+
+
 MERGED_TWO_FACTS = ("fact: my delhi flight is on monday 14 dec and "
                     "my pune flight is on friday 18 dec")
 

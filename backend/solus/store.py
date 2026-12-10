@@ -2099,6 +2099,19 @@ class Store:
                                   (int(new_id),)).fetchone()
             if row:
                 vt = row["ts"]
+            # REG-624: arrival time is not turn order. A write derived from
+            # an earlier message must never retire a row derived from a
+            # later one, or a memory step that lands late overturns the
+            # correction he made after it.
+            pair = {r["id"]: r["source_message_id"] for r in self.db.execute(
+                "SELECT id, source_message_id FROM memory WHERE id IN (?,?)",
+                (int(old_id), int(new_id))).fetchall()}
+            _o, _n = pair.get(int(old_id)), pair.get(int(new_id))
+            if _o and _n and int(_n) < int(_o):
+                self.audit_add("model", "supersede_out_of_order",
+                               f"old={old_id} new={new_id} "
+                               f"msg={_n} after {_o}")
+                return False
         old = self.db.execute("SELECT text FROM memory WHERE id=?",
                               (int(old_id),)).fetchone()
         cur = self.db.execute(
