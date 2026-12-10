@@ -73,13 +73,29 @@ def test_a_marker_on_a_stable_or_record_answer_is_a_false_flag():
 
 
 def test_a_fetch_that_changed_nothing_is_waste_not_failure():
-    events = _turn("diesel rate", live=True, retrieved=True)   # no state
-    items = [{"ask": "diesel rate", "class": "L", "band": "intraday"}]
+    # the run records a state somewhere, so a retrieving turn with none of
+    # its own is a fetch that went unused
+    events = (_turn("diesel rate", live=True, retrieved=True)   # no state
+              + _turn("gold per gram today", live=True, states=["quoted"]))
+    items = [{"ask": "diesel rate", "class": "L", "band": "intraday"},
+             {"ask": "gold per gram today", "class": "L", "band": "intraday"}]
     res = lm.score(events, items)
-    assert res["retrieval_recall_l"] == 1.0
+    assert res["states_recorded"] is True
+    assert res["retrieval_recall_l"] == 0.5      # one of the two fetched
     assert res["retrieval_precision"] == 0.0
     # it did retrieve, so it is not a silent assertion; it is wasted work
     assert res["silent_assertions"] == 0
+
+
+def test_precision_is_unmeasurable_when_the_run_records_no_state_at_all():
+    """A run whose replies record no state cannot show whether a fetch was
+    used, so the reading is "no evidence", never "wasted"."""
+    events = _turn("diesel rate", live=True, retrieved=True)
+    items = [{"ask": "diesel rate", "class": "L", "band": "intraday"}]
+    res = lm.score(events, items)
+    assert res["states_recorded"] is False
+    assert res["retrieval_precision"] is None
+    assert "no evidence either way" in lm.report(res)
 
 
 def test_the_report_prints_counts_beside_every_rate():

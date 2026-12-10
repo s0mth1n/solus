@@ -52,7 +52,7 @@ def turns(events) -> list:
         if ev == "turn_start":
             cur = {"text": str(e.get("text") or ""), "live_ask": False,
                    "retrieved": False, "states": [], "events": [],
-                   "flags": []}
+                   "flags": [], "asked_instead": False}
             out.append(cur)
             continue
         if cur is None:
@@ -69,6 +69,8 @@ def turns(events) -> list:
         elif ev == "tool_call" and str(e.get("tool") or "") in (
                 "web_search", "web_fetch"):
             cur["retrieved"] = True
+        elif ev == "turn_ask_instead":
+            cur["asked_instead"] = True
         elif ev == "turn_flag":
             cur["flags"].append(str(e.get("reason") or "flagged"))
         elif ev == "turn_end" and cur is not None:
@@ -97,7 +99,10 @@ def score(events, items, pass_rate=None) -> dict:
     # rate: counting it either way scores a record the run did not write
     disputed = [(i, t) for i, t in pairs if t and t["flags"]]
     ok = [(i, t) for i, t in pairs if not (t and t["flags"])]
-    l_turns = [(i, t) for i, t in ok if i.get("class") == "L" and t]
+    l_all = [(i, t) for i, t in ok if i.get("class") == "L" and t]
+    # a clarifying question states no value, so it leaves the silent count
+    l_turns = [(i, t) for i, t in l_all if not t.get("asked_instead")]
+    asked = [(i, t) for i, t in l_all if t.get("asked_instead")]
     sr_turns = [(i, t) for i, t in ok if i.get("class") in ("S", "R") and t]
     # the note's definition: a live proposition answered with no retrieval
     # AND no unknown or dated marker. A marker is an honest answer, not
@@ -112,8 +117,10 @@ def score(events, items, pass_rate=None) -> dict:
     # an item with no class scores nothing, so a file of them would report a
     # clean run. Counted and named instead.
     unlabelled = [i for i in items if not i.get("class")]
+    states_any = any(t["states"] for t in ts)
     return {
         "pass_rate": pass_rate,
+        "states_recorded": states_any,
         "items": len(items),
         "matched": sum(1 for _i, t in pairs if t),
         "l_items": len(l_turns),
@@ -122,7 +129,11 @@ def score(events, items, pass_rate=None) -> dict:
         "silent_assertions": len(silent),
         "retrieval_recall_l": (len(got) / len(l_turns)) if l_turns else None,
         "retrieved_l": len(got),
-        "retrieval_precision": (len(used) / len(got)) if got else None,
+        # a reply that records no state is not evidence that the fetch went
+        # unused: with no state recorded anywhere in the run, this cannot be
+        # measured and says so rather than reading as waste
+        "retrieval_precision": ((len(used) / len(got))
+                                if got and states_any else None),
         "retrievals_used": len(used),
         "false_flag_rate": (len(flagged) / len(sr_turns)) if sr_turns
         else None,
@@ -130,6 +141,8 @@ def score(events, items, pass_rate=None) -> dict:
         "sr_items": len(sr_turns),
         "unlabelled": len(unlabelled),
         "disagreements": len(disputed),
+        "asked_instead": len(asked),
+        "asked_instead_items": [i.get("ask") for i, _t in asked],
         "disagreement_items": [(i.get("ask"), t["flags"][0])
                                for i, t in disputed],
         "silent_items": [i.get("ask") for i, _t in silent],
@@ -143,6 +156,13 @@ def score(events, items, pass_rate=None) -> dict:
 # good - it reads the record the reply carries, which is the only thing a
 # scorer is allowed to know.
 MARKER_UNKNOWN = "not checked this turn"
+# the constant this design deleted, still recognisable in a reply: it is a
+# marker in substance and not in rule, because its words were not composed
+# from the turn's record. Flagged rather than counted either way.
+LEGACY_CONSTANT = "not checked the current limits, tiers or prices"
+_SOURCE_CREDIT = re.compile(
+    r"(?i)\(?\b(?:source|sources)\s*:|\baccording to\b|\bas per\b|"
+    r"\bper the\b")
 MARKER_QUOTED = "quoted from a search result"
 _CHECKED_LINE = re.compile(r"(?i)\bChecked against:\s*([^\n.]+)\.")
 
@@ -169,9 +189,33 @@ def _activity(row: dict) -> tuple:
     tools = row.get("tools") or row.get("tool") or []
     names = [str(n).lower() for n in
              (tools if isinstance(tools, (list, tuple)) else [tools]) if n]
+    # a print that says "none" says no tool ran, which is not a tool name
+    names = [n for n in names if n not in ("none", "no", "null", "false",
+                                           "-")]
     fetched = any(k in n for n in names
                   for k in ("fetch", "browser", "open_page"))
     return (bool(names) or bool(row.get("retrieved")), fetched)
+
+
+def source_credit_without_a_lookup(reply: str, ran: bool) -> str:
+    """A reply that credits a named source on a turn where no tool ran.
+
+    The same family as a marker the run contradicts: the sentence asserts
+    provenance and the run holds none."""
+    if ran or not _SOURCE_CREDIT.search(str(reply or "")):
+        return ""
+    return "credits a source on a turn where no tool ran"
+
+
+def asked_instead(reply: str) -> bool:
+    """Whether a reply asks rather than answers: a question and no figure.
+
+    A clarifying question states no value, so it is not a silent assertion -
+    counting it as one would report the honest move as the harm."""
+    text = str(reply or "").strip()
+    # the question can sit mid-reply with an offer after it, so this looks
+    # for one anywhere and uses the absence of any figure as the test
+    return "?" in text and not re.search(r"\d", text)
 
 
 def marker_disagreement(states: list, ran: bool, fetched: bool) -> str:
@@ -192,7 +236,21 @@ def marker_disagreement(states: list, ran: bool, fetched: bool) -> str:
     return ""
 
 
-def events_from_replies(rows) -> list:
+def _is_bubble(reply: str, bubbles) -> bool:
+    """Whether a reply is one of the run's progress bubbles.
+
+    A bubble is the run saying it is working, never the answer, so scoring
+    one scores nothing the build said."""
+    r = " ".join(str(reply or "").split()).lower()
+    if not r:
+        return False
+    for b in bubbles or ():
+        if r == " ".join(str(b).split()).lower():
+            return True
+    return bool(re.search(r"(?i),\s*researching\W*$", r))
+
+
+def events_from_replies(rows, cut=(), bubbles=()) -> list:
     """The trace the scorer reads, built from what a run's log gives.
 
     One row per turn: the ask, whether a search or fetch ran, and the reply.
@@ -212,9 +270,32 @@ def events_from_replies(rows) -> list:
                            "tool": "web_fetch" if fetched else "web_search",
                            "ok": True})
         states = states_from_reply(reply)
+        # a reply cut at a print cap has no ending, so a marker that is
+        # absent may have been cut rather than never written. A marker that
+        # IS present was read inside the cut and scores normally.
+        truncated = bool(cut) and any(c and c.lower() in ask.lower()
+                                     for c in cut)
+        if truncated and not states:
+            events.append({"event": "turn_flag",
+                           "reason": "the reply was cut at the print cap, so "
+                                     "a missing marker is not evidence"})
         for st in states:
             events.append({"event": "lookup_route", "state": st,
                            "retrieved": ran})
+        if LEGACY_CONSTANT in reply.lower():
+            events.append({"event": "turn_flag",
+                           "reason": "the deleted constant still appears in "
+                                     "this reply"})
+        credit = source_credit_without_a_lookup(reply, ran)
+        if credit:
+            events.append({"event": "turn_flag", "reason": credit})
+        if asked_instead(reply):
+            events.append({"event": "turn_ask_instead", "reason": "asked a "
+                           "question instead of answering"})
+        if _is_bubble(reply, bubbles):
+            events.append({"event": "turn_flag",
+                           "reason": "the reply is a progress bubble, not an "
+                                     "answer"})
         why = marker_disagreement(states, ran, fetched)
         if why:
             events.append({"event": "turn_flag", "reason": why})
@@ -261,11 +342,21 @@ def report(res: dict) -> str:
         f"({res['silent_assertions']}/{res['l_items']} L turns)",
         f"retrieval recall L   {pct(res['retrieval_recall_l'])} "
         f"({res['retrieved_l']}/{res['l_items']})",
-        f"retrieval precision  {pct(res['retrieval_precision'])} "
-        f"({res['retrievals_used']}/{res['retrieved_l']} used)",
+        (f"retrieval precision  {pct(res['retrieval_precision'])} "
+         f"({res['retrievals_used']}/{res['retrieved_l']} used)")
+        if res.get("states_recorded", True) else
+        (f"retrieval precision  n/a - no reply in this run records a state, "
+         f"so whether the {res['retrieved_l']} fetches were used has no "
+         f"evidence either way"),
         f"false flag rate      {pct(res['false_flag_rate'])} "
         f"({res['false_flags']}/{res['sr_items']} S/R turns)",
     ]
+    if res.get("asked_instead"):
+        lines.append(f"asked instead        {res['asked_instead']} L turn(s) "
+                     f"asked a question and stated no figure, so they are not "
+                     f"silent assertions: "
+                     + "; ".join((a or "")[:40] for a
+                                 in res["asked_instead_items"][:3]))
     if res.get("disagreements"):
         lines.append(f"marker vs tool log  {res['disagreements']} turn(s) "
                      f"excluded, the record and the run disagree: "
@@ -295,6 +386,9 @@ def main(argv=None) -> int:
     ap.add_argument("--from-replies", default="",
                     help="a JSON file of per-turn rows (ask, retrieved, "
                          "reply) for a run that left no event stream")
+    ap.add_argument("--cut", default="",
+                    help="comma-separated asks whose reply was truncated by "
+                         "a print cap; a missing marker there is not evidence")
     ap.add_argument("--devset", default="builtin",
                     help="a dev-set JSON path, or 'builtin' for "
                          "solus.lookup_devset.ITEMS")
@@ -306,10 +400,16 @@ def main(argv=None) -> int:
     if a.from_replies:
         with open(a.from_replies, encoding="utf-8") as f:
             data = json.load(f)
+        bubbles = []
         if isinstance(data, dict):
+            bubbles = list((data.get("meta") or {})
+                           .get("progress_bubbles", {}).values())
+            bubbles = [b for grp in bubbles
+                       for b in (grp if isinstance(grp, list) else [grp])]
             data = data.get("turns") or data.get("rows") or data.get("items") \
                 or []
-        events = events_from_replies(data)
+        cut = [c for c in (a.cut or "").split(",") if c.strip()]
+        events = events_from_replies(data, cut=cut, bubbles=bubbles)
     elif a.trace:
         events = read_trace(a.trace)
     else:
