@@ -7400,7 +7400,7 @@ class Solus:
                     f"{_record_of(self.store, _row_id(prev), prev['result'])[:500]}"
                     if prev else ""))
         title = best["title"] if best["title"].endswith("(revised)") \
-            else f"{best['title'][:50]} (revised)"
+            else f"{_title_cut(best['title'], 50)} (revised)"
         await self.delegate(title, brief, origin=msg_id)
         self.store.add_message(CHAT_SESSION, "user", text)
         self._react_pick(msg_id, reacts.work_group(title))
@@ -8297,10 +8297,11 @@ class Solus:
                      "else in it stays as it is. If that file is not there, "
                      "say so and stop: do not create it and do not write a "
                      "replacement.")
-            _base = (str(_row["title"]) if _row is not None
-                     else os.path.basename(str(_path)))
-            _title = (_base if _base.endswith("(revised)")
-                      else _base[:50] + " (revised)")
+            # the title is the ask's own words (live 12-10, REG-268): an
+            # edit ask that names its file and its change brings its own
+            # subject, so the previous task's title is not carried into it
+            _title = (_clean_title(text)
+                      or os.path.basename(str(_path)))
             try:
                 await self.delegate(_title, brief, origin=mid,
                                     seed=(str(_path), _copy, text),
@@ -20367,6 +20368,11 @@ def _named_hits(text: str, row) -> tuple[int, int]:
     return len([n for n in named if n in toks]), len(named)
 
 
+_TITLE_CLAUSE = re.compile(
+    r"(?i)\s+(?:so|that|which|who|whom|where|when|because|while|if|"
+    r"i|we|you|he|she|they|it|and|but|or|then|can|could|would|should|"
+    r"will|shall|may|might|must|is|are|was|were|has|have|had|do|does|did)"
+    r"\b")
 _DANGLING = re.compile(
     r"\s+(as|a|an|the|in|of|for|to|with|and|or|on|at|by|from|about|into|"
     r"include|including|includes|incl)$", re.I)
@@ -20434,6 +20440,27 @@ def _clean_title(title: str) -> str:
     return t
 
 
+def _title_cut(t: str, n: int = 50) -> str:
+    """A title cut to fit, never ending on an unfinished clause (live 12-10,
+    REG-244 and REG-268). One cut for every route that shortens a title, so
+    the same title does not end differently depending on which route made
+    it."""
+    t = " ".join(str(t or "").split())
+    if len(t) <= n:
+        return t
+    cut = t[:n].rsplit(" ", 1)[0] if " " in t[:n] else t[:n]
+    m = _TITLE_CLAUSE.search(cut, 12) if len(cut) > 12 else None
+    if m and len(cut[:m.start()].split()) >= 2:
+        cut = cut[:m.start()]
+    # and never on a word that needs one after it: "…the water leak in the"
+    for _ in range(6):
+        n = _DANGLING.sub("", cut).strip(" ,.-:")
+        if n == cut or not n:
+            break
+        cut = n
+    return cut
+
+
 def _clean_title_raw(title: str) -> str:
     """A short noun-phrase title: no leading verbs (also, list, make,
     compare...), no trailing 'as a PDF', no 'include ...' clause, never
@@ -20495,7 +20522,9 @@ def _clean_title_raw(title: str) -> str:
     if re.search(r"\b(?:of|a|an) pdf$", t, re.I):
         t = re.sub(r"\s+(?:of|a|an) pdf$", " PDF", t, flags=re.I)
     if len(t) > 60:
-        t = t[:60].rsplit(" ", 1)[0]
+        # a cut must not leave an unfinished clause behind: "…the water
+        # leak i can", "…so it says" (live 12-10, REG-244 and REG-268)
+        t = _title_cut(t, 60)
     for _ in range(4):
         t2 = _DANGLING.sub("", t)
         if t2 == t:

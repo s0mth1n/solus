@@ -209,3 +209,6 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q66 | REG-265: a failed task is described once, in its own words | done |
 | Q67 | REG-266: a no-change edit is failed, not done, and says which state it found | done |
 | Q68 | REG-257: what a folder holds comes from a listing made in the run, not from a phrasing list | done |
+| Q69 | REG-268: an edit ask is titled from its own words | done |
+| Q70 | REG-244: a cut title never ends on an unfinished clause | done |
+| Q71 | REG-268 (revision half): the inherited revision title goes through the same cut | done |

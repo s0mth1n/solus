@@ -8,7 +8,7 @@ import time
 import pytest
 
 from solus import reacts, tools
-from solus.agent import Solus, _clean_visible, CHAT_SESSION
+from solus.agent import Solus, _clean_visible, _clean_title, CHAT_SESSION
 from solus.config import Provider
 from solus.llm import LLM, AllProvidersDown
 from solus.store import Store
@@ -17088,3 +17088,74 @@ def test_a_required_line_survives_the_search_record_cleaning(tmp_path):
     assert "I don't have a file called" in cleaned or "exists:" in cleaned, cleaned
     # and the required line survived it
     assert "need_access: HDFC netbanking" in out, out
+def test_an_edit_ask_is_titled_from_its_own_words(tmp_path):
+    """REG-268 (live 12-10, three heads): the same edit ask was titled
+    "Change PDF heading to URGENT red bold" on the routing head and "One page
+    pdf notice about the broken window (revised)" on two combined heads -
+    the previous task's subject carried into an ask that named its own file
+    and its own change. A revision inherits the subject only when the ask
+    adds nothing new; an edit ask brings its own."""
+    app, srv, src, started, kws, fake = _pdf_app(
+        tmp_path, "Dear neighbour about the gate letter text here")
+    app._start_worker = lambda *a, **k: started.append(a)
+    try:
+        run(app.handle({"text": "make me a one page pdf notice about the "
+                                "leaking tap", "message_id": 1}))
+        name = os.path.basename(str(src))
+        run(app.handle({"text": "change the heading of " + name + " so it "
+                                "says URGENT in red bold type",
+                        "message_id": 2}))
+        rows = app.store.tasks(10)
+        edit = [r for r in rows if r["id"] == 3][0]
+        assert "heading" in edit["title"].lower(), edit["title"]
+        assert "Gate letter" not in edit["title"], edit["title"]
+        assert "(revised)" not in edit["title"], edit["title"]
+        # the document task keeps its own subject
+        first = [r for r in rows if r["id"] == 2][0]
+        assert "leaking tap" in first["title"].lower(), first["title"]
+    finally:
+        srv.stop()
+
+
+def test_a_cut_title_never_ends_on_an_unfinished_clause():
+    """REG-244 (live 12-10): "make me a one page document about the water
+    leak i can send my landlord" was titled "One page document about the
+    water leak i can" - cut at sixty characters, and the cut left half a
+    clause behind, in the one line he reads while the work runs."""
+    said = ("make me a one page document about the water leak i can send my "
+            "landlord")
+    assert _clean_title(said) == "One page document about the water leak", \
+        _clean_title(said)
+    # the same cut, a different clause: an edit ask keeps its subject
+    long_edit = ("change the heading of Leaking-Tap-Notice.pdf so it says "
+                 "URGENT in red bold type")
+    assert _clean_title(long_edit) == \
+        "Change the heading of Leaking-Tap-Notice.pdf", _clean_title(long_edit)
+    # a title that fits is untouched: the near miss
+    assert _clean_title("add a date to the gate letter") == \
+        "add a date to the gate letter"
+
+
+def test_an_inherited_revision_title_stops_before_an_unfinished_clause(tmp_path):
+    """REG-268, second half: a revision keeps the previous subject when the
+    ask adds nothing new, but the cut that shortens it must be the same cut
+    every other route uses - otherwise the same title ends differently
+    depending on which route made it (main 12-10)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "x"}]})
+    try:
+        long_subject = ("One page document about the water leak in the kitchen "
+                        "ceiling that the landlord should repair before the "
+                        "winter")
+        tid = app.store.task_create(long_subject, "PDF about the leak")
+        app.store.task_finish(tid, "done", "r", [])
+        ok = run(app._revise_finished(
+            "add the date to the water leak document", 951))
+        assert ok is True
+        title = app.store.tasks(5)[0]["title"]
+        assert title.endswith("(revised)"), title
+        assert title == "One page document about the water leak (revised)", title
+        # the inherited subject is still the subject: the ask's words are not
+        assert "date" not in title, title
+    finally:
+        srv.stop()
