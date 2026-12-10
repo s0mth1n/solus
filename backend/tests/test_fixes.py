@@ -6374,6 +6374,68 @@ def test_a_reply_never_claims_a_change_the_store_did_not_take(tmp_path):
     srv.stop()
 
 
+def test_a_row_holding_two_days_is_never_corrected_by_one_replace(tmp_path):
+    """REG-629: the merged row read "Delhi flight on tuesday 14 Dec 2026;
+    Pune flight on Friday 18 Dec 2026", where 14 Dec is a Monday, and the
+    correction had put the other fact's weekday into the pune row. A
+    blind one-word replace on a row that holds two days writes a row that
+    contradicts itself, so such a row is split at write time and never
+    corrected in place."""
+    from solus.agent import _split_two_facts
+    merged = ("Delhi flight on tuesday 14 Dec 2026; "
+              "Pune flight on Friday 18 Dec 2026")
+    assert _split_two_facts(merged) == ["Delhi flight on tuesday 14 Dec 2026",
+                                       "Pune flight on Friday 18 Dec 2026"]
+    # and the correction leaves the other fact's weekday alone
+    app, srv = _two_fact_app(tmp_path)
+
+    async def go():
+        await app._front_turn("my delhi flight is on monday 14 dec and my "
+                              "pune flight is on friday 18 dec", None, 1)
+        await app._front_turn("actually my delhi flight moved to tuesday "
+                              "15 dec", None, 2)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    pune = [t for t in live if "pune" in t.lower()]
+    assert pune, live
+    assert all("friday" in t.lower() for t in pune), pune
+    assert not any("tuesday" in t.lower() and "pune" in t.lower()
+                   for t in live), live
+    srv.stop()
+
+
+def test_a_correction_answer_discloses_even_without_a_claim_word(tmp_path):
+    """REG-628: "no wait, Sunday" was answered "Right - the electrician is
+    coming at 4pm on Sunday 13 Dec 2026" with no row written and no
+    disclosure, while "actually the bike service is on 5 Feb" got the
+    disclosure. The guard was gated on claim words, so the confident
+    correction sentence walked past it. A turn that was a change request is
+    owed the disclosure whatever words its answer chose."""
+    app, srv = make_app(tmp_path, {"front": [{"content":
+        "Right - the electrician is coming at 4pm on Sunday 13 Dec 2026"}]})
+    app.cfg.auto_memory = True
+    app.store.remember("fact", "the electrician is coming at 4pm",
+                       source="chat")
+
+    async def extract(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def dead_swap(q, mid):
+        return False
+
+    app._correction_swap = dead_swap
+
+    async def go():
+        await app._front_turn("no wait, Sunday", None, 1)
+    run(go())
+    said = [b for k, b in app.tg.sent if k == "text"][-1]
+    assert "did not save" in said.lower(), said
+    srv.stop()
+
+
 def test_the_claim_stands_when_the_write_did_commit(tmp_path):
     """The other side of REG-622: a guard that always softens the wording
     would pass the test above and make every real change read as a

@@ -5758,6 +5758,13 @@ class Solus:
                     continue
                 if not (_toks & set(re.findall(r"\w+", rt))):
                     continue
+                if len({d for d in _WD_NUM
+                        if re.search(r"(?i)\b" + d + r"\b", rt)}) > 1:
+                    # a row holding two different days cannot be corrected
+                    # by replacing one word: that writes a row that
+                    # contradicts itself (live 12-11). Skip it and say so.
+                    self.trace("correction_skipped_multiday_row", row=r["id"])
+                    continue
                 fixed = re.sub(
                     r"(?i)\b(?:" + "|".join(_WD_NUM) + r")\b",
                     days[0], r["text"], count=1)
@@ -12459,12 +12466,23 @@ class Solus:
         else:
             line = ("That change did not save on my side - memory still "
                     "holds the old version.")
-        if not _CLAIM_SAID.search(body):
+        if claim.get("kind") not in ("correction", "forget") \
+                and not _CLAIM_SAID.search(body):
             # nothing was claimed, so there is nothing to take back; the
-            # line is only owed to a reply that says it changed something
+            # line is only owed to a reply that says it changed something.
+            # A correction or a forget is different: the turn WAS a change
+            # request, so an answer that states the new value ("Right - the
+            # electrician is coming at 4pm on Sunday") claims the change
+            # without using a claim word, and it is owed the disclosure
+            # whatever words it chose (live 12-11, REG-628).
             return text
-        keep = [x for x in re.split(r"(?<=[.!?])\s+", body)
-                if x.strip() and not _CLAIM_SAID.search(x)]
+        if claim.get("kind") in ("correction", "forget") \
+                and not _CLAIM_SAID.search(body):
+            # no claim word to strip: the whole sentence was the claim
+            keep = []
+        else:
+            keep = [x for x in re.split(r"(?<=[.!?])\s+", body)
+                    if x.strip() and not _CLAIM_SAID.search(x)]
         self.trace("claim_guard_rewrote", kind=claim.get("kind"),
                    kept=len(keep))
         rest = " ".join(x.strip() for x in keep).strip()
@@ -20799,9 +20817,9 @@ def _split_two_facts(fact: str) -> list:
     """One fact, one row. Two dated commitments joined by "and" in one row
     is the row that cannot be corrected: superseding it for one of them
     destroys the other (live 12-11, the delhi and pune flights)."""
-    if not fact or not re.search(r"(?i)\s+and\s+", fact):
+    if not fact or not re.search(r"(?i)\s+and\s+|;", fact):
         return [fact]
-    parts = [p.strip(" ,.") for p in re.split(r"(?i)\s+and\s+", fact)]
+    parts = [p.strip(" ,.") for p in re.split(r"(?i)\s+and\s+|;", fact)]
     if len(parts) != 2 or not all(parts):
         return [fact]
     if all(_DATED_WORD.search(p) or re.search(r"\d", p) for p in parts):
