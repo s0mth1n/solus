@@ -225,12 +225,12 @@ class Row:
 
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
                  "date", "derived", "span", "unverified",
-                 "source_url", "source_hash", "stated_duration")
+                 "source_url", "source_hash", "stated_duration", "stripped")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
                  fare_source="", date="", unattributed=False, span="",
                  unverified=None, source_url="", source_hash="",
-                 derived=None, stated_duration=None):
+                 derived=None, stated_duration=None, stripped=None):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
@@ -268,6 +268,14 @@ class Row:
         # computed from the two times: a computed value that quietly
         # disagrees with what the page says is a lie of the quiet kind
         self.stated_duration = _duration_minutes(stated_duration)
+        # a field that was sent and not supported is stripped from the row
+        # rather than the row being thrown away: the sourced fields are still
+        # the reader's, and dropping the row would say the flight does not
+        # exist. The two states are different for the reader's next move:
+        # "carried no basis" is a removal to be seen, "not stated" is an
+        # honest gap in what the pages address (live 12-10)
+        self.stripped = {str(k): str(v)
+                         for k, v in (stripped or {}).items()}
 
     @property
     def unattributed(self):
@@ -307,7 +315,8 @@ class Row:
                 span=d.get("span"), unverified=d.get("unverified"),
                 source_url=d.get("source_url"),
                 source_hash=d.get("source_hash"),
-                stated_duration=d.get("stated_duration"))
+                stated_duration=d.get("stated_duration"),
+                stripped=d.get("stripped"))
         f = d.get("fare")
         if f in (None, ""):
             r.fare = None
@@ -336,7 +345,8 @@ class Row:
                 "unverified": self.unverified,
                 "source_url": self.source_url,
                 "source_hash": self.source_hash,
-                "stated_duration": self.stated_duration}
+                "stated_duration": self.stated_duration,
+                "stripped": dict(self.stripped)}
 
     def __repr__(self):
         d = _hhm(self.dep) if self.dep is not None else "--"
@@ -511,7 +521,8 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                span=span, source_url=raw.get("source_url") or "",
                source_hash=raw.get("source_hash") or "",
                derived=(["airline"] if air_derived else []),
-               stated_duration=_stated), []
+               stated_duration=_stated,
+               stripped=raw.get("stripped") or {}), []
 
 
 def accept_all(raws, cited_sources=None, codes=None):
@@ -688,6 +699,51 @@ def register_ok(text):
     return not _NOT_HIS.search(str(text or ""))
 
 
+CARRIED_NO_BASIS = "carried no basis"
+NOT_STATED = "not stated"
+
+
+def strip_note(rows):
+    """The sentence about the fields that were stripped, built from the strip
+    record and scoped to it.
+
+    It says which fields, how many rows, and what was searched - and nothing
+    about the rest of the artifact, because a note that summarises the whole
+    document is false the moment one field is stripped (live 12-10)."""
+    rows = list(rows or [])
+    if not rows:
+        return ""
+    states, fields = {}, []
+    for r in rows:
+        for f, st in (getattr(r, "stripped", {}) or {}).items():
+            states[f] = st
+            if f not in fields:
+                fields.append(f)
+    if not fields:
+        return ""
+    words = {"aircraft": "aircraft type", "stops": "number of stops"}
+    names = [words.get(f, f) for f in fields]
+    what = (names[0] if len(names) == 1
+            else ", ".join(names[:-1]) + " and " + names[-1])
+    n = sum(1 for r in rows if any(f in (r.stripped or {}) for f in fields))
+    pages = []
+    for r in rows:
+        u = str(getattr(r, "source_url", "") or "")
+        if u and u not in pages:
+            pages.append(u)
+    plural = len(pages) > 1
+    searched = (f"the {len(pages)} pages this table was built from" if plural
+                else "the page this table was built from")
+    basis = states.get(fields[0], "")
+    if basis == CARRIED_NO_BASIS:
+        said = (f"{n} of the {len(rows)} rows carried a value for it that "
+                f"{searched} {'do' if plural else 'does'} not state, so it is "
+                "left out")
+    else:
+        said = f"it is not stated in {searched}"
+    return f"The {what} is not shown: {said}."
+
+
 def checked_close(rows):
     """The sentence about what the table does not claim, built from the
     cells' own state.
@@ -703,6 +759,12 @@ def checked_close(rows):
             if f not in derived:
                 derived.append(f)
     if not derived:
+        # a field that was stripped leaves the artifact short of a cell it
+        # was sent with, so no sentence may say the whole table is checked -
+        # that sentence is the aggregate the strip exists to withdraw
+        if any(getattr(r, "stripped", None) for r in rows or []):
+            return ("The flight number and the times above are checked "
+                    "against the pages cited.")
         return "Everything above is checked against the pages it cites."
     held = ("The flight number and the times above are checked against the "
             "pages cited.")

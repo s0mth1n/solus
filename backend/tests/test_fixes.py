@@ -10254,23 +10254,37 @@ def test_a_citation_that_cannot_be_resolved_says_what_is_wrong(tmp_path):
     assert "full address you read" in recs[0]["why"][0], recs
 
 
-def test_a_value_the_page_does_not_state_is_refused_by_name(tmp_path):
-    """B-46: six rows carried "aircraft": "A320neo" and neither page held the
-    word. A value the row carries that the page does not state is refused at
-    the field, whatever the field is called."""
+def test_a_value_the_page_does_not_state_is_stripped_and_the_row_stands(
+        tmp_path):
+    """B-46/B-48: six rows carried "aircraft": "A320neo" and neither page held
+    the word. The field is stripped and named; the row keeps the fields the
+    page does support, because dropping it would say the flight is not real."""
+    from solus import rows as R
+    from solus import tools
     page = "6E 2375 07:25 09:35 Rs 6,965"
-    recs = _rej_of(tmp_path,
-                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
-                     "airline": "IndiGo", "fare": "6,965",
-                     "fare_source": "x.test",
-                     "span": "6E 2375 07:25 09:35 Rs 6,965",
-                     "aircraft": "A320neo", "source": "https://x.test/p"}],
-                   page=page)
-    assert len(recs) == 1
-    assert recs[0]["kind"] == "evidence", recs
-    assert recs[0]["field"] == "aircraft", recs
-    assert "A320neo" in recs[0]["why"][0], recs
-    assert "https://x.test/p" in recs[0]["why"][0], recs
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, page)
+    tools._doc_rows_state(
+        ctx, "", [url],
+        rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+               "airline": "IndiGo", "fare": "6,965", "fare_source": "x.test",
+               "span": page, "aircraft": "A320neo", "source": url}])
+    assert ctx.store.kv_get(f"rows_rejected:{tid}") == "[]"
+    held = [R.Row.from_dict(r)
+            for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
+    assert len(held) == 1, held
+    assert held[0].flight == "6E 2375" and held[0].fare == 696500
+    assert held[0].stripped == {"aircraft": R.CARRIED_NO_BASIS}, held[0].stripped
+    note = R.strip_note(held)
+    assert "aircraft type is not shown" in note, note
+    assert "carried a value" in note and "does not state" in note, note
+    # the artifact no longer claims the whole table is checked
+    close = R.checked_close(held)
+    assert "Everything above is checked" not in close, close
+    assert "flight number and the times" in close, close
 
 
 def test_a_stated_duration_is_read_and_beats_the_computed_one(tmp_path):

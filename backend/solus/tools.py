@@ -3080,11 +3080,21 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                 from .rows import _on_page as _on_page_v
                 _miss = [k for k, v in _extra.items()
                          if not _on_page_v(_txt, k, v)]
-                if _miss:
-                    raws.append(_as_reject(
-                        r, date, _unheld_field=_miss[0],
-                        _unheld_value=_extra[_miss[0]], _unheld_src=_src))
-                    continue
+                # strip the field, keep the row: refusing the whole row to
+                # protect one field throws away sourced data and tells the
+                # reader the flight does not exist (live 12-10)
+                _strip = {k: "carried no basis" for k in _miss}
+                if _strip:
+                    try:
+                        ctx.trace("field_stripped", id=tid,
+                                  row=_extra and list(_strip)[:4],
+                                  fields=",".join(list(_strip)[:4]),
+                                  values=",".join(_extra[k][:40]
+                                                  for k in _strip)[:200])
+                    except Exception:
+                        pass
+                r = dict(r)
+                r.pop("_stripped", None)
             if not _txt:
                 # the marker has to be truthy even when the citation could
                 # not be resolved to any URL: a falsy marker let the row
@@ -3098,6 +3108,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                          "airline": r.get("airline"),
                          "fare": r.get("fare") or None,
                          "duration": r.get("duration"),
+                         "stripped": _strip,
                          "fare_source": r.get("fare_source") or "",
                          "date": r.get("date") or date,
                          "span": r.get("span"),
@@ -3213,6 +3224,9 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         except Exception:
             pass
         out = _rowsmod.render_body(acc)
+        _stripnote = _rowsmod.strip_note(acc)
+        if _stripnote:
+            out = out + "\n\n" + _stripnote
         _fields = _missing_fields_note(ctx, acc)
         if _fields:
             out = out + "\n\n" + _fields
