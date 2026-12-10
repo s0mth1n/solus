@@ -14303,3 +14303,21 @@ def test_a_wall_with_a_grant_route_names_the_route():
     worked = ("The site blocked me so I read it from the cache instead, "
               "and the statement is attached.")
     assert _name_the_grant_route(worked) == worked
+
+
+def test_a_delivery_never_drops_a_need_access_line():
+    """REG-241/252: a stored result ended with a need_access line and STATUS:
+    BLOCKED, and the delivery carried neither. The need is what he has to act
+    on, so it survives any sentence filter."""
+    from solus.agent import _keep_required_lines
+    stored = ("The statement could not be downloaded.\n\n"
+              "need_access: HDFC netbanking or mobile app credentials to "
+              "download the last statement PDF.\nSTATUS: BLOCKED")
+    out = _keep_required_lines(stored, "The statement could not be "
+                                      "downloaded.")
+    assert "I need HDFC netbanking" in out, out
+    assert "hDFC" not in out, out
+    assert "STATUS" not in out, out
+    # the need is already in the message: nothing is appended
+    said = "I need HDFC netbanking or mobile app credentials."
+    assert _keep_required_lines(stored, said) == said

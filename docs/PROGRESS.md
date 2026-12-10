@@ -199,3 +199,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q53 | A bare follow-up is answered from the conversation, not with a question | done |
 | Q54 | Stop lines read as English and name their tool or leave the slot out | done |
 | Q55 | A wall that has a grant route names the route | done |
+| Q56 | A need_access line survives delivery | done |

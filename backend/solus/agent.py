@@ -4321,11 +4321,14 @@ class Solus:
             if "\nSources: " in line:
                 line, _src = line.split("\nSources: ", 1)
             report = _report_reply(_clean_visible(res["text"]))
+            report = _keep_required_lines(res["text"], report)
             if report and "\nSources: " in report:
                 report, _src = report.split("\nSources: ", 1)
             _ask = f"{trow['title']} {trow['brief'] or ''}" if trow else ""
             answer = _answer_reply(_clean_visible(res["text"])) \
                 if _WANTS_BACK.search(re.split(r"\n\s*Scope:", _ask)[0]) else ""
+            if answer:
+                answer = _keep_required_lines(res["text"], answer)
             if res.get("verbatim"):
                 # a list built in code from every row read: whole, never
                 # cut to a report's length or sentence count
@@ -18491,6 +18494,43 @@ _WORKED_AROUND = re.compile(
     r"(?i)\b(instead|so i (?:read|used|got|found|took|downloaded|pulled)|"
     r"from the (?:cache|copy|screenshot|snapshot)|i (?:read|got|used|found) "
     r"it (?:from|in)|but i (?:could|was able to)|i already)\b")
+
+
+_REQUIRED_LINE = re.compile(r"(?i)^\s*(need_access|status)\s*:\s*(.+)$")
+
+
+def _keep_required_lines(stored: str, sent: str) -> str:
+    """The lines a delivery may never drop.
+
+    REG-241/252: a stored result ended with "need_access: HDFC netbanking or
+    mobile app credentials to download the last statement PDF." and "STATUS:
+    BLOCKED", and the 298-character delivery carried neither. The need is
+    what he has to act on, so it survives any sentence filter: it goes out as
+    a sentence of its own when the composed text lost it."""
+    if not stored:
+        return sent
+    low = (sent or "").lower()
+    add = []
+    for ln in str(stored).splitlines():
+        m = _REQUIRED_LINE.match(ln)
+        if not m:
+            continue
+        kind, body = m.group(1).lower(), m.group(2).strip().rstrip(".")
+        if not body:
+            continue
+        # the composed text already carries this need: nothing to add
+        head = body.split(" to ")[0].strip().lower()
+        if head and head in low:
+            continue
+        if kind == "need_access":
+            _first = body.split()[0]
+            # an acronym keeps its case: "HDFC", never "hDFC"
+            _body = body if _first.isupper() else body[:1].lower() + body[1:]
+            add.append(f"I need {_body}.")
+    if not add:
+        return sent
+    out = (sent.rstrip() + "\n\n" + " ".join(add)) if sent else " ".join(add)
+    return out
 
 
 def _name_the_grant_route(text: str) -> str:
