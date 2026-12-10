@@ -16394,53 +16394,120 @@ def test_a_reminder_or_a_list_ask_does_not_enter_the_edit_route(tmp_path):
     srv.stop()
 
 
-_WHOLE = ("The file `Leaking-Tap-Notice.pdf` was not found anywhere on the "
-          "system. Without access to the actual PDF, I cannot modify its "
-          "heading.")
+_LIVE = ("The file `Leaking-Tap-Notice.pdf` was not found anywhere on the "
+         "system. Without access to the actual PDF, I cannot modify its "
+         "heading.")
 
 
-def test_a_whole_system_claim_is_replaced_by_what_was_searched(tmp_path):
+def test_a_not_found_claim_names_what_was_searched_and_nothing_else(tmp_path):
     """REG-267: the live sentence, from a plain worker, for a file nobody
-    can find in any task folder."""
-    from solus.agent import _clean_visible
-    app, srv = make_app(tmp_path, [{"content": "ok"}])
-    got = _clean_visible(_WHOLE.replace("Leaking-Tap-Notice.pdf",
-                                        "Nowhere-Notice.pdf"))
-    srv.stop()
-    assert "anywhere on the system" not in got, got
-    assert "Nowhere-Notice.pdf among the files I delivered or you sent" in got, got
-    assert "any task's output folder" in got, got
-    assert "I did not search anywhere else" in got, got
-    assert "Without access to the actual PDF" in got, got   # the rest stays
-
-
-def test_a_whole_system_claim_about_a_file_that_exists_says_it_exists(tmp_path):
+    can find in any task folder. The replacement is composed from the search
+    record: the places it looked in, and how many files each holds."""
     from solus.agent import _clean_visible
     app, srv, calls, f1, f2 = _tap_app(tmp_path)
-    got = _clean_visible(_WHOLE)
+    rec = app._search()
+    n = sum(len(fns) for _dp, _dn, fns in os.walk(rec["root"]))
+    got = _clean_visible(_LIVE.replace("Leaking-Tap-Notice.pdf",
+                                       "Nowhere-Notice.pdf"), app._search)
+    srv.stop()
+    assert n >= 2, n
+    assert "anywhere on the system" not in got, got
+    assert "I don't have a file called Nowhere-Notice.pdf." in got, got
+    assert f"the {n} files in every task's output folder" in got, got
+    assert "Without access to the actual PDF" in got, got   # the rest stays
+    assert "search anywhere else" not in got, got
+
+
+def test_a_not_found_claim_about_a_file_that_exists_says_where_it_is(tmp_path):
+    """It exists, so the sentence says it exists and where it is. No reason
+    is given for the step that missed it: nothing here established one."""
+    from solus.agent import _clean_visible
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    got = _clean_visible(_LIVE, app._search)
     srv.stop()
     assert "anywhere on the system" not in got, got
-    assert "Leaking-Tap-Notice.pdf does exist among the files made in this session" in got, got
-    assert "nothing has been changed" in got, got
+    assert ("Leaking-Tap-Notice.pdf exists: it is in this session's output "
+            "folder.") in got, got
+    assert "could not reach" not in got, got
+    assert "nothing has been changed" not in got, got
 
 
-def test_a_blocked_worker_report_with_the_claim_never_reaches_him_whole(tmp_path):
+def test_an_overclaim_wording_the_old_list_never_had_is_composed_too(tmp_path):
+    """The fault is the claim, not the words it arrives in: "nowhere on this
+    machine" and "I searched everything" were the next wordings, and a list
+    of overclaim phrasings could not keep up with them."""
+    from solus.agent import _clean_visible
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    for t in ("Nowhere on this machine is Leaking-Tap-Notice.pdf.",
+              "I searched everything and Leaking-Tap-Notice.pdf is not "
+              "there."):
+        got = _clean_visible(t, app._search)
+        assert "exists: it is in this session's output folder" in got, (t, got)
+        assert "nowhere" not in got.lower(), (t, got)
+    srv.stop()
+
+
+def test_a_blocked_worker_report_with_the_claim_never_reaches_him_whole(
+        tmp_path):
     """The live shape through the real delivery: a blocked task whose text
     says the file is not found anywhere on the system."""
     app, srv, calls, f1, f2 = _tap_app(tmp_path)
     tid = app.store.task_create("set heading", "set the heading", origin_msg=9)
-    app.store.task_finish(tid, "blocked", _WHOLE, [])
-    run(app._deliver({"task_id": tid, "ok": False, "text": _WHOLE,
+    app.store.task_finish(tid, "blocked", _LIVE, [])
+    run(app._deliver({"task_id": tid, "ok": False, "text": _LIVE,
                       "files": []}))
     srv.stop()
     said = "\n".join(b for k, b in app.tg.sent if k == "text")
     assert "anywhere on the system" not in said, said
-    assert "does exist among the files made in this session" in said, said
+    assert "exists: it is in this session's output folder" in said, said
 
 
-def test_other_not_found_sentences_are_left_alone(tmp_path):
+def test_a_not_found_claim_about_another_place_is_left_alone(tmp_path):
+    """A sentence that names a place outside this run is a claim about that
+    place, not about the search here."""
     from solus.agent import _clean_visible
     app, srv = make_app(tmp_path, [{"content": "ok"}])
-    t = "The page was not found on that website. I could not find a price."
-    assert _clean_visible(t) == t
+    for t in ("The page was not found on that website. I could not find a "
+              "price.",
+              "Invoice-4471.pdf was not found on the supplier's website."):
+        assert _clean_visible(t, app._search) == t, t
     srv.stop()
+
+
+def test_the_composed_sentence_is_not_composed_a_second_time(tmp_path):
+    """The trigger must not match the sentence it wrote, or a second pass
+    stacks a second "I looked through" onto the first."""
+    from solus.agent import _clean_visible
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    once = _clean_visible(_LIVE, app._search)
+    twice = _clean_visible(once, app._search)
+    miss = _clean_visible(_LIVE.replace("Leaking-Tap-Notice.pdf",
+                                        "Nowhere-Notice.pdf"), app._search)
+    miss_twice = _clean_visible(miss, app._search)
+    srv.stop()
+    assert twice == once, twice
+    assert miss_twice == miss, miss_twice
+
+
+def test_two_apps_in_one_process_each_search_their_own_tree(tmp_path):
+    """The search root is the answering app's, not the process's. With one
+    module global the second app's tree was what the first app checked, and
+    the first could say a file exists that it does not have."""
+    from solus.agent import _clean_visible
+    a_dir = tmp_path / "a"
+    b_dir = tmp_path / "b"
+    a_dir.mkdir()
+    b_dir.mkdir()
+    app_a, srv_a = make_app(a_dir, [{"content": "ok"}])
+    app_b, srv_b = make_app(b_dir, [{"content": "ok"}])
+    out_b = os.path.join(app_b.cfg.data_dir, "out")
+    os.makedirs(os.path.join(out_b, "w1"))
+    open(os.path.join(out_b, "w1", "Leaking-Tap-Notice.pdf"), "wb").write(
+        _tiny_pdf("Notice about the leaking tap"))
+    got_a = _clean_visible(_LIVE, app_a._search)
+    got_b = _clean_visible(_LIVE, app_b._search)
+    srv_a.stop()
+    srv_b.stop()
+    assert "exists:" not in got_a, got_a
+    assert "I don't have a file called Leaking-Tap-Notice.pdf." in got_a, got_a
+    assert "exists: it is in this session's output folder" in got_b, got_b
