@@ -72,6 +72,12 @@ class ParseResult:
     rows: list = field(default_factory=list)
     unread: list = field(default_factory=list)   # (line_no, reason)
     loose: list = field(default_factory=list)    # (line_no, flight): not rows
+    # (line_no, flight, reason) for a designator the page prints times around
+    # and nothing on the page says which side holds its own: refused and
+    # recorded, never guessed. Kept apart from `unread` on purpose - a page
+    # that read every row must not also claim it could not be read (main
+    # 12-10, AR32)
+    ambiguous: list = field(default_factory=list)
     # the page's own claim about how many flights it holds, kept as the
     # page's figure and the page's words, never merged with the count of
     # rows read: "23 flights found" is a string the site prints, not a
@@ -165,16 +171,9 @@ def body_gap(text: str, a: int, b: int) -> str:
     return str(text or "")[a:b]
 
 
-def _segments(text: str):
-    """(start, end, flight) for each row the page prints.
-
-    A row runs from the flight designator that names it to the next
-    designator on the page. Nothing here depends on line breaks: a page that
-    arrives as one string with no newlines at all still segments, and a page
-    whose every cell is its own line segments the same way. The unit a row is
-    cut on has to be the unit the page uses to tell rows apart, which is the
-    flight number (main 12-10, AR31 stage 2).
-    """
+def _runs(text: str):
+    """(start, end, flight) for each designator the page prints, with the
+    designators a page lists as one row joined into one run."""
     marks = [(m.start(), m.end(), m.group(1).strip())
              for m in _FLIGHT.finditer(text)]
     # a connecting row is named by two designators in one list ("6E6117,
@@ -187,6 +186,40 @@ def _segments(text: str):
             runs[-1] = (runs[-1][0], end, runs[-1][2] + text[runs[-1][1]:end])
         else:
             runs.append((start, end, flight))
+    return runs
+
+
+# a sentence ends at a full stop, semicolon, question or exclamation mark that
+# is followed by space or the end of the text. "2.1h" is a duration, not two
+# sentences, and a page's timetable carries no sentence ends at all
+_SENT_END = re.compile(r"[.;?!](?=\s|$)")
+
+
+def _clause_start(text: str, pos: int, floor: int) -> int:
+    """Where the sentence holding `pos` begins, never before `floor`."""
+    start = floor
+    for m in _SENT_END.finditer(text, 0, pos):
+        start = max(start, m.end())
+    return start
+
+
+def _clause_end(text: str, pos: int, ceiling: int) -> int:
+    """Where the sentence holding `pos` ends, never past `ceiling`."""
+    m = _SENT_END.search(text, pos, ceiling)
+    return min(ceiling, m.start() + 1) if m else ceiling
+
+
+def _segments(text: str):
+    """(start, end, flight, capped) for each row the page prints.
+
+    A row runs from the flight designator that names it to the next
+    designator on the page. Nothing here depends on line breaks: a page that
+    arrives as one string with no newlines at all still segments, and a page
+    whose every cell is its own line segments the same way. The unit a row is
+    cut on has to be the unit the page uses to tell rows apart, which is the
+    flight number (main 12-10, AR31 stage 2).
+    """
+    runs = _runs(text)
     out = []
     for i, (start, _end, name) in enumerate(runs):
         nxt = runs[i + 1][0] if i + 1 < len(runs) else len(text)
@@ -230,40 +263,81 @@ def parse_page(text: str) -> ParseResult:
         res.unread.append((0, "the page carried no text"))
         return res
     res.claimed, res.claimed_text = _claim(body)
-    for start, end, flight, capped in _segments(body):
-        seg = body[start:end]
-        clocks = list(_CLOCK.finditer(seg))
-        # a timetable row carries both times (or a duration). A designator
-        # with one time in prose - "AI2470 (07:50) Air India Express: S/M/T"
-        # in a weekly-schedule sentence - is a mention, not a row, and
-        # counting it as a row the parser could not read would say the page
-        # failed when it did not
-        if len(clocks) < 2 and not _DURATION.search(seg):
+    runs = _runs(body)
+    # every clock goes to at most one row: a page that prints a time once has
+    # said it once, and a row that took it must not hand it to its neighbour
+    # as well (main 12-10, AR32)
+    taken = set()
+    for i, (start, dend, flight) in enumerate(runs):
+        prev_end = runs[i - 1][1] if i else 0
+        nxt = runs[i + 1][0] if i + 1 < len(runs) else len(body)
+        # the clause the designator sits in: a sentence, clipped to its
+        # neighbouring designators. Times belong to the designator in the
+        # same clause, and nothing reaches across a sentence end. The cut
+        # used to run forward from a designator to the next one, so a page
+        # that names a flight after its times - "leaves at 00:10 (IndiGo
+        # 6E-6671)" - handed the next sentence's times to the row before it:
+        # a pairing the page never made (main 12-10, AR32)
+        cstart = _clause_start(body, start, prev_end)
+        cend = _clause_end(body, dend, nxt)
+        right = [m for m in _CLOCK.finditer(body, dend, cend)
+                 if m.start() not in taken]
+        left = [m for m in _CLOCK.finditer(body, cstart, start)
+                if m.start() not in taken]
+        side, dep, arr = "", None, None
+        if len(right) >= 2 and len(left) < 2:
+            # the page's own order: the times follow the flight
+            side, dep, arr = "right", right[0], right[1]
+        elif len(left) >= 2 and len(right) < 2:
+            # the page names the flight after its times ("leaves at 00:10
+            # (IndiGo 6E-6671)"): the pair in front of it is its own
+            side, dep, arr = "left", left[-2], left[-1]
+        elif len(left) >= 2 and len(right) >= 2:
+            # a pair of times on each side gives two readings and nothing on
+            # the page to choose between them, so it is refused and recorded
+            # rather than picked. A guess here is the same defect as a row
+            # pairing a designator with another flight's times
+            res.ambiguous.append(
+                (_lineno(body, start), flight,
+                 "a pair of times printed on each side of this flight, so "
+                 "which pair belongs to it cannot be said"))
+            continue
+        elif left and right:
+            # one time on each side and no pair on either: the flight is
+            # named in the page's prose with a time that is not its own
+            res.ambiguous.append(
+                (_lineno(body, start), flight,
+                 "one time printed on each side of this flight and a pair on "
+                 "neither, so its own times cannot be read"))
+            continue
+        if not side:
+            # a timetable row carries both times. A designator with fewer
+            # than two of its own in its clause is a mention - pages carry
+            # flight numbers in links, headers and prose - and counting
+            # those as unreadable rows would say the page failed when it did
+            # not
             res.loose.append((_lineno(body, start), flight))
             continue
-        dep = clocks[0]
-        if _minutes(dep.group(1), dep.group(2)) is None:
+        if (_minutes(dep.group(1), dep.group(2)) is None
+                or _minutes(arr.group(1), arr.group(2)) is None):
             res.unread.append(
-                (_lineno(body, start),
-                 "a departure time that is not a clock"))
+                (_lineno(body, start), "a time that is not a clock"))
             continue
-        row = ParsedRow(line_start=start, line_end=end)
+        taken.update((dep.start(), arr.start()))
+        # the row's own text: from its first printed value to the end of its
+        # clause, capped so the page's prose cannot land inside a row
+        line_start = min(start, dep.start())
+        line_end = min(cend, max(dend + _ROW_CAP, arr.end()))
+        seg = body[line_start:line_end]
+        row = ParsedRow(line_start=line_start, line_end=line_end)
         row.cells["flight"] = Cell("flight", flight, start, start + len(flight))
-        row.cells["dep"] = Cell("dep", dep.group(0),
-                                start + dep.start(0), start + dep.end(0))
-        if len(clocks) > 1:
-            arr = clocks[1]
-            if _minutes(arr.group(1), arr.group(2)) is None:
-                res.unread.append(
-                    (_lineno(body, start), "an arrival that is not a clock"))
-            else:
-                row.cells["arr"] = Cell("arr", arr.group(0),
-                                        start + arr.start(0),
-                                        start + arr.end(0))
+        row.cells["dep"] = Cell("dep", dep.group(0), dep.start(), dep.end())
+        row.cells["arr"] = Cell("arr", arr.group(0), arr.start(), arr.end())
         money = list(_MONEY.finditer(seg))
         if money:
             row.prices = [Cell("fare", m.group(1).strip(),
-                               start + m.start(1), start + m.end(1))
+                               line_start + m.start(1),
+                               line_start + m.end(1))
                           for m in money]
             if row.prices:
                 row.cells["fare"] = row.prices[0]
@@ -271,19 +345,14 @@ def parse_page(text: str) -> ParseResult:
                 row.pair = [row.prices[1]]
         dur = _DURATION.search(seg)
         if dur:
-            row.cells["duration"] = _trimmed(body, start, dur, "duration")
+            row.cells["duration"] = _trimmed(body, line_start, dur,
+                                             "duration")
         stops = _STOPS.search(seg)
         if stops:
-            row.cells["stops"] = _trimmed(body, start, stops, "stops")
+            row.cells["stops"] = _trimmed(body, line_start, stops, "stops")
         air = _AIRLINE.search(seg)
         if air:
-            row.cells["airline"] = _trimmed(body, start, air, "airline")
-        if capped and "arr" not in row.cells:
-            # the row was cut before its arrival: say so rather than print a
-            # row that looks like it has none
-            res.unread.append(
-                (_lineno(body, start),
-                 "an arrival printed too far from its flight to read"))
+            row.cells["airline"] = _trimmed(body, line_start, air, "airline")
         res.rows.append(row)
     # one page can print the same flight in more than one block - the
     # combined Pune-Delhi page lists 6E6671 four times - and the same flight
@@ -300,7 +369,15 @@ def parse_page(text: str) -> ParseResult:
         kept.append(row)
     res.rows = kept
     if not res.rows and not res.unread:
+        # a page whose only flights print their times where which ones belong
+        # to them cannot be said is not a page without times: the reason says
+        # which of the two it is, because a sentence that says the page
+        # carried no row with a time over a page that printed both is its own
+        # false claim (main 12-10, AR32)
         res.unread.append(
+            (0, "the times printed around each flight on this page, and which "
+                "ones belong to it cannot be said")
+            if res.ambiguous else
             (0, "no row carried a flight number and a time together"))
     return res
 
@@ -461,6 +538,12 @@ def reader_sentence(res: ParseResult, printed: int = None,
     document. A page that produced rows and printed none says so and says
     why: an empty sentence over an empty table is the page claiming it held
     nothing (main 12-10, AR31)."""
+    if not res.rows and res.ambiguous:
+        n = len(res.ambiguous)
+        return (f"This page prints {n} flight{'s' if n != 1 else ''} with "
+                "times around them, and which times belong to which flight "
+                "cannot be told from the page, so the document does not show "
+                "them.")
     if res.rows and printed is not None and printed == 0:
         n = len(res.rows)
         why = _reader_reason(problems)

@@ -87,6 +87,8 @@ def report(pages):
             "printable": printed,
             "flagged": len(rows) - printed,
             "loose": len(res.loose),
+            "ambiguous": [{"flight": f, "why": w}
+                          for _n, f, w in res.ambiguous[:6]],
             "flag": flag,
             "unread": [w for _n, w in res.unread][:6],
             "reader_sentence": pageparse.reader_sentence(

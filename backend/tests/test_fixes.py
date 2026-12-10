@@ -12308,6 +12308,99 @@ def test_a_page_that_lists_a_flight_twice_is_one_row():
     assert len(res.repeats) == 2, res.repeats
 
 
+def test_a_row_never_takes_the_times_of_the_flight_named_after_it():
+    """AR32, measured on the makemytrip Pune-Delhi page: it names a flight
+    after its times ("leaves at 00:10 (IndiGo 6E-6671)"), and a row cut
+    forward from a designator to the next one handed the following
+    sentence's times to the row before it. The page's two flights came out
+    as five rows, four of them pairing a designator with another flight's
+    times - a pairing the page never made. Times belong to the designator in
+    the same clause, and the page's own table reads as its two rows."""
+    from solus import pageparse as pp
+    page = ("Pune to Delhi Flight Schedule. The first flight leaves at "
+            "00:10 (IndiGo 6E-6671), and the last leaves at 22:50 (IndiGo "
+            "6E-672). Pune to Delhi Flight Schedule at a Glance Detail "
+            "Value Flights per day 16 First flight 00:10 to 02:15, IndiGo "
+            "6E-6671 Last flight 22:50 to 01:05, IndiGo 6E-672 Flight "
+            "Airline Flight no. Departs (PNQ) Arrives (DEL) First flight "
+            "of the day IndiGo 6E-6671 00:10 02:15 Last flight of the day "
+            "IndiGo 6E-672 22:50 01:05")
+    res = pp.parse_page(page)
+    got = [(r.flight, r.cells["dep"].text, r.cells["arr"].text)
+           for r in res.rows]
+    # the page holds two flights, and each row carries its own times. Cut
+    # forward from a designator this page gave four rows, two of them
+    # pairing 6E-672 with 6E-6671's 00:10-02:15 and 6E-6671 with 6E-672's
+    # 22:50-01:05
+    assert sorted(got) == [("6E-6671", "00:10", "02:15"),
+                           ("6E-672", "22:50", "01:05")], got
+    assert ("6E-672", "00:10", "02:15") not in got, got
+    for row in res.rows:
+        assert pp.check_row(row, page) == [], pp.check_row(row, page)
+    # a page that read its rows never says it could not be read
+    assert res.unread == [], res.unread
+    assert pp.reader_sentence(res, printed=2) == ""
+
+
+def test_a_flight_with_a_pair_of_times_on_each_side_is_refused_by_name():
+    """AR32: a clause printing a pair of times on each side of a flight
+    gives two readings and nothing on the page to choose between them. It is
+    refused and recorded with the flight named, never picked."""
+    from solus import pageparse as pp
+    page = "00:10 02:15 IndiGo 6E6671 05:00 07:00 IndiGo 6E2419 08:00 10:00"
+    res = pp.parse_page(page)
+    said = [w for _n, f, w in res.ambiguous if f == "6E6671"]
+    assert said and "which pair belongs to it cannot be said" in said[0], \
+        res.ambiguous
+    # nothing on this page says which pair is the flight's, so no row is
+    # made from either of them
+    assert res.rows == [], res.rows
+    assert sorted(f for _n, f, _w in res.ambiguous) == ["6E2419", "6E6671"]
+    # a page that printed no row because the times cannot be told apart says
+    # that, not that its layout could not be read
+    assert [w for _n, w in res.unread] == [
+        "the times printed around each flight on this page, and which ones "
+        "belong to it cannot be said"], res.unread
+    said = pp.reader_sentence(res, printed=0)
+    assert "which times belong to which flight" in said, said
+    assert "layout" not in said, said
+
+
+def test_a_flight_with_one_time_on_each_side_makes_no_row():
+    """AR32: "leaves at 00:10 (IndiGo 6E-6671), and the last leaves at 22:50
+    (IndiGo 6E-672)" carries one time on each side of each flight and a pair
+    on neither, so neither is a row and both are recorded."""
+    from solus import pageparse as pp
+    page = ("The first flight leaves at 00:10 (IndiGo 6E-6671), and the "
+            "last leaves at 22:50 (IndiGo 6E-672).")
+    res = pp.parse_page(page)
+    assert res.rows == [], res.rows
+    # the flight with a time on each side of it is recorded with the reason
+    said = [w for _n, f, w in res.ambiguous if f == "6E-6671"]
+    assert said and "a pair on neither" in said[0], res.ambiguous
+    # the last flight in the sentence has only the time in front of it: a
+    # mention, counted, never a row
+    assert [f for _n, f in res.loose] == ["6E-672"], res.loose
+    assert "which ones belong to it cannot be said" in res.unread[0][1], \
+        res.unread
+
+
+def test_a_stray_clock_before_a_row_does_not_stop_the_row_being_read():
+    """AR32: the cheap-flights page prints a single time before a row's own
+    pair ("Cheapest 11:36 AI2404 05:10 ... 07:30"). One clock on the left is
+    not a second reading, so the row is read from the pair that follows it.
+    The ambiguity rule refuses two readings, not any clock in the
+    neighbourhood."""
+    from solus import pageparse as pp
+    page = ("Cheapest 11:36 AI2404 05:10 PNQ 2h 20m Non Stop 07:30 DEL "
+            "\u20b98,582 \u20b97,982")
+    res = pp.parse_page(page)
+    assert [r.flight for r in res.rows] == ["AI2404"], res.rows
+    assert res.rows[0].cells["dep"].text == "05:10"
+    assert res.rows[0].cells["arr"].text == "07:30"
+    assert res.ambiguous == [], res.ambiguous
+
+
 def test_a_page_whose_rows_all_fail_says_so_in_reader_words():
     """AR31 stage 2: a page that produced rows and printed none said nothing
     at all, so a document could draw an empty table over a page full of
