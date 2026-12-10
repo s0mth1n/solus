@@ -4119,12 +4119,31 @@ class Solus:
                     # file it still has to say that first: he was told which
                     # sources were used and never told there was no document
                     # (live 12-10)
+                    # REG-232 (live 12-10): the report is the answer, so it
+                    # goes as it stands. It used to be prefixed with "no
+                    # document and no answer", a clause the report itself
+                    # contradicted - one traced flight and named rejections
+                    # reached him as nothing. The one fact the report cannot
+                    # carry is that no document came with it, and that is
+                    # said beside it, never over it.
                     self.trace("noerror_report_relayed", id=tid)
-                    _ndr = _no_doc_reason(reason)
-                    _ndr = _ndr[:1].upper() + _ndr[1:] if _ndr else _ndr
-                    await self.tg.send(_clean_visible(
-                        "That one produced no document and no answer. "
-                        + _ndr), reply_to=origin)
+                    # the report goes as written only when nothing on the
+                    # record contradicts relaying it: a raw error is never
+                    # shown, and when the run's own record replaced the
+                    # reason (a held-back pdf, a refused set, a stop line)
+                    # the record's sentence is the one that is true
+                    _raw = str(res.get("text") or "").strip()
+                    _body = (_raw if (reason == _plain_reason(_raw)
+                                      and not _RAW_ERR.search(_raw))
+                             else reason)
+                    _body = tools.neutralize_untrusted(
+                        _clean_visible(_body))
+                    _note = ("" if re.search(
+                        r"(?i)\b(document|pdf|file|attached|spreadsheet)\b",
+                        _body) else
+                        " No document came out of that run; what it found is "
+                        "above.")
+                    await self.tg.send(_body + _note, reply_to=origin)
                 else:
                     await self.tg.send(_clean_visible(_failed_line(reason)),
                                        reply_to=origin)
@@ -13865,9 +13884,12 @@ def _strip_edge_emoji(text: str) -> str:
     return text.strip()
 
 
+# a bare three-digit code is an error only when it stands alone: "499" in
+# "Rs 5,499" is a price, and reading it as a status turned a whole report
+# into "something broke on my side" (REG-232, live 12-10)
 _RAW_ERR = re.compile(
-    r"(traceback|exception|httpx|status ?\d{3}|\b[45]\d\d\b|error:|"
-    r"connecterror|timeouterror|badresponse|api key)", re.I)
+    r"(traceback|exception|httpx|status ?\d{3}|(?<![\d,])\b[45]\d\d\b|"
+    r"error:|connecterror|timeouterror|badresponse|api key)", re.I)
 
 
 def _human_error(raw: str) -> str:

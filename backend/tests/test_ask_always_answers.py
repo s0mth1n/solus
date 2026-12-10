@@ -377,6 +377,42 @@ def test_a_plain_failure_keeps_its_retry_offer(tmp_path):
     srv.stop()
 
 
+def test_a_report_with_a_traced_flight_is_never_called_no_answer(tmp_path):
+    """REG-232 (live 12-10): the worker wrote a 722-character report - one
+    flight traced with times and fare, the rest not verifiable, each
+    rejection named with its field and reason - and the front delivered
+    "That one produced no document and no answer." Its own first clause was
+    contradicted by the report it was summarising. A report that ended
+    without an error is the answer, so it goes as it stands; the one fact it
+    cannot carry, that no document came with it, is said beside it."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("find flights", "find flights",
+                                origin_msg=21)
+    report = (
+        "Read the airline page for Pune to Delhi on 12 December. One flight "
+        "traced: IndiGo 6E-672, departs 00:10, arrives 02:15, duration 2h 5m, "
+        "non-stop, fare Rs 5,499. The rest of the page could not be verified: "
+        "6E-6671 has no fare on the page, so the fare cell is empty and the "
+        "row is refused for the field fare; AI-2404 shows two departure times "
+        "in one row, so its times are refused for the field departure; UK-995 "
+        "names an aircraft the page does not state, so the aircraft cell is "
+        "removed and the row stands on its sourced fields. No document was "
+        "built because fewer than three rows were accepted and the page's own "
+        "count could not be reached.")
+    assert 400 < len(report) < 900, len(report)
+    app.store.task_finish(tid, "failed", report, [])
+    run(app._deliver({"task_id": tid, "ok": False, "text": report,
+                      "files": []}))
+    texts = _texts(app)
+    assert texts, texts
+    out = texts[0]
+    assert "no answer" not in out.lower(), out
+    assert "6E-672" in out and "00:10" in out, out
+    assert "5,499" in out, out
+    assert "no document" in out.lower(), out
+    srv.stop()
+
+
 def test_the_question_names_the_ask_it_belongs_to():
     from solus.agent import _referent_question
     assert _referent_question("order the usual").startswith("What's the usual")
