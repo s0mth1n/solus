@@ -14408,3 +14408,46 @@ def test_filed_exit_does_not_override_blocked_worker_report(tmp_path):
         assert tuple(saved) == ("blocked", "[]")
     finally:
         srv.stop()
+
+
+def test_letter_handoff_describes_creation_and_edit_not_the_pasted_head(tmp_path):
+    from solus import docgen
+
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    try:
+        head = "[Your Name]\n[Your Address]\n[City, State ZIP]\n[Email/Phone]"
+        title = "Salary certificate request letter"
+        body = (head + "\n\nDear Payroll,\n\n"
+                "Please issue a salary certificate for my records.\n\n" +
+                ("Please let me know if payroll needs any other information. " * 17))
+        texts = []
+        revised = body.replace("Dear Payroll,", "Request for Salary Verification\n\nDear Payroll,")
+        for brief, text in [
+            ("Make a salary certificate request letter as a PDF", body),
+            ("Change the heading in the salary certificate request letter PDF",
+             revised),
+            ("Add a date field to the salary certificate request letter PDF", revised),
+        ]:
+            tid = app.store.task_create(title, brief)
+            pdf = tmp_path / "out" / f"w{tid}" / "request.pdf"
+            pdf.parent.mkdir(parents=True)
+            docgen.build_pdf(title, text, str(pdf))
+            app.store.task_finish(tid, "done", text, [str(pdf)])
+            app.tg.sent.clear()
+            run(app._deliver({"task_id": tid, "ok": True, "text": text,
+                              "files": [str(pdf)]}))
+            assert [p for k, p in app.tg.sent if k == "doc"] == [str(pdf)]
+            sent = [s for k, s in app.tg.sent if k == "text"]
+            assert len(sent) == 1, sent
+            texts.append(sent[0])
+            assert "[Your Name]" not in sent[0], sent[0]
+            assert "salary certificate request letter" in sent[0].lower(), sent[0]
+            assert len(sent[0]) < 125
+            row = app.store.db.execute("SELECT result FROM tasks WHERE id=?", (tid,)).fetchone()
+            assert row["result"] == text
+        assert texts[0] != texts[1], texts
+        assert "revised" in texts[1].lower(), texts[1]
+        assert "couldn't verify" in texts[2].lower(), texts[2]
+        assert "revised" not in texts[2].lower(), texts[2]
+    finally:
+        srv.stop()

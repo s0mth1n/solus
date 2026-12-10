@@ -4345,6 +4345,14 @@ class Solus:
                     line = ("The document came out without a table in it, so "
                             "there is nothing in it I can confirm for you.")
                     _composed = line
+        if files and trow and not _composed and not res.get("verbatim"):
+            brief = (_owner_words(self.store, tid)
+                     or _original_brief(trow["brief"] or ""))
+            _composed = self._document_handoff(
+                tid, files, line, trow["title"], brief)
+            if _composed:
+                _composed = _keep_required_lines(res["text"], _composed)
+                self.trace("document_body_not_chat", id=tid)
         if line or files:
             row = self.store.task_get(tid) if tid else None
             _src = ""
@@ -4364,11 +4372,8 @@ class Solus:
                 # cut to a report's length or sentence count
                 line = _clean_visible(res["text"])
             elif _composed:
-                # the sentence was composed from the rows the file carries,
-                # so the worker's account of the run does not replace it:
-                # the composed line was computed and then overwritten here,
-                # which is how a message came to quote 6,619 while the file
-                # held 7,457 (live 12-10, AH3)
+                # The handoff is composed from the artifact. The worker's
+                # own account must not replace it or paste the body back in.
                 line = _composed
             elif answer:
                 line = answer       # he asked for something back: say it
@@ -4872,7 +4877,8 @@ class Solus:
             said = ""
         return said or _original_brief(f"{title} {brief}")
 
-    def _named_question_file(self, task_id: int, ask: str):
+    def _named_question_file(self, task_id: int, ask: str, *,
+                             allow_root: bool = True):
         """Resolve a bare filename from delivery provenance, not a scan.
 
         Return an empty path for a known delivery whose file is now missing,
@@ -4890,7 +4896,32 @@ class Solus:
                     return path if os.path.isfile(path) else ""
             except (ValueError, TypeError):
                 pass
-        return _ask_artefact(ask, self.cfg.data_dir)
+        return _ask_artefact(ask, self.cfg.data_dir) if allow_root else None
+
+    def _document_handoff(self, tid, files, line, title, ask):
+        """Summarize the handoff only when the prose is the artifact itself."""
+        if len(files) != 1 or not _DRAFT_DOC.search(f"{title} {ask}"):
+            return ""
+        path = files[0]
+        if not path.lower().endswith((".pdf", ".txt", ".md")):
+            return ""
+        body = _deliverable_text(path)
+        if not body or not _pastes_document_head(line, body):
+            return ""
+        subject = _clean_title(re.sub(r"(?i)\s*\(revised\)\s*", " ", title))
+        if not _DRAFT_DOC.search(subject) or len(subject) > 72:
+            subject = "document draft"
+        subject = subject[:1].lower() + subject[1:]
+        rev = bool(_DRAFT_EDIT.search(ask) or re.search(r"(?i)\(revised\)", title))
+        if rev:
+            prior = self._named_question_file(tid, f"File: {os.path.basename(path)}",
+                                              allow_root=False)
+            before = " ".join(_deliverable_text(prior).split()) if prior else ""
+            if before and before != " ".join(body.split()):
+                return f"I've attached the revised {subject}."
+            return (f"I've attached the {subject}, but I couldn't verify "
+                    "the edit against the prior version.")
+        return f"I've attached the {subject}."
 
     def _ground_deliverable(self, path: str, task_id) -> None:
         """A text file the worker wrote gets the same grounding check as
@@ -17509,6 +17540,26 @@ def _back_file_cause(reply: str, ask: str) -> str:
             "is and I will read it from there.")
     reply = _no_invented_hardware(reply)
     return line if len(reply) < 200 else reply.rstrip() + " " + line
+
+
+_DRAFT_DOC = re.compile(r"(?i)\b(letter|memo|notice|form|template|draft)\b")
+_DRAFT_EDIT = re.compile(
+    r"(?i)^\s*(?:(?:please|can you|could you|would you)\s+)*"
+    r"(?:change|revise|edit|fix|add|update|remove|replace|rewrite)\b")
+
+
+def _pastes_document_head(reply: str, body: str) -> bool:
+    """Compare the opening with the file after normalizing line wrapping."""
+    clean = lambda t: " ".join(re.findall(r"[\w']+", t.casefold()))
+    start = clean(reply)
+    doc = clean(body)
+    first = start.split()[:12]
+    if len(first) >= 7 and " ".join(first) in doc[:260]:
+        return True
+    # A very short relay might be only the front matter of the letter.
+    slots = re.findall(r"\[[^\]\n]+\]", reply.lstrip()[:160])
+    return bool(reply.lstrip().startswith("[") and len(slots) >= 2
+                and all(clean(slot) in doc[:260] for slot in slots))
 
 
 def _deliverable_text(path: str) -> str:

@@ -203,3 +203,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q57 | A plain-question reply keeps the findings and limits all the way to delivery | done |
 | Q58 | A question about a named file uses the version sent, and conflicting copies do not ship | done |
 | Q59 | A blocked result stays blocked even when the worker filed a draft before it stopped | done |
+| Q60 | A drafted document goes as an attachment with a handoff, not a pasted header | done |
