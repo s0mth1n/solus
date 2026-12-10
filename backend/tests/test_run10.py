@@ -9,9 +9,15 @@ from test_core import make_app, run
 
 
 def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path):
-    """Real path: 'short text' ask -> Scope line lands in the stored brief,
-    a stubborn worker's pdf calls are soft-refused, the forced-final
-    delivers honest words and no file entry."""
+    """Real path: 'short text' ask -> a stubborn worker's pdf calls are
+    refused, the forced-final delivers honest words and no file entry.
+
+    A clear work ask now takes the fast delegate path, which hands the
+    worker his own words: no Scope line is built there (the Scope line
+    belongs to the delegate_task tool), so the rule it carried is held one
+    level lower, by the pdf tool's own gate. This test guards the outcome,
+    so that is what it asserts.
+    """
     script = {"front": [
         {"tool_calls": [("delegate_task",
                          {"title": "Free LLM providers comparison",
@@ -46,10 +52,12 @@ def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path):
     run(asyncio.wait_for(go(), timeout=90))
 
     row = app.store.task_get(app.store.tasks()[0]["id"])
-    assert "No extra files" in row["brief"]          # Scope line stored
-    assert not (tmp_path / "out" / "llms.pdf").exists()
+    assert row["brief"].startswith("compare free LLM providers")
+    assert not list(tmp_path.rglob("*.pdf")), list(tmp_path.rglob("*.pdf"))
     docs = [p for k, p in app.tg.sent if k in ("doc", "photo")]
     assert docs == []                                # no file entry at all
+    assert any("OpenRouter" in str(t) for k, t in app.tg.sent
+               if k == "text"), app.tg.sent          # the words did arrive
     srv.stop()
 
 
@@ -180,9 +188,18 @@ def test_k3_extraction_variants_from_one_message_stay_one_row(tmp_path):
     assert d is not None
 
 
-def test_d2_negated_file_word_still_gets_the_scope_line(tmp_path):
-    """'in text, not a pdf' carries a file word only as a negation: the
-    Scope line still lands and the worker's pdf call is refused."""
+def test_d2_negated_file_word_never_becomes_a_document_ask(tmp_path):
+    """'in text, not a pdf' carries a file word only as a negation, so it
+    must never become a document ask.
+
+    This used to be pinned on the Scope line the delegate carried to the
+    worker. A clear work ask now takes the fast delegate path, which builds
+    no Scope line, so the rule has to hold where the document is actually
+    built: nothing is built and no file ships. It does not hold today - the
+    gate reads the word "pdf" inside "not a pdf" as a document ask, builds
+    the worker's pdf and delivers it (live shape: the milestones read "in
+    text, not PDF, writing the PDF").
+    """
     script = {"front": [
         {"tool_calls": [("delegate_task",
                          {"title": "Free LLM providers comparison",
@@ -213,9 +230,14 @@ def test_d2_negated_file_word_still_gets_the_scope_line(tmp_path):
     run(asyncio.wait_for(go(), timeout=90))
 
     row = app.store.task_get(app.store.tasks()[0]["id"])
-    assert "No extra files" in row["brief"]
-    assert not (tmp_path / "out" / "llms.pdf").exists()
-    assert [p for k, p in app.tg.sent if k in ("doc", "photo")] == []
+    assert row["brief"].startswith("compare free LLM providers")
+    # the worker's scratch is under out/w<id>, so the old check for
+    # out/llms.pdf could never see the file it was looking for
+    assert [p for k, p in app.tg.sent if k in ("doc", "photo")] == [], \
+        app.tg.sent
+    assert not list(tmp_path.rglob("*.pdf")), list(tmp_path.rglob("*.pdf"))
+    assert any("OpenRouter" in str(t) for k, t in app.tg.sent
+               if k == "text"), app.tg.sent
     srv.stop()
 
 
@@ -301,7 +323,14 @@ def test_d2b_text_fallback_when_retry_makes_no_calls(tmp_path):
 def test_a5_ambiguous_ask_gets_one_clarifying_question(tmp_path):
     """Run10 A5: 'can you sort that thing for tomorrow' got two questions.
     The prompt asks for one; the reply policy trims a stacked pair to the
-    first on the real handle() path."""
+    first on the real handle() path.
+
+    A vague ask is answered by the referent guard before the front model is
+    called at all (REG-178), so what this pins is the promise, not the
+    front's words: exactly one question, and no worker started to guess
+    what 'that thing' is. The front script stays as the second line of
+    defence if the guard ever stops firing.
+    """
     from solus import prompts
     assert "ONE short clarifying question" in prompts.FRONT
     script = {"front": [{"content": "Could you specify what 'that thing' "
@@ -311,7 +340,9 @@ def test_a5_ambiguous_ask_gets_one_clarifying_question(tmp_path):
     run(app.handle({"text": "can you sort that thing for tomorrow",
                     "message_id": 1}))
     texts = [t for k, t in app.tg.sent if k == "text"]
-    assert texts == ["Could you specify what 'that thing' refers to?"]
+    assert len(texts) == 1, texts              # one question, never two
+    assert "?" in texts[0], texts
+    assert app.store.tasks() == [], app.store.tasks()   # no worker guesses
     srv.stop()
 
 

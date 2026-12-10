@@ -128,8 +128,23 @@ def test_pdf_denied_when_brief_names_a_plain_file(tmp_path):
     from types import SimpleNamespace
     ctx = _ctx(tmp_path, task_id=10)
     ctx.cfg.require_search = False
-    row = {"brief": "write a file fruit_names.txt with the five fruit "
+    # the double carries the row fields and the kv the tool now reads: the
+    # brief check asks the row for its title, and the prose path records
+    # rows_contract:<task> in the store. Both sit inside the tool's own
+    # guard, so a double missing either one does not fail the guard - it
+    # skips it, and this test then measured nothing
+    row = {"title": "Fruit names",
+           "brief": "write a file fruit_names.txt with the five fruit "
                     "names"}
-    ctx.store = SimpleNamespace(task_get=lambda tid: row)
+    kv = {}
+    ctx.store = SimpleNamespace(
+        task_get=lambda tid: row,
+        kv_set=lambda k, v: kv.__setitem__(k, v),
+        kv_get=lambda k, d=None: kv.get(k, d))
     out = tools._pdf({"kind": "prose", "title": "Fruit Names", "body": "apple"}, ctx, None)
-    assert "exactly the deliverable" in out
+    # the refusal that fires is the earlier, general one: a brief that names
+    # no document is answered in text before the plain-file branch is
+    # reached. Same promise, one check sooner
+    assert out.startswith("error"), out
+    assert "plain text" in out, out
+    assert not list(tmp_path.rglob("*.pdf")), list(tmp_path.rglob("*.pdf"))
