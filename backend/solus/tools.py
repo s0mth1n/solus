@@ -3002,9 +3002,12 @@ def _page_flat(text: str) -> str:
     return " ".join(str(text or "").split())
 
 
+# the count is read as one number: a page printing "5,499 flights found"
+# used to yield 499, because \d{1,4} starts after the comma (REG-232 class,
+# live 12-10)
 _STATED_ROWS = re.compile(
-    r"(?i)\b(\d{1,4})\s+(?:flights?|results?|options?|rows?|matches|"
-    r"trains?|buses?)\s+(?:found|available|shown|listed)\b")
+    r"(?i)\b(\d{1,3}(?:,\d{3})+|\d{1,4})\s+(?:flights?|results?|options?|"
+    r"rows?|matches|trains?|buses?)\s+(?:found|available|shown|listed)\b")
 
 
 def _stated_rows(text: str):
@@ -3012,7 +3015,7 @@ def _stated_rows(text: str):
     None. It is the page's own claim, never a count of what we read."""
     m = _STATED_ROWS.search(str(text or ""))
     try:
-        return int(m.group(1)) if m else None
+        return int(m.group(1).replace(",", "")) if m else None
     except (TypeError, ValueError):
         return None
 

@@ -14128,3 +14128,15 @@ def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tm
     texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     print("SENT:", texts)
     assert "rows gathered on" not in texts, texts
+
+
+def test_a_page_count_with_a_thousands_separator_is_read_whole():
+    """REG-232 class: a count inferred from free text was read by shape. The
+    page's own claim "5,499 flights found" was parsed as 499, because the
+    number pattern started after the comma - a count short by a factor of
+    eleven, printed in the coverage sentence as the page's own word."""
+    from solus.tools import _stated_rows
+    assert _stated_rows("( 5,499 flights found )") == 5499
+    assert _stated_rows("1,204 results available") == 1204
+    assert _stated_rows("( 23 flights found )") == 23
+    assert _stated_rows("no count here") is None
