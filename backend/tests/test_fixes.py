@@ -10172,6 +10172,78 @@ def test_a_denominator_comes_from_the_parse_not_a_sweep_of_the_page(tmp_path):
                   "page.")
 
 
+def test_a_swapped_column_fails_its_own_arithmetic(tmp_path):
+    """AR31 condition 1: a parse that swaps two columns is self-consistent and
+    the page agrees with it, so the page-comparing verifier cannot catch it.
+    The row's own arithmetic must, and the case is built deliberately rather
+    than waited for."""
+    from solus import pageparse as pp
+    page = "IndiGo 6E 2375 07:25 09:35 2h 10m Non-stop Rs 9,728"
+    res = pp.parse_page(page)
+    row = res.rows[0]
+    assert pp.check_row(row, page) == [], pp.check_row(row, page)
+    # the same row with its two clocks in the wrong cells: both values are on
+    # the page at their own offsets, so locate() passes
+    dep, arr = row.cells["dep"], row.cells["arr"]
+    row.cells["dep"] = pp.Cell("dep", arr.text, arr.start, arr.end)
+    row.cells["arr"] = pp.Cell("arr", dep.text, dep.start, dep.end)
+    problems = pp.check_row(row, page)
+    assert any("duration" in p for p in problems), problems
+    assert any("dep reads" in p for p in problems), problems
+
+
+def test_a_page_the_parser_cannot_read_says_so_in_reader_words():
+    """AR31 condition 2: a layout the parser cannot handle must not look like
+    a page holding fewer flights. Fewer rows looking like a regression is
+    survivable; fewer rows looking like the truth is not."""
+    from solus import pageparse as pp
+    wrapped = "SpiceJet SG 8191\n07:10 09:20\nRs 7,450"
+    res = pp.parse_page(wrapped)
+    assert not res.rows
+    assert res.unread, "a layout that could not be read left no reason"
+    said = pp.reader_sentence(res)
+    assert "could not be read" in said, said
+    assert "SG 8191" not in said
+
+
+def test_a_cell_the_page_does_not_carry_is_refused_not_printed():
+    """AR31: nothing is trusted because the parser produced it. A cell whose
+    text is not in the raw page at its own offsets, or whose line prints it
+    twice, is refused."""
+    from solus import pageparse as pp
+    page = "IndiGo 6E 2375 07:25 09:35 2h 10m Non-stop Rs 9,728"
+    row = pp.parse_page(page).rows[0]
+    cell = row.cells["fare"]
+    bad = pp.Cell("fare", "9,999", cell.start, cell.end)
+    assert "does not carry" in pp.locate(page, bad, row)
+    # a value printed twice on the row's line cannot be said to be one of them
+    twice = page.replace("Rs 9,728", "Rs 9,728 Rs 9,728")
+    row2 = pp.parse_page(twice).rows[0]
+    dup = pp.Cell("fare", "9,728", row2.prices[0].start,
+                  row2.prices[0].end)
+    assert "more than once" in pp.locate(twice, dup, row2)
+
+
+def test_the_parse_corpus_harness_reports_every_page(tmp_path):
+    """AR31 stage 1: the parser runs over stored pages offline and reports per
+    page whether it parses and what it yields, so its bugs show up while the
+    model path still writes the document."""
+    import subprocess, sys, os
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "a.txt").write_text(
+        "IndiGo 6E 2375 07:25 09:35 2h 10m Non-stop Rs 9,728\n", "utf-8")
+    (d / "b.txt").write_text("SG 8191\n07:10 09:20\nRs 7,450\n", "utf-8")
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run(
+        [sys.executable, os.path.join(repo, "scripts", "parse_corpus.py"),
+         "--dir", str(d)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-400:]
+    assert "2 pages" in out.stdout, out.stdout
+    assert "1 rows parsed" in out.stdout, out.stdout
+    assert "PARTIAL" in out.stdout, out.stdout
+
+
 def test_a_row_refused_for_its_page_names_the_page_that_carries_it(tmp_path):
     """AR30: nine morning direct flights were across the two pages the run
     held and the document had three. The rejections were right - an IndiGo row
