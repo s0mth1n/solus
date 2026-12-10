@@ -2301,7 +2301,7 @@ class Solus:
                     continue
                 _sweep["requeued"] += 1
                 self.trace("task_redeliver", id=row["id"])
-                _r = {"task_id": row["id"], "ok": True,
+                _r = {"task_id": row["id"], "ok": row["status"] == "done",
                       "text": row["result"] or "", "files": files,
                       "caveat": "", "verbatim": False}
                 self._trace_queue("results_put", _r, src="redeliver")
@@ -4039,7 +4039,9 @@ class Solus:
                 # is missing, what is ready, the grant path, the no-grant
                 # alternative): deliver it as written, never wrapped as a
                 # bare failure
-                await self.tg.send(res["text"], reply_to=origin)
+                _, body = _split_status(res["text"])
+                line = _keep_required_lines(body, _clean_visible(body))
+                await self.tg.send(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 # a blocked task ships no files: whatever it produced
                 # is not the thing he asked for (dogfood 12-09 SB-1: a
@@ -12504,79 +12506,9 @@ class Solus:
                             # plus an invented stand-in pdf)
                             declared = "blocked"
                         if declared == "blocked":
-                            status = "failed"
-                            text = text or "blocked on every attempt"
-                            # an honest blockage is the report: the
-                            # no-pdf / no-file retry gates must not send
-                            # the worker back in to pretend otherwise
                             ctx.declared_blocked = True
-                            # S1: a declared missing access stays resumable
-                            # (status blocked) and the report names what is
-                            # missing, what is ready, the grant path and
-                            # the no-grant alternative
-                            _man = self.store.access_manifest(task_id)
-                            _miss = [n for n in _man["needs"]
-                                     if n["status"] == "missing"]
-                            if not _miss:
-                                # SB-1 backstop: a worker that ended
-                                # blocked without calling need_access
-                                # still gets the missing access named,
-                                # from its report or the ask itself
-                                # (dogfood 12-09: "blocked on every
-                                # attempt" named nothing)
-                                _row_b = dict(
-                                    self.store.task_get(task_id) or {})
-                                _src = " ".join([
-                                    text or "",
-                                    _row_b.get("title") or "",
-                                    _original_brief(
-                                        _row_b.get("brief") or "")])
-                                _lab = _access_label_from(_src)
-                                if _lab:
-                                    self.store.access_missing(
-                                        task_id, "login", _lab,
-                                        why=_row_b.get("title") or "")
-                                    _man = self.store.access_manifest(
-                                        task_id)
-                                    _miss = [n for n in _man["needs"]
-                                             if n["status"] == "missing"]
-                            if _miss:
-                                status = "blocked"
-                                n = _miss[0]
-                                ready = (f"{len(ctx.files)} file(s) ready"
-                                         if ctx.files else
-                                         "the prep so far is saved")
-                                text = (
-                                    f"Blocked: I need {n['label']}"
-                                    + (f" ({n['scope']})"
-                                       if n.get("scope") else "")
-                                    + (f" - {n['why']}."
-                                       if n.get("why") else ".")
-                                    + f" Already done and waiting: {ready}."
-                                    + f" Reply \"granted "
-                                      f"{access_slug(n['label'])}\""
-                                      " once it is in place and I resume"
-                                      " from there."
-                                    + (" Don't paste it in chat: I open"
-                                       " the site's own sign-in page and"
-                                       " hand over to you to type it there,"
-                                       " or use a login you have saved."
-                                       if n["kind"] in ("login", "key")
-                                       else "")
-                                    + " If you'd rather not grant it, say"
-                                      " so and I hand over what is done.")
-                                for _n2 in _miss[1:]:
-                                    # S2: every missing login/key is
-                                    # named individually, each with its
-                                    # own grant path - never one lumped
-                                    # "credentials missing" line
-                                    text += (
-                                        f" Also missing: {_n2['label']}"
-                                        + (f" - {_n2['why']}"
-                                           if _n2.get("why") else "")
-                                        + f" (reply \"granted "
-                                          f"{access_slug(_n2['label'])}"
-                                          "\" for that one).")
+                            status, text = self._blocked_worker_result(
+                                task_id, ctx, text)
                         elif declared == "partial":
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",
@@ -13196,6 +13128,64 @@ class Solus:
                 return mid
         return progress_id
 
+    def _blocked_worker_result(self, task_id: int, ctx,
+                               text: str) -> tuple[str, str]:
+        """A blocked report is not a successful exit, even with a file.
+
+        Offer the existing resume route only when there is something to grant;
+        otherwise preserve what the report says stopped the work.
+        """
+        text = text or "The work is blocked."
+        _miss = [n for n in self.store.access_manifest(task_id)["needs"]
+                 if n["status"] == "missing"]
+        if not _miss:
+            # SB-1 backstop for a report that did not call need_access.
+            row = dict(self.store.task_get(task_id) or {})
+            title = row.get("title") or ""
+            src = " ".join([text, title, _original_brief(row.get("brief") or "")])
+            label = _access_label_from(src)
+            if label:
+                self.store.access_missing(task_id, "login", label, why=title)
+                _miss = [n for n in self.store.access_manifest(task_id)["needs"]
+                         if n["status"] == "missing"]
+        if _miss:
+            n = _miss[0]
+            ready = (f"{len(ctx.files)} file(s) ready"
+                     if ctx.files else
+                     "the prep so far is saved")
+            text = (
+                f"Blocked: I need {n['label']}"
+                + (f" ({n['scope']})"
+                   if n.get("scope") else "")
+                + (f" - {n['why']}."
+                   if n.get("why") else ".")
+                + f" Already done and waiting: {ready}."
+                + f" Reply \"granted "
+                  f"{access_slug(n['label'])}\""
+                  " once it is in place and I resume"
+                  " from there."
+                + (" Don't paste it in chat: I open"
+                   " the site's own sign-in page and"
+                   " hand over to you to type it there,"
+                   " or use a login you have saved."
+                   if n["kind"] in ("login", "key")
+                   else "")
+                + " If you'd rather not grant it, say"
+                  " so and I hand over what is done.")
+            for _n2 in _miss[1:]:
+                # S2: every missing login/key is
+                # named individually, each with its
+                # own grant path - never one lumped
+                # "credentials missing" line
+                text += (
+                    f" Also missing: {_n2['label']}"
+                    + (f" - {_n2['why']}"
+                       if _n2.get("why") else "")
+                    + f" (reply \"granted "
+                      f"{access_slug(_n2['label'])}"
+                      "\" for that one).")
+        return "blocked", text
+
     async def _forced_final(self, msgs: list, ctx, reason: str,
                             task_id: int, steps: int = 0, cap: int = 0,
                             last_tool: str = "") -> tuple[str, str]:
@@ -13270,10 +13260,11 @@ class Solus:
             msg = await asyncio.wait_for(self._chat(msgs), timeout=90)
             text = (msg["content"] or "").strip()
             declared, text = _split_status(text)
-            if declared == "blocked":
-                ctx.declared_blocked = True
         except Exception:
             text = ""
+        if reason != "stall" and declared == "blocked":
+            ctx.declared_blocked = True
+            return self._blocked_worker_result(task_id, ctx, text)
         if reason == "stall":
             text = ""      # a model that stalled gets no say in its report
         if text and (len(text) < 15 or _is_generic_ack(text)):

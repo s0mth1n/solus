@@ -4048,8 +4048,8 @@ class Store:
         """Finished, never delivered, recent: a crash between done and
         the send must not lose the result (boot sweep re-delivers)."""
         return self.db.execute(
-            "SELECT id, origin_msg, title, result, files FROM tasks"
-            " WHERE status='done' AND delivered=0"
+            "SELECT id, origin_msg, title, result, files, status FROM tasks"
+            " WHERE status IN ('done', 'blocked') AND delivered=0"
             " AND finished > ?", (now - 86400,)).fetchall()
 
     def tasks_silent(self, now: float, window: float = 86400,

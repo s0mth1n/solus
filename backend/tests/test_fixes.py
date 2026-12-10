@@ -146,7 +146,7 @@ def test_identical_calls_hard_break_forces_final(tmp_path):
                    any(t["function"]["name"] == "pdf" for t in r["tools"])]
     assert len(worker_reqs) <= 4
     assert any("No more tool calls" in json.dumps(r) for r in srv.requests)
-    assert app.store.tasks()[0]["status"] == "failed"
+    assert app.store.tasks()[0]["status"] == "blocked"
     srv.stop()
 
 
@@ -14374,5 +14374,31 @@ def test_failed_document_delivery_keeps_reason_and_separates_outcome(tmp_path):
         sent = _capture(app)
         run(app._deliver({"task_id": tid, "ok": False, "text": text, "files": []}))
         assert any(t.startswith(f"{text}. No document") for t, _ in sent), sent
+    finally:
+        srv.stop()
+
+
+def test_filed_exit_does_not_override_blocked_worker_report(tmp_path):
+    report = "The outline is ready, but the archive is offline.\nSTATUS: BLOCKED"
+    app, srv = make_app(tmp_path, {"front": [], "worker": [
+        {"tool_calls": [("file_done", {"path": "out/w1/outline.txt"})]},
+        {"content": report},
+    ]})
+    try:
+        brief = "Make a text file outline.txt from the archive"
+        tid = app.store.task_create("Archive outline", brief)
+        draft = tmp_path / "out" / f"w{tid}" / "outline.txt"
+        draft.parent.mkdir(parents=True)
+        draft.write_text("A partial outline")
+        run(app._worker_run(tid, "Archive outline", brief))
+        row = app.store.db.execute("SELECT status,result FROM tasks WHERE id=?", (tid,)).fetchone()
+        assert row["status"] == "blocked", dict(row)
+        assert "archive is offline" in row["result"]
+        payload = app.results.get_nowait()
+        assert payload["ok"] is False
+        run(app._deliver(payload))
+        assert not [b for k, b in app.tg.sent if k == "doc"]
+        assert any("archive is offline" in b for k, b in app.tg.sent if k == "text")
+        assert not any("STATUS: BLOCKED" in b for k, b in app.tg.sent if k == "text")
     finally:
         srv.stop()
