@@ -205,12 +205,13 @@ class Row:
     not sourced says so, and nothing downstream can invent one."""
 
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
-                 "date", "unattributed", "span", "unverified",
+                 "date", "derived", "span", "unverified",
                  "source_url", "source_hash")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
                  fare_source="", date="", unattributed=False, span="",
-                 unverified=None, source_url="", source_hash=""):
+                 unverified=None, source_url="", source_hash="",
+                 derived=None):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
@@ -218,8 +219,14 @@ class Row:
         self.fare = _paise(fare) if fare not in (None, "") else None
         self.fare_source = str(fare_source or "").strip()
         self.date = str(date or "").strip()
-        self.unattributed = bool(unattributed or (self.fare is not None
-                                                  and not self.fare_source))
+        # a cell is either read from the page it cites or it is not. Two
+        # states, one per field, rather than a flag per case: the fare with
+        # no page behind it and the airline name taken from the flight code
+        # are the same fact about different cells, and the next one of these
+        # is a name in this set rather than a third flag (live 12-10)
+        self.derived = set(str(f) for f in (derived or ()))
+        if unattributed or (self.fare is not None and not self.fare_source):
+            self.derived.add("fare")
         # the contiguous source text this whole row was read from, quoted
         # verbatim. One span for the row, not one per field: with a span per
         # field a departure time and a flight number can each be verified
@@ -238,6 +245,20 @@ class Row:
         # the span came from the page (live 12-10, REG-99)
         self.source_url = str(source_url or "").strip()
         self.source_hash = str(source_hash or "").strip()
+
+    @property
+    def unattributed(self):
+        """The fare's own name for its derived state: a fare with no page
+        behind it is the case this flag was written for, and it stays the
+        same fact as "the fare is in the row's derived set"."""
+        return "fare" in self.derived
+
+    @unattributed.setter
+    def unattributed(self, value):
+        if value:
+            self.derived.add("fare")
+        else:
+            self.derived.discard("fare")
 
     @property
     def duration(self):
@@ -273,8 +294,9 @@ class Row:
                 r.fare = _paise(f)       # a caller handed rupees
         if r.fare is None and f not in (None, ""):
             r.fare = None
-        r.unattributed = bool(d.get("unattributed")
-                              or (r.fare is not None and not r.fare_source))
+        r.derived = set(str(f) for f in (d.get("derived") or ()))
+        if d.get("unattributed") or (r.fare is not None and not r.fare_source):
+            r.derived.add("fare")
         return r
 
     def to_dict(self):
@@ -285,7 +307,8 @@ class Row:
         return {"dep": self.dep, "arr": self.arr, "flight": self.flight,
                 "airline": self.airline, "fare": self.fare,
                 "fare_source": self.fare_source, "date": self.date,
-                "unattributed": self.unattributed, "span": self.span,
+                "unattributed": self.unattributed,
+                "derived": sorted(self.derived), "span": self.span,
                 "unverified": self.unverified,
                 "source_url": self.source_url,
                 "source_hash": self.source_hash}
@@ -366,16 +389,26 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
     # be told which field, because "the row is not in the page" sends it back
     # to re-quote a row whose only wrong part was one cell (live 12-10)
     page_failed = set()
+    air_derived = False
     if page.strip():
-        # the airline name is a label for the designator, and a page that
-        # carries the designator carries the flight: a page showing "6E 2375"
-        # and no logo text is not missing anything. So the name is checked
-        # only when the row has no code to identify itself with, which is
-        # when the name is the only thing that says what the row is about.
         _checks = [("flight", flight), ("dep", dep), ("arr", arr),
                    ("fare", fare)]
-        if not flight:
-            _checks.append(("airline", str(raw.get("airline") or "").strip()))
+        # the airline name is a label for the designator, and a page that
+        # carries the designator carries the flight: a page showing "6E 2375"
+        # and no logo text is missing nothing. But the name is then not read,
+        # it is inferred from the code - a sound inference, and still not the
+        # same as reading it - so the cell says so instead of the row being
+        # refused. The page owns the code, the inference owns the name.
+        _air = str(raw.get("airline") or "").strip()
+        if _air and _on_page(page, "airline", _air):
+            _air = ""                    # read from the page: nothing to say
+        elif _air and flight:
+            air_derived = True
+            _air = ""
+        if _air:
+            # no code and no name on the page: the name is the only thing
+            # that says what the row is about, and it is not there
+            _checks.append(("airline", _air))
         for field, value in _checks:
             if value in (None, ""):
                 continue
@@ -439,7 +472,8 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                airline=raw.get("airline") or "", fare=fare,
                fare_source=src, date=raw.get("date") or "",
                span=span, source_url=raw.get("source_url") or "",
-               source_hash=raw.get("source_hash") or ""), []
+               source_hash=raw.get("source_hash") or "",
+               derived=(["airline"] if air_derived else [])), []
 
 
 def accept_all(raws, cited_sources=None, codes=None):
@@ -580,9 +614,13 @@ def _cell_values(row):
         # its departure. The pair is individually true and jointly
         # misleading, so the arrival carries the day it lands on.
         arr += " +1"
+    airline = row.airline or "not stated"
+    if row.airline and "airline" in getattr(row, "derived", ()):
+        # the code is the page's, the name is ours: the cell says which
+        airline += " (from the code)"
     return {
         "flight": row.flight or "not stated",
-        "airline": row.airline or "not stated",
+        "airline": airline,
         "dep": _hhm(row.dep) if row.dep is not None else "not stated",
         "arr": arr,
         "duration": (f"{dur // 60}h {dur % 60:02d}m" if dur is not None
@@ -605,6 +643,37 @@ def register_ok(text):
     """Whether a piece of free text may be printed in his document. A
     document states what it holds; it never explains what we did."""
     return not _NOT_HIS.search(str(text or ""))
+
+
+def checked_close(rows):
+    """The sentence about what the table does not claim, built from the
+    cells' own state.
+
+    A document that says everything above is checked, over a cell that was
+    inferred rather than read, asserts more than its cells support. The fare
+    with no page behind it and the airline name taken from the code are the
+    same fact about two cells, so one set decides the sentence and the next
+    such cell needs no new sentence (live 12-10)."""
+    derived = []
+    for r in rows or []:
+        for f in getattr(r, "derived", ()) or ():
+            if f not in derived:
+                derived.append(f)
+    if not derived:
+        return "Everything above is checked against the pages it cites."
+    held = ("The flight number and the times above are checked against the "
+            "pages cited.")
+    if derived == ["fare"]:
+        return held + " The fare is not."
+    if derived == ["airline"]:
+        return (held + " The airline name is not checked: it is the name "
+                "that goes with the flight code the page shows.")
+    what = {"fare": "the fare", "airline": "the airline name"}
+    names = [what.get(f, f"the {f}") for f in derived]
+    if len(names) == 1:
+        return held + f" {names[0].capitalize()} is not."
+    return (held + " " + ", ".join(names[:-1]) + " and " + names[-1]
+            + " are not.")
 
 
 def render_body(rows, notes=None):

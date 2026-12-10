@@ -9909,3 +9909,89 @@ def test_a_row_found_whole_on_its_page_is_accepted(tmp_path):
     assert ctx.store.kv_get(f"rows_rejected:{tid}") == "[]"
     held = json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))
     assert held and held[0]["flight"] == "6E 2375", held
+
+
+def test_an_airline_name_taken_from_the_code_says_so(tmp_path):
+    """B-36: the page carries the code, not the name. The name is inferred,
+    which is sound and is not the same as read, so the cell says it and the
+    document stops claiming it was checked."""
+    from solus import rows as R
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 Rs 6,965")
+    tools._doc_rows_state(
+        ctx, "", [url],
+        rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+               "airline": "IndiGo", "fare": "6,965", "fare_source": "x.test",
+               "span": "6E 2375 07:25 09:35 Rs 6,965", "source": url}])
+    held = [R.Row.from_dict(r)
+            for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
+    assert held and held[0].derived == {"airline"}, held
+    cells = R._cell_values(held[0])
+    assert cells["airline"] == "IndiGo (from the code)", cells
+    close = R.checked_close(held)
+    assert "Everything above is checked" not in close, close
+    assert "airline name is not checked" in close, close
+    # the code itself was read, so the flight cell carries no mark
+    assert cells["flight"] == "6E 2375"
+
+
+def test_an_airline_name_the_page_states_is_read_not_derived(tmp_path):
+    """B-36: the mark is the difference between the two, so the row that was
+    read must not carry it."""
+    from solus import rows as R
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url,
+                         "IndiGo 6E 2375 07:25 09:35 Rs 6,965")
+    tools._doc_rows_state(
+        ctx, "", [url],
+        rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+               "airline": "IndiGo", "fare": "6,965", "fare_source": "x.test",
+               "span": "IndiGo 6E 2375 07:25 09:35 Rs 6,965",
+               "source": url}])
+    held = [R.Row.from_dict(r)
+            for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
+    assert held and held[0].derived == set(), held
+    assert R._cell_values(held[0])["airline"] == "IndiGo"
+    assert R.checked_close(held) == ("Everything above is checked against "
+                                     "the pages it cites.")
+
+
+def test_a_name_with_no_code_behind_it_is_still_refused(tmp_path):
+    """B-36: with no code there is nothing to infer the name from, so a name
+    the page does not carry is the evidence failure it always was."""
+    page = "07:25 09:35 Rs 6,965"
+    recs = _rej_of(tmp_path,
+                   [{"dep": "07:25", "arr": "09:35", "flight": "",
+                     "airline": "IndiGo", "fare": "6,965",
+                     "span": "07:25 09:35 Rs 6,965",
+                     "source": "https://x.test/p"}],
+                   page=page)
+    assert len(recs) == 1
+    assert recs[0]["kind"] == "evidence", recs
+    assert recs[0]["field"] == "airline", recs
+
+
+def test_the_fare_and_the_airline_are_one_kind_of_fact(tmp_path):
+    """B-36: two cells that were not read, one set. A third case is a name in
+    it, not another flag."""
+    from solus.rows import Row, checked_close
+    r = Row(dep=445, arr=575, flight="6E 2375", airline="IndiGo",
+            fare=None, derived=["airline"])
+    r.derived.add("fare")
+    r.fare = 696500
+    assert r.unattributed is True
+    close = checked_close([r])
+    assert "Everything above is checked" not in close, close
+    assert "the fare" in close and "airline name" in close, close
+    # and the old spelling still answers for the fare alone
+    only_fare = Row(dep=445, arr=575, flight="6E 2375", fare=696500)
+    assert only_fare.derived == {"fare"}
+    assert "The fare is not." in checked_close([only_fare])

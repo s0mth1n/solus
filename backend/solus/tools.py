@@ -2737,12 +2737,8 @@ def _left_out_note(recs, acc=None, ask: str = "") -> str:
     cells support (live 12-10: a table whose fare cell read "unattributed"
     was closed by "everything above is checked against the pages it cites")."""
     recs = list(recs or [])
-    _unattributed_fare = any(getattr(r, "unattributed", False)
-                             for r in (acc or []))
-    close = ("Everything above is checked against the pages it cites."
-             if not _unattributed_fare else
-             "The flight number and the times above are checked against the "
-             "pages cited. The fare is not.")
+    from .rows import checked_close as _checked_close
+    close = _checked_close(acc or [])
     if not recs:
         return ""
     n = len(recs)
