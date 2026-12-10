@@ -15568,15 +15568,18 @@ def _row_source(line: str, sources: list) -> str:
 def _fare_provenance(body: str, sources: list) -> tuple:
     """(body with each fare attributed or marked, unattributed count, not
     cited count). A fare is the number he acts on, so it names the source
-    that carries it; a fare with no source of its own says it is
-    unattributed rather than borrowing the document's citation."""
+    that carries it; a fare with no source of its own says it is not
+    confirmed rather than borrowing the document's citation."""
     out, na, nn = [], 0, 0
     for ln in (body or "").splitlines():
         if _row_shaped(ln) and _row_fare(ln):
             src = _row_source(ln, sources)
             if not src:
                 na += 1
-                ln = _mark_cell(ln, " (unattributed)")
+                # the compact form of "not confirmed against a page": the
+                # cell cannot hold the sentence and the reader must not have
+                # to look a word up (main 12-10)
+                ln = _mark_cell(ln, " (not confirmed)")
             elif not any(str(s) == src for s in (sources or [])):
                 nn += 1
                 ln = _mark_cell(ln, " (source not cited)")

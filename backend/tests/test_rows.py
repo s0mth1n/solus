@@ -31,7 +31,7 @@ def test_a_document_is_rendered_from_rows_we_hold(tmp_path):
     # 09:35 is 2h 10m, and the source said 2h 5m in two runs
     assert "2h 10m" in txt and "2h 05m" not in txt, txt
     # a fare with no source of its own says so, in its own cell
-    assert "Rs 9,454 (unattributed)" in txt, txt
+    assert "Rs 9,454 (not confirmed)" in txt, txt
     # and the count in the sentence is the length of the list
     # the reply is one fare, not the table again (REG-208, reply half)
     assert R.cover(rows).startswith("2 flights,"), R.cover(rows)

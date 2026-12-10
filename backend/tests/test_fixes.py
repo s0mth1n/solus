@@ -8830,7 +8830,7 @@ def test_a_fare_names_the_source_that_carries_it():
             "makemytrip.com |")
     out, a, n = _fare_provenance(body, srcs)
     assert a == 1 and n == 1, (a, n, out)
-    assert "9,454 | (unattributed)" in out, out
+    assert "9,454 | (not confirmed)" in out, out
     assert "makemytrip.com | (source not cited)" in out, out
     # the row that names a cited source keeps its fare untouched, and no
     # row gained or lost a cell
@@ -9582,7 +9582,7 @@ def test_the_prose_is_labelled_when_the_rows_are_the_record(tmp_path):
 
 
 def test_the_row_owns_the_attribution_fact(tmp_path):
-    """B-10 (REG-160): the page printed "(unattributed)" while the stored
+    """B-10 (REG-160): the page printed "(not confirmed)" while the stored
     row said unattributed false and the provenance trace said 1 - three
     records of one fact, two answers."""
     from solus.rows import Row, render_body
@@ -9590,11 +9590,11 @@ def test_the_row_owns_the_attribution_fact(tmp_path):
             fare=798200, fare_source="https://x.test/p",
             source_url="https://x.test/p", unattributed=False)
     body = render_body([r])
-    assert "(unattributed)" not in body          # the row says attributed
+    assert "(not confirmed)" not in body          # the row says attributed
     r2 = Row(dep=35, arr=170, flight="AI2608", airline="Air India",
              fare=798200, fare_source="", source_url="https://x.test/p",
              unattributed=True)
-    assert "(unattributed)" in render_body([r2])
+    assert "(not confirmed)" in render_body([r2])
 
 
 def test_a_page_says_what_it_left_out_and_why(tmp_path, monkeypatch):
@@ -9703,7 +9703,7 @@ def test_the_next_step_matches_the_kind_of_site(tmp_path):
 
 
 def test_no_sentence_claims_more_than_the_cells_support():
-    """B-20: a table whose fare cell read "Rs 7,982 (unattributed)" was
+    """B-20: a table whose fare cell read "Rs 7,982 (not confirmed)" was
     closed by "Everything above is checked against the pages it cites".
     Both cannot be true, one line apart."""
     from solus.tools import _left_out_note

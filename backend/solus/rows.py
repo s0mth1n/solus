@@ -1099,7 +1099,10 @@ def _cell_values(row):
             # not a fare, and the cell says which (live 12-10, AR26)
             fare += " onwards"
         if row.unattributed:
-            fare += " (unattributed)"
+            # the compact form of "not confirmed against a page": the reply
+            # says the long version, and the cell says the short one. A
+            # reader must not have to look a word up (main 12-10)
+            fare += " (not confirmed)"
     arr = _hhm(row.arr) if row.arr is not None else "not stated"
     if row.overnight():
         # 23:50 to 01:20 on a page dated one day reads as an arrival before
