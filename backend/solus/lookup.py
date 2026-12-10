@@ -34,6 +34,17 @@ from dataclasses import dataclass
 # value at all whatever words it uses.
 
 
+# Where a stored copy came from. REG-189 showed the conflation on a price: his
+# own words and a page's words became one stored value, and whichever the
+# composer needed, it got. The same is true of a date, an address, a contact
+# and a figure, so the origin is part of the value rather than a detail about
+# it, and each class names the origins that may fill it.
+HIS_WORD = "his-word"          # he told us: his record
+PAGE = "page"                  # a page this app read: a provider's word
+OUR_STORE = "our-store"        # something this app did or recorded itself
+ORIGINS = (HIS_WORD, PAGE, OUR_STORE)
+
+
 @dataclass(frozen=True)
 class LookupClass:
     code: str
@@ -43,6 +54,10 @@ class LookupClass:
     retrieve: str          # web | store | none | once
     states: tuple          # the states a reply may use for this class
     need: str              # what it would take to know (the unknown state)
+    # which origins a stored copy may have to answer for this class. A page
+    # never answers his record and his words never answer our own state,
+    # whatever the band says
+    fills: tuple = ()
     # whether the unknown state is "I have not checked" (L, U) or "no record
     # of that" (R, O): only the first is a not-checked sentence
     not_checked: bool = False
@@ -54,18 +69,19 @@ CLASSES = {c.code: c for c in (
         "a provider, a market or an office holder",
         "a clock and a decision by its owner, with no notice to us",
         "web", ("verified", "dated", "quoted", "unknown"),
-        "a live page that carries it", not_checked=True),
+        "a live page that carries it", fills=(PAGE, OUR_STORE),
+        not_checked=True),
     LookupClass(
         "R", "his own record", "him",
         "only when he tells us", "store", ("dated", "unknown"),
-        "the message where he said it"),
+        "the message where he said it", fills=(HIS_WORD, OUR_STORE)),
     LookupClass(
         "S", "stable", "nobody", "nothing", "none", ("plain",),
         "nothing - there is nothing to look up"),
     LookupClass(
         "O", "our own state", "our own store",
         "when we do something", "store", ("dated", "unknown"),
-        "a record of it in our own store"),
+        "a record of it in our own store", fills=(OUR_STORE,)),
     LookupClass(
         "U", "unretrievable",
         "someone who does not publish it to us",
@@ -134,6 +150,7 @@ STATES = (VERIFIED, DATED_STATE, QUOTED, UNKNOWN)
 ACTIONS = (FETCH, ATTEMPT, DATED, PLAIN, OWN, DECLARE, ASK)
 
 
+
 @dataclass
 class Proposition:
     """One thing the reply will assert, as the caller knows it."""
@@ -149,6 +166,8 @@ class Proposition:
     # right now is the memory trap, and it is silent when nothing is fetched
     # (12-10 exam run at 088528e, REG-189)
     stored_is_his_word: bool = False
+    stored_origin: str = ""        # HIS_WORD, PAGE, OUR_STORE, or "" if nobody
+    #                                recorded where the copy came from
     action_in_ask: bool = False     # the ask spends or commits
     attempted: bool = False
     attempt_outcome: str | None = None   # content|nothing published|refused|empty
@@ -160,6 +179,33 @@ class Decision:
     fetch: bool
     state: str | None
     why: str
+
+
+def _origin(p: Proposition) -> str:
+    """Where a stored copy came from, from either field.
+
+    `stored_is_his_word` came first and still counts, so a caller taught the
+    narrow field is not silently unattributed."""
+    if p.stored_origin:
+        return p.stored_origin
+    return HIS_WORD if p.stored_is_his_word else ""
+
+
+def _origin_why(k: LookupClass, origin: str) -> str:
+    if not origin:
+        return (f"{k.code}: the stored copy does not say where it came from, "
+                f"so it cannot answer this")
+    if origin == HIS_WORD and k.code == "L":
+        return ("L: his words are his record, not a live value, so they can be "
+                "quoted as what he paid and never as the figure now")
+    if origin == PAGE and k.code == "R":
+        return ("R: a page's word is not what he told us, so it is not his "
+                "record")
+    if origin == HIS_WORD and k.code == "O":
+        return ("O: his words are his record, not something this app did, so "
+                "they cannot answer for our own state")
+    return (f"{k.code}: a copy from {origin} cannot answer for "
+            f"{k.label}")
 
 
 def in_band(band: str | None, age_days: float | None) -> bool:
@@ -181,6 +227,14 @@ def decide(p: Proposition) -> Decision:
         return Decision(ASK, False, None, "the referent is unresolved")
     if k.code == "S":
         return Decision(PLAIN, False, None, "nothing maintains it")
+    origin = _origin(p)
+    usable = bool(p.stored_value) and (not k.fills or origin in k.fills)
+    # a copy whose origin cannot answer this class is not evidence. For a
+    # class that never fetches (R, O) that is the end of it: say we hold no
+    # record. For L the route is the ordinary one - go and look - because
+    # refusing to look is not the honest version of a live ask (REG-189)
+    if p.stored_value and not usable and k.code != "L":
+        return Decision(DECLARE, False, UNKNOWN, _origin_why(k, origin))
     if k.code == "R":
         if p.stored_value:
             return Decision(DATED, False, DATED_STATE,
@@ -207,12 +261,10 @@ def decide(p: Proposition) -> Decision:
     if p.action_in_ask:
         return Decision(FETCH, True, None,
                         "the ask spends or commits, whatever the band")
-    if p.stored_value and p.stored_is_his_word:
+    if not usable:
         return Decision(FETCH, True, None,
-                        "the only stored copy is his own words, which is his "
-                        "record and not a live value")
-    if not p.stored_value:
-        return Decision(FETCH, True, None, "nothing stored for it")
+                        _origin_why(k, origin) if p.stored_value
+                        else "nothing stored for it")
     if p.band is None:
         return Decision(FETCH, True, None, "no band known: retrieve anyway")
     if in_band(p.band, p.stored_age_days):
@@ -231,7 +283,7 @@ def route_record(p: Proposition, d: Decision, *,
         "band": p.band,
         "stored_age_days": (round(p.stored_age_days, 1)
                             if p.stored_age_days is not None else None),
-        "stored_is_his_word": bool(p.stored_is_his_word),
+        "stored_origin": _origin(p),
         "action": d.action,
         "retrieved": bool(retrieved),
         "tool": tool,

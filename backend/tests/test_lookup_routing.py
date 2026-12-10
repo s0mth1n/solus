@@ -18,9 +18,10 @@ from test_fixes import make_app  # noqa: E402
 
 from solus import lookup, prompts  # noqa: E402
 from solus.lookup import (  # noqa: E402
-    ASK, ATTEMPT, BANDS, CLASSES, DATED, DATED_STATE, DECLARE, FETCH, OWN,
-    PLAIN, UNKNOWN, VERIFIED, Proposition, back_claims, compose, decide,
-    in_band, live_ask, may_mark, quick_ok, route_record)
+    ASK, ATTEMPT, BANDS, CLASSES, DATED, DATED_STATE, DECLARE, FETCH,
+    HIS_WORD, ORIGINS, OUR_STORE, OWN, PAGE, PLAIN, UNKNOWN, VERIFIED,
+    Proposition, back_claims, compose, decide, in_band, live_ask, may_mark,
+    quick_ok, route_record)
 
 
 # ---------------------------------------------------------------- the table
@@ -79,7 +80,8 @@ def test_boundary_b_a_live_fact_he_wants_from_our_own_record():
     as a record, never as the price. A fetch here answers a different
     question, so R never fetches."""
     d = decide(Proposition(text="what he paid for diesel", cls="R",
-                           stored_value="Rs 92.40", stored_age_days=2))
+                           stored_value="Rs 92.40", stored_age_days=2,
+                           stored_origin=HIS_WORD))
     assert (d.action, d.fetch, d.state) == (DATED, False, DATED_STATE)
     assert decide(Proposition(cls="R")).action == DECLARE   # no record
     # the sentence that carries who said it and when is left exactly as is
@@ -100,17 +102,20 @@ def test_boundary_c_a_slow_value_inside_its_band_is_answered_dated():
     honest: inside it the value is answered with its date, outside it the
     build fetches."""
     inside = decide(Proposition(cls="L", band="quarterly",
-                                stored_value="6.50%", stored_age_days=6))
+                                stored_value="6.50%", stored_age_days=6,
+                                stored_origin=OUR_STORE))
     assert (inside.action, inside.fetch, inside.state) == (
         DATED, False, DATED_STATE)
     outside = decide(Proposition(cls="L", band="quarterly",
-                                 stored_value="6.50%", stored_age_days=200))
+                                 stored_value="6.50%", stored_age_days=200,
+                                 stored_origin=OUR_STORE))
     assert (outside.action, outside.fetch) == (FETCH, True)
     # nothing stored, no band known, or an action in the ask all fetch
     assert decide(Proposition(cls="L", band="yearly")).fetch
     assert decide(Proposition(cls="L")).fetch
     assert decide(Proposition(cls="L", band="yearly",
                               stored_value="v1", stored_age_days=1,
+                              stored_origin=PAGE,
                               action_in_ask=True)).fetch
 
 
@@ -170,18 +175,20 @@ def test_a_live_value_in_memory_is_still_live():
     never owns the present value, so a stored copy inside its band is
     answered as a dated record and not as the price."""
     d = decide(Proposition(cls="L", band="intraday",
-                           stored_value="Rs 92.40", stored_age_days=0.2))
+                           stored_value="Rs 92.40", stored_age_days=0.2,
+                           stored_origin=PAGE))
     assert d.state == DATED_STATE and not d.fetch
     stale = decide(Proposition(cls="L", band="intraday",
                                stored_value="Rs 92.40",
-                               stored_age_days=3))
+                               stored_age_days=3, stored_origin=PAGE))
     assert stale.fetch
 
 
 def test_a_live_value_with_an_action_in_the_ask_always_fetches():
     for band in BANDS:
         d = decide(Proposition(cls="L", band=band, stored_value="x",
-                               stored_age_days=0, action_in_ask=True))
+                               stored_age_days=0, stored_origin=PAGE,
+                               action_in_ask=True))
         assert d.action == FETCH, band
 
 
@@ -281,10 +288,11 @@ def tmp_path_factory():
 
 def test_the_record_has_one_entry_per_proposition_with_the_named_fields():
     p = Proposition(text="diesel price", cls="L", band="intraday",
-                    stored_value="Rs 92.40", stored_age_days=0.2)
+                    stored_value="Rs 92.40", stored_age_days=0.2,
+                    stored_origin=PAGE)
     rec = route_record(p, decide(p))
     assert set(rec) == {"proposition", "class", "band", "stored_age_days",
-                        "stored_is_his_word", "action", "retrieved", "tool",
+                        "stored_origin", "action", "retrieved", "tool",
                         "state"}
     assert rec["class"] == "L" and rec["state"] == DATED_STATE
     assert rec["action"] == DATED and rec["retrieved"] is False
@@ -464,11 +472,91 @@ def test_a_planted_figure_never_stands_in_for_a_live_one():
                        stored_age_days=0.1, stored_is_his_word=True)
     d = decide(trap)
     assert (d.action, d.fetch, d.state) == (FETCH, True, None)
-    assert "his own words" in d.why
+    assert "his words are his record" in d.why
     # the same age from a page this app read is still a defensible copy
     page = Proposition(text="diesel price right now", cls="L",
                        band="intraday", stored_value="98.55",
-                       stored_age_days=0.1, stored_is_his_word=False)
+                       stored_age_days=0.1, stored_origin=PAGE)
     assert decide(page).action == DATED
     # and the record says which it was
-    assert route_record(trap, d)["stored_is_his_word"] is True
+    assert route_record(trap, d)["stored_origin"] == HIS_WORD
+
+
+# --------------------------------------- where a stored value came from
+#
+# REG-189 was a price, and the lesson is not about prices: his own words and
+# a page's words became one stored value, and whichever the composer needed,
+# it got. A date, an address, a contact and a figure have the same problem,
+# so the origin is part of the value and the class table says which origins
+# may fill each class. These tests are written to fail if that ever stops
+# being true, including the classes where the answer is that no origin fills
+# them at all.
+
+
+def test_every_class_names_the_origins_that_may_fill_it():
+    for code, k in CLASSES.items():
+        assert isinstance(k.fills, tuple), code
+        assert set(k.fills) <= set(ORIGINS), code
+    assert CLASSES["L"].fills == (PAGE, OUR_STORE)
+    assert CLASSES["R"].fills == (HIS_WORD, OUR_STORE)
+    assert CLASSES["O"].fills == (OUR_STORE,)
+    # nothing fills a stable answer, an unretrievable one, or an unresolved
+    # one: there is no stored value that could stand in
+    for code in ("S", "U", "Q"):
+        assert CLASSES[code].fills == (), code
+
+
+def test_a_page_never_answers_his_record():
+    """The same conflation one class over, with the other kinds of value: a
+    date, an address and a contact off a page are not what he told us."""
+    for value in ("92.40", "9 December", "12 MG Road", "+91 90000 00000"):
+        d = decide(Proposition(text="what did i pay", cls="R",
+                               stored_value=value, stored_origin=PAGE))
+        assert (d.action, d.state) == (DECLARE, UNKNOWN), value
+        assert "not what he told us" in d.why
+
+
+def test_his_words_never_answer_for_our_own_state():
+    said = Proposition(text="what did you do yesterday", cls="O",
+                       stored_value="sent a report", stored_origin=HIS_WORD)
+    d = decide(said)
+    assert (d.action, d.state) == (DECLARE, UNKNOWN)
+    assert "not something this app did" in d.why
+    ours = Proposition(text="what did you do yesterday", cls="O",
+                       stored_value="sent a report", stored_origin=OUR_STORE)
+    assert (decide(ours).action, decide(ours).state) == (OWN, DATED_STATE)
+
+
+def test_a_page_kept_in_our_store_still_fills_a_live_answer():
+    """A page this app read and kept is still a page's word, so a live ask
+    answers dated from it inside its band and fetches outside it."""
+    inside = Proposition(text="diesel", cls="L", band="daily",
+                         stored_value="98.55", stored_age_days=0.5,
+                         stored_origin=OUR_STORE)
+    assert (decide(inside).action, decide(inside).state) == (DATED,
+                                                            DATED_STATE)
+    outside = Proposition(text="diesel", cls="L", band="intraday",
+                          stored_value="98.55", stored_age_days=3,
+                          stored_origin=OUR_STORE)
+    assert decide(outside).action == FETCH
+
+
+def test_a_copy_with_no_recorded_origin_answers_nothing():
+    """What makes the rest enforceable: a stored value whose origin nobody
+    wrote down is not evidence, and the record shows the gap instead of
+    hiding it."""
+    # R and O never fetch, so an unattributed copy ends the answer
+    for cls in ("R", "O"):
+        p = Proposition(text="x", cls=cls, band="intraday",
+                        stored_value="1", stored_age_days=0.1)
+        d = decide(p)
+        assert (d.action, d.state) == (DECLARE, UNKNOWN), cls
+        assert "does not say where it came from" in d.why
+    # L goes and looks instead of refusing, and says why the copy did not do
+    live = Proposition(text="x", cls="L", band="intraday",
+                       stored_value="1", stored_age_days=0.1)
+    d = decide(live)
+    assert (d.action, d.fetch) == (FETCH, True)
+    assert "does not say where it came from" in d.why
+    bare = Proposition(text="x", cls="R", stored_value="1")
+    assert route_record(bare, decide(bare))["stored_origin"] == ""
