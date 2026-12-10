@@ -1887,6 +1887,42 @@ def bare_url(query: str) -> str:
     return u if u.lower().startswith("http") else "https://" + u
 
 
+# a control a page offers when it holds more rows than it has drawn
+_MORE = re.compile(r"(?i)\b(load more|show more|view more|more flights|"
+                   r"load additional|see more)\b")
+_MORE_CLICKS = 3
+
+
+async def _expand_more(run, out: str, app) -> tuple:
+    """(text, meta): ask a page for the rows it is holding back.
+
+    Bounded on purpose: at most three clicks, and it stops as soon as the
+    text stops growing. The record says how many loads it took and whether
+    the control was still there at the end, because a document may only call
+    its coverage complete when the control is gone or the list stopped
+    growing (main 12-10, AR32)."""
+    text = str(out or "")
+    control = bool(_MORE.search(text))
+    meta = {"expansions": 0, "control_left": control, "stopped": False}
+    while control and meta["expansions"] < _MORE_CLICKS:
+        before = len(text)
+        try:
+            nxt = await run("browser_click", {"text": "Load more"},
+                            os.path.join(app.cfg.data_dir, "out"))
+        except Exception:
+            break
+        if not nxt or str(nxt).startswith(("error:", "BLOCKED")):
+            break
+        meta["expansions"] += 1
+        text = str(nxt)
+        control = bool(_MORE.search(text))
+        meta["control_left"] = control
+        meta["stopped"] = len(text) <= before
+        if meta["stopped"]:
+            break
+    return (text, meta)
+
+
 async def open_url(url: str, ctx, app) -> str:
     """Read one page: the browser tool (rendered, JavaScript run) when the
     browser service is on, web_fetch otherwise or when the browser could
@@ -1904,15 +1940,25 @@ async def open_url(url: str, ctx, app) -> str:
         except Exception:
             pass
         if ok:
+            _meta = None
             if ctx is not None:
                 _fetched_add(ctx, url)
+                # a page that holds more rows behind a control is asked for
+                # them, a small fixed number of times, before the run calls
+                # what it has the page's content: reading the first screen of
+                # a timetable and reporting it as the page is the same defect
+                # class as dropping rows (main 12-10, AR32)
+                try:
+                    out, _meta = await _expand_more(run, out, app)
+                except Exception:
+                    _meta = None
                 # the browser is the preferred route, so a page read this
                 # way is the page a row is cut from: keeping the URL and
                 # discarding the text is how an honest row came to be
                 # refused as a page this run never read (live 12-10,
                 # REG-126 - the same shape as REG-122, one route over)
                 try:
-                    _page_text_put(ctx, url, out)
+                    _page_text_put(ctx, url, out, meta=_meta)
                 except Exception:
                     pass
             return out
@@ -2438,6 +2484,48 @@ def _flights_on_page(txt: str) -> list:
     return out
 
 
+def _attach_page_prices(acc, ctx) -> int:
+    """Give every row the page's own prices for it, in the page's order.
+
+    A page that prints two fares for a flight is shown as two: the tool reads
+    them off the page rather than letting whichever one the model copied
+    stand alone. The first is the row's fare and the rest ride beside it, so
+    the document prints both and nothing is silently dropped (live 12-10,
+    AR32: AR30 printed the lower fare with a note, and the next head printed
+    the higher one and said nothing)."""
+    from . import pageparse
+    from .rows import _paise
+    cache, touched = {}, 0
+    for r in acc:
+        u = str(getattr(r, "source_url", "") or "")
+        if not u:
+            continue
+        if u not in cache:
+            _sha, txt = _page_text_get(ctx, u)
+            cache[u] = pageparse.parse_page(txt) if txt else None
+        res = cache[u]
+        if res is None:
+            continue
+        want = re.sub(r"[^A-Z0-9]", "", str(getattr(r, "flight", "") or "")
+                      .upper())
+        for pr in res.rows:
+            if re.sub(r"[^A-Z0-9]", "", pr.flight.upper()) != want:
+                continue
+            prices = [p for p in (_paise(c.text) for c in pr.prices) if p]
+            if len(prices) >= 2 and getattr(r, "fare", None) in prices:
+                if r.fare != prices[0] or list(r.fare_also) != prices[1:]:
+                    r.fare = prices[0]
+                    r.fare_also = prices[1:]
+                    touched += 1
+            break
+    try:
+        if touched:
+            ctx.trace("doc_page_prices", n=touched)
+    except Exception:
+        pass
+    return touched
+
+
 def _coverage(acc, ctx) -> tuple:
     """(shown, read): the flights the document carries and the flights this
     run's own parse produced for the ask.
@@ -2500,6 +2588,58 @@ def _coverage_sentence(shown: int, read: int) -> str:
         return ""
     return (f"This document covers {shown} of the {read} flights read from "
             "the page.")
+
+
+def _page_claim_sentence(ctx, acc) -> str:
+    """What the page says about itself, and what this run read from it, both
+    attributed and kept apart.
+
+    "23 flights found" is a string the site prints, not a count of rows, so it
+    is never subtracted from the rows read and the difference is never called
+    a number of missing flights. Whether the run can claim completeness
+    depends on what the page did when it was asked for more: the control is
+    gone or the list stopped growing, or it did not (main 12-10, AR32)."""
+    if not acc:
+        return ""
+    from . import pageparse
+    seen, pages = [], []
+    for r in acc:
+        u = str(getattr(r, "source_url", "") or "")
+        if u and u not in seen:
+            seen.append(u)
+            _sha, txt = _page_text_get(ctx, u)
+            if txt:
+                pages.append((_sha, pageparse.parse_page(txt)))
+    if not pages:
+        return ""
+    _sha, res = pages[0]
+    if not res.claimed or not res.claimed_text:
+        return ""
+    read = len(res.rows)
+    said = (f'The page states "{res.claimed_text}", and this run read {read} '
+            f"flight{'s' if read != 1 else ''} from it.")
+    meta = {}
+    try:
+        meta = json.loads(getattr(ctx, "store", None).kv_get(
+            f"page_meta:{_sha}") or "{}") if getattr(ctx, "store", None) \
+            else {}
+    except Exception:
+        meta = {}
+    if meta:
+        n = int(meta.get("expansions") or 0)
+        if meta.get("control_left"):
+            said += (" The page still offered to load more after "
+                     f"{n} load{'s' if n != 1 else ''}, so flights may be "
+                     "missing from this document.")
+        elif meta.get("stopped"):
+            said += (" The list stopped growing, so the page offered no more "
+                     "flights to read.")
+        else:
+            said += " The page offered no more flights to load."
+    else:
+        said += " The page may hold more than this run read."
+    from .rows import register_ok
+    return said if register_ok(said) else ""
 
 
 def _missing_flights_note(acc, ctx) -> str:
@@ -2779,8 +2919,8 @@ def _fare_choice_note(pairs: list, total: int) -> str:
     head = (f"{n} of the {total} rows carry two prices on the page"
             if n != total else
             f"Every row carries two prices on the page")
-    return (head + " (" + "; ".join(shown) + "). The price printed is the "
-            "one the row carried, and the page does not say which of the two "
+    return (head + " (" + "; ".join(shown) + "). Both are shown in the order "
+            "the page prints them, and the page does not say which of the two "
             "is charged.")
 
 def _page_flat(text: str) -> str:
@@ -2790,7 +2930,8 @@ def _page_flat(text: str) -> str:
     return " ".join(str(text or "").split())
 
 
-def _page_text_put(ctx, url: str, text: str, flat: str = "") -> str:
+def _page_text_put(ctx, url: str, text: str, flat: str = "",
+                   meta: dict = None) -> str:
     """Keep the fetched page text, content addressed, and remember which text
     this URL produced. The row then points at text that can be found again
     rather than at a string that only looks like a receipt.
@@ -2812,6 +2953,12 @@ def _page_text_put(ctx, url: str, text: str, flat: str = "") -> str:
             _flat = flat or _page_flat(body)
             if _flat and _flat != body:
                 store.kv_set(f"page_flat:{sha}", _flat[:400_000])
+            if meta:
+                # how the page was read: whether a "load more" control was
+                # worked and whether it was still there afterwards. Whether
+                # the run can call its coverage complete is decided by this
+                # record, not by a guess (main 12-10, AR32)
+                store.kv_set(f"page_meta:{sha}", json.dumps(meta)[:4000])
         except Exception as e:
             # a page that came back with content and stored nothing is the
             # record failing, not the page. Silence here is what makes a
@@ -3444,6 +3591,24 @@ def _missing_fields_note(ctx, acc) -> str:
     if not acc:
         return ""
     missing = [f for f in _asked_fields(ctx) if f not in _COLUMN_FIELDS]
+    # a field the page does state is not missing from the page, whatever this
+    # table draws: the sentence used to say the aircraft type AND the number
+    # of stops were not listed over a page that said "Non Stop" on every row
+    # (live 12-10, AR32). Only the half the page really lacks is named, and
+    # when the page states all of them there is nothing to say
+    try:
+        from .rows import _field_on_page
+        _seen = []
+        for r in acc:
+            u = str(getattr(r, "source_url", "") or "")
+            if not u or u in _seen:
+                continue
+            _seen.append(u)
+        if _seen:
+            _txt = "\n".join(_page_text_get(ctx, u)[1] for u in _seen)
+            missing = [f for f in missing if not _field_on_page(_txt, f)]
+    except Exception:
+        pass
     if not missing:
         return ""
     names = [_FIELD_WORD.get(f, f) for f in missing[:3]]
@@ -4086,30 +4251,42 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                 "agrees with itself for this route, or report that the page "
                 "contradicts itself and what it says.")
     if acc:
+        _attach_page_prices(acc, ctx)
         out = _rowsmod.render_body(acc)
         # one split decides what the reader sees: a sentence about what the
         # source covers stays, a sentence about what this table dropped or
         # did not include goes to the record (live 12-10, AR25)
-        _notes = [n for n in (_rowsmod.strip_note(acc),
-                              _missing_fields_note(ctx, acc),
-                              _rowsmod.checked_close(acc,
-                                                     set_checked=bool(acc)),
-                              _left_out_note(_rejrec, acc, _ask_phrase(ctx)),
-                              _fare_choice_note(_fare_notes, len(acc)),
-                              _missing_flights_note(acc, ctx))
-                  if str(n or "").strip()]
+        # two lists, split where the sentence is composed: a sentence about
+        # what the source holds prints, a sentence about what this build did
+        # with it goes to the record. The split used to be a regex over the
+        # finished words and it swallowed the coverage sentence the run had
+        # just composed - "the page this table was built from also lists 87
+        # flights not in this table" was written and thrown away, which is
+        # the worst shape of it: the honest sentence existed (live 12-10,
+        # AR32)
+        _covers = [n for n in (_rowsmod.strip_note(acc),
+                               _missing_fields_note(ctx, acc),
+                               _rowsmod.checked_close(acc,
+                                                      set_checked=bool(acc)),
+                               _fare_choice_note(_fare_notes, len(acc)),
+                               _missing_flights_note(acc, ctx),
+                               _page_claim_sentence(ctx, acc))
+                   if str(n or "").strip()]
         _cov = _coverage(acc, ctx)
         _covsay = _coverage_sentence(*_cov)
         if _covsay:
-            _notes = _notes + [_covsay]
+            _covers = _covers + [_covsay]
+        _record = [n for n in (_left_out_note(_rejrec, acc, _ask_phrase(ctx)),)
+                   if str(n or "").strip()]
+        _notes = _covers + _record
         try:
             store.kv_set(f"doc_cover:{tid}", json.dumps({
                 "shown": int(_cov[0]), "read": int(_cov[1]),
                 "basis": "rows the parse found in the page's own lines"}))
         except Exception:
             pass
-        _audit = [n for n in _notes if _is_audit_mark(n)]
-        _meaning = [n for n in _notes if n not in _audit]
+        _audit = list(_record)
+        _meaning = list(_covers)
         # the sentences this tool composed, so the read-back judges the
         # worker's prose and not its own notes (live 12-10, AR29)
         try:

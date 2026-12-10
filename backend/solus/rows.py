@@ -251,6 +251,14 @@ _FIELD_SHAPE = {
     "dep": re.compile(r"\b\d{1,2}[:.]\d{2}\b"),
     "arr": re.compile(r"\b\d{1,2}[:.]\d{2}\b"),
     "fare": re.compile(r"(?:\u20b9|\$|\brs\.?\s?)\s?\d", re.I),
+    # a page that says "Non Stop" states the number of stops, and a page that
+    # names an aircraft type states it: without a shape here the two read as
+    # never stated, and a sentence told the reader the page did not list what
+    # it prints on every row (live 12-10, AR32)
+    "stops": re.compile(r"(?i)\b(non[\s-]?stop|nonstop|\d+\s*stops?|"
+                        r"direct\b|via\b)"),
+    "aircraft": re.compile(r"(?i)\b(airbus|boeing|embraer|atr\b|"
+                           r"a3\d{2}|b7\d{2}|aircraft)"),
 }
 
 
@@ -362,6 +370,12 @@ def _on_page(hay, field, value):
         want = re.sub(r"[^A-Z0-9]", "", str(value).upper())
         return bool(want) and want in re.sub(r"[^A-Z0-9]", "",
                                              hay.upper())
+    if field == "airline":
+        # "Air India Express" and "Air-India Express" are one airline: a
+        # label is compared on its letters and digits, never on how the page
+        # punctuated it (live 12-10, AR32)
+        want = re.sub(r"[^a-z0-9]", "", str(value).lower())
+        return bool(want) and want in re.sub(r"[^a-z0-9]", "", hay.lower())
     want = re.sub(r"\s+", " ", str(value)).strip().lower()
     return bool(want) and want in re.sub(r"\s+", " ", hay).lower()
 
@@ -370,13 +384,15 @@ class Row:
     """One flight row, as data. Every field is optional; a field that was
     not sourced says so, and nothing downstream can invent one."""
 
-    __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
+    __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_also",
+                 "fare_source",
                  "date", "derived", "span", "unverified",
                  "source_url", "source_hash", "stated_duration", "stripped",
                  "derived_basis", "fare_from", "stops", "span_widened")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
-                 fare_source="", date="", unattributed=False, span="",
+                 fare_also=None, fare_source="", date="", unattributed=False,
+                 span="",
                  unverified=None, source_url="", source_hash="",
                  derived=None, stated_duration=None, stripped=None,
                  derived_basis=None, fare_from=False, stops=None,
@@ -386,6 +402,12 @@ class Row:
         self.flight = str(flight or "").strip().upper().replace("-", " ")
         self.airline = str(airline or "").strip()
         self.fare = _paise(fare) if fare not in (None, "") else None
+        # every other price the page prints for this row, in the page's own
+        # order. A page showing two fares for a flight is printed as two:
+        # dropping one, whichever one, leaves the reader a number the page
+        # does not state alone (live 12-10, AR32)
+        self.fare_also = [p for p in (_paise(x) for x in (fare_also or []))
+                          if p]
         # the stops the page stated for this row, or None when it stated
         # none: the set check needs it and nothing else may invent it
         try:
@@ -644,13 +666,24 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 air_derived = True
                 air_basis = _basis
                 _air = ""
-            else:
+            elif not _designator_in(str(page), flight):
                 # the name does not follow from the code the page carries,
-                # so it is not a derivation: it is a value with no basis
+                # so it is not a derivation: it is a value with no basis.
+                # The row is still identified by its designator, its times
+                # and its fare, so a label the page spells differently must
+                # never be able to refuse it (live 12-10, AR32: a correct row
+                # refused over "Air India Express" against "Air-India
+                # Express"). The name is stripped and named instead; only a
+                # row with no designator at all has nothing else to say what
+                # it is about (B-36)
                 problems.append(Problem(
                     f"the airline {_air} is not in the page this row cites"
                     + (f" ({url})" if url else "") + f", and {_why}",
                     check="evidence", field="airline", layer="page"))
+                _air = ""
+            else:
+                _strip["airline"] = CARRIED_NO_BASIS
+                air_derived = False
                 _air = ""
         if _air:
             # no code and no name on the page: the name is the only thing
@@ -661,11 +694,10 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 continue
             if _on_page(page, field, value):
                 continue
-            if field == "airline":
-                # the airline is not stripped: with no code behind it the
-                # name is the only thing that says what the row is about, so
-                # a name the page does not carry stays an evidence refusal of
-                # its own (B-36), not a stripped cell
+            if field == "airline" and not flight:
+                # with no designator the name is the only thing that says
+                # what the row is about, so a name the page does not carry
+                # stays an evidence refusal of its own (B-36)
                 page_failed.add(field)
                 problems.append(Problem(
                     f"the airline {value} is not in the page this row cites"
@@ -853,7 +885,11 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
             and _on_page(page, "duration", _dval):
         _stated = _dval
     return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,
-               airline=raw.get("airline") or "", fare=fare,
+               # a stripped field has no value: the row and the document
+               # agree about it rather than the row holding a name the
+               # document refuses to print
+               airline=("" if "airline" in _strip
+                        else (raw.get("airline") or "")), fare=fare,
                fare_from=_fare_from(fare), stops=raw.get("stops"),
                span_widened=(_quoted if _norm_ws(span) != _norm_ws(_quoted)
                              else ""),
@@ -1007,6 +1043,10 @@ def _cell_values(row):
     fare = "not stated"
     if row.fare is not None:
         fare = _money(row.fare)
+        _also = [p for p in (getattr(row, "fare_also", None) or []) if p]
+        if _also:
+            # both, in the order the page prints them
+            fare = ", ".join([fare] + [_money(p) for p in _also])
         if getattr(row, "fare_from", False):
             # the page said "onwards": the number is where the fare starts,
             # not a fare, and the cell says which (live 12-10, AR26)

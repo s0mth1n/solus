@@ -72,6 +72,13 @@ class ParseResult:
     rows: list = field(default_factory=list)
     unread: list = field(default_factory=list)   # (line_no, reason)
     loose: list = field(default_factory=list)    # (line_no, flight): not rows
+    # the page's own claim about how many flights it holds, kept as the
+    # page's figure and the page's words, never merged with the count of
+    # rows read: "23 flights found" is a string the site prints, not a
+    # measurement, and subtracting the rows from it would be a number
+    # nothing stands behind (main 12-10, AR32)
+    claimed: int = None
+    claimed_text: str = ""
     repeats: list = field(default_factory=list)  # flights the page lists twice
     version: str = VERSION
 
@@ -191,6 +198,19 @@ def _segments(text: str):
     return out
 
 
+_CLAIM = re.compile(r"(?i)\b(\d{1,3})\s+(?:flights?|results?|options?)\b"
+                    r"(?:\s+(?:found|available|listed|shown))?")
+
+
+def _claim(text: str):
+    """(number, the page's own words) for the count the page states about
+    itself, or (None, "")."""
+    m = _CLAIM.search(str(text or ""))
+    if not m:
+        return (None, "")
+    return (int(m.group(1)), m.group(0).strip())
+
+
 def _lineno(text: str, pos: int) -> int:
     return str(text or "").count("\n", 0, max(0, pos)) + 1
 
@@ -209,6 +229,7 @@ def parse_page(text: str) -> ParseResult:
     if not body.strip():
         res.unread.append((0, "the page carried no text"))
         return res
+    res.claimed, res.claimed_text = _claim(body)
     for start, end, flight, capped in _segments(body):
         seg = body[start:end]
         clocks = list(_CLOCK.finditer(seg))

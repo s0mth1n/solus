@@ -10899,20 +10899,25 @@ def test_a_derivation_has_to_re_execute_from_the_record(tmp_path):
     assert basis == "" and why, why
 
 
-def test_a_name_that_does_not_follow_from_the_code_is_refused(tmp_path):
-    """B-49: the row is not marked derived for a name the code contradicts;
-    it is refused, because a derivation that cannot be re-executed is a guess
-    wearing a derivation's clothes."""
+def test_a_name_that_does_not_follow_from_the_code_is_stripped_not_refused(
+        tmp_path):
+    """B-49, re-expressed on AR32: the row is not marked derived for a name
+    the code contradicts, because a derivation that cannot be re-executed is
+    a guess wearing a derivation's clothes. It is no longer refused either: a
+    row whose designator, times and fare are all on the page is identified by
+    them, so the name is stripped and named and the row stands. Refusing cost
+    a correct row over the punctuation in a label (AR32)."""
+    from solus import rows as R
     page = "6E 2375 07:25 09:35 Rs 6,965"
-    recs = _rej_of(tmp_path,
-                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
-                     "airline": "Air India", "fare": "6,965",
-                     "fare_source": "x.test", "span": page,
-                     "source": "https://x.test/p"}],
-                   page=page)
-    assert len(recs) == 1
-    assert recs[0]["field"] == "airline", recs
-    assert "does not follow from the code" in recs[0]["why"][0], recs
+    row, probs = R.accept({"dep": "07:25", "arr": "09:35",
+                           "flight": "6E 2375", "airline": "Air India",
+                           "fare": "6,965", "span": page,
+                           "source": "https://x.test/p"},
+                          ["https://x.test/p"], span_text=page)
+    assert row is not None, [str(p) for p in probs]
+    assert row.airline == "", row.airline
+    assert "airline" in (row.stripped or {}), row.stripped
+    assert "airline" not in (row.derived or []), row.derived
 
 
 def test_rows_sent_as_a_json_string_are_rows(tmp_path):
@@ -11545,10 +11550,11 @@ def test_a_flight_on_the_page_that_is_not_in_the_table_is_named(tmp_path):
                "fare": "5,410", "span": "IX 2706 09:20 11:45 Rs 5,410",
                "source": url}])
     body = out if isinstance(out, str) else json.dumps(out)
-    # AR25: the flight the table left out is recorded, never printed
-    assert "not in this table" not in body, body
-    audit = json.dumps(json.loads(ctx.store.kv_get(f"doc_audit:{tid}") or "[]"))
-    assert "AI2404" in audit or "AI 2404" in audit, audit
+    # re-expressed on AR32: a flight the page lists and the table does not is
+    # coverage of the source, so it is printed and named. It was recorded and
+    # never printed, and the reader was left with a table that looked whole
+    assert "not in this table" in body, body
+    assert "AI2404" in body or "AI 2404" in body, body
     # a table that holds every flight on the page says nothing
     out2 = tools._doc_rows_state(
         ctx, "", [],
@@ -11563,8 +11569,6 @@ def test_a_flight_on_the_page_that_is_not_in_the_table_is_named(tmp_path):
                "source": url}])
     body2 = out2 if isinstance(out2, str) else json.dumps(out2)
     assert "not in this table" not in body2, body2
-    assert "AI2404" not in str(ctx.store.kv_get(f"doc_audit:{tid}") or ""), \
-        ctx.store.kv_get(f"doc_audit:{tid}")
     srv.stop()
 
 
@@ -11690,12 +11694,13 @@ def test_no_process_note_prints_on_the_readers_page(tmp_path):
                "fare": "5,410", "span": "IX 2706 09:20 11:45 Rs 5,410",
                "source": url}])
     page = out if isinstance(out, str) else json.dumps(out)
-    assert "not in this table" not in page, page
-    assert "left out" not in page.lower(), page
-    # the record holds what the page no longer says
-    audit = json.dumps(json.loads(ctx.store.kv_get(f"doc_audit:{tid}") or "[]"))
-    assert "not in this table" in audit, audit
-    assert "AI2404" in audit or "AI 2404" in audit, audit
+    # re-expressed on AR32: a sentence about what the SOURCE holds prints -
+    # the page lists a flight the table does not, and the reader is owed it.
+    # What stays in the record is our own account of what this build did.
+    assert "not in this table" in page, page
+    assert "AI2404" in page or "AI 2404" in page, page
+    assert tools._is_audit_mark("One line that quoted a figure no row states "
+                               "was removed."), "a process note is not a page note"
     srv.stop()
 
 
@@ -12376,3 +12381,169 @@ def test_a_row_read_off_a_page_laid_out_one_cell_per_line_is_widened():
     bad = dict(raw, fare="9,999", span="6E6671 00:10 02:15 \u20b99,999")
     row2, probs2 = rowsmod.accept(bad, ["https://x.test/p"], span_text=page)
     assert row2 is None and probs2, "an invented fare was accepted"
+
+
+def test_an_airline_spelling_never_refuses_a_row_whose_flight_and_times_match():
+    """AR32: a row was refused because it quoted "Air India Express" where
+    the page writes "Air-India Express", with the designator, both times, the
+    duration and the fare all on the page's line. A name is a label for the
+    designator, and the designator with the times and the fare is the
+    identity: punctuation in the label cannot refuse a row."""
+    from solus import rows as rowsmod
+    page = ("Air-India Express IX 1084 13:45 16:10 2h 25m Non Stop "
+            "Rs 9,315")
+    raw = {"flight": "IX1084", "dep": "13:45", "arr": "16:10",
+           "fare": "9,315", "airline": "Air India Express",
+           "span": "IX1084 13:45 16:10 \u20b99,315",
+           "source": "https://x.test/p"}
+    row, probs = rowsmod.accept(dict(raw), ["https://x.test/p"],
+                                span_text=page)
+    assert row is not None, [str(p) for p in probs]
+    assert row.airline == "Air India Express", row.airline
+    assert "airline" not in (row.stripped or {}), row.stripped
+    # a label the page does not carry at all is stripped, never refused
+    other = dict(raw, airline="Vistara")
+    row2, probs2 = rowsmod.accept(other, ["https://x.test/p"],
+                                  span_text=page)
+    assert row2 is not None, [str(p) for p in probs2]
+    assert row2.airline == "" and "airline" in (row2.stripped or {}), \
+        row2.stripped
+
+
+def test_a_two_price_row_prints_both_in_the_page_order(tmp_path):
+    """AR32: AR30 printed the lower fare with a note, and the next head
+    printed the higher one and said nothing. Decided once: when the page
+    carries two fares for a row both are recorded and the document shows
+    both, in the page's own order, whichever one the model copied."""
+    from solus import rows as rowsmod
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/ixigo"
+    tools._page_text_put(ctx, url, "IndiGo 6E6671 00:10 02:15 2h 5m Non Stop "
+                         "\u20b99,728 \u20b99,128")
+    row = rowsmod.Row(dep="00:10", arr="02:15", flight="6E6671",
+                      airline="IndiGo", fare="9,128", source_url=url)
+    tools._attach_page_prices([row], ctx)
+    assert row.fare == 972800, row.fare
+    assert row.fare_also == [912800], row.fare_also
+    body = rowsmod.render_body([row])
+    assert "9,728, Rs 9,128" in body, body
+
+
+def test_the_coverage_sentence_the_run_composes_reaches_the_document(tmp_path):
+    """AR32: the run built "The page this table was built from also lists 87
+    flights not in this table" and the renderer dropped it, because the split
+    between what prints and what is recorded was a regex over the finished
+    words. A sentence about what the source holds prints; the split is made
+    where the sentence is composed."""
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune to delhi leaving at 00:10 as a "
+                                "pdf")
+    ctx.task_id = tid
+    url = "https://x.test/ixigo"
+    tools._page_text_put(ctx, url, "6E6671 00:10 02:15 \u20b99,728\n"
+                         "6E2419 14:25 16:35 \u20b99,728\n"
+                         "6E2418 19:15 21:25 \u20b99,728")
+    out = run(tools.run_tool("pdf", {
+        "kind": "table", "title": "Flights", "filename": "f",
+        "sources": [url],
+        "rows": [{"dep": "00:10", "arr": "02:15", "flight": "6E6671",
+                  "airline": "IndiGo", "fare": "9,728",
+                  "span": "6E6671 00:10 02:15 \u20b99,728",
+                  "source": url}]}, ctx))
+    assert not out.startswith("error: "), out[:300]
+    notes = list(getattr(ctx, "doc_notes", []) or [])
+    said = " ".join(notes)
+    assert "6E2419" in said and "not in this table" in said, said
+
+
+def test_the_stops_half_of_the_missing_fields_sentence_is_checked(tmp_path):
+    """AR32: the close read "The aircraft type and number of stops are not
+    listed on the page this came from" over a page that says Non Stop on
+    every row. Only the half the page really lacks is named."""
+    from solus import rows as rowsmod
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create(
+        "Flights Pune to Delhi",
+        "flights pune delhi with aircraft type and number of stops as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/ixigo"
+    tools._page_text_put(ctx, url, "6E6671 00:10 02:15 2h 5m Non Stop "
+                         "\u20b99,728")
+    acc = [rowsmod.Row(dep="00:10", arr="02:15", flight="6E6671",
+                       airline="IndiGo", fare="9,728", stops=0,
+                       source_url=url)]
+    said = tools._missing_fields_note(ctx, acc)
+    assert "stops" not in said, said
+    assert "aircraft type" in said, said
+    # a page that states both has nothing missing to name
+    tools._page_text_put(ctx, url, "6E6671 00:10 02:15 2h 5m Non Stop "
+                         "Airbus A320 \u20b99,728")
+    assert tools._missing_fields_note(ctx, acc) == ""
+
+
+def test_a_page_that_claims_more_than_it_draws_is_reported_as_its_claim(tmp_path):
+    """AR32: the page says "23 flights found" and the DOM carries 10. Both
+    numbers are recorded and attributed, the page's figure is quoted as the
+    page's, and no subtraction is printed as a count of missing flights."""
+    from solus import rows as rowsmod
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/ixigo"
+    tools._page_text_put(ctx, url, "IndiGo Pune to New Delhi Flight Schedule "
+                         "( 23 flights found )\n6E6671 00:10 02:15 \u20b99,728\n"
+                         "6E2419 05:05 07:15 \u20b99,728")
+    acc = [rowsmod.Row(dep="00:10", arr="02:15", flight="6E6671",
+                       airline="IndiGo", fare="9,728", source_url=url)]
+    said = tools._page_claim_sentence(ctx, acc)
+    assert 'The page states "23 flights found"' in said, said
+    assert "this run read 2 flights" in said, said
+    assert "21" not in said, said
+    sha, _txt = tools._page_text_get(ctx, url)
+    ctx.store.kv_set(f"page_meta:{sha}", json.dumps(
+        {"expansions": 1, "control_left": True, "stopped": False}))
+    said2 = tools._page_claim_sentence(ctx, acc)
+    assert "may be missing" in said2, said2
+    ctx.store.kv_set(f"page_meta:{sha}", json.dumps(
+        {"expansions": 2, "control_left": False, "stopped": False}))
+    said3 = tools._page_claim_sentence(ctx, acc)
+    assert "offered no more flights to load" in said3, said3
+
+
+def test_a_page_offering_more_rows_is_asked_before_coverage_is_complete():
+    """AR32: a timetable that holds its rows behind a control is asked for
+    them, a small fixed number of times, and the record says how many loads
+    it took and whether the control was still there."""
+    reads = ["6E6671 00:10\nLoad more",
+             "6E6671 00:10\n6E2419 05:05\nLoad more",
+             "6E6671 00:10\n6E2419 05:05\n6E2418 01:50"]
+
+    class App:
+        class cfg:
+            data_dir = "/tmp"
+
+    calls = []
+
+    async def fake_run(name, args, out_dir):
+        calls.append((name, args))
+        return reads[min(len(calls), len(reads) - 1)]
+
+    text, meta = asyncio.run(tools._expand_more(fake_run, reads[0], App))
+    assert meta["expansions"] == 2, meta
+    assert meta["control_left"] is False, meta
+    assert "6E2418" in text, text
+    assert len(calls) == 2, calls
+    calls.clear()
+
+    async def stuck(name, args, out_dir):
+        calls.append(name)
+        return "6E6671 00:10\nLoad more"
+
+    _t, meta2 = asyncio.run(tools._expand_more(stuck, reads[0], App))
+    assert meta2["control_left"] is True, meta2
+    assert meta2["expansions"] <= tools._MORE_CLICKS, meta2
