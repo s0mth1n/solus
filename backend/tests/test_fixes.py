@@ -9443,3 +9443,89 @@ def test_the_row_owns_the_attribution_fact(tmp_path):
              fare=798200, fare_source="", source_url="https://x.test/p",
              unattributed=True)
     assert "(unattributed)" in render_body([r2])
+
+
+def test_a_page_says_what_it_left_out_and_why(tmp_path, monkeypatch):
+    """B-11 (the guard contract): the widened ask ended with no document at
+    all. A document built from the rows that verified states what is
+    missing from it and why."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    page = ("AI2608 Air India 00:35 02:50 Rs 7,982")
+    monkeypatch.setattr(tools, "_page_text_get",
+                        lambda c, u: ("sha1", page))
+    body = tools._doc_rows_state(
+        ctx, "", ["https://x.test/p"],
+        rows=[{"flight": "AI2608", "airline": "Air India", "dep": "00:35",
+               "arr": "02:50", "fare": "7,982", "source": "https://x.test/p",
+               "span": "AI2608 Air India 00:35 02:50 Rs 7,982"},
+              {"flight": "AI2404", "airline": "Air India", "dep": "05:10",
+               "arr": "07:40", "fare": "7,396", "source": "https://x.test/p",
+               "span": "AI2404 Air India 05:10 07:40 Rs 7,396"}])
+    srv.stop()
+    assert body and "AI2608" in body, body          # the row that verified
+    assert "AI2404" not in body.split("One flight")[0]  # never the dropped one
+    assert "is not in this table" in body, body
+    assert "checked against the pages it cites" in body
+    from solus.rows import register_ok
+    assert register_ok(body.split("\n\n")[-1])
+
+
+def test_one_repair_attempt_before_the_lock(tmp_path):
+    """B-12 (the guard contract): the trace said what was wrong and the tool
+    was already locked, so the worker could not act on it."""
+    from solus import tools
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+
+    class C:
+        store = st
+        task_id = tid
+
+    assert tools._rows_repair_allowed(C()) is True
+    assert tools._rows_repair_allowed(C()) is False
+
+
+def test_a_composed_result_is_not_cut_to_a_prefix(tmp_path):
+    """B-13 (REG-167): an 807-character result carrying the reason and the
+    data reached him as the first sentence, cut mid-flow, with no full stop
+    and none of the data."""
+    from solus.agent import _clean_visible
+    import solus.agent as ag
+    body = ("The nonstop Pune to Delhi fare I could check is 7,982 rupees on "
+            "AI2608 at 00:35. " + "The other five options are listed in the "
+            "table with the page each came from. " * 8).strip()
+    assert len(body) > 300
+    # the delivery path no longer runs the result through _first_line
+    src = open(ag.__file__, encoding="utf-8").read()
+    assert '_first_line(_clean_visible(res["text"]))' not in src
+    assert _clean_visible(body).strip() == body
+
+
+def test_a_page_the_run_never_saw_is_not_a_successful_fetch(tmp_path,
+                                                            monkeypatch):
+    """B-14 (REG-165): four of eight fetches returned ok=true with nothing
+    usable - a Cloudflare interstitial and an empty page."""
+    import asyncio
+    from solus import tools
+
+    class R:
+        def __init__(self, text):
+            self.text = text
+
+    async def _get(url, timeout=20):
+        return R("<html><title>Just a moment...</title><body>Checking your "
+                 "browser before you continue. Enable JavaScript and cookies "
+                 "to continue.</body></html>")
+
+    monkeypatch.setattr(tools, "_get_with_retry", _get)
+    app, srv = make_app(tmp_path, {})
+    out = asyncio.run(
+        tools._web_fetch({"url": "https://x.test/p"}, None, app))
+    srv.stop()
+    assert out.startswith("error:"), out
+    assert "verifies nothing" in out

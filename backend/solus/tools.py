@@ -2079,6 +2079,25 @@ async def _web_fetch(args, ctx, app):
                 "and fetch gsmarena, 91mobiles, smartprix, amazon.in or "
                 "flipkart pages, or for Apple "
                 "apple.com/in/shop/buy-iphone/<model-slug>.")
+    # a page the run never saw is not a fetch that succeeded: a bot wall, a
+    # consent interstitial and an empty shell all came back ok=true, which is
+    # the same lie as a refusal recorded as success (live 12-10, REG-165:
+    # four of eight fetches returned nothing usable)
+    if len(text) < 120:
+        return ("error: that page came back with no readable text (it is "
+                "probably built by a script or held behind a wall), so it "
+                "verifies nothing. Do not retry it: use another source, or "
+                "say plainly that you could not check it.")
+    try:
+        from .browser import blocked_reason as _blocked_reason
+        _wall = _blocked_reason(title, args.get("url", ""), text)
+    except Exception:
+        _wall = ""
+    if _wall:
+        return (f"error: that page is a challenge or consent wall ({_wall}), "
+                "not the page itself, so it verifies nothing. Do not retry "
+                "it: use another source, or say plainly that you could not "
+                "check it.")
     if ctx is not None:
         _fetched_add(ctx, args.get("url", ""))
         # the page text is the receipt for every row read from it. A span can
@@ -2405,6 +2424,65 @@ _REJ_RULES = (
 )
 
 
+_LEFT_OUT_WHY = {
+    "source": "the page it came from did not hold the text it was read from",
+    "fare": "its fare could not be traced to the page that carried it",
+    "dep": "its times did not hold together",
+    "arr": "its times did not hold together",
+    "flight": "the flight could not be identified",
+    "airline": "the flight could not be identified",
+    "row": "it could not be traced to a page",
+}
+
+
+def _left_out_note(recs) -> str:
+    """What the page says about the rows it does not hold: a stated limit is
+    useful, a silent thinning is not."""
+    recs = list(recs or [])
+    if not recs:
+        return ""
+    n = len(recs)
+    head = ("One flight the pages listed is not in this table"
+            if n == 1 else
+            f"{n} of the flights the pages listed are not in this table")
+    whys = []
+    for r in recs:
+        w = _LEFT_OUT_WHY.get(str(r.get("field") or "row"),
+                              _LEFT_OUT_WHY["row"])
+        if w not in whys:
+            whys.append(w)
+    txt = (f"{head}: " + "; ".join(whys[:3])
+           + ". Everything in the table above is checked against the pages "
+             "it cites.")
+    from .rows import register_ok
+    if not register_ok(txt):
+        # our register does not reach the page
+        return ("Not every flight the pages listed is in this table. "
+                "Everything in the table above is checked against the pages "
+                "it cites.")
+    return txt
+
+
+def _rows_repair_allowed(ctx) -> bool:
+    """One repair attempt after the trace, and only then the lock.
+
+    A refusal that ends the task is how the widened ask came back with no
+    document: the trace said what was wrong, the tool was already locked,
+    and the worker had no way to act on it (live 12-10)."""
+    tid = getattr(ctx, "task_id", "")
+    try:
+        used = int(ctx.store.kv_get(f"rows_repair:{tid}") or 0)
+    except Exception:
+        used = 0
+    if used >= 1:
+        return False
+    try:
+        ctx.store.kv_set(f"rows_repair:{tid}", "1")
+    except Exception:
+        pass
+    return True
+
+
 def _rejection_records(raws, rej):
     """One record per rejected row: which row, which field, which check, and
     what would make it pass."""
@@ -2583,7 +2661,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             store.kv_set(f"rows_rejected:{tid}",
                          json.dumps(_rejrec[:20]))
             ctx.trace("rows_rejected", id=tid, n=len(_rejrec),
-                      fields=sorted({r["field"] for r in _rejrec}))
+                      rows=_rejrec[:12])
         except Exception:
             pass
     else:
@@ -2594,6 +2672,12 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
     _nothing_traceable = (not acc and bool(rows))
     if acc:
         out = _rowsmod.render_body(acc)
+        _left = _left_out_note(_rejrec)
+        if _left:
+            # never nothing, never silent: the rows that verified are the
+            # document, and the page says what is missing from it and why
+            # (live 12-10, the widened ask ended with no document at all)
+            out = out + "\n\n" + _left
         store.kv_set(f"doc_rows:{tid}",
                      json.dumps([r.to_dict() for r in acc][:12]))
         if rows:
@@ -2973,12 +3057,22 @@ def _pdf(args, ctx, app):
         date=args.get("date") or "", rows=args.get("rows"))
     if _state is None:
         # every row the worker sent failed the schema: no document is built,
-        # and the answer says so in a sentence rather than going quiet. It is
-        # the same input every time, so there is no second attempt to offer
+        # and the answer says so in a sentence rather than going quiet
+        _trace_note = _rejection_note(ctx)
+        if _rows_repair_allowed(ctx):
+            try:
+                ctx.trace("rows_repair_attempt",
+                          id=getattr(ctx, "task_id", None))
+            except Exception:
+                pass
+            return ("error: no row in this document could be traced to the "
+                    "page it came from, so nothing was built yet. This is "
+                    "the one repair attempt: fix these rows and send them "
+                    "again with kind=table." + _trace_note)
         _msg = ("The rows in this document could not be traced to the text "
                 "they came from, so I did not build it. Do not try again for "
                 "this task: say in your report that the rows could not be "
-                "traced to their source.")
+                "traced to their source." + _trace_note)
         try:
             ctx.pdf_contract_refusal = _msg
             _rid = _record_refusal(ctx, "no-span", _msg)

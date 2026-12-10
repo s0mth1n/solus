@@ -3909,8 +3909,11 @@ class Solus:
             if tid:
                 self.store.task_mark_delivered(tid)
             return
-        line = tools.neutralize_untrusted(
-            _first_line(_clean_visible(res["text"])))
+        # a composed result is delivered as written: it was cut to its first
+        # sentence here, mid-flow, with none of the data it carried (live
+        # 12-10, REG-167: an 807-character result reached him as a prefix
+        # with no full stop)
+        line = tools.neutralize_untrusted(_clean_visible(res["text"]))
         if line and _NULL_TEXT.match(line):
             # a missing value is not a sentence: "null" reached him as the
             # whole message in 2 of 5 runs (live 12-09)
