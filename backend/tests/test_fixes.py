@@ -14184,3 +14184,29 @@ def test_a_tool_slot_names_a_tool_and_a_count_counts_the_disk(tmp_path):
     real.write_text("x")
     assert _files_on_disk([str(real), str(tmp_path / "gone.txt")]) == 1
     assert _files_on_disk([]) == 0
+
+
+def test_the_offtopic_gate_reads_the_owner_ask_not_our_instructions():
+    """REG-239 (live 12-10): the gate read the composed brief, so our own
+    instruction text became his subject - "I couldn't find anything about
+    Open" 364 times and "Fetch" 63 times across the live archive, and
+    "Grounding" tonight, never once on a genuinely off-topic run. The terms
+    come from his ask alone, and an instruction verb is never a place."""
+    from solus.agent import _ask_places, _offtopic_missing, _original_brief
+    brief = ("which petrol is cheaper in Pune and Delhi, from the two pages\n"
+             "\nGrounding check: these figures in the answer are not on the "
+             "pages this run read: 9.40")
+    assert _ask_places(_original_brief(brief)) == []      # no place in his ask
+    # the places he did name are still read, from his words alone
+    assert _ask_places("flights from Pune to Delhi") == ["pune", "delhi"]
+    assert _offtopic_missing("Diesel is Rs 89.40 in Pune and Rs 98.80 in "
+                             "Delhi.", _original_brief(brief), []) == []
+    # a trailing preposition does not reach across the line break: the
+    # live brief ended "from" and our own next paragraph began "Grounding"
+    assert _ask_places("compare the two prices from\n\nGrounding check: "
+                       "these figures are not on the pages") == []
+    # and the gate still fires on a run that really did answer another
+    # subject, which is the case its own docstring exists for
+    assert _offtopic_missing("Vietnam Airlines timetables and Delta Cargo",
+                             "flights from Pune to Delhi", []) == \
+        ["pune", "delhi"]

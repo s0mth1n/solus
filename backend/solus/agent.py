@@ -12685,7 +12685,13 @@ class Solus:
                 getattr(ctx, "ledger", None) or [])
             keep[task_id] = led       # a bounced retry still sees run 1
             if status == "done" and led:
-                _miss = _offtopic_missing(text, f"{title} {brief}", led)
+                # the terms come from the owner's own ask: the composed
+                # brief carries our instructions, and reading them as his
+                # subject told him there was nothing about "Open" 364 times
+                # and "Fetch" 63 times in the live archive, never once on a
+                # genuinely off-topic run (live 12-10, REG-239)
+                _miss = _offtopic_missing(
+                    text, _original_brief(f"{title} {brief}"), led)
                 if _miss:
                     # the sources are about somewhere else entirely: an
                     # honest failure beats a document about another route
@@ -12701,7 +12707,7 @@ class Solus:
                                if g not in gaps]
                 if gaps and not _retry:
                     self.trace("grounding_bounce", id=task_id,
-                               n=len(gaps))
+                               n=len(gaps), figures=gaps[:8])
                     # a bounce resumes from the tree this run built, never
                     # from scratch: save it first (latency)
                     self._ckpt_save(task_id, msgs)
@@ -16608,13 +16614,18 @@ def _split_status(text: str) -> tuple[str | None, str]:
     return declared, (text[:m.start()] + text[m.end():]).strip()
 
 
+# the preposition and its place are on one line: \s spans newlines, so the
+# brief's trailing "from" plus the first word of the next paragraph read as
+# the place "grounding" (live 12-10, REG-239)
 _ASK_PLACE = re.compile(
-    r"(?i)\b(?:from|to|into|via|leaving|departing)\s+([a-z][a-z'\-]{2,24})")
+    r"(?i)\b(?:from|to|into|via|leaving|departing)[ \t]+"
+    r"([a-z][a-z'\-]{2,24})")
 
 
 _NOT_A_PLACE_VERB = frozenset(
     "open book find get see check look buy pick know stay go be do make take "
     "search compare fix send read write show build create close start stop "
+    "fetch "
     "turn put set give tell try use want need help add move delete share "
     "print download upload save load run call pay order track watch play "
     "login sign confirm cancel reply forward attach".split())
@@ -17644,7 +17655,7 @@ def _subject_ok(text: str, row) -> bool:
 
 _BRIEF_APPENDS = re.compile(
     r"\n\n(Owner correction|Revision:|What the first version said|Your last "
-    r"attempt|Owner note)", re.I)
+    r"attempt|Owner note|Grounding check|Coverage check|Citation check)", re.I)
 
 
 def _original_brief(brief) -> str:
