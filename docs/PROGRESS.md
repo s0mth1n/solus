@@ -173,3 +173,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q27 | Every reaction records the decision and the site that made it, so the log can answer why | done |
 | Q28 | Every page read records itself: route, the count the page states, the rows the run read | done |
 | Q29 | The model's own row choice is recorded: rows held, rows sent, pages | done |
+| Q30 | The rows guard answers only for the task the message is about, pinned in both directions | done |

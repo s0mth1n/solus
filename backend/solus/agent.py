@@ -9848,7 +9848,7 @@ class Solus:
             msgs[-1] = {"role": "user", "content": user_content}
         return msgs
 
-    def _task_rows_guard(self, reply: str) -> tuple:
+    def _task_rows_guard(self, reply: str, ask: str = "") -> tuple:
         """A message that answers for a task answers from that task's rows.
 
         The row set is the task's state, so a value the reply states and the
@@ -9878,6 +9878,17 @@ class Solus:
         except Exception:
             rows = []
         if not rows:
+            return reply, []
+        # the rows answer for their own task: a message about something else
+        # answers on its own, and borrowing another turn's rows is worse than
+        # answering with none
+        try:
+            _scope = str(self.store.kv_get(f"doc_scope:{row['id']}") or "")
+        except Exception:
+            _scope = ""
+        if ask and not _ask_is_about(ask, row["title"] or "", _scope):
+            self.trace("rows_guard_skipped", why="not about these rows",
+                       ask=str(ask)[:80])
             return reply, []
         today = time.strftime("%Y-%m-%d")
         viol = rowsmod.answer_check(reply, rows, today=today)
@@ -9930,7 +9941,8 @@ class Solus:
         # one place the front turn's text is finalised, so no path that
         # composes its own message can answer around the row set
         try:
-            reply, _dropped = self._task_rows_guard(reply)
+            _ask = (user_content if isinstance(user_content, str) else "")
+            reply, _dropped = self._task_rows_guard(reply, _ask)
         except Exception:
             pass
         fc = self._front_ctx
@@ -15250,6 +15262,37 @@ def _reply_columns_backed(text: str, store, tid) -> tuple:
     if not dropped:
         return (t, 0)
     return (" ".join(out).strip(), dropped)
+
+
+_ASK_REFERS = ("that", "those", "these", "them", "same", "again", "doc",
+               "docs", "pdf", "table", "file", "list", "first", "second",
+               "third", "next", "other", "both", "rest")
+
+
+def _ask_words(text) -> set:
+    """The words of a message, cut to five characters so that a plural and
+    its singular are the same word: "flights" and "flight" both answer for
+    the same rows."""
+    return {w[:5] for w in re.findall(r"[a-z]{3,}", str(text or "").lower())}
+
+
+def _ask_is_about(ask, title, scope="") -> bool:
+    """Whether a message is about the rows a delivered task holds.
+
+    The row set is the task's state and answers for that task, so the message
+    has to be about the task before the rows may answer it. A follow-up may
+    name nothing but its referent ("and the second flight?"), so a bare
+    back-reference counts; anything else has to share a word with the task's
+    title or the page's scope. Live 12-10: a repo-rate question was rewritten
+    into "From the rows gathered on 2026-12-11", the flight date on the table
+    delivered before it.
+    """
+    if not _ask_words(ask):
+        return False
+    words = set(re.findall(r"[a-z]{3,}", str(ask).lower()))
+    if words & set(_ASK_REFERS):
+        return True
+    return bool(_ask_words(ask) & _ask_words(f"{title} {scope}"))
 
 
 def _cover_from_rows(raw, scope="") -> str:
