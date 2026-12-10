@@ -13388,7 +13388,9 @@ def _join_faults(label, said, parts):
     # a capitalised word directly after a lowercase one is a part that was
     # pasted in with the case it had at the start of a sentence ("checked
     # That is..."), which no fact-pin can see
-    if re.search(r"[a-z] [A-Z][a-z]", said):
+    # three letters or more, so a currency marker ("from Rs 4,999") is not a
+    # capitalised word opening something
+    if re.search(r"[a-z] [A-Z][a-z]{2,}", said):
         faults.append(f"{label}: capital mid-sentence in {said!r}")
     return faults
 
@@ -13437,6 +13439,17 @@ def test_every_composed_sentence_joins_its_parts_cleanly(tmp_path):
         faults += _join_faults(f"hedge when={when!r}", text,
                                ["I have not checked", "as unconfirmed",
                                 when])
+    # the cover sentences: the fare qualifier is composed too, so it is the
+    # kind of part that arrives with a stray space or a capital
+    from solus import rows as _rows
+    _r1 = _rows.Row(dep="07:40", arr="09:55", flight="6E2375",
+                    airline="IndiGo", fare="4,999", span="x")
+    _r2 = _rows.Row(dep="08:45", arr="11:10", flight="AI1838",
+                    airline="Air India", fare="5,400", span="y")
+    for label, text in [("cover span", _rows.cover([_r1, _r2])),
+                        ("cover row", _rows.cover([_r2]))]:
+        faults += _join_faults(label, text,
+                               ["not confirmed against a page"])
     for state in ("unknown", "quoted", "dated", "verified"):
         text = lookup.compose(state, "the plan price", value="Rs 499",
                               learned="2026-12-01", source="x.test",

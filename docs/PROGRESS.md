@@ -184,3 +184,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q38 | Every composed sentence is pinned for the join, not for the fact | done |
 | Q39 | The chat reply is one fare and a span, not the table again | done |
 | Q40 | A reply to an ask about one row names that row; a summary gets the span | done |
+| Q41 | A fare with no page behind it says so in plain words | done |

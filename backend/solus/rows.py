@@ -1475,7 +1475,7 @@ def cover(rows, title="", scope=""):
     # cover, and the count - the table carries the rest
     deps = [r.dep for r in rows if getattr(r, "dep", None) is not None]
     fares = [r.fare for r in rows if getattr(r, "fare", None) is not None]
-    _un = (", unattributed"
+    _un = (", not confirmed against a page"
            if fares and all(getattr(r, "unattributed", False)
                             for r in rows if getattr(r, "fare", None) is not None)
            else "")
