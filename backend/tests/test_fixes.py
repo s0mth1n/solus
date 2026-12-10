@@ -13117,3 +13117,23 @@ def test_an_unmarked_question_is_recorded_as_unmarked(tmp_path):
     recs = [kw for n, kw in seen if n == "ask_marker"]
     assert recs and recs[-1]["found"] is False, recs
     assert recs[-1]["question"] is True and recs[-1]["reacted"] is False, recs
+
+
+def test_a_delegated_answer_names_the_tasks_that_are_running(tmp_path):
+    """The app-state guards cover the delegated path too.
+
+    "Both tasks are now running." says nothing he can act on, and the guard
+    that replaces it with the real titles ran only on the front turn - so a
+    worker's count-only line reached him unchanged. Fails when the four
+    app-state guards go back to living inline in the front turn.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.store.task_create("Goa trip", "plan it")
+    app.store.task_create("Phone prices", "compare them")
+    tid = app.store.task_create("Plan price", "what it costs", origin_msg=1)
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "Both tasks are now running."}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "Both tasks are now running" not in texts, texts
+    assert "Goa trip" in texts or "Phone prices" in texts, texts

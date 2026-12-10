@@ -166,3 +166,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q20 | Reactions: only a marked clarifying question earns 🤔, so an offer is not "he was unclear" | done |
 | Q21 | Reactions: the marker covers every question needing his detail, and the decision is recorded | done |
 | Q22 | The evidence guards are one chain, and the delegated answer passes it | done |
+| Q23 | The four app-state guards are in the chain, so the delegated answer names what is running | done |

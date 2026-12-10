@@ -4490,6 +4490,11 @@ class Solus:
                           else self._guard_delegated()),
         }
         steps = (
+            ("check_back_promise", lambda r: self._back_check_back_promise(
+                r, text)),
+            ("reminder_claim", lambda r: self._back_reminder_claim(r)),
+            ("flight_origin", lambda r: self._back_flight_origin(r, text)),
+            ("running_names", lambda r: self._back_running_names(r)),
             ("verify_line", lambda r: self._back_verify_line(r)),
             ("unheld_sources", lambda r: self._back_unheld_sources(r)),
             ("page_absence", lambda r: self._back_page_absence_claims(r)),
@@ -8796,9 +8801,10 @@ class Solus:
             # see (BC-20)
             reply, asked = take_ask_marker(reply)
             if isinstance(text, str):
-                reply = self._back_check_back_promise(reply, text)
-                reply = self._back_reminder_claim(reply)
-                reply = self._back_flight_origin(reply, text)
+                # the app-state guards are in the chain now: they judge a
+                # reply against the app's own state, and the delegated
+                # answer needs them for the same reason the evidence guards
+                # were needed there (shared chain, 12-10)
                 reply, _fixes = _fix_airline_labels(reply)
                 if _fixes:
                     # the airline must match the number it is attached to
@@ -8809,7 +8815,6 @@ class Solus:
                 reply, _near = _back_asked_time(reply, text)
                 if _near:
                     self.trace("asked_time_note")
-                reply = self._back_running_names(reply)
                 reply = self._evidence_chain(reply, text, where="front")
             failed = getattr(self, "_approved_tool_failure", None)
             # consume it: surfaced or not, it belongs to THIS turn's tool
