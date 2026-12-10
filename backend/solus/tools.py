@@ -3566,6 +3566,26 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             pass
         store.kv_set(f"doc_rows:{tid}",
                      json.dumps([r.to_dict() for r in acc][:12]))
+        # what the cited page says it covers: a page filtered to one airline
+        # is a usable source and a misleading title unless the scope is
+        # stated (live 12-10, AR25). One record, read by the title and by
+        # the covering sentence, so the two cannot disagree
+        _scope = ""
+        try:
+            _u0 = str(getattr(acc[0], "source_url", "") or "").strip()
+            _pt = _page_text_get(ctx, _u0)[1] if _u0 else ""
+            _scope, _sig = _rowsmod.page_scope(_pt)
+            if _scope:
+                ctx.trace("doc_scope", id=tid, airline=_scope, signal=_sig)
+                out = out + ("\n\nThe page this came from covers "
+                             f"{_scope} only, so other airlines' flights on "
+                             "this route are not covered here.")
+        except Exception:
+            _scope = ""
+        try:
+            store.kv_set(f"doc_scope:{tid}", _scope)
+        except Exception:
+            pass
         if rows:
             contract = (f"worker:rows:{len(acc)}" if not rej
                         else f"worker:rows:{len(acc)}/dropped:{len(rej)}")
@@ -4252,6 +4272,15 @@ def _pdf(args, ctx, app):
                 args["title"], [_rowsmod2.Row.from_dict(r) for r in _held]))
         except Exception:
             pass
+        # the title says the scope the page covers, so it cannot promise the
+        # morning's flights over one airline's (live 12-10, AR25)
+        try:
+            _sc = str(ctx.store.kv_get(f"doc_scope:{tid}") or "").strip()
+        except Exception:
+            _sc = ""
+        if _sc and _sc.lower() not in str(args.get("title") or "").lower():
+            args = dict(args, title=f"{args.get('title') or ''} "
+                                    f"({_sc} only)")
     # the renderer cites what the rows hold. The document-level list was the
     # only way a source could appear, so a build whose every row carried a
     # URL printed no citation at all while the tool said the fares were

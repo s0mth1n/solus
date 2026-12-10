@@ -11203,3 +11203,65 @@ def test_a_read_back_note_never_prints_on_the_page(tmp_path, monkeypatch):
     assert "removed" not in page.lower(), page
     rec = str(ctx.store.kv_get(f"read_back_note:{tid}") or "")
     assert "removed" in rec.lower(), (rec, page)
+
+
+def test_a_filtered_page_is_named_in_the_title_and_the_page(tmp_path, monkeypatch):
+    """AR25: the artefact was titled "Direct Pune-Delhi Morning Flights" over
+    rows read off an Air India-only page, so it promised the morning's
+    flights and showed one airline's. A filtered page is a usable source as
+    long as the scope is stated."""
+    from solus import tools, docgen
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    page = ("Air India flights from Pune to Delhi\n"
+            "Filter by airline\nAirlines: Air India\n"
+            "AI2608 Air India 00:35 02:50 Rs 7,982")
+    monkeypatch.setattr(tools, "_page_text_get", lambda c, u: ("sha1", page))
+    seen = {}
+    real = docgen.build_pdf
+
+    def _cap(title, body, path, *a, **k):
+        seen["title"], seen["body"] = str(title), str(body or "")
+        return real(title, body, path, *a, **k)
+    monkeypatch.setattr(docgen, "build_pdf", _cap)
+    run(tools.run_tool("pdf", {"kind": "table", "title": "Direct Pune-Delhi "
+                               "Morning Flights", "filename": "f",
+                               "body": "", "sources": ["https://x.test/p"],
+                               "rows": [{"flight": "AI2608",
+                                         "airline": "Air India",
+                                         "dep": "00:35", "arr": "02:50",
+                                         "fare": "7,982",
+                                         "source": "https://x.test/p",
+                                         "span": "AI2608 Air India 00:35 "
+                                                 "02:50 Rs 7,982"}]}, ctx))
+    srv.stop()
+    assert seen, "no document was written"
+    assert "Air India only" in seen["title"], seen["title"]
+    assert "covers Air India only" in seen["body"], seen["body"]
+    assert ctx.store.kv_get(f"doc_scope:{tid}") == "Air India"
+
+
+def test_a_page_naming_two_airlines_claims_no_scope():
+    """A page that names two airlines is not a filtered view, so nothing is
+    claimed about its scope: the signal is contradictory and the run says so
+    rather than picking one."""
+    from solus.rows import page_scope
+    assert page_scope("Cheap flights Pune to Delhi\n"
+                      "Airlines: Air India, IndiGo\n"
+                      "AI2608 00:35 02:50")[0] == ""
+    assert page_scope("Some page about flights")[0] == ""
+
+
+def test_the_covering_sentence_says_which_airline_it_covers():
+    """AR25: the reply said "3 flights" for a page that covers one airline.
+    The count is the same fact as the title's scope, so it carries it too."""
+    from solus.rows import Row, cover
+    rows = [Row(dep=215, flight="AI2608", airline="Air India", fare=7982),
+            Row(dep=310, flight="AI1804", airline="Air India", fare=7396)]
+    line = cover(rows, scope="Air India")
+    assert "2 Air India flights" in line, line
+    assert "2 flights" not in line.replace("2 Air India flights", ""), line
+    assert "2 flights" in cover(rows), cover(rows)

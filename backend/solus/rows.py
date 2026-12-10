@@ -1067,14 +1067,62 @@ def render_body(rows, notes=None):
     return "\n".join(out)
 
 
-def cover(rows, title=""):
+_AIRLINE_NAMES = {}
+for _c, _nm in _AIRLINES.items():
+    _AIRLINE_NAMES.setdefault(str(_nm).strip().lower(), str(_nm).strip())
+
+# a line that speaks about the page's own scope, and the words a filter uses
+_SCOPE_LINE = re.compile(r"(?i)\b(filter(?:ed|s)?|showing|selected|only|"
+                         r"airlines?|carriers?)\b")
+
+
+def page_scope(page: str) -> tuple:
+    """(airline, signal): what the cited page says about what it covers.
+
+    A page filtered to one airline is a usable source and a misleading
+    title: the artefact was called "Direct Pune-Delhi Morning Flights" over
+    rows read off an Air India-only page, so the reader was told the
+    morning's flights and shown one airline's (live 12-10, AR25). The scope
+    is read from the page's own words - a heading or filter line naming
+    exactly one airline - and never guessed. Two airlines named in the same
+    scope line are a contradiction, not a scope, and return nothing rather
+    than picking one.
+    """
+    lines = [ln.strip() for ln in str(page or "").splitlines() if ln.strip()]
+    if not lines:
+        return ("", "")
+    cands = [ln for ln in lines[:120] if _SCOPE_LINE.search(ln)]
+    # the page's own heading counts even when it uses no filter word
+    head = next((ln for ln in lines[:12] if len(ln) <= 90), "")
+    if head and head not in cands:
+        cands.insert(0, head)
+    seen = []
+    for ln in cands:
+        low = ln.lower()
+        names = [nm for key, nm in _AIRLINE_NAMES.items()
+                 if re.search(r"\b" + re.escape(key) + r"\b", low)]
+        # "Air India" is inside "Air India Express": the longer name wins
+        names = [nm for nm in names
+                 if not any(nm != other and nm.lower() in other.lower()
+                            for other in names)]
+        if len(names) > 1:
+            return ("", "")          # contradictory, so no scope claimed
+        if len(names) == 1 and names[0] not in seen:
+            seen.append(names[0])
+    if len(seen) == 1:
+        return (seen[0], "the page names one airline and no other")
+    return ("", "")
+
+
+def cover(rows, title="", scope=""):
     """The covering sentence, from the same rows the table was rendered
     from: it cannot name a flight the list does not hold, and it cannot
     assert a fare the rows disclaim."""
     if not rows:
         return "There are no rows I could check in this document."
     n = len(rows)
-    head = "One flight" if n == 1 else f"{n} flights"
+    _sc = f" {scope}" if str(scope or "").strip() else ""
+    head = ("One flight" if n == 1 else f"{n}{_sc} flights")
     bits = []
     for r in rows[:3]:
         name = r.flight or r.airline or "a flight"

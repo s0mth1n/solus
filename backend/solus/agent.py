@@ -4143,7 +4143,11 @@ class Solus:
                 _row_list = json.loads(_raw_rows or "[]")
             except Exception:
                 _row_list = []
-            _cover = (_cover_from_rows(_raw_rows)
+            try:
+                _scope = str(self.store.kv_get(f"doc_scope:{tid}") or "")
+            except Exception:
+                _scope = ""
+            _cover = (_cover_from_rows(_raw_rows, scope=_scope)
                       if _raw_rows is not None else "")
             # only a document that carries rows is described from them: a
             # comparison or a memo has no rows, and its covering text is the
@@ -9657,7 +9661,9 @@ class Solus:
             # part cut out of it
             try:
                 kept = [_cover_from_rows(
-                    self.store.kv_get(f"doc_rows:{row['id']}"))]
+                    self.store.kv_get(f"doc_rows:{row['id']}"),
+                    scope=str(self.store.kv_get(
+                        f"doc_scope:{row['id']}") or ""))]
             except Exception:
                 kept = []
             kept = [k for k in kept if k]
@@ -14830,7 +14836,7 @@ def _doc_rows(body: str) -> list[dict]:
     return out
 
 
-def _cover_from_rows(raw) -> str:
+def _cover_from_rows(raw, scope="") -> str:
     """The covering sentence, composed from the document's own rows: how
     many, which flight and departure, and the fare when the row carries
     one. The worker's account of what it did is an input to the document,
@@ -14852,7 +14858,8 @@ def _cover_from_rows(raw) -> str:
     if all(isinstance(r, dict) and ("airline" in r or "fare_source" in r
                                     or "unattributed" in r) for r in rows):
         try:
-            return rowsmod.cover([rowsmod.Row.from_dict(r) for r in rows])
+            return rowsmod.cover([rowsmod.Row.from_dict(r) for r in rows],
+                                 scope=scope)
         except Exception:
             pass
     bits = []
