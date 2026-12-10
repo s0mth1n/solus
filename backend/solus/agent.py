@@ -23136,24 +23136,13 @@ _ROW_SUBJ = re.compile(
 
 
 def _subj_key(subject: str) -> str:
-    """One spelling of a subject: article, case, punctuation, a possessive,
-    a plural and a hyphen never make two spellings of one thing look
-    different (research loop 12-09)."""
-    t = re.sub(r"['\u2019]s\b", "", (subject or "").lower())
-    words = [w for w in re.sub(r"[^a-z0-9]+", " ", t).split() if w]
-    # "my delhi flight" and "the delhi flight" are one subject: the article
-    # and the first-person possessive are how the same thing is spelled in
-    # his sentence and in the row the composer wrote, and treating them as
-    # different subjects left two contradictory rows both live (live 12-11:
-    # the Monday row was never retired by the Tuesday correction)
-    while words and words[0] in ("the", "a", "an", "my", "our"):
-        words.pop(0)
-    out = []
-    for w in words:
-        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
-            w = w[:-1]
-        out.append(w)
-    return " ".join(out)
+    """One spelling of a subject. Delegates to the store's normalizer so
+    every comparator in the app keys on the same shape: this function used
+    to be the only one that knew about possessives, and the day composer
+    therefore treated "my delhi flight" and "the delhi flight" as two
+    subjects and retired nothing."""
+    from .store import subject_key
+    return subject_key(subject)
 
 
 def _row_subject_key(text: str) -> str:

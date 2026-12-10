@@ -6622,6 +6622,38 @@ def test_a_correction_retires_the_row_it_replaces(tmp_path):
     srv.stop()
 
 
+def test_one_subject_has_one_spelling_for_every_comparator(tmp_path):
+    """The class behind REG-625: the comparator keyed on the sentence as
+    written, so "my delhi flight" and "the delhi flight" were two subjects.
+    Every comparator now goes through one normalizer, and this pins the
+    normalizer and the comparators that use it: the dedupe key, the day
+    composer's subject key, and the forget tombstone's topic words."""
+    from solus.agent import _subj_key
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+
+    # the composer's subject comparator: the behavioural half of the pin,
+    # so it fails on the old head for the right reason
+    assert _subj_key("my delhi flight") == _subj_key("the delhi flight")
+    assert _subj_key("our boiler service") == _subj_key("the boiler services")
+    from solus.store import _fact_key, subject_key
+    assert subject_key("my delhi flight") == subject_key("the delhi flight")
+
+    # the dedupe key agrees on the same fact in his spelling and the row's
+    assert _fact_key("my delhi flight is on Monday 14 Dec 2026") == \
+        _fact_key("the delhi flight is on Monday 14 Dec 2026")
+
+    # the tombstone's topic words agree too: forget "the boiler service"
+    # and a passive source writing "my boiler service" is still refused
+    app.store.remember("fact", "the boiler service is on 3 Feb 2027",
+                       source="chat")
+    app.store.forget_now("the boiler service")
+    wrote = app.store.remember("fact", "my boiler service is on 3 Feb",
+                               source="dream", trust="agent")
+    assert wrote is None, "the tombstone must match across spellings"
+    srv.stop()
+
+
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
     """REG-631: "check my gmail for the invoice from Priya" with no inbox
     connected raised a worker that searched the public web for his mail.

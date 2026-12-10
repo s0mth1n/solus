@@ -494,6 +494,32 @@ _FACT_FILLER = frozenset(
     "this it to of please remember rememberer note so just".split())
 
 
+_SUBJECT_STOP = frozenset(
+    "the a an my our your his her its their this that these those is are "
+    "was were be been on at in to of for and or but it me you i we they he "
+    "she please just so about from with".split())
+
+
+def subject_key(text: str) -> str:
+    """One spelling of a subject, wherever a comparator keys on it: the
+    article, the first-person possessive, case, punctuation, a plural and a
+    month spelling never make two spellings of one thing look different
+    ("my delhi flight" and "the delhi flight" are one subject, and treating
+    them as two left two contradictory rows live). One function, so a
+    comparator added later cannot key on the raw sentence again."""
+    # a possessive is a spelling of the noun, not a word: "the board's
+    # meeting" and "board meeting" are one subject
+    t = re.sub(r"['\u2019]s\b", "", (text or "").lower())
+    words = [w for w in _fact_norm(t).split() if w not in _SUBJECT_STOP]
+    out = []
+    for w in words:
+        w = _key_token(w)
+        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        out.append(w)
+    return " ".join(out)
+
+
 def _fact_norm(text: str) -> str:
     """Plain lowercase alnum shape of a fact, filler kept."""
     return " ".join(
@@ -2843,9 +2869,10 @@ class Store:
 
     @staticmethod
     def _topic_words(text: str) -> list:
-        return sorted({w for w in re.findall(r"\w+", (text or "").lower())
-                       if len(w) > 2
-                       and w not in Store.TOPIC_STOPWORDS})
+        """The subject words of a topic, through the one subject normalizer:
+        a forget of "the boiler service" must match "my boiler service", or
+        the tombstone misses and the fact comes back."""
+        return sorted({w for w in subject_key(text).split() if len(w) > 2})
 
     TOMBSTONE_DAYS = 90
     TOMBSTONE_CAP = 300
