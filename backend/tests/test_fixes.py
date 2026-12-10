@@ -6146,6 +6146,38 @@ def test_auto_remember_drops_invented_and_secret_facts(tmp_path):
     assert saved == ["lives in Pune"]
 
 
+def test_a_correction_survives_the_extractor_writing_the_same_sentence(tmp_path):
+    """REG-623: two writers on one fact. The templated swap wrote 5pm, then
+    the extractor read the same message as a raw sentence and wrote the old
+    4pm back over it, so the store answered 4pm again while the reply said
+    5pm. The pin drives the live order - both writers, one turn - because
+    the earlier pin drove only the templated path and stayed green while
+    the product was wrong."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "Noted."},
+                                             {"content": "Updated - 5pm."}]})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        # the live extractor reads the conversation, not just this message:
+        # on the correction turn it answered with the raw 4pm sentence
+        if "electrician" in text or "5pm" in text:
+            return {"content": "fact: electrician is coming at 4pm on Saturday"}
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("the electrician is coming at 4pm on Saturday",
+                              None, 1)
+        await app._front_turn("no wait, 5pm", None, 2)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert any("5pm" in t for t in live), live
+    assert not any("4pm" in t for t in live), live
+    srv.stop()
+
+
 def test_a_reply_never_claims_a_change_the_store_did_not_take(tmp_path):
     """REG-622: the reply said "Updated - ... 5pm" while the store still
     held 4pm. The claim was true of the model's intention and false of the
@@ -6253,13 +6285,11 @@ def test_forget_in_chat_actually_deletes_and_dont_forget_does_not(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "Forgotten."},
                                              {"content": "Noted."}]})
     app.cfg.auto_memory = True
-    app.store.remember("fact", "the electrician is coming at 4pm",
+    app.store.remember("fact", "my dentist appointment is next monday",
                        source="chat")
     app.store.remember("fact", "his sister is called ada", source="chat")
 
     async def extract(text, one_thought=False):
-        if "electrician" in text and "forget" not in text.lower():
-            return {"content": "fact: the electrician is coming at 4pm"}
         if "plumber" in text:
             return {"content": "fact: the plumber comes tuesday"}
         return {"content": "NOTHING"}
@@ -6267,15 +6297,16 @@ def test_forget_in_chat_actually_deletes_and_dont_forget_does_not(tmp_path):
     app._auto_remember_call = extract
 
     async def go():
-        await app._front_turn("forget that the electrician is coming at 4pm",
-                              None, 1)
+        # the live wording: an article in the topic, which used to make the
+        # topic match nothing and the forget a silent no-op (REG-620)
+        await app._front_turn("forget the dentist appointment", None, 1)
     run(go())
     live = [r["text"] for r in app.store.db.execute(
         "SELECT text FROM memory").fetchall()]
-    assert not any("electrician" in t for t in live), live
+    assert not any("dentist" in t for t in live), live
     assert any("ada" in t for t in live), live
     fresh = Store(str(tmp_path))
-    assert not fresh.recall("electrician"), fresh.recall("electrician")
+    assert not fresh.recall("dentist"), fresh.recall("dentist")
     srv.stop()
 
     # a save that says "don't forget" must not delete anything

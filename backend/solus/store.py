@@ -2616,10 +2616,20 @@ class Store:
     MEMORY_KINDS = ("fact", "preference", "project", "note", "lesson")
     MAX_MEMORY_TEXT = 500
 
+    # words that name nothing on their own: a topic keeps its content
+    # words, so "forget the dentist appointment" matches a row that says
+    # "my dentist appointment is monday" (REG-620: the article made the
+    # topic match nothing, so the forget was a silent no-op)
+    TOPIC_STOPWORDS = frozenset(
+        "the a an my his her our their its that this these those of for "
+        "and or but is are was were be been to in on at with about from "
+        "it me you i we they he she".split())
+
     @staticmethod
     def _topic_words(text: str) -> list:
         return sorted({w for w in re.findall(r"\w+", (text or "").lower())
-                       if len(w) > 2})
+                       if len(w) > 2
+                       and w not in Store.TOPIC_STOPWORDS})
 
     TOMBSTONE_DAYS = 90
     TOMBSTONE_CAP = 300

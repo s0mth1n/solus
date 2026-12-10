@@ -529,23 +529,7 @@ class Solus:
         self._handling: set[asyncio.Task] = set()  # fire-and-forget refs
         self._claim_by_msg: dict = {}  # reply_to -> what the store took
         self._last_forget: dict | None = None
-        # one funnel for the words: every branch that answers him calls
-        # tg.send, so the claim guard is installed here rather than at each
-        # branch, which is how a branch added later stays guarded (REG-622)
-        self._tg_send_raw = self.tg.send
-        _raw_send = self._tg_send_raw
 
-        async def _guarded_send(text, reply_to=None, **kw):
-            try:
-                text = self._claim_guard(text, reply_to)
-            except Exception as e:
-                self.trace("claim_guard_failed", err=str(e)[:200])
-            return await _raw_send(text, reply_to=reply_to, **kw)
-
-        try:
-            self.tg.send = _guarded_send
-        except Exception:
-            pass
         self._stopped_tasks: set = set()   # turns the owner stopped
         self._albums: dict[str, list] = {}
         self._album_tasks: dict[str, asyncio.Task] = {}
@@ -816,7 +800,7 @@ class Solus:
                         line += ". Say retry and I'll run it again."
                         self.trace("silence_done_no_answer", id=tid)
                     self.store.add_message(CHAT_SESSION, "assistant", line)
-                    await self.tg.send(line, reply_to=row["origin_msg"])
+                    await self._say(line, reply_to=row["origin_msg"])
                     self._react_pick(row["origin_msg"], reacts.FAILED,
                                      failure=True)
                     self.store.task_mark_delivered(tid)
@@ -855,7 +839,7 @@ class Solus:
                     self.trace("silence_told", id=tid,
                                status=row["status"], reason=bool(_why))
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=row["origin_msg"])
+                await self._say(line, reply_to=row["origin_msg"])
                 self._react_pick(row["origin_msg"], reacts.FAILED,
                                  failure=True)
                 self.store.task_mark_delivered(tid)
@@ -1575,7 +1559,7 @@ class Solus:
             if text:
                 self.trace("cap_blind_warning", key=key[:120])
                 self._emit_app("usage", kind="cap_blind", text=text)
-                if await self.tg.send(text):
+                if await self._say(text):
                     self.store.add_message(CHAT_SESSION, "assistant", text)
         except Exception as e:
             self.trace("cap_blind_error", err=type(e).__name__)
@@ -1592,7 +1576,7 @@ class Solus:
             if text:
                 self.trace("weekly_digest")
                 self._emit_app("usage", kind="digest", text=text)
-                if await self.tg.send(text):
+                if await self._say(text):
                     self.store.add_message(CHAT_SESSION, "assistant", text)
         except Exception as e:
             self.trace("weekly_digest_error", err=type(e).__name__)
@@ -2434,7 +2418,7 @@ class Solus:
             text += (f"The damaged file is kept at "
                      f"{self.store.recovered_from}.")
             try:
-                if await self.tg.send(text):
+                if await self._say(text):
                     self.store.add_message(CHAT_SESSION, "assistant", text)
             except Exception:
                 pass            # the trace still carries the story
@@ -2452,7 +2436,7 @@ class Solus:
                 self._task_reopen(t["id"])
                 self._start_worker(t["id"], t["title"], t["brief"])
                 try:
-                    await self.tg.send(
+                    await self._say(
                         f"Picked up your '{_clip(t['title'], 60)}' task from "
                         "where it stopped.")
                 except Exception:
@@ -2537,7 +2521,7 @@ class Solus:
                          "you; anything cut off is listed above.")
             sent = None
             for attempt in range(5):
-                sent = await self.tg.send(text)
+                sent = await self._say(text)
                 if sent:
                     break
                 await asyncio.sleep(min(2 ** attempt, 15) * self._boot_retry)
@@ -2741,7 +2725,7 @@ class Solus:
         if late >= 300:
             line += f" (was due {_ago(late)} ago)"
         try:
-            await self.tg.send(line)
+            await self._say(line)
         except Exception as e:
             self.store.reminder_failed(r["id"], now)
             self.trace("reminder_send_failed", id=r["id"],
@@ -2911,7 +2895,7 @@ class Solus:
                 try:
                     self.store.add_message(CHAT_SESSION, "assistant", note)
                     self._emit_app("reply", text=note)
-                    await self.tg.send(note)
+                    await self._say(note)
                 except Exception:
                     pass
             except Exception:
@@ -2959,7 +2943,7 @@ class Solus:
                             self.store.schedule_missed(sid, nxt, missed)
                             self.trace("schedule_missed", id=sid,
                                        missed=missed)
-                            await self.tg.send(
+                            await self._say(
                                 f"Missed the {missed} run of "
                                 f"\"{r['text'][:60]}\" while I was "
                                 "down; next at "
@@ -2982,7 +2966,7 @@ class Solus:
                         try:
                             from . import usage as _usage
                             if _is_reminder_text(r["text"]):
-                                await self.tg.send(_reminder_line(r["text"]))
+                                await self._say(_reminder_line(r["text"]))
                                 self.trace("schedule_reminder", id=sid)
                             elif _usage.paused_for(self.store, False):
                                 status = "paused"
@@ -2993,7 +2977,7 @@ class Solus:
                                 self.trace("schedule_blocked_config", id=sid)
                                 if not self.store.kv_get("sched_cfg_alert"):
                                     self.store.kv_set("sched_cfg_alert", "1")
-                                    await self.tg.send(
+                                    await self._say(
                                         "Scheduled jobs are paused: no "
                                         "provider can answer (missing or "
                                         "rejected key). Fix the config; "
@@ -3014,7 +2998,7 @@ class Solus:
                                                    id=sid, go=False)
                                         if status.startswith(
                                                 "precheck failed"):
-                                            await self.tg.send(
+                                            await self._say(
                                                 f"Schedule #{sid}: "
                                                 + pre_out[:200])
                                 tid, fresh = (0, False) if not go else \
@@ -3147,7 +3131,7 @@ class Solus:
                 next_due=time.time() + backoff,
                 active=0 if fails >= 5 else 1)
             if fails == 3:
-                await self.tg.send(
+                await self._say(
                     f"Watch on {w['url']} keeps failing "
                     f"({type(e).__name__}). Retrying with backoff; "
                     "I'll stop it after 5 failures.")
@@ -3166,7 +3150,7 @@ class Solus:
                         w["id"], state=w["state"],
                         next_due=time.time() + every)
                     return
-                await self.tg.send(
+                await self._say(
                     f"Watch fired: {w['url']} now "
                     f'contains "{pat}".')
                 self.store.watch_update(w["id"], state="1",
@@ -3185,7 +3169,7 @@ class Solus:
                         w["id"], state=w["state"],
                         next_due=time.time() + every)
                     return
-                await self.tg.send(
+                await self._say(
                     f"Watch fired: {w['url']} changed.")
                 self.store.watch_update(
                     w["id"], state=h, next_due=time.time() + every)
@@ -3255,7 +3239,7 @@ class Solus:
                 next_due=now + every)
             self.store.watch_fired(w["id"], now)
             ev = str(verdict.get("evidence") or "")[:160]
-            await self.tg.send(
+            await self._say(
                 f"Watch fired: {w['pattern']} "
                 f"({w['url']})" + (f". {ev}" if ev else ""))
             return
@@ -3485,7 +3469,7 @@ class Solus:
             if text and text.upper() != "SILENT" \
                     and text != self.store.kv_get("last_heartbeat", ""):
                 self.store.kv_set("last_heartbeat", text)
-                await self.tg.send(text)
+                await self._say(text)
         except Exception as e:
             self.trace("heartbeat_error", error=str(e))
 
@@ -4077,7 +4061,7 @@ class Solus:
             if name:
                 line = (f"This run produced different copies of {name}. "
                         "I couldn't tell which was the result, so I didn't send them.")
-                await self.tg.send(line, reply_to=origin)
+                await self._say(line, reply_to=origin)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 self.store.task_mark_delivered(tid, [])
@@ -4132,7 +4116,7 @@ class Solus:
                 # generic failure (REG-177)
                 _line = _clean_visible(str(res["text"]).strip(), self._search)
                 self.store.add_message(CHAT_SESSION, "assistant", _line)
-                await self.tg.send(_line, reply_to=origin)
+                await self._say(_line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 if tid:
                     self.store.task_mark_delivered(tid, [])
@@ -4146,7 +4130,7 @@ class Solus:
                 _q = _referent_ask(_shrug, _ask)
                 self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40])
                 self.store.add_message(CHAT_SESSION, "assistant", _q)
-                await self.tg.send(_q, reply_to=origin)
+                await self._say(_q, reply_to=origin)
                 self._react_pick(origin, reacts.UNCLEAR)
                 if tid:
                     self.store.task_mark_delivered(tid, [])
@@ -4177,7 +4161,7 @@ class Solus:
                             + ", ".join(names))
                     self.trace("blocked_files_held", id=tid, n=len(drafts))
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=origin)
+                await self._say(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 self.store.task_mark_delivered(tid, [])
                 return
@@ -4264,9 +4248,9 @@ class Solus:
                         and not _is_generic_ack(_core):
                     self.trace("partial_with_answer", id=tid,
                                chars=len(_ans))
-                    await self.tg.send(_ans, reply_to=origin)
+                    await self._say(_ans, reply_to=origin)
                 else:
-                    await self.tg.send(
+                    await self._say(
                         "That one stopped before it finished - this much "
                         "came out of it." + _why, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
@@ -4345,9 +4329,9 @@ class Solus:
                         "above.")
                     if _note and _body and _body[-1] not in ".!?":
                         _body += "."
-                    await self.tg.send(_body + _note, reply_to=origin)
+                    await self._say(_body + _note, reply_to=origin)
                 else:
-                    await self.tg.send(_clean_visible(
+                    await self._say(_clean_visible(
                         _failed_line(reason), self._search), reply_to=origin)
                     self._react_pick(origin, reacts.FAILED, failure=True)
             if tid:
@@ -4418,7 +4402,7 @@ class Solus:
                            chars=len(_why))
             line += " Say the word and I'll try another way."
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=origin)
+            await self._say(line, reply_to=origin)
             self._react_pick(origin, reacts.FAILED, failure=True)
             self.trace("empty_delivery_told", id=tid)
             if tid:
@@ -4657,7 +4641,7 @@ class Solus:
                        files=len(files), answer=bool(answer),
                        report=bool(report))
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            _mid = await self.tg.send(line, reply_to=origin)
+            _mid = await self._say(line, reply_to=origin)
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
             try:
@@ -5389,10 +5373,10 @@ class Solus:
                 else:
                     self.trace("attach_error", error="album send failed")
                     names = ", ".join(os.path.basename(p) for p in group)
-                    await self.tg.send(f"Couldn't attach {names}.")
+                    await self._say(f"Couldn't attach {names}.")
             except Exception as e:
                 self.trace("attach_error", error=str(e)[:200])
-                await self.tg.send(
+                await self._say(
                     f"Couldn't attach {os.path.basename(group[0])}: "
                     f"{_human_error(str(e))}.")
 
@@ -5405,7 +5389,7 @@ class Solus:
                        name=os.path.basename(str(path))[:40], size=size)
             if size is None:
                 await flush()
-                await self.tg.send(
+                await self._say(
                     f"{os.path.basename(path)} is still downloading on my "
                     "side. Ask me for it in a bit and I'll send it.",
                     reply_to=reply_to)
@@ -5413,7 +5397,7 @@ class Solus:
             if size > _TG_FILE_LIMIT:
                 await flush()
                 mb = max(1, round(size / 1048576))
-                await self.tg.send(
+                await self._say(
                     f"{os.path.basename(path)} came out {mb}MB, over "
                     "Telegram's 50MB limit, so I can't send it here. "
                     "Want a smaller version?", reply_to=reply_to)
@@ -5435,7 +5419,7 @@ class Solus:
                            name=os.path.basename(str(path))[:40])
             except Exception as e:
                 self.trace("attach_error", error=str(e)[:200])
-                await self.tg.send(
+                await self._say(
                     f"Couldn't attach {os.path.basename(path)}: "
                     f"{_human_error(str(e))}.")
         await flush()
@@ -5489,16 +5473,16 @@ class Solus:
             if len(drafts) != 1:
                 line = ("More than one partial draft has that name, so I didn't send a copy."
                         if drafts else "I couldn't find that partial draft to send.")
-                await self.tg.send(line, reply_to=msg_id)
+                await self._say(line, reply_to=msg_id)
             else:
                 path, tid = next(iter(drafts.values()))
                 self._ground_deliverable(path, tid)
                 if _partial_draft_ok(path):
-                    await self.tg.send("Here is the partial draft, not the finished result.",
+                    await self._say("Here is the partial draft, not the finished result.",
                                        reply_to=msg_id)
                     await self._deliver_files([path], msg_id)
                 else:
-                    await self.tg.send("I couldn't send that draft safely.", reply_to=msg_id)
+                    await self._say("I couldn't send that draft safely.", reply_to=msg_id)
             return True
         rows = self.store.db.execute(
             "SELECT id, title, brief, files FROM tasks WHERE "
@@ -5568,7 +5552,7 @@ class Solus:
                 w = e.retry_after
                 human = (f"about {max(1, round(w / 60))} min" if w >= 90
                          else f"about {max(1, round(w))}s")
-                await self.tg.send(
+                await self._say(
                     f"{model} is still rate-limited, back in {human}. "
                     "Say it again then and I'll pick it up.",
                     reply_to=reply_to)
@@ -5589,7 +5573,7 @@ class Solus:
                          "for a free model. Your message is kept - say "
                          "'retry' and I run it again.")
                 self.store.add_message(CHAT_SESSION, "assistant", _note)
-                await self.tg.send(_note, reply_to=reply_to)
+                await self._say(_note, reply_to=reply_to)
             except Exception:
                 pass
 
@@ -5879,8 +5863,17 @@ class Solus:
             # (dogfood C2 12-09: the 7pm never became a row and both live
             # rows kept saying 6pm). Code applies the swap; the
             # extractor still runs for anything else in the message.
-            if not _pre_done:
-                await self._correction_swap(q, msg_id)
+            # REG-623: once the swap has committed the corrected row, the
+            # extractor must not read the same message as a raw fact and
+            # write the old value back over it. That race made the store
+            # answer 4pm again while the reply said 5pm.
+            if _pre_done:
+                if (getattr(self, "_pre_outcome", None) or {}).get("changed"):
+                    self.trace("correction_extract_skipped", why="prestep")
+                    return
+            elif await self._correction_swap(q, msg_id):
+                self.trace("correction_extract_skipped", why="inline")
+                return
         if _FORGET_CUE.search(q):
             # REG-620: "forget the electrician" reached the extractor, which
             # has no delete verb, so the reply said it was forgotten and the
@@ -6522,7 +6515,7 @@ class Solus:
         line = (f"Parked {task['title'][:60]}. Say resume when you want "
                 "it back.")
         self.store.add_message(CHAT_SESSION, "assistant", line)
-        await self.tg.send(line, reply_to=msg_id)
+        await self._say(line, reply_to=msg_id)
         self.trace("task_parked", id=tid)
 
     async def _resume(self, text: str, msg_id) -> bool:
@@ -6534,7 +6527,7 @@ class Solus:
             parked = []
         if not parked:
             if re.match(r"^\s*(resume|unpark)\b", text, re.I):
-                await self.tg.send("Nothing is parked right now.",
+                await self._say("Nothing is parked right now.",
                                    reply_to=msg_id)
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self._react_pick(msg_id, reacts.UNCLEAR)
@@ -6608,7 +6601,7 @@ class Solus:
                 if target is None:
                     names = " or ".join(_clip(t["title"], 40)
                                         for t in running[:3])
-                    await self.tg.send(
+                    await self._say(
                         f"Which one should I park: {names}?",
                         reply_to=msg_id)
                     self.store.add_message(CHAT_SESSION, "user", text)
@@ -6631,7 +6624,7 @@ class Solus:
                         "status to see what's running.")
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=msg_id)
+            await self._say(line, reply_to=msg_id)
             self._react_pick(msg_id, reacts.UNCLEAR)
             return True
         if not running:
@@ -6669,7 +6662,7 @@ class Solus:
                 self._pending_steer = {"text": text, "candidates": yes}
                 names = " or ".join(f"{t['title'][:40]}"
                                     for t in yes)
-                await self.tg.send(f"Which task is that for: {names}?")
+                await self._say(f"Which task is that for: {names}?")
                 return True
         if target is None:
             return await self._revise_finished(text, msg_id)
@@ -7716,7 +7709,7 @@ class Solus:
         if not picked:
             return False
         for r, n in picked:
-            await self.tg.send(
+            await self._say(
                 f"Resumed: {r['title'][:60]} ({n['label']} granted).",
                 reply_to=reply_to)
             brief = (_original_brief(r["brief"]) or r["title"]) + (
@@ -7864,7 +7857,7 @@ class Solus:
         reply = scrub_ids(reply)
         st.add_message(CHAT_SESSION, "user", t)
         st.add_message(CHAT_SESSION, "assistant", reply)
-        await self.tg.send(reply, reply_to=item.get("message_id"))
+        await self._say(reply, reply_to=item.get("message_id"))
         self.trace("quick_lane_answered", text=t[:60])
         return True
 
@@ -7935,7 +7928,7 @@ class Solus:
                     self._queued_turns[item.get("message_id")] = _new
                     self.store.add_message(CHAT_SESSION, "assistant",
                                            _qline)
-                    await self.tg.send(
+                    await self._say(
                         _qline, reply_to=item.get("message_id"))
                     if item.get("message_id"):
                         self._react_pick(item["message_id"],
@@ -7994,7 +7987,7 @@ class Solus:
             except Exception:
                 pass
             try:
-                await self.tg.send(note)
+                await self._say(note)
             except Exception:
                 pass
         finally:
@@ -8062,7 +8055,7 @@ class Solus:
             if _nscrub:
                 item["text"] = t
                 self.trace("ingest_secret_scrubbed", n=_nscrub)
-                await self.tg.send(
+                await self._say(
                     "That looked like an API key, so I redacted it "
                     "before anything was stored. Keys belong in the "
                     "env file (/etc/solus/solus.env), not pasted in "
@@ -8199,7 +8192,7 @@ class Solus:
                                       or [_clip(_live, 60)])
                     _ty = f"Any time - still on: {_what}"
                     self.store.add_message(CHAT_SESSION, "assistant", _ty)
-                    await self.tg.send(
+                    await self._say(
                         _ty, reply_to=item.get("message_id"))
                 else:
                     # dogfood 12-09: a bare thanks got no reply at all for
@@ -8207,7 +8200,7 @@ class Solus:
                     # stays, and one short line answers him.
                     _ty = "Any time."
                     self.store.add_message(CHAT_SESSION, "assistant", _ty)
-                    await self.tg.send(
+                    await self._say(
                         _ty, reply_to=item.get("message_id"))
                 return
             if await self._resolve_pending_steer(text, item["message_id"]):
@@ -8265,7 +8258,7 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "user",
                                        text or f"[he attached {name}]")
                 self.store.add_message(CHAT_SESSION, "assistant", msg)
-                await self.tg.send(msg, reply_to=item["message_id"])
+                await self._say(msg, reply_to=item["message_id"])
                 return
             if extracted and not extracted.startswith("("):
                 text += ("\n[file contents, truncated]:\n"
@@ -9377,17 +9370,17 @@ class Solus:
 
     async def _voice(self, item: dict) -> None:
         if not self.cfg.asr or not self.cfg.asr.api_key():
-            await self.tg.send("Voice notes are not wired up yet, type it for me.")
+            await self._say("Voice notes are not wired up yet, type it for me.")
             return
         try:
             data = await self.tg.file_bytes(item["voice_file_id"])
             text = await self._transcribe(data)
         except Exception as e:
-            await self.tg.send(f"Could not hear that one ({type(e).__name__}). "
+            await self._say(f"Could not hear that one ({type(e).__name__}). "
                                "Type it for me?")
             return
         if not text.strip():
-            await self.tg.send("Got nothing from that voice note. Type it?")
+            await self._say("Got nothing from that voice note. Type it?")
             return
         self._voice_in.add(item["message_id"])
         await self._front_turn(text, reply_to=item["message_id"])
@@ -9418,7 +9411,7 @@ class Solus:
                 self.trace("tts_send_failed")
                 return False
             if how == "voice+text":
-                await self.tg.send(reply, reply_to=None)
+                await self._say(reply, reply_to=None)
             self.trace("voice_reply", mode=how, chars=len(reply))
             return True
         except Exception as e:
@@ -9532,18 +9525,18 @@ class Solus:
         cmd = text.split()[0].lower()
         if item.get("source") == "app" \
                 and cmd in {n for n, _u, _d, m in self.COMMANDS if not m}:
-            await self.tg.send(f"{cmd} is not available from the app. "
+            await self._say(f"{cmd} is not available from the app. "
                                "Use it from your own chat.")
             return True
         if cmd == "/new":
             self._boundary()
-            await self.tg.send("New topic. It is the same chat, and "
+            await self._say("New topic. It is the same chat, and "
                                "everything before it is still remembered.")
             return True
         if cmd == "/memory-log":
             from . import vault
             lines = vault.memory_log(self.store.data_dir, 20)
-            await self.tg.send("Memory history:\n" + "\n".join(lines)
+            await self._say("Memory history:\n" + "\n".join(lines)
                                if lines else "No memory history yet.")
             return True
         if cmd == "/memory-restore":
@@ -9554,23 +9547,23 @@ class Solus:
                                        parts[1] if len(parts) > 1
                                        else "HEAD~1")
             if res["ok"]:
-                await self.tg.send(
+                await self._say(
                     f"Restored {res['ref']} from {res['rev']} "
                     f"({res['facts']} facts).")
             else:
-                await self.tg.send(f"Could not restore: {res['why']}")
+                await self._say(f"Could not restore: {res['why']}")
             return True
         if cmd == "/audit":
             rows = self.store.audit_list(15)
             if not rows:
-                await self.tg.send("No actions logged yet.")
+                await self._say("No actions logged yet.")
             else:
                 lines = []
                 for r in reversed(rows):
                     t = time.strftime("%H:%M", time.localtime(r["ts"]))
                     mark = "" if r["ok"] else " (failed)"
                     lines.append(f"{t} {r['actor']}: {r['action']}{mark}")
-                await self.tg.send("Recent actions:\n" + "\n".join(lines))
+                await self._say("Recent actions:\n" + "\n".join(lines))
             return True
         if cmd == "/pair":
             code = text[len("/pair"):].strip()
@@ -9584,24 +9577,24 @@ class Solus:
                 msg = "Approved. They can message the bot now."
             else:
                 msg = "That did not work: " + r.get("error", "wrong code") + "."
-            await self.tg.send(msg)
+            await self._say(msg)
             return True
         if cmd == "/pause":
             self.pause(text[len("/pause"):].strip())
-            await self.tg.send("Paused. Schedules, watches and check-ins "
+            await self._say("Paused. Schedules, watches and check-ins "
                                "wait until you say /resume. Reminders and "
                                "your own messages still work.")
             return True
         if cmd == "/resume":
             was = self.paused
             self.resume()
-            await self.tg.send("Back on." if was else "It was not paused.")
+            await self._say("Back on." if was else "It was not paused.")
             return True
         if cmd == "/stop":
             names = [_clip(t["title"], 50)
                      for t in self.store.running_tasks()]
             n = await self.stop_all()
-            await self.tg.send(
+            await self._say(
                 "Stopped: " + "; ".join(names) + "." if n and names
                 else f"Stopped {n} task(s)." if n else "Nothing is running.")
             return True
@@ -9610,7 +9603,7 @@ class Solus:
             rows = self.store.tasks(10) if show_all \
                 else self.store.running_tasks()
             if not rows:
-                await self.tg.send("No tasks yet." if show_all
+                await self._say("No tasks yet." if show_all
                                    else "Nothing running.")
             else:
                 lines = []
@@ -9626,7 +9619,7 @@ class Solus:
                         mins = int((r["finished"] - r["created"]) / 60)
                         line += f" (took {mins}m)" if mins else " (took <1m)"
                     lines.append(line)
-                await self.tg.send("\n".join(lines))
+                await self._say("\n".join(lines))
             return True
         if cmd == "/voice":
             parts = text.split()
@@ -9634,7 +9627,7 @@ class Solus:
             if arg in ("on", "off", "always"):
                 self.store.kv_set("voice_out", arg)
             cur = self.store.kv_get("voice_out") or "on"
-            await self.tg.send(
+            await self._say(
                 f"Voice replies: {cur}." + (
                     "" if _tts.engine(self.cfg) else " No speech engine is "
                     "set up on this host, so replies stay text (see "
@@ -9642,23 +9635,23 @@ class Solus:
             return True
         if cmd == "/style":
             self._soul(force=True)
-            await self.tg.send("Voice reloaded.")
+            await self._say("Voice reloaded.")
             return True
         if cmd == "/model":
-            await self.tg.send("\n".join(self.llm.status_lines()))
+            await self._say("\n".join(self.llm.status_lines()))
             return True
         if cmd == "/approve" or cmd == "/deny":
             await self._approval_cmd(text, item, approve=(cmd == "/approve"))
             return True
         if cmd == "/rules":
             rules = self.store.rules()
-            await self.tg.send("Standing approvals:\n" + "\n".join(rules)
+            await self._say("Standing approvals:\n" + "\n".join(rules)
                                if rules else "No standing approvals.")
             return True
         if cmd == "/schedules":
             rows = self.store.schedules()
             if not rows:
-                await self.tg.send("No schedules.")
+                await self._say("No schedules.")
             else:
                 lines = []
                 for r in rows:
@@ -9671,16 +9664,16 @@ class Solus:
                                  if r["every_seconds"] else "once")
                     lines.append(f"#{r['id']} {every}, next {when}: "
                                  f"{r['text'][:40]}")
-                await self.tg.send("\n".join(lines))
+                await self._say("\n".join(lines))
             return True
         if cmd == "/runs":
             try:
                 sid = int(text.split()[1])
             except (IndexError, ValueError):
-                await self.tg.send("Usage: /runs <schedule id>")
+                await self._say("Usage: /runs <schedule id>")
                 return True
             runs = self.store.schedule_runs(sid, 5)
-            await self.tg.send("\n".join(
+            await self._say("\n".join(
                 f"{time.strftime('%a %d %b %H:%M', time.localtime(x['ts']))}"
                 f" {x['status']}" + (f": {x['note'][:80]}" if x['note']
                                      else "") for x in runs)
@@ -9690,27 +9683,27 @@ class Solus:
             try:
                 sid = int(text.split()[1])
             except (IndexError, ValueError):
-                await self.tg.send("Usage: /unschedule <id>")
+                await self._say("Usage: /unschedule <id>")
                 return True
             ok = self.store.schedule_cancel(sid)
-            await self.tg.send(f"Schedule {sid} cancelled." if ok
+            await self._say(f"Schedule {sid} cancelled." if ok
                                else f"No schedule {sid}.")
             return True
         if cmd == "/memory":
             mem = self.store.memory_dump(20)
-            await self.tg.send("What I hold:\n" + "\n".join(mem)
+            await self._say("What I hold:\n" + "\n".join(mem)
                                if mem else "Memory is empty.")
             return True
         if cmd == "/watches":
             rows = self.store.watch_list()
             if not rows:
-                await self.tg.send("No watches.")
+                await self._say("No watches.")
             else:
                 lines = [f"#{r['id']} {r['mode']}"
                          + (f" '{r['pattern']}'" if r["pattern"] else "")
                          + f" every {r['every_seconds'] // 60}min: {r['url']}"
                          for r in rows]
-                await self.tg.send("\n".join(lines))
+                await self._say("\n".join(lines))
             return True
         if cmd == "/wyd":
             running = self.store.running_tasks()
@@ -9719,7 +9712,7 @@ class Solus:
                     f"{t['title']}" for t in running)
             else:
                 line = "Idle, just chatting with you."
-            await self.tg.send(line)
+            await self._say(line)
             return True
         if cmd == "/status":
             # Y: pure local health, no model call
@@ -9745,10 +9738,10 @@ class Solus:
                 lines.append(f"db {mb:.1f} MB")
             except OSError:
                 pass
-            await self.tg.send("\n".join(lines))
+            await self._say("\n".join(lines))
             return True
         if cmd == "/help":
-            await self.tg.send("/new /stop /pause /resume /status /tasks /wyd /model /schedules "
+            await self._say("/new /stop /pause /resume /status /tasks /wyd /model /schedules "
                                "/watches /rules /memory /audit /style "
                                "/approve <id> [always] /deny <id>")
             return True
@@ -9759,14 +9752,14 @@ class Solus:
         try:
             tid = int(parts[1])
         except (IndexError, ValueError):
-            await self.tg.send("Usage: /approve <task> [always] or /deny <task>")
+            await self._say("Usage: /approve <task> [always] or /deny <task>")
             return
         pend = self.pending_approvals.get(tid)
         if not pend:
-            await self.tg.send(f"Task {tid} is not waiting on you.")
+            await self._say(f"Task {tid} is not waiting on you.")
             return
         if pend.get("answered"):
-            await self.tg.send(f"Task {tid} was already answered.")
+            await self._say(f"Task {tid} was already answered.")
             return
         pend["answered"] = True
         pend["granted"] = approve
@@ -9775,10 +9768,10 @@ class Solus:
             "once" if approve else "deny")
         if approve and "always" in parts[2:] and pend["action_key"]:
             self.store.rule_grant(pend["action_key"])
-            await self.tg.send("Approved, and I will not ask again for "
+            await self._say("Approved, and I will not ask again for "
                                f"{pend['action_key']}.")
         else:
-            await self.tg.send("Approved." if approve else "Denied.")
+            await self._say("Approved." if approve else "Denied.")
         self.trace("approval", task=tid, granted=approve)
         pend["event"].set()
 
@@ -9869,7 +9862,7 @@ class Solus:
         try:
             # inside the try: a cancel while the card is still being sent
             # must free the slot and close whatever reached the owner
-            mid = await self.tg.send(text, buttons=btns)
+            mid = await self._say(text, buttons=btns)
             pend["mid"] = mid
             self._emit_app("approval", text=text, approval=card)
             # the card is the live state now: the originating message
@@ -9912,7 +9905,7 @@ class Solus:
                               "handled.")
                 self.store.add_message(CHAT_SESSION, "assistant",
                                        _wait_line)
-                await self.tg.send(_wait_line, reply_to=mid)
+                await self._say(_wait_line, reply_to=mid)
             cancelled = False
             try:
                 await asyncio.wait_for(ev.wait(), timeout=600)
@@ -10292,6 +10285,7 @@ class Solus:
                                    err=str(e)[:200])
                     if _pre.get("kind"):
                         self._claim_by_msg[reply_to] = _pre
+                    self._pre_outcome = _pre
                 self._memory_task = self._spawn(
                     self._auto_remember(text, reply_to,
                                         _pre_done=bool(_correcting
@@ -10355,7 +10349,7 @@ class Solus:
                     self.store.kv_set("rerun_offer", "[]")
                     _q = _referent_question(text)
                     self.store.add_message(CHAT_SESSION, "assistant", _q)
-                    await self.tg.send(_q, reply_to=reply_to)
+                    await self._say(_q, reply_to=reply_to)
                     self._react_pick(reply_to, reacts.UNCLEAR)
                     self.trace("referent_asked", what=_ref,
                                text=text[:60])
@@ -10445,7 +10439,7 @@ class Solus:
                         _run = [_stall_title(_clip(r["title"], 40))
                                 for r in self.store.running_tasks()]
                         _run = [t for t in _run if t]
-                        await self.tg.send(
+                        await self._say(
                             _stall_line(_run[0] if _run else _what),
                             reply_to=reply_to)
                         continue
@@ -10506,7 +10500,7 @@ class Solus:
                 "it lands.")
         try:
             self.store.add_message(CHAT_SESSION, "assistant", note)
-            await self.tg.send(note, reply_to=reply_to)
+            await self._say(note, reply_to=reply_to)
         except Exception:
             pass
         try:
@@ -10602,7 +10596,7 @@ class Solus:
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("fresh_offer", "null")
                 self.store.kv_set("text_offer", "null")
-                await self.tg.send("Got it.",
+                await self._say("Got it.",
                                    reply_to=self._current_msg_id)
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", "Got it.")
@@ -10621,7 +10615,7 @@ class Solus:
             if expired and not fresh and not offer \
                     and isinstance(text, str) and (
                         _AFFIRMATIVE.match(text) or _FRESH_YES.match(text)):
-                await self.tg.send("Yes to what? Tell me the task.",
+                await self._say("Yes to what? Tell me the task.",
                                    reply_to=self._current_msg_id)
                 self._dup_silence = True
                 self._delegated_this_turn = True
@@ -10644,7 +10638,7 @@ class Solus:
                 return
             if not fresh and not offer and isinstance(text, str) \
                     and _FRESH_YES.match(text):
-                await self.tg.send("Yes to what? Tell me the task.",
+                await self._say("Yes to what? Tell me the task.",
                                    reply_to=self._current_msg_id)
                 self._dup_silence = True
                 return
@@ -10682,7 +10676,7 @@ class Solus:
                         last.rstrip().endswith("?")
                         or _PROPOSAL.search(last))):
                     # the offer it answers is gone (answered or expired)
-                    await self.tg.send("Yes to what? Tell me the task.",
+                    await self._say("Yes to what? Tell me the task.",
                                        reply_to=self._current_msg_id)
                     self._dup_silence = True
                     self._delegated_this_turn = True
@@ -10715,7 +10709,7 @@ class Solus:
                        + (getattr(self, "_day_note", "") or ""))
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=reply_to)
+                await self._say(out, reply_to=reply_to)
                 self.trace("day_statement_plain", text=_day_line[:60])
                 return
             if isinstance(text, str) and _CORRECTION_CUE.search(text) \
@@ -10769,7 +10763,7 @@ class Solus:
                              "frees up.")
                     self.store.add_message(CHAT_SESSION, "assistant",
                                            _park)
-                    await self.tg.send(_park, reply_to=reply_to)
+                    await self._say(_park, reply_to=reply_to)
                 t = asyncio.create_task(
                     self._queued_retry(text, photo_id, reply_to))
                 self._queued.add(t)
@@ -11082,7 +11076,7 @@ class Solus:
                     self._acted.add(reply_to)
                 reply = self._late_reply_marked(reply, reply_to)
                 if not await self._speak_reply(reply, reply_to):
-                    await self.tg.send(reply, reply_to=reply_to)
+                    await self._say(reply, reply_to=reply_to)
                 self._note_answered(reply_to)
             elif reply_to and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
@@ -11092,7 +11086,7 @@ class Solus:
                 # never end a turn with no task, no reply and no reaction
                 self.trace("silent_turn_guard", msg=reply_to)
                 self._acted.add(reply_to)
-                await self.tg.send("Couldn't start that. Say it again?",
+                await self._say("Couldn't start that. Say it again?",
                                    reply_to=reply_to)
             # the decision, recorded where a live run can read it: the
             # dogfood lane could only infer the marker from the emoji, and
@@ -12363,6 +12357,15 @@ class Solus:
                                  reacted=False)
         except Exception:
             pass
+        return await self._say(text, reply_to=reply_to, **kw)
+
+    async def _say(self, text, reply_to=None, **kw):
+        """Every reply leaves through here, so the claim guard is one place
+        rather than a check at each branch that answers him (REG-622)."""
+        try:
+            text = self._claim_guard(text, reply_to)
+        except Exception as e:
+            self.trace("claim_guard_failed", err=str(e)[:200])
         return await self.tg.send(text, reply_to=reply_to, **kw)
 
     def _claim_guard(self, text, reply_to):
@@ -12982,7 +12985,7 @@ class Solus:
                 _q = _referent_question(_TURN_TEXT.get() or "")
                 if self._current_msg_id:
                     self.store.add_message(CHAT_SESSION, "assistant", _q)
-                    await self.tg.send(_q, reply_to=self._current_msg_id)
+                    await self._say(_q, reply_to=self._current_msg_id)
                     self._react_pick(self._current_msg_id, reacts.UNCLEAR)
                     self._asked_what = self._current_msg_id
                 return ("stop: his request never names the thing it is "
@@ -13081,7 +13084,7 @@ class Solus:
                     self._dup_silence = True
                     if not getattr(self, "_asked_what", None) == mid:
                         self._asked_what = mid
-                        await self.tg.send("Yes to what? Tell me the task.",
+                        await self._say("Yes to what? Tell me the task.",
                                            reply_to=mid)
                     return "stop: he was told. Reply with nothing."
             try:
@@ -13479,7 +13482,7 @@ class Solus:
         tid = res.get("task_id")
         self.store.task_finish(tid, status, text[:500], [])
         origin = self._origin(tid)
-        await self.tg.send(text, reply_to=origin)
+        await self._say(text, reply_to=origin)
         self.store.add_message(CHAT_SESSION, "assistant", text)
         # the row has answered: nothing may speak for it afterwards, and a
         # failed row is exactly what the silence sweep looks for (REG-266)
@@ -13549,7 +13552,7 @@ class Solus:
             return await self._say_edit_end(
                 res, rec, self._no_change_text(rec, tid, line), "failed")
         if line:
-            await self.tg.send(line)
+            await self._say(line)
         return res
 
     def _no_change_text(self, rec: dict, tid, line: str) -> str:
@@ -13949,7 +13952,7 @@ class Solus:
         line = ("That one is still running." if kind == "running"
                 else "Already did that one. Want a fresh one?")
         self.store.add_message(CHAT_SESSION, "assistant", line)
-        await self.tg.send(line, reply_to=mid)
+        await self._say(line, reply_to=mid)
 
     def _find_duplicate(self, title: str, cur: str = "", mid=None):
         """A request identical to a running task, or to one finished in the
@@ -14023,7 +14026,7 @@ class Solus:
                     # nudges armed for one task)
                     self.trace("progress_nudge_deduped", id=task_id)
                     return
-                await self.tg.send(
+                await self._say(
                     line, reply_to=self._origin(task_id, pop=False))
                 sent[task_id] = line
         except asyncio.CancelledError:
@@ -14291,7 +14294,7 @@ class Solus:
                            files=len((evt.get("res") or {}).get("files") or [])
                            if isinstance(evt.get("res"), dict) else 0)
             if kind == "send":
-                await self.tg.send(evt.get("text") or "",
+                await self._say(evt.get("text") or "",
                                    reply_to=evt.get("reply_to"))
             elif kind == "doc":
                 await self.tg.send_document(evt.get("path") or "",
@@ -15575,7 +15578,7 @@ class Solus:
             if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
-            mid = await self.tg.send(line)
+            mid = await self._say(line)
             _say(line)
             return mid
         if fname in ("web_search", "web_fetch"):
@@ -15584,7 +15587,7 @@ class Solus:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
             if progress_id is None:
-                mid = await self.tg.send(line)
+                mid = await self._say(line)
                 _say(line)
                 return mid
         return progress_id
