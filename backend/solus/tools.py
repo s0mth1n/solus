@@ -2277,34 +2277,48 @@ def _unheld_reason(ctx, url: str) -> str:
 _MONEY_IN = re.compile(r"(?:₹|\bRs\.?|\$)\s?(\d[\d,]*(?:\.\d+)?)")
 
 
-def _other_prices(txt: str, span: str, fare) -> list:
+def _other_prices(txt: str, span: str, fare, flight: str = "") -> list:
     """The prices the page shows for this row besides the one it prints.
 
-    A flight row on a page carrying two prices per flight ("₹9,728
-    ₹9,128") was printed with the first and no word about the second, so
+    A flight row on a page carrying two prices per flight ("\u20b99,728
+    \u20b99,128") was printed with the first and no word about the second, so
     the reader got a number that may be the pre-discount one (live 12-10,
     AR21). The page does not say which is charged, so the document says what
-    it saw rather than choosing in silence."""
+    it saw rather than choosing in silence.
+
+    The prices come from the page's own row, not from the span the worker
+    quoted: a span that carries one price is still a row on a page that
+    carries two, and loosening the span test until the note appears would
+    make the note a property of the worker's quoting rather than of the page
+    (main 12-10, REG-188)."""
     body = str(txt or "")
-    sp = str(span or "").strip()
-    if not body or not sp:
+    if not body:
         return []
-    line = ""
-    if sp in body:
-        line = sp
-    else:
-        head = sp[:40]
+    lines = []
+    sp = str(span or "").strip()
+    if sp:
+        if sp in body:
+            lines.append(sp)
+        else:
+            head = sp[:40]
+            for ln in body.splitlines():
+                if head and head in ln:
+                    lines.append(ln)
+                    break
+    # the page's own rows for this flight, whichever line the span landed on
+    fl = str(flight or "").strip()
+    if fl:
         for ln in body.splitlines():
-            if head and head in ln:
-                line = ln
-                break
-    if not line:
+            if fl in ln and ln not in lines:
+                lines.append(ln)
+    if not lines:
         return []
     seen = []
-    for m in _MONEY_IN.finditer(line):
-        v = m.group(1).strip()
-        if v and v not in seen:
-            seen.append(v)
+    for ln in lines:
+        for m in _MONEY_IN.finditer(ln):
+            v = m.group(1).strip()
+            if v and v not in seen:
+                seen.append(v)
     if len(seen) < 2:
         return []
     want = str(fare or "").replace(",", "").strip()
@@ -3319,7 +3333,8 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                 r = dict(r)
                 r.pop("_stripped", None)
                 _alt = _other_prices(_txt, str(r.get("span") or ""),
-                                     r.get("fare"))
+                                     r.get("fare"),
+                                     str(r.get("flight") or ""))
                 if _alt:
                     _fare_notes.append((str(r.get("flight") or ""),
                                         str(r.get("fare") or ""), _alt))

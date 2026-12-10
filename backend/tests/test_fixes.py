@@ -10968,3 +10968,40 @@ def test_no_verification_sentence_over_a_stripped_field(tmp_path):
     ok = _rows.Row(dep="07:25", arr="09:35", flight="6E 2375",
                    airline="IndiGo", fare=None)
     assert "Everything above is checked" in _rows.checked_close([ok])
+
+
+def test_the_two_price_note_comes_from_the_page_not_the_span(tmp_path):
+    """REG-188: the note only fired when the worker's span carried both
+    prices, so a head whose span carried one price printed a single fare off
+    a page that shows two. The prices are read from the page's own row."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "pune to delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://www.airindiaexpress.com/en-in/book-flights/pune-to-delhi"
+    tools._page_text_put(ctx, url,
+                         "IX 2706 05:45 08:10 2h 25m \u20b99,728 \u20b99,128\n"
+                         "IX 1040 09:20 11:45 2h 25m \u20b98,582 \u20b97,982")
+    tools._fetched_add(ctx, url)
+    # the span quotes the fare alone: one price, on a page that shows two
+    out = tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "08:10", "flight": "IX 2706",
+               "fare": "9,728", "duration": "2h 25m",
+               "span": "IX 2706 05:45 08:10 2h 25m ₹9,728",
+               "source": url}])
+    body = out if isinstance(out, str) else json.dumps(out)
+    assert "two prices" in body, body
+    assert "9,128" in body, body
+    # and a page with one price per row says nothing
+    tools._page_text_put(ctx, url, "IX 2706 05:45 08:10 2h 25m \u20b99,728")
+    out2 = tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "08:10", "flight": "IX 2706",
+               "fare": "9,728", "duration": "2h 25m",
+               "span": "IX 2706 05:45 08:10 2h 25m ₹9,728",
+               "source": url}])
+    body2 = out2 if isinstance(out2, str) else json.dumps(out2)
+    assert "two prices" not in body2, body2
+    srv.stop()
