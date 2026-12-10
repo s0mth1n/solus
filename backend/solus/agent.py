@@ -4312,6 +4312,14 @@ class Solus:
                 if _fx or _nt:
                     self.trace("worker_text_corrected", id=tid,
                                fixes=len(_fx), time_note=bool(_nt))
+            if line:
+                # one choke point for every branch above: a reply that names
+                # a column the document does not draw, or an aircraft no row
+                # carries, loses that sentence - the artefact wins over the
+                # words, whoever wrote them (live 12-10, AR30)
+                line, _cbad = _reply_columns_backed(line, self.store, tid)
+                if _cbad:
+                    self.trace("reply_column_dropped", id=tid, n=_cbad)
             if files and not (line or "").strip():
                 # a document arriving with no words is a delivery failure,
                 # not a composition one: the only place that can guarantee
@@ -14929,6 +14937,67 @@ def _set_refusal_sentence(store, tid) -> str:
                 "this time.")
     return (f"The page I read contradicts itself: {what}. I am not building "
             "a document from it, so there is nothing to send this time.")
+
+
+# words that name a column of a flight table, and the aircraft models a
+# reply might quote: a reply that names one of these over a document that
+# does not draw it is describing a file nobody received (live 12-10, AR30)
+_COLUMN_WORDS = ("aircraft type", "aircraft", "stops", "duration", "terminal",
+                 "gate", "baggage", "cabin", "seats", "onward", "aircraft")
+_AIRCRAFT_MODEL = re.compile(
+    r"\b(?:Airbus|Boeing|ATR|Embraer|De Havilland|COMAC)\b|"
+    r"\b(?:A3\d{2}|B7\d{2}|ATR[- ]?\d{2}|E\d{3})\b", re.I)
+
+
+def _reply_columns_backed(text: str, store, tid) -> tuple:
+    """(text, dropped): a reply may only describe the file that was drawn.
+
+    The reply he reads described the delivered document's columns as
+    including Aircraft Type and named an Airbus A320neo, over a file with no
+    aircraft column whose page named no aircraft - the stored record had been
+    fixed and the reply had not (live 12-10, AR30). Every column a reply names
+    must be a column the body printed, and an aircraft it names must be one a
+    row carries. A sentence that fails falls back to the reply without it,
+    rather than being patched into a claim the artefact does not support.
+    """
+    t = str(text or "")
+    if not t or not tid or store is None:
+        return (t, 0)
+    try:
+        built = json.loads(store.kv_get(f"doc_built:{tid}") or "{}")
+    except Exception:
+        built = {}
+    if not isinstance(built, dict) or not built:
+        return (t, 0)
+    cols = [str(c or "").strip().lower() for c in (built.get("cols") or [])]
+    drawn = " | ".join(cols)
+    rows = []
+    try:
+        rows = json.loads(store.kv_get(f"doc_rows:{tid}") or "[]")
+    except Exception:
+        rows = []
+    carried = " ".join(str(v) for r in rows if isinstance(r, dict)
+                       for v in r.values()).lower()
+    out, dropped = [], 0
+    for sent in re.split(r"(?<=[.!?])\s+", t):
+        low = sent.lower()
+        bad = [w for w in _COLUMN_WORDS if w in low and w not in drawn]
+        if not bad and _AIRCRAFT_MODEL.search(sent) \
+                and "aircraft" not in drawn:
+            bad = ["an aircraft"]
+        if not bad and _AIRCRAFT_MODEL.search(sent):
+            # the model is named: the row has to carry it
+            for m in _AIRCRAFT_MODEL.finditer(sent):
+                if m.group(0).lower() not in carried:
+                    bad = [m.group(0)]
+                    break
+        if bad:
+            dropped += 1
+            continue
+        out.append(sent)
+    if not dropped:
+        return (t, 0)
+    return (" ".join(out).strip(), dropped)
 
 
 def _cover_from_rows(raw, scope="") -> str:

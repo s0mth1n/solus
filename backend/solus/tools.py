@@ -2363,51 +2363,59 @@ _MONEY_IN = re.compile(r"(?:₹|\bRs\.?|\$)\s?(\d[\d,]*(?:\.\d+)?)")
 
 
 def _other_prices(txt: str, span: str, fare, flight: str = "") -> list:
-    """The prices the page shows for this row besides the one it prints.
+    """The other price the page shows for THIS row, or nothing.
 
     A flight row on a page carrying two prices per flight ("\u20b99,728
     \u20b99,128") was printed with the first and no word about the second, so
     the reader got a number that may be the pre-discount one (live 12-10,
-    AR21). The page does not say which is charged, so the document says what
-    it saw rather than choosing in silence.
+    AR21).
 
-    The prices come from the page's own row, not from the span the worker
-    quoted: a span that carries one price is still a row on a page that
-    carries two, and loosening the span test until the note appears would
-    make the note a property of the worker's quoting rather than of the page
-    (main 12-10, REG-188)."""
+    The pair is the row's own, read off the one page line that carries this
+    flight and the fare the row printed. A line holding another flight's
+    number, or more than two prices, cannot be resolved to a pair - and a
+    note that lists the page's whole price set is worse than the silence it
+    replaced: one run printed 46 prices per row, the same 46 for every row,
+    and a reader takes that wall as the fare range (live 12-10, AR30). When
+    the pair cannot be resolved, no note is printed.
+    """
     body = str(txt or "")
     if not body:
         return []
-    lines = []
-    sp = str(span or "").strip()
-    if sp:
-        if sp in body:
-            lines.append(sp)
-        else:
-            head = sp[:40]
-            for ln in body.splitlines():
-                if head and head in ln:
-                    lines.append(ln)
-                    break
-    # the page's own rows for this flight, whichever line the span landed on
     fl = str(flight or "").strip()
-    if fl:
-        for ln in body.splitlines():
-            if fl in ln and ln not in lines:
-                lines.append(ln)
-    if not lines:
-        return []
-    seen = []
-    for ln in lines:
-        for m in _MONEY_IN.finditer(ln):
-            v = m.group(1).strip()
-            if v and v not in seen:
-                seen.append(v)
-    if len(seen) < 2:
+    if not fl:
         return []
     want = str(fare or "").replace(",", "").strip()
-    return [v for v in seen if v.replace(",", "") != want]
+    if not want:
+        return []
+    # the page's own lines for this flight, and only those that also carry
+    # the fare the row printed
+    lines = []
+    for ln in body.splitlines():
+        if fl not in ln:
+            continue
+        if want not in ln.replace(",", ""):
+            continue
+        lines.append(ln)
+    if len(lines) != 1:
+        # the span the row quoted, when it is the page's line for the flight
+        sp = str(span or "").strip()
+        if sp and sp in body and fl in sp and want in sp.replace(",", ""):
+            lines = [sp]
+        else:
+            return []
+    line = lines[0]
+    if len(_FLIGHT_ON_LINE.findall(line)) > 1:
+        # two flights on one line: which prices belong to this row is not
+        # decidable from the page, so nothing is claimed
+        return []
+    prices = []
+    for m in _MONEY_IN.finditer(line):
+        v = m.group(1).strip()
+        if v and v not in prices:
+            prices.append(v)
+    if len(prices) != 2:
+        return []
+    return [v for v in prices if v.replace(",", "") != want]
 
 
 _FLIGHT_ON_LINE = re.compile(r"\b((?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4})\b")

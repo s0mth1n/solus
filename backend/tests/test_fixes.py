@@ -10172,6 +10172,68 @@ def test_a_denominator_comes_from_the_parse_not_a_sweep_of_the_page(tmp_path):
                   "page.")
 
 
+def test_a_reply_names_only_the_columns_the_document_draws(tmp_path):
+    """AR30: the reply he read described the delivered file's columns as
+    including Aircraft Type and named an Airbus A320neo, over a page with no
+    aircraft column and no aircraft named. The artefact wins over the words:
+    a sentence naming a column it does not draw, or an aircraft no row
+    carries, falls back to the reply without it."""
+    from solus.agent import _reply_columns_backed
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    st.kv_set(f"doc_built:{tid}", json.dumps(
+        {"rows": 1, "file": "f.pdf", "kind": "table",
+         "cols": ["Flight", "Airline", "Departs", "Arrives", "Duration",
+                  "Fare"]}))
+    st.kv_set(f"doc_rows:{tid}", json.dumps(
+        [{"flight": "6E 2375", "airline": "IndiGo", "dep": 445, "arr": 575,
+          "fare": 696500}]))
+    bad = ("The file covers your morning flights. Its columns include "
+           "Aircraft Type, and the aircraft is an Airbus A320neo.")
+    got, dropped = _reply_columns_backed(bad, st, tid)
+    assert dropped == 1, (got, dropped)
+    assert "Aircraft" not in got and "A320" not in got, got
+    assert got.startswith("The file covers your morning flights."), got
+    # a reply that names only drawn columns is left alone
+    good = ("The file covers your morning flights, with the fare in its own "
+            "column.")
+    same, n = _reply_columns_backed(good, st, tid)
+    assert same == good and n == 0, (same, n)
+    # and it is wired where every reply passes, not only callable: a guard
+    # that nothing calls is the defect it was written for
+    import inspect
+    from solus.agent import Solus
+    src = inspect.getsource(Solus._deliver_inner)
+    assert "_reply_columns_backed(line, self.store, tid)" in src
+
+
+def test_the_two_price_note_names_the_rows_own_pair(tmp_path):
+    """AR30: the note printed 46 prices per row, the same 46 for all three
+    rows, gathered across the page - other flights' fares that a reader takes
+    as this flight's range. The pair is the row's own, off the one line that
+    carries this flight and the fare the row printed, and when the pair
+    cannot be resolved there is no note at all."""
+    from solus import tools
+    pair = "6E 2375 07:25 09:35 \u20b99,728 \u20b99,128"
+    other = "AI 1838 08:45 10:55 \u20b98,632 \u20b98,032"
+    filler = "\n".join(f"6E 90{i:02d} 1{i % 10}:00 1{i % 10}:50 "
+                       f"\u20b9{5000 + i}" for i in range(40))
+    page = pair + "\n" + other + "\n" + filler
+    assert tools._other_prices(page, pair, "9,728", "6E 2375") == ["9,128"]
+    assert tools._other_prices(page, other, "8,632", "AI 1838") == ["8,032"]
+    # a line with three prices is not a pair, and neither is one flight's
+    # line read for another flight
+    assert tools._other_prices(
+        "6E 1 07:25 09:35 \u20b91,000 \u20b9900 \u20b9800", "", "1,000",
+        "6E 1") == []
+    assert tools._other_prices("6E 1 07:25 09:35 \u20b91,000", "", "1,000",
+                               "6E 1") == []
+    # and the note that reaches the page names one pair per row, never the
+    # page's set
+    note = tools._fare_choice_note([("6E 2375", "9,728", ["9,128"])], 1)
+    assert "46" not in note and "Rs 9,128" in note, note
+
+
 def test_a_page_with_two_prices_says_so_on_the_page(tmp_path):
     """AR29: the two-price note was composed from the page and then eaten by
     the read-back, because the second price is by definition not in the table.
