@@ -180,3 +180,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q34 | The search refusal points the turn at the delivered document, the third site of the same guard | done |
 | Q35 | The document carries one coverage line: page states, rows read, rows in his hand, and the drop named | done |
 | Q36 | The burst merge test waits for its send instead of sleeping a fixed 0.1s | done |
+| Q37 | The sentences he reads speak as me: counts, hedges and source notes | done |

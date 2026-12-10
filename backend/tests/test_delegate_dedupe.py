@@ -870,7 +870,7 @@ def test_a_rate_limit_claim_without_a_search_carries_its_state(tmp_path):
     assert "Ollama runs locally." in out
     # the marker is composed from this turn: it names the thing and says
     # what the claim would need, instead of one constant sentence
-    assert "not checked this turn" in out
+    assert "I have not checked that" in out
     assert "a live page that carries it" in out
     # the sentence he would have read is still a prefix of what ships
     assert out.startswith("Groq's quota resets monthly."), out
@@ -948,7 +948,7 @@ def test_an_unchecked_tier_or_cap_claim_carries_its_state(tmp_path):
     srv.stop()
     assert "It has unlimited messages, no daily cap." in out
     assert "ChatGPT is the pick." in out
-    assert "not checked this turn" in out
+    assert "I have not checked that" in out
     assert out.startswith("ChatGPT is the pick."), out
 
 

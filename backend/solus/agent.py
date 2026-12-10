@@ -4470,12 +4470,15 @@ class Solus:
         return bool(getattr(self, "_searched_this_turn", False))
 
     def _guard_when(self) -> str:
-        """The words the hedge uses for its own scope: a turn's own work is
-        "this turn"; a delivered answer describes the run that produced it."""
+        """The words the hedge uses for its own scope: a turn's own work
+        says nothing extra; a delivered answer describes what it answered
+        with ("in this answer")."""
         ctx = getattr(self, "_guard_ctx", None)
-        if ctx is not None and ctx.get("when"):
-            return str(ctx["when"])
-        return "this turn"
+        if ctx is not None and "when" in ctx:
+            # "" is a real value here: the front turn says nothing extra,
+            # because "I have not checked that" is already true of it
+            return str(ctx.get("when") or "")
+        return ""
 
     def _guard_delegated(self) -> bool:
         ctx = getattr(self, "_guard_ctx", None)
@@ -4504,7 +4507,11 @@ class Solus:
                          else self._guard_searched()),
             "delegated": (bool(delegated) if delegated is not None
                           else self._guard_delegated()),
-            "when": "this run" if where != "front" else "this turn",
+            # the scope word reads as a person's: "I have not checked those
+            # in this answer" / "I have not checked those". The distinction
+            # stays, because a delivered answer describes the run that
+            # produced it, but the subject is me and not the run (main 12-10)
+            "when": " in this answer" if where != "front" else "",
         }
         steps = (
             ("check_back_promise", lambda r: self._back_check_back_promise(

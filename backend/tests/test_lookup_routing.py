@@ -92,7 +92,7 @@ def test_boundary_b_a_live_fact_he_wants_from_our_own_record():
     out, _ = back_claims("Diesel is Rs 92.40 a litre.", fetched_ok=False,
                          append=True)
     assert out.startswith("Diesel is Rs 92.40 a litre."), out
-    assert "not checked this turn" in out
+    assert "I have not checked that" in out
 
 
 def test_boundary_c_a_slow_value_inside_its_band_is_answered_dated():
@@ -270,7 +270,7 @@ def test_the_reply_check_attaches_to_the_claim_not_the_reply():
     out = app._back_unverified_limits(reply)
     srv.stop()
     assert out.startswith("Groq's quota resets monthly."), out
-    assert out.count("not checked this turn") == 1, out
+    assert out.count("I have not checked that") == 1, out
     assert not out.endswith("treat them as unverified.")
 
 

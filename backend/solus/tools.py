@@ -2680,7 +2680,10 @@ def _page_claim_sentence(ctx, acc) -> str:
     said = ""
     if res.claimed and res.claimed_text:
         said = f'The page states "{res.claimed_text}", and '
-    said += f"this run read {read} flight{'s' if read != 1 else ''}"
+    # the subject he reads is me, not the run: this prints on every
+    # document he asks for, and "this run read 3 flights" is machinery
+    # language (main 12-10)
+    said += f"I read {read} flight{'s' if read != 1 else ''}"
     gap = max(0, read - giving)
     if not gap:
         said += (" and the document carries all of them." if read != 1
@@ -4355,7 +4358,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         _covsay = _coverage_sentence(*_cov)
         # the coverage line owns the counts; this is the fallback for a
         # document whose page could not be parsed, where it cannot speak
-        if _covsay and not any("this run read" in n for n in _covers):
+        if _covsay and not any("I read " in n for n in _covers):
             _covers = _covers + [_covsay]
         _record = [n for n in (_left_out_note(_rejrec, acc, _ask_phrase(ctx)),)
                    if str(n or "").strip()]

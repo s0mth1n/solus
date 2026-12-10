@@ -230,7 +230,7 @@ def route_record(p: Proposition, d: Decision, *,
 # marker gets ignored when it matters, so a marker is never added to a
 # class whose states do not include one.
 
-UNKNOWN_TMPL = ("{subject}: not checked this turn{tried}, so I will not put "
+UNKNOWN_TMPL = ("{subject}: I have not checked it{tried}, so I will not put "
                 "a number to it; that needs {need}.")
 # A snippet is a search engine's quotation of a page nobody opened, so the
 # value may be repeated only with the label that says what it is. Same
@@ -245,13 +245,15 @@ QUOTED_CLAUSE = "quoted from a search result, not read off the page"
 # survives verbatim cannot. What the appended form gives up is the claim
 # that the reply itself was corrected - the hedge is a second sentence, so
 # the narrowing is stated where he reads it.
-APPEND_UNKNOWN = ("{those} not checked {when}, so treat {them} as "
+# the subject he reads is me: "those not checked this run" is a process
+# reporting on itself, and this prints in a reply to him (main 12-10)
+APPEND_UNKNOWN = ("I have not checked {those}{when}, so treat {them} as "
                   "unconfirmed; that needs {need}.")
 APPEND_QUOTED = ("{those} quoted from a search result, not read off the "
                  "page.")
-MISATTRIBUTED_TMPL = ("{subject}: {value} - {source} is not a source this "
-                     "run read, so this figure is not checked against a page")
-MISATTRIBUTED_PLAIN = ("{source} is not a source this run read, so nothing "
+MISATTRIBUTED_TMPL = ("{subject}: {value} - {source} is not a source I "
+                     "read, so this figure is not checked against a page")
+MISATTRIBUTED_PLAIN = ("{source} is not a source I read, so nothing "
                        "here is credited to it and no figure here is checked "
                        "against a page")
 DATED_TMPL = "{subject}: {value} ({learned})."
@@ -532,7 +534,7 @@ def _drop_hedge(sentence: str) -> str:
 
 def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                 need: str | None = None, append: bool = False,
-                when: str = "this turn") -> tuple:
+                when: str = "") -> tuple:
     """Layer 2 on the reply: what it asserts, against what the turn did.
 
     Returns (reply, records). A claim the turn cannot support is replaced
@@ -635,12 +637,15 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
         need_txt = need or CLASSES["L"].need
 
         def _hedge(state: str, n: int) -> str:
+            # the subject now sits mid-sentence ("I have not checked that"),
+            # so it is lowercased where it lands there and capitalised only
+            # in the template that still opens with it
             if state == QUOTED:
                 return APPEND_QUOTED.format(
                     those="That is" if n == 1 else "Those are",
                     them="it" if n == 1 else "them")
             return APPEND_UNKNOWN.format(
-                those="That is" if n == 1 else "Those are",
+                those="that" if n == 1 else "those",
                 them="it" if n == 1 else "them", when=when, need=need_txt)
 
         if mixed:

@@ -11213,7 +11213,7 @@ def test_a_source_the_run_never_read_is_not_credited(tmp_path):
     # the citation goes; the mark names the source that was not read, which
     # is the reader's way to know which name was dropped
     assert "Source:" not in out
-    assert "not a source this run read" in out
+    assert "not a source I read" in out
     assert "Gold is steady today." in out
     # a price credited to a source the run never read goes with the name
     out2 = app._back_unheld_sources(
@@ -11222,7 +11222,7 @@ def test_a_source_the_run_never_read_is_not_credited(tmp_path):
     # the value stays and only the citation goes: deleting the number would
     # leave him with nothing where he had something
     assert "7,480" in out2 and "according to" not in out2
-    assert "not a source this run read" in out2
+    assert "not a source I read" in out2
     assert "no figure here is checked against a page" in out2
     # a source the run did read is left alone
     keep = ("Gold is Rs 7,480 per gram, according to Goodreturns.")
@@ -11239,7 +11239,7 @@ def test_misattributed_is_a_composer_state():
     one = lookup.compose(lookup.MISATTRIBUTED, "Gold", value="Rs 5,000",
                          source="kitco.com")
     assert one and "kitco.com" in one and "Rs 5,000" in one
-    assert "not a source this run read" in one
+    assert "not a source I read" in one
     whole = lookup.compose(lookup.MISATTRIBUTED, "kitco.com",
                            source="kitco.com")
     assert whole and "nothing here is credited" in whole
@@ -12207,7 +12207,7 @@ def test_a_document_says_what_it_covers_in_its_title(tmp_path, monkeypatch):
     # one count sentence, not two: the coverage line carries the three
     # counts and the drop, where a separate "covers 2 of the 3" sentence
     # used to restate two of them (12-10)
-    assert "this run read 3 flights and the document carries 2" in seen["body"], \
+    assert "I read 3 flights and the document carries 2" in seen["body"], \
         seen["body"]
     rec = json.loads(ctx.store.kv_get(f"doc_cover:{tid}") or "{}")
     assert rec.get("shown") == 2 and rec.get("read") == 3, rec
@@ -12800,7 +12800,7 @@ def test_a_page_that_claims_more_than_it_draws_is_reported_as_its_claim(tmp_path
                        airline="IndiGo", fare="9,728", source_url=url)]
     said = tools._page_claim_sentence(ctx, acc)
     assert 'The page states "23 flights found"' in said, said
-    assert "this run read 2 flights" in said, said
+    assert "I read 2 flights" in said, said
     assert "21" not in said, said
     sha, _txt = tools._page_text_get(ctx, url)
     ctx.store.kv_set(f"page_meta:{sha}", json.dumps(
@@ -12814,7 +12814,7 @@ def test_a_page_that_claims_more_than_it_draws_is_reported_as_its_claim(tmp_path
     # page that offered no more says nothing about it, because the counts
     # already say what he is getting (12-10, the coverage line)
     assert "may be missing" not in said3, said3
-    assert "this run read 2 flights" in said3, said3
+    assert "I read 2 flights" in said3, said3
 
 
 def test_a_page_offering_more_rows_is_asked_before_coverage_is_complete():
@@ -13162,8 +13162,9 @@ def test_a_delivered_answer_hedges_in_its_own_words(tmp_path):
     srv.stop()
     texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     assert "The Pro plan is Rs 499 a month." in texts, texts
-    assert "not checked this run" in texts, texts
-    assert "not checked this turn" not in texts, texts
+    assert "I have not checked that in this answer" in texts, texts
+    # a delivered answer says "in this answer", never the front turn's scope
+    assert "this turn" not in texts, texts
 
 
 def test_three_unchecked_claims_get_one_hedge_not_three(tmp_path):
@@ -13181,8 +13182,8 @@ def test_three_unchecked_claims_get_one_hedge_not_three(tmp_path):
                                     append=True)
     assert out.startswith("Groq free tier resets monthly."), out
     assert "The daily cap is 1000 requests." in out, out
-    assert out.count("not checked this turn") == 1, out
-    assert "Those are not checked this turn" in out, out
+    assert out.count("I have not checked those") == 1, out
+    assert "I have not checked those" in out, out
     assert out.rstrip().endswith("a live page that carries it."), out
 
 
@@ -13201,9 +13202,9 @@ def test_a_mixed_reply_never_hedges_a_claim_it_checked(tmp_path):
     out, _ = lookup.back_claims(reply, fetched_ok=False, searched=False,
                                 append=True)
     sents = [x.strip() for x in out.split(". ") if x.strip()]
-    assert out.count("not checked this turn") == 2, out
+    assert out.count("I have not checked that") == 2, out
     for i, s in enumerate(sents):
-        if "not checked this turn" in s:
+        if "I have not checked that" in s:
             prev = sents[i - 1] if i else ""
             assert "told me on" not in prev, out   # never hedges the dated one
     # the dated sentence is still followed by the next claim, not a hedge
@@ -13341,7 +13342,7 @@ def test_coverage_is_decided_from_the_record_not_guessed(tmp_path):
 
     said = tools._page_claim_sentence(ctx, [_Row()])
     srv.stop()
-    assert "this run read 2 flights" in said, said
+    assert "I read 2 flights" in said, said
     # AR32 stands: the page's own count is attributed, never subtracted, and
     # the difference is never called missing
     assert 'The page states "23 flights found"' in said, said
