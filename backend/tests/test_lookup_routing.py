@@ -671,3 +671,45 @@ def test_a_run_that_read_a_page_and_a_run_that_never_looked_differ(tmp_path):
     assert "Checked against" not in looked, looked
     assert "Checked against" not in never, never
     assert "not checked" in never or "not read" in never, never
+
+
+def test_the_hedge_is_appended_so_the_original_is_a_prefix_in_all_three_states(tmp_path):
+    """Row 464, built as a turn: a hedge that replaces a sentence loses it.
+
+    The guard used to substitute its own state sentence for the claim, and
+    the substitution was not content-preserving: a list of free tiers came
+    back with the name it mentioned twice removed and a stray space before
+    a comma. So the property is not "the sentence is still there" but "the
+    original is a prefix of what ships", in every state the run can be in -
+    a page read, a search only, nothing done - and through the chain on the
+    delivery path, which used to stand down and leave a claim with no state
+    at all.
+    """
+    from solus import lookup
+
+    text = ("Free tiers: OpenRouter free models, Gemini free tier, Groq free "
+            "tier. Shortest path: OpenRouter.")
+    states = {"verified": (True, True), "quoted": (False, True),
+              "unknown": (False, False)}
+    seen_states = set()
+    for name, (fetched, searched) in states.items():
+        out, recs = lookup.back_claims(text, fetched_ok=fetched,
+                                       searched=searched, append=True)
+        assert out.startswith(text), (name, out)
+        assert out != text or name == "verified", (name, out)
+        got = {r.get("state") for r in recs}
+        assert got, (name, recs)
+        seen_states |= got
+    assert {"verified", "quoted", "unknown"} <= seen_states, seen_states
+
+    from test_fixes import make_app
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        for name, (_fetched, searched) in states.items():
+            out = app._evidence_chain(
+                text, "which free tiers", urls=[] if not _fetched else
+                ["https://example.com/tiers"], searched=searched,
+                work_went_to_a_task=False, answering_for=1, where="delegated")
+            assert out.startswith(text), (name, out)
+    finally:
+        srv.stop()
