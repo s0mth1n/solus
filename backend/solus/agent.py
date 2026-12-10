@@ -535,6 +535,7 @@ class Solus:
         # one that did not was routed away from the memory step, and that
         # used to be invisible - a fact could be lost with no trace at all
         self._front_seen: set = set()
+        self._mem_before = None
         self._no_front_logged: set = set()
 
         self._stopped_tasks: set = set()   # turns the owner stopped
@@ -10336,6 +10337,15 @@ class Solus:
                          or _forgetting) \
                     and not text.startswith("/") and not photo_id:
                 if _correcting or _forgetting:
+                    # REG-630: the guard may only speak for the store, so it
+                    # reads the store. The live ids before the local half
+                    # are the baseline; a write from any other path in the
+                    # same turn counts as a change too.
+                    try:
+                        self._mem_before = {r["id"] for r in self.store.db.execute(
+                            "SELECT id FROM memory WHERE superseded_by IS NULL")}
+                    except Exception:
+                        self._mem_before = None
                     # REG-622: the reply is composed after this, and it may
                     # only claim a change the store actually took. The
                     # local half of the memory step runs here, before the
@@ -12466,7 +12476,28 @@ class Solus:
             claim = self._claim_by_msg.get(reply_to)
         except Exception:
             return text
-        if not claim or claim.get("changed"):
+        if not claim:
+            return text
+        if not claim.get("changed"):
+            # the prestep may have missed the write while another path in
+            # the same turn made it (the day composer writes the dated row
+            # after the swap declines). The store is the authority: if any
+            # live row appeared or retired this turn, the change exists and
+            # the reply keeps its claim (REG-630).
+            before = getattr(self, "_mem_before", None)
+            if before is not None:
+                try:
+                    now = {r["id"] for r in self.store.db.execute(
+                        "SELECT id FROM memory WHERE superseded_by IS NULL")}
+                    if now != before:
+                        self.trace("claim_guard_stood_down",
+                                   kind=claim.get("kind"),
+                                   added=len(now - before),
+                                   retired=len(before - now))
+                        return text
+                except Exception:
+                    pass
+        if claim.get("changed"):
             return text
         body = str(text or "")
         if claim.get("kind") == "forget":

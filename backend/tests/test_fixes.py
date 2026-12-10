@@ -6431,6 +6431,33 @@ def test_a_row_holding_two_days_is_never_corrected_by_one_replace(tmp_path):
     srv.stop()
 
 
+def test_the_claim_guard_reads_the_store_not_its_own_bookkeeping(tmp_path):
+    """REG-630: the guard rewrote a reply about a save that had already
+    committed - "That change did not save on my side" immediately before
+    "Your delhi flight is on Tuesday 15 Dec 2026" - because it inferred
+    failure from the prestep's return value while another path in the same
+    turn made the write. The store is the authority: if a live row appeared
+    or retired this turn, the reply keeps its claim."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+    app.store.remember("fact", "the delhi flight is on monday", source="chat")
+    app._mem_before = {r["id"] for r in app.store.db.execute(
+        "SELECT id FROM memory WHERE superseded_by IS NULL")}
+    app._claim_by_msg[1] = {"kind": "correction", "changed": False}
+    # another path writes in the same turn
+    app.store.remember("fact", "the delhi flight is on tuesday", source="chat")
+    said = app._claim_guard("Your delhi flight is on Tuesday 15 Dec 2026.", 1)
+    assert "did not save" not in said.lower(), said
+    assert "tuesday" in said.lower(), said
+    # and with nothing written it still discloses
+    app._claim_by_msg[2] = {"kind": "correction", "changed": False}
+    app._mem_before = {r["id"] for r in app.store.db.execute(
+        "SELECT id FROM memory WHERE superseded_by IS NULL")}
+    said2 = app._claim_guard("Your delhi flight is on Tuesday 15 Dec 2026.", 2)
+    assert "did not save" in said2.lower(), said2
+    srv.stop()
+
+
 def test_a_correction_answer_discloses_even_without_a_claim_word(tmp_path):
     """REG-628: "no wait, Sunday" was answered "Right - the electrician is
     coming at 4pm on Sunday 13 Dec 2026" with no row written and no
