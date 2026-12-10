@@ -625,3 +625,49 @@ def test_a_reply_that_is_only_a_figure_still_carries_its_label():
     # arithmetic ask needs no retrieval. That boundary belongs to the wired
     # route, which knows the class
     assert back_claims(said, fetched_ok=False, searched=False)[0] == said
+
+
+def test_a_run_that_read_a_page_and_a_run_that_never_looked_differ(tmp_path):
+    """Row 457, built as a turn instead of read off the code.
+
+    The row's claim is that a run which read a page and a run which never
+    looked used to be the same reply, because the verify line read the
+    front turn's context and a worker's fetch lands on the run's own
+    record. So the two runs here differ in one thing only - whether a page
+    was fetched - with the same question, the same records and the same
+    worker text. If the replies came back identical, that would be the
+    finding; they must not, and the state each one carries has to be the
+    true one: a page read is checked against it, a search alone is a
+    quotation, and nothing done says so.
+    """
+    import tempfile
+
+    from test_fixes import make_app, run
+    from solus.runstate import RunState
+
+    reply = "The IndiGo fare on that route is Rs 4,999."
+    ask = "what does the IndiGo fare cost"
+
+    def delivered(urls, lines):
+        with tempfile.TemporaryDirectory() as td:
+            app, srv = make_app(td, {"front": [], "worker": []})
+            tid = app.store.task_create("IndiGo fare", ask, origin_msg=1)
+            state = RunState(app.store, tid)
+            state.set("fetched_urls", urls)
+            state.set("search_lines", lines)
+            run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                              "text": reply}))
+            texts = [str(b) for k, b in app.tg.sent if k == "text"]
+            srv.stop()
+            return texts[-1] if texts else ""
+
+    read = delivered(["https://www.goindigo.in/fares"], [])
+    looked = delivered([], ["IndiGo fares from Rs 4,999"])
+    never = delivered([], [])
+
+    assert read != never, "a run that read a page read the same as one that did not"
+    assert read.startswith(reply) and "Checked against: goindigo.in" in read, read
+    assert "quoted from a search result" in looked, looked
+    assert "Checked against" not in looked, looked
+    assert "Checked against" not in never, never
+    assert "not checked" in never or "not read" in never, never
