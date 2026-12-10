@@ -6146,6 +6146,68 @@ def test_auto_remember_drops_invented_and_secret_facts(tmp_path):
     assert saved == ["lives in Pune"]
 
 
+def test_a_raising_delegated_guard_is_traced_not_swallowed(tmp_path):
+    """Crux review of 2ea3f5a: the REG-216 block is the only thing that
+    stops a delegated answer shipping unguarded, and its except was a
+    bare pass. A raise shipped exactly what the block exists to prevent,
+    with no line to tell it apart from "ran, changed nothing"."""
+    import pathlib
+    app, srv = make_app(tmp_path, [])
+
+    def boom(tid):
+        raise RuntimeError("evidence exploded")
+    app._run_evidence = boom
+
+    async def go():
+        await app._deliver({"task_id": 7, "ok": True,
+                            "text": "The page said the fare is 4,200."})
+    run(go())
+    srv.stop()
+    log = pathlib.Path(app._log_path).read_text()
+    assert "delegated_guards_failed" in log, log[-800:]
+    assert "evidence exploded" in log
+
+
+def test_a_raising_edit_delivery_is_traced_not_swallowed(tmp_path):
+    """Same class, two blocks earlier: _edit_delivery failing used to ship
+    the unedited answer silently."""
+    import pathlib
+    app, srv = make_app(tmp_path, [])
+
+    async def boom(res):
+        raise RuntimeError("edit exploded")
+    app._edit_delivery = boom
+
+    async def go():
+        await app._deliver({"task_id": 8, "ok": True, "text": "done"})
+    run(go())
+    srv.stop()
+    log = pathlib.Path(app._log_path).read_text()
+    assert "edit_delivery_failed" in log, log[-800:]
+
+
+def test_stop_all_counts_a_parked_queued_turn(tmp_path):
+    """Crux review of 2ea3f5a: front tasks, awaiters and workers counted
+    themselves, the queued loop cancelled without counting, so "stopped N"
+    undercounted whenever a rate-limited turn was parked."""
+    import asyncio
+    app, srv = make_app(tmp_path, [])
+
+    async def go():
+        async def parked():
+            await asyncio.sleep(30)
+        q = asyncio.create_task(parked())
+        app._queued.add(q)
+        q.add_done_callback(app._queued.discard)
+        n = await app.stop_all()
+        await asyncio.sleep(0.05)
+        return n, q.cancelled()
+    n, cancelled = run(go())
+    srv.stop()
+    assert cancelled, "the parked turn was not cancelled"
+    assert n == 1, n
+
+
 def test_memory_keeps_a_first_person_fact_and_a_third_person_one(tmp_path):
     """REG-612: he was told "I'll keep that in mind", no row was stored,
     and the next turn asked him to repeat the fact. A first-person fact

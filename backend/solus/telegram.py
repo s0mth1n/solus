@@ -73,10 +73,14 @@ def _drop_narration(text: str) -> str:
 
 
 def outgoing_text(text: str) -> str:
-    """Every string that leaves for the owner, made fit to read: no
-    markdown, no internal markers, no opening pronoun pointing at an
-    earlier message, a capital first letter, and no two fragments joined
-    by a semicolon."""
+    """Every string that leaves for the owner, made fit to read. It drops
+    bold markers and our internal markers, drops a line that is nothing
+    but narration, turns "A; B" into two sentences, capitalises a
+    lowercase first letter, and drops an opening pronoun pointing at an
+    earlier message only where it is unambiguous: the pronoun followed by
+    a comma, or a line of four words or fewer. A longer line keeps its
+    opening pronoun - the strip is narrow on purpose, because cutting a
+    pronoun out of a full sentence changes what it says."""
     t = str(text or "")
     t = _re.sub(r"\*{2,}", "", t)
     # our own bookkeeping never leaves, in a message or a line of one

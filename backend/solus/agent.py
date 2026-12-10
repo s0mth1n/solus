@@ -3654,8 +3654,13 @@ class Solus:
             res = await self._edit_delivery(res)
             if res is None:
                 return          # told plainly; nothing to assemble
-        except Exception:
-            pass
+        except Exception as e:
+            # a guard that can no-op without evidence is not a guard: a
+            # raise here used to ship the answer unedited and leave no
+            # line, so it was indistinguishable from "ran, changed
+            # nothing" (Crux review of 2ea3f5a)
+            self.trace("edit_delivery_failed", error=type(e).__name__,
+                       detail=str(e)[:120])
         try:
             # whatever route a result took, a not-found claim about a
             # file is composed from this app's search before any branch
@@ -3702,8 +3707,14 @@ class Solus:
                     self.trace("delegated_guards_applied", id=_tid,
                                urls=len(_urls), searched=_searched,
                                chars=len(_with) - len(_t))
-        except Exception:
-            pass
+        except Exception as e:
+            # this block exists so a delegated answer cannot ship
+            # unguarded. Swallowing a raise here shipped exactly that,
+            # with no line to say so (Crux review of 2ea3f5a)
+            self.trace("delegated_guards_failed",
+                       id=(res.get("task_id")
+                           if isinstance(res, dict) else None),
+                       error=type(e).__name__, detail=str(e)[:120])
         tok = None
         origin0 = None
         try:
@@ -9928,7 +9939,13 @@ class Solus:
                 t.cancel()      # cancel as another error (py3.12 + httpx)
                 n += 1
         for t in list(self._queued):
-            t.cancel()          # parked rate-limited turns die with the rest
+            # parked rate-limited turns die with the rest, and they are
+            # stopped turns: the count said N while a parked turn was
+            # cancelled too (Crux review of 2ea3f5a)
+            if t is not me and not t.done():
+                self._stopped_tasks.add(t)
+                t.cancel()
+                n += 1
         for t in list(self._awaiters()):
             # parked approval-waiting turns die too: their cancel path
             # closes the card (no tappable gate left) and frees the slot
