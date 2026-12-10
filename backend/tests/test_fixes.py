@@ -9567,3 +9567,35 @@ def test_no_sentence_claims_more_than_the_cells_support():
     assert "Everything above is checked" not in weak
     assert "The fare is not" in weak
     assert "is not in this table" in weak
+
+
+def test_the_sources_block_is_derived_from_the_rows(tmp_path):
+    """B-23: a build whose every row carried a URL printed no citation at
+    all, because the renderer only ever read the document-level list."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    page = "AI2608 Air India 00:35 02:50 Rs 7,982"
+    import solus.tools as T
+    T._page_text_put(ctx, "https://x.test/p", page)
+    out = tools._pdf({"kind": "table", "title": "Pune to Delhi flights",
+                      "filename": "s.pdf", "body": "",
+                      "rows": [{"flight": "AI2608", "airline": "Air India",
+                                "dep": "00:35", "arr": "02:50",
+                                "fare": "7,982", "source": "https://x.test/p",
+                                "span": "AI2608 Air India 00:35 02:50 "
+                                        "Rs 7,982"}]}, ctx, app)
+    srv.stop()
+    assert out.startswith("built "), out
+    import glob
+    import subprocess
+    pdfs = glob.glob(str(tmp_path / "out" / "*.pdf")) or glob.glob(
+        str(tmp_path / "**" / "*.pdf"), recursive=True)
+    assert pdfs, out
+    txt = subprocess.run(["pdftotext", pdfs[0], "-"], capture_output=True,
+                         text=True).stdout
+    assert "Sources" in txt, txt
+    assert "https://x.test/p" in txt, txt

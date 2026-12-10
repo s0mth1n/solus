@@ -3307,9 +3307,27 @@ def _pdf(args, ctx, app):
                 args["title"], [_rowsmod2.Row.from_dict(r) for r in _held]))
         except Exception:
             pass
+    # the renderer cites what the rows hold. The document-level list was the
+    # only way a source could appear, so a build whose every row carried a
+    # URL printed no citation at all while the tool said the fares were
+    # unattributed - two notions of source in one run, neither reading the
+    # other (live 12-10). Row sources come first, in first-appearance order
+    # and deduplicated; the document-level list stays as a supplement for
+    # sources that are not tied to a row
+    _cite: list = []
+    for _r in (args.get("rows") or []):
+        if not isinstance(_r, dict):
+            continue
+        _u = str(_r.get("source") or _r.get("source_url") or "").strip()
+        if _u and _u not in _cite:
+            _cite.append(_u)
+    for _u in (args.get("sources") or []):
+        _u = str(_u).strip()
+        if _u and _u not in _cite:
+            _cite.append(_u)
     docgen.build_pdf(args["title"], args["body"], path,
                      pick=args.get("pick") or None,
-                     sources=args.get("sources") or None,
+                     sources=_cite or None,
                      data_dir=getattr(ctx.cfg, "data_dir", None),
                      log=lambda m: print(f"solus docgen: {m}"),
                      kind=str(args.get("kind") or "table"))
