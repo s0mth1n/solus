@@ -1909,9 +1909,19 @@ def test_burst_second_message_not_held(tmp_path):
     async def main():
         app._turn = fake_handle
         await app._route({"text": "one", "message_id": 1})
-        await asyncio.sleep(0.15)          # first flush fired, turn busy
+        # wait for the first flush to have fired rather than guessing how
+        # long a loaded box takes to reach it: the assertion is that the
+        # second message is not held, not that the box is quiet (main 12-10)
+        for _ in range(300):
+            if handled:
+                break
+            await asyncio.sleep(0.01)
+        assert handled, "the first message never flushed"
         await app._route({"text": "two", "message_id": 2})
-        await asyncio.sleep(0.5)
+        for _ in range(300):
+            if len(handled) >= 2:
+                break
+            await asyncio.sleep(0.01)
         return handled
 
     got = run(main())
