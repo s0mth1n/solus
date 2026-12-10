@@ -113,3 +113,8 @@ Survey seeds to check, in this order:
 
 Method for each: revert the application (not the record) and confirm a test
 fails. If no test fails, the test is part of the fix.
+
+When a fix changes wording, grep the suite for the old wording before
+gating: a test that asserts the old sentence passes forever and defends
+the defect. The REG-266 fix found one such assertion pinning the exact
+hedge the row was about.
