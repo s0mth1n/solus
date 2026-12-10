@@ -9220,10 +9220,17 @@ class Solus:
             # the decision, recorded where a live run can read it: the
             # dogfood lane could only infer the marker from the emoji, and
             # an inference is not evidence that the read happened (12-10)
-            _ask_reacted = bool(asked and reply.strip().endswith("?"))
+            # a question that offers to take an action is not a question
+            # about what he meant, so it never earns the unclear reaction -
+            # the marker alone cannot tell the two apart, because a marked
+            # offer ends in a question mark like any other (BC-20, the
+            # "never an offer" half of the criterion)
+            _ask_offers = bool(_OFFER_QUESTION.search(reply))
+            _ask_reacted = bool(asked and reply.strip().endswith("?")
+                                and not _ask_offers)
             self.trace("ask_marker", msg=reply_to, found=bool(asked),
                        question=bool(reply.strip().endswith("?")),
-                       reacted=_ask_reacted)
+                       offer=_ask_offers, reacted=_ask_reacted)
             if _ask_reacted:
                 self._react_pick(reply_to, reacts.UNCLEAR)
             elif not delegated and reply_to and reply_to not in getattr(
@@ -13914,6 +13921,15 @@ _CLAIM_CANCEL = re.compile(
 # provider's price (review risk 2).
 _LIMIT_CONTEXT = lookup._LIVE_CUE
 
+
+# the shapes that make a question an offer to act rather than a request
+# for something only he can supply: "Want me to check the fares?", "Shall I
+# book it?", "Say the word and I'll try it again."
+_OFFER_QUESTION = re.compile(
+    r"(?i)(?:\bwant me to\b|\bshall i\b|\bshould i\b|"
+    r"\bwould you like me to\b|\bdo you want me to\b|\bsay the word\b|"
+    r"\blet me know if you(?:'d| would)? (?:like|want)\b|"
+    r"\bif you(?:'d| would)? like,? i(?:'ll| can| could)\b)")
 
 _CHECK_BACK = re.compile(
     r"\b(?:i'?ll|i will|i'?m going to)\s+(?:check back|check in|"

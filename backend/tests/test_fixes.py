@@ -14240,3 +14240,43 @@ def test_a_delivered_answer_that_promises_a_check_back_gets_a_reminder(tmp_path)
     assert rows() == 1, "a delivered promise went out with no reminder"
     assert "check back" in texts, texts
     srv.stop()
+
+
+def test_a_marked_offer_gets_the_plain_ack_and_the_record_says_why(tmp_path):
+    """BC-20, the "never an offer" half, built as a turn.
+
+    The criterion has two halves: a question that needs something only he
+    can supply earns the unclear reaction, and an offer to take an action
+    never does. Only the first half was enforced - a marked offer ends in a
+    question mark like any other, so the marker alone could not tell them
+    apart, and "Want me to check the fares?" came back with 🤔 on a turn
+    where nothing about his message had been unclear. The offer test that
+    passed did so because the scripted model happened not to mark it, which
+    is the code shape passing, not the behaviour. The pair below is the
+    proof: the same marker, two replies, opposite reactions, and a record
+    that says which it was.
+    """
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Want me to check "
+                                               "the fares?"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    run(app.handle({"text": "goa in jan", "message_id": 1}))
+    srv.stop()
+    got = [e for m, e in app.tg.reacts if m == 1]
+    assert "🤔" not in got and "🤷" not in got, got
+    assert got and got[-1] == "👌", got
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs and recs[-1]["offer"] is True, recs
+    assert recs[-1]["reacted"] is False, recs
+
+
+def test_a_marked_detail_question_still_gets_the_unclear_reaction(tmp_path):
+    """The control for the pair: the offer exclusion must not swallow a
+    real question, or the unclear reaction would stop firing at all."""
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Which one do you "
+                                               "mean?"}])
+    run(app.handle({"text": "what about that one", "message_id": 9}))
+    srv.stop()
+    got = [e for m, e in app.tg.reacts if m == 9]
+    assert got and got[-1] in ("🤔", "🤷"), got
