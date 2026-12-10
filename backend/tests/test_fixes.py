@@ -14939,19 +14939,41 @@ def test_what_did_it_say_answers_from_the_files_own_lines(tmp_path):
 
 
 def test_a_capped_read_back_says_it_is_a_slice(tmp_path):
-    """A capped answer presented as the whole file is an overclaim."""
+    """A capped answer presented as the whole file is an overclaim.
+
+    And the cut is by whole lines: a character cut through a CSV row hands
+    him half a record, which reads as data that is there when it is not.
+    """
     app, srv = make_app(tmp_path, [{"content": "ok"}])
-    notes = tmp_path / "notes.md"
-    notes.write_text("row %04d\n" % 1 + "x" * 3000)
-    tid = app.store.task_create("Notes for the trip", "notes for the trip",
+    rows = tmp_path / "budget.csv"
+    rows.write_text("".join("row%03d,value%03d\n" % (i, i)
+                            for i in range(1, 31)))
+    tid = app.store.task_create("Budget for the trip", "budget for the trip",
                                 origin_msg=1)
-    app.store.task_finish(tid, "done", "in notes.md", [str(notes)])
+    app.store.task_finish(tid, "done", "in budget.csv", [str(rows)])
     run(app.handle({"text": "read it back", "message_id": 9}))
     srv.stop()
     texts = [b for k, b in app.tg.sent if k == "text"]
     joined = "\n".join(texts)
-    assert "not the whole file" in joined, texts
-    assert len(joined) < 3000, len(joined)
+    assert "the first 20 lines of 30" in joined, texts
+    assert "row020,value020" in joined, texts
+    assert "row021" not in joined, texts      # no half record past the cut
+    assert "row001,value001" in joined, texts
+
+
+def test_one_absurd_line_is_cut_and_says_where(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    wide = tmp_path / "notes.md"
+    wide.write_text("short line\n" + "y" * 900 + "\nafter\n")
+    tid = app.store.task_create("Notes for the trip", "notes for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in notes.md", [str(wide)])
+    run(app.handle({"text": "read it back", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "ran past 400 characters and is cut there" in joined, texts
+    assert "after" in joined, texts
 
 
 def test_a_pdf_read_back_says_it_cannot_and_resends(tmp_path):

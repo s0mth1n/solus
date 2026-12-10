@@ -6322,29 +6322,48 @@ class Solus:
     def _read_back_lines(self, path) -> str:
         """What the file itself says, or "" when it is not text we can read.
 
-        Only the formats this run can actually read as text. Anything else
-        gets told plainly that it cannot be read back - never a description
-        composed from the filename or from what the run thinks it wrote -
-        and the file goes back out instead (main 12-10).
+        Whole lines, up to 20 of them, and the answer says how many there
+        are: a character cut through a CSV row hands him half a record, which
+        reads as data that is there when it is not. A single line past a sane
+        length is cut and the answer says where. Only the formats this run can
+        read as text; anything else is told plainly that it cannot be read
+        back, never described from its filename (main 12-10).
         """
         ext = os.path.splitext(str(path))[1].lower()
         if ext not in _READ_EXTS:
             return ""
+        total, shown, more = 0, [], False
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
-                body = fh.read(_READ_CAP + 1)
+                for line in fh:
+                    total += 1
+                    if total <= _READ_LINES:
+                        shown.append(line.rstrip("\n"))
+                    elif total > _READ_COUNT_MAX:
+                        more = True
+                        break
         except OSError:
             return ""
-        if not body.strip():
+        if not any(l.strip() for l in shown):
             return ""
+        cut = []
+        for i, line in enumerate(shown):
+            if len(line) > _READ_LINE_CAP:
+                shown[i] = line[:_READ_LINE_CAP] + " [...]"
+                cut.append(i + 1)
         name = os.path.basename(str(path))
-        shown = body[:_READ_CAP].rstrip("\n")
-        if len(body) > _READ_CAP:
-            # say it is a slice: a capped answer presented as the whole file
-            # is the same overclaim as an invented summary
-            return (f"{name} - the first {_READ_CAP} characters of it, "
-                    f"not the whole file:\n{shown}")
-        return f"{name}:\n{shown}"
+        if total > _READ_LINES:
+            of = f"more than {_READ_COUNT_MAX}" if more else str(total)
+            head = (f"{name} - the first {_READ_LINES} lines of {of} "
+                    f"(not the whole file):")
+        else:
+            head = f"{name}:"
+        body = "\n".join(shown)
+        if cut:
+            which = ", ".join(str(n) for n in cut)
+            body += (f"\n(line {which} ran past {_READ_LINE_CAP} characters "
+                     "and is cut there)")
+        return head + "\n" + body
 
     def _record_edit_route(self, ask, edit, action="artefact_edit_route") -> None:
         """One record row every time the artefact route fires.
@@ -15503,7 +15522,11 @@ _READ_CUE = re.compile(
     r"(?i)\b(read|reread|re-read|what did it say|what does it say|"
     r"what did that say|what'?s in it|what is in it)\b")
 _READ_EXTS = (".txt", ".md", ".csv", ".json")
-_READ_CAP = 1200
+# a read-back gives whole lines, never a character cut through a record:
+# half a CSV row reads as data that is there when it is not
+_READ_LINES = 20
+_READ_LINE_CAP = 400        # one absurdly long line gets cut, and it says so
+_READ_COUNT_MAX = 200000    # stop counting a huge file and say "more than"
 
 _RESEND_CUE = re.compile(
     r"(?i)\b(send|resend|re-send|again|open|show|display|read|reread|"
