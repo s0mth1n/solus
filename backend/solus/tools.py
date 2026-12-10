@@ -3545,6 +3545,26 @@ def _add_page_excerpt(rec: dict, row: dict, ctx) -> None:
     ex = _page_excerpt(ctx, src)
     if ex:
         rec["page_excerpt"] = ex
+    # the quote as the model wrote it and the text the check searched, both
+    # verbatim: a refusal whose evidence is nowhere on the record cannot be
+    # verified by the only two people who read it, and a false refusal then
+    # reads exactly like a true one (live 12-10, AR31)
+    quote = str((row or {}).get("span") or "")
+    if quote:
+        rec["quote"] = quote
+        rec["quote_chars"] = len(quote)
+    try:
+        _sha, searched = _page_text_get(ctx, src)
+    except Exception:
+        searched = ""
+    if searched:
+        cap = 4000
+        rec["searched"] = searched[:cap]
+        rec["searched_chars"] = len(searched)
+        if len(searched) > cap:
+            # a cut value says how much: a record that reads whole when it
+            # is not is its own false claim
+            rec["searched_cut"] = f"{cap} of {len(searched)} characters"
 
 
 def _rejection_records(raws, rej, ctx=None):
@@ -3979,7 +3999,15 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                           arr=_r.get("arr"), fare=_r.get("fare"),
                           field=_r.get("field"), check=_r.get("check"),
                           why=_why_join(_r.get("why") or []),
-                          fix=_r.get("fix"))
+                          fix=_r.get("fix"),
+                          # the evidence, on the line the reader of the log
+                          # actually reads: the quote as received and the
+                          # page text that was searched (live 12-10, AR31)
+                          quote=str(_r.get("quote") or "")[:400],
+                          quote_chars=_r.get("quote_chars"),
+                          searched=str(_r.get("searched") or "")[:400],
+                          searched_chars=_r.get("searched_chars"),
+                          searched_cut=_r.get("searched_cut"))
             ctx.trace("rows_rejected", id=tid, n=len(_rejrec))
         except Exception:
             pass
@@ -4474,6 +4502,17 @@ def _pdf(args, ctx, app):
         except Exception:
             _refused = ""
     if _refused:
+        # a refusal locks the tool only once its kind has repeated: a single
+        # refusal is a fact about that call, and a call the run has not yet
+        # acted on must not be able to end the task (live 12-10, AR31)
+        try:
+            _rn = int(ctx.store.kv_get(
+                f"pdf_refusal_n:{getattr(ctx, 'task_id', '')}") or 0)
+        except Exception:
+            _rn = 0
+        if _rn < 2 and not getattr(ctx, "pdf_contract_refusal", ""):
+            _refused = ""
+    if _refused:
         # a blocked call is not a success. It used to be returned without an
         # "error:" prefix, so the record said three calls succeeded while
         # nothing was built (live 12-10, REG-142)
@@ -4956,8 +4995,20 @@ def _record_refusal(ctx, reason: str, msg: str) -> str:
     tid = getattr(ctx, "task_id", "")
     rid = f"{reason}-{hashlib.sha256(str(msg).encode()).hexdigest()[:6]}"
     try:
+        # the latch counts a KIND, not a refusal: one refusal may be wrong -
+        # and one wrong refusal that locked the tool ended a whole run and
+        # then killed the retry at its second step (live 12-10, AR31). A kind
+        # that refuses twice is repeating, and only then does it lock
+        _prev = str(ctx.store.kv_get(f"pdf_refusal_kind:{tid}") or "")
+        try:
+            _n = int(ctx.store.kv_get(f"pdf_refusal_n:{tid}") or 0)
+        except Exception:
+            _n = 0
+        _n = _n + 1 if _prev == str(reason) else 1
         ctx.store.kv_set(f"pdf_refusal:{tid}", str(msg))
         ctx.store.kv_set(f"pdf_refusal_id:{tid}", rid)
+        ctx.store.kv_set(f"pdf_refusal_kind:{tid}", str(reason))
+        ctx.store.kv_set(f"pdf_refusal_n:{tid}", str(_n))
     except Exception:
         pass
     return rid

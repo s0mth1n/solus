@@ -463,13 +463,21 @@ def test_a_span_must_be_in_the_text_the_run_read_from_that_page():
     row, problems = R.accept(raw, span_text=page)
     assert row is not None, problems
     assert row.source_hash == "abc"
-    # the same row with a price that is not on the page is refused
+    # a quote that is not the page's text but whose values are all on the
+    # page's line for the flight is a transcription, not an invention: the
+    # row keeps the page's own line as its evidence and the replaced quote is
+    # recorded (live 12-10, AR31 - six correct rows were refused as invented)
     bad = dict(raw, span="IndiGo 6E 2375 07:25 09:35 Rs 5,999")
     got, why = R.accept(bad, span_text=page)
-    # the quote itself is not in the page, so the refusal names the page it
-    # searched - the finding is about the page, not about the span (AR28)
-    assert got is None and any("is not in the page it cites" in w
-                               for w in why), why
+    assert got is not None, why
+    assert got.span == page, got.span
+    assert "5,999" in got.span_widened, got.span_widened
+    # a price the page does not carry for this flight is still refused, and
+    # the refusal names the page it searched (AR28)
+    worse = dict(raw, fare="5,999", span="IndiGo 6E 2375 07:25 09:35 Rs 5,999")
+    gone, why2 = R.accept(worse, span_text=page)
+    assert gone is None, why2
+    assert any("not in the page it cites" in w for w in why2), why2
     # and a span with no stored page behind it cannot be checked, so it fails
     got2, why2 = R.accept(raw, span_text="")
     assert got2 is None and any("cannot be checked" in w for w in why2)

@@ -675,12 +675,49 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 "the page this row came from is not held, so its span cannot "
                 "be checked", check="provenance", field="source"))
         elif needle not in page:
-            problems.append(Problem(
-                "the text this row quotes is not in the page it cites"
-                + (f" ({url})" if url else "")
-                + ": the quote is not what the page says, so the row was not "
-                "read off it", check="evidence", field="source",
-                layer="page"))
+            # the quote as written is not the page's text. When every value
+            # of the row is on the page's line for this flight, the row was
+            # read off that page and only the transcription differs - a
+            # space, a currency symbol, a dash. Widening to the page's line
+            # reaches the rule's purpose (the evidence is the page's line),
+            # and refusing here is what produced six correct rows refused
+            # with a false sentence: every value they carried was on the
+            # page (live 12-10, AR31, the fourth comparator defect)
+            _widened = ""
+            if flight and page.strip():
+                _vals = [("dep", dep), ("arr", arr), ("flight", flight)]
+                if fare_i is not None:
+                    _vals.append(("fare", _money(fare_i)))
+                # the page's own physical lines, not the normalised copy:
+                # `page` has had its newlines collapsed, and a line that is
+                # the whole page carries every flight on it, which is how a
+                # widening came to take two rows' evidence at once
+                _cands = [ln for ln in str(span_text or "").splitlines()
+                          if _designator_in(ln, flight)]
+                for ln in _cands + [x for x in _page_lines_for(page, flight)
+                                    if x not in _cands]:
+                    whole = _norm_ws(ln)
+                    # one row, one page line: a "line" that carries another
+                    # flight is two rows, and widening to it would give this
+                    # row another flight's evidence
+                    others = {re.sub(r"[\s-]+", "", m).upper()
+                              for m in _FLIGHT_ON_ANY.findall(whole)}
+                    if len(others) > 1:
+                        continue
+                    if all(_on_page(whole, f, v) for f, v in _vals
+                           if v not in (None, "")):
+                        _widened = whole
+                        break
+            if _widened:
+                span = _widened
+            else:
+                problems.append(Problem(
+                    "the text this row quotes is not in the page it cites"
+                    + (f" ({url})" if url else "")
+                    + ", and its values are not on the page's line for this "
+                    "flight either: the row was not read off the page it "
+                    "cites", check="evidence", field="source",
+                    layer="page"))
         elif flight:
             # the quote must be the page's whole line for this flight: a span
             # that stops mid-line is honest and excludes whatever came next,

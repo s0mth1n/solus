@@ -9131,14 +9131,22 @@ def test_a_call_blocked_by_a_refusal_is_recorded_as_blocked(tmp_path):
     assert first.startswith("error"), first
     rid = st.kv_get(f"pdf_refusal_id:{tid}")
     assert rid, "no refusal id recorded"
-    # a later turn, a fresh context: blocked, not ok, and it names the refusal
+    # a later turn, a fresh context: the same refusal repeats, and only then
+    # does the tool lock. One refusal is a fact about one call; a kind that
+    # refuses twice is repeating (live 12-10, AR31 - one wrong refusal locked
+    # the tool and killed the retry at its second step)
     later = tools.ToolContext(cfg, st)
     later.task_id = tid
     second = run(tools.run_tool("pdf", {"title": "T", "filename": "t",
-                                        "kind": "prose",
-                                        "body": "Flights."}, later))
+                                        "kind": "table",
+                                        "body": "Flights at nine."}, later))
     assert second.startswith("error"), second
-    assert rid in second, (rid, second)
+    assert not second.startswith("error: blocked by refusal"), second
+    third = run(tools.run_tool("pdf", {"title": "T", "filename": "t",
+                                       "kind": "table",
+                                       "body": "Flights at nine."}, later))
+    assert third.startswith("error: blocked by refusal"), third
+    assert rid in third, (rid, third)
     assert not [f for f in later.files if f.endswith(".pdf")], later.files
 
 
@@ -10066,18 +10074,30 @@ def test_a_quote_that_is_not_the_page_names_the_page_not_a_field(tmp_path):
     The row whose quoted text is not in its page gets that fact, in the
     page's own words, and not a sentence about a field with no field in it."""
     page = "6E 2375 07:25 09:35 Rs 6,965"
-    recs = _rej_of(tmp_path,
+    # a stitched quote whose values are all on the page's line is widened to
+    # that line, not refused: there is nothing left to name (live 12-10,
+    # AR31 - the refusal of six such rows was the defect)
+    assert _rej_of(tmp_path,
                    [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
                      "airline": "IndiGo", "fare": "6,965",
                      "fare_source": "x.test",
                      "span": "6E 2375 departs 07:25 and arrives 09:35",
+                     "source": "https://x.test/p"}],
+                   page=page) == []
+    # a quote whose values are not on the page's line for the flight is
+    # refused, and the refusal names the page and the quote it searched
+    recs = _rej_of(tmp_path,
+                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                     "airline": "IndiGo", "fare": "5,999",
+                     "fare_source": "x.test",
+                     "span": "6E 2375 departs 07:25 for Rs 5,999",
                      "source": "https://x.test/p"}],
                    page=page)
     assert len(recs) == 1
     r = recs[0]
     assert r["kind"] == "evidence", r
     assert r["field"] == "source", r
-    assert "quote" in r["why"][0] and "https://x.test/p" in r["why"][0], r
+    assert "https://x.test/p" in r["why"][0], r
     assert r["check"] == "the row's quote from the page it cites", r
     assert "quote the page's words" in r["fix"], r
 
@@ -10170,6 +10190,86 @@ def test_a_denominator_comes_from_the_parse_not_a_sweep_of_the_page(tmp_path):
         [type("R", (), {"flight": "6E 2375", "source_url": url})()],
         ctx)) == ("This document covers 1 of the 2 flights read from the "
                   "page.")
+
+
+def test_a_quote_that_differs_only_in_formatting_is_widened_not_refused():
+    """AR31: six correct rows were refused with "the row was not read off it"
+    while every value they carried was on the cited page - 6E6671 00:10 9,728
+    among them. A quote that differs from the page in spacing or currency is a
+    transcription, not an invention: the row is widened to the page's own line
+    for its flight, the quote it replaced is recorded, and a value that is
+    nowhere on that line is still refused."""
+    from solus import rows as rowsmod
+    page = ("Goibibo 6E 6671 00:10 02:20 2h 10m Non-stop Rs 9,728\n"
+            "IX 1258 01:20 03:30 2h 10m Non-stop Rs 11,948")
+    raw = {"flight": "6E6671", "dep": "00:10", "arr": "02:20",
+           "fare": "9,728", "airline": "IndiGo",
+           "span": "6E6671 00:10 02:20 \u20b99,728",
+           "source": "https://x.test/p"}
+    row, probs = rowsmod.accept(dict(raw), ["https://x.test/p"],
+                                span_text=page)
+    assert row is not None, [str(p) for p in probs]
+    # one row, one page line: the other flight is not in this row's evidence
+    assert row.span == ("Goibibo 6E 6671 00:10 02:20 2h 10m Non-stop "
+                        "Rs 9,728"), row.span
+    assert "6E6671 00:10 02:20" in row.span_widened, row.span_widened
+    # a fare the page does not carry for this flight is still refused
+    bad = dict(raw, fare="9,999", span="6E6671 00:10 02:20 \u20b99,999")
+    row2, probs2 = rowsmod.accept(bad, ["https://x.test/p"], span_text=page)
+    assert row2 is None and probs2, "an invented fare was accepted"
+
+
+def test_a_rejection_record_carries_the_quote_and_the_searched_text(tmp_path):
+    """AR31 item 1: twelve rejections and not one quoted span, so neither the
+    builder nor the owner could see what the model wrote and the refusal was
+    unverifiable from the only place it existed."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    page = "6E 2375 07:25 09:35 Rs 6,965"
+    tools._page_text_put(ctx, url, page)
+    out = run(tools.run_tool("pdf", {
+        "kind": "table", "title": "Flights", "filename": "f",
+        "sources": [url],
+        "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                  "airline": "IndiGo", "fare": "9,999",
+                  "span": "6E 2375 07:25 09:35 Rs 9,999",
+                  "source": url}]}, ctx))
+    assert out.startswith("error: "), out
+    rec = json.loads(ctx.store.kv_get(f"rows_rejected:{tid}") or "[]")
+    assert rec, "no rejection record"
+    r0 = rec[0]
+    assert r0.get("quote") == "6E 2375 07:25 09:35 Rs 9,999", r0.get("quote")
+    assert r0.get("searched") == page, r0.get("searched")
+    assert r0.get("quote_chars") == len(r0["quote"])
+    assert r0.get("searched_chars") == len(page)
+
+
+def test_one_refusal_does_not_lock_the_tool(tmp_path):
+    """AR31 item 3: one refusal blocked the tool for the rest of the task and
+    the retry died at its second step on the same latch, so a single wrong
+    refusal ended a run. The latch fires on a kind that repeats."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 Rs 6,965")
+    bad = {"kind": "table", "title": "Flights", "filename": "f",
+           "sources": [url],
+           "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                     "airline": "IndiGo", "fare": "9,999",
+                     "span": "6E 2375 07:25 09:35 Rs 9,999",
+                     "source": url}]}
+    first = run(tools.run_tool("pdf", dict(bad), ctx))
+    assert first.startswith("error: "), first
+    assert not first.startswith("error: blocked by refusal"), first
+    # a second call of the same kind refuses again, and now the tool locks
+    run(tools.run_tool("pdf", dict(bad), ctx))
+    third = run(tools.run_tool("pdf", dict(bad), ctx))
+    assert third.startswith("error: blocked by refusal"), third
 
 
 def test_a_swapped_column_fails_its_own_arithmetic(tmp_path):
