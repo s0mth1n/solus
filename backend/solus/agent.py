@@ -3259,10 +3259,17 @@ class Solus:
         except Exception:
             rows = []
         try:
-            srcs = _json.loads(
-                self.store.kv_get(f"doc_sources:{tid}") or "[]")
+            # the document's own citations, from its kept rows. doc_sources
+            # is read only for a task built before doc_cite owned this fact
+            srcs = _json.loads(self.store.kv_get(f"doc_cite:{tid}") or "[]")
         except Exception:
             srcs = []
+        if not srcs:
+            try:
+                srcs = _json.loads(
+                    self.store.kv_get(f"doc_sources:{tid}") or "[]")
+            except Exception:
+                srcs = []
         try:
             rec = _json.loads(
                 self.store.kv_get(f"ask_said:{row['origin_msg']}") or "{}")

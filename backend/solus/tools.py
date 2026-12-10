@@ -3223,8 +3223,10 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         else:
             store.kv_set(f"rows_contract:{tid}", "no-table")
         store.kv_set(f"doc_rows:{tid}", "[]")
-        store.kv_set(f"doc_sources:{tid}",
-                     json.dumps(list(sources or [])[:8]))
+        # no rows, so the document cites nothing: doc_cite is the one owner
+        # of that fact and it is written empty here rather than a second key
+        # holding the ask's declared list (live 12-10)
+        store.kv_set(f"doc_cite:{tid}", "[]")
         return body
     from .rows import Problem as _Problem
     acc, rej = [], []
@@ -3298,19 +3300,23 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         except Exception:
             pass
     _nothing_traceable = (not acc and bool(rows))
+    # the pages this document cites: one owner, written on every build
+    # including the empty one, from the rows that were kept. A rejected
+    # row's URL is not a source, and a page the run declared unreadable must
+    # never be cited back at him (live 12-10). doc_sources used to hold a
+    # second, declared list, so the same fact had two answers and the empty
+    # one was read as "this document cites nothing" (G2's check keys on
+    # exactly this, and would have refused an honest table)
+    _keep_cite = []
+    for _r in acc:
+        _u = str(getattr(_r, "source_url", "") or "").strip()
+        if _u and _u not in _keep_cite:
+            _keep_cite.append(_u)
+    try:
+        store.kv_set(f"doc_cite:{tid}", json.dumps(_keep_cite[:8]))
+    except Exception:
+        pass
     if acc:
-        # the bibliography is the sources of the rows that were kept: a
-        # rejected row's URL is not a source, and a page the run declared
-        # unreadable must never be cited back at him (live 12-10)
-        try:
-            _keep_cite = []
-            for _r in acc:
-                _u = str(getattr(_r, "source_url", "") or "").strip()
-                if _u and _u not in _keep_cite:
-                    _keep_cite.append(_u)
-            store.kv_set(f"doc_cite:{tid}", json.dumps(_keep_cite[:8]))
-        except Exception:
-            pass
         out = _rowsmod.render_body(acc)
         _stripnote = _rowsmod.strip_note(acc)
         if _stripnote:
@@ -3355,10 +3361,9 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                   rows=len(acc), rejected=len(rej))
     except Exception:
         pass
-    # the sources ride with the rows: anything that answers for this task
-    # afterwards reads what the document cited rather than going back out to
-    # the web for a second set of flights
-    store.kv_set(f"doc_sources:{tid}", json.dumps(list(sources or [])[:8]))
+    # nothing else holds this fact: the declared source list is the ask's,
+    # and the document's own citations are doc_cite above. Two keys for one
+    # fact is how an honest table came to look uncited (live 12-10)
     # every row failing the schema is a legitimate result, and it is a result
     # with a sentence, not a document with prose where the table should be
     return None if _nothing_traceable else out

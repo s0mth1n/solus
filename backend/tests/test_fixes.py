@@ -10618,3 +10618,25 @@ def test_a_field_the_page_cannot_supply_is_stripped_not_refused():
     row3, why3 = accept(raw3, [url], span_text=page)
     assert row3 is None and any(getattr(w, "field", "") == "row"
                                 for w in why3)
+
+
+def test_the_documents_citations_have_one_owner(tmp_path):
+    """G2 keys on what a document cites, so that fact must have one answer.
+    doc_cite holds the pages of the rows that were kept, written on every
+    build; doc_sources is no longer written at all, because an empty
+    declared list made an honest table look uncited (live 12-10)."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://ixigo.com/f"
+    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 Rs 4,999")
+    tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+               "fare": "4999", "span": "6E 2375 07:25 09:35 Rs 4,999",
+               "source": url}])
+    assert json.loads(ctx.store.kv_get(f"doc_cite:{tid}")) == [url]
+    assert ctx.store.kv_get(f"doc_sources:{tid}") in (None, "", "[]")
+    srv.stop()
