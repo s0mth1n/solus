@@ -15965,8 +15965,8 @@ def test_a_source_that_is_gone_says_so_and_starts_nothing(tmp_path):
     srv.stop()
     assert not started, "a worker was started with nothing to copy"
     texts = "\n".join(b for k, b in app.tg.sent if k == "text")
-    assert "can't reach market.pdf" in texts, texts
-    assert "nothing has been changed" in texts, texts
+    assert "market.pdf is no longer on disk" in texts, texts
+    assert "can't change it" in texts, texts
 
 
 def test_a_copy_that_fails_cancels_the_task_and_says_so(tmp_path):
@@ -16320,3 +16320,364 @@ def test_an_edit_worker_that_hits_the_cap_says_nothing_changed(tmp_path):
     texts = "\n".join(b for k, b in out if k == "text")
     assert "Nothing has been changed" in texts and "letter.pdf is as it was" in texts, texts
     assert not [1 for k, b in out if k == "doc"], out
+
+
+def test_a_blocked_edit_worker_is_stopped_at_its_bound_and_the_copy_withheld(tmp_path):
+    """The live shape of the 600 s bound without the wait: the real route,
+    the real delegate and the real worker wrapper, a worker body that blocks
+    past a patched one-second cap. The stop must go out as plain text, the
+    copy must leave the scratch, and the source must be as it was."""
+    import hashlib
+    app, srv, src, started, kws, fake = _pdf_app(
+        tmp_path, "Dear neighbour about the gate letter text here")
+    app.cfg.worker_timeout = 1
+    seen = {}
+    real_worker = app._worker
+
+    def spy(task_id, title, brief, **kw):
+        seen.update(kw)
+        return real_worker(task_id, title, brief, **kw)
+
+    app._worker = spy
+    app._worker_proc_on = lambda: False
+
+    async def blocked(*a, **k):
+        await asyncio.sleep(60)
+
+    app._worker_run = blocked
+    before = hashlib.sha256(src.read_bytes()).hexdigest()
+
+    async def drive():
+        await app.handle({"text": "add a date to the gate letter",
+                          "message_id": 9})
+        tid = max(r["id"] for r in app.store.tasks(10))
+        scratch = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
+        assert os.path.isfile(os.path.join(scratch, "gate-letter-revised.pdf")
+                              ) or os.listdir(scratch), "no copy staged"
+        res = await asyncio.wait_for(app.results.get(), timeout=15)
+        await app._deliver(res)
+        return tid, scratch
+
+    tid, scratch = run(drive())
+    srv.stop()
+    assert seen.get("timeout") == 600, seen      # the route asked for ten minutes
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "Nothing has been changed" in texts and "letter.pdf is as it was" in texts, texts
+    assert not [1 for k, b in app.tg.sent if k == "doc"], app.tg.sent
+    assert not [f for f in os.listdir(scratch) if f.endswith("-revised.pdf")], \
+        os.listdir(scratch)
+    held = os.path.join(app.cfg.data_dir, "withheld", f"w{tid}")
+    assert os.path.isdir(held) and os.listdir(held), "the copy was not kept"
+    assert hashlib.sha256(src.read_bytes()).hexdigest() == before
+    assert app.store.task_get(tid)["status"] == "failed"
+
+
+def _gone_notice_app(tmp_path):
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    gone = tmp_path / "Broken-Window-Bedroom-Notice.pdf"      # deleted
+    _he_said(app, "make me a one page pdf notice about the broken window "
+                  "in my bedroom", now - 3000)
+    _deliver_at(app, "one page pdf notice about the broken window in my bedroom",
+                "make me a one page pdf notice about the broken window in my "
+                "bedroom", str(gone), now - 2900)
+    tid = app.store.task_create("revise the notice", "Edit this existing file",
+                                origin_msg=5)
+    app.store.task_finish(tid, "failed", "could not write the file", [])
+    calls = []
+
+    async def fake(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake
+    return app, srv, calls
+
+
+def test_reg262_a_creation_ask_is_not_taken_for_a_gone_file_by_topic(tmp_path):
+    """Live 12-10 on 6e22a61: after a deleted notice and a failed edit,
+    "make me a one page pdf notice about the damp patch on my bedroom
+    ceiling" shared notice, bedroom and pdf with the deleted file's name,
+    and the route answered "I can't reach Broken-Window-Bedroom-Notice.pdf"
+    with no damp-patch task."""
+    app, srv, calls = _gone_notice_app(tmp_path)
+    run(app.handle({"text": "make me a one page pdf notice about the damp "
+                            "patch on my bedroom ceiling", "message_id": 20}))
+    srv.stop()
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "can't reach" not in texts, texts
+    assert calls and "damp" in calls[0][0].lower() + calls[0][1].lower(), \
+        (calls, texts)
+    assert "broken" not in (calls[0][0] + calls[0][1]).lower(), calls
+
+
+def test_a_gone_file_is_still_reachable_by_name_and_by_pronoun(tmp_path):
+    app, srv, calls = _gone_notice_app(tmp_path)
+    run(app.handle({"text": "change the heading in Broken-Window-Bedroom-Notice.pdf",
+                    "message_id": 21}))
+    run(app.handle({"text": "make it shorter", "message_id": 22}))
+    srv.stop()
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert not calls, calls
+    assert texts.count("can't reach") + texts.count("no longer") >= 1, texts
+
+
+def test_the_audit_row_names_the_words_that_matched(tmp_path):
+    app, srv, calls = _gone_notice_app(tmp_path)
+    (tmp_path / "Broken-Window-Bedroom-Notice.pdf").write_bytes(b"%PDF x")
+    run(app.handle({"text": "make the bedroom notice less formal",
+                    "message_id": 23}))
+    srv.stop()
+    d = [r["detail"] for r in app.store.audit_list(30)
+         if r["action"] == "artefact_edit_route"]
+    assert d and "words=" in d[0] and "notice" in d[0].split("words=")[1], d
+
+
+def test_reg262_a_reported_gone_file_never_captures_later_work_asks(tmp_path):
+    """The live wedge: make a pdf letter, delete it, ask to edit it by its
+    exact filename (reported honestly), then any unrelated "make me a pdf"
+    ask got the gone-file sentence forever."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    other = tmp_path / "Broken-Window-Bedroom-Notice.pdf"          # also gone
+    letter = tmp_path / "Landlord_Letter_Broken_Gate.pdf"           # deleted
+    _he_said(app, "make me a pdf letter about the broken gate", now - 4000)
+    _deliver_at(app, "Landlord letter broken gate",
+                "make me a pdf letter about the broken gate", str(letter),
+                now - 3900)
+    _deliver_at(app, "Bedroom notice broken window",
+                "make me a pdf notice about the broken window in my bedroom",
+                str(other), now - 3000)
+    calls = []
+
+    async def fake(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 100 + len(calls)
+
+    app.delegate = fake
+    run(app.handle({"text": "change the heading in Landlord_Letter_Broken_Gate.pdf",
+                    "message_id": 30}))
+    said = "\n".join(b for k, b in app.tg.sent if k == "text")
+    # a named file that is gone is reported under its own name, not another's
+    assert "Landlord_Letter_Broken_Gate.pdf" in said, said
+    assert "Broken-Window-Bedroom-Notice" not in said, said
+    assert not calls
+    for i, ask in enumerate([
+            "make me a one page pdf notice about the damp patch on my bedroom ceiling",
+            "write me a pdf letter to the council about the broken streetlight",
+            "create a pdf summary of the noise complaints from the broken lift"]):
+        run(app.handle({"text": ask, "message_id": 31 + i}))
+        assert len(calls) == i + 1, (ask, calls, app.tg.sent[-1:])
+    srv.stop()
+    for (title, brief), key in zip(calls, ["damp", "streetlight", "lift"]):
+        assert key in (title + brief).lower(), (title, brief)
+        assert "gate" not in (title + brief).lower(), (title, brief)
+    # the gone entry is still reachable by its name, and the audit says so
+    run(app.handle({"text": "fix Landlord_Letter_Broken_Gate.pdf", "message_id": 40}))
+
+
+def test_reg262_control_a_second_document_ask_is_its_own_task(tmp_path):
+    """Control lane, nothing deleted: a document turn, then a different
+    document ask the front titled the same, was told the previous summary
+    and artefact ("Already did that one") while its own file was built and
+    never announced. A same title is not the same request."""
+    import time as _t
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    t1 = app.store.task_create(
+        "One page pdf notice",
+        "make me a one page pdf notice about the broken window in my bedroom",
+        origin_msg=5)
+    app.store.task_finish(t1, "done", "the window notice is in n1.pdf",
+                          ["/tmp/n1.pdf"])
+    new = ("make me a one page pdf notice about the damp patch on my "
+           "bedroom ceiling")
+    assert app._find_duplicate("One page pdf notice", new, 50) is None
+    # the same request again, on purpose or not, is still a duplicate
+    same = ("make me a one page pdf notice about the broken window in my "
+            "bedroom")
+    assert app._find_duplicate("One page pdf notice", same, 51) is not None
+    srv.stop()
+
+
+def test_reg262_control_through_the_real_turn(tmp_path):
+    """The whole turn: a finished notice, then a different notice ask. The
+    front gets to run, a task of its own is created from the new ask, and
+    the old summary is not what he is told."""
+    import json as _j
+    first = "make me a one page pdf notice about the broken window in my bedroom"
+    new = ("make me a one page pdf notice about the damp patch on my "
+           "bedroom ceiling")
+    script = {"front": [{"tool_calls": [("delegate_task", {
+                  "title": "One page pdf notice",
+                  "brief": "A one page pdf notice about the damp patch on "
+                           "the bedroom ceiling"})]},
+              {"content": "On it."}], "worker": []}
+    app, srv = make_app(tmp_path, script)
+    t1 = app.store.task_create("One page pdf notice", first, origin_msg=5)
+    app.store.task_finish(t1, "done", "the window notice is in n1.pdf",
+                          ["/tmp/n1.pdf"])
+    app.store.kv_set("origin_text", _j.dumps({str(t1): first}))
+    started = []
+    app._start_worker = lambda *a, **k: started.append(a)
+    sent = _capture(app)
+    run(app.handle({"text": new, "message_id": 701}))
+    run(asyncio.sleep(0.3))
+    srv.stop()
+    assert not any("Already did that" in t for t, _ in sent), sent
+    assert started, "the second document ask made no task of its own"
+    row = app.store.task_get(started[0][0])
+    assert "damp" in (row["brief"] or "").lower(), dict(row)
+    assert "window" not in (row["brief"] or "").lower().split("his exact")[0]
+
+
+def test_reg262_control_a_second_document_delivery_announces_its_own_file(tmp_path):
+    """The delivery half of the control shape: task 1's notice was delivered;
+    task 2 (a different notice) builds its own file in its own scratch. The
+    turn must send task 2's file with task 2's summary, never task 1's."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    outd = os.path.join(app.cfg.data_dir, "out")
+    os.makedirs(os.path.join(outd, "w1"))
+    os.makedirs(os.path.join(outd, "w2"))
+    f1 = os.path.join(outd, "w1", "window-notice.pdf")
+    f2 = os.path.join(outd, "w2", "damp-patch-notice.pdf")
+    open(f1, "wb").write(_tiny_pdf("Notice about the broken window in the bedroom"))
+    open(f2, "wb").write(_tiny_pdf("Notice about the damp patch on the bedroom ceiling"))
+    t1 = app.store.task_create(
+        "One page pdf notice",
+        "make me a one page pdf notice about the broken window in my bedroom",
+        origin_msg=5)
+    app.store.task_finish(t1, "done", "The window notice is in window-notice.pdf",
+                          [f1])
+    t2 = app.store.task_create(
+        "One page pdf notice",
+        "make me a one page pdf notice about the damp patch on my bedroom ceiling",
+        origin_msg=6)
+    run(app._deliver({"task_id": t1, "ok": True,
+                      "text": "The window notice is in window-notice.pdf",
+                      "files": [f1]}))
+    n = len(app.tg.sent)
+    run(app._deliver({"task_id": t2, "ok": True,
+                      "text": "The damp patch notice is in damp-patch-notice.pdf",
+                      "files": [f2]}))
+    out = app.tg.sent[n:]
+    srv.stop()
+    docs = [b for k, b in out if k == "doc"]
+    texts = "\n".join(b for k, b in out if k == "text")
+    assert docs == [f2], (docs, out)
+    assert "window" not in texts.lower(), texts
+
+
+def test_reg262_control_the_front_is_not_handed_the_last_artefact_for_a_new_ask(tmp_path):
+    """The front reads "the last document you delivered was ... what you
+    told him ... answer from it". For a new creation ask that is the
+    previous turn's artefact and summary inherited into the new turn."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    f1 = tmp_path / "window-notice.pdf"
+    f1.write_bytes(_tiny_pdf("Notice about the broken window"))
+    t1 = app.store.task_create("One page pdf notice", "notice on the window",
+                               origin_msg=5)
+    app.store.task_finish(t1, "done", "window notice", [str(f1)])
+    app.store.db.execute("UPDATE tasks SET delivered=1 WHERE id=?", (t1,))
+    app.store.db.commit()
+    app.store.kv_set("ask_said:5", json.dumps({"text": "sent it"}))
+    app._live_turn_text = "what did the window notice say about the glass"
+    base = app._artefact_block()
+    new = ("make me a one page pdf notice about the damp patch on my "
+           "bedroom ceiling")
+    app._live_turn_text = new
+    got = app._artefact_block()
+    srv.stop()
+    assert base, "the block should still be there for an ask about it"
+    assert got == "", got
+
+
+_NEW_NOTICE = "make me a one page pdf notice about damp on my kitchen ceiling"
+
+
+def _prev_notice_app(tmp_path, kind):
+    """The previous turn was an inline note, a delivered document, or an
+    edit; the file it left is noise-notice-flat-above.pdf."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    f = tmp_path / "noise-notice-flat-above.pdf"
+    f.write_bytes(_tiny_pdf("Notice about the noise from the flat above"))
+    _he_said(app, "make me a one page pdf notice about noise from the flat",
+             now - 900)
+    tid = _deliver_at(app, "One page pdf notice about noise from the flat",
+                      "make me a one page pdf notice about noise from the "
+                      "flat above", str(f), now - 800)
+    if kind == "inline":
+        _he_got_inline(app, _NOTE, now - 300)
+    elif kind == "plain":
+        # four plain-question turns after the last document: the referent
+        # must not be the session's last artefact however long ago it was
+        for i, q in enumerate(["what time is it", "how far is Pune from Mumbai",
+                               "what is 15 percent of 240",
+                               "who wrote Middlemarch"]):
+            _he_said(app, q, now - 700 + i * 60)
+            _he_got_inline(app, "short answer " + str(i), now - 690 + i * 60)
+    elif kind == "edit":
+        t2 = app.store.task_create(
+            "One page pdf notice about noise from the flat (revised)",
+            "Your working directory holds a copy of the file to change",
+            origin_msg=7)
+        app.store.task_finish(t2, "done", "changed copy", [str(f)])
+    calls = []
+
+    async def fake(title, brief, origin=None, **kw):
+        calls.append((title, brief, kw))
+        return 99
+
+    app.delegate = fake
+    return app, srv, calls
+
+
+@pytest.mark.parametrize("kind", ["plain", "inline", "document", "edit"])
+def test_reg263_a_new_subject_is_never_an_edit_of_the_previous_artefact(tmp_path, kind):
+    app, srv, calls = _prev_notice_app(tmp_path, kind)
+    ask = (_NEW_NOTICE if kind != "plain" else
+           "make me a one page pdf notice about the broken window in my "
+           "bathroom")
+    run(app.handle({"text": ask, "message_id": 50}))
+    srv.stop()
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "changed copy" not in texts and "original stays" not in texts, texts
+    assert calls, (kind, texts)
+    title, brief, kw = calls[0]
+    assert "noise" not in title.lower() and "revised" not in title.lower(), title
+    assert "seed" not in kw, kw           # no copy staged, nothing edited
+    key = "damp" if kind != "plain" else "bathroom"
+    assert key in (title + " " + brief).lower(), (title, brief)
+    d = [r["detail"] for r in app.store.audit_list(30)
+         if r["action"] == "artefact_edit_route"]
+    assert any("a creation ask" in x for x in d), d
+
+
+def test_reg263_a_creation_ask_with_a_revision_word_is_not_a_revision(tmp_path):
+    app, srv, calls = _prev_notice_app(tmp_path, "document")
+    run(app.handle({"text": "make me a one page notice about damp on my "
+                            "kitchen ceiling with photos", "message_id": 51}))
+    srv.stop()
+    assert calls, app.tg.sent
+    title, brief, kw = calls[0]
+    assert "revised" not in title.lower() and "noise" not in title.lower(), title
+    assert "Revision: rebuild" not in brief, brief
+
+
+def test_reg262_a_reported_gone_file_is_not_matched_by_topic_again(tmp_path):
+    """Not a creation shape, so only the reported-gone rule stands between
+    this ask and the gone file it shares words with."""
+    app, srv, calls = _gone_notice_app(tmp_path)
+    run(app.handle({"text": "change the heading in Broken-Window-Bedroom-Notice.pdf",
+                    "message_id": 60}))
+    first = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "Broken-Window-Bedroom-Notice.pdf is no longer on disk" in first, first
+    n = len(app.tg.sent)
+    run(app.handle({"text": "turn the bedroom ceiling damp into a notice for the landlord",
+                    "message_id": 61}))
+    after = "\n".join(b for k, b in app.tg.sent[n:] if k == "text")
+    srv.stop()
+    assert "no longer on disk" not in after, after

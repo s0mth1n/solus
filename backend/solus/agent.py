@@ -3264,7 +3264,7 @@ class Solus:
             raw.pop(str(task_id), None)
         self.store.kv_set("sched_reduced", json.dumps(raw))
 
-    def _artefact_block(self) -> str:
+    def _artefact_block(self, ask=None) -> str:
         """What was delivered most recently, as a block the front turn
         reads. The artefact is part of the task's state, so a message that
         answers for a delivered task reads the document it delivered rather
@@ -3273,6 +3273,17 @@ class Solus:
         different site with different flights, none of them in the file he
         was holding."""
         import json as _json
+        cur = ask if ask is not None else (
+            getattr(self, "_live_turn_text", "") or "")
+        if (cur and _CREATION_ASK.search(cur)
+                and not _PRONOUN_REF.search(cur)
+                and not _REFERS_BACK.search(cur)
+                and not _FILENAME.search(cur)):
+            # a new document ask is not about the last one: handing the
+            # front the previous artefact and what it said invites an answer
+            # made of that summary, while the new file is built and never
+            # announced (REG-262 control lane, main 12-10)
+            return ""
         try:
             row = self.store.last_delivered_task()
         except Exception:
@@ -6452,7 +6463,8 @@ class Solus:
                 continue
             items.append({"row": r, "path": files[0], "side": "ours",
                           "title": str(r["title"] or ""),
-                          "brief": str(r["brief"] or ""), "gone": False,
+                          "brief": str(r["brief"] or ""),
+                          "gone": not os.path.exists(str(files[0])),
                           "ts": float(r["finished"] or r["created"] or 0)})
         for m in self._inline_artefacts():
             items.append(m)
@@ -6463,7 +6475,25 @@ class Solus:
                           "ts": float(f.get("ts") or 0)})
         if not items:
             return None
+        if named:
+            # an exact filename beats every other signal and every other
+            # candidate, gone or not: the file he named, under its own name
+            for it in items:
+                if it["side"] != "inline" and os.path.basename(
+                        it["path"]).lower() in named:
+                    return self._picked(it, cue, "named the file exactly")
+        # a creation ask ("make me a one page pdf notice about ...") names
+        # something new; with no pronoun, no "again" and no filename the
+        # artefacts already delivered are not candidates, whatever words
+        # they share (REG-262, main 12-10)
+        if (need_ref and not named and _CREATION_ASK.search(text)
+                and not _PRONOUN_REF.search(text)
+                and not _REFERS_BACK.search(text)):
+            self._edit_skip = ("a creation ask with no pronoun, again or "
+                               "filename: a new task")
+            return None
         best, best_score, tied = None, 0, False
+        best_words = []
         for it in items:
             hay = (f"{it['title']} {it['brief']} "
                    + os.path.basename(it["path"])).lower()
@@ -6479,9 +6509,18 @@ class Solus:
             # heading in the critique" route nowhere. The best match wins,
             # not the most recent, so a change to the market report reaches
             # the market report and not the letter delivered after it
-            score = _topic_overlap(text, it)
+            if it.get("gone") and str(it["path"]) in self._gone_reported():
+                # a gone file already reported once is reachable by its
+                # name or a pronoun, never by sharing a word again: that is
+                # what made every document ask after one report the same
+                # gone file (REG-262, main 12-10)
+                continue
+            shared = (_words(text) & _words(
+                f"{it['title']} {it['brief']}")) - _FILE_KIND_WORDS
+            score = len(shared)
             if score > best_score:
                 best, best_score, tied = it, score, False
+                best_words = sorted(shared)
             elif score and score == best_score:
                 tied = True
         if best and (tied or (best_score < 2 and _PRONOUN_REF.search(text))):
@@ -6514,7 +6553,8 @@ class Solus:
                                     "side": c["side"], "title": c["title"]}
                                    for c in near[:3]]}
         if best:
-            return self._picked(best, cue, "shared a topic with the ask")
+            return self._picked(best, cue, "shared a topic with the ask, "
+                                "words=" + ",".join(best_words[:6]))
         # nothing in the ask to match on: "fix that", "make it shorter",
         # "open it". A pronoun points at what he was just handed, so the
         # newest thing is the referent - unless more than one arrived since
@@ -7110,6 +7150,19 @@ class Solus:
         self._react_pick(mid, reacts.UNCLEAR)
         self._record_edit_route(text, target, action="artefact_missing")
 
+    def _gone_reported(self) -> list:
+        try:
+            return list(json.loads(self.store.kv_get("gone_reported", "[]")
+                                   or "[]"))
+        except ValueError:
+            return []
+
+    def _mark_gone_reported(self, path: str) -> None:
+        got = self._gone_reported()
+        if path and path not in got:
+            got = (got + [path])[-50:]
+            self.store.kv_set("gone_reported", json.dumps(got))
+
     async def _say_gone(self, target, text, item, verb: str) -> None:
         """Say the file is no longer on disk, and stop there.
 
@@ -7117,6 +7170,7 @@ class Solus:
         on a file he did not mean, so this ends the turn (main 12-10).
         """
         mid = item.get("message_id")
+        self._mark_gone_reported(str(target.get("path") or ""))
         name = os.path.basename(str(target.get("path") or "")) or "that file"
         out = (f"{name} is no longer on disk, so I can't {verb} it. It was "
                "there when I saved it and it has been moved or deleted "
@@ -7212,6 +7266,13 @@ class Solus:
         if _NEW_FILE_ASK.search(text) and not _REFERS_BACK.search(text):
             # "make a text file notes.txt with the word world" is a new
             # request that happens to share words with an old task
+            return False
+        if (_CREATION_ASK.search(text) and not _REFERS_BACK.search(text)
+                and not _PRONOUN_REF.search(text)
+                and not _FILENAME.search(text)):
+            # "make me a one page pdf notice about damp, with photos" is a
+            # new ask with its own subject, not a revision of the last
+            # notice that shares a few words (REG-263, main 12-10)
             return False
         best, best_n = None, 0
         has_named = bool(_named(text))
@@ -13377,6 +13438,16 @@ class Solus:
                 same_msg = False      # 8K Mumbai is not 4K Bangalore
             if not (same_title or same_msg):
                 continue
+            if same_title and not same_msg and cur:
+                # a title the front gave two different asks ("One page pdf
+                # notice" for a broken window, then for a damp patch) is
+                # not the same request. The ask's own words have to be
+                # mostly in the old task, or the new ask is told the old
+                # one's summary and artefact (REG-262 control lane,
+                # main 12-10)
+                cw = _words(_clean_title(cur)) - _FILE_KIND_WORDS
+                if cw and len(cw & theirs) / len(cw) < 0.6:
+                    continue
             if r["status"] == "running":
                 return "running", r
             if r["status"] == "done" and _fresh_done(r) \
@@ -17086,6 +17157,17 @@ _DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday",
 
 # "it", "that": the ask points at something, so one shared common word
 # ("date") is not enough to say what
+# "make me a <thing> ..." with an indefinite article asks for something new.
+# "a change/edit/fix" is the exception: that is an edit's own phrasing
+_CREATION_ASK = re.compile(
+    r"(?i)\b(?:make|create|write|build|draft|generate|prepare|design)\s+"
+    r"(?:me\s+|us\s+|him\s+|her\s+)?(?:a|an|some|one)\s+(?!(?:change|changes|"
+    r"edit|edits|correction|corrections|tweak|tweaks|update|updates|revision|"
+    r"fix|fixes|few|couple|bit|small|quick|minor|little)\b)")
+# words for the KIND of file, never for what it is about
+_FILE_KIND_WORDS = frozenset(
+    "pdf doc docx document file csv txt word sheet excel xlsx page pages "
+    "copy version".split())
 _PRONOUN_REF = re.compile(r"(?i)\b(it|that|this|these|those)\b")
 
 # text he was given inline in a reply counts as an artefact when it is long
