@@ -2313,7 +2313,7 @@ def test_sources_once_and_footer_not_in_body(tmp_path):
     assert "http://y.test" not in txt
 
 
-def test_price_pdf_with_unverified_prices_needs_a_fetch(tmp_path):
+def test_price_pdf_with_unverified_prices_needs_a_fetch_and_the_model_gate_is_separate(tmp_path):
     from solus import tools
     app, srv = make_app(tmp_path, [])
     app.cfg.require_search = True
@@ -2321,10 +2321,24 @@ def test_price_pdf_with_unverified_prices_needs_a_fetch(tmp_path):
     ctx.searches = 2
     args = {"kind": "prose", "title": "A vs B prices", "body": "| Price | could not verify |",
             "filename": "ab"}
-    assert tools._pdf(args, ctx, app).startswith("error")
+    # this pins the first gate by name: prices marked "could not verify" with
+    # only search snippets behind them. A bare startswith("error") passed for
+    # any bounce, so the test could not say which gate it was measuring
+    # (main 12-11).
+    first = tools._pdf(args, ctx, app)
+    assert first.startswith(
+        "error: the document has prices marked"), first
     ctx.fetches = 1
     ctx.fetch_bounced = False
-    assert not tools._pdf(args, ctx, app).startswith("error: the document")
+    # with a fetch that gate is silent. The document still stops, at the
+    # model-specific grounding gate - enforcement is deliberately doubled,
+    # and this test pins only the first, so the second is asserted by name
+    # rather than by "some other error"
+    second = tools._pdf(args, ctx, app)
+    assert not second.startswith(
+        "error: the document has prices marked"), second
+    assert second.startswith(
+        "error: this price/spec document was bounced"), second
     srv.stop()
 
 
