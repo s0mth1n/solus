@@ -6680,8 +6680,52 @@ class Solus:
                             ask or ""):
             v = q[0] or q[1]
             add(v, [v])
-        for n in re.findall(r"(?<![\w])\d[\w,.:/-]*", ask or ""):
-            add(n.rstrip(".,"), [n.rstrip(".,")])
+        rest = ask or ""
+        # times: "3pm", "3:30 pm", "15:30" -> every way a text writes it
+        for m in re.finditer(
+                r"(?<![\w:])(\d{1,2})(?::(\d\d))?\s*(am|pm|a\.m\.|p\.m\.)"
+                r"(?!\w)|(?<![\w:.])([01]?\d|2[0-3]):([0-5]\d)(?![\w:])",
+                rest, re.I):
+            if m.group(3):
+                h, mi = int(m.group(1)), m.group(2) or "00"
+                ap = m.group(3).replace(".", "").lower()
+                h24 = h % 12 + (12 if ap == "pm" else 0)
+                forms = [f"{h}:{mi} {ap}", f"{h}:{mi}{ap}",
+                         f"{h:02d}:{mi}", f"{h24:02d}:{mi}", f"{h24}:{mi}"]
+                if mi == "00":
+                    forms += [f"{h} {ap}", f"{h}{ap}"]
+            else:
+                h, mi = int(m.group(4)), m.group(5)
+                h12 = h % 12 or 12
+                ap = "pm" if h >= 12 else "am"
+                forms = [f"{h}:{mi}", f"{h:02d}:{mi}", f"{h12}:{mi} {ap}",
+                         f"{h12}:{mi}{ap}"]
+                if mi == "00":
+                    forms += [f"{h12} {ap}", f"{h12}{ap}"]
+            add(m.group(0).strip(), forms)
+            rest = rest.replace(m.group(0), " ")
+        # a date in words: "5 March", "March 5th", "5th of March"
+        mons = ("january february march april may june july august "
+                "september october november december").split()
+        mpat = "|".join(mons + [m[:3] for m in mons] + ["sept"])
+        for m in re.finditer(
+                r"(?i)\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(" + mpat
+                + r")\b|(" + mpat + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b)",
+                rest):
+            day = int(m.group(1) or m.group(4))
+            mon = (m.group(2) or m.group(3)).lower()
+            full = next((x for x in mons if x.startswith(mon[:3])), mon)
+            M, a = full.capitalize(), full[:3].capitalize()
+            add(m.group(0).strip(), [f"{day} {M}", f"{M} {day}",
+                                     f"{day} {a}", f"{a} {day}",
+                                     f"{day}th {M}", f"{M} {day}th",
+                                     f"{day}st {M}", f"{M} {day}st",
+                                     f"{day}nd {M}", f"{M} {day}nd",
+                                     f"{day}rd {M}", f"{M} {day}rd"])
+            rest = rest.replace(m.group(0), " ")
+        for n in re.findall(r"(?<![\w])\d[\w,.:/-]*", rest):
+            n = n.rstrip(".,")
+            add(n, [n])
         for nm in re.findall(
                 r"\b(?:to|as|with|from)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)",
                 ask or ""):
@@ -6704,6 +6748,15 @@ class Solus:
                      f"{mon[:3]} {d.day}", d.strftime("%d/%m"),
                      d.strftime("%d-%m"), d.isoformat()]
             add(wd + " (" + d.isoformat() + ")", forms)
+        # a value the ask seems to name but none of the above can read
+        # ("change the title to better prices") is not asserted, and the
+        # record says so instead of skipping it silently
+        self._value_note = ""
+        if not out and re.search(
+                r"(?i)\b(?:change|set|replace|rename|turn|update)\b[^.?!]{0,60}"
+                r"\b(?:to|with|into)\s+(?!be\b|make\b|more\b|less\b|"
+                r"the\s+(?:top|end|bottom)\b)\S+", ask or ""):
+            self._value_note = "value not checkable"
         return out
 
     def _inline_artefacts(self) -> list:
@@ -6797,6 +6850,8 @@ class Solus:
             for label, forms in self._asked_values(text, orig):
                 if not any(f.lower() in lownew for f in forms):
                     missing.append(label)
+            if getattr(self, "_value_note", ""):
+                edit["why"] += ", " + self._value_note
         if new and new != orig.strip() and not missing:
             reply = new
             edit["why"] += ", edited inline against the stored text"

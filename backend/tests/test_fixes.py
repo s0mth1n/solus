@@ -15678,3 +15678,49 @@ def test_reg262_an_unrelated_ask_after_a_failed_revision_is_a_new_task(tmp_path)
     rows = [r["detail"] for r in app.store.audit_list(40)]
     assert any("route=new task from this ask" in d for d in rows), rows
     assert not any("gate_letter" in d and "of=" in d for d in rows), rows
+
+
+def _deliver_copy_case(tmp_path, change):
+    """Drive the real _deliver for a copied-for-edit task whose worker
+    returns the copy, changed or not. Returns the texts sent by _deliver."""
+    app, srv, src, started = _copy_app(tmp_path)
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    tid = started[0][0]
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{tid}",
+                        "market-revised.pdf")
+    if change:
+        open(copy, "wb").write(b"%PDF-1.4 changed heading")
+    n = len(app.tg.sent)
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "Changed the heading in market-revised.pdf.",
+                      "files": [copy]}))
+    sent = [str(b) for k, b in app.tg.sent[n:] if k == "text"]
+    srv.stop()
+    return sent
+
+
+def test_deliver_says_differently_for_an_unchanged_and_a_changed_copy(tmp_path):
+    same = _deliver_copy_case(tmp_path / "a", False) if (tmp_path / "a").mkdir() is None else []
+    diff = _deliver_copy_case(tmp_path / "b", True) if (tmp_path / "b").mkdir() is None else []
+    assert any("identical to the original" in t for t in same), same
+    assert not any("identical to the original" in t for t in diff), diff
+    assert same != diff
+
+
+def test_asked_values_read_times_and_dates_in_words(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    srv.stop()
+    f = app._asked_values
+    forms = lambda ask: [x for _l, fs in f(ask, "old text") for x in fs]
+    assert "15:00" in forms("move the meeting to 3pm")
+    assert "3:30 pm" in forms("change the time to 3:30 pm")
+    assert "3:30 PM".lower() in [x.lower() for x in forms("set it to 15:30")]
+    assert "5 March" in forms("change the date to March 5th")
+    assert "March 5" in forms("change the date to 5th of March")
+    assert [l for l, _ in f('rename it to "Q3 plan"', "old")] == ["Q3 plan"]
+    # a form it cannot read is recorded, never skipped silently
+    f("change the title to better prices", "old")
+    assert app._value_note == "value not checkable"
+    f("change the date to March 5th", "old")
+    assert app._value_note == ""
