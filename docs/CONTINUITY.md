@@ -55,3 +55,11 @@ Two commits (the clock instant, the computed zone conversion) carried ids I allo
 ## Run-level facts live in one object
 
 A tool context is per worker turn. Facts a later turn must see go in `solus/runstate.py`, keyed by task, which the context references. Stage 1 holds only the page-text map and the search and fetch counts. The turn's own configuration and one call's working set stay on the context. A name added because it is convenient is not run state.
+
+## A late answer is marked, never dropped
+
+A front reply whose message a later answer has overtaken opens with one sentence naming the earlier message it answers (REG-153, main's order of 2026-12-10: mark it, always). The record of which message was last answered is kept at the one place a final reply leaves, not at each send site, so a new send site cannot bypass it. Do not add a judgement that compares the two answers to decide whether the late one is redundant.
+
+## The register is not in this repo
+
+docs/parity-register is not a branch or a file in s0mth1n/solus, so an id cannot be read from it here. Ids handed over by main are used as given; anything I name myself uses B-<n> until the register assigns it.

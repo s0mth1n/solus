@@ -9169,3 +9169,34 @@ def test_run_state_is_one_object_keyed_by_task(tmp_path):
     _ = runstate.for_ctx(d)
     d.task_id = tid
     assert runstate.for_ctx(d).get("probe") == {"x": 1}
+
+
+def test_a_reply_that_a_later_answer_overtook_is_marked():
+    """REG-153, the AR6 timeline: turn one answered 418.6s in, 97 seconds
+    after turn two had been acknowledged, in the same second as turn two's
+    file. The reader got two answers and nothing saying which ask the first
+    belonged to, so a late answer read as the answer to the question being
+    asked now. It is never dropped - it is marked."""
+    a = object.__new__(Solus)
+    a._last_answered_mid = 0
+    a.trace = lambda *args, **kw: None
+    a._tt = lambda: ({}, {1: "find flights pune to delhi as a pdf",
+                           2: "and what about tomorrow"})
+    # nothing answered yet: no marker
+    assert a._late_reply_marked("Here are the flights.", 1) == \
+        "Here are the flights."
+    # turn two answered first, then turn one finishes: marked, never dropped
+    a._note_answered(2)
+    out = a._late_reply_marked("Here are the flights.", 1)
+    assert out.endswith("Here are the flights."), out
+    assert out.startswith("This answers your earlier message"), out
+    assert "pune to delhi" in out, out
+    # the turn that is current is never marked
+    assert a._late_reply_marked("Tomorrow is cheaper.", 2) == \
+        "Tomorrow is cheaper."
+    # a marker never repeats on the same reply and the record only moves up
+    a._note_answered(1)
+    assert a._last_answered_mid == 2
+    a._note_answered(5)
+    assert a._last_answered_mid == 5
+    assert a._late_reply_marked("x", 2).startswith("This answers")

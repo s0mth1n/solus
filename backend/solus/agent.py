@@ -7676,6 +7676,41 @@ class Solus:
             self.store.kv_set("pending_msgs", json.dumps(d))
         return d
 
+    def _late_reply_marked(self, reply: str, reply_to) -> str:
+        """Mark a reply that answers a message another answer has overtaken.
+
+        A turn can finish long after the next message was answered (live
+        12-10, AR6: turn one answered 418.6s in, 97 seconds after turn two
+        had been acknowledged), and an unmarked late answer reads as the
+        answer to the question he is asking now. It is never dropped: a
+        redundant marked answer costs one line, an unmarked one costs him a
+        wrong belief about what it belongs to (main, 2026-12-10)."""
+        last = getattr(self, "_last_answered_mid", None)
+        try:
+            if not last or not reply_to or int(last) <= int(reply_to):
+                return reply
+        except (TypeError, ValueError):
+            return reply
+        try:
+            txt = re.sub(r"\s+", " ", (self._tt()[1].get(reply_to) or "")).strip()
+        except Exception:
+            txt = ""
+        txt = txt[:70].rstrip()
+        line = ("This answers your earlier message"
+                + (f' about "{txt}"' if txt else "") + ".")
+        self.trace("late_reply_marked", msg=reply_to, last=last)
+        return line + "\n\n" + reply
+
+    def _note_answered(self, reply_to) -> None:
+        """Record which message this reply answered, so a later turn can tell
+        it has overtaken an earlier one."""
+        try:
+            mid = int(reply_to or 0)
+        except (TypeError, ValueError):
+            return
+        if mid > int(getattr(self, "_last_answered_mid", 0) or 0):
+            self._last_answered_mid = mid
+
     async def _front_turn(self, text: str, photo_id: str | None = None,
                           reply_to: int | None = None,
                           _queue: bool = True) -> None:
@@ -8452,8 +8487,10 @@ class Solus:
             if reply:
                 if reply_to:
                     self._acted.add(reply_to)
+                reply = self._late_reply_marked(reply, reply_to)
                 if not await self._speak_reply(reply, reply_to):
                     await self.tg.send(reply, reply_to=reply_to)
+                self._note_answered(reply_to)
             elif reply_to and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
                     and reply_to not in self._cancelled_msgs \
