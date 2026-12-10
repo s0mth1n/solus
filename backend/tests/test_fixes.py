@@ -10083,6 +10083,9 @@ def test_a_build_may_replace_a_worse_one_but_never_a_better_one(tmp_path):
                                ctx))
     assert worse.startswith("error: nothing was replaced"), worse
     assert "holding 2 flights" in worse, worse
+    # and the document's own state is exactly what it was: a refused build
+    # must not clear the rows the kept document is described from
+    assert len(json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))) == 2
     # the good direction still works: a better build replaces
     better = run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
                                         "filename": "f", "sources": [url],

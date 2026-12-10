@@ -3496,6 +3496,20 @@ def _pdf(args, ctx, app):
                     + _prev + "). Sending the same content as prose does not "
                     "fix it: fix the rows and send them with kind=table, or "
                     "leave the table out and answer in words.")
+    # the row state a refused rebuild would otherwise overwrite: accepting
+    # the rows writes the document's state as it goes, so a build that is
+    # then refused for holding fewer rows must put back what the document
+    # had. Without this the refusal left the task with no rows at all, and
+    # the result stored afterwards described a document that no longer
+    # existed (live 12-10)
+    _state_keys = ("doc_rows", "doc_cite", "rows_rejected", "rows_contract")
+    _before = {}
+    for _k in _state_keys:
+        try:
+            _before[_k] = ctx.store.kv_get(
+                f"{_k}:{getattr(ctx, 'task_id', '')}")
+        except Exception:
+            _before[_k] = None
     _state = _doc_rows_state(
         ctx, args.get("body") or "", list(args.get("sources") or []),
         date=args.get("date") or "", rows=args.get("rows"))
@@ -3549,6 +3563,16 @@ def _pdf(args, ctx, app):
     except Exception:
         _prev_build = {}
     if _prev_build and _new_rows < int(_prev_build.get("rows") or 0):
+        # put the document's own state back: the refusal is about this call,
+        # never about what the task already holds
+        for _k in _state_keys:
+            try:
+                if _before.get(_k) is None:
+                    continue
+                ctx.store.kv_set(f"{_k}:{getattr(ctx, 'task_id', '')}",
+                                 _before[_k])
+            except Exception:
+                pass
         try:
             ctx.trace("build_refused", id=getattr(ctx, "task_id", None),
                       rows=_new_rows, current_rows=int(_prev_build.get("rows")
