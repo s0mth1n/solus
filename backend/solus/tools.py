@@ -2591,15 +2591,47 @@ def _coverage_sentence(shown: int, read: int) -> str:
             "the page.")
 
 
-def _page_claim_sentence(ctx, acc) -> str:
-    """What the page says about itself, and what this run read from it, both
-    attributed and kept apart.
+def _drop_split(ctx, gap: int) -> tuple:
+    """(refused by a rule, the rest) for the rows this run read and the
+    document does not carry.
 
-    "23 flights found" is a string the site prints, not a count of rows, so it
-    is never subtracted from the rows read and the difference is never called
-    a number of missing flights. Whether the run can claim completeness
-    depends on what the page did when it was asked for more: the control is
-    gone or the list stopped growing, or it did not (main 12-10, AR32)."""
+    The refused count is the record the per-row checks write. Whatever is
+    left over is the model's own choice of rows, which has no rule behind it,
+    so it is the one the coverage line has to name in words rather than
+    attribute (main 12-10)."""
+    n = 0
+    tid = getattr(ctx, "task_id", None)
+    store = getattr(ctx, "store", None)
+    if tid and store is not None:
+        try:
+            recs = json.loads(store.kv_get(f"rows_rejected:{tid}") or "[]")
+        except Exception:
+            recs = []
+        for rec in recs or []:
+            if isinstance(rec, dict) \
+                    and str(rec.get("field") or "") != "source":
+                n += 1
+    n = min(n, gap)
+    return n, gap - n
+
+
+def _page_claim_sentence(ctx, acc) -> str:
+    """The coverage line: three counts and one reason, on one line.
+
+    What the page says about itself, what this run read from it, and what the
+    document is giving him, with any drop named. The page's own figure is a
+    string the site prints, so it is quoted as the page's and never
+    subtracted from the rows read (AR32).
+
+    A drop is named by the rule that made it, never explained - "refused by
+    the row checks" and not "the page does not show them", because a row the
+    page does show can still fail a check, and a false sentence is the worst
+    thing to print on a document he asked for. The model's
+    own row choice is the only drop with no rule behind it, so it is the one
+    said in words. Nothing is said about a drop when nothing was dropped -
+    "0 dropped" is a sentence that appears when there is nothing to say, and
+    that is how a guard becomes noise and gets removed later. A caveat that
+    applies to every row rather than some leads (main 12-10)."""
     if not acc:
         return ""
     from . import pageparse
@@ -2614,11 +2646,8 @@ def _page_claim_sentence(ctx, acc) -> str:
     if not pages:
         return ""
     _sha, res = pages[0]
-    if not res.claimed or not res.claimed_text:
-        return ""
     read = len(res.rows)
-    said = (f'The page states "{res.claimed_text}", and this run read {read} '
-            f"flight{'s' if read != 1 else ''} from it.")
+    giving = len(acc)
     meta = {}
     try:
         meta = json.loads(getattr(ctx, "store", None).kv_get(
@@ -2626,10 +2655,10 @@ def _page_claim_sentence(ctx, acc) -> str:
             else {}
     except Exception:
         meta = {}
-    # the record the store point wrote when the page was read: the run's
-    # own account of the read, and the page's own account of its size. The
-    # coverage sentence is decided from these, never from what the caller
-    # passed (12-10, REG-197)
+    # the record the store point wrote when the page was read: the run's own
+    # account of the read, and the page's own account of its size. The
+    # coverage line is decided from these, never from what the caller passed
+    # (12-10, REG-197)
     stated = meta.get("stated_rows")
     if stated is not None:
         try:
@@ -2642,27 +2671,35 @@ def _page_claim_sentence(ctx, acc) -> str:
             ctx.store.kv_set(f"page_meta:{_sha}", json.dumps(meta)[:4000])
     except Exception:
         pass
-    if meta:
+    parts = []
+    if meta.get("control_left"):
         n = int(meta.get("expansions") or 0)
-        if meta.get("control_left"):
-            said += (" The page still offered to load more after "
-                     f"{n} load{'s' if n != 1 else ''}, so flights may be "
-                     "missing from this document.")
-        elif meta.get("stopped"):
-            said += (" The list stopped growing, so the page offered no more "
-                     "flights to read.")
-        else:
-            # AR32 stands: the count the page prints about itself is a
-            # string the site writes, never a count of rows, so it is never
-            # subtracted from the rows read and the difference is never
-            # called a number of missing flights. What the record adds is
-            # that the coverage claim is now decided from a record that
-            # always exists (REG-197)
-            said += " The page offered no more flights to load."
+        parts.append("Flights may be missing from this document: the page "
+                     "still offered to load more after "
+                     f"{n} load{'s' if n != 1 else ''}.")
+    said = ""
+    if res.claimed and res.claimed_text:
+        said = f'The page states "{res.claimed_text}", and '
+    said += f"this run read {read} flight{'s' if read != 1 else ''}"
+    gap = max(0, read - giving)
+    if not gap:
+        said += (" and the document carries all of them." if read != 1
+                 else " and the document carries it.")
     else:
-        said += " The page may hold more than this run read."
+        n_rej, _choice = _drop_split(ctx, gap)
+        if n_rej and n_rej >= gap:
+            said += (f" and the document carries {giving}: {n_rej} refused "
+                     "by the row checks.")
+        elif n_rej:
+            said += (f" and the document carries {giving}: {n_rej} refused "
+                     "by the row checks, and the run chose the rest.")
+        else:
+            said += (f" and the document carries {giving} of them, the rows "
+                     "the run chose.")
+    parts.append(said)
+    out = " ".join(parts)
     from .rows import register_ok
-    return said if register_ok(said) else ""
+    return out if register_ok(out) else ""
 
 
 def _missing_flights_note(acc, ctx) -> str:
@@ -4316,7 +4353,9 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                    if str(n or "").strip()]
         _cov = _coverage(acc, ctx)
         _covsay = _coverage_sentence(*_cov)
-        if _covsay:
+        # the coverage line owns the counts; this is the fallback for a
+        # document whose page could not be parsed, where it cannot speak
+        if _covsay and not any("this run read" in n for n in _covers):
             _covers = _covers + [_covsay]
         _record = [n for n in (_left_out_note(_rejrec, acc, _ask_phrase(ctx)),)
                    if str(n or "").strip()]

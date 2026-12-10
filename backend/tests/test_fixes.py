@@ -12204,7 +12204,10 @@ def test_a_document_says_what_it_covers_in_its_title(tmp_path, monkeypatch):
          "arr": "09:20", "fare": "7,4oo", "source": url,
          "span": "6E 303 07:10 09:20 Rs 7,4oo"}]}, ctx))
     assert "2 of 3 flights read from the page" in seen["title"], seen["title"]
-    assert "covers 2 of the 3 flights read from the page" in seen["body"], \
+    # one count sentence, not two: the coverage line carries the three
+    # counts and the drop, where a separate "covers 2 of the 3" sentence
+    # used to restate two of them (12-10)
+    assert "this run read 3 flights and the document carries 2" in seen["body"], \
         seen["body"]
     rec = json.loads(ctx.store.kv_get(f"doc_cover:{tid}") or "{}")
     assert rec.get("shown") == 2 and rec.get("read") == 3, rec
@@ -12807,7 +12810,11 @@ def test_a_page_that_claims_more_than_it_draws_is_reported_as_its_claim(tmp_path
     ctx.store.kv_set(f"page_meta:{sha}", json.dumps(
         {"expansions": 2, "control_left": False, "stopped": False}))
     said3 = tools._page_claim_sentence(ctx, acc)
-    assert "offered no more flights to load" in said3, said3
+    # the caveat is for a page that offered more and was not exhausted; a
+    # page that offered no more says nothing about it, because the counts
+    # already say what he is getting (12-10, the coverage line)
+    assert "may be missing" not in said3, said3
+    assert "this run read 2 flights" in said3, said3
 
 
 def test_a_page_offering_more_rows_is_asked_before_coverage_is_complete():
@@ -13342,7 +13349,93 @@ def test_coverage_is_decided_from_the_record_not_guessed(tmp_path):
     # and the coverage claim comes from the record that now always exists,
     # not from the "may hold more" guess an absent record forced
     assert "may hold more than this run read" not in said, said
-    assert "offered no more flights to load" in said, said
+    # the third count, and the drop named: the model chose the one row, so
+    # the line says so rather than attributing it to a rule
+    assert "the document carries 1 of them, the rows the run chose" in said, said
+
+
+def test_the_coverage_line_says_nothing_about_a_drop_when_nothing_was_dropped(tmp_path):
+    """No drop, no drop talk.
+
+    Every row the run read is in the document, so the line states the counts
+    and stops: no "0 dropped", no zero in a count. A sentence that appears
+    when there is nothing to say is how a guard becomes noise and is removed
+    later (main 12-10).
+    """
+    from solus import tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 1
+    page = ("IndiGo 6E 2375 07:40 09:55 Rs 4,999\n"
+            "AI 1838 08:45 11:10 Rs 5,400\n( 23 flights found )")
+    tools._page_text_put(ctx, "https://ixigo.test/f", page)
+
+    class _Row:
+        source_url = "https://ixigo.test/f"
+
+        def __init__(self, f):
+            self.flight = f
+
+    said = tools._page_claim_sentence(
+        ctx, [_Row("6E2375"), _Row("AI1838")])
+    srv.stop()
+    assert "carries all of them" in said, said
+    assert "0" not in said, said
+    assert "refused" not in said and "chose" not in said, said
+    # and it stays one line: a caveat that covers every row is the only
+    # thing allowed in front of it
+    assert said.count(".") <= 2, said
+    assert len(said) <= 220, said
+
+
+def test_the_coverage_line_names_a_rule_drop_as_a_rule(tmp_path):
+    """A row the page does not show is refused by a rule, and the line names
+    the rule rather than saying the run chose."""
+    from solus import tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 1
+    page = ("IndiGo 6E 2375 07:40 09:55 Rs 4,999\n"
+            "AI 1838 08:45 11:10 Rs 5,400\n( 23 flights found )")
+    tools._page_text_put(ctx, "https://ixigo.test/f", page)
+    ctx.store.kv_set("rows_rejected:1", json.dumps(
+        [{"row": 2, "flight": "AI1838", "field": "fare",
+          "why": ["the fare cell holds two values"]}]))
+
+    class _Row:
+        source_url = "https://ixigo.test/f"
+        flight = "6E2375"
+
+    said = tools._page_claim_sentence(ctx, [_Row()])
+    srv.stop()
+    assert "1 refused by the row checks" in said, said
+    assert "chose" not in said, said
+
+
+def test_the_coverage_line_leads_with_a_caveat_that_covers_every_row(tmp_path):
+    """A page that still offered more after every load leaves the whole
+    document short, so that is said first, before the counts."""
+    from solus import tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 1
+    page = ("IndiGo 6E 2375 07:40 09:55 Rs 4,999\n( 23 flights found )")
+    sha = tools._page_text_put(ctx, "https://ixigo.test/f", page)
+    ctx.store.kv_set(f"page_meta:{sha}", json.dumps(
+        {"expansions": 1, "control_left": True, "stopped": False,
+         "route": "fetch", "stated_rows": 23}))
+
+    class _Row:
+        source_url = "https://ixigo.test/f"
+        flight = "6E2375"
+
+    said = tools._page_claim_sentence(ctx, [_Row()])
+    srv.stop()
+    assert said.startswith("Flights may be missing from this document"), said
+    assert "after 1 load." in said, said
 
 
 def test_the_models_row_choice_is_recorded(tmp_path):

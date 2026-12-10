@@ -874,7 +874,13 @@ def test_burst_texts_merge(tmp_path):
         if app._burst_task:
             app._burst_task.cancel()
         await app._flush_burst(0)
-        await asyncio.sleep(0.1)
+        # wait for the turn the flush started instead of sleeping a fixed
+        # 0.1s: on a loaded box the sleep expired first and the assertions
+        # read empty lists (flaked in a -n 8 run on 12-10, never alone)
+        for _ in range(500):
+            if app.tg.sent and srv.requests:
+                break
+            await asyncio.sleep(0.01)
     run(go())
     texts = [t for k, t in app.tg.sent if k == "text"]
     assert texts == ["got both"]
