@@ -56,6 +56,13 @@ REASONING_BATCH_SECONDS = 0.3
 _MULTI_ASK = re.compile(
     r"(?i)\b(files|each|both|all|every|several|multiple|also|another|"
     r"second|two|three|separate)\b")
+# words that ask for a NEW thing rather than a change to one that exists
+_NEW_ARTEFACT = re.compile(
+    r"(?i)\b(?:fresh|from scratch|start over|another (?:one|version)|"
+    r"a new (?:one|version|document|critique|report)|"
+    r"new\s+\w+\s+(?:page|site|topic)|"
+    r"new\s+(?:page|site|document|critique|report|version|product|topic))\b")
+
 _NEW_FILE_ASK = re.compile(
     r"(?i)\b(make|create|write|build|generate|save)\s+(?:me\s+)?(?:a|an|the)?\s*"
     r"(?:\w+\s+){0,3}(?:file|document|doc|note|txt)\b")
@@ -6130,6 +6137,63 @@ class Solus:
         self._react_pick(msg_id, group)
         return True
 
+    def _edit_target(self, text: str):
+        """The delivered artefact this ask changes, as (row, path).
+
+        REG-253: routing used to depend on a verb list, so "make the
+        critique less harsh" went out as a brand new task with the bare ask
+        as its brief, and "change the heading in the critique" routed
+        nowhere at all and was answered from the front's own text - a claim
+        that the work was done with no file behind it. The trigger is the
+        artefact: an ask that refers back to something this app delivered is
+        an edit to that file, whatever verb it uses (main 12-10).
+        """
+        if not text or not isinstance(text, str):
+            return None
+        if _NEW_FILE_ASK.search(text) and not _REFERS_BACK.search(text):
+            return None        # a new request that happens to share words
+        if _NEW_ARTEFACT.search(text) and not _REFERS_BACK.search(text):
+            # "a fresh critique of X" shares every word with the old task and
+            # is still a new ask: the word for a new thing is the tell
+            return None
+        # a running task the ask refers to is a steer, not an edit of a
+        # delivered file: that path keeps it
+        try:
+            for t in self.store.running_tasks():
+                if _topic_overlap(text, t) >= 1 or (
+                        _named(text) and _subject_ok(text, t)):
+                    return None
+        except Exception:
+            pass
+        named = [m.lower() for m in _FILENAME.findall(text)]
+        try:
+            rows = self.store.db.execute(
+                "SELECT id, title, brief, files FROM tasks "
+                "WHERE status='done' AND files IS NOT NULL "
+                "ORDER BY id DESC LIMIT 20").fetchall()
+        except Exception:
+            return None
+        for r in rows:
+            try:
+                files = [f for f in json.loads(r["files"] or "[]") if f]
+            except Exception:
+                files = []
+            if not files:
+                continue
+            hay = (f"{r['title']} {r['brief'] or ''} "
+                   + " ".join(os.path.basename(f) for f in files)).lower()
+            if named:
+                if all(n in hay for n in named):
+                    return r, files[0]
+                continue
+            if _REFERS_BACK.search(text) or _topic_overlap(text, r) >= 1:
+                # one distinctive word shared with the artefact is the
+                # reference; the rest of the ask is the change. Requiring
+                # every named word to be in the old task is what made
+                # "change the heading in the critique" route nowhere
+                return r, files[0]
+        return None
+
     async def _revise_finished(self, text: str, msg_id: int) -> bool:
         """'make the X comparison include prices' after X finished: rebuild
         that task with the change, on the same topic, as a new revision."""
@@ -6961,6 +7025,38 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="rule")
             self.trace("standing_rule_stored", id=rid, text=text[:60])
+            return True
+        _edit = self._edit_target(text) if isinstance(text, str) else None
+        if _edit:
+            # an ask that changes a delivered artefact goes to a worker with
+            # that file's path and the named change, and the front has no
+            # inline path for it at all: if the route fails the turn says so
+            # rather than answering from its own text (main 12-10)
+            _row, _path = _edit
+            mid = item.get("message_id")
+            brief = ("Edit this existing file in place: " + str(_path) + "\n"
+                     "Change only this, from the owner: "
+                     + text.strip() + "\n"
+                     "Do not rebuild the document and do not write a new "
+                     "one. Open that file, make the named change, save it, "
+                     "and report what changed. Everything else in it stays "
+                     "as it is.")
+            _title = (_row["title"] if str(_row["title"]).endswith("(revised)")
+                      else str(_row["title"])[:50] + " (revised)")
+            try:
+                await self.delegate(_title, brief, origin=mid)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self._react_pick(mid, reacts.work_group(_title))
+                self.trace("artefact_edit_routed", of=_row["id"],
+                           file=os.path.basename(str(_path))[:40])
+            except Exception as e:  # noqa: BLE001
+                self.trace("artefact_edit_failed", error=str(e)[:80])
+                out = ("I could not start that edit just now, so nothing has "
+                       "been changed. Say it again and I will try once more.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="edit_failed")
             return True
         _pm = _PLAN_STMT.match(text or "") if isinstance(text, str) else None
         if _pm:

@@ -14551,3 +14551,57 @@ def test_the_sentences_he_reads_speak_as_me_in_all_three_places(tmp_path):
             "{source} is not a source I read"), lookup.MISATTRIBUTED_PLAIN
     finally:
         srv.stop()
+
+
+def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_path):
+    """REG-253, the routing condition, built as turns.
+
+    Two faces of one fault. Inline, the front answered a change to a
+    delivered document from its own text ("I have rewritten the critique as
+    you asked") with no file touched, because the revision route depended on
+    a verb list and a topic-overlap threshold and these asks failed both.
+    Delegated, the brief said "rebuild this same deliverable", so the worker
+    rebuilt from the brief and called the rebuild the work. The trigger is
+    now the artefact: an ask that refers back to something this app
+    delivered is an edit to that file, and the brief names the path and the
+    one named change and says edit in place.
+    """
+    edits = ["make the critique less harsh",
+             "update the critique document to be less harsh",
+             "change the heading in the critique to be more prominent",
+             "add a date field to the critique",
+             "fix the tone of the critique"]
+    news = ["critique the new pricing page for me",
+            "make me a fresh critique of the launch doc"]
+
+    for text in edits + news:
+        app, srv = make_app(tmp_path, [{"content": "ok"}])
+        tid = app.store.task_create("Critique of the launch doc",
+                                    "critique the launch document",
+                                    origin_msg=1)
+        app.store.task_finish(tid, "done", "The critique is in critique.pdf",
+                              ["/tmp/critique.pdf"])
+        calls = []
+
+        async def fake_delegate(title, brief, origin=None, **kw):
+            calls.append((title, brief))
+            return tid + 1
+
+        app.delegate = fake_delegate
+        run(app.handle({"text": text, "message_id": 9}))
+        srv.stop()
+        sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+        if text in edits:
+            assert calls, f"not routed: {text!r} replied {sent!r}"
+            _title, brief = calls[0]
+            assert "/tmp/critique.pdf" in brief, brief
+            assert text in brief, brief
+            assert "in place" in brief and "Do not rebuild" in brief, brief
+            assert not sent.strip(), f"the front answered too: {sent!r}"
+        else:
+            # a new ask may still become a task - that is right - but never
+            # as an edit of the old file
+            assert not [c for c in calls
+                        if "/tmp/critique.pdf" in c[1]
+                        or "in place" in c[1]], \
+                f"a new ask was routed as an edit: {text!r} {calls}"
