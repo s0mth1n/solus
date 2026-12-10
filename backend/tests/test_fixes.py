@@ -6590,6 +6590,38 @@ def test_the_extraction_prompt_forbids_the_cue_and_the_merge(tmp_path):
     srv.stop()
 
 
+def test_a_correction_retires_the_row_it_replaces(tmp_path):
+    """REG-625 final half: the correction composed a dated row and inserted
+    it without retiring the row it corrected, so two contradictory facts for
+    one subject stayed live. Every read happened to pick the new one, which
+    is a coin flip, not a fix. Also the weekday swap used to carry the old
+    date with it: "monday 14 dec" became "tuesday 14 dec", a day that is a
+    Monday."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("my delhi flight is on monday 14 dec", None, 1)
+        await app._front_turn("actually my delhi flight moved to tuesday "
+                              "15 dec", None, 2)
+    run(go())
+    rows = [dict(r) for r in app.store.db.execute(
+        "SELECT id, text, superseded_by FROM memory")]
+    live = [r["text"] for r in rows if r["superseded_by"] is None]
+    assert len(live) == 1, live
+    assert "Tuesday 15 Dec 2026" in live[0], live
+    monday = [r for r in rows if "Monday 14 Dec" in r["text"]]
+    assert monday and all(r["superseded_by"] for r in monday), monday
+    assert not any("tuesday 14" in r["text"].lower() for r in rows), rows
+    assert app.store.take_date_conflict() is None
+    srv.stop()
+
+
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
     """REG-631: "check my gmail for the invoice from Priya" with no inbox
     connected raised a worker that searched the public web for his mail.

@@ -5781,6 +5781,7 @@ class Solus:
                     days[0], r["text"], count=1)
                 if fixed == r["text"]:
                     continue
+                fixed = self._swap_date(fixed, days[0], q)
                 _cands.append((len(_shared), r["id"], r["kind"], fixed))
             if not _cands:
                 return False
@@ -5887,6 +5888,26 @@ class Solus:
             if not out["changed"]:
                 out["ok"] = False
         return out
+
+    def _swap_date(self, row: str, day: str, q: str) -> str:
+        """A weekday word swap leaves the date it sat on: "monday 14 dec"
+        became "tuesday 14 dec", a day that is a Monday. Take the date from
+        his words when he gave one, else compute it for the weekday."""
+        m = re.match(r"(?i)^(.*\bis on\s+)[A-Za-z]+(.*)$", row or "")
+        if not m:
+            return row
+        d = re.search(r"(?i)\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+(jan|feb|mar|"
+                      r"apr|may|jun|jul|aug|sep|oct|nov|dec)", q or "")
+        if d:
+            # keep the year the row already carried: "15 Dec" without one
+            # is the unresolved shape that lets a loose row beat a dated
+            # one
+            y = re.search(r"\b(19|20)\d{2}\b", row or "")
+            year = y.group(0) if y else str(self._local_now().year)
+            when = f"{int(d.group(1))} {d.group(2).title()} {year}"
+        else:
+            when = _next_weekday_on(day, self._local_now().date())
+        return m.group(1) + day.title() + " " + when
 
     async def _forget_from_text(self, q: str) -> bool:
         """A forget he asked for in chat, applied through the same
@@ -23120,7 +23141,12 @@ def _subj_key(subject: str) -> str:
     different (research loop 12-09)."""
     t = re.sub(r"['\u2019]s\b", "", (subject or "").lower())
     words = [w for w in re.sub(r"[^a-z0-9]+", " ", t).split() if w]
-    while words and words[0] in ("the", "a", "an"):
+    # "my delhi flight" and "the delhi flight" are one subject: the article
+    # and the first-person possessive are how the same thing is spelled in
+    # his sentence and in the row the composer wrote, and treating them as
+    # different subjects left two contradictory rows both live (live 12-11:
+    # the Monday row was never retired by the Tuesday correction)
+    while words and words[0] in ("the", "a", "an", "my", "our"):
         words.pop(0)
     out = []
     for w in words:

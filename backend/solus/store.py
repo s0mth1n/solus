@@ -2298,7 +2298,9 @@ class Store:
                     " AND status!='tentative'", (int(old_id),))
                 self.db.commit()
                 self._date_conflict = {"old": old["text"],
-                                       "new": new["text"]}
+                                       "new": new["text"],
+                                       "old_id": int(old_id),
+                                       "new_id": int(new_id)}
                 self.audit_add("model", "date_conflict_asks",
                                f"old={old_id} new={new_id} "
                                f"{old['text'][:60]!r} vs {new['text'][:60]!r}")
@@ -2310,6 +2312,11 @@ class Store:
         self.db.commit()
         if cur.rowcount > 0:
             self.vault_fts_del("memory", str(int(old_id)))
+            _dc = getattr(self, "_date_conflict", None)
+            if _dc and _dc.get("old_id") == int(old_id):
+                # a properly dated statement has settled which day it is:
+                # asking now would ask about a fact the store resolved
+                self._date_conflict = None
         if cur.rowcount > 0 and old:
             try:
                 from . import vault
