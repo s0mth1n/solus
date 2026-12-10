@@ -2640,6 +2640,46 @@ def _rowval(r, key, default=None):
     return getattr(r, key, default)
 
 
+def _held_page_with_row(ctx, row, cited: str) -> str:
+    """The page this run already holds that carries this row's own line.
+
+    A row refused for citing the wrong page is not a bad row: its values are
+    on a page the run has open, and the repair is to re-cite it, not to drop
+    it and rebuild without it. One run refused the IndiGo rows for citing the
+    Air India page and the document came out with three of nine flights, with
+    nothing telling the worker where the rows actually were (live 12-10,
+    AR30). Read from the stored pages, never guessed."""
+    if not isinstance(row, dict):
+        return ""
+    span = str(row.get("span") or "").strip()
+    fl = str(row.get("flight") or "").strip()
+    want = str(row.get("fare") or "").replace(",", "").strip()
+    if not (span or fl):
+        return ""
+    skip = str(cited or "").rstrip("/").lower()
+    # every address this run read, in the order it read them: the run state
+    # first, then whatever the turn recorded, so a page fetched two turns
+    # ago still counts as held
+    urls = list(_fetched_urls(ctx))
+    for u in sorted(_seen_urls(ctx)):
+        if u not in urls:
+            urls.append(u)
+    for url in urls:
+        if str(url or "").rstrip("/").lower() == skip:
+            continue
+        try:
+            _sha, txt = _page_text_get(ctx, url)
+        except Exception:
+            txt = ""
+        if not txt:
+            continue
+        if span and span in txt:
+            return str(url)
+        if fl and fl in txt and (not want or want in txt.replace(",", "")):
+            return str(url)
+    return ""
+
+
 def _short_of_the_ask(acc, ctx, asks) -> str:
     """The flights the page offers inside the hour asked for, with fares,
     that this table does not carry.
@@ -3886,10 +3926,42 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         _one, _why = _rowsmod.accept(_raw, list(sources or []),
                                      span_text=_txt)
         if _one is None:
+            # a row refused for the page it cites, when another page this
+            # run holds carries the row's own line, says which one: the
+            # difference between "this row is wrong" and "it is wrong here,
+            # and here is where it is right" (live 12-10, AR30)
+            _hint = ""
+            if any(str(getattr(p, "check", "")) in ("evidence", "provenance")
+                   for p in (_why or [])):
+                _alt = _held_page_with_row(ctx, _raw, _src)
+                if _alt:
+                    _hint = (". Cite " + _alt + " instead: this row's line "
+                             "is on that page, which this run already read.")
+            if _hint:
+                try:
+                    ctx.trace("row_recite_hint", id=tid, page=_alt[:120])
+                except Exception:
+                    pass
+                _why = [_rowsmod.Problem(str(p) + _hint,
+                                         check=getattr(p, "check", "evidence"),
+                                         field=getattr(p, "field", "source"),
+                                         layer=getattr(p, "layer", ""))
+                        for p in (_why or [])]
             rej.append((_raw, _why))
         else:
             acc.append(_one)
     _rejrec = _rejection_records(raws, rej, ctx=ctx)
+    # the fix a worker acts on carries the same repair as the reason: a row
+    # whose line is on a page this run holds is re-cited, not dropped
+    for _rec in _rejrec or []:
+        if not isinstance(_rec, dict):
+            continue
+        if any(" Cite http" in str(w) for w in (_rec.get("why") or [])):
+            _f = str(_rec.get("fix") or "").rstrip()
+            _add = ("or re-cite this row to the page named in the reason, "
+                    "which this run already read")
+            if "re-cite" not in _f:
+                _rec["fix"] = (f"{_f}, {_add}" if _f else _add.capitalize())
     if _rejrec:
         # every rejected row and the reason, on the run: a rejection that
         # leaves no trace cannot be fixed and cannot be audited

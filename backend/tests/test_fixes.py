@@ -10172,6 +10172,37 @@ def test_a_denominator_comes_from_the_parse_not_a_sweep_of_the_page(tmp_path):
                   "page.")
 
 
+def test_a_row_refused_for_its_page_names_the_page_that_carries_it(tmp_path):
+    """AR30: nine morning direct flights were across the two pages the run
+    held and the document had three. The rejections were right - an IndiGo row
+    cited to the Air India page - but they named no page, so the worker rebuilt
+    without the rows instead of re-citing them. A refusal now says where the
+    row is right, in the reason and in the fix."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi at 08:00 as a pdf")
+    ctx.task_id = tid
+    ai, ind = "https://x.test/ai", "https://x.test/indigo"
+    tools._page_text_put(ctx, ai, "AI 1838 08:45 10:55 \u20b98,632")
+    tools._page_text_put(ctx, ind, "6E 2375 07:25 09:35 \u20b97,265")
+    tools._fetched_add(ctx, ai)
+    tools._fetched_add(ctx, ind)
+    out = run(tools.run_tool("pdf", {
+        "kind": "table", "title": "Flights", "filename": "f",
+        "sources": [ai, ind],
+        "rows": [{"flight": "6E 2375", "airline": "IndiGo", "dep": "07:25",
+                  "arr": "09:35", "fare": "7,265", "source": ai,
+                  "span": "6E 2375 07:25 09:35 \u20b97,265"}]}, ctx))
+    assert out.startswith("error: "), out
+    rec = json.loads(ctx.store.kv_get(f"rows_rejected:{tid}") or "[]")
+    assert rec, "the row left no record"
+    blob = json.dumps(rec)
+    assert ind in blob, blob
+    assert "Cite " + ind in blob, blob
+    assert "re-cite this row" in rec[0].get("fix", ""), rec[0]
+
+
 def test_a_reply_names_only_the_columns_the_document_draws(tmp_path):
     """AR30: the reply he read described the delivered file's columns as
     including Aircraft Type and named an Airbus A320neo, over a page with no
