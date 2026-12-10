@@ -454,9 +454,15 @@ class Row:
         # no page behind it and the airline name taken from the flight code
         # are the same fact about different cells, and the next one of these
         # is a name in this set rather than a third flag (live 12-10)
-        self.derived = set(str(f) for f in (derived or ()))
+        # a LIST in insertion order, not a set: checked_close joins these
+        # names into a sentence the reader sees, and set iteration order
+        # follows the per-process hash seed, so the same rows built twice
+        # printed "The fare and the airline name are not." or the reverse
+        # (live 12-11: the price document was green in 9 of 12 isolated
+        # runs and red in 3, always on the same assertion)
+        self.derived = list(dict.fromkeys(str(f) for f in (derived or ())))
         if unattributed or (self.fare is not None and not self.fare_source):
-            self.derived.add("fare")
+            self._mark_derived("fare")
         # the contiguous source text this whole row was read from, quoted
         # verbatim. One span for the row, not one per field: with a span per
         # field a departure time and a flight number can each be verified
@@ -497,6 +503,15 @@ class Row:
         self.derived_basis = {str(k): str(v)
                               for k, v in (derived_basis or {}).items()}
 
+    def _mark_derived(self, name: str) -> None:
+        """One cell marked derived, once, in the order it was marked."""
+        if name not in self.derived:
+            self.derived.append(name)
+
+    def _unmark_derived(self, name: str) -> None:
+        if name in self.derived:
+            self.derived.remove(name)
+
     @property
     def unattributed(self):
         """The fare's own name for its derived state: a fare with no page
@@ -507,9 +522,9 @@ class Row:
     @unattributed.setter
     def unattributed(self, value):
         if value:
-            self.derived.add("fare")
+            self._mark_derived("fare")
         else:
-            self.derived.discard("fare")
+            self._unmark_derived("fare")
 
     @property
     def duration(self):
@@ -551,9 +566,9 @@ class Row:
                 r.fare = _paise(f)       # a caller handed rupees
         if r.fare is None and f not in (None, ""):
             r.fare = None
-        r.derived = set(str(f) for f in (d.get("derived") or ()))
+        r.derived = list(dict.fromkeys(str(f) for f in (d.get("derived") or ())))
         if d.get("unattributed") or (r.fare is not None and not r.fare_source):
-            r.derived.add("fare")
+            r._mark_derived("fare")
         return r
 
     def to_dict(self):
@@ -1340,6 +1355,9 @@ def checked_close(rows, set_checked=False):
         for f in getattr(r, "derived", ()) or ():
             if f not in derived:
                 derived.append(f)
+    # the belt to the list above: even if a caller hands us a set, the
+    # sentence a reader sees is in a fixed order, never a hash order
+    derived.sort()
     stripped = set()
     for r in rows or []:
         stripped |= set((getattr(r, "stripped", None) or {}).keys())

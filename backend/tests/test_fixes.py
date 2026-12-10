@@ -10269,7 +10269,7 @@ def test_an_airline_name_taken_from_the_code_says_so(tmp_path):
                "span": "6E 2375 07:25 09:35 Rs 6,965", "source": url}])
     held = [R.Row.from_dict(r)
             for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
-    assert held and held[0].derived == {"airline"}, held
+    assert held and set(held[0].derived) == {"airline"}, held
     cells = R._cell_values(held[0])
     # the mark names the code it was derived from: a mark that reads the same
     # on every row says nothing about this run
@@ -10301,7 +10301,7 @@ def test_an_airline_name_the_page_states_is_read_not_derived(tmp_path):
                "source": url}])
     held = [R.Row.from_dict(r)
             for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
-    assert held and held[0].derived == set(), held
+    assert held and set(held[0].derived) == set(), held
     assert R._cell_values(held[0])["airline"] == "IndiGo"
     assert R.checked_close(held) == ("Everything above is checked against "
                                      "the pages it cites.")
@@ -10328,7 +10328,7 @@ def test_the_fare_and_the_airline_are_one_kind_of_fact(tmp_path):
     from solus.rows import Row, checked_close
     r = Row(dep=445, arr=575, flight="6E 2375", airline="IndiGo",
             fare=None, derived=["airline"])
-    r.derived.add("fare")
+    r.unattributed = True      # the setter marks the same cell derived
     r.fare = 696500
     assert r.unattributed is True
     close = checked_close([r])
@@ -10336,7 +10336,7 @@ def test_the_fare_and_the_airline_are_one_kind_of_fact(tmp_path):
     assert "the fare" in close.lower() and "airline name" in close, close
     # and the old spelling still answers for the fare alone
     only_fare = Row(dep=445, arr=575, flight="6E 2375", fare=696500)
-    assert only_fare.derived == {"fare"}
+    assert set(only_fare.derived) == {"fare"}
     assert "The fare is not." in checked_close([only_fare])
 
 
@@ -10785,7 +10785,55 @@ def test_a_page_with_two_prices_says_so_on_the_page(tmp_path):
     # the row keeps its own value: the note says what the page saw, it does
     # not choose
     assert "Rs 9,728" in body, body
-    assert "cited. The fare" in body, body
+    # the order of the two names in this sentence used to depend on the
+    # process hash seed (derived was a set), so the document said "The
+    # fare and the airline name are not." or the reverse from run to run.
+    # It is now sorted at the source and pinned as one sentence.
+    assert ("cited. The airline name and the fare are not." in body), body
+
+
+_HASH_SEED_DOC = r"""
+import sys, tempfile, pathlib, subprocess
+sys.path.insert(0, "tests")
+from test_core import make_cfg, run
+from solus import tools
+from solus.store import Store
+tmp = pathlib.Path(tempfile.mkdtemp())
+ctx = tools.ToolContext(make_cfg(tmp, []), Store(str(tmp)))
+ctx.task_id = ctx.store.task_create("Flights Pune to Delhi",
+                                    "flights pune delhi at 08:00 as a pdf")
+url = "https://x.test/p"
+tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 \u20b99,728 \u20b99,128")
+run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
+    "filename": "f", "sources": [url],
+    "rows": [{"flight": "6E 2375", "airline": "IndiGo", "dep": "07:25",
+              "arr": "09:35", "fare": "9,728", "source": url,
+              "span": "6E 2375 07:25 09:35 \u20b99,728"}]}, ctx))
+print(subprocess.run(["pdftotext", ctx.files[-1], "-"],
+                     capture_output=True, text=True).stdout)
+"""
+
+
+def test_the_price_document_is_byte_identical_under_two_hash_seeds(tmp_path):
+    """The class pin (main 12-11): a sentence a reader sees must not depend
+    on a hash seed. The same rows, built in two processes with different
+    PYTHONHASHSEED values, have to come out byte-identical. Without this,
+    the next set iterated into a sentence reintroduces the coin flip
+    quietly - the price test was green in 9 of 12 isolated runs."""
+    import os
+    import subprocess
+    import sys
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    outs = []
+    for seed in ("0", "1"):
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        got = subprocess.run([sys.executable, "-c", _HASH_SEED_DOC],
+                             cwd=here, env=env, capture_output=True,
+                             text=True, timeout=180)
+        assert got.returncode == 0, got.stderr[-800:]
+        outs.append(got.stdout)
+    assert outs[0] == outs[1], (outs[0][-600:], outs[1][-600:])
+    assert "The airline name and the fare are not." in outs[0], outs[0][-600:]
 
 
 def test_a_figure_in_the_title_must_be_one_the_tool_holds(tmp_path):
@@ -11169,8 +11217,8 @@ def test_a_derivation_does_not_inherit_across_rows(tmp_path):
     held = [R.Row.from_dict(r)
             for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
     assert len(held) == 2, held
-    assert held[0].derived == set(), held[0].derived
-    assert held[1].derived == {"airline"}, held[1].derived
+    assert set(held[0].derived) == set(), held[0].derived
+    assert set(held[1].derived) == {"airline"}, held[1].derived
     assert R._cell_values(held[0])["airline"] == "IndiGo"
     assert R._cell_values(held[1])["airline"] == ("Air India (from the code "
                                                  "AI)")
