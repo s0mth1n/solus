@@ -437,6 +437,8 @@ class Solus:
         a task read 'interrupted' 21 s after boot while its worker kept
         stepping to step 16)."""
         self.cfg = cfg
+        global _OUT_ROOT
+        _OUT_ROOT = os.path.join(cfg.data_dir, "out")
         from . import netpolicy, secrets as _secrets
         netpolicy.configure(getattr(cfg, "net_allow", None),
                             getattr(cfg, "net_deny", None))
@@ -3609,6 +3611,13 @@ class Solus:
             res = await self._edit_delivery(res)
             if res is None:
                 return          # told plainly; nothing to assemble
+        except Exception:
+            pass
+        try:
+            # whatever route a result took, a whole-system not-found claim
+            # is rewritten to what was searched before any branch reads it
+            if isinstance(res, dict) and res.get("text"):
+                res = dict(res, text=_honest_not_found(str(res["text"])))
         except Exception:
             pass
         # the parent's side of a done turn was invisible in the log for a
@@ -16317,12 +16326,61 @@ _TOOL_NAME = re.compile(
     r"device_status|history_search|skill_\w+|mcp__\w+)\b`?")
 
 
+# where every task's output folders live: set when the app starts, so a
+# not-found claim can be checked against what this session wrote
+_OUT_ROOT = ""
+
+_WHOLE_SYSTEM = re.compile(
+    r"(?i)\b(?:anywhere on (?:the|this|your) (?:system|machine|computer|"
+    r"disk|server|filesystem|file system)|on the (?:whole|entire) "
+    r"(?:system|disk|machine)|anywhere on the (?:system|disk))\b")
+_NOT_FOUND = re.compile(
+    r"(?i)\b(?:not found|can(?:no|')?t find|could ?n[o']t find|unable to "
+    r"find|does ?n[o']t exist|no such file|is missing|are missing|was not "
+    r"located|not located)\b")
+
+
+def _honest_not_found(text: str) -> str:
+    """A not-found claim about the whole system is only sayable after
+    something searched the whole system. Nothing here does: the search is
+    the files delivered or sent and every task's output folder. So the
+    sentence is replaced by what was actually searched, or, when the named
+    file is in a task folder after all, by the fact that it exists (REG-267,
+    main 12-10)."""
+    if not text or not _WHOLE_SYSTEM.search(text):
+        return text
+    out = []
+    for sent in re.split(r"(?<=[.!?])\s+", text):
+        if not (_WHOLE_SYSTEM.search(sent) and _NOT_FOUND.search(sent)):
+            out.append(sent)
+            continue
+        names = [m.strip("`'\"") for m in _FILENAME.findall(sent)]
+        found = []
+        if _OUT_ROOT and names:
+            want = {n.lower() for n in names}
+            for dp, _dn, fns in os.walk(_OUT_ROOT):
+                for fn in fns:
+                    if fn.lower() in want:
+                        found.append(os.path.join(dp, fn))
+        if found:
+            out.append(names[0] + " does exist among the files made in "
+                       "this session; the step that looked for it could "
+                       "not reach it, so nothing has been changed.")
+        else:
+            what = names[0] if names else "that file"
+            out.append("I did not find " + what + " among the files I "
+                       "delivered or you sent, or in any task's output "
+                       "folder. I did not search anywhere else.")
+    return " ".join(out)
+
+
 def _clean_visible(text: str) -> str:
     """Never leak filesystem paths or internal task numbers. Output that
     says nothing ({} [] null, whitespace) becomes empty so the empty-reply
     paths run instead of sending it to the owner."""
     if is_void_text(text):
         return ""
+    text = _honest_not_found(text)
     text = _flatten_tables(_strip_status_tokens(
         _second_person(strip_placeholders(text).rstrip())))
     # markdown emphasis is markup for a renderer he does not have: a

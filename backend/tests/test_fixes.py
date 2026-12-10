@@ -16392,3 +16392,55 @@ def test_a_reminder_or_a_list_ask_does_not_enter_the_edit_route(tmp_path):
                 "set the heading of Leaking-Tap-Notice.pdf to X"]:
         assert app._edit_cue(ask), ask
     srv.stop()
+
+
+_WHOLE = ("The file `Leaking-Tap-Notice.pdf` was not found anywhere on the "
+          "system. Without access to the actual PDF, I cannot modify its "
+          "heading.")
+
+
+def test_a_whole_system_claim_is_replaced_by_what_was_searched(tmp_path):
+    """REG-267: the live sentence, from a plain worker, for a file nobody
+    can find in any task folder."""
+    from solus.agent import _clean_visible
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    got = _clean_visible(_WHOLE.replace("Leaking-Tap-Notice.pdf",
+                                        "Nowhere-Notice.pdf"))
+    srv.stop()
+    assert "anywhere on the system" not in got, got
+    assert "Nowhere-Notice.pdf among the files I delivered or you sent" in got, got
+    assert "any task's output folder" in got, got
+    assert "I did not search anywhere else" in got, got
+    assert "Without access to the actual PDF" in got, got   # the rest stays
+
+
+def test_a_whole_system_claim_about_a_file_that_exists_says_it_exists(tmp_path):
+    from solus.agent import _clean_visible
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    got = _clean_visible(_WHOLE)
+    srv.stop()
+    assert "anywhere on the system" not in got, got
+    assert "Leaking-Tap-Notice.pdf does exist among the files made in this session" in got, got
+    assert "nothing has been changed" in got, got
+
+
+def test_a_blocked_worker_report_with_the_claim_never_reaches_him_whole(tmp_path):
+    """The live shape through the real delivery: a blocked task whose text
+    says the file is not found anywhere on the system."""
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    tid = app.store.task_create("set heading", "set the heading", origin_msg=9)
+    app.store.task_finish(tid, "blocked", _WHOLE, [])
+    run(app._deliver({"task_id": tid, "ok": False, "text": _WHOLE,
+                      "files": []}))
+    srv.stop()
+    said = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "anywhere on the system" not in said, said
+    assert "does exist among the files made in this session" in said, said
+
+
+def test_other_not_found_sentences_are_left_alone(tmp_path):
+    from solus.agent import _clean_visible
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    t = "The page was not found on that website. I could not find a price."
+    assert _clean_visible(t) == t
+    srv.stop()
