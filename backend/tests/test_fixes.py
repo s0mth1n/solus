@@ -4354,7 +4354,9 @@ def test_thin_research_answer_bounces_once(tmp_path):
               "worker": [{"content": "STATUS: DONE\nThin."},
                          {"content": "STATUS: DONE\n" + _THICK}]}
     app, srv = make_app(tmp_path, script)
-    _drive(app)
+    # his own words, matching the script: the default text
+    # ("i need the pdf made") would make this a document ask (R4)
+    _drive(app, "research the best phones under 30k")
     row = app.store.tasks()[0]
     assert row["status"] == "done"
     res = app.store.db.execute("SELECT result FROM tasks WHERE id=?",
@@ -4374,7 +4376,9 @@ def test_undated_source_survives_one_bounce_and_delivers(tmp_path):
               "worker": [{"content": "STATUS: DONE\nThin."},
                          {"content": "STATUS: DONE\n" + thick}]}
     app, srv = make_app(tmp_path, script)
-    _drive(app)
+    # his own words, matching the script: the default text
+    # ("i need the pdf made") would make this a document ask (R4)
+    _drive(app, "research the best phones under 30k")
     row = app.store.tasks()[0]
     assert row["status"] == "done"
     res = app.store.db.execute("SELECT result FROM tasks WHERE id=?",

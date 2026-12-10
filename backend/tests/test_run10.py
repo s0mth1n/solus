@@ -207,10 +207,18 @@ def test_d2_negated_file_word_never_becomes_a_document_ask(tmp_path):
                                    "not a pdf"})]},
         {"content": "On it."}],
         "worker": [
+        # two searches: with one weak hit the answer is refused unread
+        # (weak_search_gate), which would measure that gate instead of this
+        # one. The pdf the worker would build is pinned at the tool in
+        # test_pdf_gate; here the question is what ships.
         {"tool_calls": [("web_search", {"query": "free llm providers"})]},
-        {"tool_calls": [("pdf", {"kind": "prose", "title": "Free LLMs", "body": "x",
-                                 "filename": "llms.pdf"})]},
-        {"content": "OpenRouter, Gemini and Groq have free tiers."}]}
+        {"tool_calls": [("web_search", {"query": "openrouter free tier"})]},
+        {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
+                    "Groq free tier."},
+        {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
+                    "Groq free tier."},
+        {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
+                    "Groq free tier."}]}
     app, srv = make_app(tmp_path, script)
 
     async def go():

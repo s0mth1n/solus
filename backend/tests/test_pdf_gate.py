@@ -1053,3 +1053,70 @@ def test_the_app_stream_is_a_second_transport_and_gets_the_same_rules():
     api = asyncio.run(asyncio.wait_for(go(), timeout=30))
     texts = [kw.get("text") for _t, kw in api.events]
     assert texts and not texts[0].lower().startswith("that"), texts
+
+
+# ------------------------------------------------------------- ask routing
+# R1 and R4 of docs/ASK-ROUTING-RULES.md, asserted where the pdf tool
+# decides: the ask is his own words, and a file word inside a negation is
+# not a document ask.
+
+def _pdf_ctx(tmp_path, row, origin=None, task_id=10):
+    import json as _j
+    from types import SimpleNamespace
+    from solus import tools
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
+                          shell_sandbox=False, shell_env_pass=())
+    ctx = tools.ToolContext(cfg, None)
+    ctx.is_worker = True
+    ctx.task_id = task_id
+    kv = {}
+    if origin is not None:
+        kv["origin_text"] = _j.dumps({str(task_id): origin})
+    ctx.store = SimpleNamespace(task_get=lambda tid: row,
+                                kv_set=lambda k, v: kv.__setitem__(k, v),
+                                kv_get=lambda k, d=None: kv.get(k, d))
+    return ctx
+
+
+def _pdf_call(tmp_path, row, origin=None):
+    from solus import tools
+    ctx = _pdf_ctx(tmp_path, row, origin=origin)
+    return tools._pdf({"kind": "prose", "title": "Free LLMs", "body": "x",
+                       "filename": "llms.pdf"}, ctx, None)
+
+
+def test_pdf_negated_word_is_not_a_document_ask(tmp_path):
+    """R1: "in text, not a pdf" is a text ask. The tool's own gate used a
+    bare word search, so it read the word inside the negation and built the
+    document.
+
+    Fails when the gate goes back to the raw brief: the pdf is built."""
+    row = {"title": "Free LLM providers comparison",
+           "brief": "compare free LLM providers, in text, not a pdf"}
+    out = _pdf_call(tmp_path, row)
+    assert out.startswith("error:"), out
+    assert not list(tmp_path.rglob("*.pdf")), list(tmp_path.rglob("*.pdf"))
+
+
+def test_pdf_reads_his_words_not_the_fronts_brief(tmp_path):
+    """R4: the front inflated the brief into "make a pdf report"; he said
+    "in text, not a pdf". _owner_ask already knows which is which, and the
+    tool now asks it.
+
+    Fails when the tool reads row["brief"] again: the brief's "pdf" wins and
+    the document is built."""
+    row = {"title": "Free LLM providers report",
+           "brief": "make a pdf report comparing free LLM providers"}
+    out = _pdf_call(tmp_path, row,
+                    origin="compare free LLM providers, in text, not a pdf")
+    assert out.startswith("error:"), out
+    assert not list(tmp_path.rglob("*.pdf")), list(tmp_path.rglob("*.pdf"))
+
+
+def test_pdf_still_builds_when_he_asks_for_one(tmp_path):
+    """The other side of both rules: an ask that really names a document is
+    still built, so the gate cannot pass by refusing everything."""
+    row = {"title": "Free LLM providers", "brief": "make a pdf of free llm "
+                                                   "providers"}
+    out = _pdf_call(tmp_path, row)
+    assert not out.startswith("error:"), out

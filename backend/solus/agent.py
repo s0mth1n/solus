@@ -3735,11 +3735,19 @@ class Solus:
         row = self.store.task_get(tid) if tid else None
         title = (row["title"] if row else "") or ""
         brief = (row["brief"] or "") if row else ""
-        ask = f"{title} {brief}"
+        # R4: what he asked for is his own words, not the front's brief.
+        # _owner_ask already knows which is which (it falls back to the
+        # brief when no origin was stored), and the worker already asks it;
+        # these two decisions asked the brief instead, so a brief that said
+        # "pdf" overrode his "in text, not a pdf" (live 12-10, ask-routing A)
+        ask = _doc_ask(self.store, tid, title, brief) if row \
+            else f"{title} {brief}"
+        # the title is the front's wording too ("Free LLM providers
+        # report" is a report because the front called it one), so when his
+        # words are stored they are the whole ask
         allow = bool(row and _text_ok(ask))
-        wants = bool(row) and (_wants_file(title, brief)
-                               or _wants_pdf(title, brief))
-        pdfask = _wants_pdf(title, brief)
+        wants = bool(row) and (_wants_file("", ask) or _wants_pdf("", ask))
+        pdfask = _wants_pdf("", ask)
         kept, seen, dropped = [], set(), []
         scanned_names = []
 
@@ -5975,6 +5983,8 @@ class Solus:
                 or item.get("photo_file_id") or item.get("voice_file_id") \
                 or item.get("document_file_id") \
                 or not _clear_work(text) \
+                or _missing_referent(text) \
+                or _flight_ask_no_origin(text, self.store) \
                 or _CORRECTION.match(text) \
                 or self.pending_approvals \
                 or self._pending_steer is not None:
@@ -10563,11 +10573,11 @@ class Solus:
             # inflates "a short ranked summary" into "a research report"
             # and a file word in the brief then suppresses the Scope
             # line (captest15 live: the pdf came back)
-            fw_probe = _NEG_FILE.sub(" ", cur or "")
+            fw_probe = file_ask_probe(cur or "")
             # a CONCRETE file in the brief ("r.pdf") is a deliberate
             # file ask; vague vocabulary ("report", "document") is the
             # front inflating and does not count
-            brief_probe = _NEG_FILE.sub(" ", brief)
+            brief_probe = file_ask_probe(brief)
             brief_file = bool(re.search(r"(?i)\bpdf\b", brief_probe)
                               or _OUT_PATH_ASK.search(brief_probe))
             if not _FILE_WORDS.search(fw_probe) \
@@ -12243,10 +12253,14 @@ class Solus:
                 if dropped:
                     self.trace("unrequested_pdf_dropped", id=task_id)
                     real = [f for f in real if f not in dropped]
+            # R4: his words, not the brief, decide whether a document was
+            # asked for - and R1: the word inside "not a pdf" is not an ask
+            _ask_own = _doc_ask(self.store, task_id, title, brief)
+            _ask_probe = file_ask_probe(_ask_own)
             if status in ("done", "failed") and not real \
-                    and _wants_pdf(title, brief) \
-                    and (re.search(r"(?i)\bpdf\b", f"{title} {brief}")
-                         or _explicit_doc_ask(title, brief)) \
+                    and _wants_pdf("", _ask_own) \
+                    and (re.search(r"(?i)\bpdf\b", _ask_probe)
+                         or _explicit_doc_ask("", _ask_probe)) \
                     and not getattr(ctx, "declared_blocked", False) \
                     and not getattr(ctx, "txt_only", False) \
                     and not any(f.lower().endswith(".pdf") for f in real):
@@ -12265,7 +12279,13 @@ class Solus:
                         "not a PDF.",
                         _retry=True,
                         max_steps=max_steps, timeout=timeout)
-                if not re.search(r"(?i)\bpdf\b", f"{title} {brief}") \
+                # R1, second face: the word inside "not a pdf" is not an
+                # ask either. This line is the reason the ask "in text, not
+                # a pdf" could only ever end failed after a good answer: it
+                # found the word "pdf" in the negation. _wants_pdf above now
+                # reads the same probe, so a denied document never reaches
+                # this block at all (live 12-10)
+                if not re.search(r"(?i)\bpdf\b", _ask_probe) \
                         and text and len(text.strip()) >= 80 \
                         and not _is_generic_ack(text) \
                         and not re.match(r"\w*(Error|Exception)\b:", text):
@@ -16728,7 +16748,10 @@ _QUICK_ASK = re.compile(
 
 
 def _explicit_doc_ask(title: str, brief: str) -> bool:
-    return bool(_EXPLICIT_DOC.search(f"{title} {brief}"))
+    # every decider reads the ask through the same negation strip: "not a
+    # pdf" is not a document ask here either, and this is the check the pdf
+    # tool and the delivery path both call (live 12-10, ask-routing A)
+    return bool(_EXPLICIT_DOC.search(file_ask_probe(f"{title} {brief}")))
 
 
 _TEXT_FILE_ASK = re.compile(
@@ -16742,7 +16765,17 @@ _NO_FILES_SCOPE = re.compile(r"Scope: do exactly what he asked and nothing "
 def _wants_pdf(title: str, brief: str) -> bool:
     """Document-type work always ends in a file; a text-only 'done' for it
     is a failure, not a delivery."""
-    t = re.split(r"\n\s*Scope:", f"{title} {brief}")[0]   # our own scope line
+    # our own scope line, read through the one negation strip: a file word
+    # the ask denies is not a file ask here either (live 12-10, ask-routing A)
+    _raw = re.split(r"\n\s*Scope:", f"{title} {brief}")[0]
+    t = file_ask_probe(_raw)
+    if t != _raw and not re.search(
+            r"(?i)\b(pdf|docx?|documents?|spreadsheets?|slides?|deck|files?|"
+            r"report)\b", t):
+        # he named a file word only to deny it ("in text, not a pdf"): that is
+        # a text answer, and nothing on this path may read the denied word as
+        # the ask
+        return False
     if _NO_FILES_SCOPE.search(brief or "") and not re.search(
             r"(?i)\bpdf\b", t):
         # the front's contract said text only (run10 D2: "a short
@@ -17538,6 +17571,19 @@ _NEG_FILE = re.compile(
     r"(?i)\b(no|not|never|without|don'?t|instead of|rather than)\s+"
     r"(a|an|any|the)?\s*(pdf|files?|reports?|documents?|docs?|docx|"
     r"sheets?|spreadsheets?|slides?|csv|attachments?)\b")
+def file_ask_probe(text: str) -> str:
+    """The text with every negated file word taken out.
+
+    "compare free LLM providers, in text, not a pdf" carries a file word only
+    as a negation, so it is not a document ask. The rule lived in the delegate
+    path's Scope builder alone, and a clear work ask no longer takes that path
+    - so the pdf tool, which now decides, read the word "pdf" inside "not a
+    pdf" and built the document (live 12-10, ask-routing A). One rule, one
+    place, and every decider calls it.
+    """
+    return _NEG_FILE.sub(" ", str(text or ""))
+
+
 _PAGE_ACT = re.compile(
     r"\b(fill(ing)?( out| in)?|submit|log\s+in(?:to)?|log\s+into|"
     r"login\s+to|sign\s+(?:in|into)(?:to)?|sign\s?up|register|click|"
@@ -17689,6 +17735,41 @@ def _run_ls(path: str) -> str:
     if r.returncode != 0:
         raise OSError("ls failed")
     return r.stdout[:2_000_000].decode("utf-8", "replace")
+
+
+_DOC_WORD = re.compile(
+    r"(?i)\b(pdf|docx?|documents?|docs?|spreadsheets?|sheets?|slides?|deck|"
+    r"files?|reports?|csv|txt|md)\b")
+
+
+def _owner_words(store, task_id) -> str:
+    """His own words for a task, or "" when none were stored."""
+    try:
+        raw = json.loads(store.kv_get("origin_text", "{}"))
+        t = raw.get(str(task_id))
+        if isinstance(t, str):
+            return t.strip()
+    except (ValueError, AttributeError):
+        pass
+    return ""
+
+
+def _doc_ask(store, task_id, title: str, brief: str) -> str:
+    """The words that decide whether a document was asked for (R4).
+
+    His own words decide. The front's brief fills in only when he said
+    nothing about files himself - "do it" after a request still means what
+    the brief says it means. A file word he denied ("in text, not a pdf")
+    decides too, and the negation strip takes it out before anything reads
+    it (R1).
+    """
+    own = _owner_words(store, task_id)
+    if not own:
+        return file_ask_probe(f"{title} {brief}")
+    probe = file_ask_probe(own)
+    if _DOC_WORD.search(own):
+        return probe          # he named a document word, or denied one
+    return f"{probe} {file_ask_probe(brief)}"
 
 
 def _owner_ask(store, task_id, title: str, brief: str) -> str:
@@ -18139,9 +18220,14 @@ _VAGUE_HEAD = re.compile(
     r"|\bthe other one\b")
 
 _REFERENT_VERB = re.compile(
-    r"(?i)\b(move|shift|reschedule|postpone|push|tidy|clean|clear|sort|"
+    r"(?i)\b(?:move|shift|reschedule|postpone|push|tidy|clean|clear|sort|"
     r"organi[sz]e|fix|delete|remove|order|buy|get|send|book|update|"
-    r"change|handle|deal with|take care of|find|look for)\b")
+    r"change|handle|deal with|take care of|find|look for)"
+    # the polite frame puts the verb in a gerund ("would you mind sorting
+    # that thing"), and "sorting" is not a thing either: the suffix belongs
+    # to the verb (live 12-10, ask-routing B)
+    r"(?:s|es|d|ed|ing)?\b"
+    r"|\b(?:handling|dealing with|taking care of|scheduling)\b")
 
 # a named object: a file, a url, a path, a quoted name, a clock time, a date
 _REFERENT_CONCRETE = re.compile(
@@ -18153,10 +18239,17 @@ _REFERENT_CONCRETE = re.compile(
 
 # the words around an ask that say nothing about what it is about: the
 # function words, and the clock words a vague ask still points at
+# politeness and the modal frame are not objects either: "can you sort that
+# thing for tomorrow" names nothing, and reading "can" as a named object is
+# how the referent guard was defeated by a polite prefix while the same ask
+# without one was caught (live 12-10, ask-routing B)
 _REFERENT_EMPTY = frozenset("""a an the my our your his her their its this
 that these those it them to for in on at of up down out off from with and
-or but please now just really quick quickly soon all some any again also
-away back over deal take care""".split())
+or but please pls plz kindly now just really quick quickly soon all some any
+again also away back over deal take care can could would will shall should
+may might must you u ya yours me i i'm i'd i'll i've do does did mind help
+hey hi hello ok okay so thanks thank mate maybe perhaps um uh right well
+then""".split())
 
 _REFERENT_TIME = frozenset("""today tonight tomorrow morning afternoon
 evening night noon midnight week weekend weekday monday tuesday wednesday
@@ -18176,7 +18269,7 @@ def _names_something_else(rest: str) -> bool:
         if lw in _REFERENT_EMPTY or lw in _REFERENT_TIME:
             continue
         if _REFERENT_VERB.fullmatch(lw):
-            continue
+            continue                 # the verb, not a thing
         return True
     return False
 

@@ -382,3 +382,136 @@ def test_the_question_names_the_ask_it_belongs_to():
     assert _referent_question("order the usual").startswith("What's the usual")
     assert "moved to tomorrow" in _referent_question("move my thing to tomorrow")
     assert "tidy" in _referent_question("tidy things up")
+
+
+# ---------------------------------------------------------------- ask routing
+# The rules live in docs/ASK-ROUTING-RULES.md. Each test here pins one rule
+# where it decides, and fails when that decision is reverted.
+
+def _run_ask(app, text, timeout=90):
+    """Drive one real message through handle() until its task settles."""
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": text, "message_id": 1})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=timeout))
+
+
+def test_r1_text_answer_is_the_result_when_no_document_was_built(tmp_path):
+    """R1, second face: the worker answers in text and never calls the pdf
+    tool. The words are the result; the ask must not end failed with "no pdf
+    was produced" after a good answer.
+
+    Fails when the fallback's raw "does the ask contain the word pdf" test is
+    reverted: "not a pdf" carries the word, so the answer is thrown away."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Free LLM providers comparison",
+                          "brief": "compare free LLM providers, in text, "
+                                   "not a pdf"})]},
+        {"content": "On it."}],
+        "worker": [
+        {"tool_calls": [("web_search", {"query": "free llm providers"})]},
+        {"tool_calls": [("web_search", {"query": "openrouter free tier"})]},
+        {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
+                    "Groq free tier. Shortest path: OpenRouter."},
+        {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
+                    "Groq free tier. Shortest path: OpenRouter."},
+        {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
+                    "Groq free tier. Shortest path: OpenRouter."}]}
+    app, srv = make_app(tmp_path, script)
+    _run_ask(app, "compare free LLM providers, in text, not a pdf")
+
+    row = app.store.task_get(app.store.tasks()[0]["id"])
+    assert row["status"] == "done", row
+    texts = _texts(app)
+    assert any("OpenRouter" in str(t) for t in texts), texts
+    assert not any("no pdf was produced" in str(t) for t in texts), texts
+    assert not list(tmp_path.rglob("*.pdf")), list(tmp_path.rglob("*.pdf"))
+    srv.stop()
+
+
+def test_r4_delivery_decision_reads_his_words_not_the_fronts_brief(tmp_path):
+    """R4 at the delivery decision: the brief says "make a pdf report", he
+    said "in text, not a pdf". Nothing is built from the answer.
+
+    Fails when _assemble_deliverables goes back to row["brief"]: the brief's
+    "pdf" wins, _document_from_answer builds one and it is delivered."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    ask = "compare free LLM providers, in text, not a pdf"
+    tid = app.store.task_create("Free LLM providers report",
+                                "make a pdf report comparing free LLM "
+                                "providers", origin_msg=1)
+    app.store.kv_set("origin_text", json.dumps({str(tid): ask}))
+    kept = app._assemble_deliverables(
+        tid, {"ok": True, "files": [],
+              "text": "Free tiers: OpenRouter free models, Gemini free tier, "
+                      "Groq free tier. Shortest path: OpenRouter."})
+    assert [f for f in kept if str(f).lower().endswith(".pdf")] == [], kept
+    assert not list(tmp_path.rglob("*.pdf")), list(tmp_path.rglob("*.pdf"))
+    srv.stop()
+
+
+@pytest.mark.parametrize("text", [
+    "can you sort that thing for tomorrow",
+    "could you sort that thing for tomorrow",
+    "would you mind sorting that thing for tomorrow",
+    "please sort that thing for tomorrow",
+    "hey can you tidy my thing up tomorrow",
+])
+def test_r5_a_polite_prefix_does_not_defeat_the_referent_guard(text):
+    """R5: the modal and politeness words a request opens with are not the
+    object it names. "can" was read as a named thing, so the polite form
+    passed the guard while the same ask without it was caught.
+
+    Fails when _REFERENT_EMPTY loses the modal words: _names_something_else
+    reads "can"/"could"/"would" as the object."""
+    from solus.agent import _missing_referent
+    assert _missing_referent(text), text
+
+
+def test_r5_concurrent_fast_delegate_asks_the_referent_guard(tmp_path):
+    """R5 on the one path that had no guard at all: the concurrent fast
+    delegate. A vague ask arriving while a long turn runs must not become a
+    job that guesses; it goes to the serial path, which asks.
+
+    Fails when _fast_delegate_nowait loses the guard: _clear_work is True
+    for this ask, so it would delegate straight away."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+
+    async def go():
+        return await app._fast_delegate_nowait(
+            {"text": "can you sort that thing for tomorrow",
+             "message_id": 1})
+    assert run(asyncio.wait_for(go(), 30)) is False
+    assert app.store.tasks() == [], app.store.tasks()
+    srv.stop()
+
+
+def test_r8_flight_ask_with_no_origin_never_becomes_a_job(tmp_path,
+                                                          monkeypatch):
+    """R8: a flight ask with no origin is never delegated. It was held on
+    the fast paths only by _clear_work happening to be False, so the rule is
+    asserted with that clearance forced true: only the flight guard can stop
+    it now.
+
+    Fails when _fast_delegate_nowait loses the flight guard: with the work
+    check forced open, the ask becomes a job and the worker invents a route."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    monkeypatch.setattr(agent_mod, "_clear_work", lambda _t: True)
+
+    async def go():
+        return await app._fast_delegate_nowait(
+            {"text": "book me a flight to delhi tomorrow",
+             "message_id": 1})
+    assert run(asyncio.wait_for(go(), 30)) is False
+    assert app.store.tasks() == [], app.store.tasks()
+    srv.stop()

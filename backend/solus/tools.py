@@ -4388,7 +4388,13 @@ def _pdf(args, ctx, app):
         if tid and getattr(ctx, "store", None):
             row = ctx.store.task_get(tid)
             brief = row["brief"] if row else ""
-        _pre = re.split(r"\n\s*Scope:", brief)[0] if brief else ""
+        # R4: the ask is his own words, not the front's brief - _owner_ask
+        # is the one function that knows the difference, and it falls back
+        # to the brief when no origin was stored
+        from .agent import _doc_ask
+        _ask = _doc_ask(ctx.store, tid,
+                        (row["title"] if row else "") or "", brief)
+        _pre = re.split(r"\n\s*Scope:", _ask)[0] if _ask else ""
         if re.search(r"(?i)\bno extra files\b", brief or "") and \
                 not re.search(r"(?i)\bpdf\b|\bdocument\b|docx|slide|"
                               r"presentation", _pre):
@@ -4406,11 +4412,12 @@ def _pdf(args, ctx, app):
             # "report"/"comparison" and _wants_pdf reads those as file
             # asks. Only an explicit document ask builds one - the same
             # bar the delivery path's forced-pdf check uses.
-            from .agent import _explicit_doc_ask
-            if not re.search(r"(?i)\bpdf\b",
-                             f"{row['title'] if row else ''} {_pre}") \
-                    and not _explicit_doc_ask(
-                        row["title"] if row else "", _pre):
+            from .agent import _explicit_doc_ask, file_ask_probe
+            # a negated file word is not a document ask here either: the rule
+            # was held only by the delegate path's Scope builder, and this
+            # gate is the one that decides now (live 12-10, ask-routing A)
+            if not re.search(r"(?i)\bpdf\b", file_ask_probe(_pre)) \
+                    and not _explicit_doc_ask("", _pre):
                 return ("error: the brief does not ask for a pdf or document - "
                         "he gets exactly what he asked for. Put the "
                         "answer in your final report as plain text.")

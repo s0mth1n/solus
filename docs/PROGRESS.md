@@ -156,3 +156,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q10 | A4, A5 retest (need failing transcripts from dogfood) | queued |
 | Q11 | Quick-question side lane while a long turn runs (BREAK 1) | done (3239c20) |
 | Q12 | Owner-rule merge: model elaboration merges, rule change keeps both + flags | done (3239c20) |
+| Q13 | Ask routing: the rules decide on every path (R1, R4, R5, R8 of docs/ASK-ROUTING-RULES.md) | done |
