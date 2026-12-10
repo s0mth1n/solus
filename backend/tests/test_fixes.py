@@ -9470,6 +9470,9 @@ def test_a_page_says_what_it_left_out_and_why(tmp_path, monkeypatch):
     assert body and "AI2608" in body, body          # the row that verified
     assert "AI2404" not in body.split("One flight")[0]  # never the dropped one
     assert "is not in this table" in body, body
+    # the close says what was asked for, so a reader can tell what of it is
+    # here, not only that something went missing
+    assert "You asked for Pune to Delhi flights." in body, body
     # this row's fare has no source of its own, so the close says which part
     # is checked and which is not rather than claiming everything
     assert "The fare is not." in body, body

@@ -2463,7 +2463,27 @@ _LEFT_OUT_WHY = {
 }
 
 
-def _left_out_note(recs, acc=None) -> str:
+def _ask_phrase(ctx) -> str:
+    """What was asked for, in the words the task carries, or "" when it is
+    not known at render time. A close that says one flight is missing but
+    never says what was asked leaves the reader unable to tell whether one
+    of two went missing or one of forty (live 12-10)."""
+    tid = getattr(ctx, "task_id", None)
+    store = getattr(ctx, "store", None)
+    if not tid or store is None:
+        return ""
+    try:
+        row = store.task_get(tid)
+        title = str((row["title"] if row is not None else "") or "").strip()
+    except Exception:
+        title = ""
+    if not title:
+        return ""
+    from .rows import register_ok
+    return title if register_ok(title) else ""
+
+
+def _left_out_note(recs, acc=None, ask: str = "") -> str:
     """What the page says about the rows it does not hold, and about what in
     the table is not checked: a stated limit is useful, a silent thinning is
     not, and no sentence may assert a stronger state than the table's own
@@ -2488,7 +2508,8 @@ def _left_out_note(recs, acc=None) -> str:
         if w not in whys:
             whys.append(w)
     why = "; ".join(whys[:3])
-    txt = f"{head}. {why[:1].upper()}{why[1:]}. {close}"
+    lead = f"You asked for {ask.strip()}. " if str(ask or "").strip() else ""
+    txt = f"{lead}{head}. {why[:1].upper()}{why[1:]}. {close}"
     from .rows import register_ok
     if not register_ok(txt):
         # our register does not reach the page
@@ -2706,7 +2727,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
     _nothing_traceable = (not acc and bool(rows))
     if acc:
         out = _rowsmod.render_body(acc)
-        _left = _left_out_note(_rejrec, acc)
+        _left = _left_out_note(_rejrec, acc, _ask_phrase(ctx))
         if _left:
             # never nothing, never silent: the rows that verified are the
             # document, and the page says what is missing from it and why
