@@ -15941,3 +15941,53 @@ def test_an_edit_worker_that_hits_the_cap_says_nothing_changed(tmp_path):
     texts = "\n".join(b for k, b in out if k == "text")
     assert "Nothing has been changed" in texts and "letter.pdf is as it was" in texts, texts
     assert not [1 for k, b in out if k == "doc"], out
+
+
+def test_a_blocked_edit_worker_is_stopped_at_its_bound_and_the_copy_withheld(tmp_path):
+    """The live shape of the 600 s bound without the wait: the real route,
+    the real delegate and the real worker wrapper, a worker body that blocks
+    past a patched one-second cap. The stop must go out as plain text, the
+    copy must leave the scratch, and the source must be as it was."""
+    import hashlib
+    app, srv, src, started, kws, fake = _pdf_app(
+        tmp_path, "Dear neighbour about the gate letter text here")
+    app.cfg.worker_timeout = 1
+    seen = {}
+    real_worker = app._worker
+
+    def spy(task_id, title, brief, **kw):
+        seen.update(kw)
+        return real_worker(task_id, title, brief, **kw)
+
+    app._worker = spy
+    app._worker_proc_on = lambda: False
+
+    async def blocked(*a, **k):
+        await asyncio.sleep(60)
+
+    app._worker_run = blocked
+    before = hashlib.sha256(src.read_bytes()).hexdigest()
+
+    async def drive():
+        await app.handle({"text": "add a date to the gate letter",
+                          "message_id": 9})
+        tid = max(r["id"] for r in app.store.tasks(10))
+        scratch = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
+        assert os.path.isfile(os.path.join(scratch, "gate-letter-revised.pdf")
+                              ) or os.listdir(scratch), "no copy staged"
+        res = await asyncio.wait_for(app.results.get(), timeout=15)
+        await app._deliver(res)
+        return tid, scratch
+
+    tid, scratch = run(drive())
+    srv.stop()
+    assert seen.get("timeout") == 600, seen      # the route asked for ten minutes
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "Nothing has been changed" in texts and "letter.pdf is as it was" in texts, texts
+    assert not [1 for k, b in app.tg.sent if k == "doc"], app.tg.sent
+    assert not [f for f in os.listdir(scratch) if f.endswith("-revised.pdf")], \
+        os.listdir(scratch)
+    held = os.path.join(app.cfg.data_dir, "withheld", f"w{tid}")
+    assert os.path.isdir(held) and os.listdir(held), "the copy was not kept"
+    assert hashlib.sha256(src.read_bytes()).hexdigest() == before
+    assert app.store.task_get(tid)["status"] == "failed"
