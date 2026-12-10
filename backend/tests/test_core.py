@@ -1971,8 +1971,16 @@ def test_burst_one_thought_label_and_single_memory_fact(tmp_path):
         for i, frag in enumerate(["alpha 12k", "beta 15k",
                                   "gamma 18k"], 1):
             await app._route({"text": frag, "message_id": i})
-        await asyncio.sleep(0.4)
+        # wait for the burst to reach the model rather than guessing how
+        # long a loaded box takes to fire the debounce: a fixed 0.4s went
+        # red under -n 8 on a tree that was fine, and a gate that lies
+        # teaches everyone to wave red through (main 12-11)
+        for _ in range(600):
+            if srv.requests:
+                break
+            await asyncio.sleep(0.01)
     run(go())
+    assert srv.requests, "the burst never reached the model"
     srv.stop()
     # one merged turn, one-thought label, fragments in order
     assert len(srv.requests) >= 1
