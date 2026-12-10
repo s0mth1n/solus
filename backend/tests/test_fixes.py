@@ -6146,6 +6146,71 @@ def test_auto_remember_drops_invented_and_secret_facts(tmp_path):
     assert saved == ["lives in Pune"]
 
 
+def test_memory_keeps_a_first_person_fact_and_a_third_person_one(tmp_path):
+    """REG-612: he was told "I'll keep that in mind", no row was stored,
+    and the next turn asked him to repeat the fact. A first-person fact
+    that was not a dated plan had no path into memory: the extractor
+    answered NOTHING and nothing in the run noticed the empty store.
+    Both directions are pinned together so a floor for one cannot silently
+    break the other."""
+    app, srv = make_app(tmp_path, {"front": []})
+    answers = {
+        "i work at zepto as a backend engineer": "NOTHING",
+        "cormac works at zepto as a backend engineer":
+            "fact: Cormac works at Zepto as a backend engineer",
+    }
+
+    async def extract(text, one_thought=False):
+        return {"content": answers[text]}
+
+    app._auto_remember_call = extract
+    run(app._auto_remember("i work at zepto as a backend engineer", 1))
+    run(app._auto_remember("cormac works at zepto as a backend engineer", 2))
+    srv.stop()
+    rows = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
+    assert "i work at zepto as a backend engineer" in rows   # his words, verbatim
+    assert "Cormac works at Zepto as a backend engineer" in rows
+
+
+def test_first_person_floor_never_stores_a_question_request_secret_or_mood(
+        tmp_path):
+    """The floor is for statements about him and his people (main 12-11):
+    nothing that is a question, a request, a secret or a hypothetical."""
+    app, srv = make_app(tmp_path, {"front": []})
+
+    async def nothing(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = nothing
+    for i, msg in enumerate([
+            "do i work at zepto?",
+            "write a note about my job at zepto",
+            "my password is Abc@12345",
+            "i'd like to work at zepto as a backend engineer",
+            "maybe i should move to goa as a backend engineer",
+            "if i move to goa it would be for the backend work"], 1):
+        run(app._auto_remember(msg, i))
+    srv.stop()
+    assert app.store.memory_dump(20) == []
+
+
+def test_first_person_floor_stores_one_row_for_a_repeat(tmp_path):
+    """Verbatim and deduped (main 12-11): a repeat is one row, not two."""
+    app, srv = make_app(tmp_path, {"front": []})
+
+    async def nothing(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = nothing
+    run(app._auto_remember("i work at zepto as a backend engineer", 1))
+    run(app._auto_remember("i work at zepto as a backend engineer", 2))
+    srv.stop()
+    live = app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()
+    assert [r["text"] for r in live] == ["i work at zepto as a backend engineer"]
+
+
 def test_looks_secret_catches_phrased_and_grouped_secrets():
     assert tools.looks_secret("my password is Abc@12345")
     assert tools.looks_secret("card 4111 1111 1111 1111 exp 12/29")

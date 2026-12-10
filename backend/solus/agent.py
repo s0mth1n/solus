@@ -5829,10 +5829,10 @@ class Solus:
                 # K2: mom's flight, gone): a sentence that carries an
                 # event cue and a time, date or code is kept as written
                 lines = [f"fact: {x}" for x in _event_sentences(q)[:2]]
-                if not lines:
-                    return
-                self.trace("auto_remember_event_fallback", n=len(lines))
+                if lines:
+                    self.trace("auto_remember_event_fallback", n=len(lines))
             seen_sets = []
+            stored_any = False
             for line in lines:
                 kind, _, fact = line.partition(":")
                 kind = kind.strip().lower()
@@ -5881,6 +5881,23 @@ class Solus:
                                              source_message_id=msg_id)
                 self.trace("auto_remember", kind=kind, text=fact[:60])
                 await self._supersede_check(kind, fact, new_id)
+                if new_id:
+                    stored_any = True
+            if not stored_any:
+                # REG-612: a first-person fact that is not a dated plan
+                # had no path into memory when the extractor answered
+                # NOTHING, and nothing in the run noticed the empty
+                # store. His own sentence is grounded by definition.
+                _self_line = _self_fact_sentence(q)
+                if _self_line:
+                    _self_id = self.store.remember(
+                        "fact", _self_line, source="chat",
+                        log_action=False, source_message_id=msg_id)
+                    if _self_id:
+                        self.trace("auto_remember_self_fallback",
+                                   text=_self_line[:60])
+                        await self._supersede_check(
+                            "fact", _self_line, _self_id)
         except Exception as e:
             self.trace("auto_remember_error", error=str(e)[:120])
             if not getattr(self, "_ar_draining", False):
@@ -23036,6 +23053,45 @@ def _event_sentences(text: str) -> list:
                 and not re.match(r"(?i)^(remind|set|schedule)\b", sent):
             out.append(sent)
     return out
+
+
+_HYPOTHETICAL_CUE = re.compile(
+    r"(?i)\b(if i|i'd|i would|i might|i may|maybe i|perhaps i|i could|"
+    r"i'm thinking of|i am thinking of|suppose i|i wish|what if|"
+    r"i was thinking|i should probably)\b")
+
+_SELF_CUE = re.compile(
+    r"(?i)^(i|i'm|i\u2019m|im|i am|i've|i have|i do|i don't|i dont|"
+    r"my|mine|we|we're|our)\b")
+
+
+def _self_fact_sentence(text: str) -> str:
+    """His own sentence about himself, kept as he wrote it. A first-person
+    fact that is not a dated plan had no deterministic path into memory:
+    the extractor answered NOTHING, the row never existed, and the reply
+    was free to say it had been kept - he was told "I'll keep that in
+    mind" and asked to repeat the fact the next turn (live 12-11). Same
+    floor as the event fallback: his words, a statement, no question, no
+    request, no correction, no secret. Third-person facts still come from
+    the extractor's own line, so the two directions are pinned together."""
+    for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
+        sent = sent.strip()
+        if not sent or sent.endswith("?") or len(sent) > 200:
+            continue
+        if not _SELF_CUE.match(sent):
+            continue
+        if _CORRECTION_CUE.search(sent) or _is_new_request(sent):
+            continue
+        if _HYPOTHETICAL_CUE.search(sent):
+            # the floor is for statements about him, not for a mood
+            # (main 12-11: nothing hypothetical is a fact)
+            continue
+        if len(sent.split()) < 3 and not re.search(r"\d", sent):
+            continue
+        if tools.looks_secret(sent):
+            continue
+        return sent
+    return ""
 
 
 _STOP_CUE = re.compile(
