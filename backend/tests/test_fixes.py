@@ -14233,3 +14233,15 @@ def test_the_gate_reads_the_stored_request_not_a_stripped_brief(tmp_path):
     assert "Citation check" not in app._owner_ask_text(tid, "t", brief)
     assert "travel stuff" in app._owner_ask_text(tid, "t", brief)
     srv.stop()
+
+
+def test_the_offtopic_check_runs_on_a_run_that_stopped():
+    """REG-239: the check ran only when a task reported done, and the case it
+    exists for - a Pune ask answered with fares from Cancun, JFK and San Jose
+    - ended in a repeated-step failure, so it never looked. An off-topic
+    search rarely ends tidily."""
+    from solus.agent import _offtopic_applies
+    led = [{"text": "Cancun to JFK from $199", "place": "https://x.test"}]
+    assert _offtopic_applies("done", led) is True
+    assert _offtopic_applies("failed", led) is True
+    assert _offtopic_applies("failed", []) is False

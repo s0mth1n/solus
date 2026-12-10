@@ -12700,7 +12700,11 @@ class Solus:
             led = keep.get(task_id, []) + list(
                 getattr(ctx, "ledger", None) or [])
             keep[task_id] = led       # a bounced retry still sees run 1
-            if status == "done" and led:
+            # an off-topic search does not usually end tidily: the case this
+            # gate exists for (a Pune ask answered with fares from Cancun)
+            # ended in a repeated-step failure, so a run that stopped is
+            # checked too (live 12-10, REG-239)
+            if _offtopic_applies(status, led):
                 # the terms come from the owner's own ask: the composed
                 # brief carries our instructions, and reading them as his
                 # subject told him there was nothing about "Open" 364 times
@@ -16672,6 +16676,15 @@ def _ask_places(ask: str) -> list:
             continue
         out.append(w)
     return out
+
+
+def _offtopic_applies(status: str, ledger: list) -> bool:
+    """Whether the offtopic check runs for this outcome.
+
+    It used to run only on "done", and the case its docstring exists for - a
+    Pune ask answered with fares from Cancun, JFK and San Jose - ended in a
+    repeated-step failure, so the gate never looked (live 12-10, REG-239)."""
+    return bool(ledger)
 
 
 def _offtopic_missing(text: str, ask: str, ledger: list) -> list:
