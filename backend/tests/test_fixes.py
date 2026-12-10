@@ -11624,3 +11624,45 @@ def test_a_contradictory_page_does_not_win_over_a_coherent_one(tmp_path):
     assert str(out).startswith("error:"), out
     assert good in str(out), out          # the coherent page is named
     assert "3 flights" in str(out), out
+
+
+def test_a_document_says_what_it_covers_in_its_title(tmp_path, monkeypatch):
+    """AR26 item 4: a reader needs to know the document shows 3 of the
+    flights the page lists, and that belongs in the title and the scope
+    sentence as what the document covers. The denominator is what the run's
+    parse found in the page's own lines - "read from the page", never "on
+    the page" - so the title cannot state a number the table contradicts."""
+    from solus import tools, docgen
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url,
+                         "6E 101 01:10 03:20 Rs 7,219\n"
+                         "6E 202 04:30 06:40 Rs 7,996\n"
+                         "6E 303 07:10 09:20 Rs 7,450\n"
+                         "6E 404 08:10 10:20 Rs 7,510")
+    seen = {}
+    real = docgen.build_pdf
+
+    def _cap(title, body, path, *a, **k):
+        seen["title"], seen["body"] = str(title), str(body or "")
+        return real(title, body, path, *a, **k)
+    monkeypatch.setattr(docgen, "build_pdf", _cap)
+    run(tools.run_tool("pdf", {"kind": "table", "title": "Morning Flights",
+                               "body": "", "sources": [url],
+                               "rows": [
+        {"flight": "6E 101", "airline": "IndiGo", "dep": "01:10",
+         "arr": "03:20", "fare": "7,219", "source": url,
+         "span": "6E 101 01:10 03:20 Rs 7,219"},
+        {"flight": "6E 202", "airline": "IndiGo", "dep": "04:30",
+         "arr": "06:40", "fare": "7,996", "source": url,
+         "span": "6E 202 04:30 06:40 Rs 7,996"}]}, ctx))
+    assert "2 of 4 flights read from the page" in seen["title"], seen["title"]
+    assert "covers 2 of the 4 flights read from the page" in seen["body"], \
+        seen["body"]
+    rec = json.loads(ctx.store.kv_get(f"doc_cover:{tid}") or "{}")
+    assert rec.get("shown") == 2 and rec.get("read") == 4, rec
+    assert "basis" in rec, rec
+    # a document that carries every row it read says nothing about coverage
+    assert tools._coverage_sentence(4, 4) == ""

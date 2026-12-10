@@ -2430,6 +2430,52 @@ def _flights_on_page(txt: str) -> list:
     return out
 
 
+def _coverage(acc, ctx) -> tuple:
+    """(shown, total): how many flights the document carries and how many the
+    pages behind it list.
+
+    The reader is owed what the document covers, said as coverage: "3 of the
+    15 flights on the page" belongs in the title and the scope sentence, not
+    as a note about what we left out (main 12-10, AR26 item 4). Read from the
+    page's own lines, never from the worker's account."""
+    shown = set()
+    for r in acc or []:
+        v = str(getattr(r, "flight", "") or "").replace(" ", "").upper()
+        if v:
+            shown.add(v)
+    listed = set(shown)
+    pages = []
+    for r in acc or []:
+        u = str(getattr(r, "source_url", "") or "")
+        if not u or u in pages:
+            continue
+        pages.append(u)
+        try:
+            _sha, txt = _page_text_get(ctx, u)
+        except Exception:
+            txt = ""
+        for f in _flights_on_page(txt):
+            listed.add(f)
+    if not shown or len(listed) <= len(shown):
+        return (len(shown), len(shown))
+    return (len(shown), len(listed))
+
+
+def _coverage_sentence(shown: int, read: int) -> str:
+    """What the document covers, in the reader's words.
+
+    "of the flights read from the page", never "of the flights on the page":
+    the denominator is what this run's parse found in the page's own lines,
+    which is the only count it can stand behind. Claiming it is everything
+    the page holds would be a second counter over one page, and the first
+    time a row is filtered for being outside the hour asked the title would
+    state a number the table contradicts (main 12-10, AR26 item 4)."""
+    if not shown or read <= shown:
+        return ""
+    return (f"This document covers {shown} of the {read} flights read from "
+            "the page.")
+
+
 def _missing_flights_note(acc, ctx) -> str:
     """What the page holds that the table does not.
 
@@ -3715,6 +3761,16 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                               _fare_choice_note(_fare_notes, len(acc)),
                               _missing_flights_note(acc, ctx))
                   if str(n or "").strip()]
+        _cov = _coverage(acc, ctx)
+        _covsay = _coverage_sentence(*_cov)
+        if _covsay:
+            _notes = _notes + [_covsay]
+        try:
+            store.kv_set(f"doc_cover:{tid}", json.dumps({
+                "shown": int(_cov[0]), "read": int(_cov[1]),
+                "basis": "rows the parse found in the page's own lines"}))
+        except Exception:
+            pass
         _audit = [n for n in _notes if _is_audit_mark(n)]
         _meaning = [n for n in _notes if n not in _audit]
         for _n in _meaning:
@@ -4449,6 +4505,18 @@ def _pdf(args, ctx, app):
         if _sc and _sc.lower() not in str(args.get("title") or "").lower():
             args = dict(args, title=f"{args.get('title') or ''} "
                                     f"({_sc} only)")
+        # coverage belongs in the title: a document that shows 3 of 15 rows
+        # says so where the reader looks first (live 12-10, AR26 item 4)
+        try:
+            _cv = json.loads(ctx.store.kv_get(f"doc_cover:{tid}") or "{}")
+        except Exception:
+            _cv = {}
+        if isinstance(_cv, dict) and int(_cv.get("shown") or 0) > 0 \
+                and int(_cv.get("read") or 0) > int(_cv.get("shown") or 0):
+            args = dict(args, title=f"{args.get('title') or ''} "
+                                    f"({int(_cv['shown'])} of "
+                                    f"{int(_cv['read'])} flights read from "
+                                    "the page)")
     # the renderer cites what the rows hold. The document-level list was the
     # only way a source could appear, so a build whose every row carried a
     # URL printed no citation at all while the tool said the fares were
