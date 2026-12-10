@@ -2463,6 +2463,71 @@ _LEFT_OUT_WHY = {
 }
 
 
+# the fields an ask can name, and the columns this document can hold them
+# in. A field the ask named is either filled from the page or named as not
+# on the page: five fields were asked for, the page carried four, every row
+# passed, and the document shipped with no aircraft column and no sentence
+# saying so while the reply claimed the field (live 12-10)
+_ASKED_FIELDS = (
+    ("aircraft", ("aircraft", "aircraft type", "plane type", "equipment",
+                  "aircraft model")),
+    ("stops", ("number of stops", "stops", "stopover", "non-stop",
+               "nonstop", "direct")),
+    ("duration", ("duration", "flight time", "how long", "hours")),
+    ("fare", ("fare", "fares", "price", "prices", "cost", "cheapest")),
+    ("dep", ("departure", "departure time", "departs", "take-off")),
+    ("arr", ("arrival", "arrival time", "arrives", "landing")),
+    ("flight", ("flight number", "flight no")),
+    ("airline", ("airline", "carrier")),
+)
+_COLUMN_FIELDS = frozenset(("flight", "airline", "dep", "arr", "duration",
+                            "fare"))
+_FIELD_WORD = {"aircraft": "aircraft type", "stops": "number of stops",
+               "duration": "duration", "fare": "fare",
+               "dep": "departure time", "arr": "arrival time",
+               "flight": "flight number", "airline": "airline"}
+
+
+def _asked_fields(ctx) -> list:
+    """The fields the ask named, in the words it named them."""
+    tid = getattr(ctx, "task_id", None)
+    store = getattr(ctx, "store", None)
+    if not tid or store is None:
+        return []
+    try:
+        row = store.task_get(tid)
+        ask = (f"{row['title'] or ''} {row['brief'] or ''}"
+               if row is not None else "")
+    except Exception:
+        ask = ""
+    low = ask.lower()
+    out = []
+    for field, words in _ASKED_FIELDS:
+        if any(w in low for w in words):
+            out.append(field)
+    return out
+
+
+def _missing_fields_note(ctx, acc) -> str:
+    """The fields the ask named that this document cannot hold, said plainly
+    in the same close as everything else about what is not here."""
+    if not acc:
+        return ""
+    missing = [f for f in _asked_fields(ctx) if f not in _COLUMN_FIELDS]
+    if not missing:
+        return ""
+    names = [_FIELD_WORD.get(f, f) for f in missing[:3]]
+    if len(names) == 1:
+        what = names[0]
+    else:
+        what = ", ".join(names[:-1]) + " and " + names[-1]
+    txt = f"The {what} is not listed on the page this came from."
+    if len(names) > 1:
+        txt = f"The {what} are not listed on the page this came from."
+    from .rows import register_ok
+    return txt if register_ok(txt) else ""
+
+
 def _ask_phrase(ctx) -> str:
     """What was asked for, in the words the task carries, or "" when it is
     not known at render time. A close that says one flight is missing but
@@ -2739,6 +2804,9 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         except Exception:
             pass
         out = _rowsmod.render_body(acc)
+        _fields = _missing_fields_note(ctx, acc)
+        if _fields:
+            out = out + "\n\n" + _fields
         _left = _left_out_note(_rejrec, acc, _ask_phrase(ctx))
         if _left:
             # never nothing, never silent: the rows that verified are the

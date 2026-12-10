@@ -9643,3 +9643,50 @@ def test_a_run_that_delivers_nothing_says_so_first():
     assert _no_doc_reason(_plain_reason(long_reason))[-1] in ".!?"
     assert _no_doc_reason("it stopped") == "it stopped."
     assert _no_doc_reason("it stopped.") == "it stopped."
+
+
+def test_a_field_the_ask_named_is_never_silently_absent(tmp_path):
+    """B-27 (field contract): five fields asked for, the page carried four,
+    every row passed, and the document shipped with no aircraft column and
+    no sentence saying so."""
+    from solus import tools
+    st = Store(str(tmp_path))
+    tid = st.task_create(
+        "Pune to Delhi flights",
+        "flights from pune to delhi with departure, arrival, duration, fare "
+        "and aircraft type")
+
+    class C:
+        store = st
+        task_id = tid
+
+    from solus.rows import Row
+    row = Row(dep=35, arr=170, flight="AI2608", airline="Air India",
+              fare=798200, fare_source="https://x.test/p",
+              source_url="https://x.test/p", unattributed=False)
+    note = tools._missing_fields_note(C(), [row])
+    assert "aircraft type" in note, note
+    assert note.endswith("page this came from."), note
+    # an ask that names no such field gets no sentence
+    tid2 = st.task_create("Pune to Delhi", "flights from pune to delhi")
+
+    class C2:
+        store = st
+        task_id = tid2
+
+    assert tools._missing_fields_note(C2(), [row]) == ""
+
+
+def test_the_stored_result_describes_only_what_the_document_holds(tmp_path):
+    """B-28 (field contract): the stored result claimed a field the document
+    does not hold. The description is derived from the rows, so it can only
+    describe what exists, and the worker's words are kept beside it."""
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    st.task_finish(tid, "done", "five options with aircraft type for each",
+                   [], result_kind="worker_words")
+    st.task_set_result(tid, "One flight: AI2608 at 00:35 (Rs 7,982).")
+    row = st.db.execute("SELECT result, result_kind FROM tasks WHERE id=?",
+                        (tid,)).fetchone()
+    assert "aircraft" not in row["result"]
+    assert row["result_kind"] == "result"

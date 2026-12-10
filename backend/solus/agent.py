@@ -4008,6 +4008,19 @@ class Solus:
                 # document does not recite it (live 12-10, AI3)
                 line = _cover
                 _composed = _cover
+                # the record is the description, not the worker's account of
+                # it: a stored result claimed a field the document did not
+                # hold, and patching the sentence has failed three times
+                # (live 12-10). The words are kept beside it, unedited
+                try:
+                    if not self.store.kv_get(f"task_prose:{tid}"):
+                        self.store.kv_set(
+                            f"task_prose:{tid}",
+                            str(res.get("text") or "")[:4000])
+                    self.store.task_set_result(tid, _cover)
+                    self.trace("result_from_rows", id=tid, chars=len(_cover))
+                except Exception:
+                    pass
             elif not _row_list:
                 # a document whose rows were all refused is a document with
                 # no table in it, and the worker's prose describing flights

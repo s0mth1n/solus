@@ -3998,6 +3998,21 @@ class Store:
 
     # ---- reminders ----
 
+    def task_set_result(self, task_id: int, result: str,
+                        result_kind: str = "result") -> None:
+        """Rewrite a finished task's result from the document it delivered.
+
+        A result that names a field the document does not hold is a claim
+        about a thing that does not exist, and patching the sentence has
+        failed three times in one night (live 12-10). The description is
+        derived from the finished document's own rows, so it can only
+        describe what exists; the worker's words are kept separately.
+        """
+        self.db.execute(
+            "UPDATE tasks SET result=?, result_kind=? WHERE id=?",
+            (result, result_kind, task_id))
+        self.db.commit()
+
     def task_mark_delivered(self, task_id: int,
                             files: list | None = None) -> None:
         """Mark a task delivered, and write the files that actually went out
