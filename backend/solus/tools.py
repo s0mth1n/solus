@@ -2003,6 +2003,48 @@ def _run_bump(ctx, name: str, n: int = 1) -> int:
     return val
 
 
+def _mark_unusable(ctx, url: str, why: str) -> None:
+    """Remember that this URL was fetched and gave nothing usable: a row
+    citing it must not be rejected as though the run had never tried."""
+    if ctx is None or not str(url or "").strip():
+        return
+    try:
+        from . import runstate
+        runstate.push(ctx, "unusable_pages", {"url": _norm_url(url),
+                                              "why": str(why)[:20]})
+    except Exception:
+        pass
+
+
+def _unheld_reason(ctx, url: str) -> str:
+    """Why a row's page text could not be found, in the terms of what
+    actually happened. The model's mistake and the world's are different
+    facts and point at different fixes (live 12-10)."""
+    want = _norm_url(url)
+    try:
+        from . import runstate
+        for u in runstate.items(ctx, "unusable_pages") or []:
+            if isinstance(u, dict) and u.get("url") == want:
+                if u.get("why") == "wall":
+                    return ("the page this row came from came back as a "
+                            "challenge or consent wall, so it holds no text "
+                            "to check")
+                return ("the page this row came from came back with no "
+                        "readable text, so there is nothing to check")
+    except Exception:
+        pass
+    store = getattr(ctx, "store", None)
+    if store is not None:
+        try:
+            sha = str(store.kv_get(f"page_url_sha:{_url_key(url)}") or "")
+        except Exception:
+            sha = ""
+        if sha:
+            return ("the page this row came from was fetched, but the text "
+                    "stored for it is empty")
+    return "this run never fetched the page this row came from"
+
+
 def _page_text_put(ctx, url: str, text: str) -> str:
     """Keep the fetched page text, content addressed, and remember which text
     this URL produced. The row then points at text that can be found again
@@ -2038,9 +2080,41 @@ def _page_text_put(ctx, url: str, text: str) -> str:
     return sha
 
 
+def _norm_url(url: str) -> str:
+    """The form a URL is keyed on, so a page the run read is found however
+    the row spells it: host lowercased, a leading www. dropped, the fragment
+    gone, a default port gone, and a trailing slash dropped on a path that
+    is not the root. The scheme stays: http and https can serve different
+    things (live 12-10)."""
+    import urllib.parse as _up
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        u = _up.urlsplit(raw)
+    except ValueError:
+        return raw
+    scheme = (u.scheme or "").lower()
+    host = (u.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    port = u.port
+    if port is not None and not ((scheme == "http" and port == 80)
+                                 or (scheme == "https" and port == 443)):
+        host = f"{host}:{port}"
+    path = u.path or ""
+    if path.endswith("/") and path != "/":
+        path = path.rstrip("/")
+    if path == "/":
+        path = ""
+    q = f"?{u.query}" if u.query else ""
+    return f"{scheme}://{host}{path}{q}"
+
+
 def _url_key(url: str) -> str:
     import hashlib
-    return hashlib.sha256(str(url or "").encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(
+        _norm_url(url).encode("utf-8")).hexdigest()[:16]
 
 
 def _page_text_get(ctx, url: str) -> tuple:
@@ -2138,6 +2212,7 @@ async def _web_fetch(args, ctx, app):
     # the same lie as a refusal recorded as success (live 12-10, REG-165:
     # four of eight fetches returned nothing usable)
     if len(text) < 120:
+        _mark_unusable(ctx, args.get("url", ""), "empty")
         return ("error: that page came back with no readable text (it is "
                 "probably built by a script or held behind a wall), so it "
                 "verifies nothing. Do not retry it: use another source, or "
@@ -2148,6 +2223,7 @@ async def _web_fetch(args, ctx, app):
     except Exception:
         _wall = ""
     if _wall:
+        _mark_unusable(ctx, args.get("url", ""), "wall")
         return (f"error: that page is a challenge or consent wall ({_wall}), "
                 "not the page itself, so it verifies nothing. Do not retry "
                 "it: use another source, or say plainly that you could not "
@@ -2157,9 +2233,15 @@ async def _web_fetch(args, ctx, app):
         # the page text is the receipt for every row read from it. A span can
         # only be checked against the text it came from, and a run that keeps
         # a URL and discards the body cannot check anything (live 12-10,
-        # REG-99: 477 fetch results, no page bodies anywhere)
+        # REG-99: 477 fetch results, no page bodies anywhere). Stored under
+        # the URL it was asked for AND the one it ended on: a row that cites
+        # the page the way the site spells it must still find it
         try:
             _page_text_put(ctx, args.get("url", ""), text)
+            _final = str(getattr(r, "url", "") or "")
+            if _final and _norm_url(_final) != _norm_url(args.get("url", "")):
+                _page_text_put(ctx, _final, text)
+                _fetched_add(ctx, _final)
         except Exception:
             pass
     budget = ctx.cfg.fetch_extract_chars if ctx is not None else 15000
@@ -2748,7 +2830,8 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             if not _txt:
                 raws.append({"dep": None, "arr": None, "flight": "",
                              "airline": "", "fare": None, "date": date,
-                             "_unheld_source": _src})
+                             "_unheld_source": _src,
+                             "_unheld_why": _unheld_reason(ctx, _src)})
                 continue
             raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
                          "flight": r.get("flight"),
@@ -2793,8 +2876,9 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             rej.append((_raw, ["the row names no page it came from"]))
             continue
         if _raw.get("_unheld_source"):
-            rej.append((_raw, ["the page this row came from was not read by "
-                               "this run, so its span cannot be checked"]))
+            rej.append((_raw, [_raw.get("_unheld_why")
+                               or "this run never fetched the page this row "
+                                  "came from"]))
             continue
         _txt = _raw.pop("_span_text", None)
         _one, _why = _rowsmod.accept(_raw, list(sources or []),

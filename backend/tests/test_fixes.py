@@ -9736,3 +9736,35 @@ def test_a_seeded_ledger_is_seen_by_the_turn_that_reads_it(tmp_path):
     ctx2 = tools.ToolContext(None, st)
     ctx2.task_id = tid
     assert [e["place"] for e in ctx2.ledger] == ["pnq del"]
+
+
+def test_a_page_the_run_read_is_found_however_the_row_spells_it():
+    """B-32: a row citing the page the way the site spells it must not be
+    rejected because the key is a hash of the exact string."""
+    from solus.tools import _url_key, _norm_url
+    a = "https://www.AirIndia.com/in/en/fares/pune-delhi/"
+    b = "https://airindia.com/in/en/fares/pune-delhi#top"
+    assert _url_key(a) == _url_key(b), (_norm_url(a), _norm_url(b))
+    # a default port and an explicit one are the same page
+    assert _url_key("https://x.test:443/p") == _url_key("https://x.test/p")
+    # http and https are not: they can serve different things
+    assert _url_key("http://x.test/p") != _url_key("https://x.test/p")
+    # the root keeps its meaning
+    assert _norm_url("https://x.test/") == "https://x.test"
+
+
+def test_a_rejection_says_which_page_fact_happened(tmp_path):
+    """B-33: "never fetched" and "came back unusable" are different facts
+    and must not read the same."""
+    from solus import tools, runstate
+    st = Store(str(tmp_path))
+    ctx = tools.ToolContext(None, st)
+    ctx.task_id = st.task_create("Flights", "flights")
+    never = "https://x.test/never"
+    walled = "https://x.test/walled"
+    tools._mark_unusable(ctx, walled, "wall")
+    assert "never fetched" in tools._unheld_reason(ctx, never)
+    assert "wall" in tools._unheld_reason(ctx, walled)
+    # fetched, but the stored text is empty
+    st.kv_set(f"page_url_sha:{tools._url_key('https://x.test/empty')}", "sha-x")
+    assert "empty" in tools._unheld_reason(ctx, "https://x.test/empty")
