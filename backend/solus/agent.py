@@ -6137,8 +6137,19 @@ class Solus:
         self._react_pick(msg_id, group)
         return True
 
+    def _edit_cue(self, text: str) -> str:
+        """The change cue that opens the edit route, or "".
+
+        The cue answers one question only - does this ask name a change at
+        all - and never which artefact it names. "send me the file" and a
+        bare follow-up name no change, so they keep their own paths; the
+        artefact picks the target (main 12-10).
+        """
+        m = _EDIT_CUE.search(text or "")
+        return (m.group(0) or "").lower() if m else ""
+
     def _edit_target(self, text: str):
-        """The delivered artefact this ask changes, as (row, path).
+        """The delivered artefact this ask changes, or None.
 
         REG-253: routing used to depend on a verb list, so "make the
         critique less harsh" went out as a brand new task with the bare ask
@@ -6147,14 +6158,16 @@ class Solus:
         that the work was done with no file behind it. The trigger is the
         artefact: an ask that refers back to something this app delivered is
         an edit to that file, whatever verb it uses (main 12-10).
+
+        Returns a dict: kind "file" carries the row, the path, the cue that
+        opened the route and why that file was chosen; kind "ask" carries
+        the candidates when a pronoun cannot tell them apart, and the turn
+        asks rather than guessing.
         """
         if not text or not isinstance(text, str):
             return None
-        if not _EDIT_CUE.search(text):
-            # two separate questions: does this ask name a change at all,
-            # and only then, which artefact does it name. "send me the file"
-            # and a bare follow-up name no change, so they keep their own
-            # paths and never enter here (main 12-10)
+        cue = self._edit_cue(text)
+        if not cue:
             return None
         if _NEW_FILE_ASK.search(text) and not _REFERS_BACK.search(text):
             return None        # a new request that happens to share words
@@ -6174,7 +6187,7 @@ class Solus:
         named = [m.lower() for m in _FILENAME.findall(text)]
         try:
             rows = self.store.db.execute(
-                "SELECT id, title, brief, files FROM tasks "
+                "SELECT id, title, brief, files, finished, created FROM tasks "
                 "WHERE status='done' AND files IS NOT NULL "
                 "ORDER BY id DESC LIMIT 20").fetchall()
         except Exception:
@@ -6193,7 +6206,9 @@ class Solus:
                 if all(n in hay for n in named):
                     # a filename named outright beats every other signal:
                     # the ask names the file it means (main 12-10)
-                    return r, files[0]
+                    return {"kind": "file", "row": r, "path": files[0],
+                            "cue": cue, "why": "named the file",
+                            "candidates": []}
                 continue
             # one distinctive word shared with the artefact is the
             # reference; the rest of the ask is the change. Requiring every
@@ -6202,11 +6217,63 @@ class Solus:
             # not the most recent, so a change to the market report reaches
             # the market report and not the letter delivered after it
             score = _topic_overlap(text, r)
-            if _REFERS_BACK.search(text):
-                score += 10
             if score > best_score:
                 best, best_score = (r, files[0]), score
-        return best
+        if best:
+            return {"kind": "file", "row": best[0], "path": best[1],
+                    "cue": cue, "why": "shared a topic with the ask",
+                    "candidates": []}
+        # nothing in the ask to match on: "fix that", "make it shorter",
+        # "change the heading in it". A pronoun points at what he was just
+        # handed, so the last delivery is the referent - unless more than one
+        # landed together and the ask holds nothing to tell them apart, and
+        # then the turn asks instead of picking one (main 12-10)
+        cands = []
+        for r in rows:
+            try:
+                files = [f for f in json.loads(r["files"] or "[]") if f]
+            except Exception:
+                files = []
+            if files:
+                cands.append((r, files[0],
+                              float(r["finished"] or r["created"] or 0)))
+        if not cands:
+            return None
+        newest = max(c[2] for c in cands)
+        near = [c for c in cands if c[2] >= newest - _EDIT_TOGETHER_S]
+        if len(near) == 1:
+            r, path, _ts = near[0]
+            return {"kind": "file", "row": r, "path": path, "cue": cue,
+                    "why": "referred back to the last delivery",
+                    "candidates": []}
+        return {"kind": "ask", "row": None, "path": "", "cue": cue,
+                "why": "a pronoun with more than one delivery",
+                "candidates": [{"row": c[0], "path": c[1]}
+                               for c in near[:3]]}
+
+    def _record_edit_route(self, ask, edit) -> None:
+        """One record row every time the artefact route fires.
+
+        Over-reach should show up as data - the ask, the cue that opened the
+        route, the file chosen and why - instead of as a worker reporting
+        something strange later. The audit row is the durable one; the trace
+        line carries the same facts for the log a live session reads.
+        """
+        row = edit.get("row")
+        fname = os.path.basename(str(edit.get("path") or ""))[:40]
+        detail = ("ask=" + str(ask or "")[:80]
+                  + " cue=" + str(edit.get("cue") or "")
+                  + " file=" + fname
+                  + " why=" + str(edit.get("why") or "")
+                  + " of=" + str(row["id"] if row is not None else "")
+                  + " cands=" + str(len(edit.get("candidates") or [])))
+        try:
+            self.store.audit_add("front", "artefact_edit_route", detail)
+        except Exception:
+            pass
+        self.trace("artefact_edit_route", ask=str(ask or "")[:80],
+                   cue=edit.get("cue"), file=fname, why=edit.get("why"),
+                   cands=len(edit.get("candidates") or []))
 
     async def _revise_finished(self, text: str, msg_id: int) -> bool:
         """'make the X comparison include prices' after X finished: rebuild
@@ -7041,12 +7108,25 @@ class Solus:
             self.trace("standing_rule_stored", id=rid, text=text[:60])
             return True
         _edit = self._edit_target(text) if isinstance(text, str) else None
+        if _edit and _edit["kind"] == "ask":
+            # a pronoun with more than one delivery to point at: ask which,
+            # never pick one and rewrite the wrong file (main 12-10)
+            mid = item.get("message_id")
+            names = " or ".join(str(c["row"]["title"])[:40]
+                                for c in _edit["candidates"])
+            out = f"Which file should I change: {names}?"
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="edit_which")
+            self._react_pick(mid, reacts.UNCLEAR)
+            self._record_edit_route(text, _edit)
+            return True
         if _edit:
             # an ask that changes a delivered artefact goes to a worker with
             # that file's path and the named change, and the front has no
             # inline path for it at all: if the route fails the turn says so
             # rather than answering from its own text (main 12-10)
-            _row, _path = _edit
+            _row, _path = _edit["row"], _edit["path"]
             mid = item.get("message_id")
             brief = ("Edit this existing file in place: " + str(_path) + "\n"
                      "Change only this, from the owner: "
@@ -7062,8 +7142,7 @@ class Solus:
                 await self.delegate(_title, brief, origin=mid)
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self._react_pick(mid, reacts.work_group(_title))
-                self.trace("artefact_edit_routed", of=_row["id"],
-                           file=os.path.basename(str(_path))[:40])
+                self._record_edit_route(text, _edit)
             except Exception as e:  # noqa: BLE001
                 self.trace("artefact_edit_failed", error=str(e)[:80])
                 out = ("I could not start that edit just now, so nothing has "
@@ -15259,6 +15338,10 @@ _EDIT_CUE = re.compile(
 
 
 _CHANGE_CUE = re.compile(r"\b(include|including|add|adding)\b", re.I)
+
+# deliveries that landed this close together, with nothing in the ask to
+# tell them apart, are what a pronoun cannot choose between
+_EDIT_TOGETHER_S = 900
 
 
 def _origin_ok(cur: str, row) -> bool:

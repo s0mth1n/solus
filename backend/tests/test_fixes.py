@@ -14642,3 +14642,94 @@ def test_the_edit_routes_to_the_file_the_ask_names(tmp_path):
     assert "/tmp/letter.pdf" not in brief, brief
     assert "If that file is not there, say so and stop" in brief, brief
     assert "do not create it" in brief, brief
+
+
+def test_the_edit_route_records_what_it_chose(tmp_path):
+    """Every fire leaves one row: the ask, the cue, the file, the why.
+
+    Over-reach on this route showed up as a worker reporting something
+    strange rather than as anything the app could be asked about, so the
+    route has to say what it did each time it fires - which cue opened it
+    and why it picked the file it picked.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    old = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(old, "done", "in market.pdf", ["/tmp/market.pdf"])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    srv.stop()
+    assert calls, "the ask did not route"
+    rows = [r for r in app.store.audit_list(20)
+            if r["action"] == "artefact_edit_route"]
+    assert rows, [dict(r) for r in app.store.audit_list(20)]
+    detail = rows[0]["detail"]
+    assert "cue=change" in detail, detail
+    assert "file=market.pdf" in detail, detail
+    # "the market report" is a topic, not a filename: the record says which
+    # kind of match it was, so a reader can tell the two apart
+    assert "why=shared a topic with the ask" in detail, detail
+    assert "of=1" in detail, detail
+
+
+def test_a_pronoun_edit_reaches_the_last_delivery(tmp_path):
+    """"make it shorter" after one delivery changes that file.
+
+    No name, no topic word - the pronoun points at what he was just handed,
+    and with one thing handed over there is nothing to choose between.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    tid = app.store.task_create("Budget for the trip", "budget for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in budget.csv", ["/tmp/budget.csv"])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "make it shorter", "message_id": 9}))
+    srv.stop()
+    assert calls, "the pronoun did not reach the edit route"
+    assert "/tmp/budget.csv" in calls[0][1], calls[0][1]
+
+
+def test_a_pronoun_with_two_deliveries_asks_which_file(tmp_path):
+    """Two files handed over together, and "fix that" cannot pick one.
+
+    A pronoun is the one ask with nothing in it to match on, so when more
+    than one artefact landed together the turn asks which file instead of
+    rewriting the wrong one - and it starts no work while it waits.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    a = app.store.task_create("Market report for Pune",
+                              "market report on pune", origin_msg=1)
+    app.store.task_finish(a, "done", "in market.pdf", ["/tmp/market.pdf"])
+    b = app.store.task_create("Landlord letter", "letter to the landlord",
+                              origin_msg=2)
+    app.store.task_finish(b, "done", "in letter.pdf", ["/tmp/letter.pdf"])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it guessed instead of asking"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Which file should I change" in t for t in texts), texts
+    asked = [t for t in texts if "Which file should I change" in t][0]
+    assert "Market report" in asked and "Landlord letter" in asked, asked
+    rows = [r for r in app.store.audit_list(20)
+            if r["action"] == "artefact_edit_route"]
+    assert rows and "cands=2" in rows[0]["detail"], [dict(r) for r in rows]
