@@ -9995,3 +9995,32 @@ def test_the_fare_and_the_airline_are_one_kind_of_fact(tmp_path):
     only_fare = Row(dep=445, arr=575, flight="6E 2375", fare=696500)
     assert only_fare.derived == {"fare"}
     assert "The fare is not." in checked_close([only_fare])
+
+
+def test_a_search_snippet_says_it_is_not_page_text(tmp_path):
+    """B-37: a snippet and a page's text reach the model through one channel,
+    so the channel says which it is holding. A snippet can never be cited,
+    because no run read it off a page."""
+    from solus import tools
+    pre = tools.SEARCH_SNIPPETS_PRE
+    assert "never a citation" in pre, pre
+    assert "unverified quotation" in pre, pre
+    assert "not read from the page" in pre, pre
+    # fetched page text keeps its own opening, without the snippet wording
+    assert "snippet" not in tools.UNTRUSTED_PRE.lower()
+    assert pre != tools.UNTRUSTED_PRE
+
+
+def test_the_search_tool_opens_with_the_snippet_label(tmp_path, monkeypatch):
+    """B-37: the label is on the result the model actually receives, not only
+    on a constant a caller could skip."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+
+    async def fake_uncached(args, ctx, app, key):
+        return tools.SEARCH_SNIPPETS_PRE + "- Example: https://x.test/p"
+
+    monkeypatch.setattr(tools, "_web_search_uncached", fake_uncached)
+    out = run(tools._web_search_core({"query": "flights pune delhi"}, ctx,
+                                     None))
+    assert out.startswith(tools.SEARCH_SNIPPETS_PRE), out[:120]
