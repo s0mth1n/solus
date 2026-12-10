@@ -23372,7 +23372,16 @@ def _self_fact_sentence(text: str) -> str:
     mind" and asked to repeat the fact the next turn (live 12-11). Same
     floor as the event fallback: his words, a statement, no question, no
     request, no correction, no secret. Third-person facts still come from
-    the extractor's own line, so the two directions are pinned together."""
+    the extractor's own line, so the two directions are pinned together.
+
+    The rule this serves, stated once: if the reply states a dated fact as
+    his, the store holds it, whatever the phrasing, and if we deliberately
+    do not store something the reply says so rather than answering as if we
+    did. The one documented exception is a raw restatement of a value the
+    correction swap has just corrected - storing that would undo the
+    correction he asked for, so the extractor is skipped for that message
+    (REG-623). Written here so it is a decision, not a hole someone finds
+    later (main 12-11)."""
     for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
         sent = sent.strip()
         if not sent or sent.endswith("?") or len(sent) > 200:
