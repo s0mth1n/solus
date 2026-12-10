@@ -47,6 +47,13 @@ def _mc(doc, *args, **kwargs):
     kwargs.setdefault("new_x", "LMARGIN")
     kwargs.setdefault("new_y", "NEXT")
     kwargs.setdefault("markdown", True)   # render **bold** / __italic__
+    # left, not justified: fpdf2's multi_cell default stretches a line that
+    # wraps to fill the width, so a body line long enough to wrap came out
+    # with its words flung apart ("IndiGo 6E521: Departs 08:30 AM, arrives
+    # 09:35 AM" spread across the page). The title was set to left after
+    # AO1; every other call inherits it from here rather than repeating it
+    # (live 12-10, REG-136)
+    kwargs.setdefault("align", "L")
     doc.multi_cell(*args, **kwargs)
 
 
