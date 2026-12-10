@@ -172,3 +172,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q26 | Trace lines are valid JSON by construction, and the marker detector has a positive control | done |
 | Q27 | Every reaction records the decision and the site that made it, so the log can answer why | done |
 | Q28 | Every page read records itself: route, the count the page states, the rows the run read | done |
+| Q29 | The model's own row choice is recorded: rows held, rows sent, pages | done |

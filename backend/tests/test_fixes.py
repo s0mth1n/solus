@@ -13343,3 +13343,35 @@ def test_coverage_is_decided_from_the_record_not_guessed(tmp_path):
     # not from the "may hold more" guess an absent record forced
     assert "may hold more than this run read" not in said, said
     assert "offered no more flights to load" in said, said
+
+
+def test_the_models_row_choice_is_recorded(tmp_path):
+    """The third drop point is the model choosing which rows to print, and it
+    had no record at all: a coverage sentence would have to say "I do not
+    know why rows are missing" about rows the model itself chose.
+
+    The choice is recorded where it is made - rows the run held for the
+    page, rows the model sent, pages involved - so counts can be named even
+    when the reason cannot.
+    """
+    from solus import tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 1
+    page = ("6E 2375 07:40 09:55 Rs 4,999\nAI 1838 08:45 11:10 Rs 5,400\n"
+            "UK 971 12:10 14:25 Rs 6,100\n")
+    tools._page_text_put(ctx, "https://ixigo.test/f", page)
+    seen = []
+    orig = ctx.trace
+    ctx.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    tools._pdf({"kind": "table", "title": "Flights", "filename": "f.pdf",
+                "body": "",
+                "rows": [{"flight": "6E2375", "dep": "07:40", "arr": "09:55",
+                          "fare": "4,999", "source": "https://ixigo.test/f",
+                          "span": "6E 2375 07:40 09:55 Rs 4,999"}]}, ctx, app)
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "rows_chosen"]
+    assert recs, seen
+    assert recs[-1]["held"] >= 3, recs
+    assert recs[-1]["sent"] == 1, recs

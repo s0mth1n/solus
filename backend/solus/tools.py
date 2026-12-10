@@ -4696,6 +4696,31 @@ def _pdf(args, ctx, app):
     # that serialised its rows correctly is not making an error, and a call
     # that was never parsed as rows must not be refused as though its rows
     # could not be traced (live 12-10, AR17)
+    # the model's own row decision, recorded where it is made: how many
+    # rows the run held for these pages, how many it sent, and how many
+    # pages were involved. A drop here is the one drop point with no
+    # record, and a coverage sentence that says "I do not know" about rows
+    # the model chose is honest and useless (main 12-10)
+    try:
+        _held = 0
+        _seen_pages = set()
+        for _r in (args.get("rows") or []):
+            _u = str((_r or {}).get("source") or "")
+            if not _u or _u in _seen_pages:
+                continue
+            _seen_pages.add(_u)
+            _sha, _txt = _page_text_get(ctx, _u)
+            if _txt:
+                try:
+                    from . import pageparse as _pp
+                    _held += len(_pp.parse_page(_txt).rows)
+                except Exception:
+                    pass
+        ctx.trace("rows_chosen", held=_held,
+                  sent=len(args.get("rows") or []),
+                  pages=len(_seen_pages))
+    except Exception:
+        pass
     _rows_arg = args.get("rows")
     if isinstance(_rows_arg, str):
         _txt_arg = _rows_arg.strip()
