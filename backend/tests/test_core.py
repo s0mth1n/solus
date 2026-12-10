@@ -3313,3 +3313,53 @@ def test_an_overclaim_on_a_worker_evidence_is_shown_not_withdrawn(tmp_path):
     assert "did read the file back" in sent, sent
     assert "can't read files back" not in sent, sent
     srv.stop()
+
+
+def test_a_bare_followup_is_answered_from_the_conversation(tmp_path):
+    """REG-248: he settled "i'll take the 7am one", then asked "which flight
+    did i settle on?" and was asked which city he was flying from. A
+    follow-up with no subject of its own is answered from the turn it
+    follows, never with a question back."""
+    script = {
+        "front": [
+            {"content": "The 7am flight it is."},
+            {"tool_calls": [("delegate_task", {"title": "which flight",
+                                               "brief": "he asks which "
+                                                        "flight"})]},
+            {"content": "You settled on the 7am flight."},
+        ],
+        "worker": [
+            {"content": "You settled on the 7am flight.\nSTATUS: DONE"},
+            {"content": "You settled on the 7am flight.\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "actually forget the 9am, i'll take "
+                                      "the 7am one", "message_id": 1})
+            await asyncio.sleep(0.2)
+            await app.handle({"text": "which flight did i settle on?",
+                              "message_id": 2})
+            for _ in range(100):
+                row = app.store.db.execute(
+                    "SELECT status FROM tasks ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                if row and row["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            for _ in range(40):
+                if any(k == "text" and "7am" in b
+                       for k, b in app.tg.sent[1:]):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=30))
+    sent = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "settled on the 7am flight" in sent, sent
+    assert "which city" not in sent.lower(), sent
+    srv.stop()

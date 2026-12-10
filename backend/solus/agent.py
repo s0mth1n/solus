@@ -6952,7 +6952,9 @@ class Solus:
                     return True
         if isinstance(text, str) and _flight_ask_no_origin(
                 text, self.store) and not _DAY_QUESTION.match(text or "") \
-                and not _ask_refers_to_delivered(self.store, text):
+                and not _ask_refers_to_delivered(self.store, text) \
+                and not (self._FOLLOWUP.search(text or "")
+                         and self._recent_turns()):
             # a flight ask with no city is answered here, in one sentence,
             # deterministically: a worker with no route invents one, and
             # the small front model has been talked out of asking before
@@ -8442,6 +8444,19 @@ class Solus:
                 return
             if isinstance(text, str) and not photo_id:
                 _ref = _missing_referent(text)
+                _past = self._history_about(_ref) if _ref else []
+                if _ref and not _past and self._FOLLOWUP.search(text or ""):
+                    # a follow-up ("which flight did i settle on?") refers to
+                    # the turn before it, and the words it uses need not
+                    # appear there at all: the conversation is the subject
+                    _past = self._recent_turns()
+                if _ref and _past:
+                    # REG-248: the subject is in the conversation he is
+                    # continuing, not missing. A follow-up with no subject of
+                    # its own ("which flight did i settle on?") is answered
+                    # from the turn before it, never with a question back
+                    self.trace("referent_in_history", what=_ref)
+                    _ref = ""
                 if _ref:
                     # a vague ask asks what the thing is: it never starts a
                     # worker that hunts the filesystem for it (REG-178)
@@ -9273,6 +9288,45 @@ class Solus:
         r"i can'?t read (?:files?|it|them) back|i don'?t have the ability to "
         r"(?:read|verify)|i own that overclaim|i was wrong to say|i can'?t "
         r"read files back)")
+
+    _FOLLOWUP = re.compile(
+        r"(?i)\b(did i|did we|have i|had i|earlier|you said|you told|"
+        r"that one|the same|which one|again|before i|we settled|i settled|"
+        r"i chose|i picked)\b")
+
+    def _recent_turns(self, limit: int = 8) -> list:
+        """The last few turns of this conversation, newest last."""
+        try:
+            rows = self.store.db.execute(
+                "SELECT role, content FROM messages WHERE session=? "
+                "ORDER BY id DESC LIMIT ?",
+                (CHAT_SESSION, limit)).fetchall()
+        except Exception:
+            return []
+        out = [f"{r['role']}: {str(r['content'] or '')[:300]}" for r in rows
+               if str(r["content"] or "").strip()]
+        return list(reversed(out))
+
+    def _history_about(self, word: str, limit: int = 40) -> list:
+        """Lines of this conversation that mention the word a follow-up left
+        out, newest last: the subject of a bare follow-up lives here, not in
+        the ask (REG-248)."""
+        w = str(word or "").strip().lower()
+        if not w:
+            return []
+        try:
+            rows = self.store.db.execute(
+                "SELECT role, content FROM messages WHERE session=? "
+                "ORDER BY id DESC LIMIT ?",
+                (CHAT_SESSION, limit)).fetchall()
+        except Exception:
+            return []
+        out = []
+        for r in rows:
+            txt = str(r["content"] or "")
+            if w in txt.lower() and len(txt) <= 400:
+                out.append(f"{r['role']}: {txt}")
+        return list(reversed(out))[-8:]
 
     def _show_worker_evidence(self, reply: str, ask: str):
         """An overclaim made on a worker's evidence is shown, not withdrawn.
@@ -10741,6 +10795,18 @@ class Solus:
                             "route and the flights. Answer from that "
                             "document's rows, and do not ask him for the "
                             "city.")
+                if self._FOLLOWUP.search(_TURN_TEXT.get() or "") \
+                        and self._recent_turns():
+                    # REG-248: he is not asking a fresh route question - he
+                    # is asking what he settled a turn ago. The answer is in
+                    # this conversation, so asking him for the city repeats
+                    # what he already gave
+                    self.trace("no_origin_followup_from_chat")
+                    return ("not delegated: his message follows this "
+                            "conversation, and what he is asking about was "
+                            "settled in it a turn ago. Answer from what was "
+                            "said earlier in the chat - do not ask him for "
+                            "the city.")
                 self.trace("no_origin_delegate_refused")
                 return ("not delegated: his message asks about flights but "
                         "names no city he is flying from. Ask him which city "
@@ -11958,6 +12024,22 @@ class Solus:
             _ap0 = _ask_artefact(_ask_now, self.cfg.data_dir)
             ctx.artefact_baseline = {_ap0: _sha_of(_ap0)} if _ap0 else {}
             _ref = _missing_referent(_ask_now)
+            if _ref:
+                _past = self._history_about(_ref) or (
+                    self._recent_turns()
+                    if self._FOLLOWUP.search(_ask_now or "") else [])
+                if _past:
+                    # REG-248: the subject is not missing - it was settled in
+                    # the conversation. A follow-up with no subject of its
+                    # own is answered from the turn it follows, never with a
+                    # question back ("which flight did i settle on?" after
+                    # "i'll take the 7am one" must not ask which city)
+                    self.trace("referent_from_history", id=task_id,
+                               what=_ref)
+                    brief = (brief + "\n\nWhat was settled earlier in this "
+                             "conversation - answer from this, do not ask "
+                             "for it again:\n" + "\n".join(_past[-8:]))
+                    _ref = ""
             if _ref:
                 # backstop for a task created by a path the front gate does
                 # not cover: a worker that does not know what the thing is

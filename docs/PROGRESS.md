@@ -196,3 +196,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q50 | A stated word count is counted from the file, not estimated | done |
 | Q51 | Bookkeeping may accompany an answer, never be it | done |
 | Q52 | An overclaim on a worker's evidence is shown, not withdrawn | done |
+| Q53 | A bare follow-up is answered from the conversation, not with a question | done |
