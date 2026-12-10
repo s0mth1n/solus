@@ -6932,9 +6932,7 @@ class Solus:
             # (REG-251: "what time is it now?" waited behind an empty job
             # for ninety seconds and was never answered)
             mid = item.get("message_id")
-            now = self._local_now()
-            out = ("It's " + now.strftime("%H:%M") + " on "
-                   + now.strftime("%A %-d %B %Y") + ".")
+            out = self._clock_line()
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="clock")
@@ -10415,6 +10413,68 @@ class Solus:
         except Exception:
             pass
         return await self.tg.send(text, reply_to=reply_to, **kw)
+
+    def _time_rule(self) -> dict:
+        """The owner's stored time-format rule, read before the clock line.
+
+        An answer that ignores a rule stored in the same session is the
+        fault this register keeps finding one layer down: he sets the
+        format, asks the time to check it took, and gets the old format
+        while the reply says the rule was noted. So the clock line reads
+        the rule first (REG-251, main 12-10).
+        """
+        want = {"hour24": True, "weekday": True, "date": True,
+                "unsupported": []}
+        try:
+            rows = self.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL "
+                "AND kind IN ('preference','fact') ORDER BY id DESC "
+                "LIMIT 50").fetchall()
+        except Exception:
+            return want
+        for r in rows:
+            t = str(r["text"] or "").lower()
+            if not re.search(r"\b(?:times?|clock|am or pm|am/pm|24-hour|"
+                             r"12-hour|hour format|seconds|weekday)\b", t):
+                continue
+            if re.search(r"\b24[- ]hour\b|\bno am or pm\b|"
+                         r"\bnever am or pm\b|\bwithout am", t):
+                want["hour24"] = True
+            if re.search(r"\b12[- ]hour\b|\bam and pm\b|\bam/pm\b|"
+                         r"\bwith am", t):
+                want["hour24"] = False
+            if re.search(r"\bno (?:the )?(?:day|weekday|date)\b|"
+                         r"\bwithout (?:the )?(?:day|weekday|date)\b", t):
+                want["weekday"] = False
+                want["date"] = False
+            if re.search(r"\bno (?:the )?date\b", t):
+                want["date"] = False
+            if re.search(r"\bseconds\b", t) and "no seconds" not in t:
+                want["unsupported"].append("seconds")
+            m = re.search(r"\b(\d+)[- ]hour\b", t)
+            if m and m.group(1) not in ("12", "24"):
+                want["unsupported"].append(m.group(1) + "-hour")
+        return want
+
+    def _clock_line(self) -> str:
+        """The clock, in the format his own rule asks for."""
+        rule = self._time_rule()
+        now = self._local_now()
+        hm = (now.strftime("%H:%M") if rule["hour24"]
+              else now.strftime("%-I:%M %p"))
+        when = []
+        if rule["weekday"]:
+            when.append(now.strftime("%A %-d %B %Y"))
+        elif rule["date"]:
+            when.append(now.strftime("%-d %B %Y"))
+        out = "It's " + " on ".join([hm] + when) + "."
+        if rule["unsupported"]:
+            # the format cannot be honoured: say so in the same breath
+            # rather than answering in a shape he just overruled
+            out += (" I cannot do the " + " or ".join(rule["unsupported"])
+                    + " part of your time rule, so this line does not "
+                    "honour it.")
+        return out
 
     def _record_ask(self, reply, reply_to, path: str, *, asked=None,
                     reacted=None) -> bool:

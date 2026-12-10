@@ -14418,3 +14418,49 @@ def test_a_clock_question_is_answered_while_a_long_turn_holds_the_front(tmp_path
     assert re.match(r"^It's \d\d:\d\d on ", sent[-1]), sent
     assert not any("Queued:" in s for s in sent), sent
     assert not any("Still on it" in s for s in sent), sent
+
+
+def test_the_clock_line_reads_the_rule_he_just_set(tmp_path):
+    """An answer that ignores a rule stored in the same session is the
+    fault this register keeps finding one layer down.
+
+    He sets the format, asks the time to check it took, and a fixed-format
+    clock line answers in the format he just overruled while the previous
+    reply said the rule was noted. So the clock reads the rule first, and
+    when the format cannot be honoured it says so in the same breath rather
+    than pretending. The 12-hour case is the discriminating one, because
+    24-hour is also the default.
+    """
+    def clock_after(rule):
+        import tempfile
+        from test_fixes import make_app, run
+        with tempfile.TemporaryDirectory() as td:
+            app, srv = make_app(td, [{"content": "ok"}])
+            if rule:
+                run(app.handle({"text": rule, "message_id": 1}))
+            run(app.handle({"text": "what time is it now?",
+                            "message_id": 2}))
+            srv.stop()
+            sent = [str(b) for k, b in app.tg.sent if k == "text"]
+            return sent[-1] if sent else ""
+
+    import re
+
+    plain = clock_after(None)
+    assert re.match(r"^It's \d\d:\d\d on \w+day ", plain), plain
+
+    twelve = clock_after("from now on always give me times in 12-hour "
+                         "format with am and pm")
+    assert re.match(r"^It's \d{1,2}:\d\d [AP]M on ", twelve), twelve
+
+    twentyfour = clock_after("from now on always give me times in 24-hour "
+                             "format, never am or pm")
+    assert re.match(r"^It's \d\d:\d\d on ", twentyfour), twentyfour
+    assert "AM" not in twentyfour and "PM" not in twentyfour, twentyfour
+
+    unsupported = clock_after("from now on always give me times with "
+                              "seconds")
+    assert "cannot do the seconds part" in unsupported, unsupported
+
+    bare = clock_after("from now on give me times with no weekday or date")
+    assert re.match(r"^It's \d\d:\d\d\.$", bare), bare
