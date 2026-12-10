@@ -346,8 +346,8 @@ _ATTRIBUTED = re.compile(
 # Section 4.5 of the design: never claim a check that did not happen.
 _PROVENANCE = re.compile(
     r"(?i)\s*(?:[,\-;:]\s*)?\b(?:as of today|as of now|as of this "
-    r"(?:morning|afternoon|evening|week)|right now|currently|at the moment|"
-    r"these days|latest|according to [A-Za-z0-9 .&'-]{2,30}|"
+    r"(?:morning|afternoon|evening|week)|currently|latest|"
+    r"according to [A-Za-z0-9 .&'-]{2,30}|"
     r"\(?sources?:[^)]{0,80}\)?)\b")
 
 _HEDGE = re.compile(

@@ -9046,11 +9046,18 @@ class Solus:
         cannot survive a successful fetch."""
         if not reply:
             return reply
+        if getattr(self, "_delegated_this_turn", False):
+            # the turn handed its research to a task, so the reply reports
+            # the task's finding: the task's own rows and citations own that
+            # claim (see _task_rows_guard), and marking it here would put a
+            # not-checked sentence on work that was in fact checked
+            self.trace("lookup_skipped_delegated", text=reply[:60])
+            return reply
         urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
                                     "fetched_urls", None) or []) if u]
+        searched = bool(getattr(self, "_searched_this_turn", False))
         out, records = lookup.back_claims(
-            reply, fetched_ok=bool(urls),
-            searched=bool(getattr(self, "_searched_this_turn", False)))
+            reply, fetched_ok=bool(urls) or searched, searched=searched)
         for rec in records:
             self.trace("lookup_route", **rec)
         if out != reply:

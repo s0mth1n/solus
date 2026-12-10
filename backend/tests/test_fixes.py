@@ -7710,8 +7710,10 @@ def test_personal_facts_reach_the_prompt_memory_first(tmp_path):
     # (trust=owner); "when is the gst deadline?" went to web_search and
     # came back empty, memory ignored. Root cause: hard rule 2 sent
     # every deadline/tax question to web_search even when the memory
-    # block held his own fact. Fix: rule 2 now says his own facts
-    # answer from memory first, tentative flagged with who said it.
+    # block held his own fact. Rule 2 now classes it R (his own record):
+    # recall and history, never the web, with a tentative fact flagged
+    # and attributed (design 12-10 section 2: a live value in memory is
+    # still live, and memory never owns the present value).
     app, srv = make_app(tmp_path, {"front": [{"content": "the 25th"}]})
     app.store.remember("fact", "GST deadline confirmed as 25th",
                        source="chat", trust="owner")
@@ -7725,9 +7727,11 @@ def test_personal_facts_reach_the_prompt_memory_first(tmp_path):
     assert "GST deadline confirmed as 25th" in sysmsg
     assert "rahul said gst deadline might have moved to 25th" in sysmsg
     assert "(tentative)" in sysmsg
-    # and the prompt says his own facts answer from memory first
-    assert "answer from that memory FIRST" in sysmsg
-    assert "never web_search it away" in sysmsg
+    # and the prompt classes his own facts as his record, read from recall
+    # rather than the web, with a tentative fact flagged and attributed
+    assert "his own record" in sysmsg
+    assert "never the web" in sysmsg
+    assert "flagged as tentative with who said it" in sysmsg
     # recall itself ranks both for the question
     hits = app.store.recall("when is the gst deadline?")
     assert any("GST deadline" in h for h in hits)
