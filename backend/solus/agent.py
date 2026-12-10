@@ -12841,6 +12841,23 @@ class Solus:
                     self.store.kv_get(f"doc_rows:{task_id}") or "[]"))
             except Exception:
                 _has_rows = False
+            # REG-245: a question that restates something we never said is
+            # answered with the record, at the one point where the run's own
+            # words become the record and the message
+            try:
+                _corr = _premise_correction(
+                    _ask_now, self.cfg.data_dir) if text else None
+            except Exception:
+                _corr = None
+            if _corr:
+                _sent, _toks = _corr
+                if _sent.lower()[:24] not in text.lower():
+                    _keep = [x for x in re.split(r"(?<=[.!?])\s+", text)
+                             if not (any(t in x.lower() for t in _toks)
+                                     and _PAST_CUE.search(x))]
+                    text = _sent + (" " + " ".join(_keep) if _keep else "")
+                    self.trace("premise_corrected", id=task_id,
+                               claim=sorted(_toks)[0][:24])
             self.store.task_finish(
                 task_id, status, text, ctx.files,
                 result_kind="worker_words" if _has_rows else "result")
@@ -17949,6 +17966,55 @@ _ASK_IMPERATIVE = re.compile(
     r"write|make|fix|replace|set|move|create|save|send|post|draft|build|"
     r"generate|put|append|insert|clear|redo|convert|modify|correct|amend|"
     r"apply|do)\b")
+
+
+_COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "eleven": 11, "twelve": 12}
+_NUM_LINES = re.compile(
+    r"(?i)\b(\d{1,3}|" + "|".join(_COUNT_WORDS) + r")[\s-]*(?:lines?|rows?)\b")
+_FILE_IN_ASK = re.compile(r"(?i)\b([\w.\-]+\.(?:txt|md|csv|json|pdf))\b")
+_PAST_CUE = re.compile(
+    r"(?i)\b(earlier|previous|previously|original|originally|version|"
+    r"was changed|had been|used to|before|changed back)\b")
+
+
+def _premise_correction(ask: str, base: str):
+    """A question that restates a count we never delivered is corrected from
+    the record, not narrated into a history that fits it.
+
+    REG-245: he asked why a four-line file had changed; there was no
+    four-line version. The reply wrote one - "the earlier four-line version
+    ... was changed back" - which is the same fault as an invented fact,
+    aimed at his memory of the conversation. The record here is the file
+    itself, so the correction is composed from its lines, never from his
+    premise or from the reply."""
+    m = _FILE_IN_ASK.search(ask or "")
+    n = _NUM_LINES.search(ask or "")
+    if not m or not n:
+        return None
+    name = m.group(1)
+    raw = n.group(1).lower()
+    want = _COUNT_WORDS.get(raw)
+    if want is None:
+        try:
+            want = int(raw)
+        except ValueError:
+            return None
+    path = os.path.join(str(base or ""), name)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            have = len([ln for ln in f.read().splitlines() if ln.strip()])
+    except OSError:
+        return None
+    if have == want:
+        return None
+    one = "line" if have == 1 else "lines"
+    return (f"{name} holds {have} {one}, not {want}: I have no record of a "
+            f"{want}-line version.",
+            {raw, f"{want}-line", f"{want} line"})
 
 
 def _asks_only(ask: str) -> bool:

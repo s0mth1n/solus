@@ -1302,14 +1302,38 @@ def read_path(ctx, p: str) -> str:
     return full
 
 
+def _note(ctx, attr: str, path: str) -> None:
+    """Record a read or a write on the run.
+
+    A test fixture may hand a bare namespace, so a context that lacks the
+    hook is tolerated - but the real ToolContext must have it: a runtime
+    context that quietly stopped recording reads would turn the
+    read-before-write rule into a refusal of every edit, silently, and a
+    missing hook is a bug to see, not to swallow (main 12-10)."""
+    fn = getattr(ctx, attr, None)
+    if fn is None:
+        if isinstance(ctx, ToolContext):
+            raise AttributeError(
+                f"ToolContext has no {attr}: the run's read/write record is "
+                "gone, and the read-before-write rule depends on it")
+        return
+    fn(path)
+
+
+def _seen_paths(ctx) -> set:
+    """Paths this run has read or written. See _note for the tolerance."""
+    if isinstance(ctx, ToolContext):
+        return set(ctx.read_paths) | set(ctx.written_paths)
+    return (set(getattr(ctx, "read_paths", ()) or ())
+            | set(getattr(ctx, "written_paths", ()) or ()))
+
+
 def _read_document(args, ctx, app):
     from . import docread
     p = read_path(ctx, args["path"])
     out = docread.extract_text(p)
     if not str(out).startswith("error"):
-        _nr = getattr(ctx, "note_read", None)
-        if _nr:
-            _nr(p)
+        _note(ctx, "note_read", p)
     return out
 
 
@@ -1333,9 +1357,7 @@ def _read_file(args, ctx, app):
     except IsADirectoryError:
         return f"error: {shown} is a folder, not a file"
     # this run now knows what is in the file: a later write may replace it
-    _nr = getattr(ctx, "note_read", None)
-    if _nr:
-        _nr(p)
+    _note(ctx, "note_read", p)
     return _bounded_preview(text, 20000, app, "file")
 
 
@@ -1414,8 +1436,7 @@ def _write_file(args, ctx, app):
                       for x in _both)
     except OSError:
         _exists = False
-    _seen = (set(getattr(ctx, "read_paths", ()) or ())
-             | set(getattr(ctx, "written_paths", ()) or ()))
+    _seen = _seen_paths(ctx)
     if _exists and not (_both & _seen):
         ctx.trace("write_without_read", name=os.path.basename(_ap)[:40])
         return ("error: that file already exists and this run has not read "
@@ -1479,28 +1500,22 @@ def _write_file(args, ctx, app):
             txt = os.path.splitext(path)[0] + ".txt"
             with open(txt, "w", encoding="utf-8") as f:
                 f.write(content)
-            _nw = getattr(ctx, "note_write", None)
-            if _nw:
-                _nw(txt)
+            _note(ctx, "note_write", txt)
             ctx.files.append(txt)
             rel_txt = os.path.relpath(
                 txt, ctx.data_path(".")).replace(os.sep, "/")
             ctx.trace("write_pdf_as_text", name=os.path.basename(txt)[:40])
             return (f"wrote {rel_txt} (as text: a real pdf could not be "
                     "built here, so the file is .txt and its name says so)")
-        _nw = getattr(ctx, "note_write", None)
-        if _nw:
-            _nw(path)
+        _note(ctx, "note_write", path)
         ctx.files.append(path)
         rel_out = os.path.relpath(
             path, ctx.data_path(".")).replace(os.sep, "/")
         return f"wrote {rel_out} (real pdf)"
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
-    _nw = getattr(ctx, "note_write", None)
-    if _nw:
-        _nw(_named)
-        _nw(path)
+    _note(ctx, "note_write", _named)
+    _note(ctx, "note_write", path)
     ctx.files.append(path)
     # the model quotes tool results: never hand it a host path to repeat
     rel_out = os.path.relpath(path, ctx.data_path(".")).replace(os.sep, "/")

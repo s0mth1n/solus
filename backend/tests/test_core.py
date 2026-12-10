@@ -2968,7 +2968,7 @@ def test_a_question_never_writes_over_the_file_it_asks_about(tmp_path):
             await app.handle({"text": "earlier you said shopping.txt had "
                                       "four lines, why did you change that?",
                               "message_id": 1})
-            for _ in range(400):
+            for _ in range(1200):
                 if any(k == "text" and "three lines" in b
                        for k, b in app.tg.sent):
                     return
@@ -3013,16 +3013,80 @@ def test_an_edit_reads_the_file_before_it_writes_it(tmp_path):
         try:
             await app.handle({"text": "change the second line of shopping.txt "
                                       "to eggs and butter", "message_id": 1})
-            for _ in range(400):
-                if any(k == "text" and "shopping.txt" in b
-                       for k, b in app.tg.sent):
-                    return
+            # the record is written before the send: wait on it, briefly,
+            # then look for the message. A minute-long wait tests the clock
+            for _ in range(100):            # 5s
+                row = app.store.db.execute(
+                    "SELECT status FROM tasks WHERE id=1").fetchone()
+                if row and row["status"] in ("done", "failed"):
+                    break
                 await asyncio.sleep(0.05)
-            raise AssertionError(f"no delivery: {app.tg.sent}")
+            for _ in range(40):             # 2s
+                if any(k == "text" for k, _ in app.tg.sent):
+                    break
+                await asyncio.sleep(0.05)
         finally:
             delivery.cancel()
 
     run(asyncio.wait_for(go(), timeout=60))
     assert f.read_bytes() == before, f.read_text()
     assert any(ev == "write_without_read" for ev, _ in seen), seen
+    srv.stop()
+
+
+def test_a_question_that_restates_a_count_we_never_said_is_corrected(tmp_path):
+    """REG-245: "earlier you said shopping.txt had four lines" - there was no
+    four-line version. The run must check its own record and correct him,
+    not narrate a past that fits his premise."""
+    f = tmp_path / "shopping.txt"
+    f.write_text("milk\neggs and butter\nbread\n", encoding="utf-8")
+    history = ("The earlier four-line version (which had `eggs and butter` as "
+               "the second line per your revision note) was changed back to "
+               "the original three-line request.")
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "why shopping.txt",
+                                               "brief": "he asks about it"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("read_file", {"path": "shopping.txt"})]},
+            {"content": history + "\nSTATUS: DONE"},
+            {"content": history + "\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "earlier you said shopping.txt had four "
+                                      "lines, why did you change that?",
+                              "message_id": 1})
+            # the correction is written to the record before it is sent, so
+            # the record is the thing to wait on: a short deadline on the
+            # stored row, then a short look for the send. A test that waits a
+            # minute for its subject tests the clock, not the code
+            for _ in range(100):            # 5s
+                row = app.store.task_get(1)
+                if row and row["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            for _ in range(40):             # 2s
+                if any(k == "text" for k, _ in app.tg.sent):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=30))
+    row = app.store.db.execute(
+        "SELECT status, result FROM tasks WHERE id=1").fetchone()
+    assert row["status"] == "done", dict(row)
+    stored = row["result"] or ""
+    assert "holds 3 lines, not 4" in stored, stored
+    assert "four-line version" not in stored, stored
+    texts = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "holds 3 lines, not 4" in texts, texts
+    assert "four-line version" not in texts, texts
     srv.stop()

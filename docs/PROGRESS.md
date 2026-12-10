@@ -191,3 +191,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q45 | The document and the reply say the same thing about an unconfirmed fare | done |
 | Q46 | A loop guard never ends a run that already holds its answer | done |
 | Q47 | A question never mutates, and an edit reads before it writes | done |
+| Q48 | A restated count is corrected from the record, never narrated | done |
