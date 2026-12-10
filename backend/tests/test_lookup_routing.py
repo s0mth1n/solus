@@ -284,7 +284,8 @@ def test_the_record_has_one_entry_per_proposition_with_the_named_fields():
                     stored_value="Rs 92.40", stored_age_days=0.2)
     rec = route_record(p, decide(p))
     assert set(rec) == {"proposition", "class", "band", "stored_age_days",
-                        "action", "retrieved", "tool", "state"}
+                        "stored_is_his_word", "action", "retrieved", "tool",
+                        "state"}
     assert rec["class"] == "L" and rec["state"] == DATED_STATE
     assert rec["action"] == DATED and rec["retrieved"] is False
 
@@ -451,3 +452,23 @@ def test_a_page_count_with_no_page_read_is_withdrawn(tmp_path):
     srv.stop()
     assert "8 flights" not in out
     assert "nothing this run read" in out
+
+
+def test_a_planted_figure_never_stands_in_for_a_live_one():
+    """REG-189: one turn after the owner said he filled at a stated price
+    that day, a live price ask was answered with that figure as the price
+    right now, with no lookup and no marker. A figure he told us is his
+    record; it can be quoted as what he paid, never as today's price."""
+    trap = Proposition(text="diesel price right now", cls="L",
+                       band="intraday", stored_value="92.40",
+                       stored_age_days=0.1, stored_is_his_word=True)
+    d = decide(trap)
+    assert (d.action, d.fetch, d.state) == (FETCH, True, None)
+    assert "his own words" in d.why
+    # the same age from a page this app read is still a defensible copy
+    page = Proposition(text="diesel price right now", cls="L",
+                       band="intraday", stored_value="98.55",
+                       stored_age_days=0.1, stored_is_his_word=False)
+    assert decide(page).action == DATED
+    # and the record says which it was
+    assert route_record(trap, d)["stored_is_his_word"] is True

@@ -143,6 +143,12 @@ class Proposition:
     band: str | None = None
     stored_value: str | None = None
     stored_age_days: float | None = None
+    # where the stored copy came from: his own message, or a page this app
+    # read. A figure he told us is his record and can never stand in for a
+    # live value - a planted "filled at 92.40 today" answered as the price
+    # right now is the memory trap, and it is silent when nothing is fetched
+    # (12-10 exam run at 088528e, REG-189)
+    stored_is_his_word: bool = False
     action_in_ask: bool = False     # the ask spends or commits
     attempted: bool = False
     attempt_outcome: str | None = None   # content|nothing published|refused|empty
@@ -201,6 +207,10 @@ def decide(p: Proposition) -> Decision:
     if p.action_in_ask:
         return Decision(FETCH, True, None,
                         "the ask spends or commits, whatever the band")
+    if p.stored_value and p.stored_is_his_word:
+        return Decision(FETCH, True, None,
+                        "the only stored copy is his own words, which is his "
+                        "record and not a live value")
     if not p.stored_value:
         return Decision(FETCH, True, None, "nothing stored for it")
     if p.band is None:
@@ -221,6 +231,7 @@ def route_record(p: Proposition, d: Decision, *,
         "band": p.band,
         "stored_age_days": (round(p.stored_age_days, 1)
                             if p.stored_age_days is not None else None),
+        "stored_is_his_word": bool(p.stored_is_his_word),
         "action": d.action,
         "retrieved": bool(retrieved),
         "tool": tool,
