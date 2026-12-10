@@ -118,3 +118,13 @@ When a fix changes wording, grep the suite for the old wording before
 gating: a test that asserts the old sentence passes forever and defends
 the defect. The REG-266 fix found one such assertion pinning the exact
 hedge the row was about.
+
+On the 12-10 merge of the routing head into combined, one routing-side
+change was dropped and must not come back: the composed "That one produced
+no document and no answer. <reason>" sentence for the no-document reply.
+Combined's rule won instead - a report with substance goes as written, the
+record's own sentence replaces it only when the record found something the
+report contradicts, and a stop line is said beside the report rather than
+instead of it. Replacing a substantive report with a template loses what
+the run actually found, and a composed reason asserts something nothing
+established, which is the fault the rest of that night was spent removing.

@@ -16811,3 +16811,280 @@ def test_a_statement_about_what_a_folder_holds_comes_from_a_listing(tmp_path):
         assert app._back_out_claim(tid, plain) == plain
     finally:
         srv.stop()
+
+
+def _tap_app(tmp_path):
+    """The live session on 42e7cf7: task 1 wrote w1/Leaking-Tap-Notice.pdf,
+    task 2 revised it to w2/Leaking-Tap-Notice-revised.pdf."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    out = os.path.join(app.cfg.data_dir, "out")
+    os.makedirs(os.path.join(out, "w1"))
+    os.makedirs(os.path.join(out, "w2"))
+    f1 = os.path.join(out, "w1", "Leaking-Tap-Notice.pdf")
+    f2 = os.path.join(out, "w2", "Leaking-Tap-Notice-revised.pdf")
+    open(f1, "wb").write(_tiny_pdf("Notice about the leaking tap in the kitchen"))
+    open(f2, "wb").write(_tiny_pdf("URGENT notice about the leaking tap in the kitchen"))
+    _he_said(app, "make me a one page pdf notice about the leaking tap", now - 1300)
+    _deliver_at(app, "One page pdf notice about the leaking tap",
+                "make me a one page pdf notice about the leaking tap", f1,
+                now - 1200)
+    _he_said(app, "change the heading of Leaking-Tap-Notice.pdf so it says "
+                  "URGENT in red bold type", now - 700)
+    t2 = app.store.task_create(
+        "One page pdf notice about the leaking tap (revised)",
+        "Your working directory holds a copy of the file to change",
+        origin_msg=7)
+    app.store.task_finish(t2, "done", "revised", [f2])
+    calls = []
+
+    async def fake(title, brief, origin=None, **kw):
+        calls.append((title, brief, kw))
+        return 99
+
+    app.delegate = fake
+    return app, srv, calls, f1, f2
+
+
+def test_a_session_file_named_exactly_is_found_whatever_verb_asks(tmp_path):
+    """Live 12-10 on 42e7cf7: "set the heading of Leaking-Tap-Notice.pdf to
+    'Notice' in bold black type" went to a worker that said the file was
+    "not found anywhere on the system", twenty minutes after the session
+    wrote it. "set" was not an edit cue, so the route never looked."""
+    import hashlib
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    before = hashlib.sha256(open(f1, "rb").read()).hexdigest()
+    for i, ask in enumerate([
+            "set the heading of Leaking-Tap-Notice.pdf to 'Notice' in bold black type",
+            "put a border round the title in Leaking-Tap-Notice.pdf",
+            "switch the font in Leaking-Tap-Notice.pdf to serif"]):
+        run(app.handle({"text": ask, "message_id": 70 + i}))
+        assert len(calls) == i + 1, (ask, calls, app.tg.sent[-2:])
+        seed = calls[i][2].get("seed")
+        assert seed and seed[0] == f1, (ask, seed)
+    srv.stop()
+    assert hashlib.sha256(open(f1, "rb").read()).hexdigest() == before
+    assert "not found anywhere" not in "\n".join(
+        b for k, b in app.tg.sent if k == "text")
+
+
+def test_a_file_no_task_row_lists_is_found_in_any_task_folder(tmp_path):
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    out = os.path.join(app.cfg.data_dir, "out", "w9")
+    os.makedirs(out)
+    ghost = os.path.join(out, "Gate-Letter.pdf")
+    open(ghost, "wb").write(_tiny_pdf("Letter about the gate"))
+    run(app.handle({"text": "set the heading of Gate-Letter.pdf to 'Notice'",
+                    "message_id": 80}))
+    srv.stop()
+    assert calls and calls[0][2]["seed"][0] == ghost, (calls, app.tg.sent[-2:])
+
+
+def test_a_file_that_is_nowhere_says_where_it_looked_not_everywhere(tmp_path):
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    run(app.handle({"text": "set the heading of Nowhere-Letter.pdf to 'Notice'",
+                    "message_id": 81}))
+    srv.stop()
+    said = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert not calls, calls
+    assert "Nowhere-Letter.pdf" in said and "I looked through" in said, said
+    assert "anywhere on the system" not in said, said
+
+
+def test_a_reminder_or_a_list_ask_does_not_enter_the_edit_route(tmp_path):
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    for ask in ["set a reminder for 5pm", "put milk on my list",
+                "move it to tomorrow", "set it for 5pm"]:
+        assert app._edit_cue(ask) == "", ask
+    for ask in ["set the heading to 'Notice'", "put a border round the title",
+                "set the heading of Leaking-Tap-Notice.pdf to X"]:
+        assert app._edit_cue(ask), ask
+    srv.stop()
+
+
+_LIVE = ("The file `Leaking-Tap-Notice.pdf` was not found anywhere on the "
+         "system. Without access to the actual PDF, I cannot modify its "
+         "heading.")
+
+
+def test_a_not_found_claim_names_what_was_searched_and_nothing_else(tmp_path):
+    """REG-267: the live sentence, from a plain worker, for a file nobody
+    can find in any task folder. The replacement is composed from the search
+    record: the places it looked in, and how many files each holds."""
+    from solus.agent import _clean_visible
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    rec = app._search()
+    n = sum(len(fns) for _dp, _dn, fns in os.walk(rec["root"]))
+    got = _clean_visible(_LIVE.replace("Leaking-Tap-Notice.pdf",
+                                       "Nowhere-Notice.pdf"), app._search)
+    srv.stop()
+    assert n >= 2, n
+    assert "anywhere on the system" not in got, got
+    assert "I don't have a file called Nowhere-Notice.pdf." in got, got
+    assert f"the {n} files in every task's output folder" in got, got
+    assert "Without access to the actual PDF" in got, got   # the rest stays
+    assert "search anywhere else" not in got, got
+
+
+def test_a_not_found_claim_about_a_file_that_exists_says_where_it_is(tmp_path):
+    """It exists, so the sentence says it exists and where it is. No reason
+    is given for the step that missed it: nothing here established one."""
+    from solus.agent import _clean_visible
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    got = _clean_visible(_LIVE, app._search)
+    srv.stop()
+    assert "anywhere on the system" not in got, got
+    assert ("Leaking-Tap-Notice.pdf exists: it is in this session's output "
+            "folder.") in got, got
+    assert "could not reach" not in got, got
+    assert "nothing has been changed" not in got, got
+
+
+def test_an_overclaim_wording_the_old_list_never_had_is_composed_too(tmp_path):
+    """The fault is the claim, not the words it arrives in: "nowhere on this
+    machine" and "I searched everything" were the next wordings, and a list
+    of overclaim phrasings could not keep up with them."""
+    from solus.agent import _clean_visible
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    for t in ("Nowhere on this machine is Leaking-Tap-Notice.pdf.",
+              "I searched everything and Leaking-Tap-Notice.pdf is not "
+              "there."):
+        got = _clean_visible(t, app._search)
+        assert "exists: it is in this session's output folder" in got, (t, got)
+        assert "nowhere" not in got.lower(), (t, got)
+    srv.stop()
+
+
+def test_a_blocked_worker_report_with_the_claim_never_reaches_him_whole(
+        tmp_path):
+    """The live shape through the real delivery: a blocked task whose text
+    says the file is not found anywhere on the system."""
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    tid = app.store.task_create("set heading", "set the heading", origin_msg=9)
+    app.store.task_finish(tid, "blocked", _LIVE, [])
+    run(app._deliver({"task_id": tid, "ok": False, "text": _LIVE,
+                      "files": []}))
+    srv.stop()
+    said = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "anywhere on the system" not in said, said
+    assert "exists: it is in this session's output folder" in said, said
+
+
+def test_a_not_found_claim_about_another_place_is_left_alone(tmp_path):
+    """A sentence that names a place outside this run is a claim about that
+    place, not about the search here."""
+    from solus.agent import _clean_visible
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    for t in ("The page was not found on that website. I could not find a "
+              "price.",
+              "Invoice-4471.pdf was not found on the supplier's website."):
+        assert _clean_visible(t, app._search) == t, t
+    srv.stop()
+
+
+def test_the_composed_sentence_is_not_composed_a_second_time(tmp_path):
+    """The trigger must not match the sentence it wrote, or a second pass
+    stacks a second "I looked through" onto the first."""
+    from solus.agent import _clean_visible
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    once = _clean_visible(_LIVE, app._search)
+    twice = _clean_visible(once, app._search)
+    miss = _clean_visible(_LIVE.replace("Leaking-Tap-Notice.pdf",
+                                        "Nowhere-Notice.pdf"), app._search)
+    miss_twice = _clean_visible(miss, app._search)
+    srv.stop()
+    assert twice == once, twice
+    assert miss_twice == miss, miss_twice
+
+
+def test_two_apps_in_one_process_each_search_their_own_tree(tmp_path):
+    """The search root is the answering app's, not the process's. With one
+    module global the second app's tree was what the first app checked, and
+    the first could say a file exists that it does not have."""
+    from solus.agent import _clean_visible
+    a_dir = tmp_path / "a"
+    b_dir = tmp_path / "b"
+    a_dir.mkdir()
+    b_dir.mkdir()
+    app_a, srv_a = make_app(a_dir, [{"content": "ok"}])
+    app_b, srv_b = make_app(b_dir, [{"content": "ok"}])
+    out_b = os.path.join(app_b.cfg.data_dir, "out")
+    os.makedirs(os.path.join(out_b, "w1"))
+    open(os.path.join(out_b, "w1", "Leaking-Tap-Notice.pdf"), "wb").write(
+        _tiny_pdf("Notice about the leaking tap"))
+    got_a = _clean_visible(_LIVE, app_a._search)
+    got_b = _clean_visible(_LIVE, app_b._search)
+    srv_a.stop()
+    srv_b.stop()
+    assert "exists:" not in got_a, got_a
+    assert "I don't have a file called Leaking-Tap-Notice.pdf." in got_a, got_a
+    assert "exists: it is in this session's output folder" in got_b, got_b
+
+
+def test_the_worker_instruction_forbids_a_whole_system_not_found(tmp_path):
+    """REG-269: the sentence is honest where it is written. The worker that
+    decided it could not find the file is told to name the places it looked
+    in, to claim nothing beyond them, and to give no reason it did not
+    establish."""
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}],
+                                   "front": []})
+    tid = app.store.task_create("set the heading",
+                                "set the heading of Ghost-Notice.pdf")
+    run(app._worker_run(tid, "set the heading",
+                        "set the heading of Ghost-Notice.pdf"))
+    srv.stop()
+    system = srv.requests[0]["messages"][0]["content"]
+    assert "reported by the places you looked in" in system, system[-1500:]
+    assert "never say the file is not anywhere on the system" in system, \
+        system[-1500:]
+    assert "never give a reason for the miss" in system, system[-1500:]
+
+
+def test_a_worker_that_could_not_find_a_file_never_says_the_whole_system(
+        tmp_path):
+    """The real worker path with the file genuinely absent: nothing in any
+    out/ folder and nothing he sent. The worker overclaims and what reaches
+    him names the places searched instead. The composed sentence covers this
+    too, so the instruction pin above is what proves the mechanism; this is
+    the end to end the row asks for."""
+    claim = {"content": "The file Ghost-Notes.md was not found anywhere on "
+                        "the system. I cannot say what its heading is. "
+                        "STATUS: BLOCKED"}
+    app, srv = make_app(tmp_path, {"worker": [claim] * 4, "front": []})
+    tid = app.store.task_create("read the notes",
+                                "read Ghost-Notes.md and tell me what its "
+                                "heading says")
+    run(app._worker_run(tid, "read the notes",
+                        "read Ghost-Notes.md and tell me what its heading "
+                        "says"))
+    srv.stop()
+    out = os.path.join(app.cfg.data_dir, "out")
+    assert not [fn for _dp, _dn, fns in os.walk(out) for fn in fns
+                if fn == "Ghost-Notes.md"], "the file has to be absent"
+    res = app.results.get_nowait()
+    run(app._deliver(res))
+    said = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "anywhere on the system" not in said, said
+    assert "Ghost-Notes.md" in said, said
+    assert "every task's output folder" in said, said
+
+
+def test_a_required_line_survives_the_search_record_cleaning(tmp_path):
+    """The merged delivery line cleans the report with this app's own search
+    record and then keeps the lines a delivery may never drop (main 12-10).
+    The two halves belong together: the record rewrites a not-found claim,
+    and the required line has to survive that rewrite. Either half alone
+    lets the other's guarantee go, which is why the merge kept both."""
+    from solus.agent import _clean_visible, _keep_required_lines
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    stored = (_LIVE.rstrip() + "\nneed_access: HDFC netbanking or mobile app "
+              "credentials to download the last statement PDF.")
+    cleaned = _clean_visible(stored, app._search)
+    out = _keep_required_lines(stored, cleaned)
+    srv.stop()
+    # the record reached the cleaner
+    assert "anywhere on the system" not in cleaned, cleaned
+    assert "I don't have a file called" in cleaned or "exists:" in cleaned, cleaned
+    # and the required line survived it
+    assert "need_access: HDFC netbanking" in out, out

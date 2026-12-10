@@ -3010,7 +3010,8 @@ class Solus:
                                         "SELECT result FROM tasks WHERE id=?",
                                         (tid,)).fetchone()
                                     note = _first_line(_clean_visible(
-                                        (res_t[0] if res_t else "") or ""))
+                                        (res_t[0] if res_t else "") or "",
+                                        self._search))
                                 self.store.schedule_run_add(
                                     sid, status, note,
                                     int((time.time() - t0) * 1000))
@@ -3430,7 +3431,7 @@ class Solus:
             ]
             msg = await self.llm.chat(msgs, max_tokens=200, light=True, task="heartbeat",
                             background=True)
-            text = _clean_visible((msg["content"] or "").strip())
+            text = _clean_visible((msg["content"] or "").strip(), self._search)
             if text and text.upper() != "SILENT" \
                     and text != self.store.kv_get("last_heartbeat", ""):
                 self.store.kv_set("last_heartbeat", text)
@@ -3620,6 +3621,15 @@ class Solus:
             res = await self._edit_delivery(res)
             if res is None:
                 return          # told plainly; nothing to assemble
+        except Exception:
+            pass
+        try:
+            # whatever route a result took, a not-found claim about a
+            # file is composed from this app's search before any branch
+            # reads it
+            if isinstance(res, dict) and res.get("text"):
+                res = dict(res, text=_compose_not_found(
+                    str(res["text"]), self._search))
         except Exception:
             pass
         # the parent's side of a done turn was invisible in the log for a
@@ -4057,7 +4067,7 @@ class Solus:
                 # a line composed at the point where the worker's absence
                 # was already known: sent as written, never wrapped as a
                 # generic failure (REG-177)
-                _line = _clean_visible(str(res["text"]).strip())
+                _line = _clean_visible(str(res["text"]).strip(), self._search)
                 self.store.add_message(CHAT_SESSION, "assistant", _line)
                 await self.tg.send(_line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
@@ -4243,8 +4253,8 @@ class Solus:
                         _body += "."
                     await self.tg.send(_body + _note, reply_to=origin)
                 else:
-                    await self.tg.send(_clean_visible(_failed_line(reason)),
-                                       reply_to=origin)
+                    await self.tg.send(_clean_visible(
+                        _failed_line(reason), self._search), reply_to=origin)
                     self._react_pick(origin, reacts.FAILED, failure=True)
             if tid:
                 self.store.task_mark_delivered(tid, sent_files)
@@ -4253,7 +4263,8 @@ class Solus:
         # sentence here, mid-flow, with none of the data it carried (live
         # 12-10, REG-167: an 807-character result reached him as a prefix
         # with no full stop)
-        line = tools.neutralize_untrusted(_clean_visible(res["text"]))
+        line = tools.neutralize_untrusted(
+            _clean_visible(res["text"], self._search))
         if line and _NULL_TEXT.match(line):
             # a missing value is not a sentence: "null" reached him as the
             # whole message in 2 of 5 runs (live 12-09)
@@ -4410,19 +4421,19 @@ class Solus:
             _src = ""
             if "\nSources: " in line:
                 line, _src = line.split("\nSources: ", 1)
-            report = _report_reply(_clean_visible(res["text"]))
+            report = _report_reply(_clean_visible(res["text"], self._search))
             report = _keep_required_lines(res["text"], report)
             if report and "\nSources: " in report:
                 report, _src = report.split("\nSources: ", 1)
             _ask = f"{trow['title']} {trow['brief'] or ''}" if trow else ""
-            answer = _answer_reply(_clean_visible(res["text"])) \
+            answer = _answer_reply(_clean_visible(res["text"], self._search)) \
                 if _WANTS_BACK.search(re.split(r"\n\s*Scope:", _ask)[0]) else ""
             if answer:
                 answer = _keep_required_lines(res["text"], answer)
             if res.get("verbatim"):
                 # a list built in code from every row read: whole, never
                 # cut to a report's length or sentence count
-                line = _clean_visible(res["text"])
+                line = _clean_visible(res["text"], self._search)
             elif _composed:
                 # The handoff is composed from the artifact. The worker's
                 # own account must not replace it or paste the body back in.
@@ -6415,7 +6426,12 @@ class Solus:
         artefact picks the target (main 12-10).
         """
         m = _EDIT_CUE.search(text or "")
-        return (m.group(0) or "").lower() if m else ""
+        if m:
+            return (m.group(0) or "").lower()
+        w = _WEAK_EDIT_CUE.search(text or "")
+        if w and (_FILENAME.search(text or "") or _DOC_PART.search(text or "")):
+            return (w.group(0) or "").lower()
+        return ""
 
     def _edit_target(self, text: str):
         """The delivered artefact this ask changes, or None.
@@ -6514,6 +6530,18 @@ class Solus:
         if not items:
             return None
         if named:
+            # every artefact this session wrote counts, across all its task
+            # folders, whether or not a task row lists it: a file he watched
+            # being made is the likeliest referent there is (REG-267)
+            have = {os.path.realpath(str(i["path"])) for i in items}
+            for found in self._session_files(named):
+                if os.path.realpath(found) not in have:
+                    items.append({"row": None, "path": found, "side": "ours",
+                                  "title": os.path.basename(found),
+                                  "brief": "", "gone": False,
+                                  "ts": os.path.getmtime(found)})
+            items.sort(key=lambda it: it["ts"], reverse=True)
+            self._looked = len(items)
             # an exact filename beats every other signal and every other
             # candidate, gone or not: the file he named, under its own name
             for it in items:
@@ -7170,7 +7198,13 @@ class Solus:
         (main 12-10)."""
         mid = item.get("message_id")
         want = target.get("missing") or "that name"
-        out = f"I don't have a file called {want}."
+        _typed = re.search(re.escape(want), text or "", re.I)
+        if _typed:
+            want = _typed.group(0)      # as he typed it
+        out = (f"I don't have a file called {want}. I looked through "
+               f"the {int(getattr(self, '_looked', 0))} files I have "
+               "delivered or you have sent, and every task's output "
+               "folder.")
         ev = self._evicted_match(want)
         if ev:
             out += (f" It looks like one he sent that has dropped off my "
@@ -7187,6 +7221,26 @@ class Solus:
                                target.get("candidates") or [])
         self._react_pick(mid, reacts.UNCLEAR)
         self._record_edit_route(text, target, action="artefact_missing")
+
+    def _search(self) -> dict:
+        """The record a not-found sentence is composed from: the files he
+        sent and every task's output folder in this app's own data dir.
+        Built from the app that is answering, never a module global: a
+        second app in one process would move the search root under the
+        first and let it say a file exists that is not in its own tree
+        (REG-267, main 12-10). Read only when a sentence claims a file was
+        not found, so a plain reply pays nothing for it."""
+        try:
+            sent = sum(1 for f in self._inbound_files() if not f.get("gone"))
+        except Exception:
+            sent = 0
+        return {"root": os.path.join(self.cfg.data_dir, "out"), "sent": sent}
+
+    def _session_files(self, names) -> list:
+        """Files under the data out/ tree whose name is exactly one of the
+        names asked for, newest first, from every task's folder."""
+        return _session_listing(names,
+                                os.path.join(self.cfg.data_dir, "out"))[0]
 
     def _gone_reported(self) -> list:
         try:
@@ -10370,7 +10424,8 @@ class Solus:
                 self._queued.add(t)
                 t.add_done_callback(self._queued.discard)
                 return
-            reply = _clean_visible(_strip_edge_emoji(_clean(reply)))
+            reply = _clean_visible(_strip_edge_emoji(_clean(reply)),
+                                   self._search)
             if reply.strip().upper().rstrip(".!") == "NOTHING":
                 # a tool can ask for silence (a superseded parked turn is
                 # told "Reply with exactly NOTHING"): NOTHING is an
@@ -10436,7 +10491,8 @@ class Solus:
                         f"{model_text}\n[system note: this is a new "
                         "request, not a request for the task list. Start "
                         "it with delegate_task.]", needs_vision)
-                    reply = _clean_visible(_strip_edge_emoji(_clean(reply)))
+                    reply = _clean_visible(
+                        _strip_edge_emoji(_clean(reply)), self._search)
                     delegated = getattr(self, "_delegated_this_turn", False)
                 finally:
                     self._retried_claim = False
@@ -10547,7 +10603,7 @@ class Solus:
                             note if isinstance(user_content, str)
                             else user_content, needs_vision)
                         reply = _clean_visible(
-                            _strip_edge_emoji(_clean(reply)))
+                            _strip_edge_emoji(_clean(reply)), self._search)
                         delegated = getattr(self, "_delegated_this_turn",
                                             False)
                         if delegated and _claims_running(reply):
@@ -10766,7 +10822,7 @@ class Solus:
                 self.trace("compare_direct_failed", error=str(e)[:80])
                 return ""
             reply = _clean_visible(strip_placeholders(
-                (out.get("content") or "").strip()))
+                (out.get("content") or "").strip()), self._search)
             reply = self._strip_injected(reply)
             if re.match(r"(?i)^\W*pick\s+\S", reply) and "?" not in reply \
                     and len(reply) < 700:
@@ -10888,7 +10944,7 @@ class Solus:
         for u, a in pairs[-5:]:
             if _DID_ASK.match(u["content"] or ""):
                 continue
-            ans = _clean_visible((a["content"] or "").strip())
+            ans = _clean_visible((a["content"] or "").strip(), self._search)
             first = re.split(r"(?<=[.!?])\s", ans)[0] if ans else ""
             ans = first if 0 < len(first) <= 100 else "answered"
             lines.append("you asked \"" + _cut_sentence(
@@ -16895,12 +16951,127 @@ _TOOL_NAME = re.compile(
     r"device_status|history_search|skill_\w+|mcp__\w+)\b`?")
 
 
-def _clean_visible(text: str) -> str:
+# a sentence that says a file was not found. This is the trigger for the
+# composed replacement, not a list of overclaims: whatever words the claim
+# arrives in, the sentence that replaces it can only speak for the search
+# this run made, so no wording of "anywhere on the system" is needed
+# (REG-267, main 12-10)
+_NOT_FOUND = re.compile(
+    r"(?i)\b(?:not found|can(?:no|')?t find|could ?n[o']t find|unable to "
+    r"find|does ?n[o']t exist|no such file|is missing|are missing|was not "
+    r"located|not located|is ?n[o']t there|are ?n[o']t there|nowhere|no "
+    r"trace of|absent)\b")
+
+# a sentence that names a place outside this run is a claim about that
+# place, not about the search here: it is left as written
+_OUTSIDE_PLACE = re.compile(
+    r"(?i)(?:https?://|\bwww\.|\b(?:website|web ?page|web ?site|on the "
+    r"web|internet|online|inbox|e-?mail|attachment)\b)")
+
+
+def _session_listing(names, root: str):
+    """Files under one app's out/ tree whose name is exactly one of the
+    names asked for, newest first, and how many files that tree holds."""
+    want = {str(n).lower() for n in names}
+    hits, total = [], 0
+    if not root:
+        return hits, total
+    try:
+        for dp, _dn, fns in os.walk(root):
+            for fn in fns:
+                total += 1
+                if fn.lower() in want:
+                    hits.append(os.path.join(dp, fn))
+    except OSError:
+        pass
+    hits.sort(key=lambda f: os.path.getmtime(f), reverse=True)
+    return hits, total
+
+
+def _where_in_session(path: str, root: str) -> str:
+    """Where in the session's own tree a file sits, in words that name no
+    filesystem path and no internal task number."""
+    try:
+        rel = os.path.relpath(path, root) if root else ""
+    except ValueError:
+        rel = ""
+    parts = [x for x in rel.split(os.sep) if x and x != "."]
+    sub = parts[1:-1] if len(parts) > 1 else []
+    if sub:
+        return "this session's output folder, under " + "/".join(sub)
+    return "this session's output folder"
+
+
+def _not_found_line(name: str, rec) -> str:
+    """One sentence about one file, composed from the search record: where
+    it is, or the places that were looked in. No reason is given for a hit
+    and none for a miss, because nothing here established one."""
+    root = str((rec or {}).get("root") or "")
+    hits, total = _session_listing([name], root)
+    if hits:
+        return (name + " exists: it is in "
+                + _where_in_session(hits[0], root) + ".")
+    sent = int((rec or {}).get("sent") or 0)
+    if sent and total:
+        looked = ("I looked through the " + str(sent) + " files you have "
+                  "sent me and the " + str(total) + " files in every task's "
+                  "output folder.")
+    elif total:
+        looked = ("I looked through the " + str(total) + " files in every "
+                  "task's output folder.")
+    elif sent:
+        looked = ("I looked through the " + str(sent) + " files you have "
+                  "sent me.")
+    else:
+        looked = ("I looked through the files you have sent me and every "
+                  "task's output folder.")
+    return "I don't have a file called " + name + ". " + looked
+
+
+def _claim_words(sent: str) -> str:
+    """The sentence with its file names taken out. A name that happens to
+    contain "nowhere" is not a claim that nothing was found, and the sentence
+    this function writes must not read as one, or a second pass stacks a
+    second search sentence onto the first (REG-267, main 12-10)."""
+    return _FILENAME.sub(" ", sent or "")
+
+
+def _compose_not_found(text: str, rec=None) -> str:
+    """A sentence that says a file was not found is replaced by one composed
+    from the search this run actually made: the files he sent and every
+    task's output folder. A sentence that cannot speak for anywhere else
+    cannot overclaim anywhere else, so the overclaim wordings are not
+    enumerated (REG-267, main 12-10)."""
+    if not text or not _NOT_FOUND.search(_claim_words(text)):
+        return text
+    sents = re.split(r"(?<=[.!?])\s+", text)
+    claims = []
+    for i, sent in enumerate(sents):
+        names = [m.strip("`'\"") for m in _FILENAME.findall(sent)]
+        words = _claim_words(sent)
+        if (not names or not _NOT_FOUND.search(words)
+                or _OUTSIDE_PLACE.search(words)):
+            continue
+        claims.append((i, names[0]))
+    if not claims:
+        return text
+    if callable(rec):
+        try:
+            rec = rec()
+        except Exception:
+            rec = None
+    for i, name in claims:
+        sents[i] = _not_found_line(name, rec)
+    return " ".join(sents)
+
+
+def _clean_visible(text: str, rec=None) -> str:
     """Never leak filesystem paths or internal task numbers. Output that
     says nothing ({} [] null, whitespace) becomes empty so the empty-reply
     paths run instead of sending it to the owner."""
     if is_void_text(text):
         return ""
+    text = _compose_not_found(text, rec)
     text = _flatten_tables(_strip_status_tokens(
         _second_person(strip_placeholders(text).rstrip())))
     # markdown emphasis is markup for a renderer he does not have: a
@@ -17195,6 +17366,15 @@ _EDIT_CUE = re.compile(
     r"reword|rewrite|rename|replace|remove|delete|drop|add|append|insert|"
     r"include|shorten|lengthen|trim|expand|cut|swap|reorder|reformat|"
     r"restyle|soften|tighten|clarify|make|turn)\b")
+# verbs that also mean "set a reminder" or "put milk on the list": a cue
+# only when the ask names a filename or a part of a document
+_WEAK_EDIT_CUE = re.compile(
+    r"(?i)\b(set|put|switch|convert|apply|recolou?r|resize|retitle|relabel|"
+    r"align|centre|center|move|bold|underline|highlight)\b")
+_DOC_PART = re.compile(
+    r"(?i)\b(heading|headings|title|font|colou?r|bold|italic|size|margin|"
+    r"border|paragraph|header|footer|page|text|line|section|table|logo|"
+    r"image|spacing|style|caption|bullet|bullets)\b")
 
 
 _CHANGE_CUE = re.compile(r"\b(include|including|add|adding)\b", re.I)
