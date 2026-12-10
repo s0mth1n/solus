@@ -14280,3 +14280,83 @@ def test_a_marked_detail_question_still_gets_the_unclear_reaction(tmp_path):
     srv.stop()
     got = [e for m, e in app.tg.reacts if m == 9]
     assert got and got[-1] in ("🤔", "🤷"), got
+
+
+def test_a_code_composed_question_is_recorded_too(tmp_path):
+    """The record must not be blind on the paths that ask most often.
+
+    Two questions had been answered as one: whether the reply asked him
+    something, and what the turn did about it. The first belongs on every
+    path that can ask, and the paths that ask most are not the model's chat
+    answer - a pre-model question composed by the code ("Which city are you
+    flying from? Once I have that I'll get the flights.") sent with no
+    record and no reaction at all, so a lane reading the log could not tell
+    it from a turn that said nothing. `asks` is the plain fact (does the
+    reply ask anything), `question` stays the marker rule's own fact (the
+    reply ends on a question), and `path` says which rule chose the emoji -
+    here, none.
+    """
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Which city are you "
+                                               "flying from?"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, *a, **kw: (seen.append((_n, kw)),
+                                      orig(_n, *a, **kw))
+    run(app.handle({"text": "book a flight to goa", "message_id": 3}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs, [n for n, _ in seen]
+    rec = recs[-1]
+    assert rec["path"] == "no_origin", rec
+    assert rec["asks"] is True, rec
+    assert rec["question"] is False, rec      # the question is not last
+    assert rec["reacted"] is False, rec
+
+
+def test_a_delivered_answer_that_asks_is_recorded_on_its_path(tmp_path):
+    """The delivery answers with a finish emoji, so its question would be
+    invisible without a record: the emoji says the run finished, not that
+    the run asked him something."""
+    from solus.runstate import RunState
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, *a, **kw: (seen.append((_n, kw)),
+                                      orig(_n, *a, **kw))
+    tid = app.store.task_create("Fares", "which fares", origin_msg=5)
+    RunState(app.store, tid).set("fetched_urls", [])
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "Which date do you want?"}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs, [n for n, _ in seen]
+    rec = recs[-1]
+    assert rec["path"] == "delivery", rec
+    assert rec["question"] is True and rec["asks"] is True, rec
+    assert rec["reacted"] is False, rec
+
+
+def test_the_plain_command_funnel_records_every_ask_it_sends(tmp_path):
+    """One funnel, not a recorder at each branch.
+
+    The plain-command path has 31 send sites, and the branches that ask a
+    question were silent: "Which one?" composed by the code reached him with
+    nothing in the log. A recorder added branch by branch would be silent
+    again the moment someone added a branch, so the send itself records -
+    and only when the line asks something, so an ordinary "Done." does not
+    invent an ask.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, *a, **kw: (seen.append((_n, kw)),
+                                      orig(_n, *a, **kw))
+    run(app._send_and_record("Which one?", reply_to=4))
+    run(app._send_and_record("Done.", reply_to=4))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert len(recs) == 1, recs
+    assert recs[0]["asks"] is True and recs[0]["reacted"] is False, recs
+    assert recs[0]["path"] == "code_composed", recs
+    sent = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert sent == ["Which one?", "Done."], sent

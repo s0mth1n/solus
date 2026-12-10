@@ -4420,6 +4420,11 @@ class Solus:
                    n=len(files))
         # big finish (delivered files) gets 🎉, a plain finish 💯
         self._react_pick(origin, reacts.DONE_BIG if files else reacts.DONE)
+        # a delivered answer can ask him something too, and a lane reading
+        # the log must see that on this path as well: the emoji here is the
+        # finish, not an answer to a question, and the record says so
+        self._record_ask(line, origin, "delivery", asked=False,
+                         reacted=False)
         if tid:
             # durable delivery: a crash before this mark means the boot
             # sweep re-delivers the result once
@@ -6926,7 +6931,7 @@ class Solus:
                 out = "Noted - " + line + "." + (self._day_note or "")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
+                await self._send_and_record(out, reply_to=mid)
                 self.trace("plan_statement_plain", text=line[:60])
                 return True
         if isinstance(text, str):
@@ -6952,7 +6957,7 @@ class Solus:
                         f"{host} loaded but had no readable text.")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
+                await self._send_and_record(out, reply_to=mid)
                 self.trace("open_url_plain", url=url[:80],
                            ok=not page.startswith(("error", "BLOCKED")))
                 return True
@@ -6963,7 +6968,7 @@ class Solus:
                 out = self._local_file_answer(_lf, text)
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
+                await self._send_and_record(out, reply_to=mid)
                 self.trace("local_file_read", name=_lf[:60])
                 return True
         if isinstance(text, str) and _DAY_QUESTION.match(text or ""):
@@ -6985,7 +6990,7 @@ class Solus:
                     mid = item.get("message_id")
                     self.store.add_message(CHAT_SESSION, "user", text)
                     self.store.add_message(CHAT_SESSION, "assistant", out)
-                    await self.tg.send(out, reply_to=mid)
+                    await self._send_and_record(out, reply_to=mid)
                     self.trace("day_question_plain", found=bool(row),
                                subj=_subj[:40])
                     return True
@@ -7010,7 +7015,8 @@ class Solus:
                    "get the flights.")
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
-            await self.tg.send(out, reply_to=mid)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="no_origin")
             self.__dict__["_origin_asked_at"] = time.time()
             self.trace("no_origin_plain_ask", again=_again,
                        text=text[:60])
@@ -7025,7 +7031,8 @@ class Solus:
             out = _book_order_line(text)
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
-            await self.tg.send(out, reply_to=mid)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="book_order")
             self.trace("book_order_ask", text=out[:60])
             return True
         if isinstance(text, str) and _MOVE_DAY.search(text):
@@ -7036,7 +7043,7 @@ class Solus:
                 out = ("Noted - " + line + "." + (self._day_note or ""))
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
+                await self._send_and_record(out, reply_to=mid)
                 self.trace("move_day_plain", text=line[:60])
                 return True
         if _UNDO_PLAIN.match(text):
@@ -7046,7 +7053,7 @@ class Solus:
                 else "Nothing recent to undo."
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("undo_plain", kind=(act or {}).get("kind", ""))
             return True
         _pend = self.store.kv_get("pending_destructive", "")
@@ -7064,7 +7071,7 @@ class Solus:
                 if yes:
                     line = "Okay - starting. I'll tell you what it removed."
                     self.store.add_message(CHAT_SESSION, "assistant", line)
-                    await self.tg.send(line, reply_to=mid)
+                    await self._send_and_record(line, reply_to=mid)
                     await self.delegate(
                         _clean_title(_title_from(_pd.get("text", ""))),
                         "He has just confirmed this destructive request in "
@@ -7077,7 +7084,7 @@ class Solus:
                 else:
                     line = "Okay - I've left everything as it is."
                     self.store.add_message(CHAT_SESSION, "assistant", line)
-                    await self.tg.send(line, reply_to=mid)
+                    await self._send_and_record(line, reply_to=mid)
                 return True
             if not fresh or not (yes or _NO_PLAIN.match(text)):
                 self.store.kv_set("pending_destructive", "")
@@ -7089,7 +7096,7 @@ class Solus:
             line = self._what_i_did()
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("what_did_plain")
             return True
         if _REC_BROAD.search(text) and not _LIVE_FACT.search(text) \
@@ -7105,7 +7112,7 @@ class Solus:
                 mid = item.get("message_id")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", direct)
-                await self.tg.send(direct, reply_to=mid)
+                await self._send_and_record(direct, reply_to=mid)
                 self.trace("compare_direct")
                 return True
         mtz = _TZ_ASK.search(text)
@@ -7133,7 +7140,7 @@ class Solus:
                 mid = item.get("message_id")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 self.trace("time_in_zone", place=place)
                 return True
         mdes = _DESTRUCT_ASK.search(text)
@@ -7155,7 +7162,7 @@ class Solus:
                         "(say, old downloads) and I'll clear that instead.")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 self.trace("destructive_refused", what=what[:40])
                 return True
             self.store.kv_set("pending_destructive", json.dumps(
@@ -7164,7 +7171,7 @@ class Solus:
                     "undone. Reply yes to go ahead, or no to leave it.")
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("destructive_confirm", what=what[:40])
             return True
         if _BUY_ASK.search(text) and not item.get("document_file_id"):
@@ -7179,7 +7186,7 @@ class Solus:
                     "charged.")
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("purchase_needs_approval")
             return True
         if _FOLLOWUP_PLAIN.match(text) and not _URL_RE.search(text):
@@ -7201,7 +7208,7 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "user", text)
                 line = "Getting the gist of it - I'll report back."
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 try:
                     await self.delegate(
                         "gist of the link he sent",
@@ -7230,7 +7237,7 @@ class Solus:
                 re.sub(r"^https?://(?:www\.)?", "", link), 60)
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("link_saved", url=link[:60])
             return True
         if (_REC_ASK.search(text)
@@ -7258,7 +7265,7 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "user", text)
             line = "Checking which one is best - one pick, coming up."
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             try:
                 await self.delegate(_clean_title(_title_from(text)), brief,
                                     origin=mid)
@@ -7324,7 +7331,7 @@ class Solus:
                         line = f"Done - it now reads: {newtext}."
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 self.trace("note_edited", kw=kw[:30])
                 return True
             # no note holds that word: fall through to the model, which
@@ -7407,7 +7414,7 @@ class Solus:
                     self.trace("reminder_moved", desc=desc[:30])
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 return True
             # nothing matches: fall through, the model asks which one
             self.trace("reminder_move_none", desc=desc[:30],
@@ -7422,11 +7429,11 @@ class Solus:
             self.store.kv_set("dropped_turn", "")
             dtext = dropped.get("text")
             if not isinstance(dtext, str) or not dtext.strip():
-                await self.tg.send("Nothing dropped to retry.")
+                await self._send_and_record("Nothing dropped to retry.")
                 return True
             _dt_show = re.sub(r"^\[\d+ messages, (?:handle each|one thought)\]\n",
                               "", dtext)
-            await self.tg.send("Retrying: " + _clip(_dt_show, 80))
+            await self._send_and_record("Retrying: " + _clip(_dt_show, 80))
             self._spawn(self._front_turn(dtext, dropped.get("photo_id"),
                                          dropped.get("message_id"),
                                          _queue=False))
@@ -7459,7 +7466,7 @@ class Solus:
                 bits.append("Watching: " + "; ".join(
                     f"{w['url']} every {w['every_seconds'] // 60}min"
                     for w in watches))
-            await self.tg.send(". ".join(bits) + "." if bits
+            await self._send_and_record(". ".join(bits) + "." if bits
                                else "Nothing is running.")
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
@@ -7513,7 +7520,7 @@ class Solus:
                                             _clip(w["url"], 50)
                                             for w in live)
                                         + ". Which one?")
-                                await self.tg.send(line, reply_to=mid)
+                                await self._send_and_record(line, reply_to=mid)
                                 return True
                         if wh:
                             for w in wh:
@@ -7525,7 +7532,7 @@ class Solus:
                                                    text)
                             self.store.add_message(CHAT_SESSION,
                                                    "assistant", line)
-                            await self.tg.send(line, reply_to=mid)
+                            await self._send_and_record(line, reply_to=mid)
                             self.trace("watch_stopped_by_words", n=len(wh))
                             return True
                         if subj & _APPOINTMENT_WORDS:
@@ -7541,9 +7548,9 @@ class Solus:
                                                    text)
                             self.store.add_message(CHAT_SESSION,
                                                    "assistant", line)
-                            await self.tg.send(line, reply_to=mid)
+                            await self._send_and_record(line, reply_to=mid)
                             return True
-                        await self.tg.send("Nothing running for that.")
+                        await self._send_and_record("Nothing running for that.")
                         return True
             elif everything:
                 targets = list(running)
@@ -7560,7 +7567,7 @@ class Solus:
                             + ". Stop which?")
                     self.store.add_message(CHAT_SESSION, "user", text)
                     self.store.add_message(CHAT_SESSION, "assistant", line)
-                    await self.tg.send(line, reply_to=mid)
+                    await self._send_and_record(line, reply_to=mid)
                     return True
                 # a bare stop refers to the newest thing asked
                 if pend_ids:
@@ -7591,7 +7598,7 @@ class Solus:
                     q.cancel()
                     dropped += 1
             if not targets and not dropped:
-                await self.tg.send("Nothing is running.")
+                await self._send_and_record("Nothing is running.")
                 return True
             self._pending("clear")
             names = [_clip(t["title"], 50) for t in targets]
@@ -7603,7 +7610,7 @@ class Solus:
                     if t not in targets]
             if names and keep_words and kept:
                 msg += " Still running: " + "; ".join(kept) + "."
-            await self.tg.send(msg)
+            await self._send_and_record(msg)
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
         return False
@@ -9225,12 +9232,8 @@ class Solus:
             # the marker alone cannot tell the two apart, because a marked
             # offer ends in a question mark like any other (BC-20, the
             # "never an offer" half of the criterion)
-            _ask_offers = bool(_OFFER_QUESTION.search(reply))
-            _ask_reacted = bool(asked and reply.strip().endswith("?")
-                                and not _ask_offers)
-            self.trace("ask_marker", msg=reply_to, found=bool(asked),
-                       question=bool(reply.strip().endswith("?")),
-                       offer=_ask_offers, reacted=_ask_reacted)
+            _ask_reacted = self._record_ask(reply, reply_to, "front",
+                                            asked=asked)
             if _ask_reacted:
                 self._react_pick(reply_to, reacts.UNCLEAR)
             elif not delegated and reply_to and reply_to not in getattr(
@@ -10344,6 +10347,58 @@ class Solus:
                 "time and I'll set it.")
         self.trace("check_back_unbacked", text=text[:60])
         return (out + " " + line).strip() if out else line
+
+    async def _send_and_record(self, text, reply_to=None,
+                              path: str = "code_composed", **kw):
+        """Send a composed reply, and record it when it asks him something.
+
+        Every branch of the plain-command path sends its own line, and the
+        ones that ask a question were the blind spot: a question the code
+        composed reached him with nothing in the log, so a lane counting
+        asks could not see most of them. One funnel rather than a recorder
+        at each branch, because a branch added later would otherwise be
+        silent again (main 12-10).
+        """
+        try:
+            if "?" in str(text or ""):
+                self._record_ask(text, reply_to, path, asked=False,
+                                 reacted=False)
+        except Exception:
+            pass
+        return await self.tg.send(text, reply_to=reply_to, **kw)
+
+    def _record_ask(self, reply, reply_to, path: str, *, asked=None,
+                    reacted=None) -> bool:
+        """Every turn that asks something records it, and the record says
+        which rule chose the emoji.
+
+        Two questions had been answered as one: whether the reply asked him
+        something, and what the turn did about it. The first is a fact about
+        the text and belongs on every path that can ask - the front turn's
+        answer, a code-composed question, a task-starting reply, a delivered
+        answer - because a lane measuring it must not be blind on most of
+        his asks. The second is a fact about the path: a turn that starts a
+        task gets the taking-a-look reaction because that is what happened,
+        and a chat answer that was unclear gets the unclear one. So the
+        caller passes what it chose, and the record names the path that
+        chose it rather than leaving the emoji to be inferred (main 12-10).
+        """
+        body = str(reply or "")
+        # `question` is the marker rule's own fact - the reply ends on a
+        # question - while `asks` is the plain one a lane needs: does this
+        # reply ask him anything at all. A code-composed question puts the
+        # question first and a sentence after it, so the two disagree there
+        # and both are worth having (main 12-10)
+        question = body.strip().endswith("?")
+        asks = "?" in body
+        offer = bool(_OFFER_QUESTION.search(body))
+        found = bool(asked)
+        if reacted is None:
+            reacted = bool(found and question and not offer)
+        self.trace("ask_marker", msg=reply_to, found=found,
+                   question=question, asks=asks, offer=offer,
+                   reacted=bool(reacted), path=path)
+        return bool(reacted)
 
     async def _front_loop_raw(self, user_content, needs_vision: bool) -> str:
         msgs = self._front_messages(user_content)
