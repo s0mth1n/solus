@@ -2419,19 +2419,23 @@ _REJ_RULES = (
      "quote the page text exactly, without tidying it"),
     ("not in the page", "a span that is in the page text",
      "quote the page text exactly, without tidying it"),
+    ("is not in the text this run read", "the row's own text from that page",
+     "quote the text exactly as the page has it, or fetch the page again"),
+    ("is not in the text this row came from", "the value on that page",
+     "read the value off that page, or leave the row out"),
     ("does not hold together", "values from one page",
      "check the row's values are on the page it cites"),
 )
 
 
 _LEFT_OUT_WHY = {
-    "source": "the page it came from did not hold the text it was read from",
-    "fare": "its fare could not be traced to the page that carried it",
-    "dep": "its times did not hold together",
-    "arr": "its times did not hold together",
+    "source": "the details could not be found on the page it came from",
+    "fare": "the fare it showed is not on the page it came from",
+    "dep": "its times do not add up",
+    "arr": "its times do not add up",
     "flight": "the flight could not be identified",
     "airline": "the flight could not be identified",
-    "row": "it could not be traced to a page",
+    "row": "its details could not be found on the page it came from",
 }
 
 
@@ -2442,18 +2446,17 @@ def _left_out_note(recs) -> str:
     if not recs:
         return ""
     n = len(recs)
-    head = ("One flight the pages listed is not in this table"
-            if n == 1 else
-            f"{n} of the flights the pages listed are not in this table")
+    head = ("One flight is not in this table" if n == 1 else
+            f"{n} of the flights found are not in this table")
     whys = []
     for r in recs:
         w = _LEFT_OUT_WHY.get(str(r.get("field") or "row"),
                               _LEFT_OUT_WHY["row"])
         if w not in whys:
             whys.append(w)
-    txt = (f"{head}: " + "; ".join(whys[:3])
-           + ". Everything in the table above is checked against the pages "
-             "it cites.")
+    why = "; ".join(whys[:3])
+    txt = (f"{head}. {why[:1].upper()}{why[1:]}. Everything above is "
+           "checked against the pages it cites.")
     from .rows import register_ok
     if not register_ok(txt):
         # our register does not reach the page
