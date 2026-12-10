@@ -166,8 +166,11 @@ def test_hard_break_with_file_still_delivers(tmp_path):
 
 def test_pdf_missing_args_gives_clear_error(tmp_path):
     ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
-    out = run(tools.run_tool("pdf", {"kind": "prose", "title": "T"}, ctx))
-    assert out.startswith("error") and "filename" in out
+    # AR27: filename is no longer required - it is derived from the title -
+    # so the only required field left is kind, and that is what is named
+    out = run(tools.run_tool("pdf", {"title": "T"}, ctx))
+    assert out.startswith("error") and "kind" in out, out
+    assert "filename" not in out, out
     # a document is a body or a row set, and a call with neither says so
     out = run(tools.run_tool("pdf", {"kind": "prose", "title": "T", "filename": "a"}, ctx))
     assert out.startswith("error") and "row" in out
@@ -8978,7 +8981,7 @@ def test_a_pdf_call_that_does_not_say_its_kind_fails_loudly(tmp_path):
     out = run(tools.run_tool("pdf", {"title": "Flights", "filename": "x",
                                      "body": "Flights at 9am."}, ctx))
     assert out.startswith("error")
-    assert "missing required argument" in out and "kind" in out
+    assert "required argument" in out and "kind" in out, out
     assert not ctx.files
 
 
@@ -11518,3 +11521,44 @@ def test_a_page_that_disagrees_with_itself_in_other_ways_still_builds(tmp_path):
     assert "the rows agree with each other" not in str(
         R.checked_close([R.Row(dep="01:10", arr="03:20", flight="6E 101",
                                span="x")]))
+
+
+def test_a_pdf_call_without_a_filename_still_builds(tmp_path):
+    """AR27: the model called pdf twice without a filename, got the same
+    required-argument refusal both times and died at step 15 of 25 with no
+    document. The name carries no information the caller has to decide, so
+    it is derived from the title and an explicit filename is an override."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    out = run(tools.run_tool("pdf", {"kind": "prose",
+                                     "title": "Pune to Delhi Flights",
+                                     "body": "Two flights a day."}, ctx))
+    srv.stop()
+    assert str(out).startswith("built "), out
+    assert "Pune-to-Delhi-Flights.pdf" in str(out), out
+    # an explicit filename is still the override
+    out2 = run(tools.run_tool("pdf", {"kind": "prose", "title": "T",
+                                      "filename": "my-report",
+                                      "body": "x"}, ctx))
+    assert "my-report" in str(out2), out2
+
+
+def test_a_missing_argument_refusal_names_one_field_and_says_it_will_work(
+        tmp_path):
+    """A refusal that repeats identically has taught the worker nothing. One
+    field is named, the same call is said to succeed with it added, and the
+    shape refusal does not spend the content repair attempt."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Flights", "flights as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    out = run(tools.run_tool("pdf", {"title": "T"}, ctx))
+    srv.stop()
+    assert "missing one required argument: kind" in str(out), out
+    assert "same call succeeds with kind added" in str(out), out
+    assert "stop and report" not in str(out), out

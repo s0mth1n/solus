@@ -312,7 +312,9 @@ WORKER_TOOLS = [
         "source text, do not summarise it.",
         {"title": {"type": "string"}, "body": {"type": "string"},
          "kind": {"type": "string", "enum": ["table", "prose"]},
-         "pick": {"type": "string"}, "filename": {"type": "string"},
+         "pick": {"type": "string"},
+         "filename": {"type": "string",
+                      "description": "optional; derived from the title"},
          "rows": {"type": "array", "items": {
              "type": "object",
              "properties": {
@@ -326,7 +328,12 @@ WORKER_TOOLS = [
                  "span": {"type": "string"}},
              "required": ["span", "source"]}},
          "sources": {"type": "array", "items": {"type": "string"}}},
-        ["title", "filename", "kind"]),
+        # filename is not required: the name carries no information the
+        # caller has to decide, so it is derived from the title and an
+        # explicit filename is an override. Requiring it trapped a live run:
+        # the model called pdf twice without it, got the same refusal twice
+        # and died at step 15 of 25 with no document (live 12-10, AR27)
+        ["title", "kind"]),
     _fn("file_done", "Mark a file you produced for delivery to the owner.",
         {"path": {"type": "string"}}, ["path"]),
     _fn("plan_update", "Declare the plan for a multi-step task (steps, "
@@ -705,9 +712,16 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         return f"error: {name} needs a JSON object of arguments"
     missing = [k for k in _REQUIRED.get(name, ()) if args.get(k) in (None, "")]
     if missing:
-        return (f"error: {name} is missing required argument(s): "
-                f"{', '.join(missing)}. Call it again with every required "
-                "field filled in, or stop and report.")
+        # a refusal has to teach: one field named, and the fact that the same
+        # call succeeds once it is added. This is a shape refusal, so it does
+        # not spend the repair attempt the content needs (live 12-10, AR27)
+        if len(missing) == 1:
+            return (f"error: {name} is missing one required argument: "
+                    f"{missing[0]}. The same call succeeds with {missing[0]} "
+                    "added - nothing else needs to change.")
+        return (f"error: {name} is missing required arguments: "
+                f"{', '.join(missing)}. The same call succeeds with them "
+                "added - nothing else needs to change.")
     if ctx is not None and getattr(ctx, "app", None) is None:
         ctx.app = app          # tool traces forward to the app, not nowhere
     try:
@@ -4346,7 +4360,11 @@ def _pdf(args, ctx, app):
         pk = _auto_pick(args["title"], args["body"])
         if pk:
             args = dict(args, pick=pk)
-    name = re.sub(r"[^A-Za-z0-9_.-]+", "-", args["filename"])
+    # the name is derived, so a caller that omits it still gets a document;
+    # an explicit filename stays as the override
+    _name_src = str(args.get("filename") or "").strip() \
+        or str(args.get("title") or "").strip() or "document"
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "-", _name_src)
     name = re.sub(r"(?i)\.(txt|md|docx?|pdf)$", "", name)  # no double ext
     name += ".pdf"
     path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
