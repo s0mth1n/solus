@@ -934,6 +934,21 @@ def count_earned(sentence: str, held: dict) -> bool:
     return all(n in have for n in want)
 
 
+# A sentence that cites the run's own per-item records - a refusal id beside
+# the word refusal - is the evidence, not a summary over it: each id names a
+# record the reader can check, so the count in that sentence counts named
+# records. Withdrawing such a sentence deletes the answer along with the
+# count (delivery 12-10: a five-row report naming r-4471 to r-4475 reached
+# him as a count disclaimer and a stop line).
+_REFUSAL_CITED = re.compile(
+    r"(?i)\brefus(?:al|ed|als)\b[^.]{0,240}?\b[a-z]{1,2}-\d{2,}\b")
+
+
+def cites_refusals(sentence: str) -> bool:
+    """Whether the sentence names the run's own refusals one by one."""
+    return bool(_REFUSAL_CITED.search(sentence or ""))
+
+
 def points_at_run(sentence: str) -> bool:
     return bool(_POINTS_AT_RUN.search(sentence or ""))
 

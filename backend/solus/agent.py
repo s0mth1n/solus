@@ -11198,6 +11198,12 @@ class Solus:
             if sent.strip() == counted or lookup.count_earned(sent, held):
                 kept.append(sent)
                 continue
+            if lookup.cites_refusals(sent):
+                # the sentence names the refusals one by one, so its count
+                # counts those records: the records are the answer and the
+                # disclaimer would be a false statement about the run
+                kept.append(sent)
+                continue
             unit = lookup.count_subject(sent)
             about_run = (lookup.points_at_run(sent)
                          or (held.get("rows") and unit in self._COUNT_UNITS))

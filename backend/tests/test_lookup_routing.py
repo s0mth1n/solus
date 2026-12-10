@@ -443,6 +443,23 @@ def test_a_count_the_run_does_not_hold_is_withdrawn(tmp_path):
     assert "won't give a number" in out
 
 
+def test_a_sentence_that_names_the_refusals_keeps_its_count(tmp_path):
+    """Delivery 12-10: a five-row report that named r-4471 to r-4475 reached
+    him as a count disclaimer and a stop line. The count counted records the
+    sentence lists one by one, so the guard keeps it; a bare count over the
+    same empty record is still withdrawn."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    cited = ("Five rows were read and all five were refused: refusal r-4471 "
+             "names the fare as the field; r-4472 names the departure of "
+             "6E-6671.")
+    assert app._back_unearned_counts(cited) == cited
+    bare = "The page lists five flights and all five were refused."
+    out = app._back_unearned_counts(bare)
+    srv.stop()
+    assert "five flights" not in out, out
+    assert "won't give a number" in out, out
+
+
 def test_a_count_about_the_world_is_left_alone(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
     for reply in ("The metro has three lines.",
