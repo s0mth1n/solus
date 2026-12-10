@@ -543,7 +543,13 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 continue
             shown = (_hhm(value) if field in ("dep", "arr")
                      else str(value))
-            if shown not in span:
+            # the same comparator the page check uses, on the span: the row's
+            # flight is canonicalised on construction ("6E-6671" becomes
+            # "6E 6671"), so comparing the printed form against a raw span
+            # searched for the spaced value in a page that wrote a dash and
+            # refused a row that matched character for character (live 12-10,
+            # REG-183). One fact, one comparator.
+            if not _on_page(span, field, value):
                 problems.append(Problem(
                     f"the {field} {shown} is not in the text this row came "
                     "from, so the row's own fields were not read together",

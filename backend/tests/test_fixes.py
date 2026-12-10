@@ -10511,3 +10511,30 @@ def test_a_rejected_row_carries_the_page_words_the_repair_must_quote(tmp_path):
     assert url in note and "4,899 rupees" in note
     assert "quote the page text exactly" in note or "quote" in note
     srv.stop()
+
+
+def test_a_value_that_passes_the_page_check_passes_the_span_check():
+    """REG-183 (live 12-10): the page said "6E-6671", the row said "6E-6671",
+    and the row was refused because the flight is canonicalised to "6E 6671"
+    on construction while the span check searched the raw span for the spaced
+    form. Both checks now go through one comparator, and this test walks the
+    whole accept path so a third comparator cannot be added quietly."""
+    from solus.rows import accept
+    page = "Flight 6E-6671 departs 07:40 and arrives 10:05, fare 4,899."
+    url = "https://ixigo.com/f"
+    for written in ("6E-6671", "6e-6671", "6E 6671", "6e6671", "6E6671",
+                    "6E - 6671"):
+        raw = {"dep": "07:40", "arr": "10:05", "flight": written,
+               "fare": "4899", "source_url": url, "span": page}
+        row, why = accept(raw, [url], span_text=page)
+        assert row is not None, (written, [str(w) for w in why])
+        assert not [w for w in why if getattr(w, "field", "") == "flight"], \
+            (written, [str(w) for w in why])
+    # a flight the page does not carry still fails, so the agreement is not a
+    # blanket pass
+    raw = {"dep": "07:40", "arr": "10:05", "flight": "6E-9999",
+           "fare": "4899", "source_url": url, "span": page}
+    row, why = accept(raw, [url], span_text=page)
+    assert row is None and [w for w in why
+                            if getattr(w, "field", "") == "flight"]
+
