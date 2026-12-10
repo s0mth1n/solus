@@ -10814,6 +10814,82 @@ print(subprocess.run(["pdftotext", ctx.files[-1], "-"],
 """
 
 
+_HASH_SEED_TEXTS = r"""
+import json, sys, tempfile, pathlib
+sys.path.insert(0, "tests")
+from test_core import make_cfg
+from solus.rows import Row, checked_close, strip_note
+from solus.store import Store
+from solus.telegram import outgoing_text
+
+out = {}
+# 1. the note lines a document carries, from the same rows
+rows = [Row(dep=445, arr=575, flight="6E 2375", airline="IndiGo",
+            fare=696500, derived=["airline", "fare", "stops",
+                                  "aircraft", "duration"]),
+        Row(dep=500, arr=630, flight="AI 806", airline="Air India",
+            fare=None, derived=["fare", "stops"])]
+# a stripped cell takes the early branch of checked_close, so the derived
+# sentence needs rows of its own or the pin measures the wrong sentence
+stripped = [Row(dep=445, arr=575, flight="6E 2375", airline="IndiGo",
+                fare=696500),
+            Row(dep=500, arr=630, flight="AI 806", airline="Air India",
+                fare=None)]
+stripped[0].stripped = {"airline": "not on the page", "stops": "no count"}
+stripped[1].stripped = {"stops": "no count", "aircraft": "no type"}
+out["note"] = (strip_note(stripped) + "\n" + checked_close(stripped)
+               + "\n" + checked_close(rows))
+# 2. the memory lines he is shown, from the same facts
+tmp = pathlib.Path(tempfile.mkdtemp())
+st = Store(str(tmp))
+for t in ["the dentist appointment is on Monday 14 Dec 2026",
+          "i work at zepto as a backend engineer",
+          "the bike service is on 20 Dec 2026"]:
+    st.remember("fact", t)
+out["memory"] = "\n".join(st.memory_dump(20))
+# 3. the delivery text, through the one function every outgoing string
+# goes through
+out["delivery"] = outgoing_text(
+    "Built the table for you; the fare and the airline name are not "
+    "checked.\nthat, the file is attached")
+print(json.dumps(out, sort_keys=True))
+"""
+
+
+def test_the_note_memory_and_delivery_texts_are_identical_under_two_seeds(
+        tmp_path):
+    """The two-seed pin, extended past the document (main 12-11): the same
+    class reaches him through the note lines, the memory lines and the
+    delivery text. Each is built in two processes with different
+    PYTHONHASHSEED values and has to come out byte-identical.
+
+    The delivery side pins outgoing_text, the one function every outgoing
+    string passes through, over a composed delivery-shaped text. The
+    delivery LINE builder itself is not standalone yet - REG-605 builds it
+    from run facts - so that composition is covered when REG-605 lands,
+    and this pin covers the funnel it will go through."""
+    import os
+    import subprocess
+    import sys
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    outs = []
+    # four seeds, not two: two names can come out in the same order under
+    # two seeds by luck, and a pin that only sometimes catches a set is
+    # the defect it is meant to catch
+    for seed in ("0", "1", "2", "3"):
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        got = subprocess.run([sys.executable, "-c", _HASH_SEED_TEXTS],
+                             cwd=here, env=env, capture_output=True,
+                             text=True, timeout=180)
+        assert got.returncode == 0, got.stderr[-800:]
+        outs.append(got.stdout)
+    assert len(set(outs)) == 1, (outs[0][-600:], outs[1][-600:])
+    import json as _json
+    body = _json.loads(outs[0])
+    for key in ("note", "memory", "delivery"):
+        assert body[key].strip(), (key, body[key])
+
+
 def test_the_price_document_is_byte_identical_under_two_hash_seeds(tmp_path):
     """The class pin (main 12-11): a sentence a reader sees must not depend
     on a hash seed. The same rows, built in two processes with different
