@@ -6198,22 +6198,25 @@ class Solus:
         return self._referent_pick(text, (m.group(0) or "").lower())
 
     def _referent_pick(self, text: str, cue: str):
-        """Which delivered file the ask means, and why.
+        """Which file the ask means - ours or his - and why.
 
-        Returns kind "file" with the row, path, cue and reason, or kind
-        "ask" with the candidates when a pronoun cannot tell them apart. The
-        same picker serves an edit and a re-show, so the boundary cannot
-        drift between them.
+        Returns kind "file" with the row (None when the file is his), the
+        path, the cue, which side it came from and why it was chosen, or
+        kind "ask" with the candidates when a pronoun cannot tell them
+        apart. The same picker serves an edit, a re-show and a read-back, so
+        the boundary cannot drift between them, and his own attachments sit
+        in the same list as what we delivered: "fix that" after he sent a
+        file means his file (main 12-10).
         """
         named = [m.lower() for m in _FILENAME.findall(text)]
+        items = []
         try:
             rows = self.store.db.execute(
                 "SELECT id, title, brief, files, finished, created FROM tasks "
                 "WHERE status='done' AND files IS NOT NULL "
                 "ORDER BY id DESC LIMIT 20").fetchall()
         except Exception:
-            return None
-        best, best_score = None, 0
+            rows = []
         for r in rows:
             try:
                 files = [f for f in json.loads(r["files"] or "[]") if f]
@@ -6221,14 +6224,27 @@ class Solus:
                 files = []
             if not files:
                 continue
-            hay = (f"{r['title']} {r['brief'] or ''} "
-                   + " ".join(os.path.basename(f) for f in files)).lower()
+            items.append({"row": r, "path": files[0], "side": "ours",
+                          "title": str(r["title"] or ""),
+                          "brief": str(r["brief"] or ""),
+                          "ts": float(r["finished"] or r["created"] or 0)})
+        for f in self._inbound_files():
+            items.append({"row": None, "path": str(f["path"]), "side": "his",
+                          "title": str(f.get("name") or ""), "brief": "",
+                          "ts": float(f.get("ts") or 0)})
+        if not items:
+            return None
+        best, best_score = None, 0
+        for it in items:
+            hay = (f"{it['title']} {it['brief']} "
+                   + os.path.basename(it["path"])).lower()
             if named:
                 if all(n in hay for n in named):
                     # a filename named outright beats every other signal:
                     # the ask names the file it means (main 12-10)
-                    return {"kind": "file", "row": r, "path": files[0],
-                            "cue": cue, "why": "named the file",
+                    return {"kind": "file", "row": it["row"],
+                            "path": it["path"], "cue": cue,
+                            "side": it["side"], "why": "named the file",
                             "candidates": []}
                 continue
             # one distinctive word shared with the artefact is the
@@ -6237,29 +6253,19 @@ class Solus:
             # heading in the critique" route nowhere. The best match wins,
             # not the most recent, so a change to the market report reaches
             # the market report and not the letter delivered after it
-            score = _topic_overlap(text, r)
+            score = _topic_overlap(text, it)
             if score > best_score:
-                best, best_score = (r, files[0]), score
+                best, best_score = it, score
         if best:
-            return {"kind": "file", "row": best[0], "path": best[1],
-                    "cue": cue, "why": "shared a topic with the ask",
-                    "candidates": []}
+            return {"kind": "file", "row": best["row"],
+                    "path": best["path"], "cue": cue, "side": best["side"],
+                    "why": "shared a topic with the ask", "candidates": []}
         # nothing in the ask to match on: "fix that", "make it shorter",
         # "open it". A pronoun points at what he was just handed, so the
-        # last delivery is the referent - unless more than one was handed
-        # over since he last spoke, and then the turn asks instead of
-        # picking one (main 12-10)
-        cands = []
-        for r in rows:
-            try:
-                files = [f for f in json.loads(r["files"] or "[]") if f]
-            except Exception:
-                files = []
-            if files:
-                cands.append((r, files[0],
-                              float(r["finished"] or r["created"] or 0)))
-        if not cands:
-            return None
+        # newest thing is the referent - unless more than one arrived since
+        # he last spoke, and then the turn asks instead of picking one
+        # (main 12-10)
+        cands = sorted(items, key=lambda it: it["ts"], reverse=True)
         # the rule a person would state is "what I was handed since my last
         # message", so that decides. A time window would misjudge the case it
         # exists for - two files from one ask landing a quarter of an hour
@@ -6267,22 +6273,26 @@ class Solus:
         # bookkeeping, and the record says which one decided (main 12-10)
         since, since_how = self._last_user_ts(text)
         if since is not None:
-            near = [c for c in cands if c[2] >= since]
+            near = [c for c in cands if c["ts"] >= since]
             how = "since his last message, " + since_how
             if not near:
                 near, how = [cands[0]], "nothing since his last message"
         else:
-            newest = max(c[2] for c in cands)
-            near = [c for c in cands if c[2] >= newest - _EDIT_TOGETHER_S]
+            newest = cands[0]["ts"]
+            near = [c for c in cands if c["ts"] >= newest - _EDIT_TOGETHER_S]
             how = "one delivery window, no message bookkeeping"
         if len(near) == 1:
-            r, path, _ts = near[0]
-            return {"kind": "file", "row": r, "path": path, "cue": cue,
-                    "why": "referred back to the last delivery, " + how,
+            it = near[0]
+            return {"kind": "file", "row": it["row"], "path": it["path"],
+                    "cue": cue, "side": it["side"],
+                    "why": "referred back to the last one, " + how,
                     "candidates": []}
         return {"kind": "ask", "row": None, "path": "", "cue": cue,
-                "why": "a pronoun with more than one delivery " + how,
-                "candidates": [{"row": c[0], "path": c[1]}
+                "side": "both" if len({c["side"] for c in near}) > 1
+                        else near[0]["side"],
+                "why": "a pronoun with more than one candidate " + how,
+                "candidates": [{"row": c["row"], "path": c["path"],
+                                "side": c["side"], "title": c["title"]}
                                for c in near[:3]]}
 
     def _last_user_ts(self, text: str):
@@ -6318,6 +6328,41 @@ class Solus:
                 continue
             return float(r["ts"] or 0), "by its words, no turn id"
         return None, "no boundary"
+
+    def _note_inbound(self, name: str, path: str) -> None:
+        """Remember a file he sent, so a later pronoun can mean it.
+
+        The picker only knew about what this app delivered, so "fix that"
+        after he attached something reached for our own file and was
+        confidently wrong. Only the path, the name and when it arrived are
+        kept (main 12-10).
+        """
+        try:
+            rows = json.loads(self.store.kv_get("inbound_files", "[]"))
+        except ValueError:
+            rows = []
+        if not isinstance(rows, list):
+            rows = []
+        rows = [r for r in rows
+                if isinstance(r, dict) and r.get("path") != path]
+        rows.append({"name": name, "path": path, "ts": time.time()})
+        try:
+            self.store.kv_set("inbound_files", json.dumps(rows[-40:]))
+        except Exception:
+            pass
+
+    def _inbound_files(self) -> list:
+        """The files he sent that are still on disk, newest first."""
+        try:
+            rows = json.loads(self.store.kv_get("inbound_files", "[]"))
+        except ValueError:
+            return []
+        if not isinstance(rows, list):
+            return []
+        out = [r for r in rows
+               if isinstance(r, dict) and r.get("path")
+               and os.path.exists(str(r["path"]))]
+        return sorted(out, key=lambda r: float(r.get("ts") or 0), reverse=True)
 
     def _read_back_lines(self, path) -> str:
         """What the file itself says, or "" when it is not text we can read.
@@ -6378,6 +6423,7 @@ class Solus:
         detail = ("ask=" + str(ask or "")[:80]
                   + " cue=" + str(edit.get("cue") or "")
                   + " file=" + fname
+                  + " side=" + str(edit.get("side") or "")
                   + " why=" + str(edit.get("why") or "")
                   + " of=" + str(row["id"] if row is not None else "")
                   + " cands=" + str(len(edit.get("candidates") or [])))
@@ -6386,7 +6432,8 @@ class Solus:
         except Exception:
             pass
         self.trace(action, ask=str(ask or "")[:80],
-                   cue=edit.get("cue"), file=fname, why=edit.get("why"),
+                   cue=edit.get("cue"), file=fname, side=edit.get("side"),
+                   why=edit.get("why"),
                    cands=len(edit.get("candidates") or []))
 
     async def _revise_finished(self, text: str, msg_id: int) -> bool:
@@ -7019,6 +7066,7 @@ class Solus:
             name = re.sub(r"[^A-Za-z0-9_.-]+", "-",
                           item.get("document_name", "file"))[:80]
             path = self._save_inbound(name, data)
+            self._note_inbound(name, path)
             text = f"{text}\n[he attached {name}, saved at {path}]".strip()
             extracted = docread.extract_text(path)
             if extracted.lstrip().startswith("# Solus memory export"):
@@ -7234,7 +7282,8 @@ class Solus:
             # a pronoun with more than one delivery to point at: ask which,
             # never pick one and rewrite the wrong file (main 12-10)
             mid = item.get("message_id")
-            names = " or ".join(str(c["row"]["title"])[:40]
+            names = " or ".join(str(c.get("title") or
+                                    os.path.basename(str(c["path"])))[:40]
                                 for c in _edit["candidates"])
             out = f"Which file should I change: {names}?"
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -7258,8 +7307,10 @@ class Solus:
                      "and report what changed. Everything else in it stays "
                      "as it is. If that file is not there, say so and stop: "
                      "do not create it and do not write a replacement.")
-            _title = (_row["title"] if str(_row["title"]).endswith("(revised)")
-                      else str(_row["title"])[:50] + " (revised)")
+            _base = (str(_row["title"]) if _row is not None
+                     else os.path.basename(str(_path)))
+            _title = (_base if _base.endswith("(revised)")
+                      else _base[:50] + " (revised)")
             try:
                 await self.delegate(_title, brief, origin=mid)
                 self.store.add_message(CHAT_SESSION, "user", text)
@@ -7281,7 +7332,8 @@ class Solus:
             # more than one file was handed over since he last spoke: ask,
             # never re-show a guess (main 12-10)
             mid = item.get("message_id")
-            names = " or ".join(str(c["row"]["title"])[:40]
+            names = " or ".join(str(c.get("title") or
+                                    os.path.basename(str(c["path"])))[:40]
                                 for c in _resend["candidates"])
             out = f"Which file do you mean: {names}?"
             self.store.add_message(CHAT_SESSION, "user", text)

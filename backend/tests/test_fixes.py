@@ -14999,3 +14999,100 @@ def test_a_pdf_read_back_says_it_cannot_and_resends(tmp_path):
     detail = [r["detail"] for r in app.store.audit_list(20)
               if r["action"] == "artefact_resend_route"][0]
     assert "cannot read that format, re-sent" in detail, detail
+
+
+def _he_attached(app, path, name, when):
+    import json as _j
+    app.store.kv_set("inbound_files", _j.dumps(
+        [{"name": name, "path": path, "ts": when}]))
+
+
+def test_a_pronoun_after_his_own_attachment_means_his_file(tmp_path):
+    """"fix that" after he sent a file means his file, not ours.
+
+    The picker only knew about deliveries, so the referent after an inbound
+    attachment was whatever this app handed over last - confidently wrong,
+    and the fix would land on the wrong document.
+    """
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "his-budget.csv"
+    his.write_text("item,cost\nhotel,4200\n")
+    ours = tmp_path / "our-report.pdf"
+    ours.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in report.pdf", [str(ours)])
+    app.store.db.execute("UPDATE tasks SET finished=?", (now - 3000,))
+    app.store.db.commit()
+    _he_said(app, "here is my budget", now - 1200)
+    _he_attached(app, str(his), "his-budget.csv", now - 1140)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert calls, "the pronoun did not reach the edit route"
+    assert str(his) in calls[0][1], calls[0][1]
+    assert str(ours) not in calls[0][1], calls[0][1]
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "side=his" in detail, detail
+
+
+def test_his_attachment_and_our_delivery_ask_which_file(tmp_path):
+    """Two sides, both since he last spoke: ask, and name both."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "his-budget.csv"
+    his.write_text("item,cost\nhotel,4200\n")
+    ours = tmp_path / "our-report.pdf"
+    ours.write_bytes(b"%PDF-1.4 tiny")
+    _he_said(app, "budget and the report please", now - 900)
+    _he_attached(app, str(his), "his-budget.csv", now - 600)
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in report.pdf", [str(ours)])
+    app.store.db.execute("UPDATE tasks SET finished=?", (now - 540,))
+    app.store.db.commit()
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it guessed between his file and ours"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    asked = [t for t in texts if "Which file should I change" in t]
+    assert asked, texts
+    assert "his-budget.csv" in asked[0], asked[0]
+    assert "Market report" in asked[0], asked[0]
+
+
+def test_read_back_reads_his_own_attachment(tmp_path):
+    """The read-back works on his file too, and says whose it is."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "his-budget.csv"
+    his.write_text("item,cost\nhotel,4200\ntrain,900\n")
+    _he_said(app, "here is my budget", now - 1200)
+    _he_attached(app, str(his), "his-budget.csv", now - 1140)
+    run(app.handle({"text": "what does it say", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "hotel,4200" in joined, texts
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_resend_route"][0]
+    assert "side=his" in detail, detail
+    assert "read back from its own lines" in detail, detail
