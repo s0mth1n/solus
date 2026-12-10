@@ -12902,3 +12902,55 @@ def test_an_uninstall_ask_never_reaches_the_light_model():
     assert _effort_tier("uninstall com.example.demo from my phone") == "normal"
     # an ordinary short message is still simple: the rule is about the ask
     assert _effort_tier("thanks!") == "simple"
+
+
+class _PhoneSock:
+    """A phone with one screen, no bridge: enough to prove the gate."""
+
+    def __init__(self, labels):
+        self.taps = []
+        self.nodes = [{"class": "Button", "text": t, "clickable": True,
+                       "bounds": [0, 100 * i, 400, 100 * i + 90]}
+                      for i, t in enumerate(labels)]
+
+    async def call(self, method, params=None):
+        if method == "locked":
+            return {"locked": False}
+        if method == "tree":
+            return {"nodes": self.nodes}
+        if method == "tap":
+            self.taps.append(params)
+        return {"ok": True}
+
+
+def test_uninstall_ask_drives_from_the_ask_to_an_approval_card(tmp_path):
+    """The end-to-end half of the phone lane defect: the ask itself, from
+    handle(), must reach an approval card - and a denial must leave the
+    phone untouched.
+
+    Fails when the app-lifecycle verbs leave the phone rule: the ask is
+    classified simple, a light model answers it, no phone tool ever runs and
+    no card is raised."""
+    from solus import phone as phone_mod
+    asked = []
+
+    async def approve(summary, level):
+        asked.append((summary, level))
+        return False
+    script = {"front": [
+        {"tool_calls": [("phone_tree", {})]},
+        {"tool_calls": [("phone_tap", {"x": 200, "y": 40})]},
+        {"content": "That needs your approval before I touch anything."}]}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.phone_enabled = True
+    app.approve = approve
+    pt = phone_mod.register(app)
+    pt.sock = _PhoneSock(["Uninstall", "Back"])
+    pt.pace_gap = 0
+    run(asyncio.wait_for(app.handle({
+        "text": "uninstall the app com.example.demo from my phone",
+        "message_id": 1}), 60))
+    assert asked, app.tg.sent                    # the card was raised
+    assert "uninstall" in asked[0][0].lower() or "Uninstall" in asked[0][0]
+    assert pt.sock.taps == [], pt.sock.taps      # denied: nothing was done
+    srv.stop()

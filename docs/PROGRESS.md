@@ -161,3 +161,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q15 | REG-217: the fare check accepts the page's two-fare cell, both numbers kept | done |
 | Q16 | Phone lane: app lifecycle asks are phone requests, so the approval gate is reached | done |
 | Q17 | Phone lane second half: an uninstall ask never reaches the light model | done |
+| Q18 | Phone lane end to end: the ask drives from handle() to an approval card, denial leaves the phone untouched | done |
