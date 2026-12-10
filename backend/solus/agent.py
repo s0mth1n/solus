@@ -3570,6 +3570,22 @@ class Solus:
                        text_len=len(str(res.get("text") or "")))
         except Exception:
             pass
+        # REG-216: the answer for a delegated run never passes the front
+        # turn's guards, so a run that read a page through a worker said
+        # nothing about it. The run's own record is the source, and one
+        # composer keeps a second line from landing beside it
+        try:
+            _t = str(res.get("text") or "")
+            _urls = self._run_fetched_urls(res.get("task_id"))
+            if _t and _urls and (_FIGURE_NOTE.search(_t)
+                                 or _VERIFY_FIG.search(_t)):
+                _with = _with_verify_line(_t, _urls)
+                if _with != _t:
+                    res["text"] = _with
+                    self.trace("verify_line_added", id=res.get("task_id"),
+                               urls=len(_urls))
+        except Exception:
+            pass
         tok = None
         origin0 = None
         try:
@@ -4394,6 +4410,26 @@ class Solus:
         line = "Running: " + " and ".join(names[:3]) + "."
         return reply[:m.start()] + line + reply[m.end():]
 
+    def _run_fetched_urls(self, task_id) -> list:
+        """Every page this run read, whoever read it.
+
+        REG-216: the verify line read the front turn's context, which only
+        ever holds a fetch the front turn itself made. A worker's fetch lands
+        on the worker's own tool context, so a run that read a page through a
+        worker and a run that never looked were indistinguishable in the
+        reply - and in the 48-turn lane, 690 web_fetch calls produced not one
+        "Checked against" line. The run's record is the single place a fetch
+        lands; this reads it.
+        """
+        if not task_id:
+            return []
+        try:
+            from .runstate import RunState
+            got = RunState(self.store, task_id).get("fetched_urls", []) or []
+        except Exception:
+            got = []
+        return [u for u in got if u]
+
     def _back_verify_line(self, reply: str) -> str:
         """A reply that quotes a fare or a figure says how it knows
         (IC-L2, dogfood 12-09: Delhi essays carried airlines and fares with
@@ -4408,15 +4444,11 @@ class Solus:
                             and getattr(self._front_ctx, "fetched_urls", None)
                             or []) if u]
         if not urls:
-            # nothing was looked up, so no verification line is stapled on
+            # nothing was looked up on this turn, so no verification line is
+            # stapled on here; the delivered answer carries the run's own
+            # record instead (REG-216)
             return reply
-        doms = []
-        for u in urls:
-            d = str(u).split("//", 1)[-1].split("/")[0].replace("www.", "")
-            if d and d not in doms:
-                doms.append(d)
-        return reply.rstrip() + "\n\nChecked against: " + \
-            ", ".join(doms[:3]) + "."
+        return _with_verify_line(reply, urls)
 
     def _back_page_absence_claims(self, reply: str) -> str:
         """A claim that a page this run holds does not contain something is
@@ -13902,6 +13934,29 @@ _REC_BRIEF = (
     "roundup blog or aggregator: if you could only reach aggregators, name "
     "each site you actually read and say plainly that the provider's own "
     "docs were not reachable.")
+def _with_verify_line(reply: str, urls: list) -> str:
+    """The reply with one line naming the pages this run read, and never a
+    second one.
+
+    One composer for both paths - the front turn's own reply and the
+    delivered answer for a delegated run - so a line added at delivery and a
+    line added at the front turn can never both land (REG-216).
+    """
+    if not reply or not urls:
+        return reply
+    if re.search(r"(?i)(?:sources?\s*:|checked against|according to)", reply):
+        return reply
+    doms = []
+    for u in urls:
+        d = str(u).split("//", 1)[-1].split("/")[0].replace("www.", "")
+        if d and d not in doms:
+            doms.append(d)
+    if not doms:
+        return reply
+    return reply.rstrip() + "\n\nChecked against: " + \
+        ", ".join(doms[:3]) + "."
+
+
 _FIGURE_NOTE = re.compile(
     r"(?i)([$₹]\s?\d|\d[\d,]*\s?(?:%|k\b|m\b|b\b|gb|mb|tb|ms\b|"
     r"requests|tokens|calls|users|queries|images|characters|words|"

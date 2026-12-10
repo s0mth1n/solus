@@ -12822,3 +12822,47 @@ def test_a_page_offering_more_rows_is_asked_before_coverage_is_complete():
     _t, meta2 = asyncio.run(tools._expand_more(stuck, reads[0], App))
     assert meta2["control_left"] is True, meta2
     assert meta2["expansions"] <= tools._MORE_CLICKS, meta2
+
+
+# --------------------------------------------------------------- REG-216
+# The verify line read the front turn's context, which only ever holds a
+# fetch the front turn made. A worker's fetch lands on the worker's own tool
+# context, so a run that read a page and a run that never looked were
+# indistinguishable in the reply.
+
+def test_verify_line_names_a_page_the_worker_read(tmp_path):
+    """REG-216 at the delivery decision: the answer for a delegated run is
+    composed from the run's own fetch record, so a page a worker read is
+    named - once.
+
+    Fails when delivery goes back to the front turn's context: it holds no
+    fetch for a delegated run, so no line is ever composed."""
+    from solus.runstate import RunState
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Pune Delhi fares",
+                                "fares from pune to delhi tomorrow",
+                                origin_msg=1)
+    RunState(app.store, tid).set("fetched_urls",
+                                 ["https://www.ixigo.com/flights"])
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "The cheapest Pune Delhi fare is Rs 4,999 "
+                              "on 6E 2375."}))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(str(t) for t in texts)
+    assert "Checked against: ixigo.com" in joined, texts
+    assert joined.count("Checked against:") == 1, texts       # never two
+    srv.stop()
+
+
+def test_no_verify_line_without_a_page_read(tmp_path):
+    """The other side: nothing was read, so no line claims otherwise."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Pune Delhi fares",
+                                "fares from pune to delhi tomorrow",
+                                origin_msg=1)
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "The cheapest Pune Delhi fare is Rs 4,999 "
+                              "on 6E 2375."}))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert not any("Checked against:" in str(t) for t in texts), texts
+    srv.stop()
