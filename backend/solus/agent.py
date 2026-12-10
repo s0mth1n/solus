@@ -12575,17 +12575,33 @@ class Solus:
                 "front", "artefact_edit_values",
                 f"{note} file={os.path.basename(got)} task={tid}{extra}")
 
-        if not str(got).lower().endswith(self._TEXT_EXT):
-            audit("format not readable")
-            return ""
-        try:
-            with open(got, "rb") as fh:
-                new = fh.read(400000).decode("utf-8")
-            with open(rec["src"], "rb") as fh:
-                orig = fh.read(400000).decode("utf-8", "replace")
-        except (OSError, UnicodeDecodeError):
-            audit("format not readable")
-            return ""
+        from . import docread
+        capped = False
+        if str(got).lower().endswith(self._TEXT_EXT):
+            try:
+                with open(got, "rb") as fh:
+                    new = fh.read(400000).decode("utf-8")
+                with open(rec["src"], "rb") as fh:
+                    orig = fh.read(400000).decode("utf-8", "replace")
+            except (OSError, UnicodeDecodeError):
+                audit("format not readable")
+                return ""
+        else:
+            # pdf and docx go through the reader the attachments already
+            # use (pypdf, zip+xml): no new dependency
+            try:
+                new = docread.extract_text(str(got))
+                orig = docread.extract_text(str(rec["src"]))
+            except Exception as e:  # noqa: BLE001  (a broken pdf raises)
+                audit("format not readable", " reader=" + type(e).__name__)
+                return ""
+            if (not new.strip() or (new.startswith("(")
+                                    and new.rstrip().endswith(")"))):
+                audit("format not readable", " reader=" + new[:60])
+                return ""
+            capped = len(new) >= docread.MAX_CHARS
+            if orig.startswith("(") and orig.rstrip().endswith(")"):
+                orig = ""
         wanted = self._asked_values(ask, orig)
         if not wanted:
             audit(self._value_note or "no value named")
@@ -12593,6 +12609,9 @@ class Solus:
         low = new.lower()
         missing = [lab for lab, forms in wanted
                    if not any(f.lower() in low for f in forms)]
+        if missing and capped:
+            audit("text only partly read", " unverified=" + ", ".join(missing))
+            return ""
         audit("checked " + str(len(wanted)) + " value(s)",
               " missing=" + (", ".join(missing) if missing else "none"))
         if missing:

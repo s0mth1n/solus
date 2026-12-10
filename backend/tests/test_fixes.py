@@ -15780,9 +15780,74 @@ def test_worker_edit_records_format_not_readable_and_value_not_checkable(tmp_pat
         tmp_path / "a", "market.pdf",
         'change the heading in the market report to "Pune Q3"', b"%PDF new")
     assert line == "" and rows and rows[0].startswith("format not readable"), rows
+    (tmp_path / "c").mkdir()
+    line, rows = _worker_values_case(
+        tmp_path / "c", "market.docx",
+        'change the heading in the market report to "Pune Q3"', b"not a zip")
+    assert rows and rows[0].startswith("format not readable"), rows
     (tmp_path / "b").mkdir()
     line, rows = _worker_values_case(
         tmp_path / "b", "market.txt",
         "change the heading in the market report to better prices",
         b"new heading\n")
     assert rows and rows[0].startswith("value not checkable"), rows
+
+
+def _tiny_pdf(text: str) -> bytes:
+    """A real one-page pdf with a text layer, stdlib only."""
+    stream = f"BT /F1 18 Tf 72 720 Td ({text}) Tj ET".encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(stream) + stream
+            + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out = b"%PDF-1.4\n"
+    offs = []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    for o in offs:
+        out += b"%010d 00000 n \n" % o
+    out += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF"
+            % (len(objs) + 1, xref))
+    return out
+
+
+def test_worker_edit_reads_a_real_pdf_for_the_asked_value(tmp_path):
+    ask = 'change the heading in the market report to "Pune Q3"'
+    orig = _tiny_pdf("Old heading and the rest of the notice text")
+    (tmp_path / "a").mkdir()
+    line, rows = _worker_values_case(tmp_path / "a", "market.pdf", ask,
+                                     _tiny_pdf("Pune Q3 and the rest of the notice text"), orig=orig)
+    assert line == "" and "missing=none" in rows[0], (line, rows)
+    (tmp_path / "b").mkdir()
+    line, rows = _worker_values_case(tmp_path / "b", "market.pdf", ask,
+                                     _tiny_pdf("Another heading and the rest of the notice text"), orig=orig)
+    assert '"Pune Q3" is not in it' in line, (line, rows)
+    assert "missing=Pune Q3" in rows[0], rows
+
+
+def test_worker_edit_reads_a_real_docx_for_the_asked_value(tmp_path):
+    import io, zipfile
+    ask = 'change the heading in the market report to "Pune Q3"'
+
+    def docx(text):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("word/document.xml",
+                       "<w:document><w:body><w:p><w:r><w:t>" + text
+                       + "</w:t></w:r></w:p></w:body></w:document>")
+        return b.getvalue()
+
+    (tmp_path / "a").mkdir()
+    line, rows = _worker_values_case(tmp_path / "a", "market.docx", ask,
+                                     docx("Pune Q3"), orig=docx("Old"))
+    assert line == "" and "missing=none" in rows[0], (line, rows)
+    (tmp_path / "b").mkdir()
+    line, rows = _worker_values_case(tmp_path / "b", "market.docx", ask,
+                                     docx("Other"), orig=docx("Old"))
+    assert '"Pune Q3" is not in it' in line, (line, rows)
