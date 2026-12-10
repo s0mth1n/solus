@@ -159,3 +159,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q13 | Ask routing: the rules decide on every path (R1, R4, R5, R8 of docs/ASK-ROUTING-RULES.md) | done |
 | Q14 | REG-216: the verify line reads the run's fetch record, at the front turn and at delivery | done |
 | Q15 | REG-217: the fare check accepts the page's two-fare cell, both numbers kept | done |
+| Q16 | Phone lane: app lifecycle asks are phone requests, so the approval gate is reached | done |

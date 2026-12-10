@@ -12866,3 +12866,22 @@ def test_no_verify_line_without_a_page_read(tmp_path):
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert not any("Checked against:" in str(t) for t in texts), texts
     srv.stop()
+
+
+def test_app_lifecycle_on_the_phone_is_a_phone_request():
+    """"uninstall the app com.example.demo from my phone" was not a phone
+    request at all: the phone verbs covered texts, calls, taps and opening
+    apps, not installing or removing one. So the ask took the ordinary work
+    path, became a background worker, and the approval gate it should have
+    met never ran on any turn.
+
+    Fails when the lifecycle verbs leave the phone rule: the ask routes as
+    ordinary work again."""
+    from solus.agent import _is_phone_request
+    assert _is_phone_request("uninstall the app com.example.demo from my phone")
+    assert _is_phone_request("uninstall com.example.demo from my phone")
+    assert _is_phone_request("install the app com.example.demo on my phone")
+    # the device guard: an app on another machine is not the phone's, and a
+    # bare package-less verb names nothing that lives on the device
+    assert not _is_phone_request("uninstall the app from my laptop")
+    assert not _is_phone_request("uninstall vim")

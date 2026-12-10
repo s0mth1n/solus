@@ -17672,7 +17672,25 @@ _PHONE_VERB = re.compile(
     r"\b(send (a |the |him |her |them )?(text|sms|message)|text \w+|call \w+|dial|"
     r"open (the )?(messages|whatsapp|camera|dialer|contacts|gallery|settings|"
     r"clock|phone|\w+ app)|take a screenshot|tap |swipe |"
-    r"unlock (my|the) phone)", re.I)
+    r"unlock (my|the) phone|"
+    # app lifecycle on the device: the verbs that change what is installed
+    # were missing entirely, so "uninstall the app com.example.demo from my
+    # phone" was not a phone request at all - it took the ordinary work path,
+    # became a background worker, and the approval gate it should have met
+    # never ran on any turn (live 12-10, phone lane)
+    r"(install|uninstall|reinstall|launch|force.?stop|clear (data|cache))\s+"
+    r"(the\s+)?(app|application|package)\b)", re.I)
+
+# a request that names a different device is not a phone request, even when
+# it uses one of the verbs above
+_NOT_PHONE_DEVICE = re.compile(
+    r"(?i)\b(laptop|desktop|computer|macbook|mac|windows|linux|browser)\b")
+# the same verbs with the app named by its package id and no "app" word:
+# "uninstall com.example.demo from my phone" is the same request
+_PHONE_APP_LIFECYCLE = re.compile(
+    r"(?i)\b(install|uninstall|reinstall)\b[^.\n]{0,30}?"
+    r"(\b(app|application|package)\b|\b[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}\b)")
+_IS_PHONE = re.compile(r"(?i)\b(phone|android|mobile|device)\b")
 _DENIAL = re.compile(
     r"(can't|cannot|can not|unable to|don't have (access|a way|the ability)|"
     r"do not have (access|a way)|not able to|no access)", re.I)
@@ -18111,7 +18129,14 @@ def _groups_needed(text: str, phone_on: bool) -> set:
 
 
 def _is_phone_request(text: str) -> bool:
-    return bool(_PHONE_VERB.search(text or ""))
+    t = text or ""
+    if _NOT_PHONE_DEVICE.search(t) and not _IS_PHONE.search(t):
+        return False
+    if _PHONE_VERB.search(t):
+        return True
+    return bool(_PHONE_APP_LIFECYCLE.search(t)
+                and (_IS_PHONE.search(t)
+                     or not _NOT_PHONE_DEVICE.search(t)))
 
 
 def _denies_capability(reply: str) -> bool:
