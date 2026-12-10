@@ -207,3 +207,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q61 | An edit blocked by write isolation says what was readable and what could not be changed | done |
 | Q62 | An empty output-folder claim needs a listing from the same task and scope | done |
 | Q66 | REG-265: a failed task is described once, in its own words | done |
+| Q67 | REG-266: a no-change edit is failed, not done, and says which state it found | done |

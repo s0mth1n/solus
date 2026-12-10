@@ -12976,6 +12976,9 @@ class Solus:
         origin = self._origin(tid)
         await self.tg.send(text, reply_to=origin)
         self.store.add_message(CHAT_SESSION, "assistant", text)
+        # the row has answered: nothing may speak for it afterwards, and a
+        # failed row is exactly what the silence sweep looks for (REG-266)
+        self.store.task_mark_delivered(tid, [])
         self._react_pick(origin, reacts.CHAT if status == "done"
                          else reacts.UNCLEAR)
         self._emit_app("task_status", id=tid, status=status)
@@ -13039,13 +13042,39 @@ class Solus:
             except Exception:
                 pass
             return await self._say_edit_end(
-                res, rec, "No change was made, so no revised file is "
-                "sent: " + os.path.basename(rec["src"]) + " either "
-                "already had what you asked for or the edit could not be "
-                "made.", "done")
+                res, rec, self._no_change_text(rec, tid, line), "failed")
         if line:
             await self.tg.send(line)
         return res
+
+    def _no_change_text(self, rec: dict, tid, line: str) -> str:
+        """What a copied-for-edit task that changed nothing tells him: the
+        one state this run established, never a choice between two, and
+        never a done-claim (live 12-10, REG-266). An identical copy means
+        the edit did not change the file; if the asked value is now read
+        in the source, that is the state instead. The row is failed either
+        way, because the change he asked for was not made."""
+        name = os.path.basename(rec["src"])
+        ask = ""
+        try:
+            row = self.store.task_get(tid)
+            ask = str((row["brief"] if row else "") or
+                      (row["title"] if row else "") or "")
+        except Exception:  # noqa: BLE001
+            ask = ""
+        if ask:
+            pre = self._edit_premise(ask, str(rec["src"]))
+            if pre:
+                return ("No change was made, so no revised file is sent: "
+                        + str(pre[0]))
+        if line.startswith(self._EDIT_NOOP[1]):
+            return ("No change was made, so no revised file is sent: the "
+                    "changed copy of " + name + " did not come back, so the "
+                    "change you asked for was not made.")
+        return ("No change was made, so no revised file is sent: the edit "
+                "to " + name + " did not change the file - the copy came "
+                "back identical to the original, so the change you asked "
+                "for was not made.")
 
     def _audit_edit_result(self, res: dict) -> str:
         """When a copied-for-edit task delivers: did the file change, and

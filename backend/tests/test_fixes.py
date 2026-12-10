@@ -16298,7 +16298,8 @@ def test_an_identical_pdf_copy_is_withheld_and_never_sent_as_revised(tmp_path):
     assert not [1 for k, b in out if k == "doc"], out
     texts = "\n".join(b for k, b in out if k == "text")
     assert "No change was made" in texts and "no revised file is sent" in texts, texts
-    assert "letter.pdf either already had" in texts, texts
+    assert "letter.pdf did not change the file" in texts, texts
+    assert "either already had" not in texts, texts
     assert "Added a date" not in texts, texts
     row = app.store.db.execute("SELECT files FROM tasks WHERE id=?",
                                (tid,)).fetchone()
@@ -16724,3 +16725,48 @@ def test_a_failed_task_is_described_once(tmp_path):
         assert len(app.tg.sent) == before, app.tg.sent[before:]
     finally:
         srv.stop()
+
+
+def test_a_no_change_edit_is_never_filed_done(tmp_path):
+    """REG-266 (live 12-10): "change the heading of
+    Broken-Window-Notice---Kitchen.pdf so it says URGENT in red bold type"
+    ran four minutes and closed with one message - "No change was made, so
+    no revised file is sent: ... either already had what you asked for or
+    the edit could not be made" - on a row recorded `done`. Nothing was
+    done, so the row said success for work that was not done, and the
+    sentence offered him two opposite states instead of the one the run
+    established."""
+    import time as _time
+    app, srv, src, started, kws, fake = _pdf_app(
+        tmp_path, "Dear neighbour about the gate letter text here")
+    app._start_worker = lambda *a, **k: started.append(a)
+    run(app.handle({"text": "change the heading of the gate letter so it "
+                            "says URGENT", "message_id": 9}))
+    tid = started[0][0]
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{tid}",
+                        "letter-revised.pdf")
+    assert os.path.isfile(copy)
+    n = len(app.tg.sent)
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "Changed the heading to URGENT.",
+                      "files": [copy]}))
+    out = app.tg.sent[n:]
+    texts = "\n".join(b for k, b in out if k == "text")
+    row = app.store.task_get(tid)
+    assert row["status"] == "failed", row["status"]
+    assert row["delivered"] == 1, row["delivered"]
+    assert not [1 for k, b in out if k == "doc"], out
+    assert "No change was made" in texts, texts
+    assert "did not change the file" in texts, texts
+    assert "either already had" not in texts, texts
+    assert "could not be made" not in texts, texts
+    assert "Changed the heading" not in texts, texts
+    # a row that answered is not spoken for a second time by the sweep,
+    # which is what a failed row is for
+    app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
+                         (_time.time() - 120, tid))
+    app.store.db.commit()
+    before = len(app.tg.sent)
+    run(app._silence_sweep())
+    srv.stop()
+    assert len(app.tg.sent) == before, app.tg.sent[before:]
