@@ -6216,8 +6216,10 @@ class Solus:
                   f'Task in progress: "{task["title"][:120]}".\n'
                   f'The owner now says: "{text[:300]}".\n'
                   "Is he correcting, changing, adding to, or asking about "
-                  "the CONTENT of THAT SAME task (same subject)? Questions "
-                  "about what the task is producing steer it: YES. A "
+                  "the CONTENT of THAT SAME task (same subject)? A "
+                  "question about whether a file exists, what the task has "
+                  "produced, or how long it will take is NOT an amendment: "
+                  "NO. A "
                   "request about a different topic or a separate "
                   "deliverable is NO, even if it starts with 'also' or "
                   "'and'. Pure status pings ('are you done', 'how long'), "
@@ -6334,13 +6336,10 @@ class Solus:
             self.trace("task_restarted", old=tid, new=new_id, note=text[:80])
         else:
             self.store.note_add(tid, text)
-            new_title = await self._retitle(task, text)
-            if new_title and new_title != task["title"]:
-                self.store.db.execute(
-                    "UPDATE tasks SET title=? WHERE id=?",
-                    (new_title, tid))
-                self.store.db.commit()
-                self.trace("task_retitled", id=tid, title=new_title[:60])
+            # the title is the record of what is running: a later message
+            # never rewrites it (live 12-10, REG-270 - a question renamed a
+            # running notice to "Check Leaking-Tap-Notice.pdf exists", and
+            # the row no longer said what was being made)
             self.trace("task_noted", id=tid, note=text[:80])
 
     async def _maybe_steer(self, text: str, msg_id: int) -> bool:
@@ -6389,6 +6388,23 @@ class Solus:
             return True
         if not running:
             return await self._revise_finished(text, msg_id)
+        if _CREATION_ASK.match(text) and not _REFERS_BACK.search(text) \
+                and not _PRONOUN_REF.search(text) \
+                and not _FILENAME.search(text):
+            # "make me a one page pdf notice about X" is its own row even
+            # while a document task runs: folding it into that task makes
+            # the ask disappear into work about something else (live 12-10,
+            # REG-269)
+            self.trace("steer_skipped_creation_ask")
+            return False
+        if _QUESTION.match(text) and not _REVISION_CUE.search(text) \
+                and not _AMEND_REFS.search(text):
+            # a question about a file, a status or a result is not an
+            # amendment: it answers on its own. Live 12-10: "do I have a
+            # Leaking-Tap-Notice.pdf?" was folded into a running notice
+            # task, which then never answered him (REG-270)
+            self.trace("steer_skipped_question")
+            return False
         target = None
         if len(running) == 1:
             # cue words alone never decide; the judge checks relatedness
@@ -16586,6 +16602,10 @@ _PARK_REQ = re.compile(
 _RESUME_REQ = re.compile(
     r"^\s*(resume|unpark|pick (it |that )?back up|continue the)\b", re.I)
 _OK_ONLY = re.compile(r"^\s*(ok|okay|k|kk|cool)[.! ]*$", re.I)
+_QUESTION = re.compile(
+    r"(?i)^\s*(?:do|does|did|is|are|was|were|have|has|had|can|could|will|"
+    r"would|should|shall|may|might|where|what|when|which|who|why|how)\b"
+    r"|\?\s*$")
 _AMEND_REFS = re.compile(
     r"\b(instead|make it|set it|change it|that one|to that|to this|"
     r"the same)\b", re.I)

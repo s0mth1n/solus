@@ -209,3 +209,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q66 | REG-265: a failed task is described once, in its own words | done |
 | Q67 | REG-266: a no-change edit is failed, not done, and says which state it found | done |
 | Q68 | REG-257: what a folder holds comes from a listing made in the run, not from a phrasing list | done |
+| Q72 | REG-269: a document ask is its own row, a question never steers, and a running title is immutable | done |
