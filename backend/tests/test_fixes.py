@@ -13355,6 +13355,98 @@ def test_coverage_is_decided_from_the_record_not_guessed(tmp_path):
     assert "the document carries 1 of them, the rows the run chose" in said, said
 
 
+def _join_faults(label, said, parts):
+    """The faults a sentence composed from parts can have, generically.
+
+    A composed sentence can be right in every fact and still unreadable where
+    two parts meet: live 12-10 "I have not checked That isthis turn" - the
+    capitalisation left over from the old word order and a missing space
+    where the parts joined. No fact-pin would have caught it, so the class is
+    pinned once, over every builder, instead of case by case (main 12-10).
+    """
+    import re
+    faults = []
+    if "  " in said:
+        faults.append(f"{label}: double space")
+    if re.search(r"\s+[,.;:]", said):
+        faults.append(f"{label}: space before punctuation")
+    for v in parts:
+        v = str(v or "").strip()
+        if not v:
+            continue
+        # case-insensitive: a part may be capitalised where it opens a
+        # sentence, and this pin is about the join, not the case
+        if not re.search(r"(?<![\w])" + re.escape(v) + r"(?![\w])", said,
+                         re.IGNORECASE):
+            faults.append(f"{label}: part {v!r} not a whole word in {said!r}")
+    if re.search(r"[.!?]\s+[a-z]", said):
+        faults.append(f"{label}: sentence opens lowercase in {said!r}")
+    # a capitalised word directly after a lowercase one is a part that was
+    # pasted in with the case it had at the start of a sentence ("checked
+    # That is..."), which no fact-pin can see
+    if re.search(r"[a-z] [A-Z][a-z]", said):
+        faults.append(f"{label}: capital mid-sentence in {said!r}")
+    return faults
+
+
+def test_every_composed_sentence_joins_its_parts_cleanly(tmp_path):
+    """One pin over the sentence builders, for the class not the instance."""
+    import re
+
+    from solus import lookup, tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 1
+    page = ("IndiGo 6E 2375 07:40 09:55 Rs 4,999\n"
+            "AI 1838 08:45 11:10 Rs 5,400\n( 23 flights found )")
+    sha = tools._page_text_put(ctx, "https://ixigo.test/f", page)
+    ctx.store.kv_set(f"page_meta:{sha}", json.dumps(
+        {"expansions": 1, "control_left": True, "route": "fetch",
+         "stated_rows": 23}))
+
+    class _Row:
+        source_url = "https://ixigo.test/f"
+
+        def __init__(self, f):
+            self.flight = f
+
+    said = tools._page_claim_sentence(ctx, [_Row("6E2375"), _Row("AI1838")])
+    ctx.store.kv_set(f"rows_rejected:1", json.dumps(
+        [{"row": 3, "flight": "AI1838", "field": "fare", "why": ["x"]}]))
+    said_rule = tools._page_claim_sentence(ctx, [_Row("6E2375")])
+    srv.stop()
+
+    faults = []
+    for label, text, parts in [
+            ("coverage", said, ["23 flights found", "2 flights",
+                                "after 1 load"]),
+            ("coverage-rule", said_rule, ["23 flights found", "2 flights",
+                                          "1 refused by the row checks"])]:
+        faults += _join_faults(label, text, parts)
+    # every scope word the hedge can be given, including one with no leading
+    # space: a part pasted straight onto the previous word is the bug
+    for when in ("", " in this answer", "this turn"):
+        text, _recs = lookup.back_claims(
+            "Groq free tier resets monthly. The rate limit is 30 a minute.",
+            fetched_ok=False, append=True, when=when)
+        faults += _join_faults(f"hedge when={when!r}", text,
+                               ["I have not checked", "as unconfirmed",
+                                when])
+    for state in ("unknown", "quoted", "dated", "verified"):
+        text = lookup.compose(state, "the plan price", value="Rs 499",
+                              learned="2026-12-01", source="x.test",
+                              need="a live page that carries it")
+        if text:
+            # the unknown state says the value is not stated, so its parts
+            # are the subject and the need, never the number
+            faults += _join_faults(
+                f"compose {state}", text,
+                ["the plan price"] if state == "unknown"
+                else ["the plan price", "Rs 499"])
+    assert not faults, faults
+
+
 def test_the_coverage_line_says_nothing_about_a_drop_when_nothing_was_dropped(tmp_path):
     """No drop, no drop talk.
 

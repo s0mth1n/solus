@@ -644,9 +644,14 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                 return APPEND_QUOTED.format(
                     those="That is" if n == 1 else "Those are",
                     them="it" if n == 1 else "them")
+            # the join is normalised here, not left to the caller: a scope
+            # word without its leading space glues onto the previous word
+            # ("thosethis turn"), and that is unreadable in a reply
+            _w = str(when or "").strip()
             return APPEND_UNKNOWN.format(
                 those="that" if n == 1 else "those",
-                them="it" if n == 1 else "them", when=when, need=need_txt)
+                them="it" if n == 1 else "them",
+                when=f" {_w}" if _w else "", need=need_txt)
 
         if mixed:
             # a reply that mixes checked and unchecked claims: the hedge
