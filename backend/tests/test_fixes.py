@@ -14159,7 +14159,8 @@ def test_no_guard_in_the_chain_reaches_past_the_guard_record():
                                   seg("_evidence_chain"))))
     assert len(steps) >= 12, steps
     accessors = {"_guard_urls", "_guard_searched",
-                 "_guard_work_went_to_a_task", "_guard_results", "_guard_when"}
+                 "_guard_work_went_to_a_task", "_guard_results",
+                 "_guard_answering_for", "_guard_when"}
     offenders, frontier, seen = {}, set(steps), set()
     for _ in range(2):          # the steps, and what they call
         nxt = {c for name in frontier for c in
@@ -14205,7 +14206,7 @@ def test_the_check_back_guard_reads_the_record_not_the_turn(tmp_path):
         srv.stop()
 
 
-def test_a_delivered_answer_that_promises_a_check_back_gets_no_reminder(tmp_path):
+def test_a_delivered_answer_that_promises_a_check_back_gets_a_reminder(tmp_path):
     """The delivered path says work_went_to_a_task=False, and that has to
     mean what it says: the answer is judged, not stood down.
 
@@ -14233,6 +14234,9 @@ def test_a_delivered_answer_that_promises_a_check_back_gets_no_reminder(tmp_path
     # False is not a stand-down: the guards judged this answer, which is
     # why the unverified price collected its sentence on the way out
     assert "I have not checked" in texts, texts
-    # and the delivery itself never schedules the reminder
-    assert rows() == 0, "the delivered path scheduled a reminder"
+    # and the promise is backed, because the run has spoken and nothing
+    # else will follow up - "is a task running" answered about the very
+    # task being delivered and let the sentence out with nothing behind it
+    assert rows() == 1, "a delivered promise went out with no reminder"
+    assert "check back" in texts, texts
     srv.stop()

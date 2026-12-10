@@ -3617,7 +3617,8 @@ class Solus:
                 # front turn's: the delegated path used to skip all of them
                 _with = self._evidence_chain(
                     _t, _ask, urls=_urls, searched=_searched,
-                    work_went_to_a_task=False, where="delegated")
+                    work_went_to_a_task=False, answering_for=_tid,
+                    where="delegated")
                 if _with != _t:
                     res["text"] = _with
                     self.trace("delegated_guards_applied", id=_tid,
@@ -4477,6 +4478,13 @@ class Solus:
         return len(getattr(fc, "search_top", None)
                    or getattr(fc, "search_marks", None) or [])
 
+    def _guard_answering_for(self):
+        """The task this answer speaks for, if the caller named one."""
+        ctx = getattr(self, "_guard_ctx", None)
+        if ctx is not None:
+            return ctx.get("answering_for")
+        return None
+
     def _guard_when(self) -> str:
         """The words the hedge uses for its own scope: a turn's own work
         says nothing extra; a delivered answer describes what it answered
@@ -4505,7 +4513,7 @@ class Solus:
 
     def _evidence_chain(self, reply: str, text: str = "", *,
                         urls=None, searched=None,
-                        work_went_to_a_task=None,
+                        work_went_to_a_task=None, answering_for=None,
                         where: str = "front") -> str:
         """Every evidence guard a reply passes before he reads it.
 
@@ -4527,6 +4535,10 @@ class Solus:
             # a guard that counted results used to read the front context
             # itself, which is the read this record exists to replace
             "results": self._guard_results(),
+            # which task this answer is for: the one question that tells a
+            # follow-up from the task being answered right now
+            "answering_for": (answering_for if answering_for is not None
+                              else self._guard_answering_for()),
             # what the guards consult, named for the fact: this answer's
             # work went to a task, so the task owns the evidence and the
             # follow-up. False on a delivery, where the answer is the
@@ -10287,7 +10299,16 @@ class Solus:
         if self._guard_work_went_to_a_task():
             return reply        # the task is the follow-up
         try:
-            if self.store.running_tasks():
+            # "is a task running" is the wrong question on a delivery: the
+            # task being delivered is still marked running, so it answers
+            # about itself and a promise goes out with nothing behind it.
+            # The question is whether some other task will follow up.
+            mine = self._guard_answering_for()
+            running = self.store.running_tasks()
+            if mine is not None:
+                running = [t for t in running
+                           if str(t["id"]) != str(mine)]
+            if running:
                 return reply
         except Exception:
             pass
