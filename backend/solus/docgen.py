@@ -256,6 +256,11 @@ def build_pdf(title: str, body: str, out_path: str,
         if kind != "prose" and _is_table_start(lines, i):
             i = _render_table(doc, lines, i)
             continue
+        if kind == "prose" and _PIPE_SEP.match(line):
+            # a row of dashes tells a reader nothing once the pipes are
+            # shown as words; every other line stays byte for byte
+            i += 1
+            continue
         bm = re.match(r"^(\s*)[-*+]\s+(.*)", line)
         if bm:
             doc.set_font(family, "", 10.5)
@@ -300,6 +305,9 @@ def build_pdf(title: str, body: str, out_path: str,
 
     doc.output(out_path)
     return out_path
+
+
+_PIPE_SEP = re.compile(r"^\s*\|?[\s:-]*(?:\|[\s:-]*)+\|?\s*$")
 
 
 def _is_table_start(lines: list[str], i: int) -> bool:

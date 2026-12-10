@@ -127,3 +127,33 @@ def test_the_stated_figures_sentence_never_ships_over_a_dropped_figure(tmp_path)
     assert "every figure" not in note.lower(), (
         "the note returned after dropping a figure claims every figure is "
         "stated: " + repr(note))
+
+
+def test_a_prose_table_loses_its_separator_row_and_keeps_every_word(tmp_path):
+    """REG-132 follow-up: a line of dashes carries nothing to a reader who is
+    seeing the pipes, so it goes; every other line stays byte for byte."""
+    ctx = _ctx(tmp_path)
+    out = _build(ctx, "prose", PROSE_WITH_TABLE, "morning-departures")
+    assert not out.startswith("error"), out
+    txt = _page(ctx.files[-1])
+    assert "---" not in txt, txt
+    for word in ("Airline", "Flight", "Discounted fare", "IndiGo", "6E 2375",
+                 "QP1802", "8,146", "8,902"):
+        assert word in txt, (word, txt)
+
+
+def test_a_prose_body_with_a_table_is_told_its_values_were_not_checked(tmp_path):
+    """The renderer is the net, not the fix. A worker that puts a table in a
+    prose body asked for something it did not get, and nothing told it: the
+    document still builds, because his words still go out, and the tool
+    result says the values were not checked and where the check lives."""
+    ctx = _ctx(tmp_path)
+    out = _build(ctx, "prose", PROSE_WITH_TABLE, "morning-departures")
+    assert not out.startswith("error"), out
+    assert "not checked against any page" in out, out
+    assert "kind=table" in out, out
+    assert [f for f in ctx.files if f.endswith(".pdf")], ctx.files
+    # a prose document with no table gets no such sentence
+    ctx2 = _ctx(tmp_path)
+    out2 = _build(ctx2, "prose", PROSE_NO_TABLE, "morning-departures")
+    assert "not checked against any page" not in out2, out2

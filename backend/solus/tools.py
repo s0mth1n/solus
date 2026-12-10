@@ -2883,6 +2883,19 @@ def _pdf(args, ctx, app):
     ctx.files.append(path)
     note = (" (removed 'choose X if/for' branch lines; the pick is the "
             "single recommendation)" if dropped else "")
+    if str(args.get("kind") or "") == "prose" and _body_has_table(args):
+        # the renderer is the net, not the fix: a worker that puts a table in
+        # a prose body asked for something it did not get, and a reader
+        # cannot tell a checked table from an unchecked one by looking
+        # (live 12-10, REG-132). The document still builds - his words still
+        # go out - and the worker is told where the check lives.
+        try:
+            ctx.trace("prose_body_table")
+        except Exception:
+            pass
+        note += (" The table in it is printed as the lines you wrote, and its "
+                 "values were not checked against any page. If you want them "
+                 "checked, send them as rows with kind=table")
     if _audit:
         note += (" Before you report: " + " ".join(_audit[:2]))
     if _uncited:
@@ -2902,6 +2915,17 @@ def _pdf(args, ctx, app):
     return (f"built {os.path.basename(path)} ({os.path.getsize(path)} B){note}. "
             "This file is the deliverable: STOP calling tools and write "
             "the final report now. Never mention paths in the report.")
+
+
+def _body_has_table(args) -> bool:
+    """True when the body carries a markdown table (a pipe row followed by a
+    separator row)."""
+    lines = str(args.get("body") or "").split("\n")
+    for i in range(len(lines) - 1):
+        if "|" in lines[i] and re.match(r"^\s*\|?[\s:-]*(?:\|[\s:-]*)+\|?\s*$",
+                                        lines[i + 1]):
+            return True
+    return False
 
 
 def _file_done(args, ctx, app):
