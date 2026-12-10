@@ -9302,3 +9302,44 @@ def test_the_delivered_row_records_the_files_that_went_out(tmp_path):
     row2 = st.db.execute("SELECT delivered FROM tasks WHERE id=?",
                          (tid,)).fetchone()
     assert row2["delivered"] == 1
+
+
+def test_a_common_word_is_not_a_place_in_a_notice():
+    """B-3 (REG-157): a notice told him there was nothing about "Open",
+    which was the word after "to" in a sentence, not a place, and nothing
+    in the run had ever mentioned it."""
+    from solus.agent import _ask_places, _offtopic_text
+    assert _ask_places("flights from Pune to Delhi") == ["pune", "delhi"]
+    assert _ask_places("how to open a pdf and book a table") == []
+    assert _ask_places("i want to open this file") == []
+    # a lowercase ask still names places, it just does not name verbs
+    assert _ask_places("flights from pune to delhi") == ["pune", "delhi"]
+    txt = _offtopic_text(["pune"])
+    assert "Open" not in txt
+
+
+def test_a_notice_is_a_whole_sentence():
+    """B-4 (REG-157): a failure notice read "Couldn't open" and stopped."""
+    from solus.agent import _finish_notice, _offtopic_text
+    assert _finish_notice("Couldn't open") == (
+        "Couldn't open: the page would not load.")
+    assert _finish_notice("Couldn't open the page") == (
+        "Couldn't open the page: the page would not load.")
+    assert _finish_notice("Couldn't open https://x.test: it timed out.") == (
+        "Couldn't open https://x.test: it timed out.")
+    assert _finish_notice(_offtopic_text(["pune"])).endswith("again.")
+
+
+def test_nothing_to_give_means_no_document_goes_out(tmp_path):
+    """B-5 (REG-157): a notice that says there is nothing to give must not
+    be followed by a delivery."""
+    from solus.agent import _nothing_to_give_files
+    from solus import runstate
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    files = ["/tmp/out/flights.pdf"]
+    # nothing recorded: the file goes out
+    assert _nothing_to_give_files(st, tid, files) == files
+    runstate.RunState(st, tid).set(
+        "nothing_to_give", "couldn't finish: nothing to give you on that.")
+    assert _nothing_to_give_files(st, tid, files) == []

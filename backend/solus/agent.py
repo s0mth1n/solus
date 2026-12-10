@@ -3762,6 +3762,16 @@ class Solus:
                        why=[w for _n, w in dropped][:6])
         return kept
 
+    def _nothing_to_give(self, ctx, text: str) -> None:
+        """Record on the run that he was told there is nothing to give, so a
+        document cannot be delivered in the same breath (live 12-10: a
+        failure notice, then a document anyway)."""
+        try:
+            from . import runstate
+            runstate.for_ctx(ctx).set("nothing_to_give", str(text or ""))
+        except Exception:
+            pass
+
     async def _deliver_inner(self, res: dict) -> None:
         tid = res.get("task_id")
         origin = self._origin(tid)
@@ -3777,6 +3787,14 @@ class Solus:
             # path produced them: the registered list, the disk scan, the
             # internal filter and the stub check all happen here once
             res = dict(res, files=self._assemble_deliverables(tid, res))
+            # one record of what he was told: if the run already said there
+            # is nothing to give, no document goes out after it
+            _files0 = res.get("files") or []
+            if _files0 and _nothing_to_give_files(self.store, tid, _files0) == []:
+                self.trace("nothing_to_give_blocks_doc", id=tid,
+                           files=len(_files0),
+                           names=[os.path.basename(str(f)) for f in _files0][:6])
+                res = dict(res, files=[])
         if tid:
             self.trace("deliver_step", id=tid, step="payload",
                        keys=sorted(str(k) for k in res.keys())[:12],
@@ -11691,7 +11709,9 @@ class Solus:
                 # say so, never a bare done or a guess
                 self.trace("load_failed_gate", id=task_id)
                 status = "failed"
-                text = _load_failure_text(loads[0][0], loads[-1][2])
+                text = _finish_notice(
+                    _load_failure_text(loads[0][0], loads[-1][2]))
+                self._nothing_to_give(ctx, text)
             if status == "done" and not real and tools.weak_only(ctx) \
                     and not await self._read_before_refusing(
                         ctx, f"{title} {brief}"):
@@ -11699,7 +11719,8 @@ class Solus:
                 # best hit did not cover the ask: an answer built on it
                 # would be a guess stated as fact
                 self.trace("weak_search_gate", id=task_id)
-                text = tools.not_found_text(ctx)
+                text = _finish_notice(tools.not_found_text(ctx))
+                self._nothing_to_give(ctx, text)
             gaps: list[str] = []
             keep = self.__dict__.setdefault("_ledger_keep", {})
             led = keep.get(task_id, []) + list(
@@ -11713,7 +11734,8 @@ class Solus:
                     self.trace("offtopic_gate", id=task_id,
                                missing=_miss[:4], sources=len(led))
                     status = "failed"
-                    text = _offtopic_text(_miss)
+                    text = _finish_notice(_offtopic_text(_miss))
+                    self._nothing_to_give(ctx, text)
                     real = []
             if status == "done" and not real and led:
                 gaps, srcs = _ground(text, led)
@@ -15183,13 +15205,36 @@ _ASK_PLACE = re.compile(
     r"(?i)\b(?:from|to|into|via|leaving|departing)\s+([a-z][a-z'\-]{2,24})")
 
 
+_NOT_A_PLACE_VERB = frozenset(
+    "open book find get see check look buy pick know stay go be do make take "
+    "search compare fix send read write show build create close start stop "
+    "turn put set give tell try use want need help add move delete share "
+    "print download upload save load run call pay order track watch play "
+    "login sign confirm cancel reply forward attach".split())
+
+
 def _ask_places(ask: str) -> list:
     """The places an ask names after a preposition, never the word itself
-    ("from and" names nothing)."""
+    ("from and" names nothing).
+
+    A place is a name, so it has to look like one: capitalised in the ask,
+    or, in an ask typed with no capitals at all, at least not a common verb
+    (live 12-10: a notice told him there was nothing about "Open", which
+    was the word after "to" in a sentence, not a place, and nothing in the
+    run had ever mentioned it)."""
+    ask = ask or ""
+    cands = [m.group(1) for m in _ASK_PLACE.finditer(ask)]
+    # a name is written as one: when the ask capitalises any of the words
+    # after a preposition, those are the places and the rest are not
+    named = [c for c in cands if c[:1].isupper()]
+    if named:
+        cands = named
     out = []
-    for m in _ASK_PLACE.finditer(ask or ""):
-        w = m.group(1).lower()
+    for raw in cands:
+        w = raw.lower()
         if w in _PLACE_STOP or w in out:
+            continue
+        if w in _NOT_A_PLACE_VERB or w in _NOT_A_PLACE:
             continue
         out.append(w)
     return out
@@ -15209,6 +15254,32 @@ def _offtopic_missing(text: str, ask: str, ledger: list) -> list:
         hay += " " + str(e.get("place") or "").lower()
         hay += " " + str(e.get("url") or "").lower()
     return [p for p in places if p not in hay]
+
+
+def _nothing_to_give_files(store, tid, files):
+    """The files that may go out, given what the run already told him."""
+    if not tid or not files:
+        return files
+    try:
+        from . import runstate
+        said = runstate.RunState(store, tid).get("nothing_to_give")
+    except Exception:
+        said = None
+    return [] if said else files
+
+
+def _finish_notice(text: str) -> str:
+    """A notice is a whole sentence. A fragment that stops before it says
+    what happened names a thing and then leaves it hanging (live 12-10: a
+    failure notice read "Couldn't open" and stopped there)."""
+    t = (text or "").strip()
+    if not t:
+        return t
+    if re.search(r"[.!?:]$", t):
+        return t
+    if re.fullmatch(r"(?i)couldn'?t open( the page)?", t):
+        return t + ": the page would not load."
+    return t + "."
 
 
 def _offtopic_text(missing: list) -> str:
