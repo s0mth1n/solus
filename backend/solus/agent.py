@@ -7923,7 +7923,7 @@ class Solus:
                       else _base[:50] + " (revised)")
             try:
                 await self.delegate(_title, brief, origin=mid,
-                                    seed=(str(_path), _copy))
+                                    seed=(str(_path), _copy, text))
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self._react_pick(mid, reacts.work_group(_title))
                 _edit["why"] += ", worked on a copy"
@@ -12473,7 +12473,8 @@ class Solus:
             # scratch before it starts: isolation denies a write to another
             # worker's scratch and is not loosened for this (main 12-10)
             try:
-                self._stage_copy(task_id, seed[0], seed[1])
+                self._stage_copy(task_id, seed[0], seed[1],
+                                 seed[2] if len(seed) > 2 else "")
             except Exception as e:  # noqa: BLE001
                 try:
                     self.store.task_finish(task_id, "cancelled",
@@ -12494,7 +12495,8 @@ class Solus:
                 h.update(chunk)
         return h.hexdigest()
 
-    def _stage_copy(self, task_id: int, src: str, dest_name: str) -> None:
+    def _stage_copy(self, task_id: int, src: str, dest_name: str,
+                    ask: str = "") -> None:
         """Copy src into the new task's own scratch, and record the hashes.
 
         The source is never touched. The record carries source, destination
@@ -12512,7 +12514,7 @@ class Solus:
             raise OSError("the copy does not match its source")
         self.store.kv_set(f"edit_copy:{task_id}", json.dumps(
             {"src": src, "src_hash": before, "dst": dst,
-             "dst_hash": after}))
+             "dst_hash": after, "ask": ask[:500]}))
         self.store.audit_add(
             "front", "artefact_edit_copy",
             f"src={src} dst={dst} src_hash={before[:16]} "
@@ -12554,6 +12556,49 @@ class Solus:
         if not after:
             return ("The changed copy did not come back, so nothing was "
                     "changed.")
+        return self._check_copy_values(rec, got, tid)
+
+    _TEXT_EXT = (".txt", ".md", ".csv", ".json", ".html", ".htm", ".py",
+                 ".tsv", ".xml", ".yaml", ".yml", ".rst")
+
+    def _check_copy_values(self, rec: dict, got: str, tid) -> str:
+        """The asked value must be in the delivered copy when its text can
+        be read. A binary format (pdf, docx) cannot be, and the record says
+        "format not readable" rather than implying it was checked; an ask
+        whose value no reader can parse says "value not checkable"."""
+        ask = str(rec.get("ask") or "")
+        if not ask:
+            return ""
+
+        def audit(note, extra=""):
+            self.store.audit_add(
+                "front", "artefact_edit_values",
+                f"{note} file={os.path.basename(got)} task={tid}{extra}")
+
+        if not str(got).lower().endswith(self._TEXT_EXT):
+            audit("format not readable")
+            return ""
+        try:
+            with open(got, "rb") as fh:
+                new = fh.read(400000).decode("utf-8")
+            with open(rec["src"], "rb") as fh:
+                orig = fh.read(400000).decode("utf-8", "replace")
+        except (OSError, UnicodeDecodeError):
+            audit("format not readable")
+            return ""
+        wanted = self._asked_values(ask, orig)
+        if not wanted:
+            audit(self._value_note or "no value named")
+            return ""
+        low = new.lower()
+        missing = [lab for lab, forms in wanted
+                   if not any(f.lower() in low for f in forms)]
+        audit("checked " + str(len(wanted)) + " value(s)",
+              " missing=" + (", ".join(missing) if missing else "none"))
+        if missing:
+            return ("The copy changed, but " + ", ".join(
+                f'"{m}"' for m in missing) + " is not in it, so I am not "
+                "calling that done.")
         return ""
 
     async def _delegate_group(self, args: dict) -> str:

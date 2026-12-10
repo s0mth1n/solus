@@ -15724,3 +15724,65 @@ def test_asked_values_read_times_and_dates_in_words(tmp_path):
     assert app._value_note == "value not checkable"
     f("change the date to March 5th", "old")
     assert app._value_note == ""
+
+
+def test_an_inline_turn_writes_value_not_checkable_into_the_audit_row(tmp_path):
+    import time as _t
+    now = _t.time()
+    changed = _NOTE.replace("[DATE]", "Monday 14 December 2026") + " better prices"
+    app, srv = make_app(tmp_path, [{"content": changed}])
+    _he_said(app, "write a note to the landlord", now - 3600)
+    _he_got_inline(app, _NOTE, now - 600)
+    run(app.handle({"text": "change the title of it to better prices",
+                    "message_id": 9}))
+    srv.stop()
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "value not checkable" in detail, detail
+
+
+def _worker_values_case(tmp_path, name, ask, body_after, orig=b"old heading\n"):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    src = tmp_path / name
+    src.write_bytes(orig)
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in " + name, [str(src)])
+    started = []
+    app._start_worker = lambda *a, **k: started.append(a)
+    run(app.handle({"text": ask, "message_id": 9}))
+    assert started, "no worker"
+    new = started[0][0]
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{new}",
+                        name.rsplit(".", 1)[0] + "-revised." + name.rsplit(".", 1)[1])
+    open(copy, "wb").write(body_after)
+    line = app._audit_edit_result({"task_id": new, "files": [copy]})
+    rows = [r["detail"] for r in app.store.audit_list(40)
+            if r["action"] == "artefact_edit_values"]
+    srv.stop()
+    return line, rows
+
+
+def test_worker_edit_asserts_the_asked_value_in_a_text_copy(tmp_path):
+    ask = 'change the heading in the market report to "Pune Q3"'
+    line, rows = _worker_values_case(tmp_path / "a", "market.txt", ask,
+                                     b"Pune Q3\n") if (tmp_path / "a").mkdir() is None else (0, 0)
+    assert line == "" and "missing=none" in rows[0], (line, rows)
+    line, rows = _worker_values_case(tmp_path / "b", "market.txt", ask,
+                                     b"other heading\n") if (tmp_path / "b").mkdir() is None else (0, 0)
+    assert '"Pune Q3" is not in it' in line, line
+    assert "missing=Pune Q3" in rows[0], rows
+
+
+def test_worker_edit_records_format_not_readable_and_value_not_checkable(tmp_path):
+    (tmp_path / "a").mkdir()
+    line, rows = _worker_values_case(
+        tmp_path / "a", "market.pdf",
+        'change the heading in the market report to "Pune Q3"', b"%PDF new")
+    assert line == "" and rows and rows[0].startswith("format not readable"), rows
+    (tmp_path / "b").mkdir()
+    line, rows = _worker_values_case(
+        tmp_path / "b", "market.txt",
+        "change the heading in the market report to better prices",
+        b"new heading\n")
+    assert rows and rows[0].startswith("value not checkable"), rows
