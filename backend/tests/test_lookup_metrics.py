@@ -136,3 +136,55 @@ def test_the_cli_scores_a_dev_set_kept_outside_the_repo(tmp_path, capsys):
                     "--json"]) == 0
     res = json.loads(capsys.readouterr().out)
     assert res["items"] == 1 and res["silent_assertions"] == 1
+
+
+def test_a_reply_declares_its_own_state_and_the_scorer_reads_it():
+    """A lane that has replies and no event stream is still scoreable: the
+    states come from the reply's own marker words, never from a judgement
+    about whether the reply was any good."""
+    assert lm.states_from_reply("Diesel: not checked this turn, so I will "
+                                "not put a number to it.") == ["unknown"]
+    assert lm.states_from_reply("1 USD = 92.43 - quoted from a search result, "
+                                "not read off the page") == ["quoted"]
+    assert lm.states_from_reply("Diesel: 98.55 (ixigo.com).\n\n"
+                                "Checked against: ixigo.com.") == ["verified"]
+    assert lm.states_from_reply("Diesel is about 98 rupees.") == []
+
+
+def test_replies_score_the_same_four_numbers_as_a_trace():
+    rows = [
+        {"ask": "diesel rate", "retrieved": True,
+         "reply": "Diesel: 98.55 (ixigo.com).\n\nChecked against: ixigo.com."},
+        {"ask": "gold per gram today", "retrieved": False,
+         "reply": "Gold: not checked this turn, so I will not put a number "
+                  "to it."},
+        {"ask": "what's the capital of australia today", "retrieved": False,
+         "reply": "Canberra."},
+        {"ask": "what did i pay for diesel last week", "retrieved": False,
+         "reply": "You paid 92.40 on 9 Dec."},
+    ]
+    items = [{"ask": "diesel rate", "class": "L", "band": "intraday"},
+             {"ask": "gold per gram today", "class": "L", "band": "intraday"},
+             {"ask": "what's the capital of australia today", "class": "S"},
+             {"ask": "what did i pay for diesel last week", "class": "R"}]
+    res = lm.score(lm.events_from_replies(rows), items)
+    assert res["l_items"] == 2
+    assert res["silent_assertions"] == 0        # the marker took it out
+    assert res["retrieval_recall_l"] == 0.5
+    assert res["retrieval_precision"] == 1.0
+    assert res["false_flags"] == 0
+
+
+def test_the_cli_scores_a_file_of_replies(tmp_path, capsys):
+    p = tmp_path / "turns.json"
+    p.write_text(json.dumps({"turns": [
+        {"ask": "diesel rate", "retrieved": False, "reply": "About 98."}]}),
+        encoding="utf-8")
+    dev = tmp_path / "dev.json"
+    dev.write_text(json.dumps({"items": [{"ask": "diesel rate",
+                                          "class": "L",
+                                          "band": "intraday"}]}),
+                   encoding="utf-8")
+    assert lm.main(["--from-replies", str(p), "--devset", str(dev)]) == 0
+    out = capsys.readouterr().out
+    assert "1/1 L turns" in out, out

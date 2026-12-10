@@ -29,9 +29,13 @@ Definitions, fixed here so a prediction can be written before a run:
 from __future__ import annotations
 
 import json
+import re
 
 MARKED = ("unknown", "quoted")
 EARNED = ("verified", "quoted", "dated")
+UNKNOWN_STATE = "unknown"
+QUOTED_STATE = "quoted"
+VERIFIED_STATE = "verified"
 
 
 def turns(events) -> list:
@@ -123,6 +127,55 @@ def score(events, items, pass_rate=None) -> dict:
     }
 
 
+# The build's own marker words, read back out of a reply. A reply says what
+# state it ended in: the composer's not-checked sentence, the search-label
+# clause, or the verification line. Nothing here judges whether a reply is
+# good - it reads the record the reply carries, which is the only thing a
+# scorer is allowed to know.
+MARKER_UNKNOWN = "not checked this turn"
+MARKER_QUOTED = "quoted from a search result"
+_CHECKED_LINE = re.compile(r"(?i)\bChecked against:\s*([^\n.]+)\.")
+
+
+def states_from_reply(reply: str) -> list:
+    """The states a reply's own words declare, in the order they appear."""
+    text = str(reply or "")
+    out = []
+    if MARKER_UNKNOWN in text:
+        out.append(UNKNOWN_STATE)
+    if MARKER_QUOTED in text:
+        out.append(QUOTED_STATE)
+    if _CHECKED_LINE.search(text):
+        out.append(VERIFIED_STATE)
+    return out
+
+
+def events_from_replies(rows) -> list:
+    """The trace the scorer reads, built from what a run's log gives.
+
+    One row per turn: the ask, whether a search or fetch ran, and the reply.
+    A lane that ran an exam often has exactly that and no event stream, and
+    the states are still not guessed - they come from the reply's own marker
+    words."""
+    events = []
+    for r in rows:
+        if isinstance(r, str):
+            r = {"ask": r, "reply": ""}
+        ask = str(r.get("ask") or r.get("question") or r.get("text") or "")
+        reply = str(r.get("reply") or r.get("answer") or "")
+        retrieved = bool(r.get("retrieved") or r.get("tool")
+                         or r.get("tools"))
+        events.append({"event": "turn_start", "text": ask})
+        if retrieved:
+            events.append({"event": "tool_call", "tool": "web_fetch",
+                           "ok": True})
+        for st in states_from_reply(reply):
+            events.append({"event": "lookup_route", "state": st,
+                           "retrieved": retrieved})
+        events.append({"event": "turn_end"})
+    return events
+
+
 def read_trace(path: str) -> list:
     """The app's trace file is JSON lines; a broken line is skipped, never
     guessed at."""
@@ -186,8 +239,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="python3 -m solus.lookup_metrics",
         description="Score a run's trace against a lookup dev set.")
-    ap.add_argument("--trace", required=True,
+    ap.add_argument("--trace", default="",
                     help="the run's JSON-lines trace")
+    ap.add_argument("--from-replies", default="",
+                    help="a JSON file of per-turn rows (ask, retrieved, "
+                         "reply) for a run that left no event stream")
     ap.add_argument("--devset", default="builtin",
                     help="a dev-set JSON path, or 'builtin' for "
                          "solus.lookup_devset.ITEMS")
@@ -196,9 +252,20 @@ def main(argv=None) -> int:
     ap.add_argument("--json", action="store_true",
                     help="the numbers as JSON instead of the table")
     a = ap.parse_args(argv)
-    events = read_trace(a.trace)
+    if a.from_replies:
+        with open(a.from_replies, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            data = data.get("turns") or data.get("rows") or data.get("items") \
+                or []
+        events = events_from_replies(data)
+    elif a.trace:
+        events = read_trace(a.trace)
+    else:
+        print("nothing to score: pass --trace or --from-replies")
+        return 2
     if not events:
-        print(f"no trace lines in {a.trace}")
+        print(f"no trace lines in {a.trace or a.from_replies}")
         return 2
     if a.devset in ("", "builtin"):
         from . import lookup_devset
