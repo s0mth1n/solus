@@ -46,11 +46,19 @@ RULES = [
         r"great|nice)[!.👍]*\s*$", re.I), ["👍"]),
     ("win", re.compile(
         r"\b(it works|works now|passed|fixed|done!|nailed it|ship it|"
-        r"finally works|we did it)\b|[🎉🔥]", re.I), ["🎉"]),
+        r"finally works|we did it|got the job|got the offer|got the role|"
+        r"got the gig|got in|landed it|landed the job|hired|accepted|"
+        r"shipped it|merged|all green|it's live|i'm in)\b|[🎉🔥]", re.I),
+     ["🎉"]),
     ("ponder", re.compile(
         r"^\s*(hmm+|hm|interesting|curious)\b|\bwonder (why|how|if)\b",
         re.I), ["🤔"]),
 ]
+
+# A win word is only a win if the sentence is not denying it: "i did not
+# pass", "it isn't fixed", "didn't get the job" all match the same
+# vocabulary, and a 🎉 on one of those is worse than no reaction (BC-20).
+NOT_A_WIN = re.compile(r"n't\b|\b(not|never|no longer|failed)\b", re.I)
 
 SEEN = ["👀"]        # new work started, research/look-into included
                      # (his 🔎/🔍 are REJECTED by Telegram, probe-verified)
@@ -100,8 +108,10 @@ def pick(group: list[str], recent: list[str]) -> str:
 def classify(text: str) -> list[str] | None:
     """Emoji group matching the message's meaning or topic, or None
     (= a plain work request, caller uses SEEN)."""
-    for _name, pat, group in RULES:
+    for name, pat, group in RULES:
         if pat.search(text):
+            if name == "win" and NOT_A_WIN.search(text):
+                continue
             return group
     return None
 

@@ -162,3 +162,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q16 | Phone lane: app lifecycle asks are phone requests, so the approval gate is reached | done |
 | Q17 | Phone lane second half: an uninstall ask never reaches the light model | done |
 | Q18 | Phone lane end to end: the ask drives from handle() to an approval card, denial leaves the phone untouched | done |
+| Q19 | Reactions: a life win is a win, and a denied win is not | done |

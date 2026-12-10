@@ -12954,3 +12954,25 @@ def test_uninstall_ask_drives_from_the_ask_to_an_approval_card(tmp_path):
     assert "uninstall" in asked[0][0].lower() or "Uninstall" in asked[0][0]
     assert pt.sock.taps == [], pt.sock.taps      # denied: nothing was done
     srv.stop()
+
+
+def test_a_job_offer_is_a_win_not_plain_chat():
+    """BC-20: "i passed!" was a win and "i got the job" was not, so the
+    biggest news of the month got the plain chat ack. The vocabulary
+    covers the outcomes he actually reports, not only the build ones."""
+    from solus import reacts
+
+    for text in ("i got the job", "just got the offer!", "we landed it",
+                 "all green, merged"):
+        assert reacts.classify(text) == reacts.RULES[3][2], text
+
+
+def test_a_denied_win_is_not_a_win():
+    """BC-20: the same vocabulary appears in a denial. A 🎉 on "i did not
+    pass" is worse than no reaction at all, so the win rule stands down
+    when the sentence denies it."""
+    from solus import reacts
+
+    for text in ("i did not pass", "it isn't fixed", "never got the job",
+                 "that failed again"):
+        assert reacts.classify(text) != ["🎉"], text
