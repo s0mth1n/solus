@@ -14481,3 +14481,30 @@ def test_isolation_wall_reaches_delivery_with_the_read_result(tmp_path, basis):
         assert not [b for k, b in app.tg.sent if k == "doc"]
     finally:
         srv.stop()
+
+
+@pytest.mark.parametrize("scope", ["shared", "prior", "private"])
+def test_out_empty_claim_needs_a_listing_from_this_run(tmp_path, scope):
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    try:
+        t = "I finished checking the requested files. The out/ folder is empty."
+        prior = app.store.task_create("Earlier task", "Check output")
+        tid = app.store.task_create("Inspect output", "Check the output folder")
+        for i in range(1, 5):
+            (tmp_path / "out" / f"w{i}").mkdir(parents=True)
+        ctx = tools.ToolContext(app.cfg, app.store)
+        ctx.is_worker = scope == "private"
+        ctx.task_id = prior if scope == "prior" else tid
+        out = run(tools.run_tool("list_files", {"path": "out/"}, ctx, app=app))
+        if scope != "private":
+            assert "4 entries" in out and "w4/" in out
+        else:
+            assert out == "empty"
+        app.store.task_finish(tid, "done", t, [])
+        sent = _capture(app)
+        run(app._deliver({"task_id": tid, "ok": True, "text": t, "files": []}))
+        out = sent[0][0]
+        assert "is empty" not in out, out
+        assert ("4 entries" if scope == "shared" else "didn't verify") in out, out
+    finally:
+        srv.stop()

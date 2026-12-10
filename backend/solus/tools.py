@@ -1559,6 +1559,24 @@ def _list_files(args, ctx, app):
         base = scr            # a worker lists its own scratch by default
     if not os.path.isdir(base):
         return "no such directory"
+    # Count immediate entries in the resolved folder, not only regular
+    # files found recursively. Four empty directories is not an empty out/.
+    if want.strip().rstrip("/") == "out":
+        try:
+            with os.scandir(base) as scan:
+                entries = sorted((e.name, e.is_dir(follow_symlinks=False))
+                                 for e in scan)
+        except OSError:
+            return "error: could not read that folder"
+        if getattr(ctx, "task_id", None) and getattr(ctx, "store", None):
+            scope = "shared" if os.path.realpath(base) == os.path.realpath(
+                ctx.data_path("out")) else "task"
+            ctx.store.kv_set(f"out_listing:{ctx.task_id}", json.dumps(
+                {"scope": scope, "count": len(entries)}))
+        if not entries:
+            return "empty"
+        return f"{len(entries)} entries in out/\n" + "\n".join(
+            n + ("/" if folder else "") for n, folder in entries[:100])
     out = []
     for root, _dirs, files in os.walk(base):
         for f in files:

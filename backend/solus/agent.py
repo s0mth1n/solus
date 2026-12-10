@@ -3982,7 +3982,9 @@ class Solus:
                            names=[os.path.basename(str(f)) for f in _files0][:6])
                 res = dict(res, files=[])
         if tid and isinstance(res.get("text"), str):
-            text = res["text"]
+            text = self._back_out_claim(tid, res["text"])
+            if text != res["text"]:
+                res = dict(res, text=text)
             body = _NO_ANSWER_PREFACE.sub("", text, count=1).strip()
             if body != text.strip() and not _is_generic_ack(body):
                 res = dict(res, text=body)
@@ -4885,6 +4887,26 @@ class Solus:
         except Exception:
             said = ""
         return said or _original_brief(f"{title} {brief}")
+
+    def _back_out_claim(self, tid: int, text: str) -> str:
+        """The global out/ and a task's private out/ are not the same listing."""
+        if not _OUT_EMPTY.search(text):
+            return text
+        try:
+            shown = json.loads(self.store.kv_get(f"out_listing:{tid}") or "{}")
+        except (ValueError, TypeError):
+            shown = {}
+        if not isinstance(shown, dict):
+            shown = {}
+        n = shown.get("count")
+        if shown.get("scope") != "shared" or not isinstance(n, int):
+            replacement = "I didn't verify whether the output folder was empty."
+        elif n:
+            replacement = f"The output folder listing showed {n} {'entry' if n == 1 else 'entries'}."
+        else:
+            replacement = "The output folder was empty when I listed it."
+        return " ".join(replacement if _OUT_EMPTY.search(part) else part
+                        for part in _SENT_SPLIT.split(text) if part)
 
     def _named_question_file(self, task_id: int, ask: str, *,
                              allow_root: bool = True):
@@ -17774,6 +17796,11 @@ def _wants_pdf(title: str, brief: str) -> bool:
 
 _NULL_TEXT = re.compile(
     r"(?i)^\s*(?:null|none|undefined|nil|nan|n/?a|-+)\s*$")
+
+
+_OUT_EMPTY = re.compile(
+    r"(?i)(?:\bout/(?![\w/])(?:[ `]*folder)?\s+(?:is|was|appears|looks)\s+empty"
+    r"|\b(?:nothing|no (?:files|folders|entries)) (?:in|under) [ `]*out/(?![\w/]))")
 
 
 _NO_ANSWER_PREFACE = re.compile(
