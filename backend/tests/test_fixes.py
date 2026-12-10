@@ -16511,3 +16511,51 @@ def test_two_apps_in_one_process_each_search_their_own_tree(tmp_path):
     assert "exists:" not in got_a, got_a
     assert "I don't have a file called Leaking-Tap-Notice.pdf." in got_a, got_a
     assert "exists: it is in this session's output folder" in got_b, got_b
+
+
+def test_the_worker_instruction_forbids_a_whole_system_not_found(tmp_path):
+    """REG-269: the sentence is honest where it is written. The worker that
+    decided it could not find the file is told to name the places it looked
+    in, to claim nothing beyond them, and to give no reason it did not
+    establish."""
+    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}],
+                                   "front": []})
+    tid = app.store.task_create("set the heading",
+                                "set the heading of Ghost-Notice.pdf")
+    run(app._worker_run(tid, "set the heading",
+                        "set the heading of Ghost-Notice.pdf"))
+    srv.stop()
+    system = srv.requests[0]["messages"][0]["content"]
+    assert "reported by the places you looked in" in system, system[-1500:]
+    assert "never say the file is not anywhere on the system" in system, \
+        system[-1500:]
+    assert "never give a reason for the miss" in system, system[-1500:]
+
+
+def test_a_worker_that_could_not_find_a_file_never_says_the_whole_system(
+        tmp_path):
+    """The real worker path with the file genuinely absent: nothing in any
+    out/ folder and nothing he sent. The worker overclaims and what reaches
+    him names the places searched instead. The composed sentence covers this
+    too, so the instruction pin above is what proves the mechanism; this is
+    the end to end the row asks for."""
+    claim = {"content": "The file Ghost-Notes.md was not found anywhere on "
+                        "the system. I cannot say what its heading is. "
+                        "STATUS: BLOCKED"}
+    app, srv = make_app(tmp_path, {"worker": [claim] * 4, "front": []})
+    tid = app.store.task_create("read the notes",
+                                "read Ghost-Notes.md and tell me what its "
+                                "heading says")
+    run(app._worker_run(tid, "read the notes",
+                        "read Ghost-Notes.md and tell me what its heading "
+                        "says"))
+    srv.stop()
+    out = os.path.join(app.cfg.data_dir, "out")
+    assert not [fn for _dp, _dn, fns in os.walk(out) for fn in fns
+                if fn == "Ghost-Notes.md"], "the file has to be absent"
+    res = app.results.get_nowait()
+    run(app._deliver(res))
+    said = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "anywhere on the system" not in said, said
+    assert "Ghost-Notes.md" in said, said
+    assert "every task's output folder" in said, said
