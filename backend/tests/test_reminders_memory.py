@@ -155,6 +155,93 @@ def test_set_reminder_coerces_none_strings(tmp_path):
     srv.stop()
 
 
+def test_a_reminder_that_lands_clears_an_earlier_failure_note(tmp_path):
+    """REG-609 (main 12-11): the turn that set a reminder also sent "One
+    thing did not go through: could not read the time". A note about what
+    did not go through belongs to the step that failed; when a later step
+    in the same turn lands, the note is stale. Only schedule_gated used to
+    clear it, so success on a sibling path left it set."""
+    import json as _json
+    app, srv = make_app(tmp_path, [])
+    app._front_ctx = tools.ToolContext(app.cfg, app.store)
+    app._approved_tool_failure = "could not read the time"
+    out = run(app._front_tool_inner({"function": {
+        "name": "set_reminder",
+        "arguments": _json.dumps({"minutes": 2, "text": "call the plumber"})}}))
+    srv.stop()
+    assert "set for 2 min" in out, out
+    assert getattr(app, "_approved_tool_failure", None) is None
+
+
+def test_a_day_with_no_time_asks_and_never_picks_a_boundary(tmp_path):
+    """REG-610 (owner ruling 12-11): "remind me on friday to call the
+    plumber" - a day and no time - was set for 2:30 AM, the next hour
+    boundary, and he was told it was set. A day with no time asks for the
+    time in one short line; it never invents one and never says it is
+    set."""
+    import solus.agent as ag
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me on friday to call the plumber")
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"minutes": 1440, "text": "Call the plumber"},
+            ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert app.store.reminders_upcoming(5) == [], out
+    assert out.startswith("error") and "what time" in out, out
+    assert "never say it is set" in out, out
+
+
+def test_a_time_he_never_gave_cannot_be_scheduled_whatever_shape_it_arrives(
+        tmp_path):
+    """The live fault's exact shape: the model hands back a boundary time
+    ("friday 2:30am") for a day he named with no hour. A time he did not
+    give is not schedulable, whatever shape it arrives in."""
+    import solus.agent as ag
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me on friday to call the plumber")
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"when": "friday 2:30am",
+                             "text": "Call the plumber"}, ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert out.startswith("error") and "what time" in out, out
+    assert app.store.db.execute(
+        "SELECT count(*) AS c FROM schedules").fetchone()["c"] == 0, out
+
+
+def test_a_part_of_day_uses_a_sensible_hour_and_says_which(tmp_path):
+    """Owner ruling 12-11: "friday morning" uses a sensible hour, states
+    which hour it picked, and lets him correct it."""
+    import solus.agent as ag
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me friday morning to call the plumber")
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"text": "Call the plumber"}, ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert out.startswith("scheduled"), out
+    assert "09:00" in out, out
+    # the hour was ours, not his: the reply is told to name it
+    assert "if you picked one" in out or "name it" in out, out
+    rows = app.store.db.execute(
+        "SELECT text, next_due FROM schedules").fetchall()
+    assert rows, out
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    due = datetime.fromtimestamp(rows[0]["next_due"], ZoneInfo("Asia/Calcutta"))
+    assert (due.hour, due.minute) == (9, 0), due
+
+
 def test_no_time_reminder_gets_the_default_not_a_borrowed_time(tmp_path):
     """Live m6 12-09: 'remind me to buy milk' (no time) borrowed a parked
     card's 'tomorrow evening' as 1440 minutes. No time in his words ->
@@ -173,16 +260,19 @@ def test_no_time_reminder_gets_the_default_not_a_borrowed_time(tmp_path):
     r = app.store.reminders_upcoming(5)[0]
     assert abs(r["due"] - now - 3600) < 120, out
     assert "60-minute default" in out
-    # a day word or a real time in his message keeps the model's value
+    # a day word with no hour is a question, not the model's value: the
+    # old pin here asserted the opposite (1440 minutes from the model) and
+    # the owner ruled it wrong on 12-11 - "remind me tomorrow" asks what
+    # time (REG-610)
     tok = ag._TURN_TEXT.set("remind me to buy milk tomorrow")
     try:
-        run(tools.run_tool("set_reminder",
-                           {"minutes": 1440, "text": "Buy milk"},
-                           ctx, app=app))
+        out2 = run(tools.run_tool("set_reminder",
+                                  {"minutes": 1440, "text": "Buy milk"},
+                                  ctx, app=app))
     finally:
         ag._TURN_TEXT.reset(tok)
-    r = app.store.reminders_upcoming(5)[1]
-    assert abs(r["due"] - now - 1440 * 60) < 120
+    assert out2.startswith("error") and "what time" in out2, out2
+    assert len(app.store.reminders_upcoming(5)) == 1, out2
     tok = ag._TURN_TEXT.set("remind me in 20 minutes to check the oven")
     try:
         run(tools.run_tool("set_reminder",

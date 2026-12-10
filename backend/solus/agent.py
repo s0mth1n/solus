@@ -3596,10 +3596,12 @@ class Solus:
                     "still read/write files and fetch pages; no shell, "
                     "phone, browser, MCP, memory or skill writes).")
             owner_text = _TURN_TEXT.get() or ""
-            if owner_text and not _TIME_IN_TEXT.search(owner_text):
+            if owner_text and not _CLOCK_IN_TEXT.search(owner_text):
                 # parent dogfood on 4df74ef: G1 set "4pm today" out of
                 # thin air and never said so - an unnamed assumption is
-                # a silent one
+                # a silent one. A part of day ("friday morning") is the
+                # same case: the hour is ours, so the reply names it
+                # (owner ruling 12-11)
                 out += (" He never gave a time himself: if you picked "
                         "one, your reply must name it and invite a "
                         "correction ('set for Friday 4pm - say the word "
@@ -13072,6 +13074,16 @@ class Solus:
                     "no city he is flying from. Ask him which city he is "
                     "flying from, in one sentence, and stop this turn.")
         out = await tools.run_tool(name, args, ctx, app=self)
+        if not str(out or "").startswith(
+                ("error", "refused", "denied", "not scheduled",
+                 "superseded", "not searched")):
+            # REG-609: a note about what did not go through belongs to the
+            # step that failed. When a later step in the same turn lands,
+            # the note is stale and must not ride the reply (live 12-11: a
+            # reminder set for Friday carried "One thing did not go
+            # through: could not read the time"). Only schedule_gated used
+            # to clear it, so success on any sibling path left it set.
+            self._approved_tool_failure = None
         if name in ("web_search", "web_fetch"):
             self._searched_this_turn = True
             if name == "web_search" and tools.SEARCH_SNIPPETS_PRE in (out or ""):
@@ -16229,6 +16241,29 @@ def _parse_when(when: str, tz: str):
         if hm:
             hh, mm = hm
             return None, _mk(2, hh, mm), None
+    # a day with a part of day: 'friday morning', 'tomorrow evening'. The
+    # hour is ours, so the reply names it (owner ruling 12-11: a part of
+    # day uses a sensible hour, says which, and lets him correct it). A
+    # bare day stays a question, handled in schedule_from_text.
+    m = re.match(
+        r"(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|"
+        r"saturday|sunday)\s+(?:in\s+the\s+)?"
+        r"(morning|afternoon|evening|night|tonight|noon|midday|lunchtime)\b",
+        w)
+    if m:
+        target = (_WEEKDAYS[m.group(1)] - 1) % 7
+        days = (target - _wd()) % 7
+        due = _mk(days, _PART_OF_DAY_H[m.group(2)], 0)
+        if due <= time.time():
+            due += 7 * 86400
+        return None, due, None
+    m = re.match(
+        r"(tomorrow|today)\s+(?:in\s+the\s+)?"
+        r"(morning|afternoon|evening|night|tonight|noon|midday|lunchtime)\b",
+        w)
+    if m:
+        return None, _mk(1 if m.group(1) == "tomorrow" else 0,
+                         _PART_OF_DAY_H[m.group(2)], 0), None
     # one-off weekday: 'friday 8am', 'next friday 8:30pm' -> the nearest
     # future weekday at that time (today counts if the time is ahead)
     m = re.match(
@@ -16347,6 +16382,14 @@ _TIME_IN_TEXT = re.compile(
     r"|\b(?:noon|midnight|morning|afternoon|evening|tonight)\b"
     r"|\bin\s+\d+\s*(?:min(?:ute)?|hour|hr|day|week)s?\b)")
 
+
+# a clock time he actually gave. A part of day ("friday morning") is not
+# one: the hour behind it is ours, so the reply has to name it (owner
+# ruling 12-11)
+_CLOCK_IN_TEXT = re.compile(
+    r"(?i)(\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
+    r"|\b\d{1,2}:\d{2}\b"
+    r"|\b(?:noon|midnight)\b)")
 
 _TEXT_CALL_RE = re.compile(
     r"^\s*([a-z][a-z0-9_]*)\((.*)\)\s*$", re.S)

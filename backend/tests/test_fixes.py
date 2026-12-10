@@ -6173,6 +6173,34 @@ def test_memory_keeps_a_first_person_fact_and_a_third_person_one(tmp_path):
     assert "Cormac works at Zepto as a backend engineer" in rows
 
 
+def test_a_front_turn_stores_a_first_person_fact_end_to_end(tmp_path):
+    """REG-612, the wiring: the function-level pin above proved
+    _auto_remember works and the live turn still stored nothing, because
+    the test entered through a door the chat route does not use. This one
+    drives the real entry point - a front turn through _route - and reads
+    the store afterwards. The lane's log had no memory line at all, so a
+    green here is only worth something if it is this test."""
+    import asyncio
+    app, srv = make_app(tmp_path,
+                        {"front": [{"content": "I'll keep that in mind"}]})
+    app.cfg.auto_memory = True
+
+    async def nothing(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = nothing
+
+    async def go():
+        await app._route({"text": "i work at zepto as a backend engineer",
+                          "message_id": 1})
+        await asyncio.sleep(0.6)
+    run(go())
+    srv.stop()
+    rows = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
+    assert any("zepto" in r.lower() for r in rows), rows
+
+
 def test_first_person_floor_never_stores_a_question_request_secret_or_mood(
         tmp_path):
     """The floor is for statements about him and his people (main 12-11):

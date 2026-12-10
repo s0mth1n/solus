@@ -191,8 +191,11 @@ def test_retried_reminder_failure_not_surfaced(tmp_path):
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())
         try:
+            # the hour is in his message: since REG-610 a day with no
+            # clock time asks instead of scheduling, and this test is
+            # about the stale failure note, not about the hour
             await app.handle({"text": "remind me about tablecraft on "
-                                      "friday", "message_id": 1})
+                                      "friday at 8am", "message_id": 1})
             for _ in range(400):
                 if any("reminder set" in t.lower() for t in _texts(app)):
                     return

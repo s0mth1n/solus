@@ -5542,6 +5542,10 @@ _DAY_WORDS = re.compile(
 # parked card's "tomorrow evening" as 1440 minutes)
 _NO_TIME_DEFAULT_MIN = 60
 
+# a part of day he gave in place of an hour ("friday morning")
+_PART_OF_DAY = re.compile(
+    r"(?i)\b(morning|afternoon|evening|night|tonight|noon|midday|lunchtime)\b")
+
 
 _REMIND_CUE = re.compile(
     r"(?i)\b(?:remind|reminder|reminders|nudge|alert me|ping me|"
@@ -5628,6 +5632,28 @@ async def _set_reminder(args, ctx, app):
             when = None
             minutes = _NO_TIME_DEFAULT_MIN
             defaulted = True
+    if not defaulted and app is not None and _gate_id(ctx) is None:
+        # REG-610 (owner ruling 12-11): he named a day and gave no clock
+        # time. Whatever time the model supplies then is its own choice -
+        # live 12-11 set "remind me on friday to call the plumber" for
+        # 2:30 AM, the next boundary, and said it was set. A part of day
+        # is a time he gave: use the sensible hour for it and let the
+        # reply name it. Anything else asks, in one short line.
+        from . import agent as _ag
+        _t = _ag._TURN_TEXT.get() or ""
+        _day = _DAY_WORDS.search(_t)
+        _part = _PART_OF_DAY.search(_t)
+        _clock = _ag._CLOCK_IN_TEXT.search(_t)
+        if _day and not _clock and not _part:
+            return ("error: he named a day but gave no time. Ask him what "
+                    "time in one short line, offer a couple of hours if "
+                    "that helps, and never say it is set. Never pick a "
+                    "boundary such as 2:30 AM.")
+        if _day and _part and not _clock:
+            _d, _p = _day.group(1).lower(), _part.group(1).lower()
+            # "tonight" is both a day word and a part of day
+            when = f"today {_p}" if _d == _p else f"{_d} {_p}"
+            minutes = None
     if not when and not defaulted and app is not None \
             and _gate_id(ctx) is None:
         # "remind me at 6pm" arrives as minutes=<model arithmetic> and
