@@ -204,3 +204,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q58 | A question about a named file uses the version sent, and conflicting copies do not ship | done |
 | Q59 | A blocked result stays blocked even when the worker filed a draft before it stopped | done |
 | Q60 | A drafted document goes as an attachment with a handoff, not a pasted header | done |
+| Q61 | An edit blocked by write isolation says what was readable and what could not be changed | done |

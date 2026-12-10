@@ -3982,6 +3982,15 @@ class Solus:
                            names=[os.path.basename(str(f)) for f in _files0][:6])
                 res = dict(res, files=[])
         if tid and isinstance(res.get("text"), str):
+            text = res["text"]
+            body = _NO_ANSWER_PREFACE.sub("", text, count=1).strip()
+            if body != text.strip() and not _is_generic_ack(body):
+                res = dict(res, text=body)
+            if not res.get("ok") and not res.get("files"):
+                note = self._isolation_delivery_note(tid, res["text"])
+                if note:
+                    res = dict(res, text=note)
+                    self.trace("isolation_wall_relayed", id=tid)
             # a stored result can carry a slot the composer would refuse
             _fixed = _scrub_tool_slot(res["text"])
             if _fixed != res["text"]:
@@ -11971,6 +11980,28 @@ class Solus:
         except Exception as e:
             self.trace("worker_relay_error", id=task_id, error=str(e)[:200])
 
+    def _isolation_delivery_note(self, task_id: int, text: str) -> str:
+        """Translate only a documented write-isolation refusal."""
+        lines = [part.strip() for part in _SENT_SPLIT.split(text) if part.strip()]
+        wall = [part for part in lines if _WRITE_ISOLATION.search(part)]
+        read = _READ_FILE_REPORT.search(text)
+        if not wall:
+            self._flush_task_events()
+            writes = [row for row in self.store.task_events(task_id)
+                      if row["kind"] in ("tool", "error")
+                      and row["name"] in _FILE_WRITE_TOOLS]
+            last = writes[-1] if writes else None
+            if not (last and not last["ok"]
+                    and _WRITE_ISOLATION.search(last["detail"] or "")):
+                return ""
+        useful = [part for part in lines if part not in wall
+                  and not _ISOLATION_CHATTER.search(part)]
+        if read:
+            useful.append("I could read it but was not allowed to write to it.")
+        else:
+            useful.append("I wasn't allowed to write to that file from this task.")
+        return " ".join(useful)
+
     def _task_last_outcome(self, task_id: int) -> str:
         """The last thing a task's tools actually said, for a failed job
         whose final text came back empty or generic (D902: a MemoryError
@@ -17743,6 +17774,19 @@ def _wants_pdf(title: str, brief: str) -> bool:
 
 _NULL_TEXT = re.compile(
     r"(?i)^\s*(?:null|none|undefined|nil|nan|n/?a|-+)\s*$")
+
+
+_NO_ANSWER_PREFACE = re.compile(
+    r"(?i)^\s*(?:that (?:one|run)|this (?:task|run)|the (?:task|run)|it) "
+    r"(?:produced|returned|gave) no (?:document|file|output) and no answer[.!]\s*")
+_FILE_WRITE_TOOLS = {"write_file", "edit_file", "apply_patch", "pdf"}
+_WRITE_ISOLATION = re.compile(
+    r"(?i)\banother (?:worker|task)['\u2019]s (?:scratch|work(?:ing)? (?:folder|directory))"
+    r"|\bisolation keeps each job['\u2019]s files to itself\b")
+_READ_FILE_REPORT = re.compile(
+    r"(?i)\b(?:I|we) (?:(?:found and|could|successfully|was able to) )?"
+    r"(?:read|opened?|could read) (?:the |it\b|[\w.-]+\.(?:pdf|txt|md))")
+_ISOLATION_CHATTER = re.compile(r"(?i)^\s*(?:the write was denied\b|denied:|isolation keeps\b)")
 
 
 _NO_ARTEFACT_CLAIM = re.compile(

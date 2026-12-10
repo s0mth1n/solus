@@ -14451,3 +14451,33 @@ def test_letter_handoff_describes_creation_and_edit_not_the_pasted_head(tmp_path
         assert "revised" not in texts[2].lower(), texts[2]
     finally:
         srv.stop()
+
+
+@pytest.mark.parametrize("basis", ["report", "tool", "read", "recovered"])
+def test_isolation_wall_reaches_delivery_with_the_read_result(tmp_path, basis):
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    try:
+        tid = app.store.task_create("Edit the letter", "Change the heading in gate_letter.pdf")
+        report = ("That one produced no document and no answer. "
+                  "I found and read the existing gate_letter.pdf at gate_letter.pdf.")
+        wall = "denied: that is another worker's scratch folder; isolation keeps each job's files to itself."
+        if basis == "report":
+            report += "\nThe write was " + wall
+        elif basis == "read":
+            app.store.task_event_add(tid, "error", "read_file", False, wall)
+        else:
+            app.store.task_event_add(tid, "error", "write_file", False, wall)
+            if basis == "recovered":
+                app.store.task_event_add(tid, "tool", "write_file", True, "Saved the revision.")
+        app.store.task_finish(tid, "failed", report, [])
+        sent = _capture(app)
+        run(app._deliver({"task_id": tid, "ok": False, "text": report, "files": []}))
+        assert len(sent) == 1, sent
+        line = sent[0][0].lower()
+        said = "i could read it but was not allowed to write to it" in line
+        assert said == (basis in ("report", "tool")), sent
+        assert "gate_letter.pdf" in line, sent
+        assert "no answer" not in line and "scratch" not in line, sent
+        assert not [b for k, b in app.tg.sent if k == "doc"]
+    finally:
+        srv.stop()
