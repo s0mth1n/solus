@@ -11344,3 +11344,76 @@ def test_a_tool_that_raises_with_no_null_names_what_to_check(tmp_path):
     assert "could not read as a number" in out, out
     assert "Nothing was built" in out, out
     srv.stop()
+
+
+def test_a_starting_fare_prints_as_a_starting_price():
+    """AR26: the page wrote "₹7,723+" and that "+" is the page saying
+    "onwards". It is a different claim from a firm fare, so it travels with
+    the number instead of being stripped and printed as if it were fixed."""
+    from solus.rows import Row, _cell_values, cover
+    from_ = Row(dep="00:35", arr="02:50", flight="AI2608", fare="₹7,723+",
+                fare_source="https://x.test/p", span="AI2608 00:35 02:50 "
+                "₹7,723+")
+    firm = Row(dep="00:35", arr="02:50", flight="AI2608", fare="₹7,723",
+               fare_source="https://x.test/p", span="AI2608 00:35 02:50 "
+               "₹7,723")
+    assert _cell_values(from_)["fare"] == "Rs 7,723 onwards", \
+        _cell_values(from_)
+    assert _cell_values(firm)["fare"] == "Rs 7,723", _cell_values(firm)
+    assert "Rs 7,723 onwards" in cover([from_]), cover([from_])
+    assert "Rs 7,723 onwards" not in cover([firm]), cover([firm])
+    # the marker survives the store
+    back = Row.from_dict(json.loads(json.dumps(from_.to_dict())))
+    assert back.fare_from and _cell_values(back)["fare"] == "Rs 7,723 onwards"
+
+
+def test_a_fare_the_parser_cannot_read_is_refused_not_a_crash(tmp_path,
+                                                             monkeypatch):
+    """AR26: an unparseable fare reached _money as None and raised
+    "TypeError: int() argument must be ... not 'NoneType'". The shape check
+    had already refused the row and the evidence check re-parsed the same
+    string and crashed on it, so the worker got a traceback instead of the
+    refusal that would have let it fix the row."""
+    from solus import rows as rowsmod, tools, docgen
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    page = ("AI2608 Air India 00:35 02:50 ₹7,723 approx\n"
+            "AI1804 Air India 05:10 07:40 ₹7,396+")
+    monkeypatch.setattr(tools, "_page_text_get", lambda c, u: ("sha1", page))
+    seen = {}
+    real = docgen.build_pdf
+
+    def _cap(title, body, path, *a, **k):
+        seen["body"] = str(body or "")
+        return real(title, body, path, *a, **k)
+    monkeypatch.setattr(docgen, "build_pdf", _cap)
+    out = run(tools.run_tool("pdf", {
+        "kind": "table", "title": "Flights", "filename": "f", "body": "",
+        "sources": [url],
+        "rows": [{"flight": "AI2608", "airline": "Air India",
+                  "dep": "00:35", "arr": "02:50", "fare": "₹7,723 approx",
+                  "source": url,
+                  "span": "AI2608 Air India 00:35 02:50 ₹7,723 approx"},
+                 {"flight": "AI1804", "airline": "Air India",
+                  "dep": "05:10", "arr": "07:40", "fare": "₹7,396+",
+                  "source": url,
+                  "span": "AI1804 Air India 05:10 07:40 ₹7,396+"}]}, ctx))
+    srv.stop()
+    assert "TypeError" not in str(out), out        # no traceback for the worker
+    rec = json.loads(ctx.store.kv_get(f"rows_rejected:{tid}") or "[]")
+    whys = json.dumps(rec)
+    assert "7,723 approx" in whys, whys            # the raw string is named
+    # the starting fare is kept, and says it is a starting price
+    assert "7,396 onwards" in seen.get("body", ""), seen.get("body")
+    # a fare that reaches the formatter as None is a named error, never a
+    # TypeError from int()
+    try:
+        rowsmod._money(None)
+    except ValueError as e:
+        assert "no fare to print" in str(e), e
+    else:
+        raise AssertionError("_money(None) did not refuse")

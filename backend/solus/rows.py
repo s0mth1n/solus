@@ -116,11 +116,26 @@ def _hhm(mins):
     return f"{int(mins) // 60:02d}:{int(mins) % 60:02d}"
 
 
+# a fare the page wrote as a starting price. A trailing "+" is not noise:
+# it is the page saying "onwards", which is a different claim from a firm
+# fare, so it travels with the number instead of being stripped and printed
+# as if it were fixed (live 12-10, AR26)
+_FARE_FROM = re.compile(r"(?i)\+|\bonwards?\b|\bstarting\b")
+
+
+def _fare_from(v) -> bool:
+    """Whether this fare was written as a starting price."""
+    return bool(_FARE_FROM.search(str(v or "")))
+
+
 def _paise(v):
     """The fare in paise, or None. Money keeps its paise: 6,965.50 is not
-    6,965, and rounding it here would be inventing a number."""
+    6,965, and rounding it here would be inventing a number. A starting
+    price ("\u20b97,723+", "7,723 onwards") parses to its number; the marker
+    is carried by _fare_from, never printed as a firm fare."""
     t = (str(v).replace(",", "").replace("\u20b9", "").replace("Rs", "")
          .replace("INR", "").strip())
+    t = re.sub(r"(?i)\+|\bonwards?\b|\bstarting\b", "", t).strip()
     if not t:
         return None
     if not re.fullmatch(r"\d+(\.\d{1,2})?", t):
@@ -150,7 +165,11 @@ def _duration_minutes(v):
 
 def _money(paise):
     """A fare for a reader: rupees, with paise only when the fare has
-    them."""
+    them. A None is named rather than handed to int(): an unparsed fare that
+    travelled this far raised a TypeError that told the worker nothing (live
+    12-10, AR26)."""
+    if paise is None:
+        raise ValueError("no fare to print: the row carries no parsed amount")
     whole, rem = divmod(int(paise), 100)
     return f"Rs {whole:,}" if rem == 0 else f"Rs {whole:,}.{rem:02d}"
 
@@ -323,18 +342,20 @@ class Row:
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
                  "date", "derived", "span", "unverified",
                  "source_url", "source_hash", "stated_duration", "stripped",
-                 "derived_basis")
+                 "derived_basis", "fare_from")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
                  fare_source="", date="", unattributed=False, span="",
                  unverified=None, source_url="", source_hash="",
                  derived=None, stated_duration=None, stripped=None,
-                 derived_basis=None):
+                 derived_basis=None, fare_from=False):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
         self.airline = str(airline or "").strip()
         self.fare = _paise(fare) if fare not in (None, "") else None
+        # the page wrote this fare as a starting price, so the cell says so
+        self.fare_from = bool(fare_from) or _fare_from(fare)
         self.fare_source = str(fare_source or "").strip()
         self.date = str(date or "").strip()
         # a cell is either read from the page it cites or it is not. Two
@@ -420,7 +441,8 @@ class Row:
                 source_hash=d.get("source_hash"),
                 stated_duration=d.get("stated_duration"),
                 stripped=d.get("stripped"),
-                derived_basis=d.get("derived_basis"))
+                derived_basis=d.get("derived_basis"),
+                fare_from=bool(d.get("fare_from")))
         f = d.get("fare")
         if f in (None, ""):
             r.fare = None
@@ -443,6 +465,7 @@ class Row:
         page it came from."""
         return {"dep": self.dep, "arr": self.arr, "flight": self.flight,
                 "airline": self.airline, "fare": self.fare,
+                "fare_from": bool(getattr(self, "fare_from", False)),
                 "fare_source": self.fare_source, "date": self.date,
                 "unattributed": self.unattributed,
                 "derived": sorted(self.derived), "span": self.span,
@@ -513,6 +536,7 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                 f"{flight} is not an airline code any schedule uses",
                 check="shape", field="flight"))
     fare = raw.get("fare")
+    fare_i = None
     if fare not in (None, ""):
         fare_i = _paise(fare)
         if fare_i is None:
@@ -665,12 +689,14 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                     f"the {field} {shown} is not in the text this row came "
                     "from, so the row's own fields were not read together",
                     check="evidence", field=field))
-        if fare not in (None, "") and "fare" not in page_failed:
+        if fare_i is not None and "fare" not in page_failed:
+            # the fare the shape check parsed, not a second parse that can
+            # come back None: one value, one owner (live 12-10, AR26)
             digits = re.sub(r"\D", "", span)
-            want = re.sub(r"\D", "", _money(_paise(fare)))
+            want = re.sub(r"\D", "", _money(fare_i))
             if want and want not in digits:
                 problems.append(Problem(
-                    f"the fare {_money(_paise(fare))} is not in the text this "
+                    f"the fare {_money(fare_i)} is not in the text this "
                     "row came from", check="evidence", field="fare"))
     _gone = _strip
     _has_flight = bool(flight) and "flight" not in _gone
@@ -703,6 +729,7 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
         _stated = _dval
     return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,
                airline=raw.get("airline") or "", fare=fare,
+               fare_from=_fare_from(fare),
                fare_source=src, date=raw.get("date") or "",
                span=span, source_url=raw.get("source_url") or "",
                source_hash=raw.get("source_hash") or "",
@@ -853,6 +880,10 @@ def _cell_values(row):
     fare = "not stated"
     if row.fare is not None:
         fare = _money(row.fare)
+        if getattr(row, "fare_from", False):
+            # the page said "onwards": the number is where the fare starts,
+            # not a fare, and the cell says which (live 12-10, AR26)
+            fare += " onwards"
         if row.unattributed:
             fare += " (unattributed)"
     arr = _hhm(row.arr) if row.arr is not None else "not stated"
@@ -1129,8 +1160,9 @@ def cover(rows, title="", scope=""):
         when = _hhm(r.dep) if r.dep is not None else "an unstated time"
         bit = f"{name} at {when}"
         if r.fare is not None:
-            bit += (f" ({_money(r.fare)})" if not r.unattributed
-                    else f" ({_money(r.fare)}, unattributed)")
+            _from = " onwards" if getattr(r, "fare_from", False) else ""
+            bit += (f" ({_money(r.fare)}{_from})" if not r.unattributed
+                    else f" ({_money(r.fare)}{_from}, unattributed)")
         bits.append(bit)
     tail = "." if n <= 3 else f", and {n} in all."
     return f"{head}: " + "; ".join(bits) + tail
