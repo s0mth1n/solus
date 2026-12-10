@@ -3980,11 +3980,18 @@ class Solus:
             _generic = (not _wtext
                         or bool(_PLAIN_SHRUG.match(_wtext))
                         or _wtext.lower().startswith("couldn't finish"))
+            # a document refused because its page contradicted itself is not
+            # "nothing": the contradiction is the finding, and it is recorded
+            # where the refusal happened. Without this a refused set reached
+            # him as an empty run (live 12-10, AR26)
+            _setrefused = _set_refusal_sentence(self.store, tid) if tid else ""
             # the record decides the sentence only when the worker left
             # nothing usable: a real report is delivered as it stands, and a
             # shrug is never the explanation he reads (live 12-10, AR22)
             reason = (_stop_said if (_stop_said and _generic)
                       else _plain_reason(res["text"]))
+            if _setrefused and _generic and not _stop_said:
+                reason = _setrefused
             if reason.lower().startswith("couldn't finish: "):
                 reason = reason.split(":", 1)[1].strip()
             _pdfdrops = [n for n, w in
@@ -14853,6 +14860,41 @@ def _doc_rows(body: str) -> list[dict]:
                     "dep": ts[0], "arr": ts[1], "fare": fare or 0,
                     "stops": _row_stops(ln)})
     return out
+
+
+def _set_refusal_sentence(store, tid) -> str:
+    """What the run established, in words, when a document was refused
+    because its page contradicted itself.
+
+    The honest middle: not a shrug, and not a table. It names the source the
+    run read, what that source says that cannot both be true, and that no
+    document was built from it. It adds nothing the run did not read, and
+    when there is no page behind the refusal it returns "" so the empty
+    answer stays the honest empty (main 12-10, AR26)."""
+    if store is None or not tid:
+        return ""
+    try:
+        rules = json.loads(store.kv_get(f"rows_set:{tid}") or "[]")
+    except Exception:
+        rules = []
+    if not isinstance(rules, list) or not rules:
+        return ""
+    try:
+        cites = json.loads(store.kv_get(f"doc_cite:{tid}") or "[]")
+    except Exception:
+        cites = []
+    where = ""
+    if isinstance(cites, list) and cites:
+        where = str(cites[0]).strip()
+    what = str(rules[0])
+    # the rule tag is for us; the reader gets the sentence after it
+    what = re.sub(r"^\[[^\]]+\]\s*", "", what)
+    if where:
+        return (f"I read {where}. It contradicts itself: {what}. I am not "
+                "building a document from it, so there is nothing to send "
+                "this time.")
+    return (f"The page I read contradicts itself: {what}. I am not building "
+            "a document from it, so there is nothing to send this time.")
 
 
 def _cover_from_rows(raw, scope="") -> str:

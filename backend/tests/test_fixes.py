@@ -11562,3 +11562,31 @@ def test_a_missing_argument_refusal_names_one_field_and_says_it_will_work(
     assert "missing one required argument: kind" in str(out), out
     assert "same call succeeds with kind added" in str(out), out
     assert "stop and report" not in str(out), out
+
+
+def test_a_refused_set_is_reported_in_words_not_as_nothing(tmp_path):
+    """AR26: a run whose page contradicted itself ended with no document and
+    nothing said. The floor is the honest middle: the source the run read,
+    what that source says that cannot both be true, and that no document was
+    built - never a table, never a fare presented as settled."""
+    from solus.agent import _set_refusal_sentence
+    from solus import rows as R, tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://cleartrip.test/pune-delhi"
+    ctx.store.kv_set(f"rows_set:{tid}", json.dumps([
+        f"[{R.SET_RULES[0]}] 6E 819 is listed 3 times with different times "
+        "(01:10 to 05:10, 01:10 to 11:35); one flight number is one flight"]))
+    ctx.store.kv_set(f"doc_cite:{tid}", json.dumps([url]))
+    said = _set_refusal_sentence(ctx.store, tid)
+    assert url in said, said                      # which source it read
+    assert "6E 819" in said and "01:10" in said, said   # what it says
+    assert "contradicts itself" in said, said
+    assert "nothing to send" in said, said
+    assert R.SET_RULES[0] not in said, said       # our tag is not the reader's
+    # no page behind the refusal: the honest empty stays empty
+    tid2 = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.store.kv_set(f"rows_set:{tid2}", json.dumps(["[x] something"]))
+    assert _set_refusal_sentence(ctx.store, tid2).startswith("The page I read")
+    assert _set_refusal_sentence(ctx.store, 999999) == ""
