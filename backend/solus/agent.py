@@ -10620,6 +10620,19 @@ class Solus:
                 # no route invents one, and returns a plausible document
                 # about an airport he never mentioned (live 12-09: Bermuda,
                 # Indian airport departures)
+                if _ask_refers_to_delivered(self.store,
+                                            _TURN_TEXT.get() or ""):
+                    # the route is on the document just delivered, so the
+                    # answer is in its rows: the turn answers from them
+                    # rather than asking him for what he gave, and no worker
+                    # goes out with a route it would have to invent (live
+                    # 12-10, "and the second flight?")
+                    self.trace("no_origin_delegate_answered_from_doc")
+                    return ("not delegated: this message points back at the "
+                            "document just delivered, which carries the "
+                            "route and the flights. Answer from that "
+                            "document's rows, and do not ask him for the "
+                            "city.")
                 self.trace("no_origin_delegate_refused")
                 return ("not delegated: his message asks about flights but "
                         "names no city he is flying from. Ask him which city "
