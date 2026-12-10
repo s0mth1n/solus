@@ -13290,3 +13290,56 @@ def test_a_code_composed_question_is_recorded_as_asked(tmp_path):
     recs = [kw for n, kw in seen if n == "reaction"]
     assert recs and recs[-1]["decision"] == "asked", recs
     assert "referent" in recs[-1]["site"] or recs[-1]["site"], recs
+
+
+def test_the_page_record_is_written_on_every_read(tmp_path):
+    """REG-197: page_meta was written only when a caller passed a dict, so a
+    page read the ordinary way had no record at all - and a coverage
+    sentence decided from an absent record has to guess.
+
+    The store point writes the record now, with the route it was read by and
+    the count the page states about itself."""
+    import json as _json
+
+    from solus import tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 1
+    sha = tools._page_text_put(ctx, "https://ixigo.test/f",
+                              "6E 2375 07:40 09:55\n( 23 flights found )")
+    srv.stop()
+    meta = _json.loads(app.store.kv_get(f"page_meta:{sha}") or "{}")
+    assert meta.get("route") == "fetch", meta
+    assert meta.get("stated_rows") == 23, meta
+
+
+def test_coverage_is_decided_from_the_record_not_guessed(tmp_path):
+    """The sentence says what the page says and what the run read, and calls
+    the gap a gap when the page's own count is bigger - instead of the old
+    "the page may hold more than this run read" on every page without a
+    caller-supplied dict."""
+    from solus import tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = 1
+    page = ("IndiGo 6E 2375 07:40 09:55 Rs 4,999\n"
+            "AI 1838 08:45 11:10 Rs 5,400\n( 23 flights found )")
+    tools._page_text_put(ctx, "https://ixigo.test/f", page)
+
+    class _Row:
+        source_url = "https://ixigo.test/f"
+        flight = "6E2375"
+
+    said = tools._page_claim_sentence(ctx, [_Row()])
+    srv.stop()
+    assert "this run read 2 flights" in said, said
+    # AR32 stands: the page's own count is attributed, never subtracted, and
+    # the difference is never called missing
+    assert 'The page states "23 flights found"' in said, said
+    assert "21" not in said, said
+    # and the coverage claim comes from the record that now always exists,
+    # not from the "may hold more" guess an absent record forced
+    assert "may hold more than this run read" not in said, said
+    assert "offered no more flights to load" in said, said

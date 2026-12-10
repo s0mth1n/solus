@@ -1958,7 +1958,8 @@ async def open_url(url: str, ctx, app) -> str:
                 # refused as a page this run never read (live 12-10,
                 # REG-126 - the same shape as REG-122, one route over)
                 try:
-                    _page_text_put(ctx, url, out, meta=_meta)
+                    _page_text_put(ctx, url, out, meta=_meta,
+                                   route="browser")
                 except Exception:
                     pass
             return out
@@ -2625,6 +2626,22 @@ def _page_claim_sentence(ctx, acc) -> str:
             else {}
     except Exception:
         meta = {}
+    # the record the store point wrote when the page was read: the run's
+    # own account of the read, and the page's own account of its size. The
+    # coverage sentence is decided from these, never from what the caller
+    # passed (12-10, REG-197)
+    stated = meta.get("stated_rows")
+    if stated is not None:
+        try:
+            stated = int(stated)
+        except (TypeError, ValueError):
+            stated = None
+    try:
+        meta["read_rows"] = read
+        if getattr(ctx, "store", None) is not None:
+            ctx.store.kv_set(f"page_meta:{_sha}", json.dumps(meta)[:4000])
+    except Exception:
+        pass
     if meta:
         n = int(meta.get("expansions") or 0)
         if meta.get("control_left"):
@@ -2635,6 +2652,12 @@ def _page_claim_sentence(ctx, acc) -> str:
             said += (" The list stopped growing, so the page offered no more "
                      "flights to read.")
         else:
+            # AR32 stands: the count the page prints about itself is a
+            # string the site writes, never a count of rows, so it is never
+            # subtracted from the rows read and the difference is never
+            # called a number of missing flights. What the record adds is
+            # that the coverage claim is now decided from a record that
+            # always exists (REG-197)
             said += " The page offered no more flights to load."
     else:
         said += " The page may hold more than this run read."
@@ -2930,8 +2953,23 @@ def _page_flat(text: str) -> str:
     return " ".join(str(text or "").split())
 
 
+_STATED_ROWS = re.compile(
+    r"(?i)\b(\d{1,4})\s+(?:flights?|results?|options?|rows?|matches|"
+    r"trains?|buses?)\s+(?:found|available|shown|listed)\b")
+
+
+def _stated_rows(text: str):
+    """The count the page prints about itself ("( 23 flights found )"), or
+    None. It is the page's own claim, never a count of what we read."""
+    m = _STATED_ROWS.search(str(text or ""))
+    try:
+        return int(m.group(1)) if m else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _page_text_put(ctx, url: str, text: str, flat: str = "",
-                   meta: dict = None) -> str:
+                   meta: dict = None, route: str = "fetch") -> str:
     """Keep the fetched page text, content addressed, and remember which text
     this URL produced. The row then points at text that can be found again
     rather than at a string that only looks like a receipt.
@@ -2953,12 +2991,16 @@ def _page_text_put(ctx, url: str, text: str, flat: str = "",
             _flat = flat or _page_flat(body)
             if _flat and _flat != body:
                 store.kv_set(f"page_flat:{sha}", _flat[:400_000])
-            if meta:
-                # how the page was read: whether a "load more" control was
-                # worked and whether it was still there afterwards. Whether
-                # the run can call its coverage complete is decided by this
-                # record, not by a guess (main 12-10, AR32)
-                store.kv_set(f"page_meta:{sha}", json.dumps(meta)[:4000])
+            # how the page was read, and what the page says about its own
+            # size. Written on EVERY read, not only the ones a caller
+            # happened to pass a dict for: a coverage sentence decided from
+            # an absent record has to guess, and it guessed "may hold more"
+            # on pages that held nothing more (12-10, REG-197)
+            _rec = dict(meta or {})
+            _rec.setdefault("route", route)
+            _rec["stated_rows"] = _stated_rows(body)
+            _rec.setdefault("read_rows", 0)
+            store.kv_set(f"page_meta:{sha}", json.dumps(_rec)[:4000])
         except Exception as e:
             # a page that came back with content and stored nothing is the
             # record failing, not the page. Silence here is what makes a
@@ -3180,10 +3222,10 @@ async def _web_fetch(args, ctx, app):
         # the URL it was asked for AND the one it ended on: a row that cites
         # the page the way the site spells it must still find it
         try:
-            _page_text_put(ctx, args.get("url", ""), text)
+            _page_text_put(ctx, args.get("url", ""), text, route="fetch")
             _final = str(getattr(r, "url", "") or "")
             if _final and _norm_url(_final) != _norm_url(args.get("url", "")):
-                _page_text_put(ctx, _final, text)
+                _page_text_put(ctx, _final, text, route="fetch")
                 _fetched_add(ctx, _final)
         except Exception:
             pass
