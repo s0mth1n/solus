@@ -2108,6 +2108,64 @@ def _cited_pages(row) -> list:
     return [p for p in re.split(r"[\s,;]+", text) if p][:6]
 
 
+def _host_of(url: str) -> str:
+    import urllib.parse as _up
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = "https://" + raw.lstrip("/")
+    try:
+        host = (_up.urlsplit(raw).hostname or "").lower()
+    except ValueError:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def _resolve_cited_page(ctx, src: str) -> tuple:
+    """(the URL this row's citation means, why it means nothing).
+
+    A source the model wrote without a scheme is a citation of a page this
+    run may well have fetched: "ixigo.com" for a page read at
+    https://ixigo.com/flights/... A check that keys the bare host and then
+    says "this run never fetched" states something false about the run, and a
+    refusal that is false is worse than no check (live 12-10, REG-138's
+    shape). So the citation is resolved against what the run fetched: one
+    page from that host is that page, more than one is a citation too vague
+    to resolve, and none is a real miss that says so."""
+    s = str(src or "").strip()
+    if not s:
+        return "", ""
+    got = _fetched_urls(ctx)
+    if "://" in s:
+        # the scheme is part of the key, and http and https are different
+        # pages - but a page the run read at one scheme is still the page
+        # this row is about when the host and path agree
+        want = _norm_url(s)
+        for u in got:
+            if _norm_url(u) == want:
+                return u, ""
+        tail = want.split("://", 1)[-1]
+        hits = [u for u in got
+                if _norm_url(u).split("://", 1)[-1] == tail]
+        if len(hits) == 1:
+            return hits[0], ""
+        return s, ""
+    host = _host_of(s)
+    if not host:
+        return "", (f"the row cites {s}, which is not a web address: cite the "
+                    "full address you read, including https")
+    hits = [u for u in got if _host_of(u) == host]
+    if len(hits) == 1:
+        return hits[0], ""
+    if len(hits) > 1:
+        return "", (f"the row cites {s} and this run read {len(hits)} pages "
+                    "from that site: cite the full address you read, "
+                    "including https")
+    return "", (f"the row cites {s} and this run read no page from that "
+                "site: cite the full address you read, including https")
+
+
 def _as_reject(row, date, **marks) -> dict:
     """The proposed row as a rejection records it, with the marker that says
     why it was not accepted. A rejection that carries only a position leaves
@@ -2865,6 +2923,12 @@ def _rejection_records(raws, rej):
             p = typed[0]
             check, fix = _CHECK_WORDS[p.check]
             field = getattr(p, "field", "row") or "row"
+            if p.check == "provenance" and field == "fare":
+                # the fare's source is a page the document does not cite:
+                # a different fact from the row's page not being fetched
+                check = "the page the fare came from"
+                fix = ("cite the page the fare came from in the document's "
+                       "sources, or leave the fare out")
             if p.check == "evidence" and field == "source":
                 # the row's quote is not the page's words: its own fact, and
                 # its own fix, because "read the source off the page" is not
@@ -2988,13 +3052,18 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                 raws.append(_as_reject(r, date, _multi_source=_pages))
                 continue
             _src = _pages[0] if _pages else ""
-            _sha, _txt = _page_text_get(ctx, _src) if _src else ("", "")
             if not _src:
                 raws.append(_as_reject(r, date, _no_source=True))
                 continue
+            _src, _why = _resolve_cited_page(ctx, _src)
+            _sha, _txt = _page_text_get(ctx, _src) if _src else ("", "")
             if not _txt:
-                raws.append(_as_reject(r, date, _unheld_source=_src,
-                                       _unheld_why=_unheld_reason(ctx, _src)))
+                # the marker has to be truthy even when the citation could
+                # not be resolved to any URL: a falsy marker let the row
+                # through accept as a row with no span at all (live 12-10)
+                raws.append(_as_reject(
+                    r, date, _unheld_source=(_src or _pages[0]),
+                    _unheld_why=(_why or _unheld_reason(ctx, _src))))
                 continue
             raws.append({"dep": r.get("dep"), "arr": r.get("arr"),
                          "flight": r.get("flight"),

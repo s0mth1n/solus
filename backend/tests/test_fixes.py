@@ -10197,3 +10197,55 @@ def test_the_card_risk_label_is_the_computed_tier_not_a_constant():
     src = inspect.getsource(Solus._ask_approval)
     assert '"risk": (tier or "high")' in src, src[:400]
     assert '"risk": "high"' not in src
+
+
+def test_a_bare_host_citation_is_the_page_the_run_fetched(tmp_path):
+    """B-45: six honest rows were refused with "this run never fetched
+    ://ixigo.com" while the run had read that page. A source without a scheme
+    is resolved against what the run fetched, and a refusal never says the
+    run did not fetch a page it did."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi as a pdf")
+    ctx.task_id = tid
+    page = ("https://ixigo.com/flights/pune-new_delhi-indigo-6E-flights")
+    tools._fetched_add(ctx, page)
+    tools._page_text_put(ctx, page,
+                         "6E 2375 07:25 09:35 Rs 6,965")
+    tools._doc_rows_state(
+        ctx, "", [page],
+        rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+               "airline": "IndiGo", "fare": "6,965", "fare_source": "ixigo",
+               "span": "6E 2375 07:25 09:35 Rs 6,965",
+               "source": "ixigo.com"}])
+    assert ctx.store.kv_get(f"rows_rejected:{tid}") == "[]"
+    held = json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))
+    assert held and held[0]["source_url"] == page, held
+
+
+def test_a_citation_that_cannot_be_resolved_says_what_is_wrong(tmp_path):
+    """B-45: a host the run never read, and a host it read several pages
+    from, both refuse - and the sentence is about the citation, never a false
+    claim that the run fetched nothing."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    a = "https://ixigo.com/flights/a"
+    b = "https://ixigo.com/flights/b"
+    for u in (a, b):
+        tools._fetched_add(ctx, u)
+        tools._page_text_put(ctx, u, "6E 2375 07:25 09:35 Rs 6,965")
+    row = {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+           "airline": "IndiGo", "fare": "6,965", "fare_source": "x.test",
+           "span": "6E 2375 07:25 09:35 Rs 6,965"}
+    tools._doc_rows_state(ctx, "", [a, b], rows=[dict(row, source="ixigo.com")])
+    recs = json.loads(ctx.store.kv_get(f"rows_rejected:{tid}"))
+    assert len(recs) == 1
+    assert "2 pages from that site" in recs[0]["why"][0], recs
+    assert "never fetched" not in recs[0]["why"][0], recs
+    tools._doc_rows_state(ctx, "", [a], rows=[dict(row, source="airindia.com")])
+    recs = json.loads(ctx.store.kv_get(f"rows_rejected:{tid}"))
+    assert "read no page from that site" in recs[0]["why"][0], recs
+    assert "full address you read" in recs[0]["why"][0], recs
