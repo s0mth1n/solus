@@ -14605,3 +14605,40 @@ def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_p
                         if "/tmp/critique.pdf" in c[1]
                         or "in place" in c[1]], \
                 f"a new ask was routed as an edit: {text!r} {calls}"
+
+
+def test_the_edit_routes_to_the_file_the_ask_names(tmp_path):
+    """The named file wins over the most recent one.
+
+    With a market report and, delivered after it, a landlord letter, "change
+    the heading in the market report" has to reach the market report. The
+    first version took the newest artefact that shared a word, which is the
+    same fault as the rebuild one level along: the route decides on
+    something other than what the ask named. The brief also has to tell the
+    worker what to do when the file is not there - a worker given an edit
+    brief and no file will helpfully create one, which is the defect coming
+    back through the front door.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    old = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(old, "done", "in market.pdf", ["/tmp/market.pdf"])
+    newer = app.store.task_create("Landlord letter", "letter to the landlord",
+                                  origin_msg=2)
+    app.store.task_finish(newer, "done", "in letter.pdf", ["/tmp/letter.pdf"])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    srv.stop()
+    assert calls, "the ask did not route"
+    _title, brief = calls[0]
+    assert "/tmp/market.pdf" in brief, brief
+    assert "/tmp/letter.pdf" not in brief, brief
+    assert "If that file is not there, say so and stop" in brief, brief
+    assert "do not create it" in brief, brief

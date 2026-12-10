@@ -6173,6 +6173,7 @@ class Solus:
                 "ORDER BY id DESC LIMIT 20").fetchall()
         except Exception:
             return None
+        best, best_score = None, 0
         for r in rows:
             try:
                 files = [f for f in json.loads(r["files"] or "[]") if f]
@@ -6184,15 +6185,22 @@ class Solus:
                    + " ".join(os.path.basename(f) for f in files)).lower()
             if named:
                 if all(n in hay for n in named):
+                    # a filename named outright beats every other signal:
+                    # the ask names the file it means (main 12-10)
                     return r, files[0]
                 continue
-            if _REFERS_BACK.search(text) or _topic_overlap(text, r) >= 1:
-                # one distinctive word shared with the artefact is the
-                # reference; the rest of the ask is the change. Requiring
-                # every named word to be in the old task is what made
-                # "change the heading in the critique" route nowhere
-                return r, files[0]
-        return None
+            # one distinctive word shared with the artefact is the
+            # reference; the rest of the ask is the change. Requiring every
+            # named word to be in the old task is what made "change the
+            # heading in the critique" route nowhere. The best match wins,
+            # not the most recent, so a change to the market report reaches
+            # the market report and not the letter delivered after it
+            score = _topic_overlap(text, r)
+            if _REFERS_BACK.search(text):
+                score += 10
+            if score > best_score:
+                best, best_score = (r, files[0]), score
+        return best
 
     async def _revise_finished(self, text: str, msg_id: int) -> bool:
         """'make the X comparison include prices' after X finished: rebuild
@@ -7040,7 +7048,8 @@ class Solus:
                      "Do not rebuild the document and do not write a new "
                      "one. Open that file, make the named change, save it, "
                      "and report what changed. Everything else in it stays "
-                     "as it is.")
+                     "as it is. If that file is not there, say so and stop: "
+                     "do not create it and do not write a replacement.")
             _title = (_row["title"] if str(_row["title"]).endswith("(revised)")
                       else str(_row["title"])[:50] + " (revised)")
             try:
