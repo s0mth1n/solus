@@ -9388,3 +9388,42 @@ def test_the_worker_is_told_which_rows_were_dropped(tmp_path):
     note = _rejection_note(C())
     assert "row 2" in note and "AI2608" in note
     assert "one value" in note and "build it again" in note
+
+
+def test_a_later_turn_repeats_the_rows_not_the_worker_prose(tmp_path):
+    """B-8 (REG-161): the stored result named Air India AI2404 at 05:10 for
+    7,396 while the reply and page carried AI2608 at 00:35 for 7,982, so a
+    later answer built from the record reported a flight the document does
+    not hold. The accepted rows own the facts; the prose is a quotation."""
+    from solus.agent import _record_of
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    prose = ("Air India AI2404 at 05:10 for 7,396 is the best of six "
+             "options I found.")
+    # no rows: the words are all there is
+    assert _record_of(st, tid, prose) == prose
+    st.kv_set(f"doc_rows:{tid}", __import__("json").dumps([
+        {"flight": "AI2608", "airline": "Air India", "dep": 35, "arr": 170,
+         "fare": 798200, "unattributed": False}]))
+    got = _record_of(st, tid, prose)
+    assert "AI2608" in got and "00:35-02:50" in got
+    assert "AI2404" not in got
+    assert "7,982" in got and "7,396" not in got
+
+
+def test_the_prose_is_labelled_when_the_rows_are_the_record(tmp_path):
+    """B-9 (REG-161): the worker's reply text is stored as the worker's
+    words, labelled as such, not as the task's result."""
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    st.task_finish(tid, "done", "AI2404 at 05:10 for 7,396", [],
+                   result_kind="worker_words")
+    row = st.db.execute("SELECT result_kind, result FROM tasks WHERE id=?",
+                        (tid,)).fetchone()
+    assert row["result_kind"] == "worker_words"
+    assert "AI2404" in row["result"]      # the words are kept, not rewritten
+    tid2 = st.task_create("Weather", "what is the weather")
+    st.task_finish(tid2, "done", "22 and clear", [])
+    row2 = st.db.execute("SELECT result_kind FROM tasks WHERE id=?",
+                         (tid2,)).fetchone()
+    assert row2["result_kind"] == "result"

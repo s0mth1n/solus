@@ -5533,7 +5533,8 @@ class Solus:
                    "request above (drop none). Only add this change from "
                    "the owner: " + text
                  + (f"\n\nWhat the first version said: "
-                    f"{(prev['result'] or '')[:500]}" if prev else ""))
+                    f"{_record_of(self.store, _row_id(prev), prev['result'])[:500]}"
+                    if prev else ""))
         title = best["title"] if best["title"].endswith("(revised)") \
             else f"{best['title'][:50]} (revised)"
         await self.delegate(title, brief, origin=msg_id)
@@ -5596,7 +5597,7 @@ class Solus:
                 "blocked.")
             if r["result"]:
                 brief += ("\n\nWhat the blocked attempt reported: "
-                          + r["result"][:2000])
+                          + _record_of(self.store, _row_id(r), r["result"])[:2000])
             await self.delegate(f"{r['title'][:50]} (resumed)", brief,
                                 origin=reply_to, same_origin_ok=True)
             self.trace("access_resumed", id=r["id"], label=n["label"][:60])
@@ -10098,7 +10099,8 @@ class Solus:
                              "change from the owner: "
                              + str(args.get("note", ""))
                              + "\n\nWhat the first attempt reported: "
-                             + (prev["result"] or "")[:3000])
+                             + _record_of(self.store, _row_id(prev),
+                                          prev["result"])[:3000])
                     title = prev["title"] if prev["title"].endswith(
                         "(retry)") else f"{prev['title'][:50]} (retry)"
                     await self.delegate(title, brief,
@@ -11834,7 +11836,15 @@ class Solus:
                 # the owner stopped it while it ran: never overwrite
                 self.trace("task_finish_skipped_cancelled", id=task_id)
                 return
-            self.store.task_finish(task_id, status, text, ctx.files)
+            _has_rows = False
+            try:
+                _has_rows = bool(json.loads(
+                    self.store.kv_get(f"doc_rows:{task_id}") or "[]"))
+            except Exception:
+                _has_rows = False
+            self.store.task_finish(
+                task_id, status, text, ctx.files,
+                result_kind="worker_words" if _has_rows else "result")
             self.trace("task_finish", id=task_id, status=status,
                        rss_mb=_rss_mb())
             try:        # curator: a draft skill for the owner to approve
@@ -14086,6 +14096,56 @@ _CARRIERS = (("air india express", "Air India Express"), ("air india", "Air Indi
              ("spicejet", "SpiceJet"), ("vistara", "Vistara"),
              ("air asia", "AirAsia"), ("go first", "Go First"),
              ("alliance air", "Alliance Air"), ("star air", "Star Air"))
+
+
+def _row_id(row):
+    """The id on a task row, when the row carries one."""
+    try:
+        return row["id"] if "id" in row.keys() else None
+    except Exception:
+        return None
+
+
+def _record_of(store, tid, text: str) -> str:
+    """What a later turn may repeat about a finished task.
+
+    The accepted rows own the facts when the task has them: the worker's
+    prose is a draft it wrote, and repeating it as the record is how a
+    revision came to name a flight the delivered page did not hold (live
+    12-10, REG-161). With no rows, the words are all there is.
+    """
+    if not tid or store is None:
+        return str(text or "")
+    try:
+        rows = json.loads(store.kv_get(f"doc_rows:{tid}") or "[]")
+    except Exception:
+        rows = []
+    if not rows:
+        return str(text or "")
+    parts = []
+    for r in rows[:12]:
+        dep, arr = r.get("dep"), r.get("arr")
+        try:
+            times = f"{int(dep) // 60:02d}:{int(dep) % 60:02d}-" \
+                    f"{int(arr) // 60:02d}:{int(arr) % 60:02d}"
+        except (TypeError, ValueError):
+            times = ""
+        fare = r.get("fare")
+        try:
+            fare_s = f"{int(fare) // 100:,}" if fare else ""
+        except (TypeError, ValueError):
+            fare_s = ""
+        who = " ".join(x for x in (str(r.get("flight") or ""),
+                                   str(r.get("airline") or "")) if x)
+        line = " ".join(x for x in (who, times,
+                                    (fare_s + " rupees") if fare_s else "")
+                        if x)
+        if line:
+            parts.append(line)
+    if not parts:
+        return str(text or "")
+    return ("The document this task delivered holds these rows, and they "
+            "are what it says: " + "; ".join(parts) + ".")
 
 
 def _doc_rows(body: str) -> list[dict]:

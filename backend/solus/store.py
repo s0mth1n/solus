@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   status TEXT NOT NULL DEFAULT 'running',   -- running | done | failed | cancelled
   files TEXT NOT NULL DEFAULT '[]',
   result TEXT,
+  result_kind TEXT NOT NULL DEFAULT 'result',
   created REAL NOT NULL,
   finished REAL,
   delivered INTEGER NOT NULL DEFAULT 0  -- result reached the owner
@@ -1307,10 +1308,20 @@ class Store:
                 out.append((r, man))
         return out
 
-    def task_finish(self, task_id: int, status: str, result: str, files: list) -> None:
+    def task_finish(self, task_id: int, status: str, result: str,
+                    files: list, result_kind: str = "result") -> None:
+        """Finish a task. `result_kind` says what the result text is: the
+        task's own record ("result"), or the worker's words ("worker_words")
+        when the task's accepted rows are the record and the prose is a
+        draft the worker wrote. A later reader that wants what the document
+        says reads the rows, never a quotation of them (live 12-10,
+        REG-161: a stored result named a flight the delivered page did not
+        hold, and a revision repeated it)."""
         self.db.execute(
-            "UPDATE tasks SET status=?, result=?, files=?, finished=? WHERE id=?",
-            (status, result, json.dumps(files), time.time(), task_id),
+            "UPDATE tasks SET status=?, result=?, files=?, finished=?,"
+            " result_kind=? WHERE id=?",
+            (status, result, json.dumps(files), time.time(), result_kind,
+             task_id),
         )
         self.db.commit()
         # a finished task never resumes: its checkpoint dies with it
