@@ -6163,7 +6163,12 @@ class Solus:
         artefact picks the target (main 12-10).
         """
         m = _EDIT_CUE.search(text or "")
-        return (m.group(0) or "").lower() if m else ""
+        if m:
+            return (m.group(0) or "").lower()
+        w = _WEAK_EDIT_CUE.search(text or "")
+        if w and (_FILENAME.search(text or "") or _DOC_PART.search(text or "")):
+            return (w.group(0) or "").lower()
+        return ""
 
     def _edit_target(self, text: str):
         """The delivered artefact this ask changes, or None.
@@ -6262,6 +6267,18 @@ class Solus:
         if not items:
             return None
         if named:
+            # every artefact this session wrote counts, across all its task
+            # folders, whether or not a task row lists it: a file he watched
+            # being made is the likeliest referent there is (REG-267)
+            have = {os.path.realpath(str(i["path"])) for i in items}
+            for found in self._session_files(named):
+                if os.path.realpath(found) not in have:
+                    items.append({"row": None, "path": found, "side": "ours",
+                                  "title": os.path.basename(found),
+                                  "brief": "", "gone": False,
+                                  "ts": os.path.getmtime(found)})
+            items.sort(key=lambda it: it["ts"], reverse=True)
+            self._looked = len(items)
             # an exact filename beats every other signal and every other
             # candidate, gone or not: the file he named, under its own name
             for it in items:
@@ -6918,7 +6935,13 @@ class Solus:
         (main 12-10)."""
         mid = item.get("message_id")
         want = target.get("missing") or "that name"
-        out = f"I don't have a file called {want}."
+        _typed = re.search(re.escape(want), text or "", re.I)
+        if _typed:
+            want = _typed.group(0)      # as he typed it
+        out = (f"I don't have a file called {want}. I looked through "
+               f"the {int(getattr(self, '_looked', 0))} files I have "
+               "delivered or you have sent, and every task's output "
+               "folder.")
         ev = self._evicted_match(want)
         if ev:
             out += (f" It looks like one he sent that has dropped off my "
@@ -6935,6 +6958,21 @@ class Solus:
                                target.get("candidates") or [])
         self._react_pick(mid, reacts.UNCLEAR)
         self._record_edit_route(text, target, action="artefact_missing")
+
+    def _session_files(self, names) -> list:
+        """Files under the data out/ tree whose name is exactly one of the
+        names asked for, newest first, from every task's folder."""
+        want = {n.lower() for n in names}
+        hits = []
+        root = os.path.join(self.cfg.data_dir, "out")
+        try:
+            for dp, _dn, fns in os.walk(root):
+                for fn in fns:
+                    if fn.lower() in want:
+                        hits.append(os.path.join(dp, fn))
+        except OSError:
+            pass
+        return sorted(hits, key=lambda f: os.path.getmtime(f), reverse=True)
 
     def _gone_reported(self) -> list:
         try:
@@ -16579,6 +16617,15 @@ _EDIT_CUE = re.compile(
     r"reword|rewrite|rename|replace|remove|delete|drop|add|append|insert|"
     r"include|shorten|lengthen|trim|expand|cut|swap|reorder|reformat|"
     r"restyle|soften|tighten|clarify|make|turn)\b")
+# verbs that also mean "set a reminder" or "put milk on the list": a cue
+# only when the ask names a filename or a part of a document
+_WEAK_EDIT_CUE = re.compile(
+    r"(?i)\b(set|put|switch|convert|apply|recolou?r|resize|retitle|relabel|"
+    r"align|centre|center|move|bold|underline|highlight)\b")
+_DOC_PART = re.compile(
+    r"(?i)\b(heading|headings|title|font|colou?r|bold|italic|size|margin|"
+    r"border|paragraph|header|footer|page|text|line|section|table|logo|"
+    r"image|spacing|style|caption|bullet|bullets)\b")
 
 
 _CHANGE_CUE = re.compile(r"\b(include|including|add|adding)\b", re.I)

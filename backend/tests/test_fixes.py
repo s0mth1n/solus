@@ -16302,3 +16302,93 @@ def test_reg262_a_reported_gone_file_is_not_matched_by_topic_again(tmp_path):
     after = "\n".join(b for k, b in app.tg.sent[n:] if k == "text")
     srv.stop()
     assert "no longer on disk" not in after, after
+
+
+def _tap_app(tmp_path):
+    """The live session on 42e7cf7: task 1 wrote w1/Leaking-Tap-Notice.pdf,
+    task 2 revised it to w2/Leaking-Tap-Notice-revised.pdf."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    out = os.path.join(app.cfg.data_dir, "out")
+    os.makedirs(os.path.join(out, "w1"))
+    os.makedirs(os.path.join(out, "w2"))
+    f1 = os.path.join(out, "w1", "Leaking-Tap-Notice.pdf")
+    f2 = os.path.join(out, "w2", "Leaking-Tap-Notice-revised.pdf")
+    open(f1, "wb").write(_tiny_pdf("Notice about the leaking tap in the kitchen"))
+    open(f2, "wb").write(_tiny_pdf("URGENT notice about the leaking tap in the kitchen"))
+    _he_said(app, "make me a one page pdf notice about the leaking tap", now - 1300)
+    _deliver_at(app, "One page pdf notice about the leaking tap",
+                "make me a one page pdf notice about the leaking tap", f1,
+                now - 1200)
+    _he_said(app, "change the heading of Leaking-Tap-Notice.pdf so it says "
+                  "URGENT in red bold type", now - 700)
+    t2 = app.store.task_create(
+        "One page pdf notice about the leaking tap (revised)",
+        "Your working directory holds a copy of the file to change",
+        origin_msg=7)
+    app.store.task_finish(t2, "done", "revised", [f2])
+    calls = []
+
+    async def fake(title, brief, origin=None, **kw):
+        calls.append((title, brief, kw))
+        return 99
+
+    app.delegate = fake
+    return app, srv, calls, f1, f2
+
+
+def test_a_session_file_named_exactly_is_found_whatever_verb_asks(tmp_path):
+    """Live 12-10 on 42e7cf7: "set the heading of Leaking-Tap-Notice.pdf to
+    'Notice' in bold black type" went to a worker that said the file was
+    "not found anywhere on the system", twenty minutes after the session
+    wrote it. "set" was not an edit cue, so the route never looked."""
+    import hashlib
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    before = hashlib.sha256(open(f1, "rb").read()).hexdigest()
+    for i, ask in enumerate([
+            "set the heading of Leaking-Tap-Notice.pdf to 'Notice' in bold black type",
+            "put a border round the title in Leaking-Tap-Notice.pdf",
+            "switch the font in Leaking-Tap-Notice.pdf to serif"]):
+        run(app.handle({"text": ask, "message_id": 70 + i}))
+        assert len(calls) == i + 1, (ask, calls, app.tg.sent[-2:])
+        seed = calls[i][2].get("seed")
+        assert seed and seed[0] == f1, (ask, seed)
+    srv.stop()
+    assert hashlib.sha256(open(f1, "rb").read()).hexdigest() == before
+    assert "not found anywhere" not in "\n".join(
+        b for k, b in app.tg.sent if k == "text")
+
+
+def test_a_file_no_task_row_lists_is_found_in_any_task_folder(tmp_path):
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    out = os.path.join(app.cfg.data_dir, "out", "w9")
+    os.makedirs(out)
+    ghost = os.path.join(out, "Gate-Letter.pdf")
+    open(ghost, "wb").write(_tiny_pdf("Letter about the gate"))
+    run(app.handle({"text": "set the heading of Gate-Letter.pdf to 'Notice'",
+                    "message_id": 80}))
+    srv.stop()
+    assert calls and calls[0][2]["seed"][0] == ghost, (calls, app.tg.sent[-2:])
+
+
+def test_a_file_that_is_nowhere_says_where_it_looked_not_everywhere(tmp_path):
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    run(app.handle({"text": "set the heading of Nowhere-Letter.pdf to 'Notice'",
+                    "message_id": 81}))
+    srv.stop()
+    said = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert not calls, calls
+    assert "Nowhere-Letter.pdf" in said and "I looked through" in said, said
+    assert "anywhere on the system" not in said, said
+
+
+def test_a_reminder_or_a_list_ask_does_not_enter_the_edit_route(tmp_path):
+    app, srv, calls, f1, f2 = _tap_app(tmp_path)
+    for ask in ["set a reminder for 5pm", "put milk on my list",
+                "move it to tomorrow", "set it for 5pm"]:
+        assert app._edit_cue(ask) == "", ask
+    for ask in ["set the heading to 'Notice'", "put a border round the title",
+                "set the heading of Leaking-Tap-Notice.pdf to X"]:
+        assert app._edit_cue(ask), ask
+    srv.stop()
