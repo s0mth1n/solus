@@ -146,6 +146,12 @@ def test_persistent_empty_completions_still_fall_back(tmp_path):
         await app.handle({"text": "ping", "message_id": 2})
     run(asyncio.wait_for(go(), timeout=30))
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert any("Couldn't start that" in t for t in texts), texts
+    # the sentence changed when an empty completion started running the
+    # ask instead of asking him to repeat it (e84697e); what this test
+    # protects is unchanged: he is told, in words, that nothing ran
+    assert texts, "an empty completion must never end on read"
+    assert any("came back empty" in t and "nothing ran" in t
+               for t in texts), texts
+    assert not any(is_void_text(t) for t in texts), texts
     assert len(calls) == 3          # initial + two bounded retries
     srv.stop()
