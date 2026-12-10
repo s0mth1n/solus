@@ -14733,3 +14733,77 @@ def test_a_pronoun_with_two_deliveries_asks_which_file(tmp_path):
     rows = [r for r in app.store.audit_list(20)
             if r["action"] == "artefact_edit_route"]
     assert rows and "cands=2" in rows[0]["detail"], [dict(r) for r in rows]
+
+
+def _deliver_at(app, title, brief, path, when):
+    tid = app.store.task_create(title, brief, origin_msg=1)
+    app.store.task_finish(tid, "done", "in " + path.split("/")[-1], [path])
+    app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?", (when, tid))
+    app.store.db.commit()
+    return tid
+
+
+def _he_said(app, words, when):
+    app.store.db.execute(
+        "INSERT INTO messages(session, role, content, ts) VALUES (?,?,?,?)",
+        ("chat", "user", words, when))
+    app.store.db.commit()
+
+
+def test_two_deliveries_a_quarter_hour_apart_still_ask_which_file(tmp_path):
+    """The boundary is his last message, not a clock window.
+
+    Two files from one ask can land sixteen minutes apart. A 900-second
+    window would call the older one irrelevant and quietly rewrite the
+    newer; "what I was handed since my last message" asks, which is what a
+    person would expect.
+    """
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "make me a market report and a letter for the landlord",
+             now - 3600)
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                "/tmp/market.pdf", now - 1200)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                "/tmp/letter.pdf", now - 240)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it guessed between two files it could not tell apart"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Which file should I change" in t for t in texts), texts
+    rows = [r for r in app.store.audit_list(20)
+            if r["action"] == "artefact_edit_route"]
+    assert rows and "cands=2" in rows[0]["detail"], [dict(r) for r in rows]
+    assert "since his last message" in rows[0]["detail"], rows[0]["detail"]
+
+
+def test_a_message_between_the_deliveries_leaves_one_file(tmp_path):
+    """He spoke in between, so only what came after that is the referent."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                "/tmp/market.pdf", now - 2400)
+    _he_said(app, "good, now the letter", now - 1200)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                "/tmp/letter.pdf", now - 600)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert calls, "the pronoun did not reach the edit route"
+    assert "/tmp/letter.pdf" in calls[0][1], calls[0][1]
+    assert "/tmp/market.pdf" not in calls[0][1], calls[0][1]

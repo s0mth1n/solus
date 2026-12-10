@@ -6239,17 +6239,50 @@ class Solus:
                               float(r["finished"] or r["created"] or 0)))
         if not cands:
             return None
-        newest = max(c[2] for c in cands)
-        near = [c for c in cands if c[2] >= newest - _EDIT_TOGETHER_S]
+        # the rule a person would state is "what I was handed since my last
+        # message", so that decides. A time window would misjudge the case it
+        # exists for - two files from one ask landing a quarter of an hour
+        # apart - so it is only the fallback for a path with no user-message
+        # bookkeeping, and the record says which one decided (main 12-10)
+        since = self._last_user_ts(text)
+        if since is not None:
+            near = [c for c in cands if c[2] >= since]
+            how = "since his last message"
+            if not near:
+                near, how = [cands[0]], "nothing since his last message"
+        else:
+            newest = max(c[2] for c in cands)
+            near = [c for c in cands if c[2] >= newest - _EDIT_TOGETHER_S]
+            how = "one delivery window, no message bookkeeping"
         if len(near) == 1:
             r, path, _ts = near[0]
             return {"kind": "file", "row": r, "path": path, "cue": cue,
-                    "why": "referred back to the last delivery",
+                    "why": "referred back to the last delivery, " + how,
                     "candidates": []}
         return {"kind": "ask", "row": None, "path": "", "cue": cue,
-                "why": "a pronoun with more than one delivery",
+                "why": "a pronoun with more than one delivery " + how,
                 "candidates": [{"row": c[0], "path": c[1]}
                                for c in near[:3]]}
+
+    def _last_user_ts(self, text: str):
+        """When he last spoke before this ask, or None if the store cannot say.
+
+        The ask itself may already be stored as a user message, so a row with
+        the same words is skipped rather than counted as the boundary.
+        """
+        try:
+            rows = self.store.db.execute(
+                "SELECT content, ts FROM messages WHERE session=?"
+                " AND role='user' ORDER BY id DESC LIMIT 12",
+                (CHAT_SESSION,)).fetchall()
+        except Exception:
+            return None
+        want = (text or "").strip()
+        for r in rows:
+            if str(r["content"] or "").strip() == want:
+                continue
+            return float(r["ts"] or 0)
+        return None
 
     def _record_edit_route(self, ask, edit) -> None:
         """One record row every time the artefact route fires.
