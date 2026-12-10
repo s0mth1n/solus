@@ -405,3 +405,49 @@ def test_the_label_is_the_search_tools_own_not_a_second_judgement():
     from solus import tools
     assert "unverified quotation" in tools.SEARCH_SNIPPETS_PRE
     assert "SEARCH_SNIPPETS_PRE" in inspect.getsource(ag)
+
+
+# ------------------------------------ a count over what the run does not hold
+
+def test_a_count_the_rows_hold_is_kept(tmp_path):
+    rows = [{"flight": f"6E {100 + i}", "dep": "07:40", "fare": 696500,
+             "source_url": "https://ixigo.com/flights/x"} for i in range(6)]
+    reply = "All six depart at 07:40. 6 of the 6 rows carry a fare."
+    assert _strip_fixture(tmp_path, rows, reply) == reply
+
+
+def test_a_count_the_run_does_not_hold_is_withdrawn(tmp_path):
+    rows = [{"flight": f"6E {100 + i}", "fare": 696500,
+             "source_url": "https://ixigo.com/flights/x"} for i in range(6)]
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    tid = app.store.task_create("flights", "flights")
+    app.store.kv_set(f"doc_rows:{tid}", json.dumps(rows))
+    app.store.db.execute("UPDATE tasks SET delivered=1 WHERE id=?", (tid,))
+    app.store.db.commit()
+    app.store.task_finish(tid, "done", "done", [])
+    out = app._back_unearned_counts(
+        "12 flights depart before 8 AM. Fares start at Rs 6,965.")
+    srv.stop()
+    assert "12 flights" not in out
+    assert "Fares start at Rs 6,965." in out          # the rest survives
+    assert "6 rows" in out                            # names what it holds
+    assert "won't give a number" in out
+
+
+def test_a_count_about_the_world_is_left_alone(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    for reply in ("The metro has three lines.",
+                  "It takes 2 hours and costs Rs 7,219.",
+                  "There are five flights a day between Pune and Delhi."):
+        assert app._back_unearned_counts(reply) == reply, reply
+    srv.stop()
+
+
+def test_a_page_count_with_no_page_read_is_withdrawn(tmp_path):
+    """A sentence about what a page lists is a claim about the record, and
+    the record holds no page: the honest output is that it does not know."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    out = app._back_unearned_counts("The page lists 8 flights.")
+    srv.stop()
+    assert "8 flights" not in out
+    assert "nothing this run read" in out

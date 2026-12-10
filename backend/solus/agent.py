@@ -4524,6 +4524,7 @@ class Solus:
             ("page_absence", lambda r: self._back_page_absence_claims(r)),
             ("unverified_limits", lambda r: self._back_unverified_limits(r)),
             ("stripped_aggregates", lambda r: self._back_stripped_aggregates(r)),
+            ("unearned_counts", lambda r: self._back_unearned_counts(r)),
             ("expired_offers", lambda r: self._back_expired_offers(r)),
             ("price_asof", lambda r: self._back_price_asof(r)),
             ("rule_clash", lambda r: self._back_rule_clash(r, text)),
@@ -9623,6 +9624,52 @@ class Solus:
         r"ends?(?:\s+on)?|offer\s+ends|until)\s+"
         r"(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?,?\s+\d{4}"
         r"|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})")
+
+    # ---------- a count over material the run does not hold ----------
+    _COUNT_UNITS = {"flights", "flight", "rows", "row", "options", "option",
+                    "results", "result", "entries", "entry", "routes",
+                    "route"}
+
+    def _held_counts(self) -> dict:
+        """The numbers this turn's record actually holds."""
+        fc = getattr(self, "_front_ctx", None)
+        pages = len(self._guard_urls())
+        results = len(getattr(fc, "search_top", None)
+                      or getattr(fc, "search_marks", None) or [])
+        return {"rows": len(self._turn_rows() or []), "pages": pages,
+                "results": results}
+
+    def _back_unearned_counts(self, reply: str) -> str:
+        """A count is a claim about the run's own record, so it is either
+        read off that record or not stated (main 12-10: no claim may exceed
+        the evidence the run holds). "All six" over five rows is the same
+        failure as a fare with no page behind it, one level up.
+
+        A count about the world rather than the run - the metro's three
+        lines, a two-hour drive - is left alone: the record has nothing to
+        say about it either way."""
+        if not reply or self._guard_delegated():
+            return reply
+        held = self._held_counts()
+        kept, gone = [], []
+        for sent in lookup.split_sentences(reply):
+            if lookup.count_earned(sent, held):
+                kept.append(sent)
+                continue
+            unit = lookup.count_subject(sent)
+            about_run = (lookup.points_at_run(sent)
+                         or (held.get("rows") and unit in self._COUNT_UNITS))
+            if not about_run:
+                kept.append(sent)          # a count about the world
+                continue
+            gone.append(sent)
+        if not gone:
+            return reply
+        subject = lookup.count_subject(gone[0])
+        self.trace("count_unearned_withdrawn", n=len(gone), subject=subject,
+                   held=held, text=gone[0][:80])
+        line = lookup.count_line(subject, held)
+        return " ".join([x for x in kept if x.strip()] + [line]).strip()
 
     def _back_expired_offers(self, reply: str) -> str:
         """An offer whose own end date is before today is not an offer

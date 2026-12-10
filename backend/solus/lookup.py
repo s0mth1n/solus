@@ -677,6 +677,118 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
     return " ".join(out).strip(), records
 
 
+# ------------------------------------------------------------- counts
+#
+# A count is a claim about the run's own record, so it is either read off
+# that record or not stated: "all six" over five rows is the same failure as
+# a fare with no page behind it, one level up. The record supplies the only
+# numbers that may appear.
+
+COUNT_UNIT = re.compile(
+    r"(?i)\b(?:flights?|rows?|options?|results?|pages?|routes?|hotels?|"
+    r"trains?|buses?|shops?|stores?|items?|files?|sources?|listings?|"
+    r"tickets?|seats?|entries|lines?)\b")
+
+_COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "eleven": 11, "twelve": 12, "a dozen": 12, "both": 2,
+                "a pair": 2}
+
+_COUNTED = re.compile(
+    r"(?i)\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|a dozen|both|a pair)\s+"
+    r"(?:of\s+(?:the\s+|these\s+|those\s+)?(\d{1,3}|" + "|".join(
+        [k for k in _COUNT_WORDS if " " not in k]) + r")\s+)?"
+    r"(?:flights?|rows?|options?|results?|pages?|routes?|hotels?|trains?|"
+    r"buses?|shops?|stores?|items?|files?|sources?|listings?|tickets?|"
+    r"seats?|entries|lines?)\b")
+
+# "all six" / "all of them" / "every one of the six": an aggregate over the
+# whole set, which is a count equal to the set's size
+_COUNT_ALL = re.compile(
+    r"(?i)\b(?:all|every one of|each of|none of)\s+(?:the\s+|these\s+|"
+    r"those\s+)?(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|"
+    r"ten|eleven|twelve|them|these|those|its|the)\b")
+
+# a sentence that points at the run's own material rather than the world
+_POINTS_AT_RUN = re.compile(
+    r"(?i)\b(?:the page|these pages|this page|the pages? (?:i|we) read|"
+    r"this run|the run|i (?:read|found|checked|counted|got)|we (?:read|"
+    r"found|checked)|the table|the rows?|above|listed|lists|holds?|"
+    r"returned|results? (?:i|we) (?:got|saw))\b")
+
+
+def _num(tok: str) -> int | None:
+    tok = (tok or "").strip().lower()
+    if tok.isdigit():
+        return int(tok)
+    return _COUNT_WORDS.get(tok)
+
+
+def counts_asserted(sentence: str) -> list:
+    """The counts a sentence asserts, as integers, from the words it uses."""
+    out = []
+    for m in _COUNTED.finditer(sentence or ""):
+        for tok in (m.group(1), m.group(2)):
+            n = _num(tok) if tok else None
+            if n:
+                out.append(n)
+    for m in _COUNT_ALL.finditer(sentence or ""):
+        n = _num(m.group(1))
+        if n:
+            out.append(n)
+    return out
+
+
+def count_subject(sentence: str) -> str:
+    """The thing being counted, as the sentence names it."""
+    m = COUNT_UNIT.search(sentence or "")
+    if m:
+        return m.group(0).lower()
+    return "how many"
+
+
+def count_line(subject: str, held: dict) -> str:
+    """The honest sentence when a count is not in the run's record.
+
+    It names the numbers the record does hold, so the reader can see what
+    was counted and what was not: a sentence that could be emitted on any
+    turn is not evidence of anything.
+    """
+    subject = (subject or "how many").strip()
+    subject = subject[0].upper() + subject[1:] if subject else "How many"
+    parts = []
+    rows, pages, results = (int(held.get("rows") or 0),
+                            int(held.get("pages") or 0),
+                            int(held.get("results") or 0))
+    if rows:
+        parts.append(f"{rows} row{'' if rows == 1 else 's'}")
+    if pages:
+        parts.append(f"{pages} page{'' if pages == 1 else 's'} read")
+    if results:
+        parts.append(f"{results} search result"
+                     f"{'' if results == 1 else 's'}")
+    if parts:
+        return (f"{subject}: I can't count that from this run - it holds "
+                + ", ".join(parts) + " - so I won't give a number.")
+    return (f"{subject}: nothing this run read lets me count them, so I "
+            "won't give a number.")
+
+
+def count_earned(sentence: str, held: dict) -> bool:
+    """Whether every count the sentence asserts is one the record holds."""
+    want = counts_asserted(sentence)
+    if not want:
+        return True
+    have = {int(held.get(k) or 0) for k in ("rows", "pages", "results")}
+    have.discard(0)
+    return all(n in have for n in want)
+
+
+def points_at_run(sentence: str) -> bool:
+    return bool(_POINTS_AT_RUN.search(sentence or ""))
+
+
 # ------------------------------------------------------------- the ask
 #
 # A short ask whose subject is a live value cannot be answered from a lane
