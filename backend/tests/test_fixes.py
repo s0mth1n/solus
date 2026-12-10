@@ -14282,3 +14282,20 @@ def test_a_stop_line_names_its_tool_or_leaves_the_slot_out():
     assert out.endswith("after 13 steps."), out
     good = "It ran out of steps after 13 steps, last tool shell."
     assert _scrub_tool_slot(good) == good
+
+
+def test_a_wall_with_a_grant_route_names_the_route():
+    """REG-249: asked for a bank statement, the reply named the wall and
+    offered nothing - no way to grant access, no alternative, no next step -
+    on a build that answers "granted hdfc". A wall that has a route names
+    it; a reply that already names one is left alone."""
+    from solus.agent import _name_the_grant_route
+    wall = "I need access to your HDFC netbanking to download the statement."
+    out = _name_the_grant_route(wall)
+    assert "granted" in out, out
+    assert out.startswith(wall), out
+    routed = ("I need access to your HDFC netbanking. Reply \"granted hdfc\" "
+              "once it is set up and I resume from there.")
+    assert _name_the_grant_route(routed) == routed
+    plain = "The fare is Rs 5,499 on the page."
+    assert _name_the_grant_route(plain) == plain

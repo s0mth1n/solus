@@ -3971,6 +3971,11 @@ class Solus:
             if _fixed != res["text"]:
                 self.trace("tool_slot_scrubbed", id=tid)
                 res = dict(res, text=_fixed)
+            # REG-249: a wall that has a grant route names the route
+            _routed = _name_the_grant_route(res["text"])
+            if _routed != res["text"]:
+                self.trace("grant_route_named", id=tid)
+                res = dict(res, text=_routed)
         if tid:
             self.trace("deliver_step", id=tid, step="payload",
                        keys=sorted(str(k) for k in res.keys())[:12],
@@ -8928,6 +8933,10 @@ class Solus:
                 if _near:
                     self.trace("asked_time_note")
                 reply = self._evidence_chain(reply, text, where="front")
+                _routed = _name_the_grant_route(reply)
+                if _routed != reply:
+                    self.trace("grant_route_named", where="front")
+                    reply = _routed
                 reply, _shown = self._show_worker_evidence(reply, text)
                 if _shown:
                     self.trace("overclaim_shown_not_withdrawn")
@@ -18463,6 +18472,34 @@ def _run_has_something_to_say(ctx, text: str = "") -> bool:
 
 
 _LAST_TOOL_SLOT = re.compile(r"(?i),?\s*last tool ([^.,;]{1,60})")
+
+
+_ACCESS_WALL = re.compile(
+    r"(?i)\b(?:need|needs|require|requires|required|can'?t|cannot|"
+    r"couldn'?t|unable to)\b[^.?!]{0,40}\b(?:access|log ?in|sign[- ]?in|"
+    r"credentials|password|authenticat|net ?banking|statement)\b"
+    r"|\b(?:log ?in|sign[- ]?in|credentials|password|net ?banking)\b"
+    r"[^.?!]{0,30}\b(?:needed|required|required to|to download|to open)\b")
+
+_ROUTE_NAMED = re.compile(
+    r"(?i)\bgranted\b|\bsaved login\b|\bsign-in page\b|\bsign in\b|"
+    r"\blog in\b|\bhand over to you\b|\bi can open\b|"
+    r"\buse a login you have saved\b|\bwhich one you\b|\balternative\b")
+
+
+def _name_the_grant_route(text: str) -> str:
+    """A wall with a grant route behind it must name the route.
+
+    REG-249: asked to download a bank statement, the reply named the wall
+    and offered nothing - no way to grant access, no alternative, no next
+    step - on a build that answers "granted hdfc". Naming the wall and
+    stopping is the least useful shape there is."""
+    if not text or not _ACCESS_WALL.search(text) \
+            or _ROUTE_NAMED.search(text):
+        return text
+    return (text.rstrip() + " If you want me to go ahead, reply \"granted\" "
+            "once the login is in place and I resume from there; if you "
+            "would rather not, say so and I hand over what is done.")
 
 
 def _scrub_tool_slot(text: str) -> str:
