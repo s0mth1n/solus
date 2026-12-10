@@ -10131,6 +10131,133 @@ def test_a_build_may_replace_a_worse_one_but_never_a_better_one(tmp_path):
     assert now["rows"] == 4 and now["replaced"] is True, now
 
 
+def test_a_denominator_comes_from_the_parse_not_a_sweep_of_the_page(tmp_path):
+    """AR29: the title said "(6 of 96 flights read from the page)" over a page
+    whose own table held 68 flight numbers and 11 in scope. The denominator is
+    the flights this run's parse produced - the rows it kept and the rows it
+    rejected for something other than the flight not being on the page - and
+    when the parse produced no more than the table shows, nothing prints."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi at 08:00 as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    # a page with one row and a schedule full of flight-shaped tokens: the
+    # sweep read every one of them as a flight the document covers
+    extra = "\n".join(f"{'6E' if i % 2 else 'AI'} {1000 + i} 08:{(i % 60):02d} "
+                      f"10:{(i % 60):02d}" for i in range(30))
+    page = "6E 2375 07:25 09:35 Rs 6,965\n" + extra
+    tools._page_text_put(ctx, url, page)
+    out = run(tools.run_tool("pdf", {
+        "kind": "table", "title": "Flights", "filename": "f",
+        "sources": [url],
+        "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                  "airline": "IndiGo", "fare": "6,965",
+                  "fare_source": "x.test",
+                  "span": "6E 2375 07:25 09:35 Rs 6,965",
+                  "source": url}]}, ctx))
+    assert out.startswith("built "), out
+    cov = json.loads(ctx.store.kv_get(f"doc_cover:{tid}"))
+    assert cov["shown"] == 1 and cov["read"] == 1, cov
+    assert tools._coverage_sentence(1, 1) == ""
+    # and the parse's own rejections are what raises the denominator, not the
+    # page: one row the parse read and refused for its fare
+    ctx.store.kv_set(f"rows_rejected:{tid}", json.dumps(
+        [{"row": 2, "flight": "AI 807", "field": "fare",
+          "why": ["the fare cell holds two values"]}]))
+    assert tools._coverage_sentence(*tools._coverage(
+        [type("R", (), {"flight": "6E 2375", "source_url": url})()],
+        ctx)) == ("This document covers 1 of the 2 flights read from the "
+                  "page.")
+
+
+def test_a_figure_in_the_title_must_be_one_the_tool_holds(tmp_path):
+    """AR29: the title read "(6 of 96 flights read from the page)" over a page
+    with 11 in scope, and 96 came from the worker's prose. Composing the
+    sentence from the artefact is not enough while a number inside it can
+    still come from the model: a figure the tool cannot resolve takes its
+    parenthetical with it, and a figure a row carries stays."""
+    from solus import tools
+    rows = [{"flight": "6E 2375", "dep": 445, "arr": 575, "fare": 696500}]
+    got, dropped = tools._title_figures_backed(
+        "Flights Pune to Delhi (6 of 96 flights read from the page)", rows)
+    assert got == "Flights Pune to Delhi", got
+    assert dropped == 1
+    # a figure the artefact supports is left alone
+    keep, n = tools._title_figures_backed(
+        "Flights Pune to Delhi (cheapest Rs 6,965)", rows)
+    assert keep == "Flights Pune to Delhi (cheapest Rs 6,965)", keep
+    assert n == 0
+    # the row count and the flight count are the artefact's own figures
+    same, n2 = tools._title_figures_backed("Flights (1 of 1 shown)", rows)
+    assert same == "Flights (1 of 1 shown)" and n2 == 0, (same, n2)
+    # and the guard is wired into the build, not only callable: the page that
+    # ships carries no 96
+    import subprocess
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi at 08:00 as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 Rs 6,965")
+    out = run(tools.run_tool("pdf", {
+        "kind": "table",
+        "title": "Flights Pune to Delhi (1 of 96 flights read from the page)",
+        "filename": "f", "sources": [url],
+        "rows": [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                  "airline": "IndiGo", "fare": "6,965",
+                  "fare_source": "x.test",
+                  "span": "6E 2375 07:25 09:35 Rs 6,965",
+                  "source": url}]}, ctx))
+    assert out.startswith("built "), out
+    pdf = ctx.files[-1]
+    text = subprocess.run(["pdftotext", pdf, "-"], capture_output=True,
+                          text=True).stdout
+    assert "of 96" not in text, text[:400]
+    assert "6E 2375" in text, text[:400]
+
+
+def test_a_table_short_of_the_page_is_refused_with_the_missing_fares(tmp_path):
+    """AR29: six of eleven morning departures shipped, five left out with
+    fares on the page, two of them cheaper than four of the six shown. The
+    build says which flights the page offers inside the hour asked for and
+    what they cost, once, so the short table is a choice and not an accident -
+    and a second attempt is allowed, with the shortfall recorded."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights Pune to Delhi",
+                                "flights pune delhi at 08:00 as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, (
+        "6E 2375 07:25 09:35 Rs 9,728\n"
+        "AI 1838 08:45 10:55 Rs 8,632\n"
+        "AI 2470 07:40 09:50 Rs 8,632"))
+
+    def row(flight, dep, arr, fare, span):
+        return {"dep": dep, "arr": arr, "flight": flight, "airline": "",
+                "fare": fare, "fare_source": "x.test", "span": span,
+                "source": url}
+
+    dear = [row("6E 2375", "07:25", "09:35", "9,728",
+                "6E 2375 07:25 09:35 Rs 9,728")]
+    first = run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
+                                       "filename": "f", "sources": [url],
+                                       "rows": dear}, ctx))
+    assert first.startswith("error: "), first
+    assert "AI1838" in first and "8,632" in first, first
+    assert "cheaper than every row here" in first, first
+    assert "build again" in first, first
+    # the second attempt is allowed: a page whose cheap row cannot be traced
+    # must not lock the task out of a document, and the shortfall is recorded
+    again = run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
+                                       "filename": "f", "sources": [url],
+                                       "rows": dear}, ctx))
+    assert again.startswith("built "), again
+    assert "AI1838" in ctx.store.kv_get(f"doc_short:{tid}")
+
+
 def test_the_record_about_a_document_is_composed_from_the_document(tmp_path):
     """AR28 item 3: the stored record described a page holding five morning
     departures with aircraft types while the delivered page held one row and
@@ -11711,8 +11838,7 @@ def test_a_document_says_what_it_covers_in_its_title(tmp_path, monkeypatch):
     tools._page_text_put(ctx, url,
                          "6E 101 01:10 03:20 Rs 7,219\n"
                          "6E 202 04:30 06:40 Rs 7,996\n"
-                         "6E 303 07:10 09:20 Rs 7,450\n"
-                         "6E 404 08:10 10:20 Rs 7,510")
+                         "6E 303 07:10 09:20 Rs 7,4oo")
     seen = {}
     real = docgen.build_pdf
 
@@ -11728,12 +11854,15 @@ def test_a_document_says_what_it_covers_in_its_title(tmp_path, monkeypatch):
          "span": "6E 101 01:10 03:20 Rs 7,219"},
         {"flight": "6E 202", "airline": "IndiGo", "dep": "04:30",
          "arr": "06:40", "fare": "7,996", "source": url,
-         "span": "6E 202 04:30 06:40 Rs 7,996"}]}, ctx))
-    assert "2 of 4 flights read from the page" in seen["title"], seen["title"]
-    assert "covers 2 of the 4 flights read from the page" in seen["body"], \
+         "span": "6E 202 04:30 06:40 Rs 7,996"},
+        {"flight": "6E 303", "airline": "IndiGo", "dep": "07:10",
+         "arr": "09:20", "fare": "7,4oo", "source": url,
+         "span": "6E 303 07:10 09:20 Rs 7,4oo"}]}, ctx))
+    assert "2 of 3 flights read from the page" in seen["title"], seen["title"]
+    assert "covers 2 of the 3 flights read from the page" in seen["body"], \
         seen["body"]
     rec = json.loads(ctx.store.kv_get(f"doc_cover:{tid}") or "{}")
-    assert rec.get("shown") == 2 and rec.get("read") == 4, rec
+    assert rec.get("shown") == 2 and rec.get("read") == 3, rec
     assert "basis" in rec, rec
     # a document that carries every row it read says nothing about coverage
     assert tools._coverage_sentence(4, 4) == ""

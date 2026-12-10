@@ -2431,34 +2431,52 @@ def _flights_on_page(txt: str) -> list:
 
 
 def _coverage(acc, ctx) -> tuple:
-    """(shown, total): how many flights the document carries and how many the
-    pages behind it list.
+    """(shown, read): the flights the document carries and the flights this
+    run's own parse produced for the ask.
 
     The reader is owed what the document covers, said as coverage: "3 of the
     15 flights on the page" belongs in the title and the scope sentence, not
-    as a note about what we left out (main 12-10, AR26 item 4). Read from the
-    page's own lines, never from the worker's account."""
+    as a note about what we left out (main 12-10, AR26 item 4).
+
+    Both numbers come from the parse that produced the rows. The numerator is
+    the flights that survived into the table; the denominator is the flights
+    that same pass read and either kept or rejected for a reason other than
+    the flight not being on the page. A sweep of the page for flight-shaped
+    tokens is not a count of rows: it read 96 flights off a page whose table
+    held 68 numbers and 11 in scope, and the title printed "6 of 96" - a
+    number with nothing behind it, which is worse than no number because it
+    reads as a measurement (main 12-10, AR29). When the parse produced no
+    more flights than the table shows, there is nothing to say and nothing is
+    printed.
+    """
     shown = set()
     for r in acc or []:
         v = str(getattr(r, "flight", "") or "").replace(" ", "").upper()
         if v:
             shown.add(v)
-    listed = set(shown)
-    pages = []
-    for r in acc or []:
-        u = str(getattr(r, "source_url", "") or "")
-        if not u or u in pages:
-            continue
-        pages.append(u)
+    if not shown:
+        return (0, 0)
+    read = set(shown)
+    tid = getattr(ctx, "task_id", None)
+    store = getattr(ctx, "store", None)
+    if tid and store is not None:
         try:
-            _sha, txt = _page_text_get(ctx, u)
+            rej = json.loads(store.kv_get(f"rows_rejected:{tid}") or "[]")
         except Exception:
-            txt = ""
-        for f in _flights_on_page(txt):
-            listed.add(f)
-    if not shown or len(listed) <= len(shown):
+            rej = []
+        for rec in rej or []:
+            if not isinstance(rec, dict):
+                continue
+            if str(rec.get("field") or "") == "source":
+                # the flight was not found in the page it cited: the parse
+                # did not read this row, it failed to
+                continue
+            v = str(rec.get("flight") or "").replace(" ", "").upper()
+            if v:
+                read.add(v)
+    if len(read) <= len(shown):
         return (len(shown), len(shown))
-    return (len(shown), len(listed))
+    return (len(shown), len(read))
 
 
 def _coverage_sentence(shown: int, read: int) -> str:
@@ -2510,6 +2528,187 @@ def _missing_flights_note(acc, ctx) -> str:
     return (f"{which.capitalize()} also lists {len(missing)} flight"
             f"{'' if len(missing) == 1 else 's'} not in this table: "
             f"{named}{more}.")
+
+
+_MONEY_ON_LINE = re.compile(r"(?:\u20b9|Rs\.?|INR)\s?([\d][\d,]*(?:\.\d{1,2})?)")
+
+
+def _page_rows_in_scope(txt: str, win) -> list:
+    """(flight, departure minutes, fare in paise) for every line of the page
+    that states all three and departs inside the window the ask fixes.
+
+    A line is a row only when it carries a flight number, a departure clock
+    and a fare: a fare with no clock is a price, and a clock with no flight
+    number is a schedule for a flight we cannot name. Used to tell the worker
+    what the page offers that its table does not - never to count what the
+    page holds, which is how 96 got printed over a page with 11 in scope
+    (live 12-10, AR29)."""
+    from .rows import _paise as _paise_of
+    out = []
+    for ln in str(txt or "").splitlines():
+        m = _FLIGHT_ON_LINE.search(ln)
+        if not m:
+            continue
+        t = _CLOCK_ON_LINE.search(ln)
+        if not t:
+            continue
+        cash = _MONEY_ON_LINE.search(ln)
+        if not cash:
+            continue
+        try:
+            hh, mm = t.group(0).split(":")
+            dep = int(hh) * 60 + int(mm)
+        except Exception:
+            continue
+        if win is not None and not (win[0] <= dep <= win[1]):
+            continue
+        fare = _paise_of(cash.group(1))
+        if fare is None:
+            continue
+        fl = m.group(1).replace(" ", "").upper()
+        out.append((fl, dep, fare))
+    return out
+
+
+_NUM_IN_TEXT = re.compile(r"\d[\d,]*(?:\.\d{1,2})?")
+
+
+def _title_figures_backed(title: str, rows, extra=()) -> tuple:
+    """(title, dropped): a figure in the title must resolve to a value the
+    tool holds.
+
+    Composing the sentence from the artefact is not enough if a number inside
+    it can still come from the model. A title reading "(6 of 96 flights read
+    from the page)" over a page with 11 in scope carried 96 with nothing
+    behind it, and it read as a measurement (main 12-10, AR29). So a
+    parenthetical whose figures are not the row count, the flight count, the
+    column count, a fare a row carries or a clock a row carries falls back to
+    a wording without it: the title keeps the words the tool can stand
+    behind.
+    """
+    t = str(title or "")
+    if not t:
+        return (t, 0)
+    known = set()
+    flights = set()
+    fares = set()
+    for r in rows or []:
+        fl = str(_rowval(r, "flight", "") or "").replace(" ", "").upper()
+        if fl:
+            flights.add(fl)
+        fare = _rowval(r, "fare")
+        if isinstance(fare, int):
+            fares.add(f"{fare // 100:,}" if fare % 100 == 0
+                      else f"{fare // 100:,}.{fare % 100:02d}")
+        for k in ("dep", "arr", "duration"):
+            v = _rowval(r, k)
+            if isinstance(v, int) and k != "duration":
+                known.add(f"{v // 60:02d}:{v % 60:02d}")
+            elif isinstance(v, int):
+                known.add(str(v))
+    known |= {str(len(rows or [])), str(len(flights))}
+    # figures the run itself derived: the parse's own counts
+    known |= {str(x) for x in (extra or ()) if isinstance(x, int)}
+    known |= {f.replace(",", "") for f in fares}
+    known |= fares
+    dropped = 0
+    out = t
+    for m in re.finditer(r"\(([^()]*)\)", t):
+        figs = [x for x in _NUM_IN_TEXT.findall(m.group(1))]
+        bad = [x for x in figs
+               if x.replace(",", "") not in known and x not in known]
+        if bad:
+            out = out.replace(m.group(0), "").strip()
+            dropped += 1
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    return (out, dropped)
+
+
+def _rowval(r, key, default=None):
+    """One field of an accepted row, whether it arrives as a Row or as the
+    dict the task's state stores."""
+    if isinstance(r, dict):
+        return r.get(key, default)
+    return getattr(r, key, default)
+
+
+def _short_of_the_ask(acc, ctx, asks) -> str:
+    """The flights the page offers inside the hour asked for, with fares,
+    that this table does not carry.
+
+    The harm this lane exists to prevent: a comparison that leaves out a
+    cheaper option without saying so. Built from the page's own lines, and
+    only for flights the page states a fare for, so every value named is one
+    the page carries (live 12-10, AR29: six of eleven morning departures
+    shipped, two of the five left out cheaper than four of the six shown)."""
+    if not acc:
+        return ""
+    from .agent import _ask_window as _win_of
+    from .rows import _money as _money_of
+    win = _win_of(asks)
+    shown = {}
+    for r in acc:
+        v = str(_rowval(r, "flight", "") or "").replace(" ", "").upper()
+        if v:
+            fare = _rowval(r, "fare")
+            shown[v] = fare if isinstance(fare, int) else None
+    if not shown:
+        return ""
+    # a flight the parse already read and refused is accounted for: it is
+    # not a silent drop, and asking for it again would ask the worker to
+    # re-send a row the tool has just turned down
+    refused = set()
+    tid = getattr(ctx, "task_id", None)
+    store = getattr(ctx, "store", None)
+    if tid and store is not None:
+        try:
+            for rec in json.loads(store.kv_get(f"rows_rejected:{tid}")
+                                  or "[]") or []:
+                if isinstance(rec, dict):
+                    v = str(rec.get("flight") or "").replace(" ", "").upper()
+                    if v:
+                        refused.add(v)
+        except Exception:
+            pass
+    pages, missing = [], []
+    for r in acc:
+        u = str(_rowval(r, "source_url", "") or "")
+        if not u or u in pages:
+            continue
+        pages.append(u)
+        try:
+            _sha, txt = _page_text_get(ctx, u)
+        except Exception:
+            txt = ""
+        for fl, dep, fare in _page_rows_in_scope(txt, win):
+            if fl in shown or fl in refused:
+                continue
+            if any(fl == m[0] for m in missing):
+                continue
+            missing.append((fl, dep, fare))
+    if not missing:
+        return ""
+    cheapest = min((f for f in shown.values() if f is not None), default=None)
+    cheaper = [m for m in missing
+               if cheapest is not None and m[2] < cheapest]
+    named = "; ".join(
+        f"{fl} at {dep // 60:02d}:{dep % 60:02d} for {_money_of(fare)}"
+        for fl, dep, fare in missing[:6])
+    more = "" if len(missing) <= 6 else f", and {len(missing) - 6} more"
+    which = ("the page this table was built from" if len(pages) == 1
+             else f"the {len(pages)} pages this table was built from")
+    cheap = ("" if not cheaper else
+             f" {len(cheaper)} of them "
+             + ("is" if len(cheaper) == 1 else "are")
+             + " cheaper than every row here.")
+    return (f"error: {which} lists {len(missing)} more flight"
+            f"{'' if len(missing) == 1 else 's'} inside the hour asked for, "
+            f"with fares, that this table does not carry: {named}{more}."
+            f"{cheap} A comparison that leaves out a cheaper option without "
+            "saying so is a wrong answer, not a shorter one. Send those rows "
+            "too, each with the page line it came from as its span, and build "
+            "again; if one of them cannot be traced to the page, build again "
+            "with the rows you have and the shortfall is recorded.")
 
 
 def _fare_choice_note(pairs: list, total: int) -> str:
@@ -4320,6 +4519,12 @@ def _pdf(args, ctx, app):
                         _rows_outside_window as _outside,
                         _strip_widened_window as _nowiden)
     _asks = _asktimes(f"{brief or ''} {args.get('title') or ''}")
+    # what the page offers inside the hour asked for, with fares, that this
+    # table does not carry: refused once, with the flights and their fares
+    # named, because a comparison short of a cheaper option is the harm this
+    # lane exists to prevent. The second attempt is allowed and the shortfall
+    # is recorded, so a page whose cheap row cannot be traced does not lock
+    # the task out of a document (live 12-10, AR29)
     # the window is an input: a claim that redefines it goes, and a row
     # outside it is labelled rather than shipped as if it were the answer
     from .agent import (_fill_empty_cells as _fillblank,
@@ -4536,6 +4741,55 @@ def _pdf(args, ctx, app):
         _u = str(_u).strip()
         if _u and _u not in _cite:
             _cite.append(_u)
+    try:
+        _acc_rows = json.loads(
+            ctx.store.kv_get(f"doc_rows:{getattr(ctx, 'task_id', '')}")
+            or "[]")
+    except Exception:
+        _acc_rows = []
+    _short = _short_of_the_ask(_acc_rows, ctx, _asks)
+    if _short:
+        _tid = getattr(ctx, "task_id", "")
+        try:
+            _asked = int(ctx.store.kv_get(f"rows_short:{_tid}") or 0)
+        except Exception:
+            _asked = 0
+        try:
+            ctx.trace("short_of_the_ask", n=_short.count(";") + 1,
+                      repeat=_asked)
+        except Exception:
+            pass
+        if _asked < 1:
+            try:
+                ctx.store.kv_set(f"rows_short:{_tid}", "1")
+                ctx.store.kv_set(f"doc_short:{_tid}", _short)
+            except Exception:
+                pass
+            for _k in _state_keys:
+                try:
+                    if _before.get(_k) is None:
+                        continue
+                    ctx.store.kv_set(f"{_k}:{_tid}", _before[_k])
+                except Exception:
+                    pass
+            return _short
+    # a figure in the title must be one the tool holds: a count from the
+    # rows, a fare a row carries, a clock a row carries (main 12-10, AR29)
+    try:
+        _cvx = json.loads(ctx.store.kv_get(
+            f"doc_cover:{getattr(ctx, 'task_id', '')}") or "{}")
+    except Exception:
+        _cvx = {}
+    _ttl, _tbad = _title_figures_backed(
+        args.get("title") or "", _acc_rows,
+        extra=(int(_cvx.get("shown") or 0), int(_cvx.get("read") or 0)))
+    if _tbad:
+        try:
+            ctx.trace("title_figure_dropped", n=_tbad,
+                      title=_ttl[:80])
+        except Exception:
+            pass
+        args = dict(args, title=_ttl)
     docgen.build_pdf(args["title"], args["body"], path,
                      pick=args.get("pick") or None,
                      sources=_cite or None,
