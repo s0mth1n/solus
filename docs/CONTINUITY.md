@@ -87,3 +87,29 @@ One mutation can produce two records that look unrelated: the stored result desc
 
 ## a snippet is a pointer, not evidence, so a row is not refused for citing one
 A row whose fields are all found in the page's stored text was read from that page, whatever led the model to open it. The snippet was the pointer; the page is the evidence. Refusing a row for how its page was found would be the word-list mistake in another form - deciding by provenance-of-discovery instead of by what the row says. What is worth having is the record: how a page was reached is a fact to trace, not a ground to refuse a row. Do not reopen this.
+
+## AR33 sweep: "record written, value still there" (main 12-10, queued next)
+
+The shape that bit us: `_strip["flight"]` was written and the row was built
+with the value anyway, so every test that read the record passed while the row
+was wrong. The record existing is not the control; the value being absent is.
+
+Survey seeds to check, in this order:
+
+1. `rows.py` ~651: `_strip[_f] = _why` from `_wrong_kind`. Only `flight` is
+   honoured at the `Row(...)` call; check every field `_wrong_kind` can hold
+   and whether the Row is built without it.
+2. `rows.py` ~723: the generic field strip (NOT_STATED / CARRIED_NO_BASIS).
+   `Row(...)` honours it for `airline` and `flight` only. A stripped `fare`,
+   `stops` or `duration` is still passed from `raw` — check each.
+3. `rows.py` ~1112 `_strip_note` / ~1269 `checked_close`: the sentences are
+   built from the record. Check the record can never name a field that is
+   still printed, and never omit one that is not.
+4. `tools.py` ~4018 `field_stripped` and ~4072 `rows_prose_table`: does the
+   document reflect what the trace says?
+5. Doc-level records: `doc_cover:<tid>`, `page_meta:<sha>`, `doc_audit:<tid>`
+   — each is written by the builder; check the document's own sentences are
+   derived from them rather than composed beside them.
+
+Method for each: revert the application (not the record) and confirm a test
+fails. If no test fails, the test is part of the fix.
