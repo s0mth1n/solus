@@ -189,3 +189,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q43 | A refusal names the condition it tested, not a body it can see is full | done |
 | Q44 | A path-scope failure is classified as one, not as a number that would not parse | done |
 | Q45 | The document and the reply say the same thing about an unconfirmed fare | done |
+| Q46 | A loop guard never ends a run that already holds its answer | done |

@@ -2879,3 +2879,45 @@ def test_two_empty_completions_in_a_row_stop_the_chain(tmp_path):
     assert out["content"] == "fine" and not out.get("empty")
     srv.stop()
     srv2.stop()
+
+
+def test_a_repeated_step_does_not_kill_a_run_that_has_its_answer(tmp_path):
+    """Live 12-10: the worker repeated the same step after 24 steps with the
+    material already in hand, and the third repeat ended the run instead of
+    letting it write up what it had. A run holding an answer or evidence
+    stops offering the call and finishes."""
+    call = ("shell", {"command": "echo hi"})
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "t",
+                                               "brief": "find the fare"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [call]},
+            {"tool_calls": [call]},
+            {"content": "The fare is Rs 5,499 on the page.",
+             "tool_calls": [call]},        # the repeat that used to kill it
+            {"content": "The fare is Rs 5,499 on the page."},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "do it", "message_id": 1})
+            for _ in range(400):
+                if any("5,499" in b for k, b in app.tg.sent if k == "text"):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"no delivery: {app.tg.sent}")
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=60))
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("5,499" in t for t in texts), texts
+    assert not any("Stopped by" in t for t in texts), texts
+    assert app.store.tasks()[0]["status"] == "done"
+    srv.stop()

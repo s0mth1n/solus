@@ -14245,3 +14245,26 @@ def test_the_offtopic_check_runs_on_a_run_that_stopped():
     assert _offtopic_applies("done", led) is True
     assert _offtopic_applies("failed", led) is True
     assert _offtopic_applies("failed", []) is False
+
+
+def test_the_guard_asks_whether_the_run_has_something_to_say(tmp_path):
+    """One predicate, consulted by both loop guards, and positive: an answer
+    in words, rows a tool read, a file on disk or a page in the ledger. A
+    run that holds nothing must still be allowed to stop, so the answer is
+    never "no error was recorded"."""
+    from types import SimpleNamespace as NS
+    from solus.agent import _run_has_something_to_say
+    real = tmp_path / "f.pdf"
+    real.write_text("x")
+    assert _run_has_something_to_say(NS(files=[]), "The fare is Rs 5,499.") \
+        is True
+    assert _run_has_something_to_say(NS(files=[str(real)]), "") is True
+    assert _run_has_something_to_say(NS(files=[], list_rows=[{"a": 1}]),
+                                     "") is True
+    assert _run_has_something_to_say(
+        NS(files=[], ledger=[{"text": "x" * 300}]), "") is True
+    # nothing in hand: an empty run, an ack and a shrug are all "nothing"
+    assert _run_has_something_to_say(NS(files=[]), "") is False
+    assert _run_has_something_to_say(NS(files=[]), "Done.") is False
+    assert _run_has_something_to_say(
+        NS(files=[], ledger=[{"text": "short"}]), "") is False

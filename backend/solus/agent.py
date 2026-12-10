@@ -12404,7 +12404,9 @@ class Solus:
                         if ok_repeats[ckey] >= REPEAT_HARD_BREAK - 1:
                             # same call succeeded twice already and comes
                             # back a third time: the model is stuck, cut
-                            # the loop and force the report
+                            # the loop and force the report. Whether a run
+                            # that already holds its answer may be cut is
+                            # decided once, at the exit below
                             force_reason = "repeat"
                             msgs.append({"role": "tool",
                                          "tool_call_id": call["id"],
@@ -12504,6 +12506,24 @@ class Solus:
                         force_reason = "filed"
                     if err_streak >= REPEAT_HARD_BREAK:
                         force_reason = "errors"
+                    if force_reason in ("repeat", "errors") \
+                            and _run_has_something_to_say(
+                                ctx, msg.get("content") or text):
+                        # the one exit decision every loop guard passes
+                        # through: a run holding an answer or evidence is
+                        # never ended by a guard's own bookkeeping - the
+                        # report goes out (live 12-10: a repeated step after
+                        # 24 steps killed a run that had its answer, and the
+                        # stop line was glued onto a finished report)
+                        self.trace("guard_kept_the_report", id=task_id,
+                                   reason=force_reason)
+                        force_reason = None
+                        err_streak = 0
+                        msgs.append({"role": "user", "content":
+                                     "You already have what you need. Do not "
+                                     "repeat a step: write the final report "
+                                     "now with what you have."})
+                        continue
                     if force_reason:
                         break
                 else:
@@ -17959,6 +17979,28 @@ def _verify_kind(fname: str, args: str, files: list) -> str:
 
 # a report that already says the run ended does not need the stop line
 # stapled on after it
+def _run_has_something_to_say(ctx, text: str = "") -> bool:
+    """True only when the run holds an answer or evidence.
+
+    A loop guard asks this before it ends a run, and it is deliberately
+    positive: an answer in words, rows a tool read, a file on disk, or a
+    page in the ledger. Never "no error was recorded" - a run that holds
+    nothing must still be allowed to stop, and a guard phrased as the
+    absence of failure would let it keep going (main 12-10)."""
+    t = str(text or "").strip()
+    if len(t.split()) >= 5 and not _is_generic_ack(t) \
+            and not _PLAIN_SHRUG.match(t):
+        return True
+    if getattr(ctx, "list_rows", None):
+        return True
+    if _files_on_disk(getattr(ctx, "files", None) or []):
+        return True
+    for e in (getattr(ctx, "ledger", None) or []):
+        if len(str(e.get("text") or "")) >= 200:
+            return True
+    return False
+
+
 def _tool_name_slot(raw: str) -> str:
     """The tool name, or nothing. A tool name is an identifier: the slot used
     to print whatever the last message carried, and a model that wrote "a
