@@ -3260,3 +3260,56 @@ def test_bookkeeping_never_stands_in_for_the_answer(tmp_path):
     assert "eggs and butter" in sent, sent
     assert "verified the contents" not in sent, sent
     srv.stop()
+
+
+def test_an_overclaim_on_a_worker_evidence_is_shown_not_withdrawn(tmp_path):
+    """REG-247: the task read the delivered file back twice, the lane said it
+    had not, and the front agreed and withdrew a true claim, giving its own
+    limit as the reason. The task's record is one call away."""
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "the file",
+                                               "brief": "write it"})]},
+            {"content": "I shouldn't have said I verified the file contents. "
+                        "I can't read files back myself. I own that "
+                        "overclaim."},
+        ],
+        "worker": [
+            {"tool_calls": [("write_file", {"path": "out/f.txt",
+                                            "content": "one\ntwo\nthree\n"})]},
+            {"tool_calls": [("read_file", {"path": "out/f.txt"})]},
+            {"content": "f.txt holds three lines: one, two and three."
+                        "\nSTATUS: DONE"},
+            {"content": "f.txt holds three lines: one, two and three."
+                        "\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "write a file with three lines",
+                              "message_id": 1})
+            for _ in range(100):
+                row = app.store.db.execute(
+                    "SELECT status FROM tasks WHERE id=1").fetchone()
+                if row and row["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.2)
+            await app.handle({"text": "you didn't read it back, did you?",
+                              "message_id": 2})
+            for _ in range(100):
+                if any(k == "text" and "read the file back" in b
+                       for k, b in app.tg.sent):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=30))
+    sent = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "did read the file back" in sent, sent
+    assert "can't read files back" not in sent, sent
+    srv.stop()

@@ -8908,6 +8908,9 @@ class Solus:
                 if _near:
                     self.trace("asked_time_note")
                 reply = self._evidence_chain(reply, text, where="front")
+                reply, _shown = self._show_worker_evidence(reply, text)
+                if _shown:
+                    self.trace("overclaim_shown_not_withdrawn")
             failed = getattr(self, "_approved_tool_failure", None)
             # consume it: surfaced or not, it belongs to THIS turn's tool
             # call - left set it leaks into every later reply (parent
@@ -9264,6 +9267,39 @@ class Solus:
                             "Again: begin exactly with 'Pick <name>.', no "
                             "question, no list."}]
         return ""
+
+    _WITHDRAW_VERIFY = re.compile(
+        r"(?i)(shouldn'?t have said|i can'?t verify|i cannot verify|"
+        r"i can'?t read (?:files?|it|them) back|i don'?t have the ability to "
+        r"(?:read|verify)|i own that overclaim|i was wrong to say|i can'?t "
+        r"read files back)")
+
+    def _show_worker_evidence(self, reply: str, ask: str):
+        """An overclaim made on a worker's evidence is shown, not withdrawn.
+
+        REG-247: the task read the delivered file back twice, the lane said
+        it had not, and the front agreed - "I shouldn't have said I verified
+        the file contents. I can't read files back myself... I own that
+        overclaim." It retracted something that happened and gave its own
+        limit as the reason. The limit is real; the honest sentence was one
+        call away, in the task's own record."""
+        if not reply or not self._WITHDRAW_VERIFY.search(reply):
+            return reply, False
+        try:
+            row = self.store.db.execute(
+                "SELECT id, result FROM tasks WHERE status='done' "
+                "ORDER BY finished DESC LIMIT 1").fetchone()
+        except Exception:
+            return reply, False
+        if not row or self.store.kv_get(f"task_readback:{row['id']}") != "1":
+            return reply, False
+        head = [ln.strip() for ln in (row["result"] or "").splitlines()
+                if ln.strip()]
+        line = ("The task did read the file back after writing it, and this "
+                "is its report")
+        if head:
+            return f"{line}: {head[0][:200]}", True
+        return line + "."
 
     def _what_i_did(self) -> str:
         """What actually happened for him lately: the asks that were
@@ -12835,6 +12871,17 @@ class Solus:
             except ValueError:
                 prev = 0
             self.store.kv_set(f"task_steps:{task_id}", str(prev + steps))
+            try:
+                # REG-247: the run read back a file it wrote. The front has
+                # no file read of its own, so this record is the only thing
+                # that can answer "did it check?" without withdrawing a true
+                # claim
+                _rb = set(getattr(ctx, "read_paths", ()) or ()) & set(
+                    getattr(ctx, "written_paths", ()) or ())
+                if _rb:
+                    self.store.kv_set(f"task_readback:{task_id}", "1")
+            except Exception:
+                pass
             cur = self.store.task_get(task_id)
             if cur is not None and cur["status"] == "cancelled":
                 # the owner stopped it while it ran: never overwrite
