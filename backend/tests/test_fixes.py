@@ -13149,7 +13149,7 @@ def test_the_chain_says_which_guard_changed_the_reply(tmp_path):
     app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
     app._evidence_chain("The plan is Rs 499, valid till 1 Dec 2026.",
                         "what the plan costs", urls=[], searched=False,
-                        delegated=False, where="delegated")
+                        work_went_to_a_task=False, where="delegated")
     srv.stop()
     changed = [kw for name, kw in seen if name == "guard_changed"]
     assert changed, seen
@@ -13455,7 +13455,7 @@ def test_coverage_is_decided_from_the_record_not_guessed(tmp_path):
     assert "may hold more than this run read" not in said, said
     # the third count, and the drop named: the model chose the one row, so
     # the line says so rather than attributing it to a rule
-    assert "the document carries 1 of them, the rows the run chose" in said, said
+    assert "the document carries 1 of them, the rows I kept" in said, said
 
 
 def _join_faults(label, said, parts):
@@ -14508,3 +14508,1552 @@ def test_out_empty_claim_needs_a_listing_from_this_run(tmp_path, scope):
         assert ("4 entries" if scope == "shared" else "didn't verify") in out, out
     finally:
         srv.stop()
+
+def test_no_guard_in_the_chain_reaches_past_the_guard_record():
+    """One chain is only one chain if every guard reads the record.
+
+    The seven guards used to live inline in the front turn, and the fix
+    moved them into `_evidence_chain`, which builds one record of what the
+    run holds - urls, whether it searched, the result count, whether this
+    is a delivered answer - and runs the same steps on every path. A guard
+    added afterwards can still be wired at the old call site and read the
+    turn's own attributes: it passes its front-turn tests, runs on the
+    path that answers most of his asks as though no run happened, and
+    nothing fails. So the accessors are the only place allowed to know
+    where a value comes from, and this pins that over the chain's own
+    steps and the helpers they call (main 12-10).
+    """
+    import ast
+    import re
+
+    from solus import agent as agent_mod
+
+    src = open(agent_mod.__file__).read()
+    funcs = {}
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funcs.setdefault(node.name, node)
+    seg = lambda name: ast.get_source_segment(src, funcs[name]) or ""
+    steps = sorted(set(re.findall(r"self\.(_back_\w+|_strip_injected)",
+                                  seg("_evidence_chain"))))
+    assert len(steps) >= 12, steps
+    accessors = {"_guard_urls", "_guard_searched",
+                 "_guard_work_went_to_a_task", "_guard_results",
+                 "_guard_answering_for", "_guard_when"}
+    offenders, frontier, seen = {}, set(steps), set()
+    for _ in range(2):          # the steps, and what they call
+        nxt = {c for name in frontier for c in
+               re.findall(r"self\.(_\w+)\(", seg(name))}
+        nxt -= accessors | seen | set(steps)
+        seen |= nxt
+        for name in nxt:
+            hits = [w for w in ("_front_ctx", "_delegated_this_turn")
+                    if w in seg(name)]
+            if hits:
+                offenders[name] = hits
+        frontier = nxt
+    assert not offenders, offenders
+
+
+def test_the_check_back_guard_reads_the_record_not_the_turn(tmp_path):
+    """A delivered answer is judged by the evidence it was judged with.
+
+    The check-back guard asked the turn's own flag whether a task was
+    running, so a caller that hands the chain its own record was ignored:
+    the answer got a reminder it did not need, or the promise came out of
+    a reply whose run was the follow-up. The record wins over the turn.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    reply = "I'll check back tomorrow evening."
+    rows = lambda: app.store.db.execute(
+        "SELECT count(*) FROM reminders").fetchone()[0]
+    prev = getattr(app, "_guard_ctx", None)
+    try:
+        # the record says a task is running, so the promise stands on it
+        app._guard_ctx = {"urls": [], "searched": False, "results": 0,
+                          "work_went_to_a_task": True, "when": ""}
+        app._delegated_this_turn = False
+        assert app._back_check_back_promise(reply, "when?") == reply
+        assert rows() == 0, "a promise behind a running task needed no reminder"
+        # and with no run behind it, the promise is backed by a real reminder
+        app._guard_ctx = {"urls": [], "searched": False, "results": 0,
+                          "work_went_to_a_task": False, "when": ""}
+        app._back_check_back_promise(reply, "when?")
+        assert rows() == 1, "the promise had no reminder behind it"
+    finally:
+        app._guard_ctx = prev
+        srv.stop()
+
+
+def test_a_delivered_answer_that_promises_a_check_back_gets_a_reminder(tmp_path):
+    """The delivered path says work_went_to_a_task=False, and that has to
+    mean what it says: the answer is judged, not stood down.
+
+    A rename is where a behaviour drifts, because the flag reads like the
+    path - "this came from a delegated run" - and the delivered answer is
+    the most delegated-looking thing in the system. It passes False on
+    purpose: the delivery is not a turn handing work off, it is the task's
+    answer arriving, so the guards judge it with the run's own record. What
+    must not change is the outcome for a promise: the run has spoken, so a
+    "check back tomorrow" in a delivered answer is backed by a real
+    reminder or the promise comes out, and never silently scheduled from
+    the flag.
+    """
+    from solus.runstate import RunState
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    rows = lambda: app.store.db.execute(
+        "SELECT count(*) FROM reminders").fetchone()[0]
+    tid = app.store.task_create("Plan price", "what the plan costs now",
+                                origin_msg=1)
+    RunState(app.store, tid).set("fetched_urls", [])
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "The plan is Rs 499. I'll check back tomorrow "
+                              "evening."}))
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    # False is not a stand-down: the guards judged this answer, which is
+    # why the unverified price collected its sentence on the way out
+    assert "I have not checked" in texts, texts
+    # and the promise is backed, because the run has spoken and nothing
+    # else will follow up - "is a task running" answered about the very
+    # task being delivered and let the sentence out with nothing behind it
+    assert rows() == 1, "a delivered promise went out with no reminder"
+    assert "check back" in texts, texts
+    srv.stop()
+
+
+def test_a_marked_offer_gets_the_plain_ack_and_the_record_says_why(tmp_path):
+    """BC-20, the "never an offer" half, built as a turn.
+
+    The criterion has two halves: a question that needs something only he
+    can supply earns the unclear reaction, and an offer to take an action
+    never does. Only the first half was enforced - a marked offer ends in a
+    question mark like any other, so the marker alone could not tell them
+    apart, and "Want me to check the fares?" came back with 🤔 on a turn
+    where nothing about his message had been unclear. The offer test that
+    passed did so because the scripted model happened not to mark it, which
+    is the code shape passing, not the behaviour. The pair below is the
+    proof: the same marker, two replies, opposite reactions, and a record
+    that says which it was.
+    """
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Want me to check "
+                                               "the fares?"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    run(app.handle({"text": "goa in jan", "message_id": 1}))
+    srv.stop()
+    got = [e for m, e in app.tg.reacts if m == 1]
+    assert "🤔" not in got and "🤷" not in got, got
+    assert got and got[-1] == "👌", got
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs and recs[-1]["offer"] is True, recs
+    assert recs[-1]["reacted"] is False, recs
+
+
+def test_a_marked_detail_question_still_gets_the_unclear_reaction(tmp_path):
+    """The control for the pair: the offer exclusion must not swallow a
+    real question, or the unclear reaction would stop firing at all."""
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Which one do you "
+                                               "mean?"}])
+    run(app.handle({"text": "what about that one", "message_id": 9}))
+    srv.stop()
+    got = [e for m, e in app.tg.reacts if m == 9]
+    assert got and got[-1] in ("🤔", "🤷"), got
+
+
+def test_a_code_composed_question_is_recorded_too(tmp_path):
+    """The record must not be blind on the paths that ask most often.
+
+    Two questions had been answered as one: whether the reply asked him
+    something, and what the turn did about it. The first belongs on every
+    path that can ask, and the paths that ask most are not the model's chat
+    answer - a pre-model question composed by the code ("Which city are you
+    flying from? Once I have that I'll get the flights.") sent with no
+    record and no reaction at all, so a lane reading the log could not tell
+    it from a turn that said nothing. `asks` is the plain fact (does the
+    reply ask anything), `question` stays the marker rule's own fact (the
+    reply ends on a question), and `path` says which rule chose the emoji -
+    here, none.
+    """
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Which city are you "
+                                               "flying from?"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, *a, **kw: (seen.append((_n, kw)),
+                                      orig(_n, *a, **kw))
+    run(app.handle({"text": "book a flight to goa", "message_id": 3}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs, [n for n, _ in seen]
+    rec = recs[-1]
+    assert rec["path"] == "no_origin", rec
+    assert rec["asks"] is True, rec
+    assert rec["question"] is False, rec      # the question is not last
+    assert rec["reacted"] is False, rec
+
+
+def test_a_delivered_answer_that_asks_is_recorded_on_its_path(tmp_path):
+    """The delivery answers with a finish emoji, so its question would be
+    invisible without a record: the emoji says the run finished, not that
+    the run asked him something."""
+    from solus.runstate import RunState
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, *a, **kw: (seen.append((_n, kw)),
+                                      orig(_n, *a, **kw))
+    tid = app.store.task_create("Fares", "which fares", origin_msg=5)
+    RunState(app.store, tid).set("fetched_urls", [])
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "Which date do you want?"}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs, [n for n, _ in seen]
+    rec = recs[-1]
+    assert rec["path"] == "delivery", rec
+    assert rec["question"] is True and rec["asks"] is True, rec
+    assert rec["reacted"] is False, rec
+
+
+def test_the_plain_command_funnel_records_every_ask_it_sends(tmp_path):
+    """One funnel, not a recorder at each branch.
+
+    The plain-command path has 31 send sites, and the branches that ask a
+    question were silent: "Which one?" composed by the code reached him with
+    nothing in the log. A recorder added branch by branch would be silent
+    again the moment someone added a branch, so the send itself records -
+    and only when the line asks something, so an ordinary "Done." does not
+    invent an ask.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, *a, **kw: (seen.append((_n, kw)),
+                                      orig(_n, *a, **kw))
+    run(app._send_and_record("Which one?", reply_to=4))
+    run(app._send_and_record("Done.", reply_to=4))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert len(recs) == 1, recs
+    assert recs[0]["asks"] is True and recs[0]["reacted"] is False, recs
+    assert recs[0]["path"] == "code_composed", recs
+    sent = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert sent == ["Which one?", "Done."], sent
+
+
+def test_a_standing_instruction_is_stored_as_a_rule_and_never_dispatched(tmp_path):
+    """REG-251, built as a turn: a rule is a write, not a job.
+
+    "from now on always give me times in 24-hour format, never am or pm"
+    was stored correctly AND dispatched as a background task, so the next
+    unrelated question waited behind a job that had nothing to do. The
+    title was cut mid-phrase, which is REG-244's fault and not this one;
+    what is pinned here is that nothing is dispatched at all, the rule is
+    one owner-trust row carrying his words verbatim, and the reply says
+    which of the two things happened.
+    """
+    rule = "from now on always give me times in 24-hour format, never am or pm"
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    run(app.handle({"text": rule, "message_id": 11}))
+    srv.stop()
+    assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    rows = app.store.db.execute(
+        "SELECT kind, text, source, trust FROM memory").fetchall()
+    assert len(rows) == 1, [tuple(r) for r in rows]
+    assert rows[0]["kind"] == "preference", tuple(rows[0])
+    assert rows[0]["trust"] == "owner", tuple(rows[0])
+    assert rows[0]["text"] == rule, rows[0]["text"]
+    sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "Noted as a rule, not a job" in sent, sent
+    assert rule in sent, sent
+    assert "researching" not in sent.lower(), sent
+
+
+def test_a_clock_question_is_answered_while_a_long_turn_holds_the_front(tmp_path):
+    """The other half of REG-251: a stuck job is not a reason to withhold
+    the next answer. "what time is it now?" was queued behind an empty job,
+    met with "Still on it", and never answered at all - a question the code
+    can answer without a model, a tool or the lock.
+    """
+    import asyncio
+    import re
+
+    app, srv = make_app(tmp_path, [{"content": "working"}])
+
+    async def scenario():
+        app._turn_started = asyncio.get_event_loop().time() - 30
+        await app._handle_lock.acquire()
+        app._live_turn_text = "from now on always give me times in 24-hour format"
+        app.store.task_create("a job that never finishes", "x")
+        try:
+            await app.handle({"text": "what time is it now?", "message_id": 12})
+        finally:
+            app._handle_lock.release()
+
+    run(scenario())
+    srv.stop()
+    sent = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert sent, "the question was never answered"
+    assert re.match(r"^It's \d\d:\d\d on ", sent[-1]), sent
+    assert not any("Queued:" in s for s in sent), sent
+    assert not any("Still on it" in s for s in sent), sent
+
+
+def test_the_clock_line_reads_the_rule_he_just_set(tmp_path):
+    """An answer that ignores a rule stored in the same session is the
+    fault this register keeps finding one layer down.
+
+    He sets the format, asks the time to check it took, and a fixed-format
+    clock line answers in the format he just overruled while the previous
+    reply said the rule was noted. So the clock reads the rule first, and
+    when the format cannot be honoured it says so in the same breath rather
+    than pretending. The 12-hour case is the discriminating one, because
+    24-hour is also the default.
+    """
+    def clock_after(rule):
+        import tempfile
+        from test_fixes import make_app, run
+        with tempfile.TemporaryDirectory() as td:
+            app, srv = make_app(td, [{"content": "ok"}])
+            if rule:
+                run(app.handle({"text": rule, "message_id": 1}))
+            run(app.handle({"text": "what time is it now?",
+                            "message_id": 2}))
+            srv.stop()
+            sent = [str(b) for k, b in app.tg.sent if k == "text"]
+            return sent[-1] if sent else ""
+
+    import re
+
+    plain = clock_after(None)
+    assert re.match(r"^It's \d\d:\d\d on \w+day ", plain), plain
+
+    twelve = clock_after("from now on always give me times in 12-hour "
+                         "format with am and pm")
+    assert re.match(r"^It's \d{1,2}:\d\d [AP]M on ", twelve), twelve
+
+    twentyfour = clock_after("from now on always give me times in 24-hour "
+                             "format, never am or pm")
+    assert re.match(r"^It's \d\d:\d\d on ", twentyfour), twentyfour
+    assert "AM" not in twentyfour and "PM" not in twentyfour, twentyfour
+
+    unsupported = clock_after("from now on always give me times with "
+                              "seconds")
+    assert "cannot do the seconds part" in unsupported, unsupported
+
+    bare = clock_after("from now on give me times with no weekday or date")
+    assert re.match(r"^It's \d\d:\d\d\.$", bare), bare
+
+
+def test_one_verdict_per_row_and_the_status_line_never_ships():
+    """REG-254, the status half: a row cannot carry two verdicts at once.
+
+    A delegated critique turn left its target untouched and delivered a
+    document describing the fix instead, and the task row then held both
+    "STATUS: DONE" and "Couldn't finish: it ran out of steps" - the worker's
+    own closing claim kept beside the status the run actually reached, with
+    the front quoting the done-claim to him as the run's last note. The
+    STATUS line is bookkeeping for the pipeline: it comes out of the stored
+    text always, and the report can only lower the verdict, never raise it,
+    because a run that stopped early is not done for saying so.
+    """
+    from solus.agent import _one_verdict
+
+    body = ("The heading has been updated to be more prominent. A date "
+            "field has been added.")
+    status, text, declared = _one_verdict(
+        "failed", body + "\n\nSTATUS: DONE")
+    assert status == "failed", status          # never upgraded by its words
+    assert declared == "done", declared
+    assert "STATUS" not in text, text
+    assert text.startswith("The heading"), text
+
+    # its own report says it did not finish: the verdict comes down
+    status2, text2, declared2 = _one_verdict("done", "All set.\nSTATUS: BLOCKED")
+    assert status2 == "blocked" and declared2 == "blocked", (status2, declared2)
+    assert "STATUS" not in text2, text2
+
+    # no STATUS line: nothing changes, and nothing is invented
+    assert _one_verdict("done", "The file is updated.") == \
+        ("done", "The file is updated.", None)
+
+
+def test_the_sentences_he_reads_speak_as_me_in_all_three_places(tmp_path):
+    """Row 475, built as a turn: the wording pass was incomplete.
+
+    The coverage line, the hedge and the source note all used to report on
+    the machinery ("this run read 3 flights", "not checked this turn", "not
+    a source this run read"). The first two were changed; the coverage
+    line's two less common branches still said "the run chose the rest" and
+    "the rows the run chose", and an existing test asserted that wording -
+    which is how a sentence survives a wording pass: the pin was written to
+    the old words. What matters is not just "no 'the run'" but that the
+    scope distinction survives: a delivered answer says "in this answer", a
+    front turn says nothing extra, because "I have not checked that" is
+    already true of it.
+    """
+    from solus import lookup, tools
+
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        ctx = tools.ToolContext(app.cfg, app.store)
+        ctx.task_id = 1
+        page = ("IndiGo 6E 2375 07:40 09:55 Rs 4,999\n"
+                "AI 1838 08:45 11:10 Rs 5,400\n( 23 flights found )")
+        tools._page_text_put(ctx, "https://ixigo.test/f", page)
+
+        class _Row:
+            source_url = "https://ixigo.test/f"
+            flight = "6E2375"
+
+        said = tools._page_claim_sentence(ctx, [_Row()])
+        assert "I read 2 flights" in said, said
+        assert "the run" not in said, said
+        assert "the rows I kept" in said, said
+
+        # the hedge: the subject is me on both paths, and the scope word is
+        # the only difference between them
+        front, _ = lookup.back_claims("Diesel is Rs 92.40.", fetched_ok=False,
+                                      searched=False, append=True)
+        delivered, _ = lookup.back_claims("Diesel is Rs 92.40.",
+                                          fetched_ok=False, searched=False,
+                                          append=True, when=" in this answer")
+        assert "I have not checked that" in front, front
+        assert "in this answer" not in front, front
+        assert "in this answer" in delivered, delivered
+        for line in (front, delivered):
+            assert "this run" not in line and "this turn" not in line, line
+
+        # the source note names me, not a run
+        assert "this run" not in lookup.MISATTRIBUTED_PLAIN
+        assert lookup.MISATTRIBUTED_PLAIN.startswith(
+            "{source} is not a source I read"), lookup.MISATTRIBUTED_PLAIN
+    finally:
+        srv.stop()
+
+
+def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_path):
+    """REG-253, the routing condition, built as turns.
+
+    Two faces of one fault. Inline, the front answered a change to a
+    delivered document from its own text ("I have rewritten the critique as
+    you asked") with no file touched, because the revision route depended on
+    a verb list and a topic-overlap threshold and these asks failed both.
+    Delegated, the brief said "rebuild this same deliverable", so the worker
+    rebuilt from the brief and called the rebuild the work. The trigger is
+    now the artefact: an ask that refers back to something this app
+    delivered is an edit to that file, and the brief names the path and the
+    one named change and says edit in place.
+    """
+    edits = ["make the critique less harsh",
+             "update the critique document to be less harsh",
+             "change the heading in the critique to be more prominent",
+             "add a date field to the critique",
+             "fix the tone of the critique"]
+    news = ["critique the new pricing page for me",
+            "make me a fresh critique of the launch doc"]
+
+    for text in edits + news:
+        app, srv = make_app(tmp_path, [{"content": "ok"}])
+        tid = app.store.task_create("Critique of the launch doc",
+                                    "critique the launch document",
+                                    origin_msg=1)
+        app.store.task_finish(tid, "done", "The critique is in critique.pdf",
+                              ["/tmp/critique.pdf"])
+        calls = []
+
+        async def fake_delegate(title, brief, origin=None, **kw):
+            calls.append((title, brief))
+            return tid + 1
+
+        app.delegate = fake_delegate
+        run(app.handle({"text": text, "message_id": 9}))
+        srv.stop()
+        sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+        if text in edits:
+            assert calls, f"not routed: {text!r} replied {sent!r}"
+            _title, brief = calls[0]
+            assert "critique-revised.pdf" in brief and "/tmp/critique.pdf" not in brief, brief
+            assert text in brief, brief
+            assert "in place" in brief and "Do not rebuild" in brief, brief
+            assert sent.strip().startswith("Working on a changed copy of critique.pdf"), sent
+            assert "answered" not in sent and len(sent) < 100, sent
+        else:
+            # a new ask may still become a task - that is right - but never
+            # as an edit of the old file
+            assert not [c for c in calls
+                        if "/tmp/critique.pdf" in c[1]
+                        or "in place" in c[1]], \
+                f"a new ask was routed as an edit: {text!r} {calls}"
+
+
+def test_the_edit_routes_to_the_file_the_ask_names(tmp_path):
+    """The named file wins over the most recent one.
+
+    With a market report and, delivered after it, a landlord letter, "change
+    the heading in the market report" has to reach the market report. The
+    first version took the newest artefact that shared a word, which is the
+    same fault as the rebuild one level along: the route decides on
+    something other than what the ask named. The brief also has to tell the
+    worker what to do when the file is not there - a worker given an edit
+    brief and no file will helpfully create one, which is the defect coming
+    back through the front door.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    old = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(old, "done", "in market.pdf", ["/tmp/market.pdf"])
+    newer = app.store.task_create("Landlord letter", "letter to the landlord",
+                                  origin_msg=2)
+    app.store.task_finish(newer, "done", "in letter.pdf", ["/tmp/letter.pdf"])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    srv.stop()
+    assert calls, "the ask did not route"
+    _title, brief = calls[0]
+    assert "market-revised.pdf" in brief, brief
+    assert "letter-revised.pdf" not in brief, brief
+    assert "If that file is not there, say so and stop" in brief, brief
+    assert "do not create it" in brief, brief
+
+
+def test_the_edit_route_records_what_it_chose(tmp_path):
+    """Every fire leaves one row: the ask, the cue, the file, the why.
+
+    Over-reach on this route showed up as a worker reporting something
+    strange rather than as anything the app could be asked about, so the
+    route has to say what it did each time it fires - which cue opened it
+    and why it picked the file it picked.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    old = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(old, "done", "in market.pdf", ["/tmp/market.pdf"])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    srv.stop()
+    assert calls, "the ask did not route"
+    rows = [r for r in app.store.audit_list(20)
+            if r["action"] == "artefact_edit_route"]
+    assert rows, [dict(r) for r in app.store.audit_list(20)]
+    detail = rows[0]["detail"]
+    assert "cue=change" in detail, detail
+    assert "file=market.pdf" in detail, detail
+    # "the market report" is a topic, not a filename: the record says which
+    # kind of match it was, so a reader can tell the two apart
+    assert "why=shared a topic with the ask" in detail, detail
+    assert "of=1" in detail, detail
+
+
+def test_a_pronoun_edit_reaches_the_last_delivery(tmp_path):
+    """"make it shorter" after one delivery changes that file.
+
+    No name, no topic word - the pronoun points at what he was just handed,
+    and with one thing handed over there is nothing to choose between.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    tid = app.store.task_create("Budget for the trip", "budget for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in budget.csv", ["/tmp/budget.csv"])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "make it shorter", "message_id": 9}))
+    srv.stop()
+    assert calls, "the pronoun did not reach the edit route"
+    assert "budget-revised.csv" in calls[0][1], calls[0][1]
+
+
+def test_a_pronoun_with_two_deliveries_asks_which_file(tmp_path):
+    """Two files handed over together, and "fix that" cannot pick one.
+
+    A pronoun is the one ask with nothing in it to match on, so when more
+    than one artefact landed together the turn asks which file instead of
+    rewriting the wrong one - and it starts no work while it waits.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    a = app.store.task_create("Market report for Pune",
+                              "market report on pune", origin_msg=1)
+    app.store.task_finish(a, "done", "in market.pdf", ["/tmp/market.pdf"])
+    b = app.store.task_create("Landlord letter", "letter to the landlord",
+                              origin_msg=2)
+    app.store.task_finish(b, "done", "in letter.pdf", ["/tmp/letter.pdf"])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it guessed instead of asking"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Which file should I change" in t for t in texts), texts
+    asked = [t for t in texts if "Which file should I change" in t][0]
+    assert "Market report" in asked and "Landlord letter" in asked, asked
+    rows = [r for r in app.store.audit_list(20)
+            if r["action"] == "artefact_edit_route"]
+    assert rows and "cands=2" in rows[0]["detail"], [dict(r) for r in rows]
+
+
+def _deliver_at(app, title, brief, path, when):
+    tid = app.store.task_create(title, brief, origin_msg=1)
+    app.store.task_finish(tid, "done", "in " + path.split("/")[-1], [path])
+    app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?", (when, tid))
+    app.store.db.commit()
+    return tid
+
+
+def _he_said(app, words, when):
+    app.store.db.execute(
+        "INSERT INTO messages(session, role, content, ts) VALUES (?,?,?,?)",
+        ("chat", "user", words, when))
+    app.store.db.commit()
+
+
+def test_two_deliveries_a_quarter_hour_apart_still_ask_which_file(tmp_path):
+    """The boundary is his last message, not a clock window.
+
+    Two files from one ask can land sixteen minutes apart. A 900-second
+    window would call the older one irrelevant and quietly rewrite the
+    newer; "what I was handed since my last message" asks, which is what a
+    person would expect.
+    """
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "make me a market report and a letter for the landlord",
+             now - 3600)
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                "/tmp/market.pdf", now - 1200)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                "/tmp/letter.pdf", now - 240)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it guessed between two files it could not tell apart"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Which file should I change" in t for t in texts), texts
+    rows = [r for r in app.store.audit_list(20)
+            if r["action"] == "artefact_edit_route"]
+    assert rows and "cands=2" in rows[0]["detail"], [dict(r) for r in rows]
+    assert "since his last message" in rows[0]["detail"], rows[0]["detail"]
+    assert "by the turn's message id" in rows[0]["detail"], rows[0]["detail"]
+
+
+def test_a_message_between_the_deliveries_leaves_one_file(tmp_path):
+    """He spoke in between, so only what came after that is the referent."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                "/tmp/market.pdf", now - 2400)
+    _he_said(app, "good, now the letter", now - 1200)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                "/tmp/letter.pdf", now - 600)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert calls, "the pronoun did not reach the edit route"
+    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
+    assert "market-revised.pdf" not in calls[0][1], calls[0][1]
+
+
+def test_an_ask_already_stored_does_not_move_the_boundary_back(tmp_path):
+    """The boundary is an id, not a string match.
+
+    Some paths have the ask in the messages table before the turn opens. If
+    the boundary is found by skipping a row whose words match the ask, any
+    difference in trimming or whitespace stops the skip and the boundary
+    moves back a turn - and the files from his previous ask then look like
+    they are still in play, which shows up as a sensible-looking question.
+    Comparing ids cannot do that.
+    """
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "make me a market report and a letter for the landlord",
+             now - 3600)
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                "/tmp/market.pdf", now - 2400)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                "/tmp/letter.pdf", now - 1200)
+    _he_said(app, "fix that ", now - 600)      # the ask, already stored
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert calls, "the pronoun did not reach the edit route"
+    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert not any("Which file should I change" in t for t in texts), texts
+
+
+def test_send_me_that_again_re_shows_it_without_an_edit(tmp_path):
+    """"send me that again" is a re-show: same file back, no worker.
+
+    The ask has a verb for showing and nothing to match on, so it needs the
+    same boundary as an edit - but a re-show must not reach the edit path,
+    or the worker gets an edit brief for a file he only wanted to see.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    budget = tmp_path / "budget.csv"
+    budget.write_text("item,cost\n")
+    tid = app.store.task_create("Budget for the trip", "budget for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in budget.csv", [str(budget)])
+    docs, calls = [], []
+
+    async def doc(path, caption=""):
+        docs.append(path)
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.tg.send_document = doc
+    app.delegate = fake_delegate
+    run(app.handle({"text": "send me that again", "message_id": 9}))
+    srv.stop()
+    assert docs == [str(budget)], docs
+    assert not calls, "a re-show ran the edit path"
+    acts = [r["action"] for r in app.store.audit_list(20)]
+    assert "artefact_resend_route" in acts, acts
+    assert "artefact_edit_route" not in acts, acts
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_resend_route"][0]
+    assert "cue=send" in detail, detail
+    assert "file=budget.csv" in detail, detail
+
+
+def test_open_it_asks_when_two_files_were_handed_over(tmp_path):
+    """The re-show keeps the same ask-don't-guess rule as the edit."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "make me a market report and a letter for the landlord",
+             now - 3600)
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                "/tmp/market.pdf", now - 600)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                "/tmp/letter.pdf", now - 540)
+    docs = []
+
+    async def doc(path, caption=""):
+        docs.append(path)
+
+    app.tg.send_document = doc
+    run(app.handle({"text": "open it", "message_id": 9}))
+    srv.stop()
+    assert not docs, "it re-showed a guess"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert any("Which file do you mean" in t for t in texts), texts
+
+
+def test_what_did_it_say_answers_from_the_files_own_lines(tmp_path):
+    """"what did it say" is answered from the file, not from memory of it.
+
+    A read-back that describes a file the run never opened is the defect
+    class this lane exists for, so the reply carries the file's own lines
+    and no worker is started.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    budget = tmp_path / "budget.csv"
+    budget.write_text("item,cost\nhotel,4200\ntrain,900\n")
+    tid = app.store.task_create("Budget for the trip", "budget for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in budget.csv", [str(budget)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "what did it say", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "hotel,4200" in joined, texts
+    assert "train,900" in joined, texts
+    assert not calls, "a read-back started a worker"
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_resend_route"][0]
+    assert "read back from its own lines" in detail, detail
+
+
+def test_a_capped_read_back_says_it_is_a_slice(tmp_path):
+    """A capped answer presented as the whole file is an overclaim.
+
+    And the cut is by whole lines: a character cut through a CSV row hands
+    him half a record, which reads as data that is there when it is not.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    rows = tmp_path / "budget.csv"
+    rows.write_text("".join("row%03d,value%03d\n" % (i, i)
+                            for i in range(1, 31)))
+    tid = app.store.task_create("Budget for the trip", "budget for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in budget.csv", [str(rows)])
+    run(app.handle({"text": "read it back", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "the first 20 lines of 30" in joined, texts
+    assert "row020,value020" in joined, texts
+    assert "row021" not in joined, texts      # no half record past the cut
+    assert "row001,value001" in joined, texts
+
+
+def test_one_absurd_line_is_cut_and_says_where(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    wide = tmp_path / "notes.md"
+    wide.write_text("short line\n" + "y" * 900 + "\nafter\n")
+    tid = app.store.task_create("Notes for the trip", "notes for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in notes.md", [str(wide)])
+    run(app.handle({"text": "read it back", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "ran past 400 characters and is cut there" in joined, texts
+    assert "after" in joined, texts
+
+
+def test_a_pdf_read_back_says_it_cannot_and_resends(tmp_path):
+    """No description of a format it cannot read - say so and re-send."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    pdf = tmp_path / "market.pdf"
+    pdf.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in market.pdf", [str(pdf)])
+    docs = []
+
+    async def doc(path, caption=""):
+        docs.append(path)
+
+    app.tg.send_document = doc
+    run(app.handle({"text": "what did it say", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "can't read" in joined and ".pdf" in joined, texts
+    assert docs == [str(pdf)], docs
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_resend_route"][0]
+    assert "cannot read that format, re-sent" in detail, detail
+
+
+def _he_attached(app, path, name, when):
+    import json as _j
+    app.store.kv_set("inbound_files", _j.dumps(
+        [{"name": name, "path": path, "ts": when}]))
+
+
+def test_a_pronoun_after_his_own_attachment_means_his_file(tmp_path):
+    """"fix that" after he sent a file means his file, not ours.
+
+    The picker only knew about deliveries, so the referent after an inbound
+    attachment was whatever this app handed over last - confidently wrong,
+    and the fix would land on the wrong document.
+    """
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "his-budget.csv"
+    his.write_text("item,cost\nhotel,4200\n")
+    ours = tmp_path / "our-report.pdf"
+    ours.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in report.pdf", [str(ours)])
+    app.store.db.execute("UPDATE tasks SET finished=?", (now - 3000,))
+    app.store.db.commit()
+    _he_said(app, "here is my budget", now - 1200)
+    _he_attached(app, str(his), "his-budget.csv", now - 1140)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert calls, "the pronoun did not reach the edit route"
+    assert "his-budget-revised.csv" in calls[0][1], calls[0][1]
+    assert "our-report-revised.pdf" not in calls[0][1], calls[0][1]
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "side=his" in detail, detail
+
+
+def test_his_attachment_and_our_delivery_ask_which_file(tmp_path):
+    """Two sides, both since he last spoke: ask, and name both."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "his-budget.csv"
+    his.write_text("item,cost\nhotel,4200\n")
+    ours = tmp_path / "our-report.pdf"
+    ours.write_bytes(b"%PDF-1.4 tiny")
+    _he_said(app, "budget and the report please", now - 900)
+    _he_attached(app, str(his), "his-budget.csv", now - 600)
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in report.pdf", [str(ours)])
+    app.store.db.execute("UPDATE tasks SET finished=?", (now - 540,))
+    app.store.db.commit()
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it guessed between his file and ours"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    asked = [t for t in texts if "Which file should I change" in t]
+    assert asked, texts
+    assert "his-budget.csv" in asked[0], asked[0]
+    assert "Market report" in asked[0], asked[0]
+
+
+def test_read_back_reads_his_own_attachment(tmp_path):
+    """The read-back works on his file too, and says whose it is."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "his-budget.csv"
+    his.write_text("item,cost\nhotel,4200\ntrain,900\n")
+    _he_said(app, "here is my budget", now - 1200)
+    _he_attached(app, str(his), "his-budget.csv", now - 1140)
+    run(app.handle({"text": "what does it say", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "hotel,4200" in joined, texts
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_resend_route"][0]
+    assert "side=his" in detail, detail
+    assert "read back from its own lines" in detail, detail
+
+
+def test_a_gone_attachment_is_named_and_stops(tmp_path):
+    """A file that is not on disk stops the route, naming it.
+
+    Dropping the entry made the pronoun fall through to the next candidate,
+    so the fix landed on a file he did not mean - with full confidence.
+    """
+    import json as _j
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    ours = tmp_path / "our-report.pdf"
+    ours.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in report.pdf", [str(ours)])
+    app.store.db.execute("UPDATE tasks SET finished=?", (now - 3000,))
+    app.store.db.commit()
+    _he_said(app, "here is my budget", now - 1200)
+    app.store.kv_set("inbound_files", _j.dumps(
+        [{"name": "his-budget.csv",
+          "path": str(tmp_path / "his-budget.csv"), "ts": now - 1140}]))
+    calls, docs = [], []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    async def doc(path, caption=""):
+        docs.append(path)
+
+    app.delegate = fake_delegate
+    app.tg.send_document = doc
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it edited something else instead of stopping"
+    assert not docs, "it re-showed something else instead of stopping"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "his-budget.csv is no longer on disk" in joined, texts
+    acts = [r["action"] for r in app.store.audit_list(20)]
+    assert "artefact_gone" in acts, acts
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_gone"][0]
+    assert "side=his" in detail and "no longer on disk" in detail, detail
+
+
+def test_the_evicted_count_is_in_the_record(tmp_path):
+    """A tail that pushes entries out says how many, so a miss is traceable."""
+    import json as _j
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    seeded = [{"name": f"f{i}.txt", "path": f"/tmp/f{i}.txt", "ts": i}
+              for i in range(45)]
+    app.store.kv_set("inbound_files", _j.dumps(seeded))
+    app._note_inbound("new.txt", "/tmp/new.txt")
+    assert app._inbound_evicted() == 6, app._inbound_evicted()
+    srv.stop()
+
+
+def test_an_evicted_entry_is_named_in_the_record(tmp_path):
+    """A miss can be matched to the entry the tail pushed out."""
+    import json as _j
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    seeded = [{"name": f"f{i}.txt", "path": f"/tmp/f{i}.txt", "ts": 100 + i}
+              for i in range(40)]
+    app.store.kv_set("inbound_files", _j.dumps(seeded))
+    app._note_inbound("new.txt", "/tmp/new.txt")
+    log = app._inbound_evicted_log()
+    assert log and log[0]["name"] == "f0.txt" and log[0]["ts"] == 100, log
+    acts = [(r["action"], r["detail"]) for r in app.store.audit_list(20)]
+    assert any(a == "inbound_evicted" and "name=f0.txt" in d and "arrived=100" in d
+               for a, d in acts), acts
+    assert app._evicted_match("fix f0.txt please") == "f0.txt@100"
+    assert app._evicted_match("fix f9.txt") == ""
+    srv.stop()
+
+
+def test_a_named_file_that_is_not_there_says_so_and_stops(tmp_path):
+    """A name with no match must not fall into the pronoun branch.
+
+    The named file was evicted, a newer file is in play, and the old code
+    picked the newer one - the same confident-wrong edit through a name.
+    """
+    import json as _j
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    seeded = [{"name": f"f{i}.txt", "path": str(tmp_path / f"f{i}.txt"),
+               "ts": 100 + i} for i in range(40)]
+    app.store.kv_set("inbound_files", _j.dumps(seeded))
+    app._note_inbound("new.txt", str(tmp_path / "new.txt"))
+    ours = tmp_path / "our-report.pdf"
+    ours.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in report.pdf", [str(ours)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix f0.txt", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it edited another file for a name it did not have"
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "I don't have a file called f0.txt" in joined, joined
+    assert "f0.txt@100" in joined, joined
+    acts = [r["action"] for r in app.store.audit_list(30)]
+    assert "artefact_missing" in acts, acts
+
+
+def test_a_near_miss_name_asks_and_never_picks_the_near_one(tmp_path):
+    """"market_report.pdf" vs a real market-report.pdf: ask, do not pick."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    real = tmp_path / "market-report.pdf"
+    real.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Pune data", "data", origin_msg=1)
+    app.store.task_finish(tid, "done", "in it", [str(real)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    srv.stop()
+    assert not calls, "it silently picked the near file"
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "I don't have a file called market_report.pdf" in joined, joined
+    assert "Did you mean" in joined and "Pune data" in joined, joined
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_missing"][0]
+    assert "near miss offered" in detail, detail
+
+
+def _near_miss_app(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    real = tmp_path / "market-report.pdf"
+    real.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Pune data", "data", origin_msg=1)
+    app.store.task_finish(tid, "done", "in it", [str(real)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    return app, srv, real, calls
+
+
+def test_a_yes_after_the_offered_near_miss_picks_it(tmp_path):
+    """The question is not a dead end: "yes" picks what was offered."""
+    app, srv, real, calls = _near_miss_app(tmp_path)
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    assert not calls
+    run(app.handle({"text": "yes", "message_id": 10}))
+    srv.stop()
+    assert calls, "the yes did not resolve the offer"
+    assert "market-report-revised.pdf" in calls[0][1], calls[0][1]
+    assert "change the heading in market_report.pdf" in calls[0][1]
+    acts = {r["action"]: r["detail"] for r in app.store.audit_list(30)}
+    assert "artefact_pending_resolved" in acts, acts
+    assert "picked=market-report.pdf" in acts["artefact_pending_resolved"]
+    assert "picked from a pending choice" in acts["artefact_edit_route"]
+
+
+def test_an_unrelated_message_expires_the_offer(tmp_path):
+    """A later yes must not resurrect an offer he walked away from."""
+    app, srv, real, calls = _near_miss_app(tmp_path)
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    run(app.handle({"text": "what time is it", "message_id": 10}))
+    run(app.handle({"text": "yes", "message_id": 11}))
+    srv.stop()
+    assert not calls, "an expired offer was resolved"
+    acts = [r["action"] for r in app.store.audit_list(30)]
+    assert "artefact_pending_expired" in acts, acts
+    assert "artefact_pending_resolved" not in acts, acts
+
+
+def test_a_pending_pick_by_ordinal_among_two(tmp_path):
+    """"the second one" picks from a which-file question; a bare yes asks again."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "make me a market report and a letter", now - 3600)
+    _deliver_at(app, "Market report for Pune", "market report on pune",
+                str(tmp_path / "market.pdf"), now - 600)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                str(tmp_path / "letter.pdf"), now - 540)
+    (tmp_path / "market.pdf").write_bytes(b"m")
+    (tmp_path / "letter.pdf").write_bytes(b"l")
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    run(app.handle({"text": "yes", "message_id": 10}))
+    assert not calls, "a bare yes picked one of two"
+    run(app.handle({"text": "the landlord one", "message_id": 11}))
+    srv.stop()
+    assert calls, "naming one did not resolve it"
+    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
+
+
+def test_a_held_offer_expires_by_time(tmp_path):
+    """A yes hours later must not resolve to a forgotten offer."""
+    import json as _j
+    app, srv, real, calls = _near_miss_app(tmp_path)
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    pend = _j.loads(app.store.kv_get("pending_referent"))
+    pend["ts"] -= 3 * 3600
+    app.store.kv_set("pending_referent", _j.dumps(pend))
+    run(app.handle({"text": "yes", "message_id": 10}))
+    srv.stop()
+    assert not calls, "a three-hour-old offer was resolved"
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_pending_expired"]
+    assert detail and detail[0].startswith("by time"), detail
+
+
+def test_a_new_inbound_file_expires_the_held_offer(tmp_path):
+    """The new file is also a candidate, so the old question is stale."""
+    app, srv, real, calls = _near_miss_app(tmp_path)
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    assert app.store.kv_get("pending_referent")
+    app._note_inbound("fresh.pdf", str(tmp_path / "fresh.pdf"))
+    run(app.handle({"text": "yes", "message_id": 10}))
+    srv.stop()
+    assert not calls, "an offer older than his new file was resolved"
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_pending_expired"]
+    assert detail and "by a new inbound file=fresh.pdf" in detail[0], detail
+
+
+_NOTE = ("Dear Sir,\nDate: [DATE]\nRe: the deposit for flat 4B\n\n"
+         "I am writing about the deposit. Please confirm when it will be "
+         "returned.\n\nRegards,\nCormac")
+
+
+def _he_got_inline(app, body, when):
+    app.store.db.execute(
+        "INSERT INTO messages(session, role, content, ts) VALUES (?,?,?,?)",
+        ("chat", "assistant", body, when))
+    app.store.db.commit()
+
+
+def test_one_document_one_inline_note_and_a_pronoun_asks(tmp_path):
+    """REG-258, the live shape: a delegated document and an inline note.
+
+    The picker only knew file deliveries, so the note was invisible and
+    "change the date at the top of it" fell through to the model, which
+    pasted the letter's header placeholders as if it had edited. With both
+    in play since he last spoke, the turn asks which.
+    """
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_said(app, "write the landlord letter and a short note", now - 3600)
+    _deliver_at(app, "Landlord letter", "letter to the landlord",
+                str(tmp_path / "letter.pdf"), now - 900)
+    _he_got_inline(app, _NOTE, now - 600)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    assert not calls, "it picked one of two"
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "Which file should I change" in joined, joined
+    assert "Landlord letter" in joined and "Dear Sir" in joined, joined
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "cands=2" in detail, detail
+
+
+def test_an_inline_note_is_edited_inline_and_the_change_is_in_the_reply(
+        tmp_path):
+    """Alone in play, the note is the referent: edited against its stored
+    text, and the reply carries the changed text, not a fragment."""
+    import time as _t
+    now = _t.time()
+    changed = _NOTE.replace("[DATE]", "Monday 14 December 2026")
+    app, srv = make_app(tmp_path, [{"content": changed}])
+    _he_said(app, "write a short note to the landlord", now - 3600)
+    _he_got_inline(app, _NOTE, now - 600)
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    assert not calls, "an inline edit started a worker"
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "Monday 14 December 2026" in joined, joined
+    assert "I am writing about the deposit" in joined, joined   # whole text
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "side=inline" in detail and "edited inline" in detail, detail
+
+
+def test_an_inline_edit_that_changes_nothing_says_so(tmp_path):
+    """A reply that claims a change must contain it."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": _NOTE}])
+    _he_said(app, "write a short note to the landlord", now - 3600)
+    _he_got_inline(app, _NOTE, now - 600)
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "nothing has changed" in joined, joined
+    assert "Dear Sir" not in joined, joined
+
+
+def test_a_reply_to_a_write_ask_is_marked_and_an_explanation_is_not(tmp_path):
+    """Marked at creation: a short note he asked for is an artefact, a long
+    explanation written after marking began is not a rival."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app._marking_from()                       # marking begins here
+    short = "Hi Sam, can we move lunch to 1pm? Thanks, C"
+    _he_got_inline(app, short, now - 900)
+    app._mark_inline("write a quick note to sam about lunch", short)
+    explain = ("Interest compounds when earned interest is added to the "
+               "principal, so the next period earns on a larger base. " * 4)
+    _he_got_inline(app, explain, now - 600)
+    app._mark_inline("how does compounding work", explain)
+    got = {c["qualified"]: c for c in app._inline_artefacts()}
+    assert any(k.startswith("marked at creation: note") for k in got), got
+    assert len(got) == 1, got                 # the explanation is no rival
+    srv.stop()
+
+
+def test_unmarked_history_falls_back_to_the_heuristic_and_says_so(tmp_path):
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_got_inline(app, _NOTE, now - 600)     # before marking began
+    app._marking_from()
+    arts = app._inline_artefacts()
+    assert arts and arts[0]["qualified"] == \
+        "fallback heuristic, unmarked history", arts
+    srv.stop()
+
+
+def test_the_record_says_why_the_inline_text_qualified(tmp_path):
+    import time as _t
+    now = _t.time()
+    changed = _NOTE.replace("[DATE]", "Monday 14 December 2026")
+    app, srv = make_app(tmp_path, [{"content": changed}])
+    _he_said(app, "write a note to the landlord", now - 3600)
+    app._marking_from()
+    _he_got_inline(app, _NOTE, now - 600)
+    app._mark_inline("write a note to the landlord", _NOTE)
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "inline=marked at creation: note" in detail, detail
+
+
+def test_an_inline_edit_without_the_asked_value_is_not_done(tmp_path):
+    """The changed text must hold the value the ask named."""
+    import time as _t
+    now = _t.time()
+    wrong = _NOTE.replace("[DATE]", "sometime soon")
+    app, srv = make_app(tmp_path, [{"content": wrong}])
+    _he_said(app, "write a note to the landlord", now - 3600)
+    _he_got_inline(app, _NOTE, now - 600)
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "is not in the result" in joined, joined
+    assert "nothing has been changed" in joined, joined
+    assert "sometime soon" not in joined, joined
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "lacked the asked value" in detail, detail
+
+
+def test_the_asked_values_skip_what_the_text_already_holds(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    vals = app._asked_values("change flat 4B to 5C and call me \"Cormac\"",
+                             "Flat 4B, regards")
+    labels = [l for l, _f in vals]
+    assert "5C" in labels and "Cormac" in labels, labels
+    assert "4B" not in labels, labels         # the old value is not asserted
+    srv.stop()
+
+
+def _copy_app(tmp_path):
+    """A real delegate, with only the worker start stubbed out."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    src = tmp_path / "market.pdf"
+    src.write_bytes(b"%PDF-1.4 original heading")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in market.pdf", [str(src)])
+    started = []
+    app._start_worker = lambda *a, **k: started.append(a)
+    return app, srv, src, started
+
+
+def test_the_edit_works_on_a_copy_in_the_new_workers_scratch(tmp_path):
+    """The worker may not write another worker's scratch, and isolation is
+    not loosened: the file is copied into the new worker's own scratch, the
+    brief names the copy, and the original is left alone."""
+    import hashlib
+    app, srv, src, started = _copy_app(tmp_path)
+    before = hashlib.sha256(src.read_bytes()).hexdigest()
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    assert started, "the worker was not started"
+    new_tid = started[0][0]
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{new_tid}",
+                        "market-revised.pdf")
+    assert os.path.isfile(copy), "the copy is not in the new worker's scratch"
+    assert hashlib.sha256(open(copy, "rb").read()).hexdigest() == before
+    brief = started[0][2]
+    assert "market-revised.pdf" in brief and str(src) not in brief, brief
+    # the worker edits its copy; the delivery check then compares hashes
+    open(copy, "wb").write(b"%PDF-1.4 changed heading")
+    note = app._audit_edit_result({"task_id": new_tid, "files": [copy]})
+    assert note == "", note
+    after = hashlib.sha256(open(copy, "rb").read()).hexdigest()
+    assert after != before, "the delivered file did not change"
+    assert hashlib.sha256(src.read_bytes()).hexdigest() == before, \
+        "the source moved"
+    acts = {r["action"]: r["detail"] for r in app.store.audit_list(40)}
+    assert "src=" + str(src) in acts["artefact_edit_copy"], acts
+    assert "src_unchanged=True" in acts["artefact_edit_result"], acts
+    assert "changed=True" in acts["artefact_edit_result"], acts
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "changed copy of market.pdf" in texts, texts
+    assert "original stays as it is" in texts, texts
+    srv.stop()
+
+
+def test_an_identical_copy_is_not_reported_as_a_change(tmp_path):
+    app, srv, src, started = _copy_app(tmp_path)
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    new_tid = started[0][0]
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{new_tid}",
+                        "market-revised.pdf")
+    note = app._audit_edit_result({"task_id": new_tid, "files": [copy]})
+    assert "identical to the original" in note, note
+    d = [r["detail"] for r in app.store.audit_list(40)
+         if r["action"] == "artefact_edit_result"][0]
+    assert "changed=False" in d, d
+    srv.stop()
+
+
+def test_a_source_that_is_gone_says_so_and_starts_nothing(tmp_path):
+    app, srv, src, started = _copy_app(tmp_path)
+    src.unlink()
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    srv.stop()
+    assert not started, "a worker was started with nothing to copy"
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "can't reach market.pdf" in texts, texts
+    assert "nothing has been changed" in texts, texts
+
+
+def test_a_copy_that_fails_cancels_the_task_and_says_so(tmp_path):
+    app, srv, src, started = _copy_app(tmp_path)
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    app._stage_copy = boom
+    run(app.handle({"text": "change the heading in the market report",
+                    "message_id": 9}))
+    srv.stop()
+    assert not started, "a worker started after the copy failed"
+    texts = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "couldn't copy market.pdf" in texts, texts
+    assert "nothing has been changed" in texts, texts
+
+
+@pytest.fixture(autouse=True)
+def _delivered_stub_files(monkeypatch):
+    """Tests name delivered files like /tmp/market.pdf without writing them.
+    The edit route now copies the file, so one that is not there is a
+    different (and tested) case. Stub the bare /tmp ones, remove after."""
+    made = []
+    real = Solus.handle
+
+    async def handle(self, item):
+        try:
+            for r in self.store.db.execute(
+                    "SELECT files FROM tasks").fetchall():
+                for f in json.loads(r[0] or "[]"):
+                    if (isinstance(f, str) and os.path.dirname(f) == "/tmp"
+                            and not os.path.exists(f)):
+                        open(f, "wb").write(b"stub " + f.encode())
+                        made.append(f)
+        except Exception:
+            pass
+        return await real(self, item)
+
+    monkeypatch.setattr(Solus, "handle", handle)
+    yield
+    for f in made:
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
+
+
+def test_reg262_an_unrelated_ask_after_a_failed_revision_is_a_new_task(tmp_path):
+    """Live 12-10 (REG-262): a revision of a gate letter failed, and then
+    "make me a one page pdf notice about the broken window in my bedroom"
+    created a task titled and briefed as the gate letter's revision. Nothing
+    in the new ask refers to the gate letter, so the task has to carry the
+    new ask's own words and the audit row has to say which route made it."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    gate = tmp_path / "gate_letter.pdf"
+    gate.write_bytes(b"gate")
+    _he_said(app, "save that gate letter as a pdf file in your data folder",
+             now - 3000)
+    _deliver_at(app, "save that gate letter as a pdf file in your data f",
+                "save that gate letter as a pdf file in your data folder",
+                str(gate), now - 2000)
+    # the failed revision turn that came right before
+    tid = app.store.task_create(
+        "save that gate letter as a pdf file in your data f (revised)",
+        "Edit this existing file in place: " + str(gate)
+        + "\nChange only this, from the owner: make the gate letter shorter",
+        origin_msg=5)
+    app.store.task_finish(tid, "failed", "could not write the file", [])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "make me a one page pdf notice about the broken "
+                            "window in my bedroom", "message_id": 20}))
+    srv.stop()
+    assert calls, "the new ask created no task at all"
+    title, brief = calls[0]
+    assert "gate" not in title.lower() and "gate" not in brief.lower(), \
+        (title, brief)
+    assert "window" in brief.lower() and "window" in title.lower(), \
+        (title, brief)
+    rows = [r["detail"] for r in app.store.audit_list(40)]
+    assert any("route=new task from this ask" in d for d in rows), rows
+    assert not any("gate_letter" in d and "of=" in d for d in rows), rows

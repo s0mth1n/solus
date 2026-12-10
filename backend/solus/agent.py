@@ -56,6 +56,13 @@ REASONING_BATCH_SECONDS = 0.3
 _MULTI_ASK = re.compile(
     r"(?i)\b(files|each|both|all|every|several|multiple|also|another|"
     r"second|two|three|separate)\b")
+# words that ask for a NEW thing rather than a change to one that exists
+_NEW_ARTEFACT = re.compile(
+    r"(?i)\b(?:fresh|from scratch|start over|another (?:one|version)|"
+    r"a new (?:one|version|document|critique|report)|"
+    r"new\s+\w+\s+(?:page|site|topic)|"
+    r"new\s+(?:page|site|document|critique|report|version|product|topic))\b")
+
 _NEW_FILE_ASK = re.compile(
     r"(?i)\b(make|create|write|build|generate|save)\s+(?:me\s+)?(?:a|an|the)?\s*"
     r"(?:\w+\s+){0,3}(?:file|document|doc|note|txt)\b")
@@ -3587,6 +3594,12 @@ class Solus:
             pass
 
     async def _deliver(self, res: dict) -> None:
+        try:
+            _edit_line = self._audit_edit_result(res)
+            if _edit_line:
+                await self.tg.send(_edit_line)
+        except Exception:
+            pass
         # the parent's side of a done turn was invisible in the log for a
         # whole evening of theories: delivery announces itself
         try:
@@ -3617,7 +3630,8 @@ class Solus:
                 # front turn's: the delegated path used to skip all of them
                 _with = self._evidence_chain(
                     _t, _ask, urls=_urls, searched=_searched,
-                    delegated=False, where="delegated")
+                    work_went_to_a_task=False, answering_for=_tid,
+                    where="delegated")
                 if _with != _t:
                     res["text"] = _with
                     self.trace("delegated_guards_applied", id=_tid,
@@ -4514,6 +4528,11 @@ class Solus:
                    n=len(files))
         # big finish (delivered files) gets 🎉, a plain finish 💯
         self._react_pick(origin, reacts.DONE_BIG if files else reacts.DONE)
+        # a delivered answer can ask him something too, and a lane reading
+        # the log must see that on this path as well: the emoji here is the
+        # finish, not an answer to a question, and the record says so
+        self._record_ask(line, origin, "delivery", asked=False,
+                         reacted=False)
         if tid:
             # durable delivery: a crash before this mark means the boot
             # sweep re-delivers the result once
@@ -4564,6 +4583,21 @@ class Solus:
             return bool(ctx.get("searched"))
         return bool(getattr(self, "_searched_this_turn", False))
 
+    def _guard_results(self) -> int:
+        ctx = getattr(self, "_guard_ctx", None)
+        if ctx is not None and "results" in ctx:
+            return int(ctx.get("results") or 0)
+        fc = getattr(self, "_front_ctx", None)
+        return len(getattr(fc, "search_top", None)
+                   or getattr(fc, "search_marks", None) or [])
+
+    def _guard_answering_for(self):
+        """The task this answer speaks for, if the caller named one."""
+        ctx = getattr(self, "_guard_ctx", None)
+        if ctx is not None:
+            return ctx.get("answering_for")
+        return None
+
     def _guard_when(self) -> str:
         """The words the hedge uses for its own scope: a turn's own work
         says nothing extra; a delivered answer describes what it answered
@@ -4575,14 +4609,24 @@ class Solus:
             return str(ctx.get("when") or "")
         return ""
 
-    def _guard_delegated(self) -> bool:
+    def _guard_work_went_to_a_task(self) -> bool:
+        """Whether this answer's work was handed to a task from here.
+
+        Not the same question as "is this a delivered answer". A delivered
+        answer passes `work_went_to_a_task=False`, because the delivery is
+        not a turn handing work off: it is the task's answer arriving, and
+        its evidence is handed to the chain explicitly so the guards can
+        judge it. A flag named for the path instead of for the fact is how
+        the same confusion keeps returning (main 12-10).
+        """
         ctx = getattr(self, "_guard_ctx", None)
         if ctx is not None:
-            return bool(ctx.get("delegated"))
+            return bool(ctx.get("work_went_to_a_task"))
         return bool(getattr(self, "_delegated_this_turn", False))
 
     def _evidence_chain(self, reply: str, text: str = "", *,
-                        urls=None, searched=None, delegated=None,
+                        urls=None, searched=None,
+                        work_went_to_a_task=None, answering_for=None,
                         where: str = "front") -> str:
         """Every evidence guard a reply passes before he reads it.
 
@@ -4600,8 +4644,21 @@ class Solus:
             "urls": list(urls) if urls is not None else self._guard_urls(),
             "searched": (bool(searched) if searched is not None
                          else self._guard_searched()),
-            "delegated": (bool(delegated) if delegated is not None
-                          else self._guard_delegated()),
+            # the result count rides with the urls and the searched flag:
+            # a guard that counted results used to read the front context
+            # itself, which is the read this record exists to replace
+            "results": self._guard_results(),
+            # which task this answer is for: the one question that tells a
+            # follow-up from the task being answered right now
+            "answering_for": (answering_for if answering_for is not None
+                              else self._guard_answering_for()),
+            # what the guards consult, named for the fact: this answer's
+            # work went to a task, so the task owns the evidence and the
+            # follow-up. False on a delivery, where the answer is the
+            # task's and its record is handed in
+            "work_went_to_a_task": (
+                bool(work_went_to_a_task) if work_went_to_a_task is not None
+                else self._guard_work_went_to_a_task()),
             # the scope word reads as a person's: "I have not checked those
             # in this answer" / "I have not checked those". The distinction
             # stays, because a delivered answer describes the run that
@@ -4619,6 +4676,7 @@ class Solus:
             ("page_absence", lambda r: self._back_page_absence_claims(r)),
             ("unverified_limits", lambda r: self._back_unverified_limits(r)),
             ("stripped_aggregates", lambda r: self._back_stripped_aggregates(r)),
+            ("unearned_counts", lambda r: self._back_unearned_counts(r)),
             ("expired_offers", lambda r: self._back_expired_offers(r)),
             ("price_asof", lambda r: self._back_price_asof(r)),
             ("rule_clash", lambda r: self._back_rule_clash(r, text)),
@@ -4715,11 +4773,11 @@ class Solus:
             return reply
         store = getattr(self, "store", None)
         urls = self._guard_urls()
-        if store is None or not urls:
-            return reply
         from . import tools as _t
         texts = []
         for u in urls:
+            if store is None:
+                break
             try:
                 sha = str(store.kv_get(
                     f"page_url_sha:{_t._url_key(u)}") or "")
@@ -4729,6 +4787,17 @@ class Solus:
                 body = ""
             if body.strip():
                 texts.append((u, body))
+        # a sentence about what a page lacks is a fact about the record, so
+        # it needs the page: where this turn holds no text for the page the
+        # sentence names, the sentence is withdrawn and replaced by the
+        # composed not-checked line rather than left standing. Telling him a
+        # page lacks something the run cannot produce is the same family of
+        # false statement as AR22, one step earlier (main 12-10: no claim may
+        # exceed the evidence the run actually holds)
+        reply, _unheld = self._unheld_absence(reply, texts)
+        if _unheld:
+            self.trace("page_absence_unchecked", n=len(_unheld),
+                       subject=_unheld[0][:80])
         if not texts:
             return reply
         out, found = [], []
@@ -4778,6 +4847,43 @@ class Solus:
         out.append("One correction: " + "; ".join(said) + ".")
         return " ".join(out)
 
+    def _unheld_absence(self, reply: str, texts: list) -> tuple:
+        """Withdraw a claim about a page this turn holds no text for.
+
+        Returns the reply and the pages whose claims went. A sentence that
+        names a host is about that host, and whether the run holds it is
+        checkable, so a host it does not hold makes the sentence a claim
+        about a record the run cannot produce. A sentence that names no host
+        but says "the page" is about the pages this turn read: it stands
+        while any text is held and goes when none is.
+
+        The replacement is the composer's sentence, never a phrase written
+        here: a marker composed at a call site is how the constant sentence
+        this whole change deleted comes back (main 12-10)."""
+        held = {_host_of(u) for u, _b in texts if _host_of(u)}
+        out, gone = [], []
+        for sent in re.split(r"(?<=[.!?])\s+", reply):
+            claim = sent.strip()
+            if not claim or not _ABSENCE_CUE.search(claim):
+                out.append(sent)
+                continue
+            named = _named_host(claim)
+            if named and named not in held:
+                gone.append(named)
+                continue
+            if not named and not texts and _PAGE_WORD.search(claim):
+                gone.append("that page")
+                continue
+            out.append(sent)
+        if not gone:
+            return reply, []
+        from . import lookup as _lk
+        line = _lk.compose(_lk.ABSENCE_UNCHECKED, gone[0])
+        if not line:
+            return reply, []
+        kept = [c for c in out if c.strip()]
+        return " ".join(kept + [line]), gone
+
     def _read_date(self) -> str:
         """The date the newest page this turn read was fetched, or "".
 
@@ -4809,7 +4915,9 @@ class Solus:
         a number with no page behind it is the thing that gets a person into
         trouble (live 12-10).
         """
-        if not reply or self._guard_delegated():
+        # the names in this answer belong to the task's work, so the
+        # turn's record cannot judge them and must not strip them
+        if not reply or self._guard_work_went_to_a_task():
             return reply
         urls = self._guard_urls()
         names = _unheld_source_names(reply, urls)
@@ -6249,6 +6357,798 @@ class Solus:
         self._react_pick(msg_id, group)
         return True
 
+    def _edit_cue(self, text: str) -> str:
+        """The change cue that opens the edit route, or "".
+
+        The cue answers one question only - does this ask name a change at
+        all - and never which artefact it names. "send me the file" and a
+        bare follow-up name no change, so they keep their own paths; the
+        artefact picks the target (main 12-10).
+        """
+        m = _EDIT_CUE.search(text or "")
+        return (m.group(0) or "").lower() if m else ""
+
+    def _edit_target(self, text: str):
+        """The delivered artefact this ask changes, or None.
+
+        REG-253: routing used to depend on a verb list, so "make the
+        critique less harsh" went out as a brand new task with the bare ask
+        as its brief, and "change the heading in the critique" routed
+        nowhere at all and was answered from the front's own text - a claim
+        that the work was done with no file behind it. The trigger is the
+        artefact: an ask that refers back to something this app delivered is
+        an edit to that file, whatever verb it uses (main 12-10).
+        """
+        if not text or not isinstance(text, str):
+            return None
+        cue = self._edit_cue(text)
+        if not cue:
+            return None
+        if _NEW_FILE_ASK.search(text) and not _REFERS_BACK.search(text):
+            return None        # a new request that happens to share words
+        if _NEW_ARTEFACT.search(text) and not _REFERS_BACK.search(text):
+            # "a fresh critique of X" shares every word with the old task and
+            # is still a new ask: the word for a new thing is the tell
+            return None
+        # a running task the ask refers to is a steer, not an edit of a
+        # delivered file: that path keeps it
+        try:
+            for t in self.store.running_tasks():
+                if _topic_overlap(text, t) >= 1 or (
+                        _named(text) and _subject_ok(text, t)):
+                    return None
+        except Exception:
+            pass
+        self._edit_skip = ""
+        return self._referent_pick(text, cue, need_ref=True)
+
+    def _resend_target(self, text: str):
+        """The delivered artefact this ask wants shown again, or None.
+
+        "send me that again", "open it", "what did it say", "show me the
+        file" want the last delivery re-shown, not changed. Same referent
+        problem as an edit and the same boundary, but a re-show is not an
+        edit: it never reaches the edit route and it starts no worker (main
+        12-10).
+        """
+        if not text or not isinstance(text, str):
+            return None
+        m = _RESEND_CUE.search(text)
+        if not m:
+            return None
+        return self._referent_pick(text, (m.group(0) or "").lower())
+
+    def _referent_pick(self, text: str, cue: str, need_ref: bool = False):
+        """Which file the ask means - ours or his - and why.
+
+        Returns kind "file" with the row (None when the file is his), the
+        path, the cue, which side it came from and why it was chosen, or
+        kind "ask" with the candidates when a pronoun cannot tell them
+        apart. The same picker serves an edit, a re-show and a read-back, so
+        the boundary cannot drift between them, and his own attachments sit
+        in the same list as what we delivered: "fix that" after he sent a
+        file means his file (main 12-10).
+        """
+        forced = getattr(self, "_forced_pick", None)
+        if forced:
+            # a pending choice he just answered: the file he picked, not a
+            # fresh guess (main 12-10)
+            return self._picked(forced, cue, "picked from a pending choice")
+        named = [m.lower() for m in _FILENAME.findall(text)]
+        items = []
+        try:
+            rows = self.store.db.execute(
+                "SELECT id, title, brief, files, finished, created FROM tasks "
+                "WHERE status='done' AND files IS NOT NULL "
+                "ORDER BY id DESC LIMIT 20").fetchall()
+        except Exception:
+            rows = []
+        for r in rows:
+            try:
+                files = [f for f in json.loads(r["files"] or "[]") if f]
+            except Exception:
+                files = []
+            if not files:
+                continue
+            items.append({"row": r, "path": files[0], "side": "ours",
+                          "title": str(r["title"] or ""),
+                          "brief": str(r["brief"] or ""), "gone": False,
+                          "ts": float(r["finished"] or r["created"] or 0)})
+        for m in self._inline_artefacts():
+            items.append(m)
+        for f in self._inbound_files():
+            items.append({"row": None, "path": str(f["path"]), "side": "his",
+                          "title": str(f.get("name") or ""), "brief": "",
+                          "gone": bool(f.get("gone")),
+                          "ts": float(f.get("ts") or 0)})
+        if not items:
+            return None
+        best, best_score, tied = None, 0, False
+        for it in items:
+            hay = (f"{it['title']} {it['brief']} "
+                   + os.path.basename(it["path"])).lower()
+            if named:
+                if it["side"] != "inline" and all(n in hay for n in named):
+                    # a filename named outright beats every other signal:
+                    # the ask names the file it means (main 12-10)
+                    return self._picked(it, cue, "named the file")
+                continue
+            # one distinctive word shared with the artefact is the
+            # reference; the rest of the ask is the change. Requiring every
+            # named word to be in the old task is what made "change the
+            # heading in the critique" route nowhere. The best match wins,
+            # not the most recent, so a change to the market report reaches
+            # the market report and not the letter delivered after it
+            score = _topic_overlap(text, it)
+            if score > best_score:
+                best, best_score, tied = it, score, False
+            elif score and score == best_score:
+                tied = True
+        if best and (tied or (best_score < 2 and _PRONOUN_REF.search(text))):
+            # a tie, or one shared word under a pronoun, is not a reference:
+            # "change the date at the top of it" shares "date" with a note
+            # and a letter alike, and picking one is the confident-wrong
+            # edit. It falls to the since-his-last-message rule, which asks
+            # when more than one candidate is in play (REG-258, main 12-10)
+            best = None
+        if named and not best:
+            # the ask names a file and nothing matched it. Falling into the
+            # pronoun branch would pick the last delivery - the same
+            # confident-wrong edit, reached through a name. So it says it
+            # has no such file, names an evicted match and any near miss,
+            # and stops (main 12-10)
+            import difflib
+            near = []
+            for it in items:
+                if it["side"] == "inline":
+                    continue
+                base = os.path.basename(it["path"]).lower()
+                if any(difflib.SequenceMatcher(None, n, base).ratio() >= 0.7
+                       for n in named):
+                    near.append(it)
+            return {"kind": "missing", "row": None, "path": "", "cue": cue,
+                    "side": "none", "missing": named[0],
+                    "why": "named a file that is not in the list"
+                           + (", near miss offered" if near else ""),
+                    "candidates": [{"row": c["row"], "path": c["path"],
+                                    "side": c["side"], "title": c["title"]}
+                                   for c in near[:3]]}
+        if best:
+            return self._picked(best, cue, "shared a topic with the ask")
+        # nothing in the ask to match on: "fix that", "make it shorter",
+        # "open it". A pronoun points at what he was just handed, so the
+        # newest thing is the referent - unless more than one arrived since
+        # he last spoke, and then the turn asks instead of picking one
+        # (main 12-10)
+        if need_ref and not best_score and not (_PRONOUN_REF.search(text)
+                             or _REFERS_BACK.search(text)):
+            # REG-262: this fallback is for an ask that POINTS at something
+            # ("fix that", "make it shorter"). A cue word alone ("make me a
+            # one page pdf notice about ...") points at nothing, and taking
+            # the last delivery for it ran the previous turn's brief again
+            # under a new ask. No topic word, no pronoun, no file named: it
+            # is a new ask (main 12-10)
+            self._edit_skip = ("no topic word, pronoun or file named: "
+                               "a new ask, not an edit")
+            return None
+        cands = sorted(items, key=lambda it: it["ts"], reverse=True)
+        # the rule a person would state is "what I was handed since my last
+        # message", so that decides. A time window would misjudge the case it
+        # exists for - two files from one ask landing a quarter of an hour
+        # apart - so it is only the fallback for a path with no user-message
+        # bookkeeping, and the record says which one decided (main 12-10)
+        since, since_how = self._last_user_ts(text)
+        if since is not None:
+            near = [c for c in cands if c["ts"] >= since]
+            how = "since his last message, " + since_how
+            if not near:
+                near, how = [cands[0]], "nothing since his last message"
+        else:
+            newest = cands[0]["ts"]
+            near = [c for c in cands if c["ts"] >= newest - _EDIT_TOGETHER_S]
+            how = "one delivery window, no message bookkeeping"
+        if len(near) == 1:
+            return self._picked(near[0], cue,
+                                "referred back to the last one, " + how)
+        return {"kind": "ask", "row": None, "path": "", "cue": cue,
+                "side": "both" if len({c["side"] for c in near}) > 1
+                        else near[0]["side"],
+                "why": "a pronoun with more than one candidate " + how,
+                "candidates": [{"row": c["row"], "path": c["path"],
+                                "side": c["side"], "title": c["title"]}
+                               for c in near[:3]]}
+
+    def _picked(self, it, cue: str, why: str):
+        """The chosen candidate, or a "gone" answer when the file is not there.
+
+        A file that is no longer on disk stops the route: reaching for the
+        next candidate would edit something he did not mean, with full
+        confidence (main 12-10).
+        """
+        if it.get("gone"):
+            return {"kind": "gone", "row": it["row"], "path": it["path"],
+                    "cue": cue, "side": it["side"],
+                    "why": why + ", but the file is no longer on disk",
+                    "candidates": []}
+        return {"kind": "file", "row": it["row"], "path": it["path"],
+                "cue": cue, "side": it["side"], "why": why,
+                "inline_how": it.get("qualified", ""),
+                "candidates": []}
+
+    def _last_user_ts(self, text: str):
+        """When he last spoke before this ask, and how that was settled.
+
+        The id the turn captured when it opened is the boundary, so a row the
+        turn stores itself is excluded by id and not by comparing words - a
+        trim difference must never move the boundary back a turn. The word
+        comparison survives only for a path that carries no turn id, and the
+        caller records which of the two decided (main 12-10).
+        """
+        row_id = getattr(self, "_turn_user_row", None)
+        if row_id is not None:
+            try:
+                r = self.store.db.execute(
+                    "SELECT ts FROM messages WHERE session=? AND role='user'"
+                    " AND id<=? ORDER BY id DESC LIMIT 1",
+                    (CHAT_SESSION, row_id)).fetchone()
+            except Exception:
+                r = None
+            if r is not None:
+                return float(r["ts"] or 0), "by the turn's message id"
+        try:
+            rows = self.store.db.execute(
+                "SELECT content, ts FROM messages WHERE session=?"
+                " AND role='user' ORDER BY id DESC LIMIT 12",
+                (CHAT_SESSION,)).fetchall()
+        except Exception:
+            return None, "no boundary"
+        want = (text or "").strip()
+        for r in rows:
+            if str(r["content"] or "").strip() == want:
+                continue
+            return float(r["ts"] or 0), "by its words, no turn id"
+        return None, "no boundary"
+
+    def _note_inbound(self, name: str, path: str) -> None:
+        """Remember a file he sent, so a later pronoun can mean it.
+
+        The picker only knew about what this app delivered, so "fix that"
+        after he attached something reached for our own file and was
+        confidently wrong. Only the path, the name and when it arrived are
+        kept (main 12-10).
+        """
+        try:
+            rows = json.loads(self.store.kv_get("inbound_files", "[]"))
+        except ValueError:
+            rows = []
+        if not isinstance(rows, list):
+            rows = []
+        rows = [r for r in rows
+                if isinstance(r, dict) and r.get("path") != path]
+        rows.append({"name": name, "path": path, "ts": time.time()})
+        self._expire_pending_for_file(name)
+        keep = rows[-40:]
+        gone_rows = rows[:len(rows) - len(keep)]
+        dropped = len(gone_rows)
+        if dropped:
+            # a tail that silently evicts is a miss nobody can attribute, so
+            # each evicted entry's name and arrival time is kept, and a miss
+            # can be matched to it (main 12-10)
+            try:
+                self.store.kv_set("inbound_evicted",
+                                  str(self._inbound_evicted() + dropped))
+                log = self._inbound_evicted_log()
+                for g in gone_rows:
+                    if isinstance(g, dict):
+                        log.append({"name": str(g.get("name") or "")[:80],
+                                    "ts": float(g.get("ts") or 0),
+                                    "evicted_at": time.time()})
+                self.store.kv_set("inbound_evicted_log",
+                                  json.dumps(log[-100:]))
+                for g in gone_rows:
+                    if isinstance(g, dict):
+                        self.store.audit_add(
+                            "front", "inbound_evicted",
+                            "name=" + str(g.get("name") or "")[:80]
+                            + " arrived=" + str(int(float(g.get("ts") or 0))))
+            except Exception:
+                pass
+        try:
+            self.store.kv_set("inbound_files", json.dumps(keep))
+        except Exception:
+            pass
+
+    def _expire_pending_for_file(self, name: str) -> None:
+        """A new inbound file changes the referent, so it ends a held offer.
+
+        It is also a new candidate, and the question that was asked no
+        longer lists everything in play. Voice messages and callbacks do
+        not reach the hold and do not expire it: that is recorded here
+        rather than assumed (main 12-10).
+        """
+        try:
+            held = self.store.kv_get("pending_referent", "")
+            if held and held != "null":
+                pend = json.loads(held)
+                self.store.kv_del("pending_referent")
+                self.store.audit_add(
+                    "front", "artefact_pending_expired",
+                    "by a new inbound file=" + str(name)[:40] + " ask="
+                    + str((pend or {}).get("ask"))[:60])
+        except Exception:
+            pass
+
+    def _inbound_evicted_log(self) -> list:
+        """Name and arrival time of each inbound file the tail pushed out."""
+        try:
+            log = json.loads(self.store.kv_get("inbound_evicted_log", "[]"))
+        except ValueError:
+            return []
+        return log if isinstance(log, list) else []
+
+    def _evicted_match(self, text: str) -> str:
+        """The evicted entry the ask names, as 'name@arrival', or ''."""
+        want = [m.lower() for m in _FILENAME.findall(text or "")]
+        for g in reversed(self._inbound_evicted_log()):
+            nm = str(g.get("name") or "").lower()
+            if nm and (nm in (text or "").lower() or (want and nm in want)):
+                return f"{nm}@{int(float(g.get('ts') or 0))}"
+        return ""
+
+    def _inbound_evicted(self) -> int:
+        """How many inbound files the 40-entry tail has pushed out."""
+        try:
+            return int(self.store.kv_get("inbound_evicted", "0") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _inbound_files(self) -> list:
+        """The files he sent that are still on disk, newest first."""
+        try:
+            rows = json.loads(self.store.kv_get("inbound_files", "[]"))
+        except ValueError:
+            return []
+        if not isinstance(rows, list):
+            return []
+        # an entry is kept after its file is gone: dropping it made a
+        # pronoun fall through to the next candidate and edit the wrong
+        # artefact with full confidence, which is the defect this lane is
+        # about. It stays, marked gone, and the turn says so (main 12-10)
+        out = []
+        for r in rows:
+            if not isinstance(r, dict) or not r.get("path"):
+                continue
+            item = dict(r)
+            item["gone"] = not os.path.exists(str(r["path"]))
+            out.append(item)
+        return sorted(out, key=lambda r: float(r.get("ts") or 0), reverse=True)
+
+    def _hold_pending(self, verb: str, ask: str, cands: list) -> None:
+        """Keep what was offered, so his next yes or "that one" picks it.
+
+        Without this the question is a dead end: he has to retype the whole
+        ask (main 12-10). It carries the ask, what was offered, and the
+        last user row at the time, so it can be expired.
+        """
+        keep = [{"path": str(c.get("path") or ""),
+                 "title": str(c.get("title") or
+                              os.path.basename(str(c.get("path") or ""))),
+                 "side": str(c.get("side") or ""),
+                 "row_id": (c["row"]["id"] if c.get("row") is not None
+                            else None)}
+                for c in cands or [] if c.get("path")]
+        if not keep:
+            return
+        try:
+            self.store.kv_set("pending_referent", json.dumps(
+                {"verb": verb, "ask": ask, "cands": keep[:3],
+                 "row": self.store.last_user_row_id(CHAT_SESSION),
+                 "ts": time.time()}))
+        except Exception:
+            pass
+
+    async def _pending_pick(self, text: str, item: dict):
+        """Resolve or expire a held choice. Returns (text, handled).
+
+        A reply that picks one of the offered files turns the turn back
+        into the original ask with that file forced. Anything else expires
+        the hold. The audit row says which happened (main 12-10).
+        """
+        try:
+            pend = json.loads(self.store.kv_get("pending_referent", "") or "null")
+        except ValueError:
+            pend = None
+        if not isinstance(pend, dict) or not pend.get("cands"):
+            return text, False
+        self.store.kv_del("pending_referent")
+        age = time.time() - float(pend.get("ts") or 0)
+        if age > _PENDING_TTL_S:
+            self.store.audit_add("front", "artefact_pending_expired",
+                                 "by time, age=" + str(int(age)) + "s ask="
+                                 + str(pend.get("ask"))[:60]
+                                 + " reply=" + (text or "")[:40])
+            return text, False
+        cands = pend["cands"]
+        pick = None
+        t = (text or "").strip()
+        if _PICK_THAT.match(t):
+            if len(cands) == 1:
+                pick = cands[0]
+            else:
+                # a bare yes to "A or B?" picks nothing: ask again, keep it
+                names = " or ".join(c["title"][:40] for c in cands)
+                out = f"Which one: {names}?"
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=item.get("message_id"),
+                                            path="pending_which")
+                self.store.kv_set("pending_referent", json.dumps(pend))
+                self.store.audit_add("front", "artefact_pending_reasked",
+                                     "reply=" + t[:40])
+                return text, True
+        else:
+            m = _PICK_ORD.search(t)
+            if m and len(t.split()) <= 4 and _ORD[m.group(1).lower()] < len(cands):
+                pick = cands[_ORD[m.group(1).lower()]]
+            else:
+                tw = _words(t)
+                hits = [c for c in cands
+                        if tw and tw & _words(c["title"] + " "
+                                              + os.path.basename(c["path"]))]
+                if len(hits) == 1 and len(t.split()) <= 6:
+                    pick = hits[0]
+        if pick is None:
+            self.store.audit_add("front", "artefact_pending_expired",
+                                 "ask=" + str(pend.get("ask"))[:60]
+                                 + " reply=" + t[:40])
+            return text, False
+        row = None
+        if pick.get("row_id") is not None:
+            try:
+                row = self.store.db.execute(
+                    "SELECT id, title, brief, files, finished, created FROM "
+                    "tasks WHERE id=?", (pick["row_id"],)).fetchone()
+            except Exception:
+                row = None
+        self._forced_pick = {"row": row, "path": pick["path"],
+                             "side": pick.get("side") or "",
+                             "title": pick["title"],
+                             "gone": (pick.get("side") == "his"
+                                      and not os.path.exists(pick["path"]))}
+        self._forced_verb = pend.get("verb")
+        self.store.audit_add("front", "artefact_pending_resolved",
+                             "ask=" + str(pend.get("ask"))[:60]
+                             + " reply=" + t[:40] + " picked="
+                             + os.path.basename(pick["path"])[:40]
+                             + " side=" + str(pick.get("side")))
+        return str(pend.get("ask") or text), False
+
+    def _marking_from(self) -> int:
+        """The assistant row id from which replies are marked at creation.
+
+        Replies before it are unmarked history, where the length heuristic
+        is the only evidence there is. Set once, the first time anything
+        asks (main 12-10)."""
+        try:
+            v = self.store.kv_get("inline_marking_from", "")
+            if v:
+                return int(v)
+            r = self.store.db.execute(
+                "SELECT COALESCE(MAX(id), 0) AS n FROM messages").fetchone()
+            v = int(r["n"] or 0) + 1
+            self.store.kv_set("inline_marking_from", str(v))
+            return v
+        except Exception:
+            return 0
+
+    def _inline_marks(self) -> dict:
+        try:
+            d = json.loads(self.store.kv_get("inline_marks", "{}") or "{}")
+            return d if isinstance(d, dict) else {}
+        except ValueError:
+            return {}
+
+    def _mark_inline(self, ask: str, reply: str) -> None:
+        """Mark the reply just written as an inline artefact when the ask
+        was to produce one (a letter, a note, a draft, a list)."""
+        self._marking_from()
+        m = _PRODUCE_ASK.search(ask or "")
+        if not m or not reply:
+            return
+        try:
+            r = self.store.db.execute(
+                "SELECT id FROM messages WHERE session=? AND role='assistant'"
+                " AND content=? ORDER BY id DESC LIMIT 1",
+                (CHAT_SESSION, reply)).fetchone()
+            if not r:
+                return
+            marks = self._inline_marks()
+            marks[str(r["id"])] = m.group(2).lower()
+            keep = dict(sorted(marks.items(), key=lambda kv: int(kv[0]))[-60:])
+            self.store.kv_set("inline_marks", json.dumps(keep))
+        except Exception:
+            pass
+
+    def _asked_values(self, ask: str, original: str, now=None) -> list:
+        """The new values the ask names: quoted strings, numbers, names
+        after to/as/with, and days. Each is (label, [accepted forms]).
+
+        A value already in the original text is the old value or context,
+        not what the change should introduce, so it is not asserted
+        (main 12-10)."""
+        import datetime as _dt
+        low = (original or "").lower()
+        out = []
+        seen = set()
+
+        def add(label, forms):
+            forms = [f for f in forms if f]
+            if not forms or label.lower() in seen:
+                return
+            if any(f.lower() in low for f in forms):
+                return
+            seen.add(label.lower())
+            out.append((label, forms))
+
+        for q in re.findall(r'"([^"]{1,80})"|\u201c([^\u201d]{1,80})\u201d',
+                            ask or ""):
+            v = q[0] or q[1]
+            add(v, [v])
+        for n in re.findall(r"(?<![\w])\d[\w,.:/-]*", ask or ""):
+            add(n.rstrip(".,"), [n.rstrip(".,")])
+        for nm in re.findall(
+                r"\b(?:to|as|with|from)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)",
+                ask or ""):
+            add(nm, [nm])
+        today = now or _dt.date.today()
+        alow = (ask or "").lower()
+        target = None
+        for i, wd in enumerate(_DAY_NAMES):
+            if re.search(r"\b" + wd + r"\b", alow):
+                gap = (i - today.weekday()) % 7 or 7
+                target = (wd, today + _dt.timedelta(days=gap))
+                break
+        if target is None and re.search(r"\btomorrow\b", alow):
+            target = ("tomorrow", today + _dt.timedelta(days=1))
+        if target is not None:
+            wd, d = target
+            mon = d.strftime("%B")
+            forms = [d.strftime("%A") if wd != "tomorrow" else "",
+                     f"{d.day} {mon}", f"{mon} {d.day}", f"{d.day} {mon[:3]}",
+                     f"{mon[:3]} {d.day}", d.strftime("%d/%m"),
+                     d.strftime("%d-%m"), d.isoformat()]
+            add(wd + " (" + d.isoformat() + ")", forms)
+        return out
+
+    def _inline_artefacts(self) -> list:
+        """Text he was given in a reply, as candidates beside the files.
+
+        The picker only knew file deliveries, so an inline note was
+        invisible to it and "change the date at the top of it" fell through
+        to the model, which pasted a fragment as if it had edited
+        (REG-258, live 12-10). A reply counts when it is a piece of writing:
+        long enough, more than a line, not a question and not a read-back
+        of a file (main 12-10).
+        """
+        try:
+            rows = self.store.db.execute(
+                "SELECT id, content, ts FROM messages WHERE session=? AND "
+                "role='assistant' ORDER BY id DESC LIMIT 20",
+                (CHAT_SESSION,)).fetchall()
+        except Exception:
+            return []
+        out = []
+        marks = self._inline_marks()
+        since = self._marking_from()
+        for r in rows:
+            body = str(r["content"] or "")
+            if not body.strip() or body.rstrip().endswith("?"):
+                continue
+            if _READBACK_HEAD.match(body):
+                continue
+            kind = marks.get(str(r["id"]))
+            if kind:
+                how = "marked at creation: " + kind
+            elif int(r["id"]) < since and not (
+                    len(body) < _INLINE_MIN_CHARS
+                    and body.count("\n") + 1 < _INLINE_MIN_LINES):
+                # unmarked history: the length heuristic is all there is
+                how = "fallback heuristic, unmarked history"
+            else:
+                # written after marking began and not marked: an answer, not
+                # a produced artefact, so it is not a rival
+                continue
+            first = next((l.strip() for l in body.splitlines()
+                          if l.strip()), "")
+            out.append({"row": None, "path": f"inline:{r['id']}",
+                        "side": "inline",
+                        "title": f"the text that starts \"{first[:30]}\"",
+                        "brief": body[:600], "gone": False,
+                        "qualified": how,
+                        "ts": float(r["ts"] or 0)})
+        return out
+
+    def _inline_text(self, path: str) -> str:
+        try:
+            mid = int(str(path).split(":", 1)[1])
+            r = self.store.db.execute(
+                "SELECT content FROM messages WHERE id=? AND session=?"
+                " AND role='assistant'", (mid, CHAT_SESSION)).fetchone()
+            return str(r["content"]) if r else ""
+        except Exception:
+            return ""
+
+    async def _edit_inline(self, text: str, item: dict, edit: dict) -> None:
+        """Change inline text against the stored text, and show the result.
+
+        The referent is text he was given in a reply, so the edit is made
+        against that stored text and the reply carries the changed text.
+        A reply that claims a change must contain it: if the result is
+        empty or identical to the original the turn says no change was
+        made instead of claiming one (REG-258, main 12-10).
+        """
+        mid = item.get("message_id")
+        orig = self._inline_text(edit["path"])
+        new = ""
+        if orig:
+            try:
+                out = await self.llm.chat(
+                    [{"role": "user", "content":
+                      "Here is a text I gave the owner:\n<<<\n" + orig
+                      + "\n>>>\nHe now asks: \"" + text.strip()[:300]
+                      + "\"\nToday is "
+                      + time.strftime("%A %d %B %Y") + ". Make only that "
+                      "change and keep everything else exactly as it is. "
+                      "Reply with the full changed text and nothing else."}],
+                    max_tokens=1500, task="inline_edit")
+                new = (out.get("content") or "").strip()
+            except Exception:
+                new = ""
+        self.store.add_message(CHAT_SESSION, "user", text)
+        missing = []
+        if new and new != orig.strip():
+            lownew = new.lower()
+            for label, forms in self._asked_values(text, orig):
+                if not any(f.lower() in lownew for f in forms):
+                    missing.append(label)
+        if new and new != orig.strip() and not missing:
+            reply = new
+            edit["why"] += ", edited inline against the stored text"
+        elif missing:
+            # the ask named a value and the changed text does not hold it:
+            # that is not a done edit, and it says so (main 12-10)
+            reply = ("I changed the text, but " + ", ".join(
+                f'"{m}"' for m in missing) + " is not in the result, so I "
+                "am not calling it done and nothing has been changed.")
+            edit["why"] += (", inline edit lacked the asked value: "
+                            + ", ".join(missing))
+        else:
+            reply = ("I couldn't make that change to the text, so nothing "
+                     "has changed.")
+            edit["why"] += ", inline edit made no change"
+        self.store.add_message(CHAT_SESSION, "assistant", reply)
+        await self._send_and_record(reply, reply_to=mid, path="inline_edit")
+        self._react_pick(mid, reacts.CHAT)
+        self._record_edit_route(text, edit)
+
+    async def _say_missing(self, target, text, item) -> None:
+        """No file by that name: say so, name an evicted match and any near
+        miss, and stop. A near miss is offered as a question, never picked
+        (main 12-10)."""
+        mid = item.get("message_id")
+        want = target.get("missing") or "that name"
+        out = f"I don't have a file called {want}."
+        ev = self._evicted_match(want)
+        if ev:
+            out += (f" It looks like one he sent that has dropped off my "
+                    f"list ({ev}).")
+        near = [str(c.get("title") or os.path.basename(str(c["path"])))[:40]
+                for c in target.get("candidates") or []]
+        if near:
+            out += " Did you mean " + " or ".join(near) + "?"
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="referent_missing")
+        if near:
+            self._hold_pending(target.get("verb") or "edit", text,
+                               target.get("candidates") or [])
+        self._react_pick(mid, reacts.UNCLEAR)
+        self._record_edit_route(text, target, action="artefact_missing")
+
+    async def _say_gone(self, target, text, item, verb: str) -> None:
+        """Say the file is no longer on disk, and stop there.
+
+        Falling through to the next candidate is how a confident edit lands
+        on a file he did not mean, so this ends the turn (main 12-10).
+        """
+        mid = item.get("message_id")
+        name = os.path.basename(str(target.get("path") or "")) or "that file"
+        out = (f"{name} is no longer on disk, so I can't {verb} it. It was "
+               "there when I saved it and it has been moved or deleted "
+               "since.")
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="referent_gone")
+        self._react_pick(mid, reacts.UNCLEAR)
+        self._record_edit_route(text, target, action="artefact_gone")
+
+    def _read_back_lines(self, path) -> str:
+        """What the file itself says, or "" when it is not text we can read.
+
+        Whole lines, up to 20 of them, and the answer says how many there
+        are: a character cut through a CSV row hands him half a record, which
+        reads as data that is there when it is not. A single line past a sane
+        length is cut and the answer says where. Only the formats this run can
+        read as text; anything else is told plainly that it cannot be read
+        back, never described from its filename (main 12-10).
+        """
+        ext = os.path.splitext(str(path))[1].lower()
+        if ext not in _READ_EXTS:
+            return ""
+        total, shown, more = 0, [], False
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    total += 1
+                    if total <= _READ_LINES:
+                        shown.append(line.rstrip("\n"))
+                    elif total > _READ_COUNT_MAX:
+                        more = True
+                        break
+        except OSError:
+            return ""
+        if not any(l.strip() for l in shown):
+            return ""
+        cut = []
+        for i, line in enumerate(shown):
+            if len(line) > _READ_LINE_CAP:
+                shown[i] = line[:_READ_LINE_CAP] + " [...]"
+                cut.append(i + 1)
+        name = os.path.basename(str(path))
+        if total > _READ_LINES:
+            of = f"more than {_READ_COUNT_MAX}" if more else str(total)
+            head = (f"{name} - the first {_READ_LINES} lines of {of} "
+                    f"(not the whole file):")
+        else:
+            head = f"{name}:"
+        body = "\n".join(shown)
+        if cut:
+            which = ", ".join(str(n) for n in cut)
+            body += (f"\n(line {which} ran past {_READ_LINE_CAP} characters "
+                     "and is cut there)")
+        return head + "\n" + body
+
+    def _record_edit_route(self, ask, edit, action="artefact_edit_route") -> None:
+        """One record row every time the artefact route fires.
+
+        Over-reach should show up as data - the ask, the cue that opened the
+        route, the file chosen and why - instead of as a worker reporting
+        something strange later. The audit row is the durable one; the trace
+        line carries the same facts for the log a live session reads.
+        """
+        row = edit.get("row")
+        fname = os.path.basename(str(edit.get("path") or ""))[:40]
+        detail = ("ask=" + str(ask or "")[:80]
+                  + " cue=" + str(edit.get("cue") or "")
+                  + " file=" + fname
+                  + " side=" + str(edit.get("side") or "")
+                  + (" inline=" + str(edit.get("inline_how"))
+                     if edit.get("inline_how") else "")
+                  + " why=" + str(edit.get("why") or "")
+                  + " of=" + str(row["id"] if row is not None else "")
+                  + " cands=" + str(len(edit.get("candidates") or []))
+                  + " evicted=" + str(self._inbound_evicted())
+                  + " evicted_match=" + (self._evicted_match(str(ask or ""))
+                                         or "none"))
+        try:
+            self.store.audit_add("front", action, detail)
+        except Exception:
+            pass
+        self.trace(action, ask=str(ask or "")[:80],
+                   cue=edit.get("cue"), file=fname, side=edit.get("side"),
+                   why=edit.get("why"),
+                   cands=len(edit.get("candidates") or []))
+
     async def _revise_finished(self, text: str, msg_id: int) -> bool:
         """'make the X comparison include prices' after X finished: rebuild
         that task with the change, on the same topic, as a new revision."""
@@ -6524,6 +7424,17 @@ class Solus:
                     for i in ids:
                         self._pending("del", i)
                     return
+                # a clock question and a standing instruction are answered
+                # by the code itself, so a long turn holding the front is no
+                # reason to queue them: REG-251 held "what time is it now?"
+                # behind an empty job for ninety seconds and never answered
+                # it, and the same turn's rule had been turned into a job
+                _t0 = item.get("text") or ""
+                if (_CLOCK_Q.match(_t0) or _STANDING_RULE.match(_t0)) \
+                        and await self._plain_command(_t0, item):
+                    for i in ids:
+                        self._pending("del", i)
+                    return
                 if await self._quick_lane(item):
                     for i in ids:
                         self._pending("del", i)
@@ -6650,6 +7561,14 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        try:
+            # the boundary for "what was I handed since I last spoke" is the
+            # last user row at the moment the turn opened: the ask this turn
+            # is about to store lands after it, so ids separate them and a
+            # trim difference cannot move the boundary back a turn
+            self._turn_user_row = self.store.last_user_row_id(CHAT_SESSION)
+        except Exception:
+            self._turn_user_row = None
         try:    # newest inbound id: a result for an older ask names its task
             if t and not item.get("callback_id") and item.get("message_id"):
                 self._last_in_mid = int(item["message_id"])
@@ -6860,6 +7779,7 @@ class Solus:
             name = re.sub(r"[^A-Za-z0-9_.-]+", "-",
                           item.get("document_name", "file"))[:80]
             path = self._save_inbound(name, data)
+            self._note_inbound(name, path)
             text = f"{text}\n[he attached {name}, saved at {path}]".strip()
             extracted = docread.extract_text(path)
             if extracted.lstrip().startswith("# Solus memory export"):
@@ -7034,6 +7954,229 @@ class Solus:
 
     async def _plain_command(self, text: str, item: dict) -> bool:
         """Bare words that are commands never reach the model or dedupe."""
+        self._forced_pick = None
+        self._forced_verb = None
+        if isinstance(text, str):
+            text, _done = await self._pending_pick(text, item)
+            if _done:
+                return True
+            try:
+                return await self._plain_command_inner(text, item)
+            finally:
+                self._forced_pick = None
+                self._forced_verb = None
+        return await self._plain_command_inner(text, item)
+
+    async def _plain_command_inner(self, text: str, item: dict) -> bool:
+        if isinstance(text, str) and _CLOCK_Q.match(text):
+            # a clock question needs no model, no tool and no lock, so it
+            # is answered now even while a long turn holds the front
+            # (REG-251: "what time is it now?" waited behind an empty job
+            # for ninety seconds and was never answered)
+            mid = item.get("message_id")
+            out = self._clock_line()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="clock")
+            self.trace("clock_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _STANDING_RULE.match(text):
+            # a standing instruction is a write, not a job: it changes how
+            # every later answer is given, and dispatching it hands the
+            # rule to a worker that can only report on it (REG-251)
+            mid = item.get("message_id")
+            rid = None
+            try:
+                rid = self.store.remember("preference", text,
+                                          source="chat", trust="owner",
+                                          source_message_id=mid)
+            except Exception as e:  # noqa: BLE001
+                self.trace("standing_rule_failed", error=str(e)[:80])
+            if rid:
+                out = ("Noted as a rule, not a job: \"" + _clip(
+                    text.strip(), 160) + "\".")
+            else:
+                out = ("I could not store that as a rule just now, so it is "
+                       "not in effect. Say it again and I will try once "
+                       "more.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="rule")
+            self.trace("standing_rule_stored", id=rid, text=text[:60])
+            return True
+        self._edit_skip = ""
+        _edit = self._edit_target(text) if isinstance(text, str) else None
+        if _edit is None and self._edit_skip:
+            try:
+                self.store.audit_add(
+                    "front", "artefact_edit_route",
+                    "ask=" + str(text)[:80] + " cue="
+                    + self._edit_cue(text) + " side=none route=new task "
+                    "from this ask why=" + self._edit_skip)
+            except Exception:
+                pass
+        if _edit and _edit["kind"] == "missing":
+            _edit["verb"] = "edit"
+            await self._say_missing(_edit, text, item)
+            return True
+        if _edit and _edit["kind"] == "gone":
+            # the file it means is not there any more: say so and stop,
+            # never reach for the next candidate (main 12-10)
+            await self._say_gone(_edit, text, item, "change")
+            return True
+        if _edit and _edit["kind"] == "ask":
+            # a pronoun with more than one delivery to point at: ask which,
+            # never pick one and rewrite the wrong file (main 12-10)
+            mid = item.get("message_id")
+            names = " or ".join(str(c.get("title") or
+                                    os.path.basename(str(c["path"])))[:40]
+                                for c in _edit["candidates"])
+            out = f"Which file should I change: {names}?"
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="edit_which")
+            self._hold_pending("edit", text, _edit["candidates"])
+            self._react_pick(mid, reacts.UNCLEAR)
+            self._record_edit_route(text, _edit)
+            return True
+        if _edit and _edit.get("side") == "inline":
+            await self._edit_inline(text, item, _edit)
+            return True
+        if _edit:
+            # an ask that changes a delivered artefact goes to a worker with
+            # that file's path and the named change, and the front has no
+            # inline path for it at all: if the route fails the turn says so
+            # rather than answering from its own text (main 12-10)
+            _row, _path = _edit["row"], _edit["path"]
+            mid = item.get("message_id")
+            _stem, _ext = os.path.splitext(os.path.basename(str(_path)))
+            _copy = f"{_stem}-revised{_ext}"
+            if not (os.path.isfile(str(_path))
+                    and os.access(str(_path), os.R_OK)):
+                # nothing to copy: say so and stop, never start a worker to
+                # create a file out of the brief
+                out = (f"I can't reach {os.path.basename(str(_path))} to "
+                       "make a changed copy of it, so nothing has been "
+                       "changed.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="edit_copy_failed")
+                self._react_pick(mid, reacts.UNCLEAR)
+                _edit["why"] += ", source not readable"
+                self._record_edit_route(text, _edit)
+                return True
+            brief = ("Your working directory holds a copy of the file to "
+                     "change: " + _copy + "\n"
+                     "Change only this, from the owner: "
+                     + text.strip() + "\n"
+                     "Edit that copy in place. Do not rebuild the document "
+                     "and do not write a new one. Open it, make the named "
+                     "change, save it, and report what changed. Everything "
+                     "else in it stays as it is. If that file is not there, "
+                     "say so and stop: do not create it and do not write a "
+                     "replacement.")
+            _base = (str(_row["title"]) if _row is not None
+                     else os.path.basename(str(_path)))
+            _title = (_base if _base.endswith("(revised)")
+                      else _base[:50] + " (revised)")
+            try:
+                await self.delegate(_title, brief, origin=mid,
+                                    seed=(str(_path), _copy))
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self._react_pick(mid, reacts.work_group(_title))
+                _edit["why"] += ", worked on a copy"
+                self._record_edit_route(text, _edit)
+                await self._send_and_record(
+                    "Working on a changed copy of "
+                    + os.path.basename(str(_path)) + ". The original stays "
+                    "as it is.", reply_to=mid, path="edit_copy_note")
+            except _StageError as e:
+                self.trace("artefact_edit_copy_failed", error=str(e)[:80])
+                out = ("I couldn't copy " + os.path.basename(str(_path))
+                       + " to work on, so nothing has been changed.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="edit_copy_failed")
+                _edit["why"] += ", copy failed"
+                self._record_edit_route(text, _edit)
+            except Exception as e:  # noqa: BLE001
+                self.trace("artefact_edit_failed", error=str(e)[:80])
+                out = ("I could not start that edit just now, so nothing has "
+                       "been changed. Say it again and I will try once more.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="edit_failed")
+            return True
+        _resend = (self._resend_target(text)
+                   if isinstance(text, str) and not _FILE_REQ.search(text)
+                   else None)
+        if _resend and _resend["kind"] == "missing":
+            _resend["verb"] = "resend"
+            await self._say_missing(_resend, text, item)
+            return True
+        if _resend and _resend["kind"] == "gone":
+            await self._say_gone(_resend, text, item, "send")
+            return True
+        if _resend and _resend["kind"] == "ask":
+            # more than one file was handed over since he last spoke: ask,
+            # never re-show a guess (main 12-10)
+            mid = item.get("message_id")
+            names = " or ".join(str(c.get("title") or
+                                    os.path.basename(str(c["path"])))[:40]
+                                for c in _resend["candidates"])
+            out = f"Which file do you mean: {names}?"
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="resend_which")
+            self._hold_pending("resend", text, _resend["candidates"])
+            self._react_pick(mid, reacts.UNCLEAR)
+            self._record_edit_route(text, _resend,
+                                    action="artefact_resend_route")
+            return True
+        if _resend:
+            # a re-show or a read-back, never an edit: no worker is started
+            # (main 12-10)
+            mid = item.get("message_id")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self._react_pick(mid, reacts.CHAT)
+            _path = _resend["path"]
+            _name = os.path.basename(str(_path))
+            if _resend.get("side") == "inline":
+                # the text he was given, shown again from the store
+                _t = self._inline_text(_path)
+                await self._send_and_record(
+                    _t or "I no longer have that text.", reply_to=mid,
+                    path="inline_reshow")
+                _resend["why"] += ", inline text shown again"
+                self._record_edit_route(text, _resend,
+                                        action="artefact_resend_route")
+                return True
+            if _READ_CUE.search(text):
+                _body = self._read_back_lines(_path)
+                if _body:
+                    await self._send_and_record(_body, reply_to=mid,
+                                                path="read_back")
+                    _resend["why"] += ", read back from its own lines"
+                else:
+                    # it cannot read that format back, and it says so rather
+                    # than describing contents it never read
+                    _ext = (os.path.splitext(str(_path))[1].lower()
+                            or "that format")
+                    out = (f"I can't read {_ext} back as text, so I can't "
+                           f"tell you what it says. Here is {_name} again.")
+                    await self._send_and_record(out, reply_to=mid,
+                                                path="read_back_unsupported")
+                    await self._deliver_files([_path], mid)
+                    _resend["why"] += ", cannot read that format, re-sent"
+            else:
+                await self._deliver_files([_path], mid)
+                _resend["why"] += ", re-sent"
+            self._record_edit_route(text, _resend,
+                                    action="artefact_resend_route")
+            return True
         _pm = _PLAN_STMT.match(text or "") if isinstance(text, str) else None
         if _pm:
             # "i fly to delhi on monday" is a statement, always: it is
@@ -7050,7 +8193,7 @@ class Solus:
                 out = "Noted - " + line + "." + (self._day_note or "")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
+                await self._send_and_record(out, reply_to=mid)
                 self.trace("plan_statement_plain", text=line[:60])
                 return True
         if isinstance(text, str):
@@ -7076,7 +8219,7 @@ class Solus:
                         f"{host} loaded but had no readable text.")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
+                await self._send_and_record(out, reply_to=mid)
                 self.trace("open_url_plain", url=url[:80],
                            ok=not page.startswith(("error", "BLOCKED")))
                 return True
@@ -7087,7 +8230,7 @@ class Solus:
                 out = self._local_file_answer(_lf, text)
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
+                await self._send_and_record(out, reply_to=mid)
                 self.trace("local_file_read", name=_lf[:60])
                 return True
         if isinstance(text, str) and _DAY_QUESTION.match(text or ""):
@@ -7109,7 +8252,7 @@ class Solus:
                     mid = item.get("message_id")
                     self.store.add_message(CHAT_SESSION, "user", text)
                     self.store.add_message(CHAT_SESSION, "assistant", out)
-                    await self.tg.send(out, reply_to=mid)
+                    await self._send_and_record(out, reply_to=mid)
                     self.trace("day_question_plain", found=bool(row),
                                subj=_subj[:40])
                     return True
@@ -7135,7 +8278,8 @@ class Solus:
                    "get the flights.")
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
-            await self.tg.send(out, reply_to=mid)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="no_origin")
             self.__dict__["_origin_asked_at"] = time.time()
             self.trace("no_origin_plain_ask", again=_again,
                        text=text[:60])
@@ -7150,7 +8294,8 @@ class Solus:
             out = _book_order_line(text)
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", out)
-            await self.tg.send(out, reply_to=mid)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="book_order")
             self.trace("book_order_ask", text=out[:60])
             return True
         if isinstance(text, str) and _MOVE_DAY.search(text):
@@ -7161,7 +8306,7 @@ class Solus:
                 out = ("Noted - " + line + "." + (self._day_note or ""))
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
-                await self.tg.send(out, reply_to=mid)
+                await self._send_and_record(out, reply_to=mid)
                 self.trace("move_day_plain", text=line[:60])
                 return True
         if _UNDO_PLAIN.match(text):
@@ -7171,7 +8316,7 @@ class Solus:
                 else "Nothing recent to undo."
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("undo_plain", kind=(act or {}).get("kind", ""))
             return True
         _pend = self.store.kv_get("pending_destructive", "")
@@ -7189,7 +8334,7 @@ class Solus:
                 if yes:
                     line = "Okay - starting. I'll tell you what it removed."
                     self.store.add_message(CHAT_SESSION, "assistant", line)
-                    await self.tg.send(line, reply_to=mid)
+                    await self._send_and_record(line, reply_to=mid)
                     await self.delegate(
                         _clean_title(_title_from(_pd.get("text", ""))),
                         "He has just confirmed this destructive request in "
@@ -7202,7 +8347,7 @@ class Solus:
                 else:
                     line = "Okay - I've left everything as it is."
                     self.store.add_message(CHAT_SESSION, "assistant", line)
-                    await self.tg.send(line, reply_to=mid)
+                    await self._send_and_record(line, reply_to=mid)
                 return True
             if not fresh or not (yes or _NO_PLAIN.match(text)):
                 self.store.kv_set("pending_destructive", "")
@@ -7214,7 +8359,7 @@ class Solus:
             line = self._what_i_did()
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("what_did_plain")
             return True
         if _REC_BROAD.search(text) and not _LIVE_FACT.search(text) \
@@ -7230,7 +8375,7 @@ class Solus:
                 mid = item.get("message_id")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", direct)
-                await self.tg.send(direct, reply_to=mid)
+                await self._send_and_record(direct, reply_to=mid)
                 self.trace("compare_direct")
                 return True
         mtz = _TZ_ASK.search(text)
@@ -7258,7 +8403,7 @@ class Solus:
                 mid = item.get("message_id")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 self.trace("time_in_zone", place=place)
                 return True
         mdes = _DESTRUCT_ASK.search(text)
@@ -7280,7 +8425,7 @@ class Solus:
                         "(say, old downloads) and I'll clear that instead.")
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 self.trace("destructive_refused", what=what[:40])
                 return True
             self.store.kv_set("pending_destructive", json.dumps(
@@ -7289,7 +8434,7 @@ class Solus:
                     "undone. Reply yes to go ahead, or no to leave it.")
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("destructive_confirm", what=what[:40])
             return True
         if _BUY_ASK.search(text) and not item.get("document_file_id"):
@@ -7304,7 +8449,7 @@ class Solus:
                     "charged.")
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("purchase_needs_approval")
             return True
         if _FOLLOWUP_PLAIN.match(text) and not _URL_RE.search(text):
@@ -7326,7 +8471,7 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "user", text)
                 line = "Getting the gist of it - I'll report back."
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 try:
                     await self.delegate(
                         "gist of the link he sent",
@@ -7355,7 +8500,7 @@ class Solus:
                 re.sub(r"^https?://(?:www\.)?", "", link), 60)
             self.store.add_message(CHAT_SESSION, "user", text)
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             self.trace("link_saved", url=link[:60])
             return True
         if (_REC_ASK.search(text)
@@ -7383,7 +8528,7 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "user", text)
             line = "Checking which one is best - one pick, coming up."
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self.tg.send(line, reply_to=mid)
+            await self._send_and_record(line, reply_to=mid)
             try:
                 await self.delegate(_clean_title(_title_from(text)), brief,
                                     origin=mid)
@@ -7449,7 +8594,7 @@ class Solus:
                         line = f"Done - it now reads: {newtext}."
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 self.trace("note_edited", kw=kw[:30])
                 return True
             # no note holds that word: fall through to the model, which
@@ -7532,7 +8677,7 @@ class Solus:
                     self.trace("reminder_moved", desc=desc[:30])
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self.tg.send(line, reply_to=mid)
+                await self._send_and_record(line, reply_to=mid)
                 return True
             # nothing matches: fall through, the model asks which one
             self.trace("reminder_move_none", desc=desc[:30],
@@ -7547,11 +8692,11 @@ class Solus:
             self.store.kv_set("dropped_turn", "")
             dtext = dropped.get("text")
             if not isinstance(dtext, str) or not dtext.strip():
-                await self.tg.send("Nothing dropped to retry.")
+                await self._send_and_record("Nothing dropped to retry.")
                 return True
             _dt_show = re.sub(r"^\[\d+ messages, (?:handle each|one thought)\]\n",
                               "", dtext)
-            await self.tg.send("Retrying: " + _clip(_dt_show, 80))
+            await self._send_and_record("Retrying: " + _clip(_dt_show, 80))
             self._spawn(self._front_turn(dtext, dropped.get("photo_id"),
                                          dropped.get("message_id"),
                                          _queue=False))
@@ -7584,7 +8729,7 @@ class Solus:
                 bits.append("Watching: " + "; ".join(
                     f"{w['url']} every {w['every_seconds'] // 60}min"
                     for w in watches))
-            await self.tg.send(". ".join(bits) + "." if bits
+            await self._send_and_record(". ".join(bits) + "." if bits
                                else "Nothing is running.")
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
@@ -7638,7 +8783,7 @@ class Solus:
                                             _clip(w["url"], 50)
                                             for w in live)
                                         + ". Which one?")
-                                await self.tg.send(line, reply_to=mid)
+                                await self._send_and_record(line, reply_to=mid)
                                 return True
                         if wh:
                             for w in wh:
@@ -7650,7 +8795,7 @@ class Solus:
                                                    text)
                             self.store.add_message(CHAT_SESSION,
                                                    "assistant", line)
-                            await self.tg.send(line, reply_to=mid)
+                            await self._send_and_record(line, reply_to=mid)
                             self.trace("watch_stopped_by_words", n=len(wh))
                             return True
                         if subj & _APPOINTMENT_WORDS:
@@ -7666,9 +8811,9 @@ class Solus:
                                                    text)
                             self.store.add_message(CHAT_SESSION,
                                                    "assistant", line)
-                            await self.tg.send(line, reply_to=mid)
+                            await self._send_and_record(line, reply_to=mid)
                             return True
-                        await self.tg.send("Nothing running for that.")
+                        await self._send_and_record("Nothing running for that.")
                         return True
             elif everything:
                 targets = list(running)
@@ -7685,7 +8830,7 @@ class Solus:
                             + ". Stop which?")
                     self.store.add_message(CHAT_SESSION, "user", text)
                     self.store.add_message(CHAT_SESSION, "assistant", line)
-                    await self.tg.send(line, reply_to=mid)
+                    await self._send_and_record(line, reply_to=mid)
                     return True
                 # a bare stop refers to the newest thing asked
                 if pend_ids:
@@ -7716,7 +8861,7 @@ class Solus:
                     q.cancel()
                     dropped += 1
             if not targets and not dropped:
-                await self.tg.send("Nothing is running.")
+                await self._send_and_record("Nothing is running.")
                 return True
             self._pending("clear")
             names = [_clip(t["title"], 50) for t in targets]
@@ -7728,7 +8873,7 @@ class Solus:
                     if t not in targets]
             if names and keep_words and kept:
                 msg += " Still running: " + "; ".join(kept) + "."
-            await self.tg.send(msg)
+            await self._send_and_record(msg)
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
         return False
@@ -9344,6 +10489,8 @@ class Solus:
                          "Say it once more and I'll run it.")
             if reply:
                 self.store.add_message(CHAT_SESSION, "assistant", reply)
+                if not delegated:
+                    self._mark_inline(text, reply)
             self._decor(self._roll_summary())
             if reply:
                 if reply_to:
@@ -9365,10 +10512,13 @@ class Solus:
             # the decision, recorded where a live run can read it: the
             # dogfood lane could only infer the marker from the emoji, and
             # an inference is not evidence that the read happened (12-10)
-            _ask_reacted = bool(asked and reply.strip().endswith("?"))
-            self.trace("ask_marker", msg=reply_to, found=bool(asked),
-                       question=bool(reply.strip().endswith("?")),
-                       reacted=_ask_reacted)
+            # a question that offers to take an action is not a question
+            # about what he meant, so it never earns the unclear reaction -
+            # the marker alone cannot tell the two apart, because a marked
+            # offer ends in a question mark like any other (BC-20, the
+            # "never an offer" half of the criterion)
+            _ask_reacted = self._record_ask(reply, reply_to, "front",
+                                            asked=asked)
             if _ask_reacted:
                 self._react_pick(reply_to, reacts.UNCLEAR)
             elif not delegated and reply_to and reply_to not in getattr(
@@ -9946,6 +11096,56 @@ class Solus:
         r"(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?,?\s+\d{4}"
         r"|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})")
 
+    # ---------- a count over material the run does not hold ----------
+    _COUNT_UNITS = {"flights", "flight", "rows", "row", "options", "option",
+                    "results", "result", "entries", "entry", "routes",
+                    "route"}
+
+    def _held_counts(self) -> dict:
+        """The numbers this turn's record actually holds.
+
+        Every one of the three comes through the guard record, so a guard
+        judging a delivered answer reads that answer's evidence rather
+        than whatever the front turn happened to hold (main 12-10: a guard
+        that only runs on the front turn misses most of his asks)."""
+        return {"rows": len(self._turn_rows() or []),
+                "pages": len(self._guard_urls()),
+                "results": self._guard_results()}
+
+    def _back_unearned_counts(self, reply: str) -> str:
+        """A count is a claim about the run's own record, so it is either
+        read off that record or not stated (main 12-10: no claim may exceed
+        the evidence the run holds). "All six" over five rows is the same
+        failure as a fare with no page behind it, one level up.
+
+        A count about the world rather than the run - the metro's three
+        lines, a two-hour drive - is left alone: the record has nothing to
+        say about it either way."""
+        # a count about work a task is doing is the task's to earn, not
+        # the front turn's to check against a record it does not hold
+        if not reply or self._guard_work_went_to_a_task():
+            return reply
+        held = self._held_counts()
+        kept, gone = [], []
+        for sent in lookup.split_sentences(reply):
+            if lookup.count_earned(sent, held):
+                kept.append(sent)
+                continue
+            unit = lookup.count_subject(sent)
+            about_run = (lookup.points_at_run(sent)
+                         or (held.get("rows") and unit in self._COUNT_UNITS))
+            if not about_run:
+                kept.append(sent)          # a count about the world
+                continue
+            gone.append(sent)
+        if not gone:
+            return reply
+        subject = lookup.count_subject(gone[0])
+        self.trace("count_unearned_withdrawn", n=len(gone), subject=subject,
+                   held=held, text=gone[0][:80])
+        line = lookup.count_line(subject, held)
+        return " ".join([x for x in kept if x.strip()] + [line]).strip()
+
     def _back_expired_offers(self, reply: str) -> str:
         """An offer whose own end date is before today is not an offer
         (dogfood 12-09: "Valid till 1 Dec 2026" said as current on 9 Dec)."""
@@ -10478,10 +11678,19 @@ class Solus:
             return reply
         if not _CHECK_BACK.search(reply):
             return reply
-        if getattr(self, "_delegated_this_turn", False):
-            return reply        # a running task is the follow-up
+        if self._guard_work_went_to_a_task():
+            return reply        # the task is the follow-up
         try:
-            if self.store.running_tasks():
+            # "is a task running" is the wrong question on a delivery: the
+            # task being delivered is still marked running, so it answers
+            # about itself and a promise goes out with nothing behind it.
+            # The question is whether some other task will follow up.
+            mine = self._guard_answering_for()
+            running = self.store.running_tasks()
+            if mine is not None:
+                running = [t for t in running
+                           if str(t["id"]) != str(mine)]
+            if running:
                 return reply
         except Exception:
             pass
@@ -10510,6 +11719,120 @@ class Solus:
                 "time and I'll set it.")
         self.trace("check_back_unbacked", text=text[:60])
         return (out + " " + line).strip() if out else line
+
+    async def _send_and_record(self, text, reply_to=None,
+                              path: str = "code_composed", **kw):
+        """Send a composed reply, and record it when it asks him something.
+
+        Every branch of the plain-command path sends its own line, and the
+        ones that ask a question were the blind spot: a question the code
+        composed reached him with nothing in the log, so a lane counting
+        asks could not see most of them. One funnel rather than a recorder
+        at each branch, because a branch added later would otherwise be
+        silent again (main 12-10).
+        """
+        try:
+            if "?" in str(text or ""):
+                self._record_ask(text, reply_to, path, asked=False,
+                                 reacted=False)
+        except Exception:
+            pass
+        return await self.tg.send(text, reply_to=reply_to, **kw)
+
+    def _time_rule(self) -> dict:
+        """The owner's stored time-format rule, read before the clock line.
+
+        An answer that ignores a rule stored in the same session is the
+        fault this register keeps finding one layer down: he sets the
+        format, asks the time to check it took, and gets the old format
+        while the reply says the rule was noted. So the clock line reads
+        the rule first (REG-251, main 12-10).
+        """
+        want = {"hour24": True, "weekday": True, "date": True,
+                "unsupported": []}
+        try:
+            rows = self.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL "
+                "AND kind IN ('preference','fact') ORDER BY id DESC "
+                "LIMIT 50").fetchall()
+        except Exception:
+            return want
+        for r in rows:
+            t = str(r["text"] or "").lower()
+            if not re.search(r"\b(?:times?|clock|am or pm|am/pm|24-hour|"
+                             r"12-hour|hour format|seconds|weekday)\b", t):
+                continue
+            if re.search(r"\b24[- ]hour\b|\bno am or pm\b|"
+                         r"\bnever am or pm\b|\bwithout am", t):
+                want["hour24"] = True
+            if re.search(r"\b12[- ]hour\b|\bam and pm\b|\bam/pm\b|"
+                         r"\bwith am", t):
+                want["hour24"] = False
+            if re.search(r"\bno (?:the )?(?:day|weekday|date)\b|"
+                         r"\bwithout (?:the )?(?:day|weekday|date)\b", t):
+                want["weekday"] = False
+                want["date"] = False
+            if re.search(r"\bno (?:the )?date\b", t):
+                want["date"] = False
+            if re.search(r"\bseconds\b", t) and "no seconds" not in t:
+                want["unsupported"].append("seconds")
+            m = re.search(r"\b(\d+)[- ]hour\b", t)
+            if m and m.group(1) not in ("12", "24"):
+                want["unsupported"].append(m.group(1) + "-hour")
+        return want
+
+    def _clock_line(self) -> str:
+        """The clock, in the format his own rule asks for."""
+        rule = self._time_rule()
+        now = self._local_now()
+        hm = (now.strftime("%H:%M") if rule["hour24"]
+              else now.strftime("%-I:%M %p"))
+        when = []
+        if rule["weekday"]:
+            when.append(now.strftime("%A %-d %B %Y"))
+        elif rule["date"]:
+            when.append(now.strftime("%-d %B %Y"))
+        out = "It's " + " on ".join([hm] + when) + "."
+        if rule["unsupported"]:
+            # the format cannot be honoured: say so in the same breath
+            # rather than answering in a shape he just overruled
+            out += (" I cannot do the " + " or ".join(rule["unsupported"])
+                    + " part of your time rule, so this line does not "
+                    "honour it.")
+        return out
+
+    def _record_ask(self, reply, reply_to, path: str, *, asked=None,
+                    reacted=None) -> bool:
+        """Every turn that asks something records it, and the record says
+        which rule chose the emoji.
+
+        Two questions had been answered as one: whether the reply asked him
+        something, and what the turn did about it. The first is a fact about
+        the text and belongs on every path that can ask - the front turn's
+        answer, a code-composed question, a task-starting reply, a delivered
+        answer - because a lane measuring it must not be blind on most of
+        his asks. The second is a fact about the path: a turn that starts a
+        task gets the taking-a-look reaction because that is what happened,
+        and a chat answer that was unclear gets the unclear one. So the
+        caller passes what it chose, and the record names the path that
+        chose it rather than leaving the emoji to be inferred (main 12-10).
+        """
+        body = str(reply or "")
+        # `question` is the marker rule's own fact - the reply ends on a
+        # question - while `asks` is the plain one a lane needs: does this
+        # reply ask him anything at all. A code-composed question puts the
+        # question first and a sentence after it, so the two disagree there
+        # and both are worth having (main 12-10)
+        question = body.strip().endswith("?")
+        asks = "?" in body
+        offer = bool(_OFFER_QUESTION.search(body))
+        found = bool(asked)
+        if reacted is None:
+            reacted = bool(found and question and not offer)
+        self.trace("ask_marker", msg=reply_to, found=found,
+                   question=question, asks=asks, offer=offer,
+                   reacted=bool(reacted), path=path)
+        return bool(reacted)
 
     async def _front_loop_raw(self, user_content, needs_vision: bool) -> str:
         msgs = self._front_messages(user_content)
@@ -11353,7 +12676,8 @@ class Solus:
                        max_steps: int | None = None,
                        timeout: float | None = None,
                        toolsets=None,
-                       model: str | None = None) -> int:
+                       model: str | None = None,
+                       seed=None) -> int:
         """origin is the owner's message this task answers; schedule and
         watch tasks have none, so they never quote a stale message.
         One message makes one task: a second delegate call for the same
@@ -11423,9 +12747,93 @@ class Solus:
             # worse than the duplicate it would prevent
             self.__dict__.setdefault("_origin_ask", {})[origin] = title
         self.trace("task_origin", id=task_id, origin=origin)
+        if seed is not None:
+            # a file the worker must change is copied into the worker's own
+            # scratch before it starts: isolation denies a write to another
+            # worker's scratch and is not loosened for this (main 12-10)
+            try:
+                self._stage_copy(task_id, seed[0], seed[1])
+            except Exception as e:  # noqa: BLE001
+                try:
+                    self.store.task_finish(task_id, "cancelled",
+                                           "could not stage the file", [])
+                except Exception:
+                    pass
+                raise _StageError(str(e)) from e
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
         return task_id
+
+    @staticmethod
+    def _sha(path: str) -> str:
+        import hashlib
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def _stage_copy(self, task_id: int, src: str, dest_name: str) -> None:
+        """Copy src into the new task's own scratch, and record the hashes.
+
+        The source is never touched. The record carries source, destination
+        and the hash before and after the copy, so a later check can say
+        whether the source moved and whether the delivered file differs
+        (main 12-10)."""
+        import shutil
+        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        os.makedirs(scratch, exist_ok=True)
+        dst = os.path.join(scratch, dest_name)
+        before = self._sha(src)
+        shutil.copyfile(src, dst)
+        after = self._sha(dst)
+        if before != after:
+            raise OSError("the copy does not match its source")
+        self.store.kv_set(f"edit_copy:{task_id}", json.dumps(
+            {"src": src, "src_hash": before, "dst": dst,
+             "dst_hash": after}))
+        self.store.audit_add(
+            "front", "artefact_edit_copy",
+            f"src={src} dst={dst} src_hash={before[:16]} "
+            f"copy_hash={after[:16]} task={task_id}")
+
+    def _audit_edit_result(self, res: dict) -> str:
+        """When a copied-for-edit task delivers: did the file change, and
+        is the source as it was. Returns a line to tell him when the copy
+        came back identical, else ''."""
+        tid = res.get("task_id")
+        try:
+            rec = json.loads(self.store.kv_get(f"edit_copy:{tid}", "") or "null")
+        except ValueError:
+            rec = None
+        if not isinstance(rec, dict):
+            return ""
+        name = os.path.basename(rec["dst"])
+        got = next((f for f in (res.get("files") or [])
+                    if os.path.basename(str(f)) == name
+                    and os.path.exists(str(f))), None)
+        if got is None and os.path.exists(rec["dst"]):
+            got = rec["dst"]
+        try:
+            after = self._sha(got) if got else ""
+            src_now = self._sha(rec["src"]) if os.path.exists(
+                rec["src"]) else ""
+        except OSError:
+            after, src_now = "", ""
+        changed = bool(after) and after != rec["dst_hash"]
+        self.store.audit_add(
+            "front", "artefact_edit_result",
+            f"src={rec['src']} src_unchanged="
+            f"{src_now == rec['src_hash']} copy_hash_before="
+            f"{rec['dst_hash'][:16]} copy_hash_after={after[:16]} "
+            f"changed={changed} task={tid}")
+        if after and not changed:
+            return ("The copy came back identical to the original, so no "
+                    "change was made.")
+        if not after:
+            return ("The changed copy did not come back, so nothing was "
+                    "changed.")
+        return ""
 
     async def _delegate_group(self, args: dict) -> str:
         """Benchmark B4: 2-6 sibling tasks on one goal, sharing a kv
@@ -13109,6 +14517,15 @@ class Solus:
                     self.store.kv_get(f"doc_rows:{task_id}") or "[]"))
             except Exception:
                 _has_rows = False
+            # one verdict per row: whatever branch set the status, the
+            # report's own STATUS line is bookkeeping and comes out of the
+            # stored text, and it can only lower the verdict (REG-254)
+            status, text, _declared = _one_verdict(status, text)
+            if _declared and _declared != status:
+                self.trace("verdict_reconciled", id=task_id,
+                           declared=_declared, stored=status)
+            if status == "blocked" and _declared == "blocked":
+                _, text = self._blocked_worker_result(task_id, ctx, text)
             # REG-246: the run talking about itself is not the answer
             try:
                 # the worker's own STATUS line is not part of what he reads
@@ -14291,6 +15708,29 @@ _CLAIM_CANCEL = re.compile(
 _LIMIT_CONTEXT = lookup._LIVE_CUE
 
 
+# the shapes that make a question an offer to act rather than a request
+# for something only he can supply: "Want me to check the fares?", "Shall I
+# book it?", "Say the word and I'll try it again."
+# a clock question and a standing instruction are both answered in code:
+# neither is work to dispatch, and a running job is no reason to withhold
+# either of them (REG-251)
+_CLOCK_Q = re.compile(
+    r"(?i)^\s*(?:what(?:'s| is) the time(?: now)?|what time is it(?: now)?|"
+    r"what(?:'s| is) the date(?: today)?|what day is it(?: today)?|"
+    r"what(?:'s| is) today(?:'s date)?)\s*\??\s*$")
+
+_STANDING_RULE = re.compile(
+    r"(?i)^\s*(?:from now on|going forward|from here on|henceforth|"
+    r"always\s+(?:give|use|say|answer|reply|send|write|call|put|keep|show|"
+    r"tell)\b|never\s+(?:give|use|say|answer|reply|send|write|call|put|"
+    r"keep|show|tell)\b|don'?t ever\s+\w+)")
+
+_OFFER_QUESTION = re.compile(
+    r"(?i)(?:\bwant me to\b|\bshall i\b|\bshould i\b|"
+    r"\bwould you like me to\b|\bdo you want me to\b|\bsay the word\b|"
+    r"\blet me know if you(?:'d| would)? (?:like|want)\b|"
+    r"\bif you(?:'d| would)? like,? i(?:'ll| can| could)\b)")
+
 _CHECK_BACK = re.compile(
     r"\b(?:i'?ll|i will|i'?m going to)\s+(?:check back|check in|"
     r"follow up|get back to you|ping you|nudge you|come back to you)\b",
@@ -15318,7 +16758,76 @@ def _caveat(text: str) -> str:
     return f"I couldn't {rest}" if rest else ""
 
 
+_EDIT_CUE = re.compile(
+    r"(?i)\b(change|edit|revise|redo|fix|update|adjust|correct|tweak|"
+    r"reword|rewrite|rename|replace|remove|delete|drop|add|append|insert|"
+    r"include|shorten|lengthen|trim|expand|cut|swap|reorder|reformat|"
+    r"restyle|soften|tighten|clarify|make|turn)\b")
+
+
 _CHANGE_CUE = re.compile(r"\b(include|including|add|adding)\b", re.I)
+
+# deliveries that landed this close together, with nothing in the ask to
+# tell them apart, are what a pronoun cannot choose between
+_EDIT_TOGETHER_S = 900
+
+# a held which-file offer is good for this long: a "yes" hours later must
+# not resolve to a file he has forgotten being offered
+_PENDING_TTL_S = 1800
+
+
+class _StageError(Exception):
+    """A file could not be copied into the new worker's scratch."""
+
+# an ask that PRODUCES something he keeps: the reply to it is an inline
+# artefact, marked when the front writes it, so a long explanation is never
+# mistaken for one (main 12-10)
+_PRODUCE_ASK = re.compile(
+    r"(?i)\b(write|draft|compose|make|give me|put together|prepare|create|"
+    r"generate|word)\b[^\n]{0,60}?\b(letter|note|e-?mail|message|draft|list|"
+    r"poem|speech|template|post|bio|reply|caption|script|checklist|"
+    r"invitation|announcement|cover letter|text)\b")
+_DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday",
+              "saturday", "sunday")
+
+# "it", "that": the ask points at something, so one shared common word
+# ("date") is not enough to say what
+_PRONOUN_REF = re.compile(r"(?i)\b(it|that|this|these|those)\b")
+
+# text he was given inline in a reply counts as an artefact when it is long
+# enough to be a piece of writing rather than a one-line answer
+_INLINE_MIN_CHARS = 150
+_INLINE_MIN_LINES = 3
+_READBACK_HEAD = re.compile(r"^\S+\.(?:txt|md|csv|json)(?: - [^\n]*)?:\n")
+
+# the reply that picks an offered file: a bare yes, "that one", an ordinal
+_PICK_THAT = re.compile(
+    r"(?i)^\s*(yes|yeah|yep|yup|ok(ay)?|sure|that one|the one|this one|"
+    r"that'?s it|that file|haan|ha)[.! ]*$")
+_PICK_ORD = re.compile(
+    r"(?i)\b(?:the )?(first|1st|one|second|2nd|two|third|3rd|three)\b")
+_ORD = {"first": 0, "1st": 0, "one": 0, "second": 1, "2nd": 1, "two": 1,
+        "third": 2, "3rd": 2, "three": 2}
+
+# what he says when he wants the last delivery shown again rather than
+# changed: the verb goes in the record, the boundary does the picking
+# what he says when he wants the file read back rather than shown again.
+# Only these formats can be read as text at all; anything else is told so
+# plainly instead of being described from its name (main 12-10)
+_READ_CUE = re.compile(
+    r"(?i)\b(read|reread|re-read|what did it say|what does it say|"
+    r"what did that say|what'?s in it|what is in it)\b")
+_READ_EXTS = (".txt", ".md", ".csv", ".json")
+# a read-back gives whole lines, never a character cut through a record:
+# half a CSV row reads as data that is there when it is not
+_READ_LINES = 20
+_READ_LINE_CAP = 400        # one absurdly long line gets cut, and it says so
+_READ_COUNT_MAX = 200000    # stop counting a huge file and say "more than"
+
+_RESEND_CUE = re.compile(
+    r"(?i)\b(send|resend|re-send|again|open|show|display|read|reread|"
+    r"re-read|pull up|bring up|what did it say|what does it say|"
+    r"what did that say)\b")
 
 
 def _origin_ok(cur: str, row) -> bool:
@@ -17066,6 +18575,26 @@ def _split_status(text: str) -> tuple[str | None, str]:
             m.group(2) or ""):
         declared = "partial"
     return declared, (text[:m.start()] + text[m.end():]).strip()
+
+
+def _one_verdict(status: str, text: str) -> tuple:
+    """One verdict per task row, and the STATUS line never ships.
+
+    A worker's report ends with a STATUS line, which is bookkeeping for the
+    pipeline rather than a second verdict beside the stored status. A row
+    held both "STATUS: DONE" and "Couldn't finish: it ran out of steps" at
+    once, and the front quoted the done-claim to him as the run's last note
+    (REG-254). So the line always comes out of the text, and the report can
+    only lower the stored verdict, never raise it: a run that stopped early
+    is not done because its own closing words say so. Returns (status,
+    text, declared).
+    """
+    declared, rest = _split_status(text)
+    if declared is None:
+        return status, text, None
+    if declared == "blocked" and status == "done":
+        status = "blocked"
+    return status, rest, declared
 
 
 # the preposition and its place are on one line: \s spans newlines, so the
@@ -18838,6 +20367,35 @@ _KIND_EVIDENCE = (
      re.compile(r"(?i)\b\d+\s*(?:h|hr|hrs|hours?)\b\s*\d*\s*"
                 r"(?:m|min|mins|minutes)?")),
 )
+
+
+# a sentence about a page names one of these, or names a host
+_PAGE_WORD = re.compile(r"(?i)\b(?:page|pages|site|sites|website|listing|"
+                        r"search results?|the source|their site)\b")
+_HOST = re.compile(r"(?i)\b((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+                   r"(?:co\.in|com|org|net|in|io|gov|edu|app|ai|info|"
+                   r"travel|co))(?![a-z0-9-])")
+# a filename is not a host: "report.pdf" is a file this run made, not a page
+# it read, so it never makes a sentence a claim about a page
+_FILE_SUFFIX = {"pdf", "csv", "json", "txt", "md", "docx", "xlsx", "py",
+                "html", "yml", "yaml", "png", "jpg", "jpeg", "zip", "sh"}
+
+
+def _named_host(text: str) -> str:
+    """The host a sentence names, lowercased, or ""."""
+    for m in _HOST.finditer(str(text or "")):
+        host = m.group(1).lower()
+        if host.rsplit(".", 1)[-1] in _FILE_SUFFIX:
+            continue
+        return host
+    return ""
+
+
+def _host_of(url: str) -> str:
+    """The host of a url, lowercased, without scheme, port or www."""
+    host = str(url or "").split("//", 1)[-1].split("/")[0].lower()
+    host = host.split(":")[0]
+    return host[4:] if host.startswith("www.") else host
 
 
 def _line_at(body: str, pos: int, span: int = 140) -> str:

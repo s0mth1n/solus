@@ -2801,11 +2801,14 @@ def _page_claim_sentence(ctx, acc) -> str:
             said += (f" and the document carries {giving}: {n_rej} refused "
                      "by the row checks.")
         elif n_rej:
+            # the subject he reads is me: "the run chose the rest" is the
+            # machinery talking about itself, which is the one thing this
+            # sentence is not allowed to do (REG-475)
             said += (f" and the document carries {giving}: {n_rej} refused "
-                     "by the row checks, and the run chose the rest.")
+                     "by the row checks, and I kept the rest.")
         else:
             said += (f" and the document carries {giving} of them, the rows "
-                     "the run chose.")
+                     "I kept.")
     parts.append(said)
     out = " ".join(parts)
     from .rows import register_ok

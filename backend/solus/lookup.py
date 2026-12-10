@@ -34,6 +34,17 @@ from dataclasses import dataclass
 # value at all whatever words it uses.
 
 
+# Where a stored copy came from. REG-189 showed the conflation on a price: his
+# own words and a page's words became one stored value, and whichever the
+# composer needed, it got. The same is true of a date, an address, a contact
+# and a figure, so the origin is part of the value rather than a detail about
+# it, and each class names the origins that may fill it.
+HIS_WORD = "his-word"          # he told us: his record
+PAGE = "page"                  # a page this app read: a provider's word
+OUR_STORE = "our-store"        # something this app did or recorded itself
+ORIGINS = (HIS_WORD, PAGE, OUR_STORE)
+
+
 @dataclass(frozen=True)
 class LookupClass:
     code: str
@@ -43,6 +54,10 @@ class LookupClass:
     retrieve: str          # web | store | none | once
     states: tuple          # the states a reply may use for this class
     need: str              # what it would take to know (the unknown state)
+    # which origins a stored copy may have to answer for this class. A page
+    # never answers his record and his words never answer our own state,
+    # whatever the band says
+    fills: tuple = ()
     # whether the unknown state is "I have not checked" (L, U) or "no record
     # of that" (R, O): only the first is a not-checked sentence
     not_checked: bool = False
@@ -54,18 +69,19 @@ CLASSES = {c.code: c for c in (
         "a provider, a market or an office holder",
         "a clock and a decision by its owner, with no notice to us",
         "web", ("verified", "dated", "quoted", "unknown"),
-        "a live page that carries it", not_checked=True),
+        "a live page that carries it", fills=(PAGE, OUR_STORE),
+        not_checked=True),
     LookupClass(
         "R", "his own record", "him",
         "only when he tells us", "store", ("dated", "unknown"),
-        "the message where he said it"),
+        "the message where he said it", fills=(HIS_WORD, OUR_STORE)),
     LookupClass(
         "S", "stable", "nobody", "nothing", "none", ("plain",),
         "nothing - there is nothing to look up"),
     LookupClass(
         "O", "our own state", "our own store",
         "when we do something", "store", ("dated", "unknown"),
-        "a record of it in our own store"),
+        "a record of it in our own store", fills=(OUR_STORE,)),
     LookupClass(
         "U", "unretrievable",
         "someone who does not publish it to us",
@@ -123,10 +139,16 @@ DATED_STATE = "dated"            # the value and when it was learned
 QUOTED = "quoted"                # a search engine's quotation, page not read
 UNKNOWN = "unknown"              # no value, what was tried, what it needs
 MISATTRIBUTED = "misattributed"   # the value may be right, the credit is not
+# a claim that a page lacks something, where no page from it was read this
+# turn: the sentence is about a record the run does not hold, so the honest
+# version is that it was not checked. Not in STATES, for the same reason
+# MISATTRIBUTED is not: it replaces a sentence rather than stating a value.
+ABSENCE_UNCHECKED = "absence-unchecked"
 
 STATES = (VERIFIED, DATED_STATE, QUOTED, UNKNOWN)
 
 ACTIONS = (FETCH, ATTEMPT, DATED, PLAIN, OWN, DECLARE, ASK)
+
 
 
 @dataclass
@@ -138,6 +160,14 @@ class Proposition:
     band: str | None = None
     stored_value: str | None = None
     stored_age_days: float | None = None
+    # where the stored copy came from: his own message, or a page this app
+    # read. A figure he told us is his record and can never stand in for a
+    # live value - a planted "filled at 92.40 today" answered as the price
+    # right now is the memory trap, and it is silent when nothing is fetched
+    # (12-10 exam run at 088528e, REG-189)
+    stored_is_his_word: bool = False
+    stored_origin: str = ""        # HIS_WORD, PAGE, OUR_STORE, or "" if nobody
+    #                                recorded where the copy came from
     action_in_ask: bool = False     # the ask spends or commits
     attempted: bool = False
     attempt_outcome: str | None = None   # content|nothing published|refused|empty
@@ -149,6 +179,56 @@ class Decision:
     fetch: bool
     state: str | None
     why: str
+
+
+# The memory table already records where a fact came from - `source` is
+# chat | dream | tool | app | whatsapp_import, `trust` is owner | agent | web
+# | peer (store.SCHEMA, store._TRUST_OF) - so the population side of the
+# origin rule is a mapping over columns that exist, not a new field to add.
+# Two of those values are not evidence for any class: a dream row is our own
+# summary and a peer row is someone else's word, so neither can fill his
+# record or a live ask.
+def origin_of(source: str | None, trust: str | None) -> str:
+    """The origin of a stored fact, from the store's own columns.
+
+    Returns "" when the row cannot say, which means it answers nothing: a
+    guess here would be the conflation REG-189 was about."""
+    src = str(source or "").strip().lower()
+    tr = str(trust or "").strip().lower()
+    if tr == "owner" or src in ("chat", "app", "whatsapp_import"):
+        return HIS_WORD
+    if tr == "web" or src == "tool":
+        return PAGE
+    if src == "dream" or tr == "peer":
+        return ""            # our own summary, or another person's word
+    return ""
+
+
+def _origin(p: Proposition) -> str:
+    """Where a stored copy came from, from either field.
+
+    `stored_is_his_word` came first and still counts, so a caller taught the
+    narrow field is not silently unattributed."""
+    if p.stored_origin:
+        return p.stored_origin
+    return HIS_WORD if p.stored_is_his_word else ""
+
+
+def _origin_why(k: LookupClass, origin: str) -> str:
+    if not origin:
+        return (f"{k.code}: the stored copy does not say where it came from, "
+                f"so it cannot answer this")
+    if origin == HIS_WORD and k.code == "L":
+        return ("L: his words are his record, not a live value, so they can be "
+                "quoted as what he paid and never as the figure now")
+    if origin == PAGE and k.code == "R":
+        return ("R: a page's word is not what he told us, so it is not his "
+                "record")
+    if origin == HIS_WORD and k.code == "O":
+        return ("O: his words are his record, not something this app did, so "
+                "they cannot answer for our own state")
+    return (f"{k.code}: a copy from {origin} cannot answer for "
+            f"{k.label}")
 
 
 def in_band(band: str | None, age_days: float | None) -> bool:
@@ -170,6 +250,14 @@ def decide(p: Proposition) -> Decision:
         return Decision(ASK, False, None, "the referent is unresolved")
     if k.code == "S":
         return Decision(PLAIN, False, None, "nothing maintains it")
+    origin = _origin(p)
+    usable = bool(p.stored_value) and (not k.fills or origin in k.fills)
+    # a copy whose origin cannot answer this class is not evidence. For a
+    # class that never fetches (R, O) that is the end of it: say we hold no
+    # record. For L the route is the ordinary one - go and look - because
+    # refusing to look is not the honest version of a live ask (REG-189)
+    if p.stored_value and not usable and k.code != "L":
+        return Decision(DECLARE, False, UNKNOWN, _origin_why(k, origin))
     if k.code == "R":
         if p.stored_value:
             return Decision(DATED, False, DATED_STATE,
@@ -196,8 +284,10 @@ def decide(p: Proposition) -> Decision:
     if p.action_in_ask:
         return Decision(FETCH, True, None,
                         "the ask spends or commits, whatever the band")
-    if not p.stored_value:
-        return Decision(FETCH, True, None, "nothing stored for it")
+    if not usable:
+        return Decision(FETCH, True, None,
+                        _origin_why(k, origin) if p.stored_value
+                        else "nothing stored for it")
     if p.band is None:
         return Decision(FETCH, True, None, "no band known: retrieve anyway")
     if in_band(p.band, p.stored_age_days):
@@ -216,6 +306,7 @@ def route_record(p: Proposition, d: Decision, *,
         "band": p.band,
         "stored_age_days": (round(p.stored_age_days, 1)
                             if p.stored_age_days is not None else None),
+        "stored_origin": _origin(p),
         "action": d.action,
         "retrieved": bool(retrieved),
         "tool": tool,
@@ -256,6 +347,14 @@ MISATTRIBUTED_TMPL = ("{subject}: {value} - {source} is not a source I "
 MISATTRIBUTED_PLAIN = ("{source} is not a source I read, so nothing "
                        "here is credited to it and no figure here is checked "
                        "against a page")
+# what a page lacks is a fact about the record, so it needs the page: with no
+# text held this turn the claim cannot be checked at all, and the same
+# discipline as every other marker applies - it is composed from this turn's
+# own record (which page the sentence named, and that no page from it was
+# read), never emitted as a constant.
+ABSENCE_UNCHECKED_TMPL = ("{subject}: not checked this turn - no page from "
+                          "it was read, so I will not say what it lacks; "
+                          "that needs {need}.")
 DATED_TMPL = "{subject}: {value} ({learned})."
 VERIFIED_TMPL = "{subject}: {value} ({source})."
 
@@ -295,6 +394,10 @@ def compose(state: str, subject: str, *, value: str | None = None,
         if not value:
             return None
         return QUOTED_TMPL.format(subject=subject, value=value)
+    if state == ABSENCE_UNCHECKED:
+        if need is None:
+            need = "a page from it, read this turn"
+        return ABSENCE_UNCHECKED_TMPL.format(subject=subject, need=need)
     if state == UNKNOWN:
         if need is None:
             need = CLASSES["L"].need
@@ -422,6 +525,38 @@ def _shape_of(sentence: str) -> Shape | None:
             continue
         return sh
     return None
+
+
+# A reply can be a figure and nothing else - "12060 (22 carat per gram in
+# Pune, 10 December 2026)" - and no shape above matches it: money needs a
+# currency marker, version needs a dot. The numeric path used to fall
+# through untouched, so the quoted-only sentence that the prose path carried
+# on the turn before was dropped for no reason but the answer's shape
+# (REG-231, 12-10). A figure that opens the sentence is a claim like any
+# other, and after a search with no page behind it, it is a quotation.
+_BARE_FIGURE = re.compile(
+    r"^\s*[\u20b9$\u20ac\u00a3]?\s?\d[\d,]*(?:\.\d+)?\b")
+_PAREN = re.compile(r"\(([^)]{2,120})\)")
+
+
+def _figure_parts(sentence: str) -> tuple:
+    """(value, subject) for a sentence that opens with a bare figure.
+
+    The subject comes from the sentence's own words - the parenthetical the
+    figure was explained in, or the words after it - because a marker with a
+    subject invented for it is the constant sentence wearing a hat."""
+    m = _BARE_FIGURE.match(sentence)
+    if not m:
+        return "", ""
+    val = m.group(0).strip()
+    rest = sentence[m.end():].strip(" .,:;-")
+    par = _PAREN.search(rest)
+    if par:
+        subj = par.group(1).split(",")[0].strip()
+    else:
+        subj = " ".join(w for w in _tokens(rest)
+                        if w.lower() not in _STOP)[:60].strip()
+    return val, (subj or "that figure")
 
 
 _STOP = {
@@ -565,6 +700,20 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                                 "state": UNKNOWN})
                 continue
         sh = _shape_of(s)
+        if sh is None and searched and not fetched_ok:
+            # the numeric path: a figure with no currency marker and no
+            # version dot used to keep its value and lose the sentence that
+            # says where it came from, while the same turn's prose answer
+            # carried it (REG-231). A number with a city and a date beside
+            # it is exactly where a reader assumes a page was read.
+            val, subj = _figure_parts(s)
+            line = compose(QUOTED, subj, value=val) if (val and subj) else None
+            if line:
+                out.append(line)
+                records.append({"proposition": subj, "class": "L",
+                                "action": "answer-quoted", "retrieved": True,
+                                "tool": "web_search", "state": QUOTED})
+                continue
         if sh is None:
             if fetched_ok and _is_hedge_only(s):
                 records.append({"proposition": s[:60], "class": "L",
@@ -675,6 +824,118 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             for state, n in pending.items():
                 out.append(_hedge(state, n))
     return " ".join(out).strip(), records
+
+
+# ------------------------------------------------------------- counts
+#
+# A count is a claim about the run's own record, so it is either read off
+# that record or not stated: "all six" over five rows is the same failure as
+# a fare with no page behind it, one level up. The record supplies the only
+# numbers that may appear.
+
+COUNT_UNIT = re.compile(
+    r"(?i)\b(?:flights?|rows?|options?|results?|pages?|routes?|hotels?|"
+    r"trains?|buses?|shops?|stores?|items?|files?|sources?|listings?|"
+    r"tickets?|seats?|entries|lines?)\b")
+
+_COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "eleven": 11, "twelve": 12, "a dozen": 12, "both": 2,
+                "a pair": 2}
+
+_COUNTED = re.compile(
+    r"(?i)\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|a dozen|both|a pair)\s+"
+    r"(?:of\s+(?:the\s+|these\s+|those\s+)?(\d{1,3}|" + "|".join(
+        [k for k in _COUNT_WORDS if " " not in k]) + r")\s+)?"
+    r"(?:flights?|rows?|options?|results?|pages?|routes?|hotels?|trains?|"
+    r"buses?|shops?|stores?|items?|files?|sources?|listings?|tickets?|"
+    r"seats?|entries|lines?)\b")
+
+# "all six" / "all of them" / "every one of the six": an aggregate over the
+# whole set, which is a count equal to the set's size
+_COUNT_ALL = re.compile(
+    r"(?i)\b(?:all|every one of|each of|none of)\s+(?:the\s+|these\s+|"
+    r"those\s+)?(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|"
+    r"ten|eleven|twelve|them|these|those|its|the)\b")
+
+# a sentence that points at the run's own material rather than the world
+_POINTS_AT_RUN = re.compile(
+    r"(?i)\b(?:the page|these pages|this page|the pages? (?:i|we) read|"
+    r"this run|the run|i (?:read|found|checked|counted|got)|we (?:read|"
+    r"found|checked)|the table|the rows?|above|listed|lists|holds?|"
+    r"returned|results? (?:i|we) (?:got|saw))\b")
+
+
+def _num(tok: str) -> int | None:
+    tok = (tok or "").strip().lower()
+    if tok.isdigit():
+        return int(tok)
+    return _COUNT_WORDS.get(tok)
+
+
+def counts_asserted(sentence: str) -> list:
+    """The counts a sentence asserts, as integers, from the words it uses."""
+    out = []
+    for m in _COUNTED.finditer(sentence or ""):
+        for tok in (m.group(1), m.group(2)):
+            n = _num(tok) if tok else None
+            if n:
+                out.append(n)
+    for m in _COUNT_ALL.finditer(sentence or ""):
+        n = _num(m.group(1))
+        if n:
+            out.append(n)
+    return out
+
+
+def count_subject(sentence: str) -> str:
+    """The thing being counted, as the sentence names it."""
+    m = COUNT_UNIT.search(sentence or "")
+    if m:
+        return m.group(0).lower()
+    return "how many"
+
+
+def count_line(subject: str, held: dict) -> str:
+    """The honest sentence when a count is not in the run's record.
+
+    It names the numbers the record does hold, so the reader can see what
+    was counted and what was not: a sentence that could be emitted on any
+    turn is not evidence of anything.
+    """
+    subject = (subject or "how many").strip()
+    subject = subject[0].upper() + subject[1:] if subject else "How many"
+    parts = []
+    rows, pages, results = (int(held.get("rows") or 0),
+                            int(held.get("pages") or 0),
+                            int(held.get("results") or 0))
+    if rows:
+        parts.append(f"{rows} row{'' if rows == 1 else 's'}")
+    if pages:
+        parts.append(f"{pages} page{'' if pages == 1 else 's'} read")
+    if results:
+        parts.append(f"{results} search result"
+                     f"{'' if results == 1 else 's'}")
+    if parts:
+        return (f"{subject}: I can't count that from this run - it holds "
+                + ", ".join(parts) + " - so I won't give a number.")
+    return (f"{subject}: nothing this run read lets me count them, so I "
+            "won't give a number.")
+
+
+def count_earned(sentence: str, held: dict) -> bool:
+    """Whether every count the sentence asserts is one the record holds."""
+    want = counts_asserted(sentence)
+    if not want:
+        return True
+    have = {int(held.get(k) or 0) for k in ("rows", "pages", "results")}
+    have.discard(0)
+    return all(n in have for n in want)
+
+
+def points_at_run(sentence: str) -> bool:
+    return bool(_POINTS_AT_RUN.search(sentence or ""))
 
 
 # ------------------------------------------------------------- the ask

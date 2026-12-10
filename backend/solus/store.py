@@ -819,6 +819,18 @@ class Store:
 
     session_gen = 0
 
+    def last_user_row_id(self, session: str) -> int:
+        """The newest stored user message in this session, as a row id.
+
+        A turn captures this as it opens, so everything written after it -
+        including the ask the turn is about to store itself - is excluded by
+        id rather than by comparing words (main 12-10).
+        """
+        row = self.db.execute(
+            "SELECT COALESCE(MAX(id), 0) AS n FROM messages"
+            " WHERE session=? AND role='user'", (session,)).fetchone()
+        return int(row["n"] or 0)
+
     def add_message(self, session: str, role: str, content) -> None:
         g = TURN_GEN.get()
         if g is not None and g != self.session_gen:
@@ -3944,7 +3956,7 @@ class Store:
         self.db.execute(
             "INSERT INTO audit(ts, actor, action, detail, ok)"
             " VALUES (?,?,?,?,?)",
-            (time.time(), actor, action, detail[:200], 1 if ok else 0))
+            (time.time(), actor, action, detail[:500], 1 if ok else 0))
         self.db.commit()
 
     def audit_list(self, limit: int = 15) -> list:
