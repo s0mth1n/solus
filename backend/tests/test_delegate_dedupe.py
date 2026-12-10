@@ -5,6 +5,7 @@ import sys, os
 
 sys.path.insert(0, os.path.dirname(__file__))
 import asyncio
+import types
 import pytest
 import time
 
@@ -864,8 +865,15 @@ def test_a_rate_limit_claim_without_a_search_is_not_sent(tmp_path):
     assert "Groq's quota" in out
     assert "not checked this turn" in out
     assert "a live page that carries it" in out
-    # a searched turn keeps its claim
+    # a searched turn keeps its claim, labelled as a quotation: a search
+    # result is a page nobody opened, so it is not verified-now
     app._searched_this_turn = True
+    quoted = app._back_unverified_limits("Groq's quota resets monthly.")
+    assert "resets monthly" in quoted
+    assert "quoted from a search result" in quoted
+    # a page that came back with content removes the label
+    app._front_ctx = types.SimpleNamespace(
+        fetched_urls=["https://groq.com/pricing"])
     assert app._back_unverified_limits(
         "Groq's quota resets monthly.") == "Groq's quota resets monthly."
 

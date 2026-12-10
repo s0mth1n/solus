@@ -33,7 +33,8 @@ def test_the_class_table_is_data_with_one_row_per_class():
     for code, k in CLASSES.items():
         assert k.code == code
         assert k.owner and k.changes and k.retrieve
-        assert set(k.states) <= {"verified", "dated", "unknown", "plain"}
+        assert set(k.states) <= {"verified", "dated", "quoted", "unknown",
+                                 "plain"}
     assert CLASSES["L"].retrieve == "web"
     assert CLASSES["R"].retrieve == "store"
     assert CLASSES["S"].retrieve == "none"
@@ -352,3 +353,44 @@ def test_a_designator_that_survives_nowhere_is_an_aggregate_too(tmp_path):
     out = _strip_fixture(tmp_path, rows, "Every flight is an A320.")
     assert "A320" not in out
     assert "withdrew" in out.lower()
+
+
+# ------------------------------------------ a search is not a page read
+
+def test_a_search_only_turn_is_quoted_not_verified():
+    """Main 12-10: a snippet is a search engine's quotation of a page nobody
+    opened, so a search-only turn cannot produce verified-now. The value may
+    be repeated only with the label that says what it is."""
+    reply = "The fare is Rs 7,219 each way."
+    out, recs = back_claims(reply, fetched_ok=False, searched=True)
+    assert recs[0]["state"] == "quoted" and recs[0]["tool"] == "web_search"
+    assert "Rs 7,219" in out                      # the value survives
+    assert "quoted from a search result" in out
+    assert "not read off the page" in out
+    # a clause-shaped claim (no number) is labelled in its own place
+    out2, _ = back_claims("Groq's quota resets monthly.",
+                          fetched_ok=False, searched=True)
+    assert "resets monthly" in out2
+    assert "quoted from a search result" in out2
+    # neither a search nor a page: nothing to quote, so no value
+    out3, recs3 = back_claims(reply, fetched_ok=False)
+    assert recs3[0]["state"] == UNKNOWN and "7,219" not in out3
+
+
+def test_the_quote_label_cannot_survive_a_page_that_came_back():
+    reply = ("The fare is Rs 7,219 each way, quoted from a search result, "
+             "not read off the page.")
+    out, recs = back_claims(reply, fetched_ok=True, searched=True)
+    assert "quoted from a search result" not in out
+    assert "Rs 7,219" in out
+    assert recs[0]["state"] == VERIFIED
+
+
+def test_the_label_is_the_search_tools_own_not_a_second_judgement():
+    """The lane consumes the mark the search tool prints on its own output;
+    it does not decide for itself whether a result was page text."""
+    import inspect
+    from solus import agent as ag
+    from solus import tools
+    assert "unverified quotation" in tools.SEARCH_SNIPPETS_PRE
+    assert "SEARCH_SNIPPETS_PRE" in inspect.getsource(ag)

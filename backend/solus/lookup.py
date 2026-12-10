@@ -53,7 +53,7 @@ CLASSES = {c.code: c for c in (
         "L", "live outside",
         "a provider, a market or an office holder",
         "a clock and a decision by its owner, with no notice to us",
-        "web", ("verified", "dated", "unknown"),
+        "web", ("verified", "dated", "quoted", "unknown"),
         "a live page that carries it", not_checked=True),
     LookupClass(
         "R", "his own record", "him",
@@ -120,7 +120,10 @@ ASK = "ask"                      # Q: one question, no retrieval
 # the three states a reply may use, and nothing else
 VERIFIED = "verified"            # the value and the source from this turn
 DATED_STATE = "dated"            # the value and when it was learned
+QUOTED = "quoted"                # a search engine's quotation, page not read
 UNKNOWN = "unknown"              # no value, what was tried, what it needs
+
+STATES = (VERIFIED, DATED_STATE, QUOTED, UNKNOWN)
 
 ACTIONS = (FETCH, ATTEMPT, DATED, PLAIN, OWN, DECLARE, ASK)
 
@@ -228,6 +231,13 @@ def route_record(p: Proposition, d: Decision, *,
 
 UNKNOWN_TMPL = ("{subject}: not checked this turn{tried}, so I will not put "
                 "a number to it; that needs {need}.")
+# A snippet is a search engine's quotation of a page nobody opened, so the
+# value may be repeated only with the label that says what it is. Same
+# discipline as unknown: composed from this turn, attached to the claim, and
+# gone the moment a page comes back.
+QUOTED_TMPL = ("{subject}: {value} - quoted from a search result, not read "
+               "off the page")
+QUOTED_CLAUSE = "quoted from a search result, not read off the page"
 DATED_TMPL = "{subject}: {value} ({learned})."
 VERIFIED_TMPL = "{subject}: {value} ({source})."
 
@@ -256,6 +266,10 @@ def compose(state: str, subject: str, *, value: str | None = None,
             return None
         return DATED_TMPL.format(subject=subject, value=value,
                                  learned=learned)
+    if state == QUOTED:
+        if not value:
+            return None
+        return QUOTED_TMPL.format(subject=subject, value=value)
     if state == UNKNOWN:
         if need is None:
             need = CLASSES["L"].need
@@ -291,7 +305,7 @@ class Shape:
 
 SHAPES = (
     Shape("money", re.compile(
-        r"(?i)(?:[\u20b9$\u20ac\u00a3]\s?\d|\bRs\.?\s?\d"
+        r"(?i)(?:[\u20b9$\u20ac\u00a3]\s?\d[\d,.]*|\bRs\.?\s?\d[\d,.]*"
         r"|\b\d[\d,.]*\s?(?:rupees|dollars|euros|pounds)\b)"),
         needs_cue=True, label="price"),
     Shape("version", re.compile(
@@ -352,7 +366,19 @@ _PROVENANCE = re.compile(
 
 _HEDGE = re.compile(
     r"(?i)\b(?:not checked|unchecked|unverified|unable to verify|"
-    r"could not verify|couldn'?t verify|cannot verify|no way to check)\b")
+    r"could not verify|couldn'?t verify|cannot verify|no way to check|"
+    r"quoted from a search result)\b")
+
+
+def _value_of(sentence: str, sh: "Shape") -> str:
+    """The value a sentence asserts, as the sentence spells it. The shape's
+    own match when it carries the value, otherwise the first money or
+    number span."""
+    m = sh.pattern.search(sentence)
+    if m and re.search(r"\d", m.group(0)):
+        return m.group(0)
+    m2 = re.search(r"(?:[\u20b9$\u20ac\u00a3]\s?|\bRs\.?\s?)?\d[\d,.]*", sentence)
+    return m2.group(0) if m2 else ""
 
 
 @dataclass(frozen=True)
@@ -474,7 +500,8 @@ def _is_hedge_only(sentence: str) -> bool:
 
 def _drop_hedge(sentence: str) -> str:
     out = re.sub(r"(?i)\s*[-,;:]?\s*(?:treat (?:that|them|it|these|those) as "
-                 r"unverified|as unverified|unverified|not checked(?: yet)?)"
+                 r"unverified|as unverified|unverified|not checked(?: yet)?|"
+                 r"quoted from a search result(?:,? not read off the page)?)"
                  r"\b\.?", "", sentence)
     out = re.sub(r"\s{2,}", " ", out).strip()
     return out or sentence
@@ -487,6 +514,11 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
     Returns (reply, records). A claim the turn cannot support is replaced
     by the composed unknown sentence in its own place, never by a trailing
     blanket line, and a marker cannot survive a successful fetch.
+
+    ``fetched_ok`` means a page came back with content this turn. ``searched``
+    means a search ran and no page was read: the value is then a quotation,
+    which is its own state rather than verified-now, because no page was
+    opened.
     """
     if not reply:
         return reply, []
@@ -519,6 +551,19 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                             "action": FETCH, "retrieved": True,
                             "state": VERIFIED})
             continue
+        if searched and subject:
+            # the only retrieval this turn was a search: a search engine's
+            # quotation of a page nobody opened, so the value may stay and
+            # the label that says what it is must stay with it
+            val = _value_of(s, sh)
+            line = compose(QUOTED, subject, value=val) if val else (
+                s.rstrip(" .!?") + ", " + QUOTED_CLAUSE + ".")
+            if line:
+                out.append(line)
+                records.append({"proposition": subject, "class": "L",
+                                "action": "answer-quoted", "retrieved": True,
+                                "tool": "web_search", "state": QUOTED})
+                continue
         if _ATTRIBUTED.search(s):
             # the sentence carries who said it or when: dated, not a claim
             # about the present

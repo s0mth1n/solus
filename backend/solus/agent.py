@@ -8017,6 +8017,7 @@ class Solus:
                 return
             self._delegated_this_turn = False
             self._searched_this_turn = False
+            self._search_quoted_this_turn = False
             # the routing record starts here: an ask whose subject is a live
             # value is the one the turn has to answer from a fetch, so it is
             # counted even when no fetch follows (design 12-10 section 6:
@@ -9056,8 +9057,14 @@ class Solus:
         urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
                                     "fetched_urls", None) or []) if u]
         searched = bool(getattr(self, "_searched_this_turn", False))
+        # a page that came back with content is the only thing that earns
+        # verified-now; a search alone is a quotation, whatever it returned
         out, records = lookup.back_claims(
-            reply, fetched_ok=bool(urls) or searched, searched=searched)
+            reply, fetched_ok=bool(urls), searched=searched)
+        if searched and not urls:
+            self.trace("lookup_quoted_only",
+                       label=bool(getattr(self, "_search_quoted_this_turn",
+                                          False)))
         for rec in records:
             self.trace("lookup_route", **rec)
         if out != reply:
@@ -10503,6 +10510,11 @@ class Solus:
         out = await tools.run_tool(name, args, ctx, app=self)
         if name in ("web_search", "web_fetch"):
             self._searched_this_turn = True
+            if name == "web_search" and tools.SEARCH_SNIPPETS_PRE in (out or ""):
+                # the search tool labels its own output as a quotation of a
+                # page nobody opened; the reply check consumes that label
+                # instead of judging provenance itself
+                self._search_quoted_this_turn = True
         if name == "use_toolsets" and fc is not None:
             # mid-turn switch: the rest of this turn's steps see it
             fc.enabled_toolsets = ctx.enabled_toolsets
