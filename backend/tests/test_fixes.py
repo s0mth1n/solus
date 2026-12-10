@@ -6146,6 +6146,46 @@ def test_auto_remember_drops_invented_and_secret_facts(tmp_path):
     assert saved == ["lives in Pune"]
 
 
+def test_a_short_correction_writes_the_store_and_survives_a_restart(tmp_path):
+    """REG-615: "no wait, 5pm" after "the electrician is coming at 4pm" got
+    "Updated - ... 5pm" while the store kept 4pm. Two causes: the message
+    is three words and fell under the memory floor, and the swap only knew
+    how to read a correction that named the old value ("not 4pm"). The old
+    row now retires with superseded_by and valid_to, a 5pm row exists, and
+    a fresh Store on the same data_dir answers 5pm - the restart case is
+    the one a same-process assertion cannot see."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, {"front": [{"content": "Noted."},
+                                             {"content": "Updated."}]})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        if "electrician" in text and "4pm" in text:
+            return {"content": "fact: the electrician is coming at 4pm"}
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("the electrician is coming at 4pm", None, 1)
+        await app._front_turn("no wait, 5pm", None, 2)
+    run(go())
+    srv.stop()
+    rows = {r["id"]: r for r in app.store.db.execute(
+        "SELECT id, text, superseded_by, valid_to FROM memory").fetchall()}
+    old = [r for r in rows.values() if "4pm" in r["text"]]
+    assert old, list(rows.values())
+    assert old[0]["superseded_by"], "the 4pm row was never retired"
+    assert old[0]["valid_to"], "the 4pm row has no valid_to"
+    live = [r["text"] for r in rows.values() if not r["superseded_by"]]
+    assert any("5pm" in t for t in live), live
+    # the restart case: a fresh store on the same data answers 5pm
+    fresh = Store(str(tmp_path))
+    got = " ".join(fresh.recall("electrician"))
+    assert "5pm" in got, got
+    assert "4pm" not in got, got
+
+
 def test_a_fact_he_just_gave_is_readable_when_the_turn_returns(tmp_path):
     """REG-614: the memory step was only spawned, so the reply could land
     before the row and an immediate "when is my appointment?" got nothing.

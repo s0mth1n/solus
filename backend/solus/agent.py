@@ -5667,18 +5667,26 @@ class Solus:
             return True         # already applied for this message
         m_old = re.search(r"(?i)\bnot\s+(\d{1,2}(?::\d{2})?(?:\s?[ap]m)?)\b", q)
         m_new = re.search(r"(?i)\b(\d{1,2}(?::\d{2})?\s?(?:am|pm))\b", q)
-        if not m_old or not m_new:
+        if not m_new:
             return self._day_correction(q, msg_id)
-        old_v = m_old.group(1).replace(" ", "").lower()
+        old_v = (m_old.group(1).replace(" ", "").lower() if m_old else None)
         new_v = m_new.group(1).replace(" ", "")
         rows = self.store.db.execute(
             "SELECT id, kind, text FROM memory"
             " WHERE superseded_by IS NULL ORDER BY id DESC LIMIT 50"
         ).fetchall()
+        if old_v is None:
+            # "no wait, 5pm" names the new value and not the old one. The
+            # row he is correcting is the most recent live row that carries
+            # a time - the subject is the conversation, not the words
+            # (live 12-11, REG-615: the reply said "Updated" and the store
+            # kept 4pm)
+            rows = [r for r in rows if _TIME_TOKEN.search(r["text"] or "")][:1]
         for r in rows:
             toks = re.findall(r"\w+", r["text"].lower())
             hit = next((t for t in toks
-                        if t.startswith(old_v)
+                        if (t.startswith(old_v) if old_v else
+                            _TIME_TOKEN.fullmatch(t))
                         and any(c.isdigit() for c in t)), None)
             if not hit or hit == new_v.lower():
                 continue
@@ -10163,9 +10171,15 @@ class Solus:
             # a first-person dated fact was answered conversationally and
             # never stored.
             self._memory_task = None
+            # a correction is short by nature ("no wait, 5pm") and used to
+            # fall under the four-word floor, so the swap never ran and the
+            # store kept the old value while the reply said it changed
+            # (live 12-11, REG-615)
+            _correcting = bool(isinstance(text, str)
+                               and _CORRECTION_CUE.search(text))
             if self.cfg.auto_memory and isinstance(text, str) \
-                    and len(text.split()) >= 4 and not text.startswith("/") \
-                    and not photo_id:
+                    and (len(text.split()) >= 4 or _correcting) \
+                    and not text.startswith("/") and not photo_id:
                 self._memory_task = self._spawn(
                     self._auto_remember(text, reply_to))
             elif isinstance(text, str):
@@ -10591,7 +10605,7 @@ class Solus:
                 self.trace("day_statement_plain", text=_day_line[:60])
                 return
             if isinstance(text, str) and _CORRECTION_CUE.search(text) \
-                    and len(text.split()) >= 4 and not text.startswith("/"):
+                    and not text.startswith("/"):
                 # cheap and code-only, and it runs whether or not memory
                 # writing is on: the reply must never claim a change from
                 # a value that was never stored (dogfood run9-ic8)
@@ -16374,6 +16388,9 @@ def _parse_when(when: str, tz: str):
         return 86400, due, None
     return None
 
+
+# a clock time inside a stored sentence: "at 4pm", "9:30pm"
+_TIME_TOKEN = re.compile(r"(?i)\d{1,2}(?::\d{2})?\s?(?:am|pm)\b")
 
 _PART_OF_DAY_H = {"morning": 9, "afternoon": 14, "evening": 18,
                   "night": 20, "tonight": 20, "noon": 12,
