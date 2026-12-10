@@ -6711,6 +6711,76 @@ def test_turn_order_decides_a_supersede_not_the_id(tmp_path):
     srv.stop()
 
 
+def _trace_events(app, event):
+    import json as _j
+    path = app._log_path
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                row = _j.loads(line)
+            except ValueError:
+                continue
+            if row.get("event") == event:
+                out.append(row)
+    return out
+
+
+def test_every_correction_swap_line_reports_the_store_outcome(tmp_path):
+    """The line used to report intent: it was written after calling
+    supersede and never read the result, so a lane could not tell a landed
+    retirement from a refused one, and the fix had to be found three times.
+    Every correction_swap line now carries what the store did, on every
+    site that emits it, including the scored picker the live path uses."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("my delhi flight is on monday 14 dec", None,
+                              -1796944879798)
+        await app._front_turn("actually my delhi flight moved to tuesday "
+                              "15 dec", None, -1796944975875)
+    run(go())
+    lines = _trace_events(app, "correction_swap")
+    assert lines, "the correction must trace a swap"
+    for row in lines:
+        assert "retired" in row, row
+    assert any(row.get("retired") is True for row in lines), lines
+    srv.stop()
+
+
+def test_an_extracted_day_statement_carries_its_year(tmp_path):
+    """One fact stored as three shapes across three runs: with the year,
+    without it, and without the possessive. A row without a year is less
+    resolved than one with it, so the quality rule starts refusing good rows
+    for being lesser than their neighbours. A dated statement is composed by
+    the same code the turn uses, whichever path writes it."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        return {"content": "fact: pune flight is on friday 18 dec"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        # the extraction path alone: driving the whole turn would let the
+        # turn's own composer write the year and the pin would measure
+        # nothing
+        await app._auto_remember("my pune flight is on friday 18 dec", 1)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert len(live) == 1, live
+    assert "Friday 18 Dec 2026" in live[0], live
+    srv.stop()
+
+
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
     """REG-631: "check my gmail for the invoice from Priya" with no inbox
     connected raised a worker that searched the public web for his mail.

@@ -5799,11 +5799,16 @@ class Solus:
                 source_message_id=msg_id)
             if not new_id:
                 return False
-            self.store.supersede(_best[1], new_id)
+            retired = bool(self.store.supersede(_best[1], new_id))
+            self.trace("correction_swap", old=_best[1], new=new_id,
+                       text=_best[3][:60], retired=retired)
+            if not retired:
+                # the store refused: no claim, and say which row survived
+                self.trace("correction_swap_refused", old=_best[1],
+                           new=new_id)
+                return False
             self._corr_text = (q or "").strip()
             self._corr_line = ("Changed it - " + _best[3].rstrip(".") + ".")
-            self.trace("correction_swap", old=_best[1], new=new_id,
-                       text=_best[3][:60])
             return True
         if len(days) < 2:
             # no weekday named at all: this is not a day correction. It used
@@ -6080,6 +6085,15 @@ class Solus:
                     continue
                 for _one in _split_two_facts(fact):
                     _one = _first_person_fact(_strip_imperative(_one))
+                    # a dated statement is composed by the same code the
+                    # turn uses, so the row carries the year it resolved and
+                    # the same shape whichever path wrote it. The extractor
+                    # writes "pune flight is on friday 18 dec", which is
+                    # less resolved than the row the composer writes for the
+                    # same fact, and the quality rule then treats a good row
+                    # as a lesser one (main 12-11).
+                    if self._day_fact(_one, msg_id):
+                        continue
                     new_id = self.store.remember(
                         kind, _one, source="chat", log_action=False,
                         source_message_id=msg_id)
