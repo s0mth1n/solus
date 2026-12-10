@@ -15431,3 +15431,82 @@ def test_an_inline_edit_that_changes_nothing_says_so(tmp_path):
     joined = "\n".join(b for k, b in app.tg.sent if k == "text")
     assert "nothing has changed" in joined, joined
     assert "Dear Sir" not in joined, joined
+
+
+def test_a_reply_to_a_write_ask_is_marked_and_an_explanation_is_not(tmp_path):
+    """Marked at creation: a short note he asked for is an artefact, a long
+    explanation written after marking began is not a rival."""
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app._marking_from()                       # marking begins here
+    short = "Hi Sam, can we move lunch to 1pm? Thanks, C"
+    _he_got_inline(app, short, now - 900)
+    app._mark_inline("write a quick note to sam about lunch", short)
+    explain = ("Interest compounds when earned interest is added to the "
+               "principal, so the next period earns on a larger base. " * 4)
+    _he_got_inline(app, explain, now - 600)
+    app._mark_inline("how does compounding work", explain)
+    got = {c["qualified"]: c for c in app._inline_artefacts()}
+    assert any(k.startswith("marked at creation: note") for k in got), got
+    assert len(got) == 1, got                 # the explanation is no rival
+    srv.stop()
+
+
+def test_unmarked_history_falls_back_to_the_heuristic_and_says_so(tmp_path):
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    _he_got_inline(app, _NOTE, now - 600)     # before marking began
+    app._marking_from()
+    arts = app._inline_artefacts()
+    assert arts and arts[0]["qualified"] == \
+        "fallback heuristic, unmarked history", arts
+    srv.stop()
+
+
+def test_the_record_says_why_the_inline_text_qualified(tmp_path):
+    import time as _t
+    now = _t.time()
+    changed = _NOTE.replace("[DATE]", "Monday 14 December 2026")
+    app, srv = make_app(tmp_path, [{"content": changed}])
+    _he_said(app, "write a note to the landlord", now - 3600)
+    app._marking_from()
+    _he_got_inline(app, _NOTE, now - 600)
+    app._mark_inline("write a note to the landlord", _NOTE)
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "inline=marked at creation: note" in detail, detail
+
+
+def test_an_inline_edit_without_the_asked_value_is_not_done(tmp_path):
+    """The changed text must hold the value the ask named."""
+    import time as _t
+    now = _t.time()
+    wrong = _NOTE.replace("[DATE]", "sometime soon")
+    app, srv = make_app(tmp_path, [{"content": wrong}])
+    _he_said(app, "write a note to the landlord", now - 3600)
+    _he_got_inline(app, _NOTE, now - 600)
+    run(app.handle({"text": "change the date at the top of it to next monday",
+                    "message_id": 9}))
+    srv.stop()
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "is not in the result" in joined, joined
+    assert "nothing has been changed" in joined, joined
+    assert "sometime soon" not in joined, joined
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_edit_route"][0]
+    assert "lacked the asked value" in detail, detail
+
+
+def test_the_asked_values_skip_what_the_text_already_holds(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    vals = app._asked_values("change flat 4B to 5C and call me \"Cormac\"",
+                             "Flat 4B, regards")
+    labels = [l for l, _f in vals]
+    assert "5C" in labels and "Cormac" in labels, labels
+    assert "4B" not in labels, labels         # the old value is not asserted
+    srv.stop()

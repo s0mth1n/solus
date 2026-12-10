@@ -6340,6 +6340,7 @@ class Solus:
                     "candidates": []}
         return {"kind": "file", "row": it["row"], "path": it["path"],
                 "cue": cue, "side": it["side"], "why": why,
+                "inline_how": it.get("qualified", ""),
                 "candidates": []}
 
     def _last_user_ts(self, text: str):
@@ -6590,6 +6591,103 @@ class Solus:
                              + " side=" + str(pick.get("side")))
         return str(pend.get("ask") or text), False
 
+    def _marking_from(self) -> int:
+        """The assistant row id from which replies are marked at creation.
+
+        Replies before it are unmarked history, where the length heuristic
+        is the only evidence there is. Set once, the first time anything
+        asks (main 12-10)."""
+        try:
+            v = self.store.kv_get("inline_marking_from", "")
+            if v:
+                return int(v)
+            r = self.store.db.execute(
+                "SELECT COALESCE(MAX(id), 0) AS n FROM messages").fetchone()
+            v = int(r["n"] or 0) + 1
+            self.store.kv_set("inline_marking_from", str(v))
+            return v
+        except Exception:
+            return 0
+
+    def _inline_marks(self) -> dict:
+        try:
+            d = json.loads(self.store.kv_get("inline_marks", "{}") or "{}")
+            return d if isinstance(d, dict) else {}
+        except ValueError:
+            return {}
+
+    def _mark_inline(self, ask: str, reply: str) -> None:
+        """Mark the reply just written as an inline artefact when the ask
+        was to produce one (a letter, a note, a draft, a list)."""
+        self._marking_from()
+        m = _PRODUCE_ASK.search(ask or "")
+        if not m or not reply:
+            return
+        try:
+            r = self.store.db.execute(
+                "SELECT id FROM messages WHERE session=? AND role='assistant'"
+                " AND content=? ORDER BY id DESC LIMIT 1",
+                (CHAT_SESSION, reply)).fetchone()
+            if not r:
+                return
+            marks = self._inline_marks()
+            marks[str(r["id"])] = m.group(2).lower()
+            keep = dict(sorted(marks.items(), key=lambda kv: int(kv[0]))[-60:])
+            self.store.kv_set("inline_marks", json.dumps(keep))
+        except Exception:
+            pass
+
+    def _asked_values(self, ask: str, original: str, now=None) -> list:
+        """The new values the ask names: quoted strings, numbers, names
+        after to/as/with, and days. Each is (label, [accepted forms]).
+
+        A value already in the original text is the old value or context,
+        not what the change should introduce, so it is not asserted
+        (main 12-10)."""
+        import datetime as _dt
+        low = (original or "").lower()
+        out = []
+        seen = set()
+
+        def add(label, forms):
+            forms = [f for f in forms if f]
+            if not forms or label.lower() in seen:
+                return
+            if any(f.lower() in low for f in forms):
+                return
+            seen.add(label.lower())
+            out.append((label, forms))
+
+        for q in re.findall(r'"([^"]{1,80})"|\u201c([^\u201d]{1,80})\u201d',
+                            ask or ""):
+            v = q[0] or q[1]
+            add(v, [v])
+        for n in re.findall(r"(?<![\w])\d[\w,.:/-]*", ask or ""):
+            add(n.rstrip(".,"), [n.rstrip(".,")])
+        for nm in re.findall(
+                r"\b(?:to|as|with|from)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)",
+                ask or ""):
+            add(nm, [nm])
+        today = now or _dt.date.today()
+        alow = (ask or "").lower()
+        target = None
+        for i, wd in enumerate(_DAY_NAMES):
+            if re.search(r"\b" + wd + r"\b", alow):
+                gap = (i - today.weekday()) % 7 or 7
+                target = (wd, today + _dt.timedelta(days=gap))
+                break
+        if target is None and re.search(r"\btomorrow\b", alow):
+            target = ("tomorrow", today + _dt.timedelta(days=1))
+        if target is not None:
+            wd, d = target
+            mon = d.strftime("%B")
+            forms = [d.strftime("%A") if wd != "tomorrow" else "",
+                     f"{d.day} {mon}", f"{mon} {d.day}", f"{d.day} {mon[:3]}",
+                     f"{mon[:3]} {d.day}", d.strftime("%d/%m"),
+                     d.strftime("%d-%m"), d.isoformat()]
+            add(wd + " (" + d.isoformat() + ")", forms)
+        return out
+
     def _inline_artefacts(self) -> list:
         """Text he was given in a reply, as candidates beside the files.
 
@@ -6608,14 +6706,25 @@ class Solus:
         except Exception:
             return []
         out = []
+        marks = self._inline_marks()
+        since = self._marking_from()
         for r in rows:
             body = str(r["content"] or "")
             if not body.strip() or body.rstrip().endswith("?"):
                 continue
             if _READBACK_HEAD.match(body):
                 continue
-            if len(body) < _INLINE_MIN_CHARS \
-                    and body.count("\n") + 1 < _INLINE_MIN_LINES:
+            kind = marks.get(str(r["id"]))
+            if kind:
+                how = "marked at creation: " + kind
+            elif int(r["id"]) < since and not (
+                    len(body) < _INLINE_MIN_CHARS
+                    and body.count("\n") + 1 < _INLINE_MIN_LINES):
+                # unmarked history: the length heuristic is all there is
+                how = "fallback heuristic, unmarked history"
+            else:
+                # written after marking began and not marked: an answer, not
+                # a produced artefact, so it is not a rival
                 continue
             first = next((l.strip() for l in body.splitlines()
                           if l.strip()), "")
@@ -6623,6 +6732,7 @@ class Solus:
                         "side": "inline",
                         "title": f"the text that starts \"{first[:30]}\"",
                         "brief": body[:600], "gone": False,
+                        "qualified": how,
                         "ts": float(r["ts"] or 0)})
         return out
 
@@ -6663,9 +6773,23 @@ class Solus:
             except Exception:
                 new = ""
         self.store.add_message(CHAT_SESSION, "user", text)
+        missing = []
         if new and new != orig.strip():
+            lownew = new.lower()
+            for label, forms in self._asked_values(text, orig):
+                if not any(f.lower() in lownew for f in forms):
+                    missing.append(label)
+        if new and new != orig.strip() and not missing:
             reply = new
             edit["why"] += ", edited inline against the stored text"
+        elif missing:
+            # the ask named a value and the changed text does not hold it:
+            # that is not a done edit, and it says so (main 12-10)
+            reply = ("I changed the text, but " + ", ".join(
+                f'"{m}"' for m in missing) + " is not in the result, so I "
+                "am not calling it done and nothing has been changed.")
+            edit["why"] += (", inline edit lacked the asked value: "
+                            + ", ".join(missing))
         else:
             reply = ("I couldn't make that change to the text, so nothing "
                      "has changed.")
@@ -6776,6 +6900,8 @@ class Solus:
                   + " cue=" + str(edit.get("cue") or "")
                   + " file=" + fname
                   + " side=" + str(edit.get("side") or "")
+                  + (" inline=" + str(edit.get("inline_how"))
+                     if edit.get("inline_how") else "")
                   + " why=" + str(edit.get("why") or "")
                   + " of=" + str(row["id"] if row is not None else "")
                   + " cands=" + str(len(edit.get("candidates") or []))
@@ -10065,6 +10191,8 @@ class Solus:
                          "Say it once more and I'll run it.")
             if reply:
                 self.store.add_message(CHAT_SESSION, "assistant", reply)
+                if not delegated:
+                    self._mark_inline(text, reply)
             self._decor(self._roll_summary())
             if reply:
                 if reply_to:
@@ -15968,6 +16096,17 @@ _EDIT_TOGETHER_S = 900
 # a held which-file offer is good for this long: a "yes" hours later must
 # not resolve to a file he has forgotten being offered
 _PENDING_TTL_S = 1800
+
+# an ask that PRODUCES something he keeps: the reply to it is an inline
+# artefact, marked when the front writes it, so a long explanation is never
+# mistaken for one (main 12-10)
+_PRODUCE_ASK = re.compile(
+    r"(?i)\b(write|draft|compose|make|give me|put together|prepare|create|"
+    r"generate|word)\b[^\n]{0,60}?\b(letter|note|e-?mail|message|draft|list|"
+    r"poem|speech|template|post|bio|reply|caption|script|checklist|"
+    r"invitation|announcement|cover letter|text)\b")
+_DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday",
+              "saturday", "sunday")
 
 # "it", "that": the ask points at something, so one shared common word
 # ("date") is not enough to say what

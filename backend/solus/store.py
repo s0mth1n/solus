@@ -3956,7 +3956,7 @@ class Store:
         self.db.execute(
             "INSERT INTO audit(ts, actor, action, detail, ok)"
             " VALUES (?,?,?,?,?)",
-            (time.time(), actor, action, detail[:200], 1 if ok else 0))
+            (time.time(), actor, action, detail[:500], 1 if ok else 0))
         self.db.commit()
 
     def audit_list(self, limit: int = 15) -> list:
