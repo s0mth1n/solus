@@ -12885,3 +12885,20 @@ def test_app_lifecycle_on_the_phone_is_a_phone_request():
     # bare package-less verb names nothing that lives on the device
     assert not _is_phone_request("uninstall the app from my laptop")
     assert not _is_phone_request("uninstall vim")
+
+
+def test_an_uninstall_ask_never_reaches_the_light_model():
+    """The other half of the phone lane defect: the ask was classified as a
+    simple one, so a light model with no tools saw it and answered with a
+    promise ("Task queued to uninstall ..."). A phone action is tool work
+    and tool work never goes to the light model.
+
+    Fails when the lifecycle verbs leave the phone rule: the ask falls back
+    to "simple" and the light model answers it again."""
+    from solus.agent import _effort_tier
+    ask = "uninstall the app com.example.demo from my phone"
+    assert _effort_tier(ask) == "normal", _effort_tier(ask)
+    # and the light path is not taken for the shorter forms either
+    assert _effort_tier("uninstall com.example.demo from my phone") == "normal"
+    # an ordinary short message is still simple: the rule is about the ask
+    assert _effort_tier("thanks!") == "simple"

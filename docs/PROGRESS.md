@@ -160,3 +160,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q14 | REG-216: the verify line reads the run's fetch record, at the front turn and at delivery | done |
 | Q15 | REG-217: the fare check accepts the page's two-fare cell, both numbers kept | done |
 | Q16 | Phone lane: app lifecycle asks are phone requests, so the approval gate is reached | done |
+| Q17 | Phone lane second half: an uninstall ask never reaches the light model | done |
