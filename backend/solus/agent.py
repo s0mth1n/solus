@@ -4223,15 +4223,13 @@ class Solus:
                 # for the shapes it was written for - a done-claim, a
                 # shrug, a one-word ack
                 _ans = str(res.get("text") or "").strip()
-                # a caveat ("it finished without a file...") rides along at
-                # the end of the line and is about the stop, not the answer:
-                # a claim only blocks the send when it opens the line, which
-                # is where a claim stands in place of an answer
-                if _ans and len(_ans.split()) >= 3 \
-                        and not _FAIL_DONE_CLAIM.match(_ans) \
-                        and not _NO_ARTEFACT_CLAIM.match(_ans) \
-                        and not _RAW_ERR.search(_ans) \
-                        and not _is_generic_ack(_ans):
+                # a claim sentence is not an answer: it goes, and what is
+                # left decides. A caveat ("it finished without a file")
+                # rides along with a real answer and is about the stop
+                _core = _without_claims(_ans)
+                if _core and len(_core.split()) >= 3 \
+                        and not _RAW_ERR.search(_core) \
+                        and not _is_generic_ack(_core):
                     self.trace("partial_with_answer", id=tid,
                                chars=len(_ans))
                     await self.tg.send(_ans, reply_to=origin)
@@ -4242,7 +4240,18 @@ class Solus:
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 sent_files = await self._deliver_files(partial, origin)
             else:
-                if _FAIL_DONE_CLAIM.search(reason):
+                # what the run's own text amounts to, before any of it is
+                # quoted: a claim sentence is never a finding
+                _raw = str(res.get("text") or "").strip()
+                _substantive = (bool(_raw) and not _generic
+                                and not _RAW_ERR.search(_raw)
+                                and bool(_without_claims(_raw)))
+                _claim_only = (bool(_raw) and not _substantive
+                               and not _without_claims(_raw)
+                               and bool(_FAIL_DONE_CLAIM.search(_raw)
+                                        or _NO_ARTEFACT_CLAIM.search(_raw)))
+                if _FAIL_DONE_CLAIM.search(reason) or (
+                        _claim_only and _FAIL_DONE_CLAIM.search(_raw)):
                     # a claim with nothing behind it is dropped, never
                     # quoted: the report says what is actually true
                     reason = ("its last note claimed finished work, but "
@@ -4260,7 +4269,11 @@ class Solus:
                     if _out:
                         self.trace("failure_reason_captured", id=tid)
                     reason = _stopped_line(_t, _out)
-                if len(reason.split()) >= 5 and not _CRASH_ERROR.search(reason):
+                if len(reason.split()) >= 5 and not _CRASH_ERROR.search(reason) \
+                        and not _claim_only:
+                    # a report that is nothing but a claim to have made
+                    # something that is not here is not a result: it falls
+                    # to the failure line, which says what is true
                     # a report that ended without an error is a result
                     # (what was done, or nothing to do), never "failed"
                     # with a retry offer (dogfood 12-09, downloads). With no
@@ -4285,9 +4298,6 @@ class Solus:
                     # not already say it (live 12-10: a 1,184-character
                     # report naming a refusal id and four refused rows
                     # reached him as 106 characters)
-                    _raw = str(res.get("text") or "").strip()
-                    _substantive = (bool(_raw) and not _generic
-                                    and not _RAW_ERR.search(_raw))
                     if _substantive and not _pdfdrops:
                         _body = _raw
                         if _stop_said and not _STOP_SAID_IN.search(_raw):
@@ -22940,6 +22950,28 @@ def _access_label_from(text: str) -> str | None:
 _FAIL_DONE_CLAIM = re.compile(
     r"(?i)\b(has been created|ready for delivery|is ready to|"
     r"completed successfully|successfully (?:created|generated|saved))\b")
+
+
+_SENT_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def _without_claims(text: str) -> str:
+    """The part of a report that is a finding, not a claim about itself.
+
+    A done-claim or a "no file was produced" claim is never quoted as a
+    result: the sentence goes, the rest of the report stays (SB-7)."""
+    keep = []
+    for sent in _SENT_SPLIT.split(str(text or "").strip()):
+        if not sent:
+            continue
+        if _FAIL_DONE_CLAIM.search(sent):
+            continue
+        # "no file was produced" is a claim only where it stands on its
+        # own; after a real answer it is a caveat about the stop
+        if _NO_ARTEFACT_CLAIM.match(sent):
+            continue
+        keep.append(sent)
+    return " ".join(keep).strip()
 
 
 _QUICK_Q = re.compile(
