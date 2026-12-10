@@ -11590,3 +11590,37 @@ def test_a_refused_set_is_reported_in_words_not_as_nothing(tmp_path):
     ctx.store.kv_set(f"rows_set:{tid2}", json.dumps(["[x] something"]))
     assert _set_refusal_sentence(ctx.store, tid2).startswith("The page I read")
     assert _set_refusal_sentence(ctx.store, 999999) == ""
+
+
+def test_a_contradictory_page_does_not_win_over_a_coherent_one(tmp_path):
+    """AR26 item 3: the run held makemytrip showing five coherent two-hour
+    flights and built from a cleartrip page that listed one flight three
+    times at three arrivals, without mentioning it. When the set is refused,
+    the refusal names a held page whose own rows do not contradict each
+    other."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    bad = "https://cleartrip.test/p"
+    good = "https://makemytrip.test/p"
+    tools._page_text_put(ctx, bad,
+                         "6E 819 01:10 05:10 Non Stop\n"
+                         "6E 819 01:10 11:35 Non Stop\n"
+                         "6E 636 04:30 06:40 Non Stop")
+    tools._page_text_put(ctx, good,
+                         "6E 101 01:10 03:20 Rs 7,219\n"
+                         "6E 202 04:30 06:40 Rs 7,996\n"
+                         "6E 303 07:10 09:20 Rs 7,450")
+    from solus import runstate
+    runstate.push(ctx, "fetched_urls", good)
+    out = tools._doc_rows_state(ctx, "", [bad], rows=[
+        {"dep": "01:10", "arr": "05:10", "flight": "6E 819",
+         "airline": "IndiGo", "fare": "7,219", "fare_source": bad,
+         "stops": 0, "span": "6E 819 01:10 05:10 Non Stop", "source": bad},
+        {"dep": "01:10", "arr": "11:35", "flight": "6E 819",
+         "airline": "IndiGo", "fare": "7,996", "fare_source": bad,
+         "stops": 0, "span": "6E 819 01:10 11:35 Non Stop", "source": bad}])
+    assert str(out).startswith("error:"), out
+    assert good in str(out), out          # the coherent page is named
+    assert "3 flights" in str(out), out

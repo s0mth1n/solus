@@ -3394,6 +3394,49 @@ def _rejection_note(ctx) -> str:
             "cannot fix is left out.")
 
 
+def _coherent_held_page(ctx, rows) -> tuple:
+    """(url, n): a page this run holds, other than the one the rows cite,
+    whose own rows do not contradict each other.
+
+    A page that contradicts itself must not win just because it was the one
+    the worker read: the live run held makemytrip showing five coherent
+    flights and built from a cleartrip page that listed one flight three
+    times at three arrivals (live 12-10, AR26). Read from the held page's
+    own text, never from what the worker said about it."""
+    try:
+        from .agent import _rows as _parse_rows
+        cited = {str(getattr(r, "source_url", "") or "").strip()
+                 for r in (rows or [])}
+        from . import rows as _rowsmod
+        for u in _fetched_urls(ctx):
+            u = str(u or "").strip()
+            if not u or u in cited:
+                continue
+            try:
+                _sha, txt = _page_text_get(ctx, u)
+            except Exception:
+                continue
+            if not txt:
+                continue
+            got = []
+            for d in _parse_rows(txt)[:40]:
+                try:
+                    got.append(_rowsmod.Row(
+                        dep=d.get("dep"), arr=d.get("arr"),
+                        flight=d.get("flight"), airline=d.get("carrier")
+                        or "", fare=d.get("fare") or None,
+                        stops=d.get("stops"), span=str(d.get("span") or "x")))
+                except Exception:
+                    continue
+            if len(got) < 2:
+                continue
+            if not _rowsmod.check_set(got):
+                return (u, len(got))
+    except Exception:
+        pass
+    return ("", 0)
+
+
 def _doc_rows_state(ctx, body, sources, date="", rows=None):
     """The document's body, with the row set it carries accepted and stored
     as the task's state.
@@ -3645,9 +3688,19 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         except Exception:
             pass
         _said = " ".join(str(p) for p in _setprob[:2])
+        # a page that contradicts itself must not win when the run holds
+        # another for the same ask: name a held page whose own rows do not
+        # contradict each other, so the worker has somewhere to go instead of
+        # retrying the same page (live 12-10, AR26 item 3)
+        _alt = _coherent_held_page(ctx, acc)
+        _hint = ""
+        if _alt:
+            _hint = (f" This run also read {_alt[0]}, which lists {_alt[1]} "
+                     "flights for this route and does not contradict itself: "
+                     "build from that page instead.")
         return ("error: the rows from this page contradict each other, so "
-                f"nothing was built from it. {_said}. Read a page that agrees "
-                "with itself for this route, or report that the page "
+                f"nothing was built from it. {_said}.{_hint} Read a page that "
+                "agrees with itself for this route, or report that the page "
                 "contradicts itself and what it says.")
     if acc:
         out = _rowsmod.render_body(acc)
