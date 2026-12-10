@@ -2043,6 +2043,32 @@ def _page_text_get(ctx, url: str) -> tuple:
         return sha, ""
 
 
+_PHONE_SITE = re.compile(
+    r"(?i)gsmarena|91mobiles|smartprix|flipkart|amazon\.|apple\.com|"
+    r"samsung\.com|mi\.com|oneplus\.com|oppo\.com|vivo\.com")
+_TRAVEL_SITE = re.compile(
+    r"(?i)airindia|indigo|goindigo|akasa|spicejet|airasia|emirates|"
+    r"makemytrip|goibibo|cleartrip|yatra|ixigo|skyscanner|kayak|expedia|"
+    r"booking\.com|agoda|hotels?\.|irctc|easemytrip")
+
+
+def _next_source_advice(url: str) -> str:
+    """The next step for a page that verified nothing, in terms of the kind
+    of site it was. The phone-price template was handed out for every page,
+    including an airline's, which sent the worker to gsmarena for a fare
+    (live 12-10, REG-166)."""
+    u = str(url or "")
+    if _TRAVEL_SITE.search(u):
+        return ("fetch another page for the same trip: the airline's own "
+                "fares page, or a booking site's page for that route")
+    if _PHONE_SITE.search(u):
+        return ("search '<model> price India' and fetch gsmarena, 91mobiles, "
+                "smartprix, amazon.in or flipkart pages, or for Apple "
+                "apple.com/in/shop/buy-iphone/<model-slug>")
+    return ("search for the same fact and fetch another page that carries "
+            "it, or say plainly that you could not check it")
+
+
 async def _web_fetch(args, ctx, app):
     from . import netpolicy
     why = netpolicy.blocked(args.get("url", ""))
@@ -2075,10 +2101,8 @@ async def _web_fetch(args, ctx, app):
     why = _error_page(text)
     if why:
         return (f"error: that page is an error page ({why}), so it verifies "
-                "nothing. Try another source: search '<model> price India' "
-                "and fetch gsmarena, 91mobiles, smartprix, amazon.in or "
-                "flipkart pages, or for Apple "
-                "apple.com/in/shop/buy-iphone/<model-slug>.")
+                "nothing. Do not retry it: "
+                + _next_source_advice(args.get("url", "")) + ".")
     # a page the run never saw is not a fetch that succeeded: a bot wall, a
     # consent interstitial and an empty shell all came back ok=true, which is
     # the same lie as a refusal recorded as success (live 12-10, REG-165:
@@ -2439,10 +2463,19 @@ _LEFT_OUT_WHY = {
 }
 
 
-def _left_out_note(recs) -> str:
-    """What the page says about the rows it does not hold: a stated limit is
-    useful, a silent thinning is not."""
+def _left_out_note(recs, acc=None) -> str:
+    """What the page says about the rows it does not hold, and about what in
+    the table is not checked: a stated limit is useful, a silent thinning is
+    not, and no sentence may assert a stronger state than the table's own
+    cells support (live 12-10: a table whose fare cell read "unattributed"
+    was closed by "everything above is checked against the pages it cites")."""
     recs = list(recs or [])
+    _unattributed_fare = any(getattr(r, "unattributed", False)
+                             for r in (acc or []))
+    close = ("Everything above is checked against the pages it cites."
+             if not _unattributed_fare else
+             "The flight number and the times above are checked against the "
+             "pages cited. The fare is not.")
     if not recs:
         return ""
     n = len(recs)
@@ -2455,14 +2488,12 @@ def _left_out_note(recs) -> str:
         if w not in whys:
             whys.append(w)
     why = "; ".join(whys[:3])
-    txt = (f"{head}. {why[:1].upper()}{why[1:]}. Everything above is "
-           "checked against the pages it cites.")
+    txt = f"{head}. {why[:1].upper()}{why[1:]}. {close}"
     from .rows import register_ok
     if not register_ok(txt):
         # our register does not reach the page
         return ("Not every flight the pages listed is in this table. "
-                "Everything in the table above is checked against the pages "
-                "it cites.")
+                + close)
     return txt
 
 
@@ -2675,7 +2706,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
     _nothing_traceable = (not acc and bool(rows))
     if acc:
         out = _rowsmod.render_body(acc)
-        _left = _left_out_note(_rejrec)
+        _left = _left_out_note(_rejrec, acc)
         if _left:
             # never nothing, never silent: the rows that verified are the
             # document, and the page says what is missing from it and why

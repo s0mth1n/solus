@@ -63,3 +63,6 @@ A front reply whose message a later answer has overtaken opens with one sentence
 ## The register is not in this repo
 
 docs/parity-register is not a branch or a file in s0mth1n/solus, so an id cannot be read from it here. Ids handed over by main are used as given; anything I name myself uses B-<n> until the register assigns it.
+
+## no sentence asserts more than the cells support
+A delivered document may not say a stronger thing about itself than its own cells say. "Everything above is checked against the pages it cites" cannot close a table whose fare cell reads "(unattributed)". Derive the closing sentence from the same facts the table shows, and when part of the table is unchecked, name the part that is not. Same class as the stored result that named a flight the page had dropped and the page that printed a mark the row denied: one fact, one owner, and every sentence about it derived from that owner.

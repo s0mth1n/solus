@@ -9470,7 +9470,9 @@ def test_a_page_says_what_it_left_out_and_why(tmp_path, monkeypatch):
     assert body and "AI2608" in body, body          # the row that verified
     assert "AI2404" not in body.split("One flight")[0]  # never the dropped one
     assert "is not in this table" in body, body
-    assert "checked against the pages it cites" in body
+    # this row's fare has no source of its own, so the close says which part
+    # is checked and which is not rather than claiming everything
+    assert "The fare is not." in body, body
     from solus.rows import register_ok
     assert register_ok(body.split("\n\n")[-1])
 
@@ -9529,3 +9531,36 @@ def test_a_page_the_run_never_saw_is_not_a_successful_fetch(tmp_path,
     srv.stop()
     assert out.startswith("error:"), out
     assert "verifies nothing" in out
+
+
+def test_the_next_step_matches_the_kind_of_site(tmp_path):
+    """B-19 (REG-166): the phone-price template was applied to an
+    airindia.com page, which sent the worker to gsmarena for a fare."""
+    from solus.tools import _next_source_advice
+    air = _next_source_advice("https://www.airindia.com/in/en/fares/pd")
+    assert "gsmarena" not in air and "fares page" in air
+    phone = _next_source_advice("https://www.gsmarena.com/xiaomi-1.php")
+    assert "gsmarena" in phone
+    other = _next_source_advice("https://example.org/a-report")
+    assert "gsmarena" not in other and "another page" in other
+
+
+def test_no_sentence_claims_more_than_the_cells_support():
+    """B-20: a table whose fare cell read "Rs 7,982 (unattributed)" was
+    closed by "Everything above is checked against the pages it cites".
+    Both cannot be true, one line apart."""
+    from solus.tools import _left_out_note
+    from solus.rows import Row
+    rec = {"row": 2, "field": "source"}
+    checked = Row(dep=35, arr=170, flight="AI2608", airline="Air India",
+                  fare=798200, fare_source="https://x.test/p",
+                  source_url="https://x.test/p", unattributed=False)
+    free = Row(dep=35, arr=170, flight="AI2608", airline="Air India",
+               fare=798200, fare_source="", source_url="https://x.test/p",
+               unattributed=True)
+    strong = _left_out_note([rec], [checked])
+    assert "Everything above is checked" in strong
+    weak = _left_out_note([rec], [free])
+    assert "Everything above is checked" not in weak
+    assert "The fare is not" in weak
+    assert "is not in this table" in weak
