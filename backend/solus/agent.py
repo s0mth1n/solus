@@ -5015,7 +5015,8 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         system = prompts.FRONT.format(
-            today=self._today_str(), tz=self.cfg.timezone)
+            today=self._today_str(), tz=self.cfg.timezone,
+            now=self._local_now().strftime("%H:%M"))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -5649,7 +5650,8 @@ class Solus:
                 mem.append(f"- {m}")
         running = [r["title"][:60] for r in st.running_tasks()]
         system = prompts.FRONT.format(today=self._today_str(),
-                                      tz=self.cfg.timezone)
+                                      tz=self.cfg.timezone,
+                                      now=self._local_now().strftime("%H:%M"))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -8914,7 +8916,8 @@ class Solus:
                 mem_lines.append(f"- {m}")
         core = self.store.kv_get("core_memory", "")
         system = prompts.FRONT.format(
-            today=self._today_str(), tz=self.cfg.timezone)
+            today=self._today_str(), tz=self.cfg.timezone,
+            now=self._local_now().strftime("%H:%M"))
         # BC-22 (captest15): the small front model cannot count weekdays
         # ahead ("Dec 18, 2026 is a Friday" - it is not). Hand it the
         # next two weeks outright.

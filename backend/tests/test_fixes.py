@@ -4879,7 +4879,8 @@ def test_front_system_prompt_stable_prefix(tmp_path):
         if a != b:
             break
         shared += 1
-    head = prompts.FRONT.format(today="2026-12-08", tz="Asia/Calcutta")
+    head = prompts.FRONT.format(today="2026-12-08", tz="Asia/Calcutta",
+                                  now="06:35")
     assert shared >= len(head)
     assert s2.index("Memory you hold right now") > s2.index(
         "Running tasks right now")
