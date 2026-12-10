@@ -17342,6 +17342,15 @@ def _count_word(w: str) -> int:
 # words that follow "from" in a sentence and name no place: the agent's
 # own question put "from and" in memory once and switched the origin gate
 # off (live 12-09)
+_ROUTE_PAIR = re.compile(
+    r"\b([a-z][a-z'\-]{2,24})\s+(?:to|->|\u2192)\s+([a-z][a-z'\-]{2,24})\b")
+_NOT_A_PLACE = frozenset(
+    "monday tuesday wednesday thursday friday saturday sunday january "
+    "february march april may june july august september october november "
+    "december morning afternoon evening night today tomorrow tonight "
+    "week weekend month year day flight flights fare fares airline airlines "
+    "nonstop non-stop ticket tickets seat seats price prices cheapest direct "
+    "options option".split())
 _PLACE_STOP = frozenset(
     "and or but the a an which what where when who whom whose how why if "
     "then than that this these those me you him her us them it its my your "
@@ -17385,6 +17394,18 @@ def _origin_known(text: str, store=None) -> bool:
         # city are you flying from and when" names no origin (live 12-09)
         if m.group(1).lower() not in _PLACE_STOP:
             return True
+    # "<city> to <city>" names a route without a preposition to cue it:
+    # "cheapest direct flight pune to delhi tomorrow morning" was answered
+    # "which city are you flying from?", so the guard asked for what the
+    # message had already given (live 12-10, REG-148). Weekdays and months
+    # are excluded because "monday to friday" is not a route
+    for m in _ROUTE_PAIR.finditer(t):
+        a, b = m.group(1).lower(), m.group(2).lower()
+        if a in _PLACE_STOP or b in _PLACE_STOP:
+            continue
+        if a in _NOT_A_PLACE or b in _NOT_A_PLACE:
+            continue
+        return True
     # a three-letter code counts only when it is an airport code or sits
     # next to from/to/via: an acronym like USD, IST or PDF names no origin
     # and must not switch the route guard off (research loop 12-09)

@@ -9122,3 +9122,24 @@ def test_a_call_blocked_by_a_refusal_is_recorded_as_blocked(tmp_path):
     assert second.startswith("error"), second
     assert rid in second, (rid, second)
     assert not [f for f in later.files if f.endswith(".pdf")], later.files
+
+
+def test_a_route_named_as_two_cities_is_an_origin(tmp_path):
+    """REG-148: "find the cheapest direct flight pune to delhi tomorrow
+    morning and send me a PDF comparison" was answered "which city are you
+    flying from?". The route was in the message and the guard asked for what
+    it had already been given - REG-8's rule firing without looking."""
+    from solus.agent import _no_origin_flight
+    named = [
+        "Find the cheapest direct flight pune to delhi tomorrow morning "
+        "and send me a PDF comparison",
+        "cheapest fares pune to delhi",
+        "compare flights delhi to goa and send a pdf",
+        "flight from pune to delhi at 9am",
+    ]
+    for t in named:
+        assert _no_origin_flight(t) is False, t
+    # and the guard still fires when the message really names no origin
+    for t in ("what flights at 9am IST", "find flights to delhi tomorrow",
+              "flight monday to friday", "cheapest flights next week"):
+        assert _no_origin_flight(t) is True, t
