@@ -9768,3 +9768,29 @@ def test_a_rejection_says_which_page_fact_happened(tmp_path):
     # fetched, but the stored text is empty
     st.kv_set(f"page_url_sha:{tools._url_key('https://x.test/empty')}", "sha-x")
     assert "empty" in tools._unheld_reason(ctx, "https://x.test/empty")
+
+
+def test_every_rejection_fits_on_a_line_you_can_read():
+    """B-34: the trace line is capped, so a whole list of rejections in one
+    event lost three of four. One line per row, each short enough to read
+    back whole."""
+    import json
+    from solus.tools import _rejection_records
+    rows = [{"flight": f"6E{6670 + i}", "airline": "IndiGo",
+             "dep": "00:10", "arr": "02:15", "fare": "7,219"}
+            for i in range(4)]
+    rej = [(r, ["the span is not in the text this run read from the page it "
+                "names", "the fare Rs 7,219 is not in the text this row came "
+                "from"]) for r in rows]
+    recs = _rejection_records(rows, rej)
+    assert len(recs) == 4
+    for r in recs:
+        line = json.dumps({"event": "row_rejected", "id": 1,
+                           "row": r["row"], "flight": r["flight"],
+                           "airline": r["airline"], "dep": r["dep"],
+                           "arr": r["arr"], "fare": r["fare"],
+                           "field": r["field"], "check": r["check"],
+                           "why": "; ".join(r["why"])[:400],
+                           "fix": r["fix"]})
+        assert len(line) < 1400, len(line)
+        assert r["flight"] in line and r["field"] in line

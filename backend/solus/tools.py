@@ -2894,8 +2894,19 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         try:
             store.kv_set(f"rows_rejected:{tid}",
                          json.dumps(_rejrec[:20]))
-            ctx.trace("rows_rejected", id=tid, n=len(_rejrec),
-                      rows=_rejrec[:12])
+            # one line per rejected row: the whole list in one event was
+            # cut at the trace's line limit, so three of four rejections on a
+            # live run could not be read back - a trace you cannot read is
+            # worth nothing (live 12-10)
+            for _r in _rejrec[:20]:
+                ctx.trace("row_rejected", id=tid,
+                          row=_r.get("row"), flight=_r.get("flight"),
+                          airline=_r.get("airline"), dep=_r.get("dep"),
+                          arr=_r.get("arr"), fare=_r.get("fare"),
+                          field=_r.get("field"), check=_r.get("check"),
+                          why="; ".join(_r.get("why") or [])[:400],
+                          fix=_r.get("fix"))
+            ctx.trace("rows_rejected", id=tid, n=len(_rejrec))
         except Exception:
             pass
     else:
