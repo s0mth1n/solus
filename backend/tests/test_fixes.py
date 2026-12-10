@@ -10164,3 +10164,36 @@ def test_a_document_call_is_recorded_whole_or_says_it_was_cut():
     # a tool with no larger cap keeps the short one
     assert len(_trace_cap("x" * 500, _TRACE_ARGS_CAP.get("shell", 200))) < 260
     assert "pdf" in _TRACE_RESULT_CAP
+
+
+def test_a_whole_device_action_is_never_offered_as_a_card():
+    """B-44: asked "move it to tomorrow" and "order the usual", the run
+    offered a root filesystem scan as the action to approve. An offered
+    action may only touch what the ask named, and the working folder when the
+    ask named nothing."""
+    from solus import risk
+    work = "/home/sandbox/solus-new/backend/data"
+    assert risk.outside_the_ask('find / -name "*.csv"', "order the usual",
+                                work)
+    assert risk.outside_the_ask("find / -name '*.csv'", "", work)
+    assert risk.outside_the_ask("du -sh /home", "move it to tomorrow", work)
+    # a command inside the working folder is not touched by the rule
+    assert risk.outside_the_ask("ls -la out", "list the folder", work) == ""
+    assert risk.outside_the_ask("python3 report.py", "build the report",
+                                work) == ""
+    # and a folder the ask named is in scope, even outside the working folder
+    assert risk.outside_the_ask("find /home/x/proj -name '*.csv'",
+                                "find the csv in /home/x/proj", work) == ""
+    # a named folder does not open the whole device around it
+    assert risk.outside_the_ask("find / -name '*.csv'",
+                                "find the csv in /home/x/proj", work)
+
+
+def test_the_card_risk_label_is_the_computed_tier_not_a_constant():
+    """B-44: the label has to come from what the action does. A constant
+    "high" on every card is a second failure on top of the first."""
+    import inspect
+    from solus.agent import Solus
+    src = inspect.getsource(Solus._ask_approval)
+    assert '"risk": (tier or "high")' in src, src[:400]
+    assert '"risk": "high"' not in src

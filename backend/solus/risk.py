@@ -363,6 +363,62 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
     return MEDIUM
 
 
+# a command that reaches one of these reaches the whole device. The ask has
+# to have named a folder inside it for the card to be offered at all: a
+# proposal to scan the whole disk in reply to "order the usual" is not made
+# safer by a warning label (live 12-10)
+_BROAD_ROOTS = ("/", "/home", "/root", "/etc", "/usr", "/var", "/opt",
+                "/srv", "/mnt", "/media", "/sdcard", "/storage", "~")
+
+_PATHISH = re.compile(r"(?<![\w.$])(~|/[^\s'\";|&)<>,]*)")
+
+
+def _paths_in(text: str) -> list:
+    out = []
+    for m in _PATHISH.finditer(str(text or "")):
+        p = m.group(1).rstrip(".,:")
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def _under(path: str, root: str) -> bool:
+    p, r = os.path.normpath(path), os.path.normpath(root)
+    return p == r or p.startswith(r + os.sep)
+
+
+def outside_the_ask(cmd: str, ask: str, data_dir: str = "./data") -> str:
+    """Why this command must not be offered as a card, or "".
+
+    An offered action may only touch what the ask named, and where the ask
+    names nothing, only the working folder. Anything broader is not offered
+    at all - not with a warning, not with a high-risk label, not with a deny
+    button - because a card is a proposal to do the thing (live 12-10: an
+    ask of "move it to tomorrow" and "order the usual" was answered with an
+    offer to run a whole-disk find)."""
+    work = os.path.abspath(str(data_dir or "./data"))
+    named = [os.path.expanduser(p) for p in _paths_in(ask)
+             if p.startswith("/") or p.startswith("~")]
+    for p in _paths_in(cmd):
+        if not (p.startswith("/") or p.startswith("~")):
+            continue
+        full = os.path.expanduser(p)
+        if full in _BROAD_ROOTS or full == "":
+            # the root itself: only offerable if the ask named a folder under
+            # it, and then the command should have named that folder too
+            if any(_under(os.path.expanduser(n), full) and n != full
+                   for n in named):
+                continue
+            return (f"it reaches {p}, which is the whole device rather than "
+                    "the thing you were asked about")
+        if any(_under(full, os.path.expanduser(n)) for n in named):
+            continue
+        if _under(full, work):
+            continue
+        return f"it reaches {p}, which the ask did not name"
+    return ""
+
+
 def needs_ask(tier: str, mode: str) -> bool:
     if tier == BLOCK:
         return False              # refused, never asked

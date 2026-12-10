@@ -7439,7 +7439,8 @@ class Solus:
                             action_key: str, limit: int = 3900,
                             label: str = "Task", kind: str = "command",
                             extra: dict | None = None,
-                            park_front: bool = False) -> bool:
+                            park_front: bool = False,
+                            tier: str = "") -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
@@ -7459,8 +7460,12 @@ class Solus:
         ev = asyncio.Event()
         choices = ["once", "session", "always", "deny"] if action_key \
             else ["once", "deny"]
+        # the label is derived from what the action does, never set here: a
+        # find over the whole device is high risk whatever the model or this
+        # function calls it, and a constant label is a second failure on top
+        # of the first (live 12-10)
         card = {"id": f"ap-{task_id}", "summary": command[:limit],
-                "risk": "high", "kind": kind, "label": label,
+                "risk": (tier or "high"), "kind": kind, "label": label,
                 "choices": choices, "allow_permanent": bool(action_key),
                 "smart_denied": False}
         for k, v in (extra or {}).items():
@@ -12544,10 +12549,30 @@ class Solus:
                     and (prot or always_ask(cmd)
                          or not (key and (self.store.rule_allows(key)
                                           or key in self._session_allow()))):
+                # a card is a proposal to do the thing, so it is offered only
+                # for an action that stays inside what the ask named, and
+                # inside the working folder when the ask named nothing
+                try:
+                    _row = self.store.task_get(task_id)
+                    _ask = (f"{_row['title'] or ''} {_row['brief'] or ''}"
+                            if _row is not None else "")
+                except Exception:
+                    _ask = ""
+                _why = risk.outside_the_ask(
+                    cmd, _ask, getattr(self.cfg, "data_dir", "./data"))
+                if _why:
+                    self.trace("approval_not_offered", task=task_id,
+                               why=_why, cmd=cmd[:120])
+                    return ("denied: this command is not offered for "
+                            "approval. Nothing ran. " + _why + ". Ask which "
+                            "file or folder to act on, or use the working "
+                            "folder, and do not propose a whole-device "
+                            "action for a request that named nothing.")
                 try:
                     granted = await self._ask_approval(
                         task_id, cmd,
-                        "" if (prot or always_ask(cmd)) else key)
+                        "" if (prot or always_ask(cmd)) else key,
+                        tier=tier)
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike toward the
                     # three-denials stop
