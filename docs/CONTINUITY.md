@@ -47,3 +47,11 @@ A tool context is created per worker turn. Anything a later turn needs and that 
 ## A table is opt-in
 
 `build_pdf` defaults to prose. A document renders as prose unless the caller says it is a table, so every place a table is drawn is a place where the caller asserted rows exist. Call sites: the pdf tool passes the kind the worker declared; `write_file` given a .pdf name and `doc_from_answer` render prose, which is the only honest outcome for text a worker wrote; two tests that assert a laid-out table pass kind="table" explicitly (tests/test_fixes.py, the leading-pipes and unbalanced-emphasis cases). No second default exists anywhere.
+
+## Register ids come from the register
+
+Two commits (the clock instant, the computed zone conversion) carried ids I allocated myself and both collided with rows already in docs/parity-register. The register is the only place an id comes from: read its highest id before naming a finding and take the next free one. If it cannot be read, use B-<n> in the commit and say here that the register must assign the real id. The two fixes stand; only their labels were wrong.
+
+## Run-level facts live in one object
+
+A tool context is per worker turn. Facts a later turn must see go in `solus/runstate.py`, keyed by task, which the context references. Stage 1 holds only the page-text map and the search and fetch counts. The turn's own configuration and one call's working set stay on the context. A name added because it is convenient is not run state.

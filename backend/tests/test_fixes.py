@@ -9143,3 +9143,29 @@ def test_a_route_named_as_two_cities_is_an_origin(tmp_path):
     for t in ("what flights at 9am IST", "find flights to delhi tomorrow",
               "flight monday to friday", "cheapest flights next week"):
         assert _no_origin_flight(t) is True, t
+
+
+def test_run_state_is_one_object_keyed_by_task(tmp_path):
+    """The first stage of the boundary: run-level facts get one object keyed
+    by task, and the context holds a reference to it. Nothing else moves."""
+    from solus import runstate
+    cfg = make_cfg(tmp_path, [])
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    a = tools.ToolContext(cfg, st)
+    a.task_id = tid
+    rs = runstate.for_ctx(a)
+    assert runstate.for_ctx(a) is rs, "one object per context"
+    rs.set("probe", {"x": 1})
+    b = tools.ToolContext(cfg, st)
+    b.task_id = tid
+    assert runstate.for_ctx(b).get("probe") == {"x": 1}
+    other = st.task_create("Other", "b")
+    c = tools.ToolContext(cfg, st)
+    c.task_id = other
+    assert runstate.for_ctx(c).get("probe") is None, "tasks do not share"
+    # a context whose task is set after it was made gets the right object
+    d = tools.ToolContext(cfg, st)
+    _ = runstate.for_ctx(d)
+    d.task_id = tid
+    assert runstate.for_ctx(d).get("probe") == {"x": 1}

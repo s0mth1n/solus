@@ -1894,27 +1894,28 @@ def _run_n(ctx, name: str) -> int:
     changed what it was doing (live 12-10, REG-138). The same shape refused
     honest rows (REG-122). Run-level facts belong to the run.
     """
-    tid = getattr(ctx, "task_id", None)
-    store = getattr(ctx, "store", None)
-    if tid and store is not None:
-        try:
-            return int(store.kv_get(f"run_n:{tid}:{name}") or 0)
-        except Exception:
-            pass
-    return int(getattr(ctx, name, 0) or 0)
+    from . import runstate
+    try:
+        n = int(runstate.for_ctx(ctx).get(f"n:{name}", 0) or 0)
+    except Exception:
+        n = 0
+    # the larger of what the run recorded and what this turn holds: a call
+    # site that sets the count directly (a caller that already searched
+    # before the tool ran) must not be overruled by an empty store
+    try:
+        return max(n, int(getattr(ctx, name, 0) or 0))
+    except Exception:
+        return n
 
 
 def _run_bump(ctx, name: str, n: int = 1) -> int:
     """Count one more, in the store and on the context."""
-    tid = getattr(ctx, "task_id", None)
-    store = getattr(ctx, "store", None)
+    from . import runstate
     val = int(getattr(ctx, name, 0) or 0) + n
-    if tid and store is not None:
-        val = _run_n(ctx, name) + n
-        try:
-            store.kv_set(f"run_n:{tid}:{name}", str(val))
-        except Exception:
-            pass
+    try:
+        val = runstate.for_ctx(ctx).bump(f"n:{name}", n)
+    except Exception:
+        pass
     try:
         setattr(ctx, name, val)
     except Exception:
@@ -1940,6 +1941,11 @@ def _page_text_put(ctx, url: str, text: str) -> str:
     if not hasattr(ctx, "page_texts"):
         ctx.page_texts = {}
     ctx.page_texts[str(url or "")] = sha
+    try:
+        from . import runstate
+        runstate.for_ctx(ctx).set(f"page:{url}", sha)
+    except Exception:
+        pass
     # the url -> text map lives in the store, not only on this call's context:
     # a page fetched in one tool call is read again by a row built in a later
     # one, and a map that dies with the context makes every page but the last
@@ -1961,6 +1967,12 @@ def _page_text_get(ctx, url: str) -> tuple:
     """(hash, text) for a URL this run fetched, or ("", "")."""
     m = getattr(ctx, "page_texts", None) or {}
     sha = m.get(str(url or ""), "")
+    if not sha:
+        try:
+            from . import runstate
+            sha = str(runstate.for_ctx(ctx).get(f"page:{url}", "") or "")
+        except Exception:
+            sha = ""
     if not sha:
         store = getattr(ctx, "store", None)
         if store is not None:
