@@ -9690,3 +9690,49 @@ def test_the_stored_result_describes_only_what_the_document_holds(tmp_path):
                         (tid,)).fetchone()
     assert "aircraft" not in row["result"]
     assert row["result_kind"] == "result"
+
+
+def test_evidence_from_a_turn_with_no_task_id_is_read_by_the_next(tmp_path):
+    """B-29 (boundary group): the case that killed this refactor twice.
+    Evidence produced in one turn, with no task id at the time it was
+    produced, has to be readable from another turn of the same run."""
+    from solus import tools, runstate
+
+    class FakeApp:
+        pass
+
+    st = Store(str(tmp_path))
+    app = FakeApp()
+    first = tools.ToolContext(None, st)
+    first.app = app            # what run_tool does before calling a tool
+    runstate.push(first, "ledger", {"id": 1, "kind": "web_search",
+                                    "place": "pune delhi",
+                                    "text": "6E 521 08:30 Rs 4,999"})
+    runstate.push(first, "search_lines", "https://x.test/a 6E 521")
+    # a different turn, same app, still no task id
+    second = tools.ToolContext(None, st)
+    second.app = app
+    assert [e["place"] for e in runstate.items(second, "ledger")] == [
+        "pune delhi"]
+    assert second.search_lines == ["https://x.test/a 6E 521"]
+    # a front-turn context is not a ToolContext at all: same app, same store
+    import types
+    fc = types.SimpleNamespace(store=st, app=app)
+    assert [e["text"] for e in runstate.items(fc, "ledger")] == [
+        "6E 521 08:30 Rs 4,999"]
+
+
+def test_a_seeded_ledger_is_seen_by_the_turn_that_reads_it(tmp_path):
+    """B-30: seeding through the context and accumulating through it are one
+    store, so a seed cannot be silently dropped."""
+    from solus import tools, runstate
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    ctx = tools.ToolContext(None, st)
+    ctx.task_id = tid
+    ctx.ledger = [{"id": 1, "kind": "web_search", "place": "pnq del",
+                   "text": "6E 521 08:30 Rs 4,999"}]
+    assert runstate.items(ctx, "ledger")[0]["place"] == "pnq del"
+    ctx2 = tools.ToolContext(None, st)
+    ctx2.task_id = tid
+    assert [e["place"] for e in ctx2.ledger] == ["pnq del"]

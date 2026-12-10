@@ -65,7 +65,30 @@ class RunState:
 
 
 def for_ctx(ctx) -> RunState:
-    """The run-state object for a context, made once per context."""
+    """The run-state object for a context, made once per context.
+
+    A context with no task yet - a front turn before anything is delegated -
+    has no task id to key on, and a tool context is made per turn, so keying
+    on the context itself gave the tool that produced the evidence and the
+    guard that read it two different objects: the evidence existed and the
+    reader was looking at a different store (live 12-10). While there is no
+    task id, one object per app, or failing that per store.
+    """
+    if not getattr(ctx, "task_id", None):
+        app = getattr(ctx, "app", None)
+        store = getattr(ctx, "store", None)
+        key = ("app", id(app)) if app is not None else (
+            ("store", id(store)) if store is not None else None)
+        if key is not None:
+            st = _SHARED.get(key)
+            if st is None:
+                st = RunState(store, None)
+                _SHARED[key] = st
+            try:
+                ctx.run = st
+            except Exception:
+                pass
+            return st
     st = getattr(ctx, "run", None)
     if st is None:
         st = RunState(getattr(ctx, "store", None),
@@ -83,3 +106,24 @@ def for_ctx(ctx) -> RunState:
         except Exception:
             pass
     return st
+
+
+_SHARED: dict = {}
+
+
+def items(ctx, name: str) -> list:
+    """A run-level list, from the one object that holds it."""
+    st = for_ctx(ctx)
+    got = st.get(name, None)
+    return list(got) if isinstance(got, list) else []
+
+
+def push(ctx, name: str, *values, cap: int = 400) -> list:
+    """Append to a run-level list: one writer, so two turns cannot disagree."""
+    st = for_ctx(ctx)
+    cur = list(st.get(name, []) or [])
+    cur.extend(values)
+    if len(cur) > cap:
+        cur = cur[-cap:]
+    st.set(name, cur)
+    return cur

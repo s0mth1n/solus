@@ -513,6 +513,38 @@ class ToolContext:
         self.toolset_ceiling = None     # delegate pin: enable never exceeds it
         self.scheduled_reduced = False  # fired by an unmarked schedule
 
+    # run-level facts live in one object, not on this context: a context is
+    # per worker turn, so evidence kept here was invisible to the next turn
+    # of the same run. These are views onto the run object, so seeding
+    # through them and accumulating through them are one store
+    def _runstate(self):
+        from . import runstate
+        return runstate.for_ctx(self)
+
+    @property
+    def ledger(self):
+        return list(self._runstate().get("ledger", []) or [])
+
+    @ledger.setter
+    def ledger(self, value):
+        self._runstate().set("ledger", list(value or []))
+
+    @property
+    def search_lines(self):
+        return list(self._runstate().get("search_lines", []) or [])
+
+    @search_lines.setter
+    def search_lines(self, value):
+        self._runstate().set("search_lines", list(value or []))
+
+    @property
+    def avail_pages(self):
+        return list(self._runstate().get("avail_pages", []) or [])
+
+    @avail_pages.setter
+    def avail_pages(self, value):
+        self._runstate().set("avail_pages", list(value or []))
+
     def trace(self, event: str, **kw) -> None:
         """Tool traces land in the app's trace. A silent no-op would throw
         away the one record that says why a document came out as text."""
@@ -607,27 +639,25 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
             _seen_add(ctx, [u.rstrip(".,;") for u in re.findall(
                 r"https?://[^\s)\]>\"'<]+", out)])
             if name == "web_search":
-                lines = getattr(ctx, "search_lines", None)
-                if lines is None:
-                    lines = ctx.search_lines = []
-                lines.extend(ln for ln in out.split("\n")
-                             if re.search(r"https?://", ln))
+                from . import runstate as _rs
+                _rs.push(ctx, "search_lines",
+                         *[ln for ln in out.split("\n")
+                           if re.search(r"https?://", ln)])
             if name == "web_fetch" and args.get("url"):
                 _seen_add(ctx, [str(args["url"])])
                 if _AVAILABLE.search(out[:20000]):
-                    if not hasattr(ctx, "avail_pages"):
-                        ctx.avail_pages = []
-                    ctx.avail_pages.append(str(args["url"]))
+                    from . import runstate as _rs
+                    _rs.push(ctx, "avail_pages", str(args["url"]))
         if name in ("web_search", "web_fetch") and ctx is not None \
                 and not out.startswith("error"):
             # AD: evidence ledger keeps the raw text of every observation
-            led = getattr(ctx, "ledger", None)
-            if led is None:
-                led = ctx.ledger = []
-            led.append({"id": len(led) + 1, "kind": name,
-                        "place": str(args.get("url")
-                                     or args.get("query") or ""),
-                        "text": out})
+            from . import runstate as _rs
+            led = _rs.items(ctx, "ledger")
+            _rs.push(ctx, "ledger",
+                     {"id": len(led) + 1, "kind": name,
+                      "place": str(args.get("url")
+                                   or args.get("query") or ""),
+                      "text": out})
         if name in ("web_search", "web_fetch") \
                 and not out.startswith("error"):
             out = wrap_untrusted(out, str(args.get("url")
