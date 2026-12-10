@@ -4374,6 +4374,52 @@ class Solus:
         return reply.rstrip() + "\n\nChecked against: " + \
             ", ".join(doms[:3]) + "."
 
+    def _back_unheld_sources(self, reply: str) -> str:
+        """A source the reply names has to be a page this run read.
+
+        G2 of the provenance taxonomy: a sentence that credits a named source
+        while the run holds no page for it asserts provenance that nothing in
+        the run supports, and absence of a fetch can refute the citation even
+        though it can never confirm the value. The name is stripped and the
+        reader is told what was not read; a sentence whose value is
+        load-bearing - a price, a limit, a date - goes with its name, because
+        a number with no page behind it is the thing that gets a person into
+        trouble (live 12-10).
+        """
+        if not reply or getattr(self, "_delegated_this_turn", False):
+            return reply
+        urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
+                                    "fetched_urls", None) or []) if u]
+        names = _unheld_source_names(reply, urls)
+        if not names:
+            return reply
+        kept, gone = [], []
+        for sent in re.split(r"(?<=[.!?])\s+", reply.strip()):
+            hit = [n for n in names if n in sent]
+            if not hit:
+                kept.append(sent)
+                continue
+            if _FIGURE_NOTE.search(sent) or _LIMIT_CONTEXT.search(sent):
+                # a load-bearing number with no page behind it: the sentence
+                # is the claim, so the sentence goes, not just the name
+                gone.append((sent, hit[0]))
+                continue
+            cleaned = sent
+            for n in hit:
+                cleaned = re.sub(
+                    r"(?i)\b(?:sources?\s*:\s*|according to\s+|as per\s+"
+                    r"|per\s+)" + re.escape(n), "", cleaned)
+            kept.append(cleaned.strip())
+        if not gone and kept == [x for x in re.split(
+                r"(?<=[.!?])\s+", reply.strip())]:
+            return reply                  # nothing was actually removed
+        self.trace("unheld_source_stripped", names=names[:3],
+                   dropped=len(gone))
+        said = ", ".join(names[:3])
+        line = (f"{said} is not a source this run read, so nothing here is "
+                "credited to it.")
+        return " ".join([x for x in kept if x.strip()] + [line]).strip()
+
     def _back_flight_origin(self, reply: str, text: str) -> str:
         """A route or a fare is only shown when he gave an origin (dogfood
         12-09: a question about a flight he never described came back with
@@ -8454,6 +8500,7 @@ class Solus:
                     self.trace("asked_time_note")
                 reply = self._back_running_names(reply)
                 reply = self._back_verify_line(reply)
+                reply = self._back_unheld_sources(reply)
                 reply = self._back_unverified_limits(reply)
                 reply = self._back_stripped_aggregates(reply)
                 reply = self._back_expired_offers(reply)
@@ -17685,6 +17732,36 @@ def _ask_key(s: str) -> set:
         if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
             w = w[:-1]
         out.add(w)
+    return out
+
+
+# the prefix is case-insensitive by hand, never with (?i): the name it
+# captures is a capitalised one, and a global flag made "per gram" read as a
+# source called "gram" (live 12-10)
+_CITE_NAME = re.compile(
+    r"(?:\b(?:[Ss]ources?\s*:\s*|[Aa]ccording to\s+|[Aa]s per\s+"
+    r"|[Pp]er\s+))([A-Z][\w&.'\u2019-]*(?:\s+[A-Z][\w&.'\u2019-]*){0,4})")
+
+
+def _unheld_source_names(reply: str, fetched) -> list:
+    """The named sources in a reply that no page this run read carries.
+
+    A name counts as held when a distinctive word of it appears in a URL the
+    run fetched: that is the only evidence the run has that it read that
+    source, and absence refutes the citation without ever confirming the
+    value (G2)."""
+    hay = " ".join(str(u) for u in (fetched or [])).lower()
+    out = []
+    for m in _CITE_NAME.finditer(reply or ""):
+        name = " ".join((m.group(1) or "").split()).strip(" .,;:")
+        words = [w for w in re.findall(r"[A-Za-z]{4,}", name)
+                 if w.lower() not in ("that", "this", "with", "from")]
+        if not words:
+            continue
+        if any(w.lower() in hay for w in words):
+            continue
+        if name and name not in out:
+            out.append(name)
     return out
 
 

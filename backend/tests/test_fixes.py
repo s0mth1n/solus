@@ -10640,3 +10640,34 @@ def test_the_documents_citations_have_one_owner(tmp_path):
     assert json.loads(ctx.store.kv_get(f"doc_cite:{tid}")) == [url]
     assert ctx.store.kv_get(f"doc_sources:{tid}") in (None, "", "[]")
     srv.stop()
+
+
+def test_a_source_the_run_never_read_is_not_credited(tmp_path):
+    """G2 (provenance taxonomy): a reply credited a named source while the
+    run held no page for it. Absence of a fetch refutes the citation, so the
+    name is stripped and the reader is told; a sentence whose value is
+    load-bearing goes with its name, because a number with no page behind it
+    is what gets a person into trouble (B-55)."""
+    import types as _types
+    app, srv = make_app(tmp_path, [])
+    app._delegated_this_turn = False
+    app._front_ctx = _types.SimpleNamespace(
+        fetched_urls=["https://www.goodreturns.in/gold-rate.html"])
+    # the run did not read this source, so the name goes
+    out = app._back_unheld_sources(
+        "Gold is steady today. Source: India Bullion Association.")
+    # the citation goes; the mark names the source that was not read, which
+    # is the reader's way to know which name was dropped
+    assert "Source:" not in out
+    assert "not a source this run read" in out
+    assert "Gold is steady today." in out
+    # a price credited to a source the run never read goes with the name
+    out2 = app._back_unheld_sources(
+        "24k gold is Rs 7,480 per gram, according to India Bullion "
+        "Association.")
+    assert "7,480" not in out2 and "according to" not in out2
+    assert "not a source this run read" in out2
+    # a source the run did read is left alone
+    keep = ("Gold is Rs 7,480 per gram, according to Goodreturns.")
+    assert app._back_unheld_sources(keep) == keep
+    srv.stop()
