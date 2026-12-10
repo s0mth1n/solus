@@ -10378,3 +10378,52 @@ def test_a_name_that_does_not_follow_from_the_code_is_refused(tmp_path):
     assert len(recs) == 1
     assert recs[0]["field"] == "airline", recs
     assert "does not follow from the code" in recs[0]["why"][0], recs
+
+
+def test_rows_sent_as_a_json_string_are_rows(tmp_path):
+    """B-50: a call passed "rows" as one JSON string and the tool recorded
+    no-table with 0 rows and answered with a tracing verdict, spending the
+    only repair attempt. A model that serialised correctly is not making an
+    error."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 Rs 6,965")
+    rows = json.dumps([{"dep": "07:25", "arr": "09:35",
+                        "flight": "6E 2375", "airline": "IndiGo",
+                        "fare": "6,965", "fare_source": "x.test",
+                        "span": "6E 2375 07:25 09:35 Rs 6,965",
+                        "source": url}])
+    out = run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
+                                     "filename": "f", "sources": [url],
+                                     "rows": rows}, ctx))
+    assert out.startswith("built "), out
+    held = json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))
+    assert len(held) == 1 and held[0]["flight"] == "6E 2375", held
+
+
+def test_a_rows_argument_that_cannot_be_parsed_is_a_shape_error(tmp_path):
+    """B-50: an unparseable argument is refused as a shape error naming what
+    arrived, never as a tracing verdict, and it does not spend the repair
+    attempt - the one attempt exists for real repairs."""
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    out = run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
+                                     "filename": "f",
+                                     "rows": "[{dep: 00:10, arr: 02:15}]"},
+                             ctx))
+    assert out.startswith("error:"), out
+    assert "does not parse as JSON" in out, out
+    assert "repair attempt" in out and "did not use" in out, out
+    assert "traced" not in out, out
+    assert ctx.store.kv_get(f"rows_repair:{tid}") in (None, ""), \
+        ctx.store.kv_get(f"rows_repair:{tid}")
+    # and a shape that is not a list says what it got
+    out2 = run(tools.run_tool("pdf", {"kind": "table", "title": "Flights",
+                                      "filename": "f",
+                                      "rows": json.dumps({"a": 1})}, ctx))
+    assert "not a list of rows" in out2 and "dict" in out2, out2

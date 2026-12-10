@@ -3550,6 +3550,35 @@ def _pdf(args, ctx, app):
     _uncited = bool(args.get("rows")) and not (args.get("sources") or []) \
         and any(isinstance(r, dict) and str(r.get("fare") or "").strip()
                 for r in args["rows"])
+    # rows arrive as a list, or as a JSON string that parses to one: a model
+    # that serialised its rows correctly is not making an error, and a call
+    # that was never parsed as rows must not be refused as though its rows
+    # could not be traced (live 12-10, AR17)
+    _rows_arg = args.get("rows")
+    if isinstance(_rows_arg, str):
+        _txt_arg = _rows_arg.strip()
+        if _txt_arg:
+            try:
+                _parsed = json.loads(_txt_arg)
+            except ValueError:
+                return ("error: the rows argument is one string that does not "
+                        "parse as JSON, so nothing was read from it and "
+                        "nothing was built. Send rows as a list of objects, "
+                        "one per row, each with its dep, arr, flight, fare, "
+                        "span and source. This did not use your repair "
+                        "attempt.")
+            if isinstance(_parsed, list):
+                args = dict(args, rows=_parsed)
+            else:
+                return ("error: the rows argument parsed as "
+                        f"{type(_parsed).__name__}, not a list of rows. Send "
+                        "rows as a list of objects, one per row. This did not "
+                        "use your repair attempt.")
+    elif _rows_arg is not None and not isinstance(_rows_arg, list):
+        return ("error: the rows argument is "
+                f"{type(_rows_arg).__name__}, not a list of rows. Send rows as "
+                "a list of objects, one per row. This did not use your repair "
+                "attempt.")
     if not (args.get("body") or "").strip() and not args.get("rows"):
         return ("error: pdf needs either a body or rows. Send rows with one "
                 "object per row, each carrying the source text it came from, "
