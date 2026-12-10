@@ -674,6 +674,15 @@ def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
             pass
     if not isinstance(exc, (TypeError, ValueError)):
         return f"error: {type(exc).__name__}: {exc}"
+    # a path-scope refusal raised as a ValueError is not a number that could
+    # not be parsed: telling the worker to check its numbers sends it to fix
+    # the one thing that is right (live 12-10, the register's trace)
+    if re.search(r"(?i)\b(path|directory|folder|outside|not allowed|"
+                 r"permission)\b", str(exc) or ""):
+        return (f"error: {name} refused the path in this call: "
+                f"{str(exc)[:160]}. That is a path-scope refusal, not a "
+                "number that could not be read: use a path this task can "
+                "open, or list_files to find the file.")
     blanks = _null_numeric(args)
     if blanks:
         where = blanks[0][0]
@@ -4527,6 +4536,10 @@ def _pdf(args, ctx, app):
                 "that it is text rather than a pdf. Do not look for a "
                 "renderer in the shell.")
     body = args.get("body") or ""
+    # what the model actually sent, before the strips below: a sentence
+    # about an empty body must not be printed when the body arrived full
+    # (REG-219)
+    _sent_body = str(body).strip()
     _b = _Bounce(ctx)
     body, _naudit = _strip_audit_prose(body)
     body, _claims = _claims_without_values(body)
@@ -4550,6 +4563,15 @@ def _pdf(args, ctx, app):
     _why = ("" if args.get("rows") else
             _empty(str(args.get("title") or ""), str(body or ""),
                    tid, getattr(ctx, "store", None)))
+    if _why == "the body is empty" and _sent_body:
+        # the body was not empty when it arrived: every line in it was a
+        # claim with no figures behind it and was stripped above. The
+        # sentence names that, instead of asserting something about a body
+        # that was plainly not empty (REG-219)
+        _why = ("the body held only claims with no figures in them"
+                + (" and this is a table with no rows"
+                   if str(args.get("kind") or "") == "table" else "")
+                + ", so nothing in it was a finding")
     if _why:
         # a document whose whole body is its own title is a failed build,
         # not a success: the live B2 pdf was 1397 bytes of "Flights from
@@ -5377,7 +5399,18 @@ def _file_done(args, ctx, app):
     if d is None:                         # artifact filter
         d = ctx.delivered = set()
     d.add(path)
-    return (f"will deliver {os.path.basename(path)}. "
+    # the path reported is the path the worker's own tools can open: a
+    # worker's scratch is what read_document and read_file resolve "out/x"
+    # against, so a bare filename sent it looking in the empty data dir and
+    # cost six calls to find the file this tool had just accepted (REG-218)
+    _shown = os.path.basename(path)
+    _scr = _scratch(ctx)
+    if _scr and os.path.abspath(path).startswith(os.path.abspath(_scr)
+                                                + os.sep):
+        _shown = os.path.join("out",
+                              os.path.relpath(os.path.abspath(path),
+                                              os.path.abspath(_scr)))
+    return (f"will deliver {_shown}. "
             "If the brief is now fulfilled, STOP calling tools and write "
             "your final report.")
 

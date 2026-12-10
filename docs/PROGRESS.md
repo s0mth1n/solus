@@ -185,3 +185,6 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q39 | The chat reply is one fare and a span, not the table again | done |
 | Q40 | A reply to an ask about one row names that row; a summary gets the span | done |
 | Q41 | A fare with no page behind it says so in plain words | done |
+| Q42 | file_done reports a path its own tools can open | done |
+| Q43 | A refusal names the condition it tested, not a body it can see is full | done |
+| Q44 | A path-scope failure is classified as one, not as a number that would not parse | done |

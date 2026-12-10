@@ -8463,6 +8463,104 @@ def test_one_ask_delivers_one_artefact(tmp_path):
     assert str(docs[0]).endswith(".pdf"), docs
 
 
+def test_a_path_scope_failure_is_not_reported_as_a_number_that_would_not_parse(tmp_path):
+    """A refusal is classified by what failed, not by the exception type.
+
+    The register's trace read "read_document stopped on a value it could not
+    read as a number (path outside data directory ...)" - a path-scope
+    refusal reported through the numeric wrapper, which sends the worker to
+    check the one thing that was right.
+    """
+    from solus import tools
+
+    said = tools._tool_refusal(
+        "read_document", {"path": "/home/sandbox/solus/data/f.pdf"},
+        ValueError("path outside data directory"), None)
+    assert "path-scope refusal" in said, said
+    assert "could not read as a number" not in said, said
+    # and a real numeric failure still reads as one
+    num = tools._tool_refusal("pdf", {"rows": [{"fare": None}]},
+                              TypeError("int() argument must be a string"),
+                              None)
+    assert "could not read a number" in num or "could not read as a number" in num, num
+
+
+def test_a_refusal_names_the_condition_it_tested(tmp_path):
+    """REG-219: the sentence said the body was empty when it was not.
+
+    The build stripped every line as a claim with no figures behind it, and
+    the refusal then asserted "the body is empty" over a body of 176
+    characters the model had sent. The sentence names the condition that was
+    actually tested: claims with no figures in them, in a table with no rows.
+    """
+    import asyncio as _aio
+    from solus import tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.state if hasattr(app, "state")
+                            else app.store)
+    tid = app.store.task_create("Flights pune delhi",
+                                "flights from pune to delhi as a pdf")
+    ctx.task_id = tid
+    # every line here names a fare and no figure follows it: both are
+    # stripped, so the body arrives full and is empty by the time the
+    # emptiness check runs
+    body = ("The fare is the lowest of the three options on this route.\n"
+            "The price is competitive against the other carriers.\n")
+    out = run(_aio.wait_for(tools.run_tool(
+        "pdf", {"kind": "prose", "title": "Flights", "filename": "f.pdf",
+                "body": body}, ctx), timeout=30))
+    srv.stop()
+    assert str(out).startswith("error"), out
+    assert "the body is empty" not in str(out), out
+    assert "claims with no figures" in str(out), out
+
+
+def test_file_done_reports_a_path_the_worker_can_open(tmp_path):
+    """REG-218: the reported name was not openable by the tools that report it.
+
+    A worker's document lands in <run>/data/out/w1/<name> and its tools
+    resolve "out/<name>" against that scratch. file_done reported the bare
+    filename, so read_document on the data dir refused, list_files hinted at
+    the same empty dir, and it took a find to discover the file the tool had
+    just accepted. The report is now the path in the namespace the worker's
+    own tools use, and the pin is that the path it hands back opens.
+    """
+    import asyncio as _aio
+    from solus import tools
+
+    app, srv = make_app(tmp_path, {})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = app.store.task_create("Flights pune delhi",
+                                "flights from pune to delhi as a pdf")
+    ctx.task_id = tid
+    ctx.is_worker = True
+    url = "https://ixigo.test/f"
+    tools._page_text_put(ctx, url, "6E 2375 07:40 09:55 Rs 4,999\n")
+
+    async def go():
+        built = await tools.run_tool("pdf", {
+            "kind": "table", "title": "F", "filename": "f.pdf", "body": "",
+            "sources": [url],
+            "rows": [{"flight": "6E 2375", "airline": "IndiGo",
+                      "dep": "07:40", "arr": "09:55", "fare": "4,999",
+                      "source": url,
+                      "span": "6E 2375 07:40 09:55 Rs 4,999"}]}, ctx)
+        assert str(built).startswith("built "), built
+        said = await tools.run_tool("file_done", {"path": "f.pdf"}, ctx)
+        assert "will deliver " in said, said
+        shown = said.split("will deliver ", 1)[1].split(". ", 1)[0]
+        # the pin: the path it reports is the worker's own namespace, and
+        # it opens. The bare filename it used to report resolved to nothing
+        # in the data dir, which is what sent it hunting
+        assert shown.startswith("out/"), said
+        back = await tools.run_tool("read_document", {"path": shown}, ctx)
+        assert "6E 2375" in str(back), (shown, back)
+
+    run(_aio.wait_for(go(), timeout=60))
+    srv.stop()
+
+
 def test_the_covering_sentence_comes_from_the_documents_rows(tmp_path):
     """Live 12-10 (AF3): the covering message described a flight that was
     in neither the pdf nor the notes. The message is generated from the
