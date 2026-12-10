@@ -5733,7 +5733,42 @@ class Solus:
         days = [d.lower() for d in re.findall(
             r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|"
             r"sunday)\b", q or "")]
-        if len(days) < 2 or days[0] == days[1]:
+        if len(days) == 1:
+            # "actually my delhi flight moved to tuesday 15 dec" names the
+            # new day only. The row it corrects is the live row about the
+            # same subject, and only that row is retired: superseding a row
+            # that holds another fact destroys it (live 12-11).
+            _rows1 = self.store.db.execute(
+                "SELECT id, kind, text FROM memory WHERE superseded_by IS NULL"
+                " ORDER BY id DESC LIMIT 50").fetchall()
+            _toks = {w for w in re.findall(r"\w+", (q or "").lower())
+                     if len(w) > 2 and w not in _CORRECTION_WORDS
+                     and w not in _WD_NUM}
+            for r in _rows1:
+                rt = (r["text"] or "").lower()
+                if not any(re.search(r"(?i)\b" + d + r"\b", rt)
+                           for d in _WD_NUM if d != days[0]):
+                    continue
+                if not (_toks & set(re.findall(r"\w+", rt))):
+                    continue
+                fixed = re.sub(
+                    r"(?i)\b(?:" + "|".join(_WD_NUM) + r")\b",
+                    days[0], r["text"], count=1)
+                if fixed == r["text"]:
+                    continue
+                new_id = self.store.remember(
+                    r["kind"], fixed, source="chat", log_action=False,
+                    source_message_id=msg_id)
+                if not new_id:
+                    continue
+                self.store.supersede(r["id"], new_id)
+                self._corr_text = (q or "").strip()
+                self._corr_line = ("Changed it - " + fixed.rstrip(".") + ".")
+                self.trace("correction_swap", old=r["id"], new=new_id,
+                           text=fixed[:60])
+                return True
+            return False
+        if days[0] == days[1]:
             return False
         new_day, old_day = days[0], days[1]
         subj = re.search(r"(?i)\bfor\s+(?:the\s+|my\s+)?([\w' -]{3,40})$",
@@ -5965,6 +6000,9 @@ class Solus:
                                text=fact[:60])
                     continue
                 fact = _keep_owner_currency(fact, text)
+                # REG-625: the cue is not the fact, two dated facts are two
+                # rows, and a row about him is never in the third person
+                fact = _first_person_fact(_strip_imperative(fact))
                 if len(fact.split()) < 3 and not re.search(r"\d", fact):
                     # a bare word is not a fact (dogfood: junk row "surat")
                     self.trace("auto_remember_rejected", text=fact[:60])
@@ -5972,12 +6010,15 @@ class Solus:
                 if not tools.grounded_in(fact, text):
                     self.trace("auto_remember_rejected", text=fact[:60])
                     continue
-                new_id = self.store.remember(kind, fact, source="chat", log_action=False,
-                                             source_message_id=msg_id)
-                self.trace("auto_remember", kind=kind, text=fact[:60])
-                await self._supersede_check(kind, fact, new_id)
-                if new_id:
-                    stored_any = True
+                for _one in _split_two_facts(fact):
+                    _one = _first_person_fact(_strip_imperative(_one))
+                    new_id = self.store.remember(
+                        kind, _one, source="chat", log_action=False,
+                        source_message_id=msg_id)
+                    self.trace("auto_remember", kind=kind, text=_one[:60])
+                    await self._supersede_check(kind, _one, new_id)
+                    if new_id:
+                        stored_any = True
             if not stored_any:
                 # REG-612: a first-person fact that is not a dated plan
                 # had no path into memory when the extractor answered
@@ -8286,6 +8327,7 @@ class Solus:
                 await self.tg.typing_stop()
 
     def _day_fact(self, text: str, msg_id=None):
+        text = _strip_imperative(text)
         """A statement or move about a subject and a weekday is recorded
         in code: "<subject> is on <Day> <date>", with every earlier live
         row for the same subject on another day superseded. The date is
@@ -20647,6 +20689,74 @@ _PLACE_WORD = {
     "drive": "the drive",
     "that folder": "that folder",
 }
+
+
+_CORRECTION_WORDS = frozenset(
+    "actually wait no not but moved move changed change now sorry meant "
+    "instead correction scratch that the and my is on for to was it its "
+    "flight flies flying booking booked appointment dentist meeting "
+    "changed".split())
+
+
+_IMPERATIVE_CUE = re.compile(
+    r"(?i)^(?:the\s+|my\s+|a\s+|an\s+)?(?:please\s+)?"
+    r"(?:remember|note|save|keep in mind|don'?t forget|do not forget)"
+    r"\b\s*(?:that\s+)?")
+
+
+def _strip_imperative(text: str) -> str:
+    """Drop the cue words from a fact before it is composed: "the remember
+    my delhi flight is on ..." was stored with the instruction inside the
+    fact (live 12-11). The cue is his request to remember, never part of
+    what is remembered."""
+    t = (text or "").strip()
+    for _ in range(3):
+        new = _IMPERATIVE_CUE.sub("", t, count=1)
+        if new == t:
+            break
+        t = new.strip()
+    return t
+
+
+_THIRD_PERSON_LEAD = (
+    (re.compile(r"(?i)^(?:the\s+)?speaker\s+has\b"), "I have"),
+    (re.compile(r"(?i)^(?:the\s+)?speaker\s+is\b"), "I am"),
+    (re.compile(r"(?i)^(?:the\s+)?(?:speaker|owner|user)'s\b"), "my"),
+    (re.compile(r"(?i)^(?:the\s+)?(?:speaker|owner|user)\b"), "I"),
+)
+
+
+def _first_person_fact(text: str) -> str:
+    """A fact about him, in the first person. The extractor answered
+    "speaker has a Delhi flight" and the row was stored and read back that
+    way (live 12-11): a row about him must not talk about him."""
+    t = (text or "").strip()
+    for pat, rep in _THIRD_PERSON_LEAD:
+        if pat.search(t):
+            return pat.sub(rep, t, count=1)
+    return t
+
+
+_DATED_WORD = re.compile(
+    r"(?i)\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|today|tomorrow|tonight|"
+    r"january|february|march|april|may|june|july|august|september|october|"
+    r"november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|"
+    r"next week|next month|this week|this month)\b")
+
+
+def _split_two_facts(fact: str) -> list:
+    """One fact, one row. Two dated commitments joined by "and" in one row
+    is the row that cannot be corrected: superseding it for one of them
+    destroys the other (live 12-11, the delhi and pune flights)."""
+    if not fact or not re.search(r"(?i)\s+and\s+", fact):
+        return [fact]
+    parts = [p.strip(" ,.") for p in re.split(r"(?i)\s+and\s+", fact)]
+    if len(parts) != 2 or not all(parts):
+        return [fact]
+    if all(_DATED_WORD.search(p) or re.search(r"\d", p) for p in parts):
+        return parts
+    return [fact]
 
 
 def _place_name(word: str) -> str:

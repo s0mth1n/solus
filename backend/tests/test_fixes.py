@@ -6178,6 +6178,99 @@ def test_a_correction_survives_the_extractor_writing_the_same_sentence(tmp_path)
     srv.stop()
 
 
+MERGED_TWO_FACTS = ("fact: my delhi flight is on monday 14 dec and "
+                    "my pune flight is on friday 18 dec")
+
+
+def _two_fact_app(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "Noted."}] * 4})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        t = text.lower()
+        if "pune" in t:
+            return {"content": MERGED_TWO_FACTS}
+        if "moved to tuesday" in t:
+            return {"content": "fact: my delhi flight moved to tuesday 15 dec"}
+        if "remember my delhi" in t:
+            return {"content": "fact: remember my delhi flight is on "
+                               "monday 14 dec"}
+        if t.strip() == "delhi flight on monday":
+            return {"content": "fact: speaker has a Delhi flight"}
+        if "delhi flight" in t:
+            return {"content": "fact: my delhi flight is on monday 14 dec"}
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+    return app, srv
+
+
+def test_a_correction_never_destroys_the_other_fact_in_the_row(tmp_path):
+    """REG-625: two dated facts merged into one row, then the correction to
+    one of them superseded that row and the other flight had no live row at
+    all. One fact, one row, so retiring one fact cannot destroy another."""
+    app, srv = _two_fact_app(tmp_path)
+
+    async def go():
+        await app._front_turn("my delhi flight is on monday 14 dec and my "
+                              "pune flight is on friday 18 dec", None, 1)
+        await app._front_turn("actually my delhi flight moved to tuesday "
+                              "15 dec", None, 2)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert any("pune" in t for t in live), live
+    assert any("tuesday" in t.lower() or "15 dec" in t.lower()
+               for t in live), live
+    assert not any("monday" in t.lower() for t in live), live
+    srv.stop()
+
+
+def test_a_correction_writes_the_dated_row_not_the_sentence(tmp_path):
+    """The live row after a correction was his sentence ("my delhi flight
+    moved to tuesday 15 dec") and the dated row written a moment before was
+    superseded by it, so asking when the flight is answered with the
+    sentence. The correction now composes the same dated row a plain
+    statement does, and retires only the row it corrects."""
+    app, srv = _two_fact_app(tmp_path)
+
+    async def go():
+        await app._front_turn("my delhi flight is on monday 14 dec", None, 1)
+        await app._front_turn("actually my delhi flight moved to tuesday "
+                              "15 dec", None, 2)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert len(live) == 1, live
+    row = live[0].lower()
+    assert "tuesday" in row, live
+    assert "moved" not in row, live
+    assert "2026" in row or "15 dec" in row, live
+    srv.stop()
+
+
+def test_the_cue_and_the_third_person_never_reach_the_row(tmp_path):
+    """REG-625: "remember my delhi flight" stored "the remember my delhi
+    flight is on ...", and an extractor line about "speaker" was stored and
+    read back in the third person. The cue is his request to remember, not
+    part of the fact, and a row about him never talks about him."""
+    app, srv = _two_fact_app(tmp_path)
+
+    async def go():
+        await app._front_turn("remember my delhi flight is on monday 14 dec",
+                              None, 1)
+        await app._front_turn("delhi flight on monday", None, 2)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert live, live
+    for t in live:
+        assert "remember" not in t.lower(), live
+        assert "speaker" not in t.lower(), live
+    assert any("delhi" in t.lower() for t in live), live
+    srv.stop()
+
+
 def test_a_reply_never_claims_a_change_the_store_did_not_take(tmp_path):
     """REG-622: the reply said "Updated - ... 5pm" while the store still
     held 4pm. The claim was true of the model's intention and false of the
