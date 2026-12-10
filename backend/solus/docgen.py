@@ -153,6 +153,25 @@ def _dev_font(data_dir: str | None, log=print) -> str | None:
     return None
 
 
+def _has_content_under(lines, i):
+    """Whether the heading at index i has anything under it.
+
+    A heading followed by nothing, by another heading, or only by a rule is
+    a heading over an empty section. The page then says "Flight Schedule:"
+    and shows nothing, which a reader takes as a table that went missing
+    rather than one that was never built (live 12-10)."""
+    for nxt in (lines or [])[i + 1:]:
+        t = str(nxt).strip()
+        if not t:
+            continue
+        if re.match(r"^#{1,6}\s+", t):
+            return False
+        if re.match(r"^(?:-{3,}|\*{3,}|_{3,})$", t):
+            continue
+        return True
+    return False
+
+
 def build_pdf(title: str, body: str, out_path: str,
               pick: str | None = None, sources: list[str] | None = None,
               data_dir: str | None = None, log=print,
@@ -248,6 +267,13 @@ def build_pdf(title: str, body: str, out_path: str,
             continue
         hm = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
         if hm:
+            # a heading with nothing under it reads as a table that got lost
+            # rather than one that was never built, so it is not printed at
+            # all: the heading belongs to its content, and content it has
+            # none of is not a section (live 12-10)
+            if not _has_content_under(lines, i):
+                i += 1
+                continue
             level = len(hm.group(1))
             size = {1: 15, 2: 13, 3: 11.5}.get(level, 10.5)
             # keep the heading with its content: break first if less than

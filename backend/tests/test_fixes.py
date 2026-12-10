@@ -10090,3 +10090,29 @@ def test_a_build_may_replace_a_worse_one_but_never_a_better_one(tmp_path):
     assert better.startswith("built "), better
     now = json.loads(ctx.store.kv_get(f"doc_built:{tid}"))
     assert now["rows"] == 4 and now["replaced"] is True, now
+
+
+def test_a_heading_over_nothing_is_not_printed(tmp_path):
+    """B-40: a page said "Flight Schedule:" and then showed nothing. A
+    heading for a table with no rows reads as a table that got lost, so it is
+    not printed at all - while a heading that has content keeps its place."""
+    import subprocess
+    from solus import docgen
+    out = str(tmp_path / "d.pdf")
+    body = ("## Flight Schedule:\n\n"
+            "## Fares\n\n"
+            "| Flight | Fare |\n| --- | --- |\n| 6E 2375 | Rs 6,965 |\n")
+    docgen.build_pdf("Flights", body, out, kind="table")
+    txt = subprocess.run(["pdftotext", "-layout", out, "-"],
+                         capture_output=True, text=True).stdout
+    assert "Flight Schedule" not in txt, txt
+    assert "Fares" in txt and "6E 2375" in txt, txt
+    # and a heading at the very end, with only blanks after it, goes too
+    out2 = str(tmp_path / "e.pdf")
+    docgen.build_pdf("Flights",
+                     "| Flight | Fare |\n| --- | --- |\n| 6E 2375 | Rs 6,965 |\n"
+                     "\n## Notes\n\n", out2, kind="table")
+    txt2 = subprocess.run(["pdftotext", "-layout", out2, "-"],
+                          capture_output=True, text=True).stdout
+    assert "Notes" not in txt2, txt2
+    assert "6E 2375" in txt2, txt2
