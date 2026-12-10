@@ -95,7 +95,7 @@ def main() -> None:
     if row is None:
         print(json.dumps({"kind": "exit", "status": "missing"}), flush=True)
         return
-    app = Solus(cfg, store, LLM(cfg), LineTG())
+    app = Solus(cfg, store, LLM(cfg), LineTG(), worker_child=True)
     kw = {}
     ms = os.environ.get("SOLUS_WORKER_MAX_STEPS")
     if ms:

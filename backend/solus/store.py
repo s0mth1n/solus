@@ -4040,6 +4040,24 @@ class Store:
             " WHERE status='done' AND delivered=0"
             " AND finished > ?", (now - 86400,)).fetchall()
 
+    def tasks_silent(self, now: float, window: float = 86400,
+                     stale_running: float = 180) -> list:
+        """Finished without a reply, or running with nothing left to run:
+        an owner task that ended interrupted or failed and never had a
+        result delivered, plus a row left 'running' whose worker is gone
+        (a cancel or a kill that wrote nothing). The app speaks for these
+        itself, so no ask ends in silence (REG-177)."""
+        return self.db.execute(
+            "SELECT id, title, brief, origin_msg, status, result, finished,"
+            " created FROM tasks"
+            " WHERE delivered = 0 AND origin_msg IS NOT NULL"
+            " AND ( (status IN ('interrupted', 'failed')"
+            "        AND finished IS NOT NULL AND finished > ?"
+            "        AND finished < ?)"
+            "    OR (status = 'running' AND created < ?) )"
+            " ORDER BY id",
+            (now - window, now - 20, now - stale_running)).fetchall()
+
     def tasks_lost_at_boot(self) -> list:
         """Tasks a restart cut off that the owner has not been told about:
         still running (hard crash) or parked 'interrupted' by a clean

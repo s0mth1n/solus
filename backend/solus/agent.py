@@ -420,7 +420,14 @@ class Solus:
             a = self._approval_awaiters = set()
         return a
 
-    def __init__(self, cfg, store: Store, llm: LLM, tg: Telegram):
+    def __init__(self, cfg, store: Store, llm: LLM, tg: Telegram,
+                 worker_child: bool = False):
+        """worker_child: this instance is a job's own process (workerd),
+        not the app. It runs one worker loop against the shared store and
+        must never do the app's boot work - the stale sweep below would
+        park the very task it was started to run (live 12-10, REG-177:
+        a task read 'interrupted' 21 s after boot while its worker kept
+        stepping to step 16)."""
         self.cfg = cfg
         from . import netpolicy, secrets as _secrets
         netpolicy.configure(getattr(cfg, "net_allow", None),
@@ -487,17 +494,20 @@ class Solus:
         # tasks left "running" by a crash or kill are not running: park
         # them as 'interrupted' so nothing claims stale work (and goals
         # settle next tick). Announcing them is _boot_recovery's job;
-        # 'failed' here would hide them from it (Q-17)
-        try:
-            stale = self.store.db.execute(
-                "UPDATE tasks SET status='interrupted',"
-                " result='interrupted by restart', finished=?"
-                " WHERE status='running'", (time.time(),)).rowcount
-            if stale:
-                self.store.db.commit()
-                self.trace("tasks_swept_stale", n=stale)
-        except Exception:
-            pass
+        # 'failed' here would hide them from it (Q-17). Only the app
+        # sweeps: a worker process booting this class would otherwise
+        # mark its own running task interrupted.
+        if not worker_child:
+            try:
+                stale = self.store.db.execute(
+                    "UPDATE tasks SET status='interrupted',"
+                    " result='interrupted by restart', finished=?"
+                    " WHERE status='running'", (time.time(),)).rowcount
+                if stale:
+                    self.store.db.commit()
+                    self.trace("tasks_swept_stale", n=stale)
+            except Exception:
+                pass
         self._handle_lock = asyncio.Lock()
         self._extra_tools: list = []
         self._recovery_pending = False
@@ -678,7 +688,8 @@ class Solus:
         loops = [self._alive_loop(), self._poll_loop(),
                  self._delivery_loop(), self._schedule_loop(),
                  self._watch_loop(), self._jobs_loop(),
-                 self._loop_heartbeat_loop(), self._turn_reaper_loop()]
+                 self._loop_heartbeat_loop(), self._turn_reaper_loop(),
+                 self._silence_loop()]
         if self.cfg.heartbeat_minutes > 0:
             loops.append(self._heartbeat_loop())
         if self.appapi is not None:
@@ -699,6 +710,72 @@ class Solus:
                 self.trace("model_caps", models=n)
         except Exception as e:
             self.trace("model_caps_failed", err=type(e).__name__)
+
+    async def _silence_sweep(self) -> int:
+        """Every ask ends in a message. A task that stopped without ever
+        putting a result - interrupted mid-run, or a worker that died
+        before it could answer - is spoken for here, from the task row, so
+        the reply never depends on a worker finishing (REG-177). A task
+        with a saved checkpoint is picked up again instead of reported."""
+        try:
+            rows = self.store.tasks_silent(time.time())
+        except Exception:
+            return 0
+        spoke = 0
+        live = {tid for tid, w in self.workers.items() if not w.done()}
+        for row in rows:
+            tid = row["id"]
+            if row["status"] == "running" and tid in live:
+                continue
+            try:
+                if self.store.kv_get(f"silence_told:{tid}"):
+                    self.store.task_mark_delivered(tid)
+                    continue
+                self.store.kv_set(f"silence_told:{tid}", "1")
+                if row["status"] == "running":
+                    # nothing is stepping this row any more: park it before
+                    # deciding whether to resume or report it
+                    self.store.task_finish(tid, "interrupted",
+                                           "interrupted mid-run", [])
+                    self.trace("silence_orphan", id=tid)
+                title = (row["title"] or "that task").strip()
+                ck = self.store.kv_get(f"task_ckpt_{tid}")
+                if ck and not self.store.kv_get(f"silence_resumed:{tid}"):
+                    self.store.kv_set(f"silence_resumed:{tid}", "1")
+                    self._task_reopen(tid)
+                    self._start_worker(
+                        tid, row["title"] or title,
+                        _original_brief(row["brief"]) or title)
+                    line = (f"\"{_clip(title, 50)}\" was cut off before it "
+                            "could answer. I've picked it up again.")
+                    self.trace("silence_resumed", id=tid)
+                else:
+                    line = (f"\"{_clip(title, 50)}\" stopped before it "
+                            "could answer: the run was interrupted. Say "
+                            "retry and I'll run it again.")
+                    self.trace("silence_told", id=tid,
+                               status=row["status"])
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self.tg.send(line, reply_to=row["origin_msg"])
+                self._react_pick(row["origin_msg"], reacts.FAILED,
+                                 failure=True)
+                self.store.task_mark_delivered(tid)
+                spoke += 1
+            except Exception as e:
+                self.trace("silence_sweep_error", id=tid,
+                           err=type(e).__name__)
+        return spoke
+
+    async def _silence_loop(self) -> None:
+        """The sweep's clock: a task can be parked by a process that never
+        delivers (a boot sweep, a dead worker), and the app is the only
+        thing that can still answer for it."""
+        while not self._stopping:
+            await asyncio.sleep(20)
+            try:
+                await self._silence_sweep()
+            except Exception as e:
+                self.trace("silence_loop_error", err=type(e).__name__)
 
     async def _alive_loop(self) -> None:
         """A cheap pulse so the next boot can tell a kill from a clean
@@ -2376,6 +2453,13 @@ class Solus:
             if sent:
                 self.store.add_message(CHAT_SESSION, "assistant", text)
             if sent and lost:
+                # the notice above is these tasks' reply: the silence
+                # sweep must not speak for them a second time
+                for t in lost:
+                    try:
+                        self.store.task_mark_delivered(t["id"])
+                    except Exception:
+                        pass
                 self.store.kv_set("text_offer", "null")
                 self.store.kv_set("rerun_offer",
                                   json.dumps([t["id"] for t in lost[:5]]))
@@ -3824,6 +3908,31 @@ class Solus:
             self.trace("schedule_silent_delivery", id=tid)
             return
         if not res["ok"]:
+            if res.get("say_as_is") and str(res.get("text") or "").strip():
+                # a line composed at the point where the worker's absence
+                # was already known: sent as written, never wrapped as a
+                # generic failure (REG-177)
+                _line = _clean_visible(str(res["text"]).strip())
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self.tg.send(_line, reply_to=origin)
+                self._react_pick(origin, reacts.FAILED, failure=True)
+                if tid:
+                    self.store.task_mark_delivered(tid)
+                self.trace("say_as_is", id=tid, chars=len(_line))
+                return
+            _shrug = _referent_shrug(str(res.get("text") or ""))
+            if _shrug is not None:
+                # the answer to a missing referent is the question that
+                # asks for it, never an offer to repeat the failure
+                _ask = _owner_ask(self.store, tid, "", "") if tid else ""
+                _q = _referent_ask(_shrug, _ask)
+                self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40])
+                self.store.add_message(CHAT_SESSION, "assistant", _q)
+                await self.tg.send(_q, reply_to=origin)
+                self._react_pick(origin, reacts.UNCLEAR)
+                if tid:
+                    self.store.task_mark_delivered(tid)
+                return
             _br = (self.store.db.execute(
                 "SELECT status FROM tasks WHERE id=?", (tid,)).fetchone()
                 if tid else None)
@@ -7865,6 +7974,20 @@ class Solus:
                 self._react_pick(reply_to, reacts.work_group(lead or text))
                 self.trace("multi_item_split", n=len(items))
                 return
+            if isinstance(text, str) and not photo_id:
+                _ref = _missing_referent(text)
+                if _ref:
+                    # a vague ask asks what the thing is: it never starts a
+                    # worker that hunts the filesystem for it (REG-178)
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.kv_set("rerun_offer", "[]")
+                    _q = _referent_question(text)
+                    self.store.add_message(CHAT_SESSION, "assistant", _q)
+                    await self.tg.send(_q, reply_to=reply_to)
+                    self._react_pick(reply_to, reacts.UNCLEAR)
+                    self.trace("referent_asked", what=_ref,
+                               text=text[:60])
+                    return
             if isinstance(text, str) and not photo_id \
                     and _clear_work(text):
                 # a clear work request: the task exists and is acked in
@@ -9897,6 +10020,20 @@ class Solus:
                 return ("not delegated: his message asks about flights but "
                         "names no city he is flying from. Ask him which city "
                         "he is flying from, in one sentence, and stop.")
+            _ref = _missing_referent(_TURN_TEXT.get() or "")
+            if _ref:
+                # the same gate as the front door, for the model path: a
+                # worker started on an unnamed thing can only hunt for it
+                self.trace("referent_delegate_refused", what=_ref)
+                _q = _referent_question(_TURN_TEXT.get() or "")
+                if self._current_msg_id:
+                    self.store.add_message(CHAT_SESSION, "assistant", _q)
+                    await self.tg.send(_q, reply_to=self._current_msg_id)
+                    self._react_pick(self._current_msg_id, reacts.UNCLEAR)
+                    self._asked_what = self._current_msg_id
+                return ("stop: his request never names the thing it is "
+                        "about, so there is nothing to look for. He was "
+                        "asked what it is. Reply with nothing.")
             title = _clean_title(args.get("title") or "")
             brief = args.get("brief", "")
             if re.search(r"(?i)\be[ -]?mail\b", f"{title} {brief}") \
@@ -10651,7 +10788,22 @@ class Solus:
             self._trace_queue("results_put", _r, src="cap")
             await self.results.put(_r)
         except asyncio.CancelledError:
+            # a cancel is the owner stopping, the app shutting down, or the
+            # loop tearing down: never a reason to write a row here. A
+            # worker that really stops is caught by the silence sweep,
+            # which only speaks while the app is alive to send.
             raise
+        except Exception as e:
+            # an exception in the worker loop used to end the task with no
+            # result, no message and a row left 'running' (REG-177)
+            self.trace("worker_crashed", id=task_id,
+                       err=f"{type(e).__name__}: {e}"[:200])
+            try:
+                await self._speak_for_stopped_worker(
+                    task_id, title,
+                    f"it stopped on an error ({type(e).__name__})")
+            except BaseException:
+                pass
         finally:
             ph = getattr(self, "phone", None)
             if ph is not None and not any(
@@ -10679,6 +10831,34 @@ class Solus:
                 self._toolsets_set(task_id, None)
                 self._toolsets_rt_clear(task_id)
                 self._reduced_set(task_id, False)
+
+    async def _speak_for_stopped_worker(self, task_id: int, title: str,
+                                        why: str = "") -> bool:
+        """The worker is gone and never put a result: the owner still gets
+        a message. Called from the worker's own failure paths, so the reply
+        path never depends on a worker finishing (live 12-10, REG-177)."""
+        if getattr(self, "_stopping", False):
+            return False
+        try:
+            row = self.store.task_get(task_id)
+        except Exception:
+            return False
+        if row is None or row["delivered"]:
+            return False
+        if row["status"] in ("done", "cancelled", "blocked"):
+            return False
+        t = (title or row["title"] or "that task").strip()
+        line = (f"\"{_clip(t, 50)}\" stopped before it could answer"
+                + (f": {why}" if why else "")
+                + ". Say retry and I'll run it again.")
+        self.store.task_finish(task_id, "failed", line, [])
+        self._emit_app("task_status", id=task_id, status="failed")
+        self.trace("stopped_worker_spoke", id=task_id, why=why[:80])
+        _r = {"task_id": task_id, "ok": False, "text": line, "files": [],
+              "say_as_is": True}
+        self._trace_queue("results_put", _r, src="stopped_worker")
+        await self.results.put(_r)
+        return True
 
     def _worker_proc_on(self) -> bool:
         """limits.worker_process_mode: on always, off never, auto when the
@@ -10770,18 +10950,13 @@ class Solus:
                 self.trace("worker_proc_stderr", id=task_id,
                            tail=err[-500:])
         row = self.store.task_get(task_id)
-        if row is not None and row["status"] == "running":
-            # the child died before finishing (OOM kill, crash): fail it
-            # honestly through the same path a timeout uses
-            self.store.task_finish(task_id, "failed",
-                                   "the job's process died mid-run", [])
-            self._emit_app("task_status", id=task_id, status="failed")
-            _r = {"task_id": task_id, "ok": False,
-                  "text": f"{title} stopped: its process died mid-run. "
-                          "Ask me to retry it.",
-                  "files": []}
-            self._trace_queue("results_put", _r, src="proc_died")
-            await self.results.put(_r)
+        if row is not None and row["status"] in ("running", "interrupted"):
+            # the child died before finishing (OOM kill, crash), or a boot
+            # sweep parked the row: the owner hears it through the same
+            # path a timeout uses (REG-177: only 'running' was handled, so
+            # an interrupted row left the ask with no reply at all)
+            await self._speak_for_stopped_worker(
+                task_id, title, "its process died mid-run")
 
     def _worker_cfg_path(self, configmod) -> str:
         path = getattr(self.cfg, "_loaded_from", None)
@@ -11031,6 +11206,22 @@ class Solus:
                 f"{title} {brief}"))
             ctx.rec_asked = bool(tools.REC_ASK.search(f"{title} {brief}"))
             ctx.is_worker = True
+            _ask_now = _owner_ask(self.store, task_id, title, brief)
+            _ref = _missing_referent(_ask_now)
+            if _ref:
+                # backstop for a task created by a path the front gate does
+                # not cover: a worker that does not know what the thing is
+                # cannot look for it, so it asks (REG-178)
+                _q = _referent_question(_ask_now)
+                self.trace("referent_worker_refused", id=task_id,
+                           what=_ref)
+                self.store.task_finish(task_id, "failed", _q, [])
+                self._emit_app("task_status", id=task_id, status="failed")
+                _r = {"task_id": task_id, "ok": False, "text": _q,
+                      "files": [], "say_as_is": True}
+                self._trace_queue("results_put", _r, src="referent")
+                await self.results.put(_r)
+                return
             _own = _owner_ask(self.store, task_id, title, brief)
             ctx.txt_only = bool(_text_answer_ask(_own)
                                 and _FOLDER_PATH.search(f"{_own} {brief}"))
@@ -17294,6 +17485,103 @@ def _same_ask(a: str, b: str) -> bool:
     if not wa or not wb:
         return False
     return wa <= wb or wb <= wa
+
+
+_VAGUE_HEAD = re.compile(
+    r"(?i)\b(?:(?:my|the|that|this|our|your)\s+)?(?:thing|things|stuff|junk)\b"
+    r"|\bthe usual\b|\bmy usual\b|\bthe regular\b|\bthat one\b"
+    r"|\bthe other one\b")
+
+_REFERENT_VERB = re.compile(
+    r"(?i)\b(move|shift|reschedule|postpone|push|tidy|clean|clear|sort|"
+    r"organi[sz]e|fix|delete|remove|order|buy|get|send|book|update|"
+    r"change|handle|deal with|take care of|find|look for)\b")
+
+# a named object: a file, a url, a path, a quoted name, a clock time, a date
+_REFERENT_CONCRETE = re.compile(
+    r"(?:[\w./-]+\.(?:pdf|txt|csv|md|docx?|xlsx?|png|jpe?g|json|py|zip))"
+    r"|https?://\S+|/[\w./-]{2,}"
+    r"|\"[^\"]{2,}\"|'[^']{2,}'"
+    r"|\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|\b\d{1,2}(?:st|nd|rd|th)\b")
+
+
+def _missing_referent(text: str) -> str | None:
+    """The phrase an ask points at without ever naming it: "my thing",
+    "the usual", "tidy things up". None when the ask names its object.
+    A vague ask asks what the thing is; it never scans for it (REG-178)."""
+    t = " ".join((text or "").split())
+    if not t or t.endswith("?") or len(t.split()) > 14:
+        return None
+    m = _VAGUE_HEAD.search(t)
+    if not m or _REFERENT_CONCRETE.search(t):
+        return None
+    if any(w[:1].isupper() and i > 0 for i, w in enumerate(t.split())):
+        return None                  # a name is not a vague referent
+    if not _REFERENT_VERB.search(t):
+        return None
+    return m.group(0).lower()
+
+
+def _referent_question(text: str) -> str:
+    """The one question that turns a vague ask into an answerable one."""
+    t = " ".join((text or "").split()).rstrip(".!")
+    low = t.lower()
+    if re.search(r"(?i)\b(order|buy|the usual|the regular)\b", low):
+        return ("What's the usual? Name the items (or the shop) and I'll "
+                "order it.")
+    if re.search(r"(?i)\b(move|shift|reschedule|postpone|push)\b", low):
+        m = re.search(r"(?i)\b(to|for)\s+(.+)$", t)
+        when = f" {m.group(1)} {m.group(2)}" if m else ""
+        return (f"What is it you want moved{when}? Name the thing (the "
+                "event, the file, the note) and I'll move it.")
+    if re.search(r"(?i)\b(tidy|clean|clear|sort|organi[sz]e)\b", low):
+        return ("Which folder or area should I tidy? Name it and I'll sort "
+                "that one.")
+    if re.search(r"(?i)\b(delete|remove)\b", low):
+        return ("What should I delete? Name the file or folder and I'll "
+                "remove just that.")
+    return "What's the thing you mean? Name it and I'll do it."
+
+
+_REFERENT_SHRUG = re.compile(
+    r"(?i)refers? to|no (?:context|reference|idea)|not clear what|"
+    r"do(?:es)? not know what|don't know what|cannot tell what|"
+    r"reference to what|(?:do not|don't) know which|no idea which")
+
+
+def _referent_shrug(text: str) -> str | None:
+    """The model's retry-shaped non-answer to a missing referent: "I do
+    not know what \"the usual\" refers to ... say the word and I'll try it
+    again". Returns the referent, "" when none can be read, or None when
+    the text is not that shape. The answer to a missing referent is the
+    question that asks for it, never an offer to repeat the failure."""
+    t = text or ""
+    if not _REFERENT_SHRUG.search(t):
+        return None
+    m = re.search(r"[\"'\u201c\u201d]([^\"'\u201c\u201d]{2,60})[\"'\u201c\u201d]", t)
+    if m:
+        return m.group(1).strip()
+    m = re.search(r"(?i)(?:know|clear|reference to|tell)\s+what\s+"
+                  r"([\w][\w -]{1,40}?)\s*(?:refers? to|means|is\b|\.|,|$)", t)
+    return m.group(1).strip() if m else ""
+
+
+def _referent_ask(referent: str, ask: str) -> str:
+    """Ask for the missing referent, in the words of the ask it belongs
+    to: the question that lets the next attempt succeed."""
+    r = (referent or "").strip().strip("\"'")
+    if not r:
+        return _referent_question(ask)
+    low = (ask or "").lower()
+    if re.search(r"(?i)\b(order|buy)\b", low):
+        tail = "Name the items (or the shop) and I'll order it."
+    elif re.search(r"(?i)\b(move|shift|reschedule|postpone)\b", low):
+        tail = "Name the thing and the time and I'll move it."
+    elif re.search(r"(?i)\b(tidy|clean|clear|sort|organi[sz]e)\b", low):
+        tail = "Name the folder and I'll sort it."
+    else:
+        tail = "Name it and I'll do it."
+    return f"What do you mean by \"{r}\"? {tail}"
 
 
 def _stopped_line(title: str, outcome: str = "") -> str:
