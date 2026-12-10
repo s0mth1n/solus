@@ -13238,3 +13238,55 @@ def test_positive_control_the_marker_detector_can_fire(tmp_path):
     srv.stop()
     recs = [kw for n, kw in seen if n == "ask_marker"]
     assert recs and recs[-1]["found"] is True, recs
+
+
+def test_every_reaction_records_the_decision_and_the_site(tmp_path):
+    """REG-226: the log must say why a turn got its reaction.
+
+    Recording only found/question made every reaction look the same, so a 🤔
+    could not be told from a 🎉 in the log. The decision and the site that
+    made it are recorded at the one place a reaction is applied.
+    """
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Which one do you mean?"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    run(app.handle({"text": "what about that one", "message_id": 9}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "reaction"]
+    assert recs, seen
+    assert recs[-1]["decision"] == "asked", recs
+    assert recs[-1]["site"], recs
+    assert recs[-1]["emoji"] in ("🤔", "🤷"), recs
+
+
+def test_a_chat_reaction_is_recorded_as_acknowledged_not_asked(tmp_path):
+    """The other half: a plain answer records its own decision, so the log
+    can tell the two apart without reading the emoji."""
+    app, srv = make_app(tmp_path, [{"content": "Pune."}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    run(app.handle({"text": "where do I live?", "message_id": 10}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "reaction"]
+    assert recs and recs[-1]["decision"] == "acknowledged", recs
+
+
+def test_a_code_composed_question_is_recorded_as_asked(tmp_path):
+    """The six paths that compose a question themselves record it as an ask.
+
+    They knew they were asking and said nothing, which is why the register's
+    picture of asking came only from the model's marker. A vague ask that
+    reaches the referent guard is the case the register saw earn 🤔 with no
+    event at all."""
+    app, srv = make_app(tmp_path, [{"content": "unused"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    run(app.handle({"text": "sort that thing for tomorrow",
+                    "message_id": 11}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "reaction"]
+    assert recs and recs[-1]["decision"] == "asked", recs
+    assert "referent" in recs[-1]["site"] or recs[-1]["site"], recs

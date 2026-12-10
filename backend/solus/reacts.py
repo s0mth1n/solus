@@ -80,6 +80,33 @@ CHAT = ["👌"]         # quick questions, pings and chat: every owner
 
 # every emoji Solus may ever react with: the owner's table and nothing
 # else, enforced at the one choke point (_react_pick)
+# What the code decided when it picked a reaction: recorded with every
+# reaction so a reader can answer "why did this turn get this" for every
+# turn, not only for the turns that asked. The marker is one input to the
+# ask decision and never the whole of it: six code paths compose a question
+# themselves, and no conclusion about whether something was asked may be
+# drawn from the marker's absence alone (REG-226).
+DECISIONS = {
+    id(SEEN): "work_started",
+    id(WRITING): "writing_started",
+    id(STEERING): "steering",
+    id(ACCEPTED): "accepted",
+    id(UNCLEAR): "asked",
+    id(DONE): "done",
+    id(DONE_BIG): "done",
+    id(FAILED): "failed",
+    id(STOPPED): "stopped",
+    id(QUEUED): "parked",
+    id(CHAT): "acknowledged",
+}
+
+
+def decision(group) -> str:
+    """The decision behind a reaction group, by identity, never by emoji:
+    two groups share an emoji and the decision is what differs."""
+    return DECISIONS.get(id(group), "unknown")
+
+
 TABLE = frozenset(
     [e for _n, _p, g in RULES for e in g]
     + SEEN + WRITING + STEERING + ACCEPTED + UNCLEAR + DONE + DONE_BIG

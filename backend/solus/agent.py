@@ -5707,6 +5707,18 @@ class Solus:
             self.trace("react_off_table_refused", message_id=message_id)
             return
         self._recent_reacts = (recent + [emoji])[-3:]
+        # one record for every reaction, at the one place a reaction is
+        # applied: the decision the code made, and the site that made it,
+        # so a reader can answer "why did this turn get this" without
+        # inferring it from the emoji (REG-226)
+        try:
+            import sys as _sys
+            _site = _sys._getframe(1).f_code.co_name
+        except Exception:
+            _site = ""
+        self.trace("reaction", msg=message_id, emoji=emoji,
+                   decision=reacts.decision(group), site=_site,
+                   failure=bool(failure))
         self._decor(self.tg.react(message_id, emoji))
 
     async def _answer_text_offer(self, text) -> str:

@@ -170,3 +170,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q24 | The claim-state guard appends its hedge instead of rewriting, in the run's own words, on every path | done |
 | Q25 | The claim state is said once per reply, not once per claim | done |
 | Q26 | Trace lines are valid JSON by construction, and the marker detector has a positive control | done |
+| Q27 | Every reaction records the decision and the site that made it, so the log can answer why | done |
