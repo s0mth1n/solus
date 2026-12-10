@@ -129,6 +129,25 @@ def _paise(v):
     return int(whole) * 100 + int((frac + "00")[:2])
 
 
+def _duration_minutes(v):
+    """Minutes from "2h 10m", "02:10", "130 min" or an int, or None."""
+    if v in (None, ""):
+        return None
+    if isinstance(v, int):
+        return v if 0 < v < 24 * 60 else None
+    t = str(v).strip().lower()
+    m = re.fullmatch(r"(\d{1,2})\s*h\s*(\d{1,2})?\s*m?", t)
+    if m:
+        return int(m.group(1)) * 60 + int(m.group(2) or 0)
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", t)
+    if m:
+        return int(m.group(1)) * 60 + int(m.group(2))
+    m = re.fullmatch(r"(\d{1,4})\s*(?:min|mins|minutes)", t)
+    if m:
+        return int(m.group(1))
+    return None
+
+
 def _money(paise):
     """A fare for a reader: rupees, with paise only when the fare has
     them."""
@@ -206,12 +225,12 @@ class Row:
 
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
                  "date", "derived", "span", "unverified",
-                 "source_url", "source_hash")
+                 "source_url", "source_hash", "stated_duration")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
                  fare_source="", date="", unattributed=False, span="",
                  unverified=None, source_url="", source_hash="",
-                 derived=None):
+                 derived=None, stated_duration=None):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
@@ -245,6 +264,10 @@ class Row:
         # the span came from the page (live 12-10, REG-99)
         self.source_url = str(source_url or "").strip()
         self.source_hash = str(source_hash or "").strip()
+        # a duration the page states is the page's, and it beats the one
+        # computed from the two times: a computed value that quietly
+        # disagrees with what the page says is a lie of the quiet kind
+        self.stated_duration = _duration_minutes(stated_duration)
 
     @property
     def unattributed(self):
@@ -283,7 +306,8 @@ class Row:
                 fare_source=d.get("fare_source"), date=d.get("date"),
                 span=d.get("span"), unverified=d.get("unverified"),
                 source_url=d.get("source_url"),
-                source_hash=d.get("source_hash"))
+                source_hash=d.get("source_hash"),
+                stated_duration=d.get("stated_duration"))
         f = d.get("fare")
         if f in (None, ""):
             r.fare = None
@@ -311,7 +335,8 @@ class Row:
                 "derived": sorted(self.derived), "span": self.span,
                 "unverified": self.unverified,
                 "source_url": self.source_url,
-                "source_hash": self.source_hash}
+                "source_hash": self.source_hash,
+                "stated_duration": self.stated_duration}
 
     def __repr__(self):
         d = _hhm(self.dep) if self.dep is not None else "--"
@@ -471,12 +496,22 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
             "cite", check="provenance", field="fare"))
     if problems:
         return None, problems
+    # a duration the page states is read and kept; one the page does not
+    # state is computed from the two times, which is the only other honest
+    # way to have it. It is never refused, because the computed value is
+    # always available and a fabricated one cannot survive it.
+    _stated = None
+    _dval = raw.get("duration")
+    if _dval not in (None, "") and page.strip() \
+            and _on_page(page, "duration", _dval):
+        _stated = _dval
     return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,
                airline=raw.get("airline") or "", fare=fare,
                fare_source=src, date=raw.get("date") or "",
                span=span, source_url=raw.get("source_url") or "",
                source_hash=raw.get("source_hash") or "",
-               derived=(["airline"] if air_derived else [])), []
+               derived=(["airline"] if air_derived else []),
+               stated_duration=_stated), []
 
 
 def accept_all(raws, cited_sources=None, codes=None):
@@ -605,7 +640,8 @@ def _cell_values(row):
     prints from this dict and checks the cells it built against it, so a
     value that came from anywhere else - a global, a caller's string - is
     caught rather than trusted."""
-    dur = row.duration
+    dur = (row.stated_duration if getattr(row, "stated_duration", None)
+           is not None else row.duration)
     fare = "not stated"
     if row.fare is not None:
         fare = _money(row.fare)
@@ -619,8 +655,12 @@ def _cell_values(row):
         arr += " +1"
     airline = row.airline or "not stated"
     if row.airline and "airline" in getattr(row, "derived", ()):
-        # the code is the page's, the name is ours: the cell says which
-        airline += " (from the code)"
+        # the code is the page's, the name is ours, and the mark names the
+        # code it came from: a mark that reads the same on every row says
+        # nothing about this run and is decoration (live 12-10)
+        code = (str(row.flight or "").split() or [""])[0]
+        airline += (f" (from the code {code})" if code
+                    else " (from the code)")
     return {
         "flight": row.flight or "not stated",
         "airline": airline,
@@ -669,8 +709,21 @@ def checked_close(rows):
     if derived == ["fare"]:
         return held + " The fare is not."
     if derived == ["airline"]:
-        return (held + " The airline name is not checked: it is the name "
-                "that goes with the flight code the page shows.")
+        # the note accounts for the exact set it is about, and names the
+        # codes it was derived from rather than summarising the artifact
+        n = sum(1 for r in rows or []
+                if "airline" in getattr(r, "derived", ()) or ())
+        codes = []
+        for r in rows or []:
+            if "airline" in getattr(r, "derived", ()) or ():
+                c = (str(getattr(r, "flight", "") or "").split() or [""])[0]
+                if c and c not in codes:
+                    codes.append(c)
+        which = ("on this row" if n == 1 else f"on {n} of these rows")
+        return (held + f" The airline name is not checked {which}: it is the "
+                "name that goes with the flight code"
+                + (" " + ", ".join(codes[:4]) if codes else "")
+                + " the page shows.")
     what = {"fare": "the fare", "airline": "the airline name"}
     names = [what.get(f, f"the {f}") for f in derived]
     if len(names) == 1:

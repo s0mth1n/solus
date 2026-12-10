@@ -9931,10 +9931,13 @@ def test_an_airline_name_taken_from_the_code_says_so(tmp_path):
             for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
     assert held and held[0].derived == {"airline"}, held
     cells = R._cell_values(held[0])
-    assert cells["airline"] == "IndiGo (from the code)", cells
+    # the mark names the code it was derived from: a mark that reads the same
+    # on every row says nothing about this run
+    assert cells["airline"] == "IndiGo (from the code 6E)", cells
     close = R.checked_close(held)
     assert "Everything above is checked" not in close, close
-    assert "airline name is not checked" in close, close
+    assert "airline name is not checked on this row" in close, close
+    assert "6E" in close, close
     # the code itself was read, so the flight cell carries no mark
     assert cells["flight"] == "6E 2375"
 
@@ -10249,3 +10252,78 @@ def test_a_citation_that_cannot_be_resolved_says_what_is_wrong(tmp_path):
     recs = json.loads(ctx.store.kv_get(f"rows_rejected:{tid}"))
     assert "read no page from that site" in recs[0]["why"][0], recs
     assert "full address you read" in recs[0]["why"][0], recs
+
+
+def test_a_value_the_page_does_not_state_is_refused_by_name(tmp_path):
+    """B-46: six rows carried "aircraft": "A320neo" and neither page held the
+    word. A value the row carries that the page does not state is refused at
+    the field, whatever the field is called."""
+    page = "6E 2375 07:25 09:35 Rs 6,965"
+    recs = _rej_of(tmp_path,
+                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                     "airline": "IndiGo", "fare": "6,965",
+                     "fare_source": "x.test",
+                     "span": "6E 2375 07:25 09:35 Rs 6,965",
+                     "aircraft": "A320neo", "source": "https://x.test/p"}],
+                   page=page)
+    assert len(recs) == 1
+    assert recs[0]["kind"] == "evidence", recs
+    assert recs[0]["field"] == "aircraft", recs
+    assert "A320neo" in recs[0]["why"][0], recs
+    assert "https://x.test/p" in recs[0]["why"][0], recs
+
+
+def test_a_stated_duration_is_read_and_beats_the_computed_one(tmp_path):
+    """B-46: the page's own duration wins over the one computed from the two
+    times, so the document never quietly disagrees with the page."""
+    from solus import rows as R
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    url = "https://x.test/p"
+    tools._page_text_put(ctx, url, "6E 2375 07:25 09:35 1h 50m Rs 6,965")
+    tools._doc_rows_state(
+        ctx, "", [url],
+        rows=[{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+               "airline": "IndiGo", "fare": "6,965", "fare_source": "x.test",
+               "duration": "1h 50m",
+               "span": "6E 2375 07:25 09:35 1h 50m Rs 6,965",
+               "source": url}])
+    held = [R.Row.from_dict(r)
+            for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
+    assert held and held[0].stated_duration == 110, held
+    assert R._cell_values(held[0])["duration"] == "1h 50m"
+    # the row's own times say 2h 10m; the page's 1h 50m is what is printed
+    assert held[0].duration == 130
+
+
+def test_a_derivation_does_not_inherit_across_rows(tmp_path):
+    """B-47: one row's basis is that row's. A page that states the airline on
+    one row and only the code on another marks the second and not the first -
+    a DERIVED_OK cell never licenses the value on the next row."""
+    from solus import rows as R
+    from solus import tools
+    ctx = tools.ToolContext(make_cfg(tmp_path, []), Store(str(tmp_path)))
+    tid = ctx.store.task_create("Flights", "flights as a pdf")
+    ctx.task_id = tid
+    a, b = "https://x.test/a", "https://x.test/b"
+    tools._page_text_put(ctx, a, "IndiGo 6E 2375 07:25 09:35 Rs 6,965")
+    tools._page_text_put(ctx, b, "AI 807 10:15 12:25 Rs 7,400")
+    tools._doc_rows_state(ctx, "", [a, b], rows=[
+        {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+         "airline": "IndiGo", "fare": "6,965", "fare_source": "x.test",
+         "span": "IndiGo 6E 2375 07:25 09:35 Rs 6,965", "source": a},
+        {"dep": "10:15", "arr": "12:25", "flight": "AI 807",
+         "airline": "Air India", "fare": "7,400", "fare_source": "x.test",
+         "span": "AI 807 10:15 12:25 Rs 7,400", "source": b}])
+    held = [R.Row.from_dict(r)
+            for r in json.loads(ctx.store.kv_get(f"doc_rows:{tid}"))]
+    assert len(held) == 2, held
+    assert held[0].derived == set(), held[0].derived
+    assert held[1].derived == {"airline"}, held[1].derived
+    assert R._cell_values(held[0])["airline"] == "IndiGo"
+    assert R._cell_values(held[1])["airline"] == ("Air India (from the code "
+                                                 "AI)")
+    close = R.checked_close(held)
+    assert "not checked on this row" in close, close

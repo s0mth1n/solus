@@ -2166,6 +2166,17 @@ def _resolve_cited_page(ctx, src: str) -> tuple:
                 "site: cite the full address you read, including https")
 
 
+# the keys a proposed row may carry that are not values to find on the page:
+# the row's shape, its citation, and its state. Everything else a row carries
+# is a value the document would print or a later reader would repeat, so it
+# has to be on the page (live 12-10: six rows carried "aircraft": "A320neo"
+# that appears on neither page).
+_ROW_KEYS = frozenset(("dep", "arr", "flight", "airline", "fare",
+                       "fare_source", "date", "span", "source", "source_url",
+                       "source_hash", "unattributed", "derived", "unverified",
+                       "duration"))
+
+
 def _as_reject(row, date, **marks) -> dict:
     """The proposed row as a rejection records it, with the marker that says
     why it was not accepted. A rejection that carries only a position leaves
@@ -3057,6 +3068,23 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                 continue
             _src, _why = _resolve_cited_page(ctx, _src)
             _sha, _txt = _page_text_get(ctx, _src) if _src else ("", "")
+            # a value the row carries that the page does not state is the
+            # invented-value class at the one point it can be caught: the
+            # field is refused by name, so the model cannot fill the ask's
+            # hardest column with something plausible and have it print
+            if _txt:
+                _extra = {str(k): str(v).strip() for k, v in r.items()
+                          if str(k) not in _ROW_KEYS
+                          and isinstance(v, (str, int, float))
+                          and str(v).strip()}
+                from .rows import _on_page as _on_page_v
+                _miss = [k for k, v in _extra.items()
+                         if not _on_page_v(_txt, k, v)]
+                if _miss:
+                    raws.append(_as_reject(
+                        r, date, _unheld_field=_miss[0],
+                        _unheld_value=_extra[_miss[0]], _unheld_src=_src))
+                    continue
             if not _txt:
                 # the marker has to be truthy even when the citation could
                 # not be resolved to any URL: a falsy marker let the row
@@ -3069,6 +3097,7 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
                          "flight": r.get("flight"),
                          "airline": r.get("airline"),
                          "fare": r.get("fare") or None,
+                         "duration": r.get("duration"),
                          "fare_source": r.get("fare_source") or "",
                          "date": r.get("date") or date,
                          "span": r.get("span"),
@@ -3118,6 +3147,15 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             rej.append((_raw, [_Problem(
                 "the row names no page it came from", check="provenance",
                 field="source")]))
+            continue
+        if _raw.get("_unheld_field"):
+            _f = str(_raw.get("_unheld_field"))
+            _v = str(_raw.get("_unheld_value") or "")
+            rej.append((_raw, [_Problem(
+                f"the {_f} {_v} is not in the page this row cites"
+                f" ({_raw.get('_unheld_src') or 'no page'}), so it was not "
+                "read from that page", check="evidence", field=_f,
+                layer="page")]))
             continue
         if _raw.get("_unheld_source"):
             rej.append((_raw, [_Problem(
