@@ -5722,12 +5722,18 @@ class Solus:
                     (new_v.lower(), r["id"])).fetchone()
                 new_id = row2["id"] if row2 else None
             if new_id:
-                self.store.supersede(r["id"], new_id)
+                retired = bool(self.store.supersede(r["id"], new_id))
+                self.trace("correction_swap", old=r["id"], new=new_id,
+                           text=fixed[:60], retired=retired)
+                if not retired:
+                    # the store refused: the reply must not claim a change
+                    # the store did not make (the lying-trace class)
+                    self.trace("correction_swap_refused", old=r["id"],
+                               new=new_id)
+                    return False
                 self._corr_text = q
                 self._corr_line = ("Changed it - that now says "
                                    + new_v + ".")
-                self.trace("correction_swap", old=r["id"], new=new_id,
-                           text=fixed[:60])
                 return True
         return False
 
@@ -5825,11 +5831,15 @@ class Solus:
                                          source_message_id=msg_id)
             if not new_id:
                 continue
-            self.store.supersede(r["id"], new_id)
+            retired = bool(self.store.supersede(r["id"], new_id))
+            self.trace("correction_swap", old=r["id"], new=new_id,
+                       text=fixed[:60], retired=retired)
+            if not retired:
+                self.trace("correction_swap_refused", old=r["id"],
+                           new=new_id)
+                continue
             self._corr_text = (q or "").strip()
             self._corr_line = ("Changed it - " + fixed.rstrip(".") + ".")
-            self.trace("correction_swap", old=r["id"], new=new_id,
-                       text=fixed[:60])
             return True
         if not subject:
             return False
@@ -10299,6 +10309,10 @@ class Solus:
         if not text and not photo_id:
             return
         tok = _TURN_GEN.set(self.store.session_gen)
+        # turn order, assigned here so every write this turn makes - and
+        # anything it spawns, which inherits the context - carries the turn
+        # it belongs to rather than the moment it landed
+        self.store.begin_turn()
         try:
             await self._front_turn_body(text, photo_id, reply_to, _queue)
         finally:

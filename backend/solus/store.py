@@ -228,7 +228,8 @@ CREATE TABLE IF NOT EXISTS memory (
   trust TEXT,                -- owner | agent | web (who vouched for it)
   source_message_id INTEGER, -- messages.id the fact came from, if known
   superseded_by INTEGER,     -- null = live; id of the newer fact; 0 = retired
-  valid_to REAL              -- ts the fact stopped being true (history)
+  valid_to REAL,             -- ts the fact stopped being true (history)
+  turn_seq INTEGER           -- monotonic turn sequence the row was written on
 );
 
 CREATE TABLE IF NOT EXISTS actions (
@@ -492,6 +493,14 @@ class _GuardedDB:
 _FACT_FILLER = frozenset(
     "is are was were be been my his her its their our your the a an that "
     "this it to of please remember rememberer note so just".split())
+
+
+# Turn order, not arrival order. Message ids are negated millisecond
+# timestamps, so a genuinely later message is numerically smaller and every
+# real correction read as out of order. The sequence is assigned when a turn
+# starts and inherited by anything that turn spawns, so a write that lands
+# late still carries the turn it belongs to.
+TURN_SEQ = contextvars.ContextVar("solus_turn_seq", default=0)
 
 
 _SUBJECT_STOP = frozenset(
@@ -1986,9 +1995,9 @@ class Store:
                     break
         cur = self.db.execute(
             "INSERT INTO memory(kind, status, text, ts, source, trust,"
-            " source_message_id) VALUES (?,?,?,?,?,?,?)",
+            " source_message_id, turn_seq) VALUES (?,?,?,?,?,?,?,?)",
             (kind, status, text, ts or time.time(), source, trust,
-             source_message_id)
+             source_message_id, int(TURN_SEQ.get() or 0))
         )
         self.db.execute(
             "INSERT INTO memory_fts(rowid, text) VALUES (?,?)", (cur.lastrowid, text)
@@ -2279,14 +2288,18 @@ class Store:
             # an earlier message must never retire a row derived from a
             # later one, or a memory step that lands late overturns the
             # correction he made after it.
-            pair = {r["id"]: r["source_message_id"] for r in self.db.execute(
-                "SELECT id, source_message_id FROM memory WHERE id IN (?,?)",
+            pair = {r["id"]: r["turn_seq"] for r in self.db.execute(
+                "SELECT id, turn_seq FROM memory WHERE id IN (?,?)",
                 (int(old_id), int(new_id))).fetchall()}
-            _o, _n = pair.get(int(old_id)), pair.get(int(new_id))
+            _o, _n = pair.get(int(old_id)) or 0, pair.get(int(new_id)) or 0
             if _o and _n and int(_n) < int(_o):
+                # turn order is the only order that means anything: a write
+                # derived from an earlier turn must never retire a row from
+                # a later one. Rows written before the sequence existed
+                # carry 0 and are never refused on this ground.
                 self.audit_add("model", "supersede_out_of_order",
                                f"old={old_id} new={new_id} "
-                               f"msg={_n} after {_o}")
+                               f"turn={_n} after {_o}")
                 return False
         old = self.db.execute("SELECT text FROM memory WHERE id=?",
                               (int(old_id),)).fetchone()
@@ -2350,6 +2363,15 @@ class Store:
             except Exception:
                 pass
         return cur.rowcount > 0
+
+    def begin_turn(self) -> int:
+        """Start a turn: one monotonic sequence number, inherited by every
+        task this turn spawns, so a late write is still ordered by the turn
+        it belongs to rather than by when it happened to land."""
+        n = int(self.kv_get("turn_seq", "0") or 0) + 1
+        self.kv_set("turn_seq", str(n))
+        TURN_SEQ.set(n)
+        return n
 
     def take_date_conflict(self) -> dict | None:
         """The last loose statement that disagreed with a dated row, cleared

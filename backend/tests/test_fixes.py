@@ -6654,6 +6654,63 @@ def test_one_subject_has_one_spelling_for_every_comparator(tmp_path):
     srv.stop()
 
 
+def test_a_correction_retires_the_row_on_live_message_ids(tmp_path):
+    """REG-624's guard ordered rows by message id, and live message ids are
+    negated millisecond timestamps: a genuinely later message is
+    numerically smaller, so every real correction was judged out of order
+    and refused (audit: supersede_out_of_order old=1 new=3 msg=-1796944975875
+    after -1796944879798). The pin uses those exact shapes, because with
+    the harness's positive ids the bug is invisible."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("my delhi flight is on monday 14 dec", None,
+                              -1796944879798)
+        await app._front_turn("actually my delhi flight moved to tuesday "
+                              "15 dec", None, -1796944975875)
+    run(go())
+    rows = [dict(r) for r in app.store.db.execute(
+        "SELECT id, text, superseded_by FROM memory")]
+    live = [r["text"] for r in rows if r["superseded_by"] is None]
+    assert len(live) == 1, live
+    assert "Tuesday 15 Dec 2026" in live[0], live
+    monday = [r for r in rows if "Monday 14 Dec" in r["text"]]
+    assert monday and all(r["superseded_by"] for r in monday), monday
+    srv.stop()
+
+
+def test_turn_order_decides_a_supersede_not_the_id(tmp_path):
+    """A later turn retires an earlier row; an earlier turn never retires a
+    later one. Order comes from the sequence assigned when the turn starts,
+    not from the sign of a message id."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+
+    async def go():
+        app.store.begin_turn()                     # turn 1
+        first = app.store.remember("fact", "the gate code is 4417",
+                                   source="chat")
+        app.store.begin_turn()                     # turn 2
+        second = app.store.remember("fact", "the wifi password is 8801",
+                                    source="chat")
+        assert first and second
+        assert app.store.supersede(second, first) is False, \
+            "an earlier turn must not retire a later row"
+        audit = [r["action"] for r in app.store.db.execute(
+            "SELECT action FROM audit WHERE action='supersede_out_of_order'")]
+        assert audit, "the refusal must be recorded"
+        assert app.store.supersede(first, second) is True, \
+            "a later turn retires an earlier row"
+    run(go())
+    srv.stop()
+
+
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
     """REG-631: "check my gmail for the invoice from Priya" with no inbox
     connected raised a worker that searched the public web for his mail.
