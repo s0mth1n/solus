@@ -10341,3 +10341,40 @@ def test_a_derivation_does_not_inherit_across_rows(tmp_path):
                                                  "AI)")
     close = R.checked_close(held)
     assert "not checked on this row" in close, close
+
+
+def test_a_derivation_has_to_re_execute_from_the_record(tmp_path):
+    """B-49: the four-part test. Airline-from-code passes because the code is
+    on the page and the code table ships with the code; a name that does not
+    follow from the code, or a code the page does not carry, is not a
+    derivation and is refused with the reason."""
+    from solus.rows import derive_airline
+    page = "IndiGo 6E 2375 07:25 09:35 Rs 6,965"
+    basis, why = derive_airline(page, "6E 2375", "IndiGo")
+    assert basis == "the code 6E" and why == "", (basis, why)
+    # the rule is total: one output for the input, so a different name fails
+    basis, why = derive_airline(page, "6E 2375", "Air India")
+    assert basis == "" and "is IndiGo" in why and "does not follow" in why, why
+    # the input has to be held
+    basis, why = derive_airline("07:25 09:35 Rs 6,965", "6E 2375", "IndiGo")
+    assert basis == "" and "is not in the page" in why, why
+    # an aircraft type from a flight number is not a derivation at all: no
+    # rule the run holds maps the one to the other
+    basis, why = derive_airline(page, "6E 2375", "A320neo")
+    assert basis == "" and why, why
+
+
+def test_a_name_that_does_not_follow_from_the_code_is_refused(tmp_path):
+    """B-49: the row is not marked derived for a name the code contradicts;
+    it is refused, because a derivation that cannot be re-executed is a guess
+    wearing a derivation's clothes."""
+    page = "6E 2375 07:25 09:35 Rs 6,965"
+    recs = _rej_of(tmp_path,
+                   [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+                     "airline": "Air India", "fare": "6,965",
+                     "fare_source": "x.test", "span": page,
+                     "source": "https://x.test/p"}],
+                   page=page)
+    assert len(recs) == 1
+    assert recs[0]["field"] == "airline", recs
+    assert "does not follow from the code" in recs[0]["why"][0], recs

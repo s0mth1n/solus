@@ -155,6 +155,42 @@ def _money(paise):
     return f"Rs {whole:,}" if rem == 0 else f"Rs {whole:,}.{rem:02d}"
 
 
+def designator(flight: str) -> str:
+    """The airline designator a flight number carries ("6E" from "6E 2375"),
+    or "". This is the input a derivation is allowed to consume, so it is
+    read from the row and never guessed."""
+    m = re.match(r"\s*([A-Z0-9]{2})\s*\d", str(flight or "").upper())
+    return m.group(1) if m else ""
+
+
+def derive_airline(page: str, flight: str, name: str, codes=None) -> tuple:
+    """(basis, why it is not admissible) for the one derivation we allow.
+
+    A derivation is admissible only when the run can re-execute it: the input
+    it consumes is in the page, the rule that turns input into output is data
+    the run holds, the rule yields exactly one answer for that input, and the
+    claim names the rule or the input so a reader can re-run it. Aircraft type
+    from a flight number fails at the rule - no table the run holds maps a
+    flight to an aircraft - which is the difference between this and a guess
+    wearing a derivation's clothes (live 12-10)."""
+    codes = codes if codes is not None else _AIRLINES
+    code = designator(flight)
+    if not code:
+        return "", "the row has no flight code for the name to come from"
+    hay = re.sub(r"[^A-Z0-9]", "", str(page or "").upper())
+    if code not in hay:
+        return "", (f"the flight code {code} is not in the page this row "
+                    "cites, so the name has no input")
+    want = codes.get(code)
+    if not want:
+        return "", f"{code} is not a code this run holds a carrier for"
+    if re.sub(r"\s+", " ", want).strip().lower() != \
+            re.sub(r"\s+", " ", str(name or "")).strip().lower():
+        return "", (f"the code {code} is {want}, and this row says {name}: "
+                    "the name does not follow from the code")
+    return f"the code {code}", ""
+
+
 class Problem(str):
     """A reason a row was not accepted, carrying which fact failed.
 
@@ -225,12 +261,14 @@ class Row:
 
     __slots__ = ("dep", "arr", "flight", "airline", "fare", "fare_source",
                  "date", "derived", "span", "unverified",
-                 "source_url", "source_hash", "stated_duration", "stripped")
+                 "source_url", "source_hash", "stated_duration", "stripped",
+                 "derived_basis")
 
     def __init__(self, dep=None, arr=None, flight="", airline="", fare=None,
                  fare_source="", date="", unattributed=False, span="",
                  unverified=None, source_url="", source_hash="",
-                 derived=None, stated_duration=None, stripped=None):
+                 derived=None, stated_duration=None, stripped=None,
+                 derived_basis=None):
         self.dep = _clock(dep)
         self.arr = _clock(arr)
         self.flight = str(flight or "").strip().upper().replace("-", " ")
@@ -276,6 +314,10 @@ class Row:
         # honest gap in what the pages address (live 12-10)
         self.stripped = {str(k): str(v)
                          for k, v in (stripped or {}).items()}
+        # what each derived cell was derived from, so the mark names the
+        # input rather than being a constant
+        self.derived_basis = {str(k): str(v)
+                              for k, v in (derived_basis or {}).items()}
 
     @property
     def unattributed(self):
@@ -316,7 +358,8 @@ class Row:
                 source_url=d.get("source_url"),
                 source_hash=d.get("source_hash"),
                 stated_duration=d.get("stated_duration"),
-                stripped=d.get("stripped"))
+                stripped=d.get("stripped"),
+                derived_basis=d.get("derived_basis"))
         f = d.get("fare")
         if f in (None, ""):
             r.fare = None
@@ -346,7 +389,8 @@ class Row:
                 "source_url": self.source_url,
                 "source_hash": self.source_hash,
                 "stated_duration": self.stated_duration,
-                "stripped": dict(self.stripped)}
+                "stripped": dict(self.stripped),
+                "derived_basis": dict(self.derived_basis)}
 
     def __repr__(self):
         d = _hhm(self.dep) if self.dep is not None else "--"
@@ -425,6 +469,7 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
     # to re-quote a row whose only wrong part was one cell (live 12-10)
     page_failed = set()
     air_derived = False
+    air_basis = ""
     if page.strip():
         _checks = [("flight", flight), ("dep", dep), ("arr", arr),
                    ("fare", fare)]
@@ -438,8 +483,20 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
         if _air and _on_page(page, "airline", _air):
             _air = ""                    # read from the page: nothing to say
         elif _air and flight:
-            air_derived = True
-            _air = ""
+            _basis, _why = derive_airline(page, flight, _air,
+                                          raw.get("codes"))
+            if _basis:
+                air_derived = True
+                air_basis = _basis
+                _air = ""
+            else:
+                # the name does not follow from the code the page carries,
+                # so it is not a derivation: it is a value with no basis
+                problems.append(Problem(
+                    f"the airline {_air} is not in the page this row cites"
+                    + (f" ({url})" if url else "") + f", and {_why}",
+                    check="evidence", field="airline", layer="page"))
+                _air = ""
         if _air:
             # no code and no name on the page: the name is the only thing
             # that says what the row is about, and it is not there
@@ -521,6 +578,7 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
                span=span, source_url=raw.get("source_url") or "",
                source_hash=raw.get("source_hash") or "",
                derived=(["airline"] if air_derived else []),
+               derived_basis=({"airline": air_basis} if air_basis else None),
                stated_duration=_stated,
                stripped=raw.get("stripped") or {}), []
 
