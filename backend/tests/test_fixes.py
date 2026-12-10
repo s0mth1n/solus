@@ -10674,3 +10674,53 @@ def test_a_source_the_run_never_read_is_not_credited(tmp_path):
     keep = ("Gold is Rs 7,480 per gram, according to Goodreturns.")
     assert app._back_unheld_sources(keep) == keep
     srv.stop()
+
+
+def test_misattributed_is_a_composer_state():
+    """The unread-source marker is composed, not written at the call site:
+    a fourth state beside unknown/quoted/dated, because the value may be
+    right and only the credit is wrong."""
+    from solus import lookup
+    assert lookup.MISATTRIBUTED not in (lookup.UNKNOWN, lookup.QUOTED)
+    one = lookup.compose(lookup.MISATTRIBUTED, "Gold", value="Rs 5,000",
+                         source="kitco.com")
+    assert one and "kitco.com" in one and "Rs 5,000" in one
+    assert "not a source this run read" in one
+    whole = lookup.compose(lookup.MISATTRIBUTED, "kitco.com",
+                           source="kitco.com")
+    assert whole and "nothing here is credited" in whole
+    assert lookup.compose(lookup.MISATTRIBUTED, "x") is None
+
+
+def test_price_as_of_uses_the_fetch_date_not_the_clock(tmp_path):
+    """G3 (provenance addendum A2/A3): a value is called today's only when it
+    was read today. The date comes from the fetch record, not the clock."""
+    import time as _t
+    import types as _types
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    app._searched_this_turn = True
+    url = "https://shop.example/item"
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tools._page_text_put(ctx, url, "Nimbus Rs 4,999")
+    app._front_ctx = _types.SimpleNamespace(fetched_urls=[url])
+    old = _t.time() - 9 * 86400
+    app.store.kv_set(f"page_read_at:{tools._url_key(url)}", str(old))
+    out = app._back_price_asof("The Nimbus costs Rs 4,999.")
+    now = app._local_now()
+    want = now.fromtimestamp(old, now.tzinfo).strftime("%-d %b %Y")
+    assert f"Prices as of {want}" in out, out
+    assert now.strftime("%-d %b %Y") != want
+    srv.stop()
+
+
+def test_price_as_of_asserts_no_date_without_a_page(tmp_path):
+    """A search alone reads no page, so a search-only turn gets no as-of
+    date: there is no fetch for it to be the date of."""
+    app, srv = make_app(tmp_path, [])
+    app._searched_this_turn = True
+    app._front_ctx = type("C", (), {"fetched_urls": []})()
+    out = app._back_price_asof("The Nimbus costs Rs 4,999.")
+    assert "as of" not in out.lower(), out
+    assert "4,999" in out
+    srv.stop()

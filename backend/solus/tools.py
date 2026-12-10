@@ -2247,6 +2247,16 @@ def _page_text_put(ctx, url: str, text: str) -> str:
     if not hasattr(ctx, "page_texts"):
         ctx.page_texts = {}
     ctx.page_texts[str(url or "")] = sha
+    # when this page was read: the run owns exactly one date per value and it
+    # is the moment it read the page, not the moment it wrote the answer. A
+    # later "as of" reads this record, never the clock (provenance addendum
+    # A2: fetch time overrides the asserted date, always)
+    if store is not None:
+        try:
+            store.kv_set(f"page_read_at:{_url_key(url)}",
+                         str(time.time()))
+        except Exception:
+            pass
     try:
         from . import runstate
         runstate.for_ctx(ctx).set(f"page:{url}", sha)

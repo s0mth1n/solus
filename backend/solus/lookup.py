@@ -122,6 +122,7 @@ VERIFIED = "verified"            # the value and the source from this turn
 DATED_STATE = "dated"            # the value and when it was learned
 QUOTED = "quoted"                # a search engine's quotation, page not read
 UNKNOWN = "unknown"              # no value, what was tried, what it needs
+MISATTRIBUTED = "misattributed"   # the value may be right, the credit is not
 
 STATES = (VERIFIED, DATED_STATE, QUOTED, UNKNOWN)
 
@@ -238,6 +239,11 @@ UNKNOWN_TMPL = ("{subject}: not checked this turn{tried}, so I will not put "
 QUOTED_TMPL = ("{subject}: {value} - quoted from a search result, not read "
                "off the page")
 QUOTED_CLAUSE = "quoted from a search result, not read off the page"
+MISATTRIBUTED_TMPL = ("{subject}: {value} - {source} is not a source this "
+                     "run read, so this figure is not checked against a page")
+MISATTRIBUTED_PLAIN = ("{source} is not a source this run read, so nothing "
+                       "here is credited to it and no figure here is checked "
+                       "against a page")
 DATED_TMPL = "{subject}: {value} ({learned})."
 VERIFIED_TMPL = "{subject}: {value} ({source})."
 
@@ -261,6 +267,13 @@ def compose(state: str, subject: str, *, value: str | None = None,
             return None
         return VERIFIED_TMPL.format(subject=subject, value=value,
                                     source=source)
+    if state == MISATTRIBUTED:
+        if not source:
+            return None
+        if value:
+            return MISATTRIBUTED_TMPL.format(subject=subject, value=value,
+                                             source=source)
+        return MISATTRIBUTED_PLAIN.format(source=source)
     if state == DATED_STATE:
         if not value or not learned:
             return None

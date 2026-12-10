@@ -1263,6 +1263,16 @@ def test_provenance_only_title_tail_asof_and_what_did(tmp_path):
     assert not _clean_title("research the 3 best free hosted llm apis and write me a one").lower().endswith(" one")
     app, srv = make_app(tmp_path, {"front": [{"content": "Pick SQLite. x. y."}]})
     app._searched_this_turn = True
+    # G3: the as-of date is the date the page was read, so a search-only turn
+    # with no page behind it carries no date at all
+    import types as _types
+    from solus import tools as _tools
+    assert "as of" not in app._back_price_asof(
+        "Obsidian Sync is $4 a month.").lower()
+    _url = "https://obsidian.md/pricing"
+    _ctx = _tools.ToolContext(app.cfg, app.store)
+    _tools._page_text_put(_ctx, _url, "Sync $4 a month")
+    app._front_ctx = _types.SimpleNamespace(fetched_urls=[_url])
     out = app._back_price_asof("Obsidian Sync is $4 a month.")
     assert "Prices as of" in out
     app._searched_this_turn = False
@@ -1296,6 +1306,14 @@ def test_summary_file_is_delivered_tables_flatten_titles_trim_asof_real(tmp_path
     assert not _clean_title("3 best free hosted llm apis and write").endswith("write")
     app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
     app._searched_this_turn = True
+    # G3: an asserted date is replaced by the date the page was actually read,
+    # so this needs a read page behind it; without one there is no date at all
+    import types as _types
+    from solus import tools as _tools
+    _url = "https://obsidian.md/pricing"
+    _tools._page_text_put(_tools.ToolContext(app.cfg, app.store), _url,
+                          "Sync $4 a month")
+    app._front_ctx = _types.SimpleNamespace(fetched_urls=[_url])
     o = app._back_price_asof("Sync is $4 a month, as of late 2026.")
     srv.stop()
     assert "late 2026" not in o and "as of" in o

@@ -4374,6 +4374,26 @@ class Solus:
         return reply.rstrip() + "\n\nChecked against: " + \
             ", ".join(doms[:3]) + "."
 
+    def _read_date(self) -> str:
+        """The date the newest page this turn read was fetched, or "".
+
+        From the fetch record, never the clock: a value may be called today's
+        only when it was read today (provenance addendum A3)."""
+        from .tools import _url_key
+        urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
+                                    "fetched_urls", None) or []) if u]
+        newest = 0.0
+        for u in urls:
+            try:
+                newest = max(newest, float(
+                    self.store.kv_get(f"page_read_at:{_url_key(u)}") or 0))
+            except (TypeError, ValueError):
+                continue
+        if newest <= 0:
+            return ""
+        return self._local_now().fromtimestamp(
+            newest, self._local_now().tzinfo).strftime("%-d %b %Y")
+
     def _back_unheld_sources(self, reply: str) -> str:
         """A source the reply names has to be a page this run read.
 
@@ -4416,10 +4436,13 @@ class Solus:
             return reply                  # nothing was actually removed
         self.trace("unheld_source_stripped", names=names[:3],
                    sentences=stripped)
-        said = ", ".join(names[:3])
-        line = (f"{said} is not a source this run read, so nothing here is "
-                "credited to it and no figure here is checked against a "
-                "page.")
+        # the marker comes from the one composer, never from here: a marker
+        # written at the call site is how the constant sentence we deleted
+        # this morning comes back (main 12-10)
+        from . import lookup as _lk
+        line = _lk.compose(_lk.MISATTRIBUTED, names[0], source=names[0])
+        if not line:
+            return reply
         return " ".join([x for x in kept if x.strip()] + [line]).strip()
 
     def _back_flight_origin(self, reply: str, text: str) -> str:
@@ -9303,18 +9326,26 @@ class Solus:
         return (" ".join(out) + " " + note).strip()
 
     def _back_price_asof(self, reply: str) -> str:
-        """A price stated after a search this turn carries its as-of
-        date (live 12-09: front-path price answers had none)."""
+        """A price stated after a search this turn carries the date the page
+        was read, never the date the answer was written.
+
+        The run owns exactly one date per value: the moment it read the page.
+        Writing today's date on a value fetched yesterday is the G3-retrieval
+        failure - a currency claim the record does not support - and a search
+        alone reads no page, so a search-only turn gets no as-of date at all
+        (provenance addendum A2)."""
         if not reply or not getattr(self, "_searched_this_turn", False):
             return reply
-        real = self._local_now().strftime("%-d %b %Y")
+        real = self._read_date()
+        if not real:
+            return reply          # no page read: no date to assert
         reply = re.sub(r"(?i)\bas of (?:(?:late|early|mid|around)\s+)?"
                        r"(?:20\d\d|this year|today|now|recently)\b",
                        "as of " + real, reply)
         if "as of" in reply.lower() or not re.search(
                 r"[\u20b9$]\s?\d|\bRs\.?\s?\d|\b(rupees|dollars)\b", reply):
             return reply
-        tag = f"(Prices as of {self._local_now().strftime('%-d %b %Y')}.)"
+        tag = f"(Prices as of {real}.)"
         if "\nSources:" in reply:
             head, tail = reply.split("\nSources:", 1)
             return f"{head.rstrip()} {tag}\nSources:{tail}"
