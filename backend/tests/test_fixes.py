@@ -14140,3 +14140,31 @@ def test_a_page_count_with_a_thousands_separator_is_read_whole():
     assert _stated_rows("1,204 results available") == 1204
     assert _stated_rows("( 23 flights found )") == 23
     assert _stated_rows("no count here") is None
+
+
+def test_a_fare_attribution_naming_the_fetched_page_is_cited():
+    """REG-234 (live 12-10): five rows were refused with one reason - "the
+    fare is attributed to Goibibo (10 Dec 2026), which the document does not
+    cite" - on a run that had read that page. A person writes the site and
+    the date; the document cites pages; the two were compared as strings, so
+    every fare row was refused by construction. The name resolves against a
+    source the run cites, and against nothing else."""
+    from solus import rows
+    page = ("Goibibo flights Pune to Delhi 10 Dec 2026\n"
+            "IndiGo 6E 2375 07:25 09:35 2h 10m non-stop Rs 6,965\n")
+    span = "IndiGo 6E 2375 07:25 09:35 2h 10m non-stop Rs 6,965"
+    cited = ["https://www.goibibo.com/flights/pune-delhi/"]
+    raw = {"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+           "airline": "IndiGo", "fare": "6,965",
+           "fare_source": "Goibibo (10 Dec 2026)", "span": span,
+           "source": "https://www.goibibo.com/flights/pune-delhi/"}
+    row, problems = rows.accept(dict(raw), cited, span_text=page)
+    assert row is not None, [str(p) for p in problems]
+    # the record holds the attribution in the form the citation resolves
+    assert row.fare_source == "https://www.goibibo.com/flights/pune-delhi/"
+
+    # a site the run never cited still refuses: the check is not loosened
+    other = dict(raw, fare_source="MakeMyTrip (10 Dec 2026)")
+    row2, problems2 = rows.accept(other, cited, span_text=page)
+    assert row2 is None
+    assert any("does not cite" in str(p) for p in problems2), problems2

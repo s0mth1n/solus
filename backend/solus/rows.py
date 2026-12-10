@@ -582,6 +582,33 @@ class Row:
         return f"Row({self.flight or '?'} {d}-{a} fare={self.fare})"
 
 
+def _resolve_cited(src: str, cited) -> str:
+    """The source this attribution names, among the pages the document cites.
+
+    A row attributes its fare the way a person writes it - "Goibibo (10 Dec
+    2026)" - while the document cites pages, so the two never matched as
+    strings and every fare row was refused by construction (REG-234, live
+    12-10). A name resolves only against a source the run actually cites: the
+    name's own letters have to appear in that source, so a site the run never
+    read resolves to nothing and the refusal stands."""
+    s = str(src or "").strip()
+    if not s:
+        return ""
+    for c in cited or []:
+        c = str(c)
+        if s.lower() in c.lower() or c.lower() in s.lower():
+            return s
+    words = [w for w in re.findall(r"[a-z]{4,}", s.lower())
+             if w not in ("the", "and", "from", "with", "page", "site")]
+    if not words:
+        return ""
+    for c in cited or []:
+        hay = str(c).lower()
+        if any(w in hay for w in words):
+            return str(c)
+    return ""
+
+
 def accept(raw, cited_sources=None, codes=None, span_text=None):
     """(row, problems). A row is accepted only when its own fields hold
     together; the problems are the reasons it was not."""
@@ -908,11 +935,18 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
             "cites carries, so it does not identify one",
             check="shape", field="row"))
     src = str(raw.get("fare_source") or "").strip()
-    if src and cited and not any(src.lower() in c.lower()
-                                 or c.lower() in src.lower() for c in cited):
-        problems.append(Problem(
-            f"the fare is attributed to {src}, which the document does not "
-            "cite", check="provenance", field="fare"))
+    if src and cited:
+        _res = _resolve_cited(src, cited)
+        if not _res:
+            problems.append(Problem(
+                f"the fare is attributed to {src}, which the document does "
+                "not cite", check="provenance", field="fare"))
+        elif _res != src:
+            # the attribution is recorded in the form the citation resolves:
+            # a site name and a date cannot be compared with a page, and
+            # comparing them refused every fare row by construction - a run
+            # that read the page could never cite it (REG-234, live 12-10)
+            src = _res
     if problems:
         return None, problems
     # a duration the page states is read and kept; one the page does not
