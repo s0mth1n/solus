@@ -13072,6 +13072,10 @@ class Solus:
         if name == "delegate_group":
             return await self._delegate_group(args)
         if name == "delegate_task":
+            _nomail = _mail_ask_no_inbox(_TURN_TEXT.get() or "")
+            if _nomail:
+                self.trace("delegate_mail_without_inbox")
+                return _nomail
             if _no_origin_flight(_TURN_TEXT.get() or "", self.store):
                 # a flight ask with no origin is never a job: a worker with
                 # no route invents one, and returns a plausible document
@@ -23239,6 +23243,29 @@ def _flight_ask_no_origin(text: str, store=None) -> bool:
         return bool(_FLIGHT_LOOK.search(t))
     return bool(_FLIGHT_LOOK.search(t) or t.strip().endswith("?")
                 or re.match(r"(?i)^\s*(?:what|which|when|how|any)\b", t))
+
+
+_MAIL_READ_ASK = re.compile(
+    r"(?i)\b(?:check|read|search|scan|look (?:through|in|at)|find|open|"
+    r"go through)\b[^.\n]{0,40}\b(?:gmail|e-?mail|inbox|mailbox|my mail)\b"
+    r"|\b(?:gmail|inbox)\b[^.\n]{0,40}\b(?:invoice|message|receipt|mail)\b")
+
+
+def _mail_ask_no_inbox(text: str) -> str | None:
+    """An ask to read his email when nothing is connected to a mailbox.
+    There is no mail tool in the surface at all, so a worker can only go
+    looking on the public web for his mail - which is what happened, with
+    a site:*.gmail.com query and a wedge (live 12-11). Say it plainly."""
+    if not text or not _MAIL_READ_ASK.search(text):
+        return None
+    from . import tools as _t
+    names = {n for group in _t.TOOLSETS.values() for n in group}
+    if any(re.search(r"(?i)mail|email|imap|gmail", n) for n in names):
+        return None                 # a mailbox tool exists: let it run
+    return ("not delegated: no mailbox is connected to me, so I cannot "
+            "read his email. Tell him that plainly and offer what does "
+            "work - forward the message, paste the text, or connect the "
+            "inbox - and do not search the public web for his mail.")
 
 
 def _no_origin_flight(text: str, store=None) -> bool:

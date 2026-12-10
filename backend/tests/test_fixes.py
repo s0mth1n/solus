@@ -6431,6 +6431,21 @@ def test_a_row_holding_two_days_is_never_corrected_by_one_replace(tmp_path):
     srv.stop()
 
 
+def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
+    """REG-631: "check my gmail for the invoice from Priya" with no inbox
+    connected raised a worker that searched the public web for his mail.
+    With no mailbox tool in the surface the ask is refused with what to say
+    instead, and composing an email is still allowed."""
+    from solus.agent import _mail_ask_no_inbox
+    live = _mail_ask_no_inbox("check my gmail for the invoice from Priya")
+    assert live and "no mailbox" in live.lower(), live
+    assert "public web" in live.lower(), live
+    assert _mail_ask_no_inbox("search my inbox for the bank statement")
+    assert _mail_ask_no_inbox(
+        "draft an email to Priya about the invoice") is None
+    assert _mail_ask_no_inbox("what is the weather") is None
+
+
 def test_a_worker_cannot_read_the_apps_own_data_folder(tmp_path):
     """REG-631: a worker on a plain chat ask read the app's credential file
     and the value went into the log in full. The data folder is the app's,
