@@ -8243,10 +8243,11 @@ class Solus:
                      "else in it stays as it is. If that file is not there, "
                      "say so and stop: do not create it and do not write a "
                      "replacement.")
-            _base = (str(_row["title"]) if _row is not None
-                     else os.path.basename(str(_path)))
-            _title = (_base if _base.endswith("(revised)")
-                      else _base[:50] + " (revised)")
+            # the title is the ask's own words (live 12-10, REG-268): an
+            # edit ask that names its file and its change brings its own
+            # subject, so the previous task's title is not carried into it
+            _title = (_clean_title(text)
+                      or os.path.basename(str(_path)))
             try:
                 await self.delegate(_title, brief, origin=mid,
                                     seed=(str(_path), _copy, text),
@@ -20187,6 +20188,11 @@ def _named_hits(text: str, row) -> tuple[int, int]:
     return len([n for n in named if n in toks]), len(named)
 
 
+_TITLE_CLAUSE = re.compile(
+    r"(?i)\s+(?:so|that|which|who|whom|where|when|because|while|if|"
+    r"i|we|you|he|she|they|it|and|but|or|then|can|could|would|should|"
+    r"will|shall|may|might|must|is|are|was|were|has|have|had|do|does|did)"
+    r"\b")
 _DANGLING = re.compile(
     r"\s+(as|a|an|the|in|of|for|to|with|and|or|on|at|by|from|about|into|"
     r"include|including|includes|incl)$", re.I)
@@ -20316,6 +20322,11 @@ def _clean_title_raw(title: str) -> str:
         t = re.sub(r"\s+(?:of|a|an) pdf$", " PDF", t, flags=re.I)
     if len(t) > 60:
         t = t[:60].rsplit(" ", 1)[0]
+        # a cut must not leave an unfinished clause behind: "…the water
+        # leak i can", "…so it says" (live 12-10, REG-244 and REG-268)
+        m = _TITLE_CLAUSE.search(t, 12) if len(t) > 12 else None
+        if m and len(t[:m.start()].split()) >= 2:
+            t = t[:m.start()]
     for _ in range(4):
         t2 = _DANGLING.sub("", t)
         if t2 == t:
