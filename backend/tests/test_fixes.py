@@ -15096,3 +15096,61 @@ def test_read_back_reads_his_own_attachment(tmp_path):
               if r["action"] == "artefact_resend_route"][0]
     assert "side=his" in detail, detail
     assert "read back from its own lines" in detail, detail
+
+
+def test_a_gone_attachment_is_named_and_stops(tmp_path):
+    """A file that is not on disk stops the route, naming it.
+
+    Dropping the entry made the pronoun fall through to the next candidate,
+    so the fix landed on a file he did not mean - with full confidence.
+    """
+    import json as _j
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    ours = tmp_path / "our-report.pdf"
+    ours.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in report.pdf", [str(ours)])
+    app.store.db.execute("UPDATE tasks SET finished=?", (now - 3000,))
+    app.store.db.commit()
+    _he_said(app, "here is my budget", now - 1200)
+    app.store.kv_set("inbound_files", _j.dumps(
+        [{"name": "his-budget.csv",
+          "path": str(tmp_path / "his-budget.csv"), "ts": now - 1140}]))
+    calls, docs = [], []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    async def doc(path, caption=""):
+        docs.append(path)
+
+    app.delegate = fake_delegate
+    app.tg.send_document = doc
+    run(app.handle({"text": "fix that", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it edited something else instead of stopping"
+    assert not docs, "it re-showed something else instead of stopping"
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "his-budget.csv is no longer on disk" in joined, texts
+    acts = [r["action"] for r in app.store.audit_list(20)]
+    assert "artefact_gone" in acts, acts
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_gone"][0]
+    assert "side=his" in detail and "no longer on disk" in detail, detail
+
+
+def test_the_evicted_count_is_in_the_record(tmp_path):
+    """A tail that pushes entries out says how many, so a miss is traceable."""
+    import json as _j
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    seeded = [{"name": f"f{i}.txt", "path": f"/tmp/f{i}.txt", "ts": i}
+              for i in range(45)]
+    app.store.kv_set("inbound_files", _j.dumps(seeded))
+    app._note_inbound("new.txt", "/tmp/new.txt")
+    assert app._inbound_evicted() == 6, app._inbound_evicted()
+    srv.stop()

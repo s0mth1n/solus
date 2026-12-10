@@ -6226,11 +6226,12 @@ class Solus:
                 continue
             items.append({"row": r, "path": files[0], "side": "ours",
                           "title": str(r["title"] or ""),
-                          "brief": str(r["brief"] or ""),
+                          "brief": str(r["brief"] or ""), "gone": False,
                           "ts": float(r["finished"] or r["created"] or 0)})
         for f in self._inbound_files():
             items.append({"row": None, "path": str(f["path"]), "side": "his",
                           "title": str(f.get("name") or ""), "brief": "",
+                          "gone": bool(f.get("gone")),
                           "ts": float(f.get("ts") or 0)})
         if not items:
             return None
@@ -6242,10 +6243,7 @@ class Solus:
                 if all(n in hay for n in named):
                     # a filename named outright beats every other signal:
                     # the ask names the file it means (main 12-10)
-                    return {"kind": "file", "row": it["row"],
-                            "path": it["path"], "cue": cue,
-                            "side": it["side"], "why": "named the file",
-                            "candidates": []}
+                    return self._picked(it, cue, "named the file")
                 continue
             # one distinctive word shared with the artefact is the
             # reference; the rest of the ask is the change. Requiring every
@@ -6257,9 +6255,7 @@ class Solus:
             if score > best_score:
                 best, best_score = it, score
         if best:
-            return {"kind": "file", "row": best["row"],
-                    "path": best["path"], "cue": cue, "side": best["side"],
-                    "why": "shared a topic with the ask", "candidates": []}
+            return self._picked(best, cue, "shared a topic with the ask")
         # nothing in the ask to match on: "fix that", "make it shorter",
         # "open it". A pronoun points at what he was just handed, so the
         # newest thing is the referent - unless more than one arrived since
@@ -6282,11 +6278,8 @@ class Solus:
             near = [c for c in cands if c["ts"] >= newest - _EDIT_TOGETHER_S]
             how = "one delivery window, no message bookkeeping"
         if len(near) == 1:
-            it = near[0]
-            return {"kind": "file", "row": it["row"], "path": it["path"],
-                    "cue": cue, "side": it["side"],
-                    "why": "referred back to the last one, " + how,
-                    "candidates": []}
+            return self._picked(near[0], cue,
+                                "referred back to the last one, " + how)
         return {"kind": "ask", "row": None, "path": "", "cue": cue,
                 "side": "both" if len({c["side"] for c in near}) > 1
                         else near[0]["side"],
@@ -6294,6 +6287,22 @@ class Solus:
                 "candidates": [{"row": c["row"], "path": c["path"],
                                 "side": c["side"], "title": c["title"]}
                                for c in near[:3]]}
+
+    def _picked(self, it, cue: str, why: str):
+        """The chosen candidate, or a "gone" answer when the file is not there.
+
+        A file that is no longer on disk stops the route: reaching for the
+        next candidate would edit something he did not mean, with full
+        confidence (main 12-10).
+        """
+        if it.get("gone"):
+            return {"kind": "gone", "row": it["row"], "path": it["path"],
+                    "cue": cue, "side": it["side"],
+                    "why": why + ", but the file is no longer on disk",
+                    "candidates": []}
+        return {"kind": "file", "row": it["row"], "path": it["path"],
+                "cue": cue, "side": it["side"], "why": why,
+                "candidates": []}
 
     def _last_user_ts(self, text: str):
         """When he last spoke before this ask, and how that was settled.
@@ -6346,10 +6355,26 @@ class Solus:
         rows = [r for r in rows
                 if isinstance(r, dict) and r.get("path") != path]
         rows.append({"name": name, "path": path, "ts": time.time()})
+        keep = rows[-40:]
+        dropped = len(rows) - len(keep)
+        if dropped:
+            # a tail that silently evicts is a miss nobody can attribute
+            try:
+                self.store.kv_set("inbound_evicted",
+                                  str(self._inbound_evicted() + dropped))
+            except Exception:
+                pass
         try:
-            self.store.kv_set("inbound_files", json.dumps(rows[-40:]))
+            self.store.kv_set("inbound_files", json.dumps(keep))
         except Exception:
             pass
+
+    def _inbound_evicted(self) -> int:
+        """How many inbound files the 40-entry tail has pushed out."""
+        try:
+            return int(self.store.kv_get("inbound_evicted", "0") or 0)
+        except (TypeError, ValueError):
+            return 0
 
     def _inbound_files(self) -> list:
         """The files he sent that are still on disk, newest first."""
@@ -6359,10 +6384,35 @@ class Solus:
             return []
         if not isinstance(rows, list):
             return []
-        out = [r for r in rows
-               if isinstance(r, dict) and r.get("path")
-               and os.path.exists(str(r["path"]))]
+        # an entry is kept after its file is gone: dropping it made a
+        # pronoun fall through to the next candidate and edit the wrong
+        # artefact with full confidence, which is the defect this lane is
+        # about. It stays, marked gone, and the turn says so (main 12-10)
+        out = []
+        for r in rows:
+            if not isinstance(r, dict) or not r.get("path"):
+                continue
+            item = dict(r)
+            item["gone"] = not os.path.exists(str(r["path"]))
+            out.append(item)
         return sorted(out, key=lambda r: float(r.get("ts") or 0), reverse=True)
+
+    async def _say_gone(self, target, text, item, verb: str) -> None:
+        """Say the file is no longer on disk, and stop there.
+
+        Falling through to the next candidate is how a confident edit lands
+        on a file he did not mean, so this ends the turn (main 12-10).
+        """
+        mid = item.get("message_id")
+        name = os.path.basename(str(target.get("path") or "")) or "that file"
+        out = (f"{name} is no longer on disk, so I can't {verb} it. It was "
+               "there when I saved it and it has been moved or deleted "
+               "since.")
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="referent_gone")
+        self._react_pick(mid, reacts.UNCLEAR)
+        self._record_edit_route(text, target, action="artefact_gone")
 
     def _read_back_lines(self, path) -> str:
         """What the file itself says, or "" when it is not text we can read.
@@ -6426,7 +6476,8 @@ class Solus:
                   + " side=" + str(edit.get("side") or "")
                   + " why=" + str(edit.get("why") or "")
                   + " of=" + str(row["id"] if row is not None else "")
-                  + " cands=" + str(len(edit.get("candidates") or [])))
+                  + " cands=" + str(len(edit.get("candidates") or []))
+                  + " evicted=" + str(self._inbound_evicted()))
         try:
             self.store.audit_add("front", action, detail)
         except Exception:
@@ -7278,6 +7329,11 @@ class Solus:
             self.trace("standing_rule_stored", id=rid, text=text[:60])
             return True
         _edit = self._edit_target(text) if isinstance(text, str) else None
+        if _edit and _edit["kind"] == "gone":
+            # the file it means is not there any more: say so and stop,
+            # never reach for the next candidate (main 12-10)
+            await self._say_gone(_edit, text, item, "change")
+            return True
         if _edit and _edit["kind"] == "ask":
             # a pronoun with more than one delivery to point at: ask which,
             # never pick one and rewrite the wrong file (main 12-10)
@@ -7328,6 +7384,9 @@ class Solus:
         _resend = (self._resend_target(text)
                    if isinstance(text, str) and not _FILE_REQ.search(text)
                    else None)
+        if _resend and _resend["kind"] == "gone":
+            await self._say_gone(_resend, text, item, "send")
+            return True
         if _resend and _resend["kind"] == "ask":
             # more than one file was handed over since he last spoke: ask,
             # never re-show a guess (main 12-10)
