@@ -11005,3 +11005,76 @@ def test_the_two_price_note_comes_from_the_page_not_the_span(tmp_path):
     body2 = out2 if isinstance(out2, str) else json.dumps(out2)
     assert "two prices" not in body2, body2
     srv.stop()
+
+
+def test_a_flight_on_the_page_that_is_not_in_the_table_is_named(tmp_path):
+    """AR23: the page carried a 00:10 departure and the table held five rows
+    without it, so an option was missing and nothing in the document said so.
+    What the page holds and the table does not is stated, built from the page
+    rather than from the model's own list of what it chose."""
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tid = ctx.store.task_create("Flights", "pune to delhi as a pdf")
+    ctx.task_id = tid
+    url = "https://www.ixigo.com/flights/pune-to-delhi"
+    tools._page_text_put(ctx, url,
+                         "6E 2375 05:45 08:10 Rs 4,999\n"
+                         "IX 2706 09:20 11:45 Rs 5,410\n"
+                         "AI 2404 00:10 02:35 Rs 6,100")
+    tools._fetched_add(ctx, url)
+    out = tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "08:10", "flight": "6E 2375",
+               "fare": "4,999", "span": "6E 2375 05:45 08:10 Rs 4,999",
+               "source": url},
+              {"dep": "09:20", "arr": "11:45", "flight": "IX 2706",
+               "fare": "5,410", "span": "IX 2706 09:20 11:45 Rs 5,410",
+               "source": url}])
+    body = out if isinstance(out, str) else json.dumps(out)
+    assert "AI2404" in body or "AI 2404" in body, body
+    assert "not in this table" in body, body
+    # a table that holds every flight on the page says nothing
+    out2 = tools._doc_rows_state(
+        ctx, "", [],
+        rows=[{"dep": "05:45", "arr": "08:10", "flight": "6E 2375",
+               "fare": "4,999", "span": "6E 2375 05:45 08:10 Rs 4,999",
+               "source": url},
+              {"dep": "09:20", "arr": "11:45", "flight": "IX 2706",
+               "fare": "5,410", "span": "IX 2706 09:20 11:45 Rs 5,410",
+               "source": url},
+              {"dep": "00:10", "arr": "02:35", "flight": "AI 2404",
+               "fare": "6,100", "span": "AI 2404 00:10 02:35 Rs 6,100",
+               "source": url}])
+    body2 = out2 if isinstance(out2, str) else json.dumps(out2)
+    assert "not in this table" not in body2, body2
+    srv.stop()
+
+
+def test_a_name_where_a_flight_number_belongs_is_not_a_flight_number(tmp_path):
+    """AR24: the model wrote INDIGO / AIR INDIA / AIR INDIA EXPRESS into the
+    flight field, and the check passed it because the cited span contains
+    those words. A field check that only asks "is this in the span" never
+    asks whether the value is the kind of thing the field claims to be."""
+    from solus import rows as R
+    page = ("IndiGo 6E 2375 05:45 08:10 Non stop 02:15 Rs 7,219\n"
+            "Air India AI 2404 00:10 02:35 Non stop 02:25 Rs 7,420")
+    raw = {"dep": "05:45", "arr": "08:10", "flight": "INDIGO",
+           "airline": "IndiGo", "fare": "7,219",
+           "span": "IndiGo 6E 2375 05:45 08:10 Non stop 02:15 Rs 7,219",
+           "source": "https://x.test/p"}
+    row, problems = R.accept(raw, ["https://x.test/p"], span_text=page)
+    assert row is not None, problems
+    assert row.flight == "", row.flight
+    assert row.stripped.get("flight") == "not a flight number", row.stripped
+    body = R.render_body([row])
+    assert "INDIGO" not in body, body
+    # the column goes when no row has a real flight number behind it
+    assert "Flight" not in body.splitlines()[0], body
+    note = R.strip_note([row])
+    assert "a name is not a flight number" in note, note
+    # a real designator in the same field is untouched
+    ok = dict(raw, flight="6E 2375")
+    row2, _p2 = R.accept(ok, ["https://x.test/p"], span_text=page)
+    assert row2 is not None and row2.flight.replace(" ", "") == "6E2375"
+    assert not row2.stripped.get("flight")

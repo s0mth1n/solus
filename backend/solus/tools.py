@@ -2325,6 +2325,62 @@ def _other_prices(txt: str, span: str, fare, flight: str = "") -> list:
     return [v for v in seen if v.replace(",", "") != want]
 
 
+_FLIGHT_ON_LINE = re.compile(r"\b((?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4})\b")
+_CLOCK_ON_LINE = re.compile(r"\b\d{1,2}:\d{2}\b")
+
+
+def _flights_on_page(txt: str) -> list:
+    """The flight numbers a page states, taken from its own lines.
+
+    A line counts only when it also carries a clock time, so a fare, a date
+    or a code in prose is not read as a flight (live 12-10)."""
+    out = []
+    for ln in str(txt or "").splitlines():
+        if not _CLOCK_ON_LINE.search(ln):
+            continue
+        for m in _FLIGHT_ON_LINE.finditer(ln):
+            v = m.group(1).replace(" ", "").upper()
+            if v not in out:
+                out.append(v)
+    return out
+
+
+def _missing_flights_note(acc, ctx) -> str:
+    """What the page holds that the table does not.
+
+    A flight on the page that never reaches the table is an option he is not
+    shown, and nothing in the document says so - the same class as printing
+    one of two prices (live 12-10, AR23: a 00:10 departure the page carried
+    was missing from the table). Built from the page, never from the model's
+    list of what it chose."""
+    if not acc:
+        return ""
+    shown = set()
+    for r in acc:
+        v = str(getattr(r, "flight", "") or "").replace(" ", "").upper()
+        if v:
+            shown.add(v)
+    missing, pages = [], []
+    for r in acc:
+        u = str(getattr(r, "source_url", "") or "")
+        if not u or u in pages:
+            continue
+        pages.append(u)
+        _sha, txt = _page_text_get(ctx, u)
+        for f in _flights_on_page(txt):
+            if f not in shown and f not in missing:
+                missing.append(f)
+    if not missing:
+        return ""
+    named = ", ".join(missing[:4])
+    more = "" if len(missing) <= 4 else f" and {len(missing) - 4} more"
+    which = ("the page this table was built from" if len(pages) == 1
+             else f"the {len(pages)} pages this table was built from")
+    return (f"{which.capitalize()} also lists {len(missing)} flight"
+            f"{'' if len(missing) == 1 else 's'} not in this table: "
+            f"{named}{more}.")
+
+
 def _fare_choice_note(pairs: list, total: int) -> str:
     """The sentence about a page that shows two prices for a flight."""
     if not pairs:
@@ -3491,6 +3547,9 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
         _farenote = _fare_choice_note(_fare_notes, len(acc))
         if _farenote:
             out = out + "\n\n" + _farenote
+        _missnote = _missing_flights_note(acc, ctx)
+        if _missnote:
+            out = out + "\n\n" + _missnote
         _fields = _missing_fields_note(ctx, acc)
         if _fields:
             out = out + "\n\n" + _fields

@@ -440,8 +440,23 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
             problems.append(Problem(
                 f"{_hhm(dep)} to {_hhm(arr)} is not a flight",
                 check="shape", field="arr"))
-    flight = str(raw.get("flight") or "").strip().upper().replace("-", " ")
+    flight = re.sub(r"\s+", " ", str(raw.get("flight") or "").strip()
+                    .upper().replace("-", " ")).strip()
     known = codes if codes is not None else _AIRLINES
+    _wrong_kind = {}
+    if flight and not _FLIGHT.fullmatch(flight) \
+            and not _FLIGHT3.fullmatch(flight):
+        # the field check that asks only "is this in the span" does not ask
+        # "is this the kind of thing the field claims to be": a page that
+        # says INDIGO carries the word, and INDIGO is not a flight number.
+        # The value is refused as evidence even though it is verbatim there
+        # (live 12-10, AR24), and the column left with nothing behind it is
+        # not drawn.
+        _wrong_kind["flight"] = ("not a flight number",
+                                 str(raw.get("flight") or "").strip())
+        flight = ""
+        raw = dict(raw)
+        raw["flight"] = ""
     if flight:
         m = _FLIGHT.fullmatch(flight)
         if m and m.group(1) not in known:
@@ -488,6 +503,10 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
     # dict it was handed, because a caller that retries the same row would
     # otherwise inherit the previous attempt's strips
     _strip = dict(raw.get("stripped") or {})
+    for _f, (_why, _val) in (_wrong_kind or {}).items():
+        # one state, one name: the note says what the cell held and why it is
+        # not printed
+        _strip[_f] = _why
     air_derived = False
     air_basis = ""
     if page.strip():
@@ -860,7 +879,13 @@ def strip_note(rows):
         # which one was searched (B4: what was searched, not how many)
         searched = f"the page {pages[0]} this table was built from"
     basis = states.get(fields[0], "")
-    if basis == CARRIED_NO_BASIS:
+    if basis == "not a flight number":
+        # the cell held a word the page carries and a flight number it is
+        # not: the page is not missing anything, the value was the wrong kind
+        said = (f"{n} of the {len(rows)} rows put a name where the "
+                f"{what} belongs, and a name is not a flight number, so it "
+                "is left out")
+    elif basis == CARRIED_NO_BASIS:
         said = (f"{n} of the {len(rows)} rows carried a value for it that "
                 f"{searched} {'do' if plural else 'does'} not state, so it is "
                 "left out")
