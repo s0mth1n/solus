@@ -12308,6 +12308,23 @@ def test_a_page_that_lists_a_flight_twice_is_one_row():
     assert len(res.repeats) == 2, res.repeats
 
 
+def test_an_aircraft_the_page_states_is_not_stripped_for_the_writers_aside():
+    """AR33: a row's aircraft was stripped when the page states it. The value
+    carried a gloss after it - "Airbus A321-271NX (typical IndiGo PNQ-DEL)" -
+    and the whole string was searched for in the page, so a value the page
+    prints failed and the cell was removed as unverifiable."""
+    from solus.rows import _on_page
+    page = ("IndiGo 00:10 Pune 2h 5m Non stop 02:15 New Delhi "
+            "Airbus A321-271NX \u20b97,219")
+    assert _on_page(page, "aircraft",
+                    "Airbus A321-271NX (typical IndiGo PNQ-DEL)")
+    # a type the page does not print is still not on the page
+    assert not _on_page(page, "aircraft", "Boeing 737-800 (typical)")
+    # and the airline label keeps the punctuation rule it had
+    assert _on_page("Air-India Express 01:20", "airline",
+                    "Air India Express")
+
+
 def test_a_row_never_takes_the_times_of_the_flight_named_after_it():
     """AR32, measured on the makemytrip Pune-Delhi page: it names a flight
     after its times ("leaves at 00:10 (IndiGo 6E-6671)"), and a row cut

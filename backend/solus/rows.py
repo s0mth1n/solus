@@ -370,11 +370,15 @@ def _on_page(hay, field, value):
         want = re.sub(r"[^A-Z0-9]", "", str(value).upper())
         return bool(want) and want in re.sub(r"[^A-Z0-9]", "",
                                              hay.upper())
-    if field == "airline":
-        # "Air India Express" and "Air-India Express" are one airline: a
-        # label is compared on its letters and digits, never on how the page
-        # punctuated it (live 12-10, AR32)
-        want = re.sub(r"[^a-z0-9]", "", str(value).lower())
+    if field in ("airline", "aircraft"):
+        # a label is compared on its letters and digits, never on how the
+        # page punctuated it ("Air India Express" and "Air-India Express" are
+        # one airline), and never on an aside the writer added after it:
+        # "Airbus A321-271NX (typical IndiGo PNQ-DEL)" is the page's aircraft
+        # with a gloss, and a gloss is not a reason to strip a value the page
+        # states (live 12-10, AR33 - a real aircraft type was stripped)
+        want = re.sub(r"\([^)]*\)", " ", str(value))
+        want = re.sub(r"[^a-z0-9]", "", want.lower())
         return bool(want) and want in re.sub(r"[^a-z0-9]", "", hay.lower())
     want = re.sub(r"\s+", " ", str(value)).strip().lower()
     return bool(want) and want in re.sub(r"\s+", " ", hay).lower()
