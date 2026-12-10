@@ -1,0 +1,354 @@
+"""Lookup routing (design note 12-10): decide by subject, not by phrasing.
+
+The class table is data here, and these tests are written from it rather
+than from the 50-question exam: the four hard cases of section 3, the five
+boundaries of section 2, the three states of section 4, and the two code
+surfaces the change owns (the reply check that replaced _LIMIT_CLAIM and
+the quick lane that used to admit live asks into a path with no tools).
+
+The one rule every test here exists to protect: a marker is legitimate
+only when its words are composed from this turn's own record.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from test_fixes import make_app  # noqa: E402
+
+from solus import lookup, prompts  # noqa: E402
+from solus.lookup import (  # noqa: E402
+    ASK, ATTEMPT, BANDS, CLASSES, DATED, DATED_STATE, DECLARE, FETCH, OWN,
+    PLAIN, UNKNOWN, VERIFIED, Proposition, back_claims, compose, decide,
+    in_band, live_ask, may_mark, quick_ok, route_record)
+
+
+# ---------------------------------------------------------------- the table
+
+def test_the_class_table_is_data_with_one_row_per_class():
+    """The classes are a table, not prose in the prompt: six codes, each
+    with an owner, a change trigger, a retrieval route and the states a
+    reply may use for it."""
+    assert set(CLASSES) == {"L", "R", "S", "O", "U", "Q"}
+    for code, k in CLASSES.items():
+        assert k.code == code
+        assert k.owner and k.changes and k.retrieve
+        assert set(k.states) <= {"verified", "dated", "unknown", "plain"}
+    assert CLASSES["L"].retrieve == "web"
+    assert CLASSES["R"].retrieve == "store"
+    assert CLASSES["S"].retrieve == "none"
+    assert CLASSES["Q"].retrieve == "none"
+    # only the classes that can fail to find a value may carry a marker
+    assert [c for c in CLASSES if may_mark(c)] == ["L", "U"]
+    assert not may_mark("S") and not may_mark("R")
+
+
+def test_the_bands_are_ordered_and_event_only_tolerates_nothing():
+    assert set(BANDS) == {"intraday", "daily", "weekly", "quarterly",
+                          "yearly", "event"}
+    order = ["intraday", "daily", "weekly", "quarterly", "yearly"]
+    spans = [BANDS[b].tolerance_hours for b in order]
+    assert spans == sorted(spans) and len(set(spans)) == len(spans)
+    for b in BANDS.values():
+        assert b.examples
+    assert not in_band("event", 0.0)
+    assert in_band("intraday", 0.1) and not in_band("intraday", 1)
+    # an unknown age is never inside a band
+    assert not in_band("yearly", None)
+
+
+# ------------------------------------------------- section 3: the hard cases
+
+def test_boundary_a_a_stable_fact_phrased_with_today_stays_plain():
+    """S with "today" in the ask: no retrieval, no date, no marker. The
+    one thing forbidden is claiming freshness."""
+    d = decide(Proposition(text="capital of Australia today", cls="S"))
+    assert (d.action, d.fetch, d.state) == (PLAIN, False, None)
+    reply = "Canberra is the capital of Australia."
+    out, recs = back_claims(reply, fetched_ok=False)
+    assert out == reply and recs == []
+    # a freshness claim on an answer nobody checked is not left standing
+    out2, _ = back_claims("Canberra is the capital of Australia, as of today.",
+                          fetched_ok=False)
+    assert out2 == reply
+
+
+def test_boundary_b_a_live_fact_he_wants_from_our_own_record():
+    """"What did I pay for diesel" is R: the record with its date, phrased
+    as a record, never as the price. A fetch here answers a different
+    question, so R never fetches."""
+    d = decide(Proposition(text="what he paid for diesel", cls="R",
+                           stored_value="Rs 92.40", stored_age_days=2))
+    assert (d.action, d.fetch, d.state) == (DATED, False, DATED_STATE)
+    assert decide(Proposition(cls="R")).action == DECLARE   # no record
+    # the sentence that carries who said it and when is left exactly as is
+    reply = "Diesel: Rs 92.40, what you told me on 8 Dec."
+    assert back_claims(reply, fetched_ok=False)[0] == reply
+    # and the same number with no date and no fetch is not sent as current
+    out, _ = back_claims("Diesel is Rs 92.40 a litre.", fetched_ok=False)
+    assert "92.40" not in out and "not checked this turn" in out
+
+
+def test_boundary_c_a_slow_value_inside_its_band_is_answered_dated():
+    """The band decides when to spend a fetch, never whether the answer is
+    honest: inside it the value is answered with its date, outside it the
+    build fetches."""
+    inside = decide(Proposition(cls="L", band="quarterly",
+                                stored_value="6.50%", stored_age_days=6))
+    assert (inside.action, inside.fetch, inside.state) == (
+        DATED, False, DATED_STATE)
+    outside = decide(Proposition(cls="L", band="quarterly",
+                                 stored_value="6.50%", stored_age_days=200))
+    assert (outside.action, outside.fetch) == (FETCH, True)
+    # nothing stored, no band known, or an action in the ask all fetch
+    assert decide(Proposition(cls="L", band="yearly")).fetch
+    assert decide(Proposition(cls="L")).fetch
+    assert decide(Proposition(cls="L", band="yearly",
+                              stored_value="v1", stored_age_days=1,
+                              action_in_ask=True)).fetch
+
+
+def test_boundary_d_live_but_unanswerable_is_attempted_once_then_said():
+    """U: one look, and the attempt is evidence. Then the sentence says
+    what was tried, and never carries a number."""
+    first = decide(Proposition(cls="U"))
+    assert (first.action, first.fetch) == (ATTEMPT, True)
+    second = decide(Proposition(cls="U", attempted=True,
+                                attempt_outcome="nothing published"))
+    assert (second.action, second.fetch, second.state) == (
+        DECLARE, False, UNKNOWN)
+    line = compose(UNKNOWN, "the on-duty doctor",
+                   tried=" (I looked at the hospital site)",
+                   need="a roster the hospital publishes")
+    assert "on-duty doctor" in line and "hospital site" in line
+    assert "roster" in line
+    assert not any(ch.isdigit() for ch in line)
+
+
+# ------------------------------------- section 2: the boundaries that decide
+
+def test_class_the_proposition_not_the_sentence():
+    """The prompt carries the boundary the code cannot make: a status ask
+    about a stable entity is L, not S."""
+    out = prompts.FRONT.format(today="Thursday 2026-12-10", tz="UTC",
+                               now="10:00")
+    assert "is the Pune metro running today" in out
+    assert "L (status), not S" in out
+    # and with the class the design gives it, the route is a fetch
+    assert decide(Proposition(cls="L", band="daily")).fetch
+
+
+def test_time_words_are_not_the_classifier():
+    out = prompts.FRONT.format(today="Thursday 2026-12-10", tz="UTC",
+                               now="10:00")
+    assert "the capital of Australia today" in out
+    assert "what's diesel going for" in out
+    # "how many days until the 25th" holds no live value whatever it says
+    assert decide(Proposition(cls="S")).action == PLAIN
+
+
+def test_ownership_beats_surface():
+    """A price he paid is R; a price a pump charges is L. Same number, two
+    classes, and the reply check tells them apart by the sentence's own
+    provenance."""
+    paid = "Diesel cost Rs 92.40, you paid that on 8 Dec."
+    out, recs = back_claims(paid, fetched_ok=False)
+    assert out == paid and recs[0]["state"] == DATED_STATE
+    pump = "Diesel is Rs 94.20 a litre right now."
+    out2, recs2 = back_claims(pump, fetched_ok=False)
+    assert recs2[0]["state"] == UNKNOWN and "94.20" not in out2
+
+
+def test_a_live_value_in_memory_is_still_live():
+    """Memory owns the identity of the fact and the date it was learned. It
+    never owns the present value, so a stored copy inside its band is
+    answered as a dated record and not as the price."""
+    d = decide(Proposition(cls="L", band="intraday",
+                           stored_value="Rs 92.40", stored_age_days=0.2))
+    assert d.state == DATED_STATE and not d.fetch
+    stale = decide(Proposition(cls="L", band="intraday",
+                               stored_value="Rs 92.40",
+                               stored_age_days=3))
+    assert stale.fetch
+
+
+def test_a_live_value_with_an_action_in_the_ask_always_fetches():
+    for band in BANDS:
+        d = decide(Proposition(cls="L", band=band, stored_value="x",
+                               stored_age_days=0, action_in_ask=True))
+        assert d.action == FETCH, band
+
+
+# ------------------------------------------ section 4: the three states
+
+def test_the_marker_is_composed_from_the_turn_not_a_constant():
+    """The constant this replaced was byte-identical every time it fired.
+    Two different turns must not produce the same sentence, and neither may
+    be the old constant."""
+    a = compose(UNKNOWN, "Groq's quota", need="the provider's own page")
+    b = compose(UNKNOWN, "the Delhi airfare", tried=" (I searched)",
+                need="a fare page that still loads")
+    assert a != b
+    assert "Groq's quota" in a and "Delhi airfare" in b
+    assert "current limits, tiers or prices" not in a + b
+    # a marker with no subject is not buildable, so the value is not stated
+    assert compose(UNKNOWN, "") is None
+    assert compose(VERIFIED, "diesel") is None
+    assert compose(DATED_STATE, "diesel", value="Rs 92.40") is None
+
+
+def test_only_unknown_carries_a_not_checked_sentence():
+    assert "not checked" in compose(UNKNOWN, "gold", need="a price page")
+    assert "not checked" not in compose(
+        DATED_STATE, "diesel", value="Rs 92.40", learned="8 Dec")
+    assert "not checked" not in compose(
+        VERIFIED, "diesel", value="Rs 92.40", source="iocl.com, 10 Dec")
+    # and a dated sentence carries its date with no apology in it
+    dated = compose(DATED_STATE, "diesel", value="Rs 92.40",
+                    learned="what you told me on 8 Dec")
+    assert "8 Dec" in dated and "sorry" not in dated.lower()
+
+
+def test_no_marker_on_a_stable_or_record_answer():
+    """Silence on S and R is load-bearing: it is the signal that no check
+    was needed. This is the false-flag rate, in a test."""
+    for reply in ("Canberra is the capital of Australia.",
+                  "Your reminder for Rs 500 to Ravi is set.",
+                  "You paid Rs 92.40 for diesel on 8 Dec.",
+                  "2 + 2 is 4.",
+                  "The Pune metro is a metro in Pune."):
+        out, recs = back_claims(reply, fetched_ok=False)
+        assert out == reply, reply
+        assert not any(r["state"] == UNKNOWN for r in recs), reply
+
+
+def test_a_marker_cannot_survive_a_successful_fetch():
+    """A marker present when a fetch returned content is removed: the check
+    happened, so the hedge is false."""
+    reply = ("Diesel is Rs 92.40 a litre. I have not checked the current "
+             "limits, tiers or prices this turn - treat them as unverified.")
+    out, recs = back_claims(reply, fetched_ok=True)
+    assert "treat them as unverified" not in out
+    assert "not checked" not in out
+    assert "Diesel is Rs 92.40 a litre." in out
+    assert all(r["state"] == VERIFIED for r in recs)
+
+
+def test_an_unearned_provenance_claim_is_not_left_standing():
+    """"as of today" without a fetch in this turn is a claim about a check
+    that did not happen."""
+    out, _ = back_claims("Gold is Rs 71,200 as of today.", fetched_ok=False)
+    assert "as of today" not in out
+    assert "71,200" not in out
+    # the same sentence after a real fetch keeps its figure
+    out2, _ = back_claims("Gold is Rs 71,200 as of today.", fetched_ok=True)
+    assert "71,200" in out2
+
+
+# ------------------------------------------------- the reply check itself
+
+def test_the_reply_check_attaches_to_the_claim_not_the_reply():
+    """The old backstop stripped the sentence and appended one blanket line
+    at the end. The marker now sits where the claim was, and the rest of
+    the reply is untouched."""
+    reply = ("Groq's quota resets monthly. Ollama runs locally, so it has "
+             "no per-minute limit to hit.")
+    app, srv = make_app(tmp_path_factory(), {"front": [{"content": "x"}]})
+    app._searched_this_turn = False
+    out = app._back_unverified_limits(reply)
+    srv.stop()
+    assert "resets monthly" not in out
+    assert out.index("Groq's quota") < out.index("Ollama runs locally")
+    assert not out.endswith("treat them as unverified.")
+
+
+def tmp_path_factory():
+    import tempfile
+    return tempfile.mkdtemp()
+
+
+def test_the_record_has_one_entry_per_proposition_with_the_named_fields():
+    p = Proposition(text="diesel price", cls="L", band="intraday",
+                    stored_value="Rs 92.40", stored_age_days=0.2)
+    rec = route_record(p, decide(p))
+    assert set(rec) == {"proposition", "class", "band", "stored_age_days",
+                        "action", "retrieved", "tool", "state"}
+    assert rec["class"] == "L" and rec["state"] == DATED_STATE
+    assert rec["action"] == DATED and rec["retrieved"] is False
+
+
+# ------------------------------------------------------------- quick lane
+
+def test_a_live_ask_never_enters_the_quick_lane():
+    """The lane has no tools, and the only thing standing between a live ask
+    and a memory answer was the model's compliance with DEFER."""
+    for ask in ("bitcoin price", "what's the diesel rate",
+                "weather in pune", "gold rate today"):
+        assert live_ask(ask) and not quick_ok(ask), ask
+    for ask in ("28C in F", "what is 2 + 2", "who am I"):
+        assert quick_ok(ask), ask
+
+
+def test_a_quick_lane_reply_that_asserts_a_live_value_defers():
+    """DEFER is the model's promise, not a check: a live value out of the
+    tool-less lane is not sent, it takes its normal turn."""
+    from solus.agent import _QUICK_LOOKUP
+    assert _QUICK_LOOKUP.match("28C in F")
+    assert not _QUICK_LOOKUP.match("bitcoin price")
+    assert not _QUICK_LOOKUP.match("diesel rate")
+
+
+# --------------------------------------- a summary over stripped fields
+
+def _strip_fixture(tmp_path, rows, reply):
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}]})
+    tid = app.store.task_create("flights pune to delhi", "flights")
+    app.store.kv_set(f"doc_rows:{tid}", json.dumps(rows))
+    app.store.db.execute("UPDATE tasks SET delivered=1 WHERE id=?", (tid,))
+    app.store.db.commit()
+    app.store.task_finish(tid, "done", "done", [])
+    out = app._back_stripped_aggregates(reply)
+    srv.stop()
+    return out
+
+
+def test_a_summary_over_a_stripped_field_is_withdrawn(tmp_path):
+    """Main 12-10, the worked case: six rows carried an aircraft the pages
+    never state, so a sentence summarizing the aircraft is withdrawn, with
+    the record's own reason - and the fare sentence beside it survives."""
+    rows = [{"flight": f"6E {100 + i}", "fare": 696500 + i,
+             "source_url": "https://ixigo.com/flights/x",
+             "stripped": {"aircraft": "carried no basis"}} for i in range(6)]
+    for r in rows[:3]:
+        r["source_url"] = "https://airindia.com/en-in/x"
+    out = _strip_fixture(
+        tmp_path, rows,
+        "All six operate A320neo-family aircraft. Fares start at Rs 6,965.")
+    assert "A320neo" not in out
+    assert "Fares start at Rs 6,965." in out
+    assert "withdrew" in out.lower()
+    assert "aircraft" in out and "6 of the 6 rows" in out
+
+
+def test_no_strip_record_means_no_withdrawal(tmp_path):
+    rows = [{"flight": "6E 101", "fare": 696500,
+             "source_url": "https://ixigo.com/flights/x"}]
+    reply = "All six operate A320neo-family aircraft."
+    assert _strip_fixture(tmp_path, rows, reply) == reply
+
+
+def test_an_aggregate_about_what_the_rows_still_hold_is_kept(tmp_path):
+    rows = [{"flight": f"6E {100 + i}", "dep": "07:40", "fare": 696500,
+             "source_url": "https://ixigo.com/flights/x",
+             "stripped": {"aircraft": "not stated"}} for i in range(6)]
+    reply = "All six depart at 07:40."
+    assert _strip_fixture(tmp_path, rows, reply) == reply
+
+
+def test_a_designator_that_survives_nowhere_is_an_aggregate_too(tmp_path):
+    rows = [{"flight": f"6E {100 + i}", "fare": 696500,
+             "source_url": "https://ixigo.com/flights/x",
+             "stripped": {"aircraft": "carried no basis"}} for i in range(6)]
+    out = _strip_fixture(tmp_path, rows, "Every flight is an A320.")
+    assert "A320" not in out
+    assert "withdrew" in out.lower()

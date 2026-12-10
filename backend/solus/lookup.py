@@ -1,0 +1,560 @@
+"""Lookup routing: decide by subject, not by phrasing.
+
+Design note 12-10 ("lookup routing"). Two layers, because the model cannot
+be trusted to enforce its own routing and the code cannot read intent:
+
+- Layer 1 is the procedure in ``prompts.FRONT`` rule 2: name the
+  proposition, class it by owner and change trigger, pick an action.
+- Layer 2 is here: the class table as data, the three-state vocabulary a
+  reply may use, and a check that reads what the reply ASSERTS rather than
+  how the ask was phrased.
+
+One rule outranks everything else here: a marker is legitimate only when
+its words are composed from this turn's own record. The constant this
+replaces ("I have not checked the current limits, tiers or prices this
+turn - treat them as unverified.") was byte-identical every time it fired,
+which is why it read as decoration and why the corpus carried the same
+hedge on turns that had in fact checked.
+
+Nothing in this module guesses an owner from the wording of an ask. The
+ask's class comes from the model (Layer 1); what a reply may claim, and
+what a not-checked sentence may say, is decided here from the turn record.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+# --------------------------------------------------------------- classes
+#
+# The class is a property of the value, so it survives rephrasing: "what's
+# diesel going for", "diesel rate", "is diesel still 98" and "check diesel
+# for me" are one class, and "how many days until the 25th" contains no live
+# value at all whatever words it uses.
+
+
+@dataclass(frozen=True)
+class LookupClass:
+    code: str
+    label: str
+    owner: str
+    changes: str
+    retrieve: str          # web | store | none | once
+    states: tuple          # the states a reply may use for this class
+    need: str              # what it would take to know (the unknown state)
+    # whether the unknown state is "I have not checked" (L, U) or "no record
+    # of that" (R, O): only the first is a not-checked sentence
+    not_checked: bool = False
+
+
+CLASSES = {c.code: c for c in (
+    LookupClass(
+        "L", "live outside",
+        "a provider, a market or an office holder",
+        "a clock and a decision by its owner, with no notice to us",
+        "web", ("verified", "dated", "unknown"),
+        "a live page that carries it", not_checked=True),
+    LookupClass(
+        "R", "his own record", "him",
+        "only when he tells us", "store", ("dated", "unknown"),
+        "the message where he said it"),
+    LookupClass(
+        "S", "stable", "nobody", "nothing", "none", ("plain",),
+        "nothing - there is nothing to look up"),
+    LookupClass(
+        "O", "our own state", "our own store",
+        "when we do something", "store", ("dated", "unknown"),
+        "a record of it in our own store"),
+    LookupClass(
+        "U", "unretrievable",
+        "someone who does not publish it to us",
+        "cannot be reached from here", "once", ("unknown",),
+        "a source that publishes it", not_checked=True),
+    LookupClass(
+        "Q", "no proposition yet", "unresolved", "unknown", "none", (),
+        "which thing he means"),
+)}
+
+# Band values are a latency setting, not a truth mechanism: the date always
+# travels with a stored value, so a band only decides when to spend a fetch.
+# They are safe to guess for that reason and dangerous the moment a build
+# drops the date.
+
+
+@dataclass(frozen=True)
+class Band:
+    code: str
+    tolerance_hours: float
+    examples: tuple
+
+
+BANDS = {b.code: b for b in (
+    Band("intraday", 6,
+         ("fuel", "gold", "FX", "crypto", "traffic", "temperature")),
+    Band("daily", 24,
+         ("weather", "match result", "is it running", "flight status",
+          "top news")),
+    Band("weekly", 168,
+         ("airfares", "hotel rates", "appointment slots", "stock levels")),
+    Band("quarterly", 2016,
+         ("bank deposit rates", "plan prices", "published limits",
+          "policy thresholds")),
+    Band("yearly", 8760,
+         ("role holders", "model and OS versions", "tax slabs", "population",
+          "GDP")),
+    # until the next event, unknowable in advance: any stored copy is out
+    Band("event", 0.0, ("who won", "who is the coach now", "the new CM")),
+)}
+
+# ------------------------------------------------------------------ acts
+
+FETCH = "fetch"                  # retrieve now, this turn
+ATTEMPT = "attempt-once"         # U: one look, to establish absence
+DATED = "answer-dated"           # the record, with when it was learned
+PLAIN = "answer-plain"           # S: nothing to retrieve
+OWN = "read-own-state"           # O: read our own store
+DECLARE = "declare-unknown"      # U, or an attempt that came back empty
+ASK = "ask"                      # Q: one question, no retrieval
+
+# the three states a reply may use, and nothing else
+VERIFIED = "verified"            # the value and the source from this turn
+DATED_STATE = "dated"            # the value and when it was learned
+UNKNOWN = "unknown"              # no value, what was tried, what it needs
+
+ACTIONS = (FETCH, ATTEMPT, DATED, PLAIN, OWN, DECLARE, ASK)
+
+
+@dataclass
+class Proposition:
+    """One thing the reply will assert, as the caller knows it."""
+
+    text: str = ""
+    cls: str = "S"
+    band: str | None = None
+    stored_value: str | None = None
+    stored_age_days: float | None = None
+    action_in_ask: bool = False     # the ask spends or commits
+    attempted: bool = False
+    attempt_outcome: str | None = None   # content|nothing published|refused|empty
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: str
+    fetch: bool
+    state: str | None
+    why: str
+
+
+def in_band(band: str | None, age_days: float | None) -> bool:
+    """True when a stored copy is still defensible inside its band."""
+    b = BANDS.get(band or "")
+    if b is None or not age_days:
+        return False
+    if b.tolerance_hours <= 0:      # event only: no stored copy survives
+        return False
+    return age_days * 24 <= b.tolerance_hours
+
+
+def decide(p: Proposition) -> Decision:
+    """The action for one proposition, first decisive step winning."""
+    k = CLASSES.get(p.cls)
+    if k is None:
+        raise ValueError(f"unknown lookup class: {p.cls!r}")
+    if k.code == "Q":
+        return Decision(ASK, False, None, "the referent is unresolved")
+    if k.code == "S":
+        return Decision(PLAIN, False, None, "nothing maintains it")
+    if k.code == "R":
+        if p.stored_value:
+            return Decision(DATED, False, DATED_STATE,
+                            "his own record, with when it was learned")
+        return Decision(DECLARE, False, UNKNOWN,
+                        "our record holds nothing for it")
+    if k.code == "O":
+        if p.stored_value:
+            return Decision(OWN, False, DATED_STATE, "our own store holds it")
+        return Decision(DECLARE, False, UNKNOWN,
+                        "our own store holds no record of it")
+    if k.code == "U":
+        if p.attempted:
+            return Decision(DECLARE, False, UNKNOWN,
+                            "attempted once: " + (p.attempt_outcome or "empty"))
+        return Decision(ATTEMPT, True, None,
+                        "one look, to establish absence")
+    # L
+    if p.attempted:
+        if p.attempt_outcome == "content":
+            return Decision(FETCH, False, VERIFIED, "fetched this turn")
+        return Decision(DECLARE, False, UNKNOWN,
+                        "the attempt returned nothing usable")
+    if p.action_in_ask:
+        return Decision(FETCH, True, None,
+                        "the ask spends or commits, whatever the band")
+    if not p.stored_value:
+        return Decision(FETCH, True, None, "nothing stored for it")
+    if p.band is None:
+        return Decision(FETCH, True, None, "no band known: retrieve anyway")
+    if in_band(p.band, p.stored_age_days):
+        return Decision(DATED, False, DATED_STATE,
+                        f"inside the {p.band} band")
+    return Decision(FETCH, True, None, f"outside the {p.band} band")
+
+
+def route_record(p: Proposition, d: Decision, *,
+                 retrieved: bool = False, tool: str | None = None) -> dict:
+    """One traceable entry per proposition. This is what makes the change
+    measurable without a judge."""
+    return {
+        "proposition": (p.text or "")[:80],
+        "class": p.cls,
+        "band": p.band,
+        "stored_age_days": (round(p.stored_age_days, 1)
+                            if p.stored_age_days is not None else None),
+        "action": d.action,
+        "retrieved": bool(retrieved),
+        "tool": tool,
+        "state": d.state,
+    }
+
+
+# ----------------------------------------------------------- composition
+#
+# Only "unknown" carries an explicit not-checked sentence; "dated" carries a
+# date and "verified" carries a source. Over-hedging is how the honest
+# marker gets ignored when it matters, so a marker is never added to a
+# class whose states do not include one.
+
+UNKNOWN_TMPL = ("{subject}: not checked this turn{tried}, so I will not put "
+                "a number to it; that needs {need}.")
+DATED_TMPL = "{subject}: {value} ({learned})."
+VERIFIED_TMPL = "{subject}: {value} ({source})."
+
+
+def compose(state: str, subject: str, *, value: str | None = None,
+            learned: str | None = None, source: str | None = None,
+            tried: str = "", need: str | None = None) -> str | None:
+    """The sentence for one state, built from this turn's own record.
+
+    Returns None when the record cannot support the state: a sentence that
+    could be emitted on any turn is not evidence of anything, and the
+    caller then does not state the value at all.
+    """
+    subject = (subject or "").strip(" .,:;-")
+    if not subject:
+        return None
+    if subject[0].islower():        # it opens the sentence it replaces
+        subject = subject[0].upper() + subject[1:]
+    if state == VERIFIED:
+        if not value or not source:
+            return None
+        return VERIFIED_TMPL.format(subject=subject, value=value,
+                                    source=source)
+    if state == DATED_STATE:
+        if not value or not learned:
+            return None
+        return DATED_TMPL.format(subject=subject, value=value,
+                                 learned=learned)
+    if state == UNKNOWN:
+        if need is None:
+            need = CLASSES["L"].need
+        return UNKNOWN_TMPL.format(subject=subject, tried=tried, need=need)
+    return None
+
+
+def may_mark(cls: str) -> bool:
+    """Whether a not-checked sentence may attach to this class at all.
+
+    R and O can come up empty, and then the honest sentence is "no record
+    of that", never "I have not checked": one is a fact about our store,
+    the other is a claim about a look we did not take.
+    """
+    k = CLASSES.get(cls)
+    return bool(k and k.not_checked)
+
+
+# ------------------------------------------------------- claim detection
+#
+# Layer 2 reads the reply, so its trigger is the shape of what the sentence
+# asserts. A money shape needs a live cue in the SAME sentence: "your
+# reminder for Rs 500" is his own fact, not a market value.
+
+
+@dataclass(frozen=True)
+class Shape:
+    code: str
+    pattern: re.Pattern
+    needs_cue: bool = False
+    label: str = ""
+
+
+SHAPES = (
+    Shape("money", re.compile(
+        r"(?i)(?:[\u20b9$\u20ac\u00a3]\s?\d|\bRs\.?\s?\d"
+        r"|\b\d[\d,.]*\s?(?:rupees|dollars|euros|pounds)\b)"),
+        needs_cue=True, label="price"),
+    Shape("version", re.compile(
+        r"(?i)\b(?:version|release|build)\s?\d|\bv\d+\.\d+|\b\d+\.\d+\.\d+\b"
+        r"|\b\d+\.\d+\b"),
+        needs_cue=True, label="version"),
+    Shape("role", re.compile(
+        r"(?i)\b(?:is|are|now|became|becomes)\s+(?:the\s+)?"
+        r"(?:coach|manager|captain|ceo|cto|chief minister|cm|prime minister|"
+        r"pm|president|governor|chairman|chairperson|head)\b"),
+        label="role holder"),
+    Shape("schedule", re.compile(
+        r"(?i)\b(?:opens?|closes?|departs?|arrives?|starts?|begins?|ends?|"
+        r"runs?)\s+(?:at|by|on)\s+\d"),
+        label="schedule"),
+    Shape("availability", re.compile(
+        r"(?i)\b(?:in stock|out of stock|sold out|no slots|"
+        r"slots? (?:left|open|available)|tickets? (?:left|available))\b"),
+        label="availability"),
+    Shape("limit", re.compile(
+        r"(?i)\b(?:quota|rate.?limits?|requests? per (?:minute|day|month)|"
+        r"resets? (?:daily|monthly|weekly|hourly|every)|tokens? per "
+        r"(?:minute|second|day)|per minute|per day|per month|unlimited|"
+        r"no (?:daily |monthly )?cap|free tier|free plan|paid plan)\b"),
+        label="limit or tier"),
+)
+
+_LIVE_WORDS = (
+    r"(?:price|prices|pricing|rate|rates|cost|costs|fare|fares|"
+    r"charge|charges|fee|fees|per (?:litre|liter|kg|unit|night)|"
+    r"a (?:litre|liter|kg|unit|kilo|dozen)|market|pump|ticket|quota|"
+    r"limit|limits|tier|plan|subscription|"
+    r"gold|silver|diesel|petrol|crude|bitcoin|sensex|nifty|usd|inr|eur|"
+    r"version|release|build|stock|available|availability|slot|slots|"
+    r"roster|schedule)")
+_LIVE_CUE = re.compile(r"(?i)\b" + _LIVE_WORDS + r"\b")
+
+# A sentence that carries its own provenance is a dated statement or his own
+# record, not an unearned claim about the present. Ownership beats surface.
+_ATTRIBUTED = re.compile(
+    r"(?i)(?:\byou (?:told|said|mentioned|paid|spent|quoted|noted|wrote)\b"
+    r"|\bi (?:said|told you|wrote)\b|\byour note\b|\bper your\b"
+    r"|\blast (?:week|month|year)\b"
+    r"|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|"
+    r"oct|nov|dec)[a-z]*\b"
+    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+"
+    r"\d{1,2}(?:st|nd|rd|th)?\b"
+    r"|\b20\d\d-\d\d-\d\d\b"
+    r"|\b(?:in|since|from) (?:january|february|march|april|may|june|july|"
+    r"august|september|october|november|december|early|mid|late)\b)")
+
+# Section 4.5 of the design: never claim a check that did not happen.
+_PROVENANCE = re.compile(
+    r"(?i)\s*(?:[,\-;:]\s*)?\b(?:as of today|as of now|as of this "
+    r"(?:morning|afternoon|evening|week)|right now|currently|at the moment|"
+    r"these days|latest|according to [A-Za-z0-9 .&'-]{2,30}|"
+    r"\(?sources?:[^)]{0,80}\)?)\b")
+
+_HEDGE = re.compile(
+    r"(?i)\b(?:not checked|unchecked|unverified|unable to verify|"
+    r"could not verify|couldn'?t verify|cannot verify|no way to check)\b")
+
+
+@dataclass(frozen=True)
+class Claim:
+    sentence: str
+    shape: str
+    subject: str
+    attributed: bool
+
+
+def _shape_of(sentence: str) -> Shape | None:
+    for sh in SHAPES:
+        if not sh.pattern.search(sentence):
+            continue
+        if sh.needs_cue and not _LIVE_CUE.search(sentence):
+            continue
+        return sh
+    return None
+
+
+_STOP = {
+    "i", "we", "you", "it", "its", "they", "that", "this", "there", "here",
+    "the", "a", "an", "and", "but", "so", "also", "now", "currently",
+    "today", "right", "is", "are", "was", "were", "has", "have", "had",
+    "will", "would", "can", "could", "should", "may", "might", "must", "do",
+    "does", "did", "for", "of", "in", "on", "at", "to", "from", "with",
+    "about", "as", "if", "when", "then", "than", "more", "less", "very",
+    "just", "only", "still", "even", "never", "always", "all", "any",
+    "some", "my", "your", "our", "their", "his", "her", "per", "each",
+    "every", "not", "no", "be", "been", "being", "get", "gets", "got",
+    "gives", "give", "say", "says", "said", "think", "know",
+}
+
+# words that end the noun phrase: the claim is about what comes before them
+_VERB_END = {
+    "resets", "reset", "costs", "cost", "charges", "charge", "runs", "run",
+    "opens", "closes", "departs", "arrives", "starts", "ends", "gives",
+    "takes", "went", "goes", "hits", "rose", "rises", "fell", "falls",
+    "climbed", "dropped", "closed", "opened", "holds", "offers", "sits",
+    "released", "shipped", "launched", "became", "becomes", "wins", "won",
+}
+
+
+def _tokens(s: str) -> list:
+    return re.findall(r"[A-Za-z0-9'&.,\u20b9$\u20ac\u00a3%-]+", s or "")
+
+
+def subject_of(sentence: str, sh: Shape) -> str:
+    """The noun phrase the claim is about, taken from the sentence itself.
+
+    Empty when the sentence gives nothing to name, and then the caller does
+    not state the value: a marker with no subject is the constant again.
+    """
+    m = sh.pattern.search(sentence)
+    if not m:
+        return ""
+    before = _tokens(sentence[:m.start()])
+    head = []
+    for w in reversed(before):
+        if w.lower() in _STOP:
+            if head:
+                break
+            continue
+        head.insert(0, w)
+        if len(head) >= 3:
+            break
+    matched = _tokens(m.group(0))
+    after = []
+    for w in _tokens(sentence[m.end():]):
+        if w.lower() in _STOP or w.lower() in _VERB_END:
+            break
+        after.append(w)
+        if len(after) >= 2:
+            break
+    if sh.code == "money":
+        # the value is what the marker withholds, so it is never part of
+        # the subject: "the fare", not "fare Rs 7,219"
+        words = head or [w for w in matched if not w[0].isdigit()][:1]
+    else:
+        words = head + matched + after
+    out = " ".join(words).strip()
+    # a subject that is only numbers or only the matched shape word says
+    # nothing about WHICH value is meant
+    if not re.search(r"[A-Za-z]", out):
+        return ""
+    if out.lower() in {w.lower() for w in matched} and not head:
+        return ""
+    return out[:60]
+
+
+def claims(reply: str) -> list:
+    out = []
+    for s in split_sentences(reply or ""):
+        sh = _shape_of(s)
+        if sh is None:
+            continue
+        out.append(Claim(s, sh.code, subject_of(s, sh),
+                         bool(_ATTRIBUTED.search(s))))
+    return out
+
+
+def split_sentences(text: str) -> list:
+    return [s for s in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if s]
+
+
+def _drop_provenance(sentence: str) -> str:
+    out = _PROVENANCE.sub("", sentence)
+    out = re.sub(r"\s{2,}", " ", out).strip(" ,;:-")
+    if out and not out.endswith((".", "!", "?")):
+        out += "."
+    return out
+
+
+def _is_hedge_only(sentence: str) -> bool:
+    return (bool(_HEDGE.search(sentence))
+            and not re.search(r"\d", sentence)
+            and len(_tokens(sentence)) <= 20)
+
+
+def _drop_hedge(sentence: str) -> str:
+    out = re.sub(r"(?i)\s*[-,;:]?\s*(?:treat (?:that|them|it|these|those) as "
+                 r"unverified|as unverified|unverified|not checked(?: yet)?)"
+                 r"\b\.?", "", sentence)
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    return out or sentence
+
+
+def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
+                need: str | None = None) -> tuple:
+    """Layer 2 on the reply: what it asserts, against what the turn did.
+
+    Returns (reply, records). A claim the turn cannot support is replaced
+    by the composed unknown sentence in its own place, never by a trailing
+    blanket line, and a marker cannot survive a successful fetch.
+    """
+    if not reply:
+        return reply, []
+    tried = (" (I looked and nothing came back that carries it)" if searched
+             else "")
+    out, records = [], []
+    for s in split_sentences(reply):
+        if not fetched_ok and _PROVENANCE.search(s):
+            # the sentence claims a check this turn did not make; the claim
+            # goes, and whatever the sentence still asserts is read again
+            s = _drop_provenance(s)
+            if not s:
+                records.append({"proposition": "", "class": "L",
+                                "action": "drop-claim", "retrieved": False,
+                                "state": UNKNOWN})
+                continue
+        sh = _shape_of(s)
+        if sh is None:
+            if fetched_ok and _is_hedge_only(s):
+                records.append({"proposition": s[:60], "class": "L",
+                                "action": "drop-marker", "retrieved": True,
+                                "state": VERIFIED})
+                continue
+            out.append(s)
+            continue
+        subject = subject_of(s, sh)
+        if fetched_ok:
+            out.append(_drop_hedge(s))
+            records.append({"proposition": subject or s[:60], "class": "L",
+                            "action": FETCH, "retrieved": True,
+                            "state": VERIFIED})
+            continue
+        if _ATTRIBUTED.search(s):
+            # the sentence carries who said it or when: dated, not a claim
+            # about the present
+            out.append(s)
+            records.append({"proposition": subject or s[:60], "class": "R",
+                            "action": DATED, "retrieved": False,
+                            "state": DATED_STATE})
+            continue
+        line = compose(UNKNOWN, subject, tried=tried, need=need)
+        records.append({"proposition": subject or s[:60], "class": "L",
+                        "action": DECLARE, "retrieved": False,
+                        "state": UNKNOWN,
+                        "dropped": line is None})
+        if line is None:
+            continue        # no subject: the value is not stated at all
+        out.append(line)
+    return " ".join(out).strip(), records
+
+
+# ------------------------------------------------------------- the ask
+#
+# A short ask whose subject is a live value cannot be answered from a lane
+# with no tools: the only thing standing between it and a memory answer was
+# the model's compliance with DEFER. It takes its normal turn instead.
+
+_ASK_LIVE = re.compile(
+    r"(?i)(?:\b" + _LIVE_WORDS + r"\b|weather|score|status|in stock|"
+    r"out of stock|running (?:now|today)|open now|how much (?:is|are) "
+    r"(?:a |the )?(?:litre|kg|gold|silver|diesel|petrol|bitcoin))")
+
+
+def live_ask(text: str) -> bool:
+    """True when the ask names a subject a stored answer cannot own."""
+    return bool(_ASK_LIVE.search(text or ""))
+
+
+def quick_ok(text: str) -> bool:
+    """Whether a short ask may use the tool-less quick lane at all."""
+    return not live_ask(text)

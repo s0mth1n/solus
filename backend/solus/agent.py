@@ -23,7 +23,8 @@ import threading
 import time
 import types
 
-from . import docread, memfiles, prompts, reacts, risk, rows as rowsmod, summ, tools
+from . import (docread, lookup, memfiles, prompts, reacts, risk,
+               rows as rowsmod, summ, tools)
 from .redact import redact
 from .llm import AllProvidersDown, BudgetPaused, LLM, _ContextTooLong, is_void_text
 from .plan import Plan, RepeatGuard
@@ -5764,7 +5765,8 @@ class Solus:
                 and not getattr(self, "_queued_turns", None):
             return False     # too young: the burst window ages it in,
                              # unless others already wait in line
-        return bool(_QUICK_Q.search(t) or _QUICK_LOOKUP.match(t))
+        return bool((_QUICK_Q.search(t) or _QUICK_LOOKUP.match(t))
+                    and lookup.quick_ok(t))
 
     async def _fast_delegate_nowait(self, item: dict) -> bool:
         """Front-chain concurrency: a clear NEW work request never waits
@@ -5815,6 +5817,7 @@ class Solus:
         if not t or item.get("photo_file_id") or item.get("voice_file_id") \
                 or len(t) > 200 \
                 or not (_QUICK_Q.search(t) or _QUICK_LOOKUP.match(t)) \
+                or not lookup.quick_ok(t) \
                 or _SCHED_CUE.search(t) or _TIME_IMPERATIVE.search(t):
             return False
         started = getattr(self, "_turn_started", None)
@@ -5864,6 +5867,14 @@ class Solus:
         if not reply or is_void_text(reply) or reply.upper().startswith(
                 "DEFER") or len(reply) > 600:
             self.trace("quick_lane_deferred")
+            return False
+        # DEFER is the model's promise, not a check. A live value answered
+        # from this tool-less lane is the one thing the lane cannot make
+        # honest, so it takes its normal turn instead of being sent.
+        live = lookup.claims(reply)
+        if live:
+            self.trace("quick_lane_deferred_live",
+                       n=len(live), shape=live[0].shape)
             return False
         reply = scrub_ids(reply)
         st.add_message(CHAT_SESSION, "user", t)
@@ -8006,6 +8017,15 @@ class Solus:
                 return
             self._delegated_this_turn = False
             self._searched_this_turn = False
+            # the routing record starts here: an ask whose subject is a live
+            # value is the one the turn has to answer from a fetch, so it is
+            # counted even when no fetch follows (design 12-10 section 6:
+            # the silent-assertion rate needs a denominator that is not a
+            # judge)
+            self._live_ask_this_turn = bool(
+                isinstance(text, str) and lookup.live_ask(text))
+            if self._live_ask_this_turn:
+                self.trace("lookup_ask", live=True, text=text[:60])
             self._escalated_this_turn = False
             self._probed_after_delegate = False
             self._approved_tool_failure = None
@@ -8427,6 +8447,7 @@ class Solus:
                 reply = self._back_running_names(reply)
                 reply = self._back_verify_line(reply)
                 reply = self._back_unverified_limits(reply)
+                reply = self._back_stripped_aggregates(reply)
                 reply = self._back_expired_offers(reply)
                 reply = self._back_price_asof(reply)
                 reply = self._back_rule_clash(reply, text)
@@ -9009,26 +9030,165 @@ class Solus:
         return line
 
     def _back_unverified_limits(self, reply: str) -> str:
-        """BC-09 live (dogfood 12-09): a reply claimed Groq's "quota
-        resets monthly" with nothing behind it - Groq limits are per
-        minute and per day. A rate-limit or quota claim this turn did not
-        check is not sent; the reply says so plainly instead."""
-        if not reply or getattr(self, "_searched_this_turn", True):
+        """Layer 2 of lookup routing (design 12-10): what the reply asserts,
+        against what this turn actually did.
+
+        BC-09 live (dogfood 12-09) was where this started: a reply claimed
+        Groq's "quota resets monthly" with nothing behind it. The fix then
+        stripped the sentence and appended one constant line, which fired
+        on turns that had checked and stayed silent when a fare was
+        invented - a sentence that can be emitted on any turn is evidence
+        of nothing. Now the claim keeps its place and carries its own
+        state, composed from this turn's record: the value with its source
+        when a fetch came back with content, the value as-is when the
+        sentence itself names a date or who said it, and otherwise a
+        sentence naming the specific thing and what was tried. A marker
+        cannot survive a successful fetch."""
+        if not reply:
             return reply
-        if not _LIMIT_CONTEXT.search((_TURN_TEXT.get() or "") + " " + reply):
-            # "per day", "$5" in a reminder or an expense are his own
-            # facts, not a provider's limits (review risk 2)
+        urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
+                                    "fetched_urls", None) or []) if u]
+        out, records = lookup.back_claims(
+            reply, fetched_ok=bool(urls),
+            searched=bool(getattr(self, "_searched_this_turn", False)))
+        for rec in records:
+            self.trace("lookup_route", **rec)
+        if out != reply:
+            self.trace("live_claim_restated", n=len(records))
+        return out
+
+    # ---------- a summary over fields the run stripped ----------
+    #
+    # Main 12-10: a sentence that asserts an aggregate over a field the run
+    # stripped is withdrawn, not left standing over blank cells. "All six
+    # operate A320neo-family" is not repaired by removing the six values -
+    # the sentence was the invention. The check reads the task's own strip
+    # record, never the prose.
+    _AGG_CUE = re.compile(
+        r"(?i)\b(?:all|every|each|both|none of|no (?:flight|row|option|"
+        r"route|aircraft)|the whole|the entire|\d+ of (?:the|them|these))\b")
+    _AGG_WORDS = {"all", "every", "each", "both", "none", "the", "of",
+                  "and", "are", "is", "they", "them", "these", "those",
+                  "flight", "flights", "rows", "row", "options", "option",
+                  "operate", "operates", "run", "runs", "use", "uses"}
+
+    def _turn_rows(self) -> list:
+        """The row set this turn answers for, from the task's own state."""
+        try:
+            row = self.store.last_delivered_task()
+        except Exception:
+            return []
+        if not row:
+            return []
+        try:
+            if time.time() - float(row["finished"] or 0) > 2 * 3600:
+                return []
+        except (TypeError, ValueError, KeyError):
+            return []
+        try:
+            return json.loads(self.store.kv_get(f"doc_rows:{row['id']}")
+                              or "[]") or []
+        except Exception:
+            return []
+
+    @staticmethod
+    def _strip_record(rows) -> dict:
+        """field -> the rows that carried it and the pages searched.
+
+        Per row the stored state carries {"stripped": {field: state}}, and
+        the row carries its own citation, so the pages searched for that row
+        are the ones it names. Nothing here re-derives why a field went: the
+        two states the record uses are "carried no basis" (a value was sent
+        and nothing in the run supports it) and "not stated" (no page the
+        run holds addresses the field)."""
+        rec, pages = {}, set()
+        for r in rows or []:
+            if not isinstance(r, dict):
+                continue
+            if r.get("source_url"):
+                pages.add(str(r["source_url"]))
+            for f, st in (r.get("stripped") or {}).items():
+                e = rec.setdefault(str(f), {"states": set(), "rows": 0})
+                e["states"].add(str(st))
+                e["rows"] += 1
+        for e in rec.values():
+            e["total"] = len(rows or [])
+            e["pages"] = pages
+        return rec
+
+    def _strip_note(self, rows, field: str, rec: dict) -> str:
+        """The reason, from the record: what field, how many of how many
+        rows, and the pages searched. rows.strip_note is the document
+        path's own sentence when the branch carries it."""
+        fn = getattr(rowsmod, "strip_note", None)
+        if callable(fn):
+            try:
+                out = str(fn(rows) or "").strip()
+                if out:
+                    return out
+            except Exception:
+                pass
+        n, total = rec.get("rows", 0), rec.get("total", 0)
+        npages = len(rec.get("pages") or ())
+        return (f"the {field} is not shown: {n} of the {total} rows carried "
+                f"a value for it that the {npages} page"
+                f"{'' if npages == 1 else 's'} this table was built from do "
+                "not state, so it is left out")
+
+    def _aggregate_field(self, sent: str, rec: dict, rows) -> str | None:
+        """The stripped field this sentence summarizes, or None.
+
+        Two ways to be an aggregate over a stripped field: the sentence
+        names the field, or it carries a designator that survives nowhere in
+        the rows ("every flight is an A320")."""
+        if not self._AGG_CUE.search(sent):
+            return None
+        low = sent.lower()
+        for f in rec:
+            stem = f.rstrip("s").lower()
+            if re.search(r"\b" + re.escape(stem) + r"s?\b", low):
+                return f
+        vocab = set()
+        for r in rows or []:
+            if not isinstance(r, dict):
+                continue
+            for k, v in r.items():
+                if k == "stripped" or v is None:
+                    continue
+                vocab.add(str(k).lower())
+                vocab |= {w.lower() for w in re.findall(
+                    r"[A-Za-z][\w-]*", str(v))}
+        for tok in re.findall(r"[A-Za-z][\w-]*", sent):
+            if tok.lower() in self._AGG_WORDS or tok.lower() in vocab:
+                continue
+            if len(tok) >= 3 and re.search(r"\d", tok):
+                return next(iter(rec))
+        return None
+
+    def _back_stripped_aggregates(self, reply: str) -> str:
+        """A sentence summarizing a field the run stripped is withdrawn and
+        said to be withdrawn, with the record's own reason."""
+        if not reply:
             return reply
-        sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
-        bad = [s for s in sents if _LIMIT_CLAIM.search(s)]
-        if not bad:
+        rows = self._turn_rows()
+        rec = self._strip_record(rows)
+        if not rec:
             return reply
-        kept = [s for s in sents if not _LIMIT_CLAIM.search(s)]
-        out = " ".join(kept).strip()
-        line = ("I have not checked the current limits, tiers or prices "
-                "this turn - treat them as unverified.")
-        self.trace("limit_claim_stripped", n=len(bad))
-        return (out + " " + line).strip() if out else line
+        kept, gone = [], []
+        for sent in lookup.split_sentences(reply):
+            f = self._aggregate_field(sent, rec, rows)
+            if f is None:
+                kept.append(sent)
+            else:
+                gone.append((sent, f))
+        if not gone:
+            return reply
+        field = gone[0][1]
+        self.trace("stripped_aggregate_withdrawn", n=len(gone), field=field,
+                   text=gone[0][0][:80])
+        line = "I withdrew that summary: " + self._strip_note(
+            rows, field, rec[field]) + "."
+        return " ".join(kept + [line]).strip()
 
     _OFFER_END = re.compile(
         r"(?i)\b(?:valid\s+(?:till|until|through|up\s+to)|expires?(?:\s+on)?|"
@@ -13078,22 +13238,12 @@ _CLAIM_CANCEL = re.compile(
     r"\b(?:cancell?ed|deleted|removed)\b", re.I)
 
 
-_LIMIT_CONTEXT = re.compile(
-    r"(?i)\b(api|tiers?|free tier|provider|llm|model|plan|quota|rate.?limits?|"
-    r"groq|openai|anthropic|claude|gpt|gemini|mistral|openrouter|together|"
-    r"hugging ?face|cohere|cloudflare|subscription|hosted|chatgpt|copilot|"
-    r"perplexity|unlimited|daily cap|usage cap|free plan)\b")
-_LIMIT_CLAIM = re.compile(
-    r"\b(quota|rate.?limits?|requests? per (?:minute|day|month)|"
-    r"resets? (?:daily|monthly|weekly|hourly|every)|tokens? per "
-    r"(?:minute|second|day)|per minute|per day|per month)\b"
-    # dogfood 12-09: the answer justified its pick with "unlimited
-    # messages, no daily cap" - invented. A tier, plan, price or cap
-    # claim needs a search in the same turn, like a rate limit does.
-    r"|\b(unlimited|no (?:daily |monthly )?cap|free tier|free plan|"
-    r"paid plan|pricing|costs? \$|\$\d|\u20b9\d|\d+\s*(?:requests|"
-    r"messages|calls|tokens)\s*(?:a|per)\s*(?:day|month|minute))\b",
-    re.I)
+# The limit-claim trigger became the class test on the asserted sentence
+# (lookup.SHAPES: money, version, role, schedule, availability, limit).
+# _LIMIT_CONTEXT stays as the live-value cue it always was: a money shape
+# needs one in the same sentence, or "rent is 500 per month" reads as a
+# provider's price (review risk 2).
+_LIMIT_CONTEXT = lookup._LIVE_CUE
 
 
 _CHECK_BACK = re.compile(
@@ -18185,9 +18335,11 @@ _QUICK_Q = re.compile(
 _QUICK_LOOKUP = re.compile(
     r"(?i)^\s*(?:\d+(?:[.,]\d+)?\s*[a-z%°$€£₹]*\s+(?:in|to|as)\s+"
     r"[a-z%°$€£₹]+"                      # a conversion: "28C in F"
-    r"|[\w .&'-]{2,40}\s(?:price|rate|cost|weather|score|capital|"
-    r"population|time now)"             # a bare lookup: "bitcoin price"
     r")\s*[?.!]*$")
+# A live subject ("bitcoin price", "diesel rate", "weather in Pune") is
+# deliberately NOT here: this lane has no tools, so a live ask belongs on
+# the normal turn where a fetch is possible. lookup.quick_ok() holds the
+# line for asks that arrive with a question mark instead.
 
 
 _GRANT_CUE = re.compile(

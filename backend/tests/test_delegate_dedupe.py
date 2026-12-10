@@ -859,7 +859,11 @@ def test_a_rate_limit_claim_without_a_search_is_not_sent(tmp_path):
     srv.stop()
     assert "resets monthly" not in out
     assert "Ollama runs locally." in out
-    assert "not checked the current limits" in out
+    # the marker is composed from this turn: it names the thing and says
+    # what the claim would need, instead of one constant sentence
+    assert "Groq's quota" in out
+    assert "not checked this turn" in out
+    assert "a live page that carries it" in out
     # a searched turn keeps its claim
     app._searched_this_turn = True
     assert app._back_unverified_limits(
@@ -924,7 +928,7 @@ def test_an_unchecked_tier_or_cap_claim_is_not_sent(tmp_path):
     srv.stop()
     assert "unlimited" not in out and "daily cap" not in out
     assert "ChatGPT is the pick." in out
-    assert "not checked the current limits" in out
+    assert "not checked this turn" in out
 
 
 def test_a_bare_url_in_the_ask_is_fetched_not_searched(tmp_path, monkeypatch):
