@@ -6374,6 +6374,32 @@ def test_a_reply_never_claims_a_change_the_store_did_not_take(tmp_path):
     srv.stop()
 
 
+def test_a_subject_that_carries_its_verb_does_not_get_a_second_one(tmp_path):
+    """REG-617: "the plumber is coming is on Friday" and "the electrician is
+    coming at 4pm is on Saturday" both reached him and both were stored that
+    way. The composer appended a copula to a subject that already had one."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "Noted."}] * 3})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("the plumber is coming on friday", None, 1)
+        await app._front_turn("the electrician is coming at 4pm on saturday",
+                              None, 2)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert live, live
+    for t in live:
+        assert " is coming is " not in t.lower(), live
+        assert "is coming on" in t.lower() or "at 4pm on" in t.lower(), live
+    srv.stop()
+
+
 def test_a_row_holding_two_days_is_never_corrected_by_one_replace(tmp_path):
     """REG-629: the merged row read "Delhi flight on tuesday 14 Dec 2026;
     Pune flight on Friday 18 Dec 2026", where 14 Dec is a Monday, and the

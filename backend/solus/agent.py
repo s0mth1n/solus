@@ -8378,8 +8378,19 @@ class Solus:
         _plural = _last.endswith("s") and not _last.endswith("ss")
         _art = "" if re.match(
             r"(?i)^(?:the|a|an|my|his|her|their)\b", subject) else "the "
-        line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
-                f"{day.title()} {when}")
+        # REG-617: a subject that already carries its verb does not get a
+        # second one - "the plumber is coming is on Friday" and "the
+        # electrician is coming at 4pm is on Saturday" both read as
+        # nonsense and both reached him. His own verb is kept and only the
+        # day is appended.
+        _has_verb = bool(re.search(
+            r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
+            r"leaves?|flies|flying|lands?)\b", subject))
+        if _has_verb:
+            line = f"{_art}{subject} on {day.title()} {when}"
+        else:
+            line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
+                    f"{day.title()} {when}")
         new_id = self.store.remember("fact", line, source="chat",
                                      log_action=True,
                                      source_message_id=msg_id)
