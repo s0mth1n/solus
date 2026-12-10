@@ -3617,7 +3617,7 @@ class Solus:
                 # front turn's: the delegated path used to skip all of them
                 _with = self._evidence_chain(
                     _t, _ask, urls=_urls, searched=_searched,
-                    delegated=False, where="delegated")
+                    work_went_to_a_task=False, where="delegated")
                 if _with != _t:
                     res["text"] = _with
                     self.trace("delegated_guards_applied", id=_tid,
@@ -4488,14 +4488,24 @@ class Solus:
             return str(ctx.get("when") or "")
         return ""
 
-    def _guard_delegated(self) -> bool:
+    def _guard_work_went_to_a_task(self) -> bool:
+        """Whether this answer's work was handed to a task from here.
+
+        Not the same question as "is this a delivered answer". A delivered
+        answer passes `work_went_to_a_task=False`, because the delivery is
+        not a turn handing work off: it is the task's answer arriving, and
+        its evidence is handed to the chain explicitly so the guards can
+        judge it. A flag named for the path instead of for the fact is how
+        the same confusion keeps returning (main 12-10).
+        """
         ctx = getattr(self, "_guard_ctx", None)
         if ctx is not None:
-            return bool(ctx.get("delegated"))
+            return bool(ctx.get("work_went_to_a_task"))
         return bool(getattr(self, "_delegated_this_turn", False))
 
     def _evidence_chain(self, reply: str, text: str = "", *,
-                        urls=None, searched=None, delegated=None,
+                        urls=None, searched=None,
+                        work_went_to_a_task=None,
                         where: str = "front") -> str:
         """Every evidence guard a reply passes before he reads it.
 
@@ -4517,8 +4527,13 @@ class Solus:
             # a guard that counted results used to read the front context
             # itself, which is the read this record exists to replace
             "results": self._guard_results(),
-            "delegated": (bool(delegated) if delegated is not None
-                          else self._guard_delegated()),
+            # what the guards consult, named for the fact: this answer's
+            # work went to a task, so the task owns the evidence and the
+            # follow-up. False on a delivery, where the answer is the
+            # task's and its record is handed in
+            "work_went_to_a_task": (
+                bool(work_went_to_a_task) if work_went_to_a_task is not None
+                else self._guard_work_went_to_a_task()),
             # the scope word reads as a person's: "I have not checked those
             # in this answer" / "I have not checked those". The distinction
             # stays, because a delivered answer describes the run that
@@ -4775,7 +4790,9 @@ class Solus:
         a number with no page behind it is the thing that gets a person into
         trouble (live 12-10).
         """
-        if not reply or self._guard_delegated():
+        # the names in this answer belong to the task's work, so the
+        # turn's record cannot judge them and must not strip them
+        if not reply or self._guard_work_went_to_a_task():
             return reply
         urls = self._guard_urls()
         names = _unheld_source_names(reply, urls)
@@ -9710,7 +9727,9 @@ class Solus:
         A count about the world rather than the run - the metro's three
         lines, a two-hour drive - is left alone: the record has nothing to
         say about it either way."""
-        if not reply or self._guard_delegated():
+        # a count about work a task is doing is the task's to earn, not
+        # the front turn's to check against a record it does not hold
+        if not reply or self._guard_work_went_to_a_task():
             return reply
         held = self._held_counts()
         kept, gone = [], []
@@ -10265,8 +10284,8 @@ class Solus:
             return reply
         if not _CHECK_BACK.search(reply):
             return reply
-        if self._guard_delegated():
-            return reply        # a running task is the follow-up
+        if self._guard_work_went_to_a_task():
+            return reply        # the task is the follow-up
         try:
             if self.store.running_tasks():
                 return reply

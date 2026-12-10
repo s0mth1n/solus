@@ -13148,7 +13148,7 @@ def test_the_chain_says_which_guard_changed_the_reply(tmp_path):
     app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
     app._evidence_chain("The plan is Rs 499, valid till 1 Dec 2026.",
                         "what the plan costs", urls=[], searched=False,
-                        delegated=False, where="delegated")
+                        work_went_to_a_task=False, where="delegated")
     srv.stop()
     changed = [kw for name, kw in seen if name == "guard_changed"]
     assert changed, seen
@@ -14158,8 +14158,8 @@ def test_no_guard_in_the_chain_reaches_past_the_guard_record():
     steps = sorted(set(re.findall(r"self\.(_back_\w+|_strip_injected)",
                                   seg("_evidence_chain"))))
     assert len(steps) >= 12, steps
-    accessors = {"_guard_urls", "_guard_searched", "_guard_delegated",
-                 "_guard_results", "_guard_when"}
+    accessors = {"_guard_urls", "_guard_searched",
+                 "_guard_work_went_to_a_task", "_guard_results", "_guard_when"}
     offenders, frontier, seen = {}, set(steps), set()
     for _ in range(2):          # the steps, and what they call
         nxt = {c for name in frontier for c in
@@ -14190,16 +14190,49 @@ def test_the_check_back_guard_reads_the_record_not_the_turn(tmp_path):
     prev = getattr(app, "_guard_ctx", None)
     try:
         # the record says a task is running, so the promise stands on it
-        app._guard_ctx = {"urls": [], "searched": False, "delegated": True,
-                          "results": 0, "when": ""}
+        app._guard_ctx = {"urls": [], "searched": False, "results": 0,
+                          "work_went_to_a_task": True, "when": ""}
         app._delegated_this_turn = False
         assert app._back_check_back_promise(reply, "when?") == reply
         assert rows() == 0, "a promise behind a running task needed no reminder"
         # and with no run behind it, the promise is backed by a real reminder
-        app._guard_ctx = {"urls": [], "searched": False, "delegated": False,
-                          "results": 0, "when": ""}
+        app._guard_ctx = {"urls": [], "searched": False, "results": 0,
+                          "work_went_to_a_task": False, "when": ""}
         app._back_check_back_promise(reply, "when?")
         assert rows() == 1, "the promise had no reminder behind it"
     finally:
         app._guard_ctx = prev
         srv.stop()
+
+
+def test_a_delivered_answer_that_promises_a_check_back_gets_no_reminder(tmp_path):
+    """The delivered path says work_went_to_a_task=False, and that has to
+    mean what it says: the answer is judged, not stood down.
+
+    A rename is where a behaviour drifts, because the flag reads like the
+    path - "this came from a delegated run" - and the delivered answer is
+    the most delegated-looking thing in the system. It passes False on
+    purpose: the delivery is not a turn handing work off, it is the task's
+    answer arriving, so the guards judge it with the run's own record. What
+    must not change is the outcome for a promise: the run has spoken, so a
+    "check back tomorrow" in a delivered answer is backed by a real
+    reminder or the promise comes out, and never silently scheduled from
+    the flag.
+    """
+    from solus.runstate import RunState
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    rows = lambda: app.store.db.execute(
+        "SELECT count(*) FROM reminders").fetchone()[0]
+    tid = app.store.task_create("Plan price", "what the plan costs now",
+                                origin_msg=1)
+    RunState(app.store, tid).set("fetched_urls", [])
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "The plan is Rs 499. I'll check back tomorrow "
+                              "evening."}))
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    # False is not a stand-down: the guards judged this answer, which is
+    # why the unverified price collected its sentence on the way out
+    assert "I have not checked" in texts, texts
+    # and the delivery itself never schedules the reminder
+    assert rows() == 0, "the delivered path scheduled a reminder"
+    srv.stop()
