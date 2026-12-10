@@ -9283,3 +9283,22 @@ def test_a_refused_table_cannot_be_reshipped_as_prose(tmp_path):
                                        "kind": "prose",
                                        "body": "Two carriers fly it."}, later))
     assert not third.startswith("error"), third
+
+
+def test_the_delivered_row_records_the_files_that_went_out(tmp_path):
+    """B-2 (REG-158): a run delivered a file while the task row said failed,
+    delivered 1, files []. The row and the delivery have to be written from
+    one place or every later reading of that run is wrong."""
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    st.task_finish(tid, "failed", "no answer", [])
+    st.task_mark_delivered(tid, ["/tmp/out/flights.pdf"])
+    row = st.db.execute("SELECT delivered, files, status FROM tasks WHERE id=?",
+                        (tid,)).fetchone()
+    assert row["delivered"] == 1
+    assert "flights.pdf" in (row["files"] or ""), row["files"]
+    # a plain mark still works for the paths that deliver nothing
+    st.task_mark_delivered(tid)
+    row2 = st.db.execute("SELECT delivered FROM tasks WHERE id=?",
+                         (tid,)).fetchone()
+    assert row2["delivered"] == 1

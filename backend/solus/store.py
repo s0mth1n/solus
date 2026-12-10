@@ -3987,9 +3987,23 @@ class Store:
 
     # ---- reminders ----
 
-    def task_mark_delivered(self, task_id: int) -> None:
-        self.db.execute("UPDATE tasks SET delivered=1 WHERE id=?",
-                        (task_id,))
+    def task_mark_delivered(self, task_id: int,
+                            files: list | None = None) -> None:
+        """Mark a task delivered, and write the files that actually went out
+        in the same statement.
+
+        The row and the delivery diverged: a run delivered a file while the
+        row said failed with an empty file list, so every later reading of
+        that run was wrong (live 12-10). One write, from the place that
+        delivers, is the only version of this that cannot drift.
+        """
+        if files is None:
+            self.db.execute("UPDATE tasks SET delivered=1 WHERE id=?",
+                            (task_id,))
+        else:
+            self.db.execute(
+                "UPDATE tasks SET delivered=1, files=? WHERE id=?",
+                (json.dumps(list(files)), task_id))
         self.db.commit()
 
     def tasks_undelivered(self, now: float) -> list:

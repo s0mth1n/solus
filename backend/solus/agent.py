@@ -3491,6 +3491,15 @@ class Solus:
                 return
         try:
             await self._deliver_inner(res)
+            # the row and the delivery are written from one place: what went
+            # out is what the row says went out (live 12-10, a delivered file
+            # with the row reading failed, delivered 1, files [])
+            if res.get("task_id"):
+                try:
+                    self.store.task_mark_delivered(
+                        res.get("task_id"), res.get("files") or [])
+                except Exception:
+                    pass
             if origin0 is not None:
                 # this message is now answered: a later turn can tell it has
                 # overtaken it
