@@ -13054,6 +13054,13 @@ class Solus:
                     self.store.kv_get(f"doc_rows:{task_id}") or "[]"))
             except Exception:
                 _has_rows = False
+            # one verdict per row: whatever branch set the status, the
+            # report's own STATUS line is bookkeeping and comes out of the
+            # stored text, and it can only lower the verdict (REG-254)
+            status, text, _declared = _one_verdict(status, text)
+            if _declared and _declared != status:
+                self.trace("verdict_reconciled", id=task_id,
+                           declared=_declared, stored=status)
             self.store.task_finish(
                 task_id, status, text, ctx.files,
                 result_kind="worker_words" if _has_rows else "result")
@@ -16881,6 +16888,26 @@ def _split_status(text: str) -> tuple[str | None, str]:
             m.group(2) or ""):
         declared = "partial"
     return declared, (text[:m.start()] + text[m.end():]).strip()
+
+
+def _one_verdict(status: str, text: str) -> tuple:
+    """One verdict per task row, and the STATUS line never ships.
+
+    A worker's report ends with a STATUS line, which is bookkeeping for the
+    pipeline rather than a second verdict beside the stored status. A row
+    held both "STATUS: DONE" and "Couldn't finish: it ran out of steps" at
+    once, and the front quoted the done-claim to him as the run's last note
+    (REG-254). So the line always comes out of the text, and the report can
+    only lower the stored verdict, never raise it: a run that stopped early
+    is not done because its own closing words say so. Returns (status,
+    text, declared).
+    """
+    declared, rest = _split_status(text)
+    if declared is None:
+        return status, text, None
+    if declared == "blocked" and status == "done":
+        status = "failed"
+    return status, rest, declared
 
 
 _ASK_PLACE = re.compile(

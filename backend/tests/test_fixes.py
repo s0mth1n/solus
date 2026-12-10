@@ -14464,3 +14464,36 @@ def test_the_clock_line_reads_the_rule_he_just_set(tmp_path):
 
     bare = clock_after("from now on give me times with no weekday or date")
     assert re.match(r"^It's \d\d:\d\d\.$", bare), bare
+
+
+def test_one_verdict_per_row_and_the_status_line_never_ships():
+    """REG-254, the status half: a row cannot carry two verdicts at once.
+
+    A delegated critique turn left its target untouched and delivered a
+    document describing the fix instead, and the task row then held both
+    "STATUS: DONE" and "Couldn't finish: it ran out of steps" - the worker's
+    own closing claim kept beside the status the run actually reached, with
+    the front quoting the done-claim to him as the run's last note. The
+    STATUS line is bookkeeping for the pipeline: it comes out of the stored
+    text always, and the report can only lower the verdict, never raise it,
+    because a run that stopped early is not done for saying so.
+    """
+    from solus.agent import _one_verdict
+
+    body = ("The heading has been updated to be more prominent. A date "
+            "field has been added.")
+    status, text, declared = _one_verdict(
+        "failed", body + "\n\nSTATUS: DONE")
+    assert status == "failed", status          # never upgraded by its words
+    assert declared == "done", declared
+    assert "STATUS" not in text, text
+    assert text.startswith("The heading"), text
+
+    # its own report says it did not finish: the verdict comes down
+    status2, text2, declared2 = _one_verdict("done", "All set.\nSTATUS: BLOCKED")
+    assert status2 == "failed" and declared2 == "blocked", (status2, declared2)
+    assert "STATUS" not in text2, text2
+
+    # no STATUS line: nothing changes, and nothing is invented
+    assert _one_verdict("done", "The file is updated.") == \
+        ("done", "The file is updated.", None)
