@@ -3898,10 +3898,14 @@ class Solus:
                 if len(reason.split()) >= 5 and not _CRASH_ERROR.search(reason):
                     # a report that ended without an error is a result
                     # (what was done, or nothing to do), never "failed"
-                    # with a retry offer (dogfood 12-09, downloads)
+                    # with a retry offer (dogfood 12-09, downloads). With no
+                    # file it still has to say that first: he was told which
+                    # sources were used and never told there was no document
+                    # (live 12-10)
                     self.trace("noerror_report_relayed", id=tid)
-                    await self.tg.send(_clean_visible(reason),
-                                       reply_to=origin)
+                    await self.tg.send(_clean_visible(
+                        "That one produced no document and no answer. "
+                        + _no_doc_reason(reason)), reply_to=origin)
                 else:
                     await self.tg.send(_clean_visible(_failed_line(reason)),
                                        reply_to=origin)
@@ -12968,6 +12972,15 @@ def _plan_note(title: str, brief: str) -> str:
     return (" This task has several steps: first declare them (3-6) with "
             "plan_update (steps), then tick each one with plan_update "
             "(done) as you finish it.")
+
+
+def _no_doc_reason(reason: str) -> str:
+    """The reason, as a whole sentence: a shortened reason used to stop
+    mid-sentence, so the part that said nothing was built never arrived."""
+    out = (reason or "").strip()
+    if out and out[-1] not in ".!?":
+        out = out.rstrip(" ,;:-") + "."
+    return out
 
 
 def _plain_reason(raw: str) -> str:

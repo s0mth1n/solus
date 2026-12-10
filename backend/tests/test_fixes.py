@@ -9599,3 +9599,47 @@ def test_the_sources_block_is_derived_from_the_rows(tmp_path):
                          text=True).stdout
     assert "Sources" in txt, txt
     assert "https://x.test/p" in txt, txt
+
+
+def test_a_rejected_rows_page_is_never_cited(tmp_path, monkeypatch):
+    """B-25: doc_sources held six URLs, two of which the same run had
+    declared unreadable. A rejected row contributes nothing to the
+    bibliography."""
+    from solus import tools
+    app, srv = make_app(tmp_path, {})
+    tid = app.store.task_create("Pune to Delhi flights",
+                                "flights from pune to delhi, as a pdf")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.task_id = tid
+    good = "https://x.test/kept"
+    bad = "https://x.test/rejected"
+    monkeypatch.setattr(tools, "_page_text_get",
+                        lambda c, u: ("sha1", "AI2608 Air India 00:35 02:50 "
+                                              "Rs 7,982") if u == good
+                        else ("sha2", "nothing useful here"))
+    tools._doc_rows_state(
+        ctx, "", [good, bad],
+        rows=[{"flight": "AI2608", "airline": "Air India", "dep": "00:35",
+               "arr": "02:50", "fare": "7,982", "source": good,
+               "span": "AI2608 Air India 00:35 02:50 Rs 7,982"},
+              {"flight": "AI2404", "airline": "Air India", "dep": "05:10",
+               "arr": "07:40", "fare": "7,396", "source": bad,
+               "span": "AI2404 Air India 05:10 07:40 Rs 7,396"}])
+    srv.stop()
+    import json as _json
+    cite = _json.loads(app.store.kv_get(f"doc_cite:{tid}") or "[]")
+    assert cite == [good], cite
+
+
+def test_a_run_that_delivers_nothing_says_so_first():
+    """B-26: he was told which sources were used and never told there was
+    no document, and the reason stopped mid-sentence at 142 characters."""
+    from solus.agent import _no_doc_reason, _plain_reason
+    long_reason = ("the pages it read carried fares but no flight numbers "
+                   "for the morning departures and the row check could not "
+                   "pair a fare with a departure it could verify")
+    assert len(long_reason) > 150
+    # the failure line is a whole sentence even when the reason is a cut
+    assert _no_doc_reason(_plain_reason(long_reason))[-1] in ".!?"
+    assert _no_doc_reason("it stopped") == "it stopped."
+    assert _no_doc_reason("it stopped.") == "it stopped."

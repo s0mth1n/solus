@@ -2726,6 +2726,18 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
             pass
     _nothing_traceable = (not acc and bool(rows))
     if acc:
+        # the bibliography is the sources of the rows that were kept: a
+        # rejected row's URL is not a source, and a page the run declared
+        # unreadable must never be cited back at him (live 12-10)
+        try:
+            _keep_cite = []
+            for _r in acc:
+                _u = str(getattr(_r, "source_url", "") or "").strip()
+                if _u and _u not in _keep_cite:
+                    _keep_cite.append(_u)
+            store.kv_set(f"doc_cite:{tid}", json.dumps(_keep_cite[:8]))
+        except Exception:
+            pass
         out = _rowsmod.render_body(acc)
         _left = _left_out_note(_rejrec, acc, _ask_phrase(ctx))
         if _left:
@@ -3315,12 +3327,13 @@ def _pdf(args, ctx, app):
     # and deduplicated; the document-level list stays as a supplement for
     # sources that are not tied to a row
     _cite: list = []
-    for _r in (args.get("rows") or []):
-        if not isinstance(_r, dict):
-            continue
-        _u = str(_r.get("source") or _r.get("source_url") or "").strip()
-        if _u and _u not in _cite:
-            _cite.append(_u)
+    try:
+        # only the rows that were kept contribute: the build's own record of
+        # what it holds, never the rows it refused
+        _cite = [str(u) for u in json.loads(
+            ctx.store.kv_get(f"doc_cite:{tid}") or "[]") if str(u).strip()]
+    except Exception:
+        _cite = []
     for _u in (args.get("sources") or []):
         _u = str(_u).strip()
         if _u and _u not in _cite:
