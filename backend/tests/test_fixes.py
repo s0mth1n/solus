@@ -4293,9 +4293,13 @@ def test_send_me_the_file_explains_the_size_limit(tmp_path):
     assert any("51MB" in t and "50MB" in t for t, _ in sent)
 
 
-def test_steer_retitles_the_task(tmp_path):
+def test_a_steer_never_retitles_a_running_task(tmp_path):
+    """It used to rename the running task from the amendment. The title is
+    the record of what is running, so a later message adds a note and
+    leaves it alone (live 12-10, REG-269: a question renamed a running
+    notice to "Check Leaking-Tap-Notice.pdf exists")."""
     script = [{"content": "YES"},                       # steer judge
-              {"content": "Compute two trillion digits of pi"}]  # retitle
+              {"content": "Compute two trillion digits of pi"}]  # unused
     app, srv = make_app(tmp_path, script)
     tid = app.store.task_create("Compute one trillion digits of pi",
                                 "compute one trillion digits of pi")
@@ -4304,7 +4308,7 @@ def test_steer_retitles_the_task(tmp_path):
     srv.stop()
     assert app.store.notes_take(tid) == ["make it two trillion instead"]
     assert app.store.task_get(tid)["title"] == \
-        "Compute two trillion digits of pi"
+        "Compute one trillion digits of pi"
 
 
 def test_worker_prompt_has_newsroom_search_and_secondary_label(tmp_path):
@@ -17159,3 +17163,96 @@ def test_an_inherited_revision_title_stops_before_an_unfinished_clause(tmp_path)
         assert "date" not in title, title
     finally:
         srv.stop()
+
+
+def test_a_question_is_never_absorbed_into_a_running_task(tmp_path):
+    """REG-269 (live 12-10): task 2 was "One page pdf notice about the
+    leaking tap (revised)"; "do I have a Leaking-Tap-Notice.pdf?" arrived
+    while it ran, was folded into that task, and the front never answered -
+    the only thing sent was a stall line naming the absorbed task, which
+    reads like an answer and is not one. A question answers on its own."""
+    import asyncio as _a
+    app, srv = make_app(tmp_path, [{"content": "YES"}])   # the judge agrees
+    tid = app.store.task_create(
+        "One page pdf notice about the leaking tap (revised)", "brief")
+
+    async def _never():
+        await _a.sleep(600)
+
+    async def _setup():
+        app.workers[tid] = _a.create_task(_never())
+        await _a.sleep(0)
+    run(_setup())
+    app._worker_started.add(tid)          # the worker is already going
+    n = len(app.tg.sent)
+    run(app.handle({"text": "do I have a Leaking-Tap-Notice.pdf?",
+                    "message_id": 21}))
+    out = [b for k, b in app.tg.sent[n:] if k == "text"]
+    app.workers[tid].cancel()
+    srv.stop()
+    assert out, "the question was absorbed and nothing answered"
+    assert app.store.task_get(tid)["title"] == \
+        "One page pdf notice about the leaking tap (revised)"
+    assert app.store.notes_take(tid) == [], "the question was folded in"
+
+
+def test_a_running_task_title_is_never_rewritten_by_a_later_message(tmp_path):
+    """REG-269, second half: the same turn renamed the running task to
+    "Check Leaking-Tap-Notice.pdf exists". The title is the record of what
+    is running; a later message adds a note, never a new title."""
+    import asyncio as _a
+    app, srv = make_app(tmp_path, [{"content": "got it"}])
+    tid = app.store.task_create(
+        "One page pdf notice about the leaking tap", "brief")
+
+    async def _never():
+        await _a.sleep(600)
+
+    async def _setup():
+        app.workers[tid] = _a.create_task(_never())
+        await _a.sleep(0)
+    run(_setup())
+    app._worker_started.add(tid)          # the worker is already going
+    task = dict(app.store.task_get(tid))
+    run(app._steer(task, "make it two pages please"))
+    title = app.store.task_get(tid)["title"]
+    notes = app.store.notes_take(tid)
+    app.workers[tid].cancel()
+    srv.stop()
+    assert title == "One page pdf notice about the leaking tap", title
+    assert notes == ["make it two pages please"], notes
+
+
+def test_a_document_ask_is_never_absorbed_into_a_running_document_task(
+        tmp_path):
+    """REG-269 (live 12-10, the lane's failing sequence): a document-shaped
+    ask arriving while a document task ran was folded into that task,
+    retitled it, and no reply was ever recorded for the ask. A creation ask
+    is its own row even while a document task runs."""
+    import asyncio as _a
+    app, srv = make_app(tmp_path, [{"content": "YES"}])   # the judge agrees
+    tid = app.store.task_create(
+        "One page pdf notice about the leaking tap", "brief")
+
+    async def _never():
+        await _a.sleep(600)
+
+    async def _setup():
+        app.workers[tid] = _a.create_task(_never())
+        await _a.sleep(0)
+    run(_setup())
+    app._worker_started.add(tid)
+    n = len(app.tg.sent)
+    run(app.handle({"text": "make me a one page pdf notice about the broken "
+                            "window", "message_id": 23}))
+    out = [b for k, b in app.tg.sent[n:] if k == "text"]
+    notes = app.store.notes_take(tid)
+    title = app.store.task_get(tid)["title"]
+    if app.workers.get(tid):
+        app.workers[tid].cancel()
+    srv.stop()
+    assert notes == [], "the ask was folded into the running task"
+    assert title == "One page pdf notice about the leaking tap", title
+    rows = app.store.tasks(5)
+    assert any("broken window" in (r["title"] or "").lower()
+               for r in rows), (out, rows)

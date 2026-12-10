@@ -212,3 +212,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q69 | REG-268: an edit ask is titled from its own words | done |
 | Q70 | REG-244: a cut title never ends on an unfinished clause | done |
 | Q71 | REG-268 (revision half): the inherited revision title goes through the same cut | done |
+| Q72 | REG-269: a document ask is its own row, a question never steers, and a running title is immutable | done |
