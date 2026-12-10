@@ -3213,3 +3213,50 @@ def test_a_stated_word_count_is_counted_not_estimated(tmp_path):
     assert "24 words" in sent, sent
     assert "18 words" not in sent, sent
     srv.stop()
+
+
+def test_bookkeeping_never_stands_in_for_the_answer(tmp_path):
+    """REG-246: a turn's whole reply was "I verified the contents and marked
+    it as delivered" - the three lines he asked for were nowhere in it. A
+    bookkeeping line may accompany an answer; it may never be the answer."""
+    body = "milk\neggs and butter\nbread"
+    (tmp_path / "list.txt").write_text(body + "\n", encoding="utf-8")
+    script = {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "the list",
+                                               "brief": "read it back"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("read_file", {"path": "list.txt"})]},
+            {"content": "I verified the contents and marked it as delivered."
+                        "\nSTATUS: DONE"},
+            {"content": "I verified the contents and marked it as delivered."
+                        "\nSTATUS: DONE"},
+        ],
+    }
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "what are the three lines of "
+                                      "list.txt?", "message_id": 1})
+            for _ in range(100):
+                row = app.store.db.execute(
+                    "SELECT status FROM tasks WHERE id=1").fetchone()
+                if row and row["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            for _ in range(40):
+                if any(k == "text" for k, _ in app.tg.sent):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            delivery.cancel()
+
+    run(asyncio.wait_for(go(), timeout=30))
+    sent = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "eggs and butter" in sent, sent
+    assert "verified the contents" not in sent, sent
+    srv.stop()

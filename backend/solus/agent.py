@@ -12846,6 +12846,25 @@ class Solus:
                     self.store.kv_get(f"doc_rows:{task_id}") or "[]"))
             except Exception:
                 _has_rows = False
+            # REG-246: the run talking about itself is not the answer
+            try:
+                # the worker's own STATUS line is not part of what he reads
+                _bk = re.sub(r"(?im)^\s*(?:STATUS|STATE)\s*:.*$", "",
+                             str(text or "")).strip()
+                if _bookkeeping_only(_bk):
+                    _objs0 = list(ctx.files) + sorted(
+                        getattr(ctx, "written_paths", ()) or ())
+                    # the file he asked about is the answer when the run
+                    # read it: that is what the bookkeeping line displaced
+                    _named0 = _ask_artefact(_ask_now, self.cfg.data_dir)
+                    if _named0:
+                        _objs0.append(_named0)
+                    _body = _content_for_bookkeeping(_objs0)
+                    if _body:
+                        self.trace("bookkeeping_replaced", id=task_id)
+                        text = _body
+            except Exception:
+                pass
             # a stated word count is counted, never estimated
             try:
                 _objs = list(ctx.files) + sorted(
@@ -18068,6 +18087,54 @@ _WORD_CLAIM = re.compile(
     r"(?i)(\b(?:it(?:'s| is)|that(?:'s| is)|this (?:note|message|reply|text|"
     r"answer|letter) is|the (?:note|message|reply|text|answer|letter) is)\s+)"
     r"(?:about |around |roughly |approximately )?(\d{1,4})\s+words?\b")
+
+
+# a sentence about the run's own bookkeeping: what it verified, marked,
+# saved, delivered. It may ride along with an answer; it may never be one
+_BOOKKEEPING_LINE = re.compile(
+    r"(?i)^\W*(?:i\s+)?(?:have\s+|'ve\s+|had\s+)?(?:verified|checked|"
+    r"confirmed|marked|saved|recorded|logged|delivered|completed|finished|"
+    r"done|updated|wrote|written)\b")
+
+
+def _bookkeeping_only(text: str) -> bool:
+    """True when the whole reply is the run talking about itself.
+
+    REG-246: a turn's entire reply was "I verified the contents and marked
+    it as delivered" - the three lines he asked for were nowhere in it. A
+    bookkeeping line may accompany an answer; it may never be the answer."""
+    t = str(text or "").strip()
+    if not t or len(t.split()) > 24:
+        return False
+    sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+", t) if x.strip()]
+    if not sents:
+        return False
+    for x in sents:
+        if not _BOOKKEEPING_LINE.match(x):
+            return False
+        # a sentence that carries a figure or a named value is telling him
+        # something, not just filing the run away
+        if re.search(r"\d", x):
+            return False
+    return True
+
+
+def _content_for_bookkeeping(files) -> str:
+    """The answer the bookkeeping line was standing in for: a small text
+    file this run delivered, read as it stands."""
+    for f in (files or []):
+        if not str(f).lower().endswith((".txt", ".md")):
+            continue
+        try:
+            with open(str(f), encoding="utf-8", errors="replace") as fh:
+                body = fh.read()
+        except OSError:
+            continue
+        lines = [ln for ln in body.splitlines() if ln.strip()]
+        if not lines or len(lines) > 8 or len(body) > 600:
+            continue
+        return "\n".join(lines)
+    return ""
 
 
 def _self_count_fix(text: str, files) -> tuple:
