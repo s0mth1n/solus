@@ -12308,6 +12308,30 @@ def test_a_page_that_lists_a_flight_twice_is_one_row():
     assert len(res.repeats) == 2, res.repeats
 
 
+def test_a_designator_the_page_does_not_carry_is_absent_and_recorded():
+    """AR33: the model supplied "AI2404" for a page that prints no
+    designator at all, and the row kept it. A field the page does not carry
+    is absent in the row - absent, not merely unused as a key - and the row
+    keeps the record that it was removed and why, so a reader can see the
+    model offered one and the page did not have it."""
+    from solus.rows import accept
+    page = ("IndiGo\n00:10\nPune\n2h 5m\nNon stop\n02:15\nNew Delhi\n"
+            "\u20b9 7,219\n\u20b9 7,004")
+    row, problems = accept(
+        {"dep": "00:10", "arr": "02:15", "flight": "6E6671",
+         "airline": "IndiGo", "fare": "7,219",
+         "span": "IndiGo 00:10 Pune 2h 5m Non stop 02:15 New Delhi "
+                 "\u20b9 7,219 \u20b9 7,004"},
+        cited_sources=[], span_text=page)
+    assert row is not None, problems
+    assert row.flight == "", row.flight
+    assert "flight" in (row.stripped or {}), row.stripped
+    assert row.stripped["flight"], row.stripped["flight"]
+    # the identity the set rule uses is the page's own fields
+    from solus.rows import _identity
+    assert _identity(row) == "IndiGo 00:10", _identity(row)
+
+
 def test_identity_on_a_page_with_no_designator_is_airline_and_departure():
     """AR33: on a page that prints no designator the row's identity is the
     airline and the departure. The set rule then compares rows the page

@@ -888,7 +888,13 @@ def accept(raw, cited_sources=None, codes=None, span_text=None):
     if _dval not in (None, "") and page.strip() \
             and _on_page(page, "duration", _dval):
         _stated = _dval
-    return Row(dep=raw.get("dep"), arr=raw.get("arr"), flight=flight,
+    return Row(dep=raw.get("dep"), arr=raw.get("arr"),
+               # a designator the page does not carry is absent in the row,
+               # not merely unused: the row keeps the strip record, so a
+               # reader can see the model offered one and the page did not
+               # carry it. A silent strip would hide the behaviour this is
+               # meant to catch (main 12-10, AR33)
+               flight=("" if "flight" in _strip else flight),
                # a stripped field has no value: the row and the document
                # agree about it rather than the row holding a name the
                # document refuses to print
