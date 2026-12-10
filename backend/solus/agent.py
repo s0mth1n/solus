@@ -5785,6 +5785,26 @@ class Solus:
         self.trace("correction_noted", text=text[:60])
         return True
 
+    async def _forget_from_text(self, q: str) -> bool:
+        """A forget he asked for in chat, applied through the same
+        forget_now the forget tool calls (REG-620). Returns whether the
+        store actually lost something, so the reply can be told the
+        truth rather than agreeing to a delete that never happened."""
+        topic = _forget_topic(q)
+        if not topic:
+            return False
+        try:
+            out = self.store.forget_now(topic)
+        except Exception as e:
+            self.trace("forget_from_text_failed", err=str(e)[:200])
+            return False
+        removed = (out or {}).get("removed") or {}
+        gone = sum(v for v in removed.values()
+                   if isinstance(v, int))
+        self.trace("forget_from_text", topic=topic[:60], gone=gone,
+                   ok=bool((out or {}).get("ok")))
+        return bool(gone)
+
     async def _auto_remember(self, text: str, msg_id: int | None = None
                              ) -> None:
         """Index durable facts from the owner's own messages without being
@@ -5811,6 +5831,16 @@ class Solus:
             # rows kept saying 6pm). Code applies the swap; the
             # extractor still runs for anything else in the message.
             await self._correction_swap(q, msg_id)
+        if _FORGET_CUE.search(q):
+            # REG-620: "forget the electrician" reached the extractor, which
+            # has no delete verb, so the reply said it was forgotten and the
+            # row stayed. The delete runs here, inside the memory step
+            # REG-614 made the turn wait for, through the same forget_now
+            # the forget tool calls - one writer, one settle. The
+            # extractor is skipped for this message: it would read the
+            # same sentence as a fact and write the row straight back.
+            await self._forget_from_text(q)
+            return
         if not getattr(self, "_ar_draining", False):
             # failed extractions queue up (congested providers dropped
             # them silently before - dogfood 12-08 M1); the next turn's
@@ -10177,8 +10207,13 @@ class Solus:
             # (live 12-11, REG-615)
             _correcting = bool(isinstance(text, str)
                                and _CORRECTION_CUE.search(text))
+            # "forget the electrician" is three words too, and used to skip
+            # the memory step entirely (REG-620)
+            _forgetting = bool(isinstance(text, str)
+                               and _FORGET_CUE.search(text))
             if self.cfg.auto_memory and isinstance(text, str) \
-                    and (len(text.split()) >= 4 or _correcting) \
+                    and (len(text.split()) >= 4 or _correcting
+                         or _forgetting) \
                     and not text.startswith("/") and not photo_id:
                 self._memory_task = self._spawn(
                     self._auto_remember(text, reply_to))
@@ -23053,6 +23088,28 @@ _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"
     r"that'?s wrong|it'?s actually)\b")
+
+
+_FORGET_CUE = re.compile(
+    r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
+    r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+    r"(?:forget|delete|erase|drop)\b(?!\s+(?:it|this|that)\s*$)")
+
+
+def _forget_topic(text: str) -> str:
+    """The topic a 'forget ...' message names, with the cue stripped:
+    'forget that the electrician is coming at 4pm' -> 'the electrician is
+    coming at 4pm'. Returns '' when the message names no topic."""
+    q = (text or "").strip()
+    q = re.sub(
+        r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
+        r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+        r"(?:forget|delete|erase|drop)\b", "", q, count=1)
+    q = re.sub(r"(?i)^\s*(?:that|about|all (?:about|of)|"
+               r"everything (?:about|on))\s+", "", q)
+    q = re.sub(r"(?i)^\s*the fact that\s+", "", q)
+    q = re.sub(r"(?i)\s*(?:please|\.|!)\s*$", "", q)
+    return q.strip()
 
 
 _BLOCKED_WORD = re.compile(

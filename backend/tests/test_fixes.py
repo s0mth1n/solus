@@ -6146,6 +6146,57 @@ def test_auto_remember_drops_invented_and_secret_facts(tmp_path):
     assert saved == ["lives in Pune"]
 
 
+def test_forget_in_chat_actually_deletes_and_dont_forget_does_not(tmp_path):
+    """REG-620: "forget that the electrician is coming at 4pm" got
+    "Forgotten." and the row stayed. The extractor has no delete verb, so
+    the forget never had a writer; it now goes through the same forget_now
+    the forget tool calls, inside the memory step the turn waits for. The
+    restart case is checked on a fresh Store, and "don't forget ..." must
+    still be a save, not a delete."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, {"front": [{"content": "Forgotten."},
+                                             {"content": "Noted."}]})
+    app.cfg.auto_memory = True
+    app.store.remember("fact", "the electrician is coming at 4pm",
+                       source="chat")
+    app.store.remember("fact", "his sister is called ada", source="chat")
+
+    async def extract(text, one_thought=False):
+        if "electrician" in text and "forget" not in text.lower():
+            return {"content": "fact: the electrician is coming at 4pm"}
+        if "plumber" in text:
+            return {"content": "fact: the plumber comes tuesday"}
+        return {"content": "NOTHING"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("forget that the electrician is coming at 4pm",
+                              None, 1)
+    run(go())
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory").fetchall()]
+    assert not any("electrician" in t for t in live), live
+    assert any("ada" in t for t in live), live
+    fresh = Store(str(tmp_path))
+    assert not fresh.recall("electrician"), fresh.recall("electrician")
+    srv.stop()
+
+    # a save that says "don't forget" must not delete anything
+    app2, srv2 = make_app(tmp_path, {"front": [{"content": "Noted."}]})
+    app2.cfg.auto_memory = True
+    app2._auto_remember_call = extract
+
+    async def go2():
+        await app2._front_turn(
+            "don't forget the plumber comes tuesday", None, 1)
+    run(go2())
+    live2 = [r["text"] for r in app2.store.db.execute(
+        "SELECT text FROM memory").fetchall()]
+    assert any("plumber" in t for t in live2), live2
+    srv2.stop()
+
+
 def test_a_short_correction_writes_the_store_and_survives_a_restart(tmp_path):
     """REG-615: "no wait, 5pm" after "the electrician is coming at 4pm" got
     "Updated - ... 5pm" while the store kept 4pm. Two causes: the message
