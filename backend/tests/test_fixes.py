@@ -9022,3 +9022,40 @@ def test_a_document_that_explains_its_own_convention_is_not_explained_again():
             "A fare shown as not stated was not published on the page.")
     out, note, fatal = _read_back(body, ["9:00"])
     assert out == body and not note and not fatal, (out, note)
+
+
+def test_a_page_read_through_the_browser_is_kept_like_a_fetched_one(tmp_path):
+    """REG-126: the browser is the preferred route when it is on, and its
+    text was returned to the worker without ever being stored. A row cut from
+    a page read that way was refused as "the page this row came from was not
+    read by this run", which is the REG-122 shape one route over."""
+    import asyncio
+    cfg = make_cfg(tmp_path, [])
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+    ctx = tools.ToolContext(cfg, st)
+    ctx.task_id = tid
+
+    class _App:
+        cfg = None
+
+        async def browser_run(self, *a, **kw):
+            return "6E 2375 07:40 09:55 5,300"
+
+        def _trace_tool(self, *a, **kw):
+            return None
+
+        def trace(self, *a, **kw):
+            return None
+
+    app = _App()
+    app.cfg = cfg
+    out = asyncio.run(tools.open_url("https://wego.example/flights", ctx, app))
+    assert "07:40" in out
+    sha, txt = tools._page_text_get(ctx, "https://wego.example/flights")
+    assert sha and "07:40" in txt, (sha, txt)
+    # and a later call, holding no map of its own, still reaches it
+    later = tools.ToolContext(cfg, st)
+    later.task_id = tid
+    assert "07:40" in tools._page_text_get(
+        later, "https://wego.example/flights")[1]

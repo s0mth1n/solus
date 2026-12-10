@@ -1772,6 +1772,15 @@ async def open_url(url: str, ctx, app) -> str:
                 if not hasattr(ctx, "fetched_urls"):
                     ctx.fetched_urls = []
                 ctx.fetched_urls.append(url)
+                # the browser is the preferred route, so a page read this
+                # way is the page a row is cut from: keeping the URL and
+                # discarding the text is how an honest row came to be
+                # refused as a page this run never read (live 12-10,
+                # REG-126 - the same shape as REG-122, one route over)
+                try:
+                    _page_text_put(ctx, url, out)
+                except Exception:
+                    pass
             return out
         why = out[:140]
         try:
