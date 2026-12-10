@@ -14128,3 +14128,78 @@ def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tm
     texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     print("SENT:", texts)
     assert "rows gathered on" not in texts, texts
+
+
+def test_no_guard_in_the_chain_reaches_past_the_guard_record():
+    """One chain is only one chain if every guard reads the record.
+
+    The seven guards used to live inline in the front turn, and the fix
+    moved them into `_evidence_chain`, which builds one record of what the
+    run holds - urls, whether it searched, the result count, whether this
+    is a delivered answer - and runs the same steps on every path. A guard
+    added afterwards can still be wired at the old call site and read the
+    turn's own attributes: it passes its front-turn tests, runs on the
+    path that answers most of his asks as though no run happened, and
+    nothing fails. So the accessors are the only place allowed to know
+    where a value comes from, and this pins that over the chain's own
+    steps and the helpers they call (main 12-10).
+    """
+    import ast
+    import re
+
+    from solus import agent as agent_mod
+
+    src = open(agent_mod.__file__).read()
+    funcs = {}
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funcs.setdefault(node.name, node)
+    seg = lambda name: ast.get_source_segment(src, funcs[name]) or ""
+    steps = sorted(set(re.findall(r"self\.(_back_\w+|_strip_injected)",
+                                  seg("_evidence_chain"))))
+    assert len(steps) >= 12, steps
+    accessors = {"_guard_urls", "_guard_searched", "_guard_delegated",
+                 "_guard_results", "_guard_when"}
+    offenders, frontier, seen = {}, set(steps), set()
+    for _ in range(2):          # the steps, and what they call
+        nxt = {c for name in frontier for c in
+               re.findall(r"self\.(_\w+)\(", seg(name))}
+        nxt -= accessors | seen | set(steps)
+        seen |= nxt
+        for name in nxt:
+            hits = [w for w in ("_front_ctx", "_delegated_this_turn")
+                    if w in seg(name)]
+            if hits:
+                offenders[name] = hits
+        frontier = nxt
+    assert not offenders, offenders
+
+
+def test_the_check_back_guard_reads_the_record_not_the_turn(tmp_path):
+    """A delivered answer is judged by the evidence it was judged with.
+
+    The check-back guard asked the turn's own flag whether a task was
+    running, so a caller that hands the chain its own record was ignored:
+    the answer got a reminder it did not need, or the promise came out of
+    a reply whose run was the follow-up. The record wins over the turn.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    reply = "I'll check back tomorrow evening."
+    rows = lambda: app.store.db.execute(
+        "SELECT count(*) FROM reminders").fetchone()[0]
+    prev = getattr(app, "_guard_ctx", None)
+    try:
+        # the record says a task is running, so the promise stands on it
+        app._guard_ctx = {"urls": [], "searched": False, "delegated": True,
+                          "results": 0, "when": ""}
+        app._delegated_this_turn = False
+        assert app._back_check_back_promise(reply, "when?") == reply
+        assert rows() == 0, "a promise behind a running task needed no reminder"
+        # and with no run behind it, the promise is backed by a real reminder
+        app._guard_ctx = {"urls": [], "searched": False, "delegated": False,
+                          "results": 0, "when": ""}
+        app._back_check_back_promise(reply, "when?")
+        assert rows() == 1, "the promise had no reminder behind it"
+    finally:
+        app._guard_ctx = prev
+        srv.stop()

@@ -4469,6 +4469,14 @@ class Solus:
             return bool(ctx.get("searched"))
         return bool(getattr(self, "_searched_this_turn", False))
 
+    def _guard_results(self) -> int:
+        ctx = getattr(self, "_guard_ctx", None)
+        if ctx is not None and "results" in ctx:
+            return int(ctx.get("results") or 0)
+        fc = getattr(self, "_front_ctx", None)
+        return len(getattr(fc, "search_top", None)
+                   or getattr(fc, "search_marks", None) or [])
+
     def _guard_when(self) -> str:
         """The words the hedge uses for its own scope: a turn's own work
         says nothing extra; a delivered answer describes what it answered
@@ -4505,6 +4513,10 @@ class Solus:
             "urls": list(urls) if urls is not None else self._guard_urls(),
             "searched": (bool(searched) if searched is not None
                          else self._guard_searched()),
+            # the result count rides with the urls and the searched flag:
+            # a guard that counted results used to read the front context
+            # itself, which is the read this record exists to replace
+            "results": self._guard_results(),
             "delegated": (bool(delegated) if delegated is not None
                           else self._guard_delegated()),
             # the scope word reads as a person's: "I have not checked those
@@ -9679,13 +9691,15 @@ class Solus:
                     "route"}
 
     def _held_counts(self) -> dict:
-        """The numbers this turn's record actually holds."""
-        fc = getattr(self, "_front_ctx", None)
-        pages = len(self._guard_urls())
-        results = len(getattr(fc, "search_top", None)
-                      or getattr(fc, "search_marks", None) or [])
-        return {"rows": len(self._turn_rows() or []), "pages": pages,
-                "results": results}
+        """The numbers this turn's record actually holds.
+
+        Every one of the three comes through the guard record, so a guard
+        judging a delivered answer reads that answer's evidence rather
+        than whatever the front turn happened to hold (main 12-10: a guard
+        that only runs on the front turn misses most of his asks)."""
+        return {"rows": len(self._turn_rows() or []),
+                "pages": len(self._guard_urls()),
+                "results": self._guard_results()}
 
     def _back_unearned_counts(self, reply: str) -> str:
         """A count is a claim about the run's own record, so it is either
@@ -10251,7 +10265,7 @@ class Solus:
             return reply
         if not _CHECK_BACK.search(reply):
             return reply
-        if getattr(self, "_delegated_this_turn", False):
+        if self._guard_delegated():
             return reply        # a running task is the follow-up
         try:
             if self.store.running_tasks():
