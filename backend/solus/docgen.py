@@ -156,7 +156,7 @@ def _dev_font(data_dir: str | None, log=print) -> str | None:
 def build_pdf(title: str, body: str, out_path: str,
               pick: str | None = None, sources: list[str] | None = None,
               data_dir: str | None = None, log=print,
-              kind: str = "table") -> str:
+              kind: str = "prose") -> str:
     # survey 9: briefs outside Latin-1 get the Devanagari TTF registered
     # for every style; without it the Helvetica core fonts and the
     # Latin-1 mapping stay, with one log line

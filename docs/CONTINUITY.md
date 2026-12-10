@@ -43,3 +43,7 @@ Chosen outcome for REG-132: the prose path keeps the body's lines as written rat
 ## Run-level facts belong to the run, not to the tool call
 
 A tool context is created per worker turn. Anything a later turn needs and that is stored on it dies with the turn. This produced REG-122 (the url -> page-text map, so honest rows were refused as unattributable) and REG-138 (the search and fetch counts, so a document was refused for having searched nothing when the run had searched ten times). One cause, two symptoms, two commits. REG-126 was a separate gap on the same route: the browser never stored its page at all. Still on the context and not yet moved: seen_urls (the citation filter reads it, so a citation can be dropped in a later turn), avail_pages, search_marks and ledger.
+
+## A table is opt-in
+
+`build_pdf` defaults to prose. A document renders as prose unless the caller says it is a table, so every place a table is drawn is a place where the caller asserted rows exist. Call sites: the pdf tool passes the kind the worker declared; `write_file` given a .pdf name and `doc_from_answer` render prose, which is the only honest outcome for text a worker wrote; two tests that assert a laid-out table pass kind="table" explicitly (tests/test_fixes.py, the leading-pipes and unbalanced-emphasis cases). No second default exists anywhere.

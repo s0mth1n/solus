@@ -2124,7 +2124,9 @@ def test_markdown_table_without_leading_pipes_renders(tmp_path):
     body = ("## Specs\nFeature | Nothing Phone (3) | Pixel 10\n"
             "--- | --- | ---\nDisplay | 6.7\" AMOLED | 6.3\" OLED\n"
             "Price | 79,999 | 79,999\n")
-    docgen.build_pdf("T", body, out)
+    # a table is opt-in now: prose is the default, so a page that asserts a
+    # laid-out table has to say so
+    docgen.build_pdf("T", body, out, kind="table")
     txt = subprocess.run(["pdftotext", "-layout", out, "-"],
                          capture_output=True, text=True).stdout
     assert "---" not in txt and "Nothing Phone (3)" in txt
@@ -8173,7 +8175,7 @@ def test_unbalanced_emphasis_prints_its_words_not_its_markers(tmp_path):
                      "| Flight Number* | Fare |\n|---|---|\n"
                      "| 6E 6431 | 12,273 |\n\n"
                      "The file is flights_pune.pdf, unchanged.\n",
-                     out2, log=lambda *a: None)
+                     out2, log=lambda *a: None, kind="table")
     txt2 = subprocess.run(["pdftotext", "-layout", out2, "-"],
                           capture_output=True, text=True).stdout
     assert "Fetched: 10 Dec 2026" in txt2 and "_Fetched" not in txt2, txt2
