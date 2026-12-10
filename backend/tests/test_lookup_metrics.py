@@ -96,3 +96,43 @@ def test_a_trace_line_that_is_not_json_is_skipped(tmp_path):
                  '{"event": "turn_end"}\n', encoding="utf-8")
     ev = lm.read_trace(str(p))
     assert [e["event"] for e in ev] == ["turn_start", "turn_end"]
+
+
+def test_the_scorer_is_one_command(tmp_path, capsys):
+    """`python3 -m solus.lookup_metrics --trace RUN.log` prints the four
+    numbers and the counts behind them, with the built-in dev set."""
+    p = tmp_path / "run.log"
+    p.write_text("\n".join(json.dumps(e) for e in _turn("diesel rate",
+                                                       live=True)) + "\n",
+                 encoding="utf-8")
+    assert lm.main(["--trace", str(p)]) == 0
+    out = capsys.readouterr().out
+    assert "silent assertion" in out and "1/1" in out, out
+    assert "retrieval recall" in out and "false flag" in out, out
+
+
+def test_a_trace_with_no_lines_is_not_a_reading(tmp_path, capsys):
+    """Four zeroes from a trace that never parsed would read as a clean run,
+    so an unreadable trace exits non-zero and says so."""
+    p = tmp_path / "empty.log"
+    p.write_text("not json\n", encoding="utf-8")
+    assert lm.main(["--trace", str(p)]) == 2
+    assert "no trace lines" in capsys.readouterr().out
+
+
+def test_the_cli_scores_a_dev_set_kept_outside_the_repo(tmp_path, capsys):
+    """The 50 stays out of the repo, so it is passed in by path."""
+    dev = tmp_path / "devset.json"
+    dev.write_text(json.dumps({"items": [{"ask": "diesel rate",
+                                          "class": "L",
+                                          "band": "intraday"}]}),
+                   encoding="utf-8")
+    tr = tmp_path / "run.log"
+    tr.write_text(json.dumps({"event": "turn_start",
+                              "text": "diesel rate"}) + "\n"
+                  + json.dumps({"event": "turn_end"}) + "\n",
+                  encoding="utf-8")
+    assert lm.main(["--trace", str(tr), "--devset", str(dev),
+                    "--json"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["items"] == 1 and res["silent_assertions"] == 1

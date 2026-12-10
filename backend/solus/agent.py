@@ -4621,11 +4621,11 @@ class Solus:
             return reply
         store = getattr(self, "store", None)
         urls = self._guard_urls()
-        if store is None or not urls:
-            return reply
         from . import tools as _t
         texts = []
         for u in urls:
+            if store is None:
+                break
             try:
                 sha = str(store.kv_get(
                     f"page_url_sha:{_t._url_key(u)}") or "")
@@ -4635,6 +4635,17 @@ class Solus:
                 body = ""
             if body.strip():
                 texts.append((u, body))
+        # a sentence about what a page lacks is a fact about the record, so
+        # it needs the page: where this turn holds no text for the page the
+        # sentence names, the sentence is withdrawn and replaced by the
+        # composed not-checked line rather than left standing. Telling him a
+        # page lacks something the run cannot produce is the same family of
+        # false statement as AR22, one step earlier (main 12-10: no claim may
+        # exceed the evidence the run actually holds)
+        reply, _unheld = self._unheld_absence(reply, texts)
+        if _unheld:
+            self.trace("page_absence_unchecked", n=len(_unheld),
+                       subject=_unheld[0][:80])
         if not texts:
             return reply
         out, found = [], []
@@ -4683,6 +4694,43 @@ class Solus:
                 for u, label, line in found[:2]]
         out.append("One correction: " + "; ".join(said) + ".")
         return " ".join(out)
+
+    def _unheld_absence(self, reply: str, texts: list) -> tuple:
+        """Withdraw a claim about a page this turn holds no text for.
+
+        Returns the reply and the pages whose claims went. A sentence that
+        names a host is about that host, and whether the run holds it is
+        checkable, so a host it does not hold makes the sentence a claim
+        about a record the run cannot produce. A sentence that names no host
+        but says "the page" is about the pages this turn read: it stands
+        while any text is held and goes when none is.
+
+        The replacement is the composer's sentence, never a phrase written
+        here: a marker composed at a call site is how the constant sentence
+        this whole change deleted comes back (main 12-10)."""
+        held = {_host_of(u) for u, _b in texts if _host_of(u)}
+        out, gone = [], []
+        for sent in re.split(r"(?<=[.!?])\s+", reply):
+            claim = sent.strip()
+            if not claim or not _ABSENCE_CUE.search(claim):
+                out.append(sent)
+                continue
+            named = _named_host(claim)
+            if named and named not in held:
+                gone.append(named)
+                continue
+            if not named and not texts and _PAGE_WORD.search(claim):
+                gone.append("that page")
+                continue
+            out.append(sent)
+        if not gone:
+            return reply, []
+        from . import lookup as _lk
+        line = _lk.compose(_lk.ABSENCE_UNCHECKED, gone[0])
+        if not line:
+            return reply, []
+        kept = [c for c in out if c.strip()]
+        return " ".join(kept + [line]), gone
 
     def _read_date(self) -> str:
         """The date the newest page this turn read was fetched, or "".
@@ -17932,6 +17980,35 @@ _KIND_EVIDENCE = (
      re.compile(r"(?i)\b\d+\s*(?:h|hr|hrs|hours?)\b\s*\d*\s*"
                 r"(?:m|min|mins|minutes)?")),
 )
+
+
+# a sentence about a page names one of these, or names a host
+_PAGE_WORD = re.compile(r"(?i)\b(?:page|pages|site|sites|website|listing|"
+                        r"search results?|the source|their site)\b")
+_HOST = re.compile(r"(?i)\b((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+                   r"(?:co\.in|com|org|net|in|io|gov|edu|app|ai|info|"
+                   r"travel|co))(?![a-z0-9-])")
+# a filename is not a host: "report.pdf" is a file this run made, not a page
+# it read, so it never makes a sentence a claim about a page
+_FILE_SUFFIX = {"pdf", "csv", "json", "txt", "md", "docx", "xlsx", "py",
+                "html", "yml", "yaml", "png", "jpg", "jpeg", "zip", "sh"}
+
+
+def _named_host(text: str) -> str:
+    """The host a sentence names, lowercased, or ""."""
+    for m in _HOST.finditer(str(text or "")):
+        host = m.group(1).lower()
+        if host.rsplit(".", 1)[-1] in _FILE_SUFFIX:
+            continue
+        return host
+    return ""
+
+
+def _host_of(url: str) -> str:
+    """The host of a url, lowercased, without scheme, port or www."""
+    host = str(url or "").split("//", 1)[-1].split("/")[0].lower()
+    host = host.split(":")[0]
+    return host[4:] if host.startswith("www.") else host
 
 
 def _line_at(body: str, pos: int, span: int = 140) -> str:

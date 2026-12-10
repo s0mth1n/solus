@@ -164,3 +164,43 @@ def report(res: dict) -> str:
         f"({res['false_flags']}/{res['sr_items']} S/R turns)",
     ]
     return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    """One command: python3 -m solus.lookup_metrics --trace RUN.log
+
+    A reading of zero is a number; a missing trace is not, so a trace with no
+    usable lines exits 2 instead of printing four zeroes. The dev set
+    defaults to the one in solus/lookup_devset.py, which is written from the
+    class table; pass --devset PATH for one kept outside the repo (the 50
+    stays out of the repo, so it is passed in, never committed)."""
+    import argparse
+    ap = argparse.ArgumentParser(
+        prog="python3 -m solus.lookup_metrics",
+        description="Score a run's trace against a lookup dev set.")
+    ap.add_argument("--trace", required=True,
+                    help="the run's JSON-lines trace")
+    ap.add_argument("--devset", default="builtin",
+                    help="a dev-set JSON path, or 'builtin' for "
+                         "solus.lookup_devset.ITEMS")
+    ap.add_argument("--pass-rate", type=float, default=None,
+                    help="the exam's pass rate, when the caller has one")
+    ap.add_argument("--json", action="store_true",
+                    help="the numbers as JSON instead of the table")
+    a = ap.parse_args(argv)
+    events = read_trace(a.trace)
+    if not events:
+        print(f"no trace lines in {a.trace}")
+        return 2
+    if a.devset in ("", "builtin"):
+        from . import lookup_devset
+        items = read_devset(lookup_devset.ITEMS)
+    else:
+        items = read_devset(a.devset)
+    res = score(events, items, pass_rate=a.pass_rate)
+    print(json.dumps(res, indent=2) if a.json else report(res))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

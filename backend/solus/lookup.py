@@ -123,6 +123,11 @@ DATED_STATE = "dated"            # the value and when it was learned
 QUOTED = "quoted"                # a search engine's quotation, page not read
 UNKNOWN = "unknown"              # no value, what was tried, what it needs
 MISATTRIBUTED = "misattributed"   # the value may be right, the credit is not
+# a claim that a page lacks something, where no page from it was read this
+# turn: the sentence is about a record the run does not hold, so the honest
+# version is that it was not checked. Not in STATES, for the same reason
+# MISATTRIBUTED is not: it replaces a sentence rather than stating a value.
+ABSENCE_UNCHECKED = "absence-unchecked"
 
 STATES = (VERIFIED, DATED_STATE, QUOTED, UNKNOWN)
 
@@ -256,6 +261,14 @@ MISATTRIBUTED_TMPL = ("{subject}: {value} - {source} is not a source I "
 MISATTRIBUTED_PLAIN = ("{source} is not a source I read, so nothing "
                        "here is credited to it and no figure here is checked "
                        "against a page")
+# what a page lacks is a fact about the record, so it needs the page: with no
+# text held this turn the claim cannot be checked at all, and the same
+# discipline as every other marker applies - it is composed from this turn's
+# own record (which page the sentence named, and that no page from it was
+# read), never emitted as a constant.
+ABSENCE_UNCHECKED_TMPL = ("{subject}: not checked this turn - no page from "
+                          "it was read, so I will not say what it lacks; "
+                          "that needs {need}.")
 DATED_TMPL = "{subject}: {value} ({learned})."
 VERIFIED_TMPL = "{subject}: {value} ({source})."
 
@@ -295,6 +308,10 @@ def compose(state: str, subject: str, *, value: str | None = None,
         if not value:
             return None
         return QUOTED_TMPL.format(subject=subject, value=value)
+    if state == ABSENCE_UNCHECKED:
+        if need is None:
+            need = "a page from it, read this turn"
+        return ABSENCE_UNCHECKED_TMPL.format(subject=subject, need=need)
     if state == UNKNOWN:
         if need is None:
             need = CLASSES["L"].need
