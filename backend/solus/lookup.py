@@ -550,6 +550,8 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
              else "")
     out, records = [], []
     pending: dict = {}
+    pending_at: list = []       # (index in out, state) for each hedged claim
+    mixed = False               # a claim in this reply needs no hedge
     for s in split_sentences(reply):
         if not fetched_ok and _PROVENANCE.search(s):
             # the sentence claims a check this turn did not make; the claim
@@ -572,6 +574,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
         subject = subject_of(s, sh)
         if fetched_ok:
             out.append(_drop_hedge(s))
+            mixed = True
             records.append({"proposition": subject or s[:60], "class": "L",
                             "action": FETCH, "retrieved": True,
                             "state": VERIFIED})
@@ -587,6 +590,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                 out.append(s)
                 if QUOTED_CLAUSE not in s:
                     pending[QUOTED] = pending.get(QUOTED, 0) + 1
+                    pending_at.append((len(out) - 1, QUOTED))
                 records.append({"proposition": subject, "class": "L",
                                 "action": "answer-quoted", "retrieved": True,
                                 "tool": "web_search", "state": QUOTED})
@@ -604,6 +608,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             # the sentence carries who said it or when: dated, not a claim
             # about the present
             out.append(s)
+            mixed = True
             records.append({"proposition": subject or s[:60], "class": "R",
                             "action": DATED, "retrieved": False,
                             "state": DATED_STATE})
@@ -612,6 +617,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             out.append(s)
             if "not checked" not in s:
                 pending[UNKNOWN] = pending.get(UNKNOWN, 0) + 1
+                pending_at.append((len(out) - 1, UNKNOWN))
             records.append({"proposition": subject or s[:60], "class": "L",
                             "action": DECLARE, "retrieved": False,
                             "state": UNKNOWN, "dropped": False})
@@ -626,19 +632,38 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             continue        # no subject: the value is not stated at all
         out.append(line)
     if pending:
-        # one hedge per state, however many claims it covers: three hedges
-        # in one reply read as hedging everything (main 12-10)
         need_txt = need or CLASSES["L"].need
-        for state, n in pending.items():
+
+        def _hedge(state: str, n: int) -> str:
             if state == QUOTED:
-                out.append(APPEND_QUOTED.format(
+                return APPEND_QUOTED.format(
                     those="That is" if n == 1 else "Those are",
-                    them="it" if n == 1 else "them"))
-            else:
-                out.append(APPEND_UNKNOWN.format(
-                    those="That is" if n == 1 else "Those are",
-                    them="it" if n == 1 else "them", when=when,
-                    need=need_txt))
+                    them="it" if n == 1 else "them")
+            return APPEND_UNKNOWN.format(
+                those="That is" if n == 1 else "Those are",
+                them="it" if n == 1 else "them", when=when, need=need_txt)
+
+        if mixed:
+            # a reply that mixes checked and unchecked claims: the hedge
+            # sits after the run of claims it covers, so it cannot read as
+            # covering the checked sentence between two runs (main 12-10)
+            runs: list = []
+            for idx, state in sorted(pending_at):
+                if runs and runs[-1][1] == state \
+                        and idx == runs[-1][2] + 1:
+                    runs[-1][2] = idx
+                    runs[-1][3] += 1
+                else:
+                    runs.append([state, state, idx, 1])
+            for _i, state, last, n in sorted(runs, key=lambda r: r[2],
+                                             reverse=True):
+                out.insert(last + 1, _hedge(state, n))
+        else:
+            # every claim unchecked: one hedge at the end covers them all,
+            # because three copies of the same sentence read as hedging
+            # everything (main 12-10)
+            for state, n in pending.items():
+                out.append(_hedge(state, n))
     return " ".join(out).strip(), records
 
 

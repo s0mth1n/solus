@@ -169,3 +169,4 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | Q23 | The four app-state guards are in the chain, so the delegated answer names what is running | done |
 | Q24 | The claim-state guard appends its hedge instead of rewriting, in the run's own words, on every path | done |
 | Q25 | The claim state is said once per reply, not once per claim | done |
+| Q26 | Trace lines are valid JSON by construction, and the marker detector has a positive control | done |

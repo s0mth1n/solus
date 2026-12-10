@@ -13177,3 +13177,64 @@ def test_three_unchecked_claims_get_one_hedge_not_three(tmp_path):
     assert out.count("not checked this turn") == 1, out
     assert "Those are not checked this turn" in out, out
     assert out.rstrip().endswith("a live page that carries it."), out
+
+
+def test_a_mixed_reply_never_hedges_a_claim_it_checked(tmp_path):
+    """A hedge must not read as covering a claim that was checked.
+
+    Two unchecked claims with a dated one between them: each hedge sits
+    after the run of claims it covers, so the dated sentence never falls
+    under one. Coalescing everything to the end would disclaim it - the
+    same defect as a false claim, only in the safe direction.
+    """
+    from solus import lookup
+
+    reply = ("Groq free tier resets monthly. Diesel is Rs 92.40, what you "
+             "told me on 8 Dec. The rate limit is 30 per minute.")
+    out, _ = lookup.back_claims(reply, fetched_ok=False, searched=False,
+                                append=True)
+    sents = [x.strip() for x in out.split(". ") if x.strip()]
+    assert out.count("not checked this turn") == 2, out
+    for i, s in enumerate(sents):
+        if "not checked this turn" in s:
+            prev = sents[i - 1] if i else ""
+            assert "told me on" not in prev, out   # never hedges the dated one
+    # the dated sentence is still followed by the next claim, not a hedge
+    assert "8 Dec. That is not checked" not in out, out
+
+
+def test_every_trace_line_is_parseable_json(tmp_path):
+    """A trace you cannot parse is not a trace.
+
+    The line used to be redacted AFTER serialising, so a rewrite could land
+    inside the JSON, and a long line was cut at 1400 characters wherever the
+    cut fell - both produce a line json.loads refuses. The register died on
+    the ask_marker lines for exactly this (live 12-10).
+    """
+    import json as _json
+
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.trace("ask_marker", msg=4, found=True, question=True, reacted=True)
+    app.trace("big", text="x" * 3000, note="sk-abc 123456789012345678")
+    app.trace("numbers", msg=12, due=1796907531, note="a 1,234 b")
+    srv.stop()
+    lines = [ln for ln in open(app._log_path, encoding="utf-8").read()
+             .splitlines() if ln.strip()]
+    for ln in lines[-3:]:
+        _json.loads(ln)          # raises if the line is not JSON
+
+
+def test_positive_control_the_marker_detector_can_fire(tmp_path):
+    """POSITIVE CONTROL (REG-226): the detector must be able to report
+    found=true at all, or every conclusion drawn from its silence is
+    unfounded. This turn carries a marked question and asserts the event
+    says so - if this ever fails, the register's "never found=true" is a
+    broken detector, not a model that refused to mark anything."""
+    app, srv = make_app(tmp_path, [{"content": "⟦ask⟧ Which folder should I tidy?"}])
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    run(app.handle({"text": "tidy that folder", "message_id": 7}))
+    srv.stop()
+    recs = [kw for n, kw in seen if n == "ask_marker"]
+    assert recs and recs[-1]["found"] is True, recs

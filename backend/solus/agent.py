@@ -565,8 +565,38 @@ class Solus:
         except OSError:
             pass
         try:
-            line = redact(json.dumps({"ts": time.time(), "event": event,
-                                      **fields}))[:1400]
+            # redact each value, then serialise: redacting the serialised
+            # line let a rewrite land inside the JSON and produced lines
+            # nothing can parse (live 12-10: the register died on the
+            # ask_marker lines). A trace you cannot parse is not a trace.
+            safe = {}
+            for k, v in fields.items():
+                try:
+                    safe[k] = redact(v) if isinstance(v, str) else v
+                except Exception:
+                    safe[k] = v
+            line = json.dumps({"ts": time.time(), "event": event, **safe})
+            if len(line) > 1400:
+                # shorten values until the line fits, never cut the line:
+                # a truncated dump is not JSON
+                for k in list(safe):
+                    if isinstance(safe[k], str) and len(safe[k]) > 80:
+                        safe[k] = safe[k][:80]
+                line = json.dumps({"ts": time.time(), "event": event, **safe})
+                while len(line) > 1400:
+                    long = [(len(v), k) for k, v in safe.items()
+                            if isinstance(v, str) and len(v) > 8]
+                    if not long:
+                        break
+                    _n, k = max(long)
+                    safe[k] = safe[k][:len(safe[k]) // 2]
+                    line = json.dumps({"ts": time.time(), "event": event,
+                                       **safe})
+                if len(line) > 1400:
+                    keep = {k: v for k, v in safe.items()
+                            if not isinstance(v, str) or len(v) <= 40}
+                    line = json.dumps({"ts": time.time(), "event": event,
+                                       **keep})
         except Exception:
             return
         try:
