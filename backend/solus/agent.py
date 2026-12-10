@@ -6356,18 +6356,52 @@ class Solus:
                 if isinstance(r, dict) and r.get("path") != path]
         rows.append({"name": name, "path": path, "ts": time.time()})
         keep = rows[-40:]
-        dropped = len(rows) - len(keep)
+        gone_rows = rows[:len(rows) - len(keep)]
+        dropped = len(gone_rows)
         if dropped:
-            # a tail that silently evicts is a miss nobody can attribute
+            # a tail that silently evicts is a miss nobody can attribute, so
+            # each evicted entry's name and arrival time is kept, and a miss
+            # can be matched to it (main 12-10)
             try:
                 self.store.kv_set("inbound_evicted",
                                   str(self._inbound_evicted() + dropped))
+                log = self._inbound_evicted_log()
+                for g in gone_rows:
+                    if isinstance(g, dict):
+                        log.append({"name": str(g.get("name") or "")[:80],
+                                    "ts": float(g.get("ts") or 0),
+                                    "evicted_at": time.time()})
+                self.store.kv_set("inbound_evicted_log",
+                                  json.dumps(log[-100:]))
+                for g in gone_rows:
+                    if isinstance(g, dict):
+                        self.store.audit_add(
+                            "front", "inbound_evicted",
+                            "name=" + str(g.get("name") or "")[:80]
+                            + " arrived=" + str(int(float(g.get("ts") or 0))))
             except Exception:
                 pass
         try:
             self.store.kv_set("inbound_files", json.dumps(keep))
         except Exception:
             pass
+
+    def _inbound_evicted_log(self) -> list:
+        """Name and arrival time of each inbound file the tail pushed out."""
+        try:
+            log = json.loads(self.store.kv_get("inbound_evicted_log", "[]"))
+        except ValueError:
+            return []
+        return log if isinstance(log, list) else []
+
+    def _evicted_match(self, text: str) -> str:
+        """The evicted entry the ask names, as 'name@arrival', or ''."""
+        want = [m.lower() for m in _FILENAME.findall(text or "")]
+        for g in reversed(self._inbound_evicted_log()):
+            nm = str(g.get("name") or "").lower()
+            if nm and (nm in (text or "").lower() or (want and nm in want)):
+                return f"{nm}@{int(float(g.get('ts') or 0))}"
+        return ""
 
     def _inbound_evicted(self) -> int:
         """How many inbound files the 40-entry tail has pushed out."""
@@ -6477,7 +6511,9 @@ class Solus:
                   + " why=" + str(edit.get("why") or "")
                   + " of=" + str(row["id"] if row is not None else "")
                   + " cands=" + str(len(edit.get("candidates") or []))
-                  + " evicted=" + str(self._inbound_evicted()))
+                  + " evicted=" + str(self._inbound_evicted())
+                  + " evicted_match=" + (self._evicted_match(str(ask or ""))
+                                         or "none"))
         try:
             self.store.audit_add("front", action, detail)
         except Exception:

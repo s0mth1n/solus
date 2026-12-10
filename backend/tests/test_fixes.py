@@ -15154,3 +15154,23 @@ def test_the_evicted_count_is_in_the_record(tmp_path):
     app._note_inbound("new.txt", "/tmp/new.txt")
     assert app._inbound_evicted() == 6, app._inbound_evicted()
     srv.stop()
+
+
+def test_an_evicted_entry_is_named_in_the_record(tmp_path):
+    """A miss can be matched to the entry the tail pushed out."""
+    import json as _j
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    seeded = [{"name": f"f{i}.txt", "path": f"/tmp/f{i}.txt", "ts": 100 + i}
+              for i in range(40)]
+    app.store.kv_set("inbound_files", _j.dumps(seeded))
+    app._note_inbound("new.txt", "/tmp/new.txt")
+    log = app._inbound_evicted_log()
+    assert log and log[0]["name"] == "f0.txt" and log[0]["ts"] == 100, log
+    acts = [(r["action"], r["detail"]) for r in app.store.audit_list(20)]
+    assert any(a == "inbound_evicted" and "name=f0.txt" in d and "arrived=100" in d
+               for a, d in acts), acts
+    assert app._evicted_match("fix f0.txt please") == "f0.txt@100"
+    assert app._evicted_match("fix f9.txt") == ""
+    srv.stop()
