@@ -6319,6 +6319,33 @@ class Solus:
             return float(r["ts"] or 0), "by its words, no turn id"
         return None, "no boundary"
 
+    def _read_back_lines(self, path) -> str:
+        """What the file itself says, or "" when it is not text we can read.
+
+        Only the formats this run can actually read as text. Anything else
+        gets told plainly that it cannot be read back - never a description
+        composed from the filename or from what the run thinks it wrote -
+        and the file goes back out instead (main 12-10).
+        """
+        ext = os.path.splitext(str(path))[1].lower()
+        if ext not in _READ_EXTS:
+            return ""
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                body = fh.read(_READ_CAP + 1)
+        except OSError:
+            return ""
+        if not body.strip():
+            return ""
+        name = os.path.basename(str(path))
+        shown = body[:_READ_CAP].rstrip("\n")
+        if len(body) > _READ_CAP:
+            # say it is a slice: a capped answer presented as the whole file
+            # is the same overclaim as an invented summary
+            return (f"{name} - the first {_READ_CAP} characters of it, "
+                    f"not the whole file:\n{shown}")
+        return f"{name}:\n{shown}"
+
     def _record_edit_route(self, ask, edit, action="artefact_edit_route") -> None:
         """One record row every time the artefact route fires.
 
@@ -7246,12 +7273,33 @@ class Solus:
                                     action="artefact_resend_route")
             return True
         if _resend:
-            # a re-show, not an edit: the same file goes back out and no
-            # worker is started (main 12-10)
+            # a re-show or a read-back, never an edit: no worker is started
+            # (main 12-10)
             mid = item.get("message_id")
             self.store.add_message(CHAT_SESSION, "user", text)
             self._react_pick(mid, reacts.CHAT)
-            await self._deliver_files([_resend["path"]], mid)
+            _path = _resend["path"]
+            _name = os.path.basename(str(_path))
+            if _READ_CUE.search(text):
+                _body = self._read_back_lines(_path)
+                if _body:
+                    await self._send_and_record(_body, reply_to=mid,
+                                                path="read_back")
+                    _resend["why"] += ", read back from its own lines"
+                else:
+                    # it cannot read that format back, and it says so rather
+                    # than describing contents it never read
+                    _ext = (os.path.splitext(str(_path))[1].lower()
+                            or "that format")
+                    out = (f"I can't read {_ext} back as text, so I can't "
+                           f"tell you what it says. Here is {_name} again.")
+                    await self._send_and_record(out, reply_to=mid,
+                                                path="read_back_unsupported")
+                    await self._deliver_files([_path], mid)
+                    _resend["why"] += ", cannot read that format, re-sent"
+            else:
+                await self._deliver_files([_path], mid)
+                _resend["why"] += ", re-sent"
             self._record_edit_route(text, _resend,
                                     action="artefact_resend_route")
             return True
@@ -15448,6 +15496,15 @@ _EDIT_TOGETHER_S = 900
 
 # what he says when he wants the last delivery shown again rather than
 # changed: the verb goes in the record, the boundary does the picking
+# what he says when he wants the file read back rather than shown again.
+# Only these formats can be read as text at all; anything else is told so
+# plainly instead of being described from its name (main 12-10)
+_READ_CUE = re.compile(
+    r"(?i)\b(read|reread|re-read|what did it say|what does it say|"
+    r"what did that say|what'?s in it|what is in it)\b")
+_READ_EXTS = (".txt", ".md", ".csv", ".json")
+_READ_CAP = 1200
+
 _RESEND_CUE = re.compile(
     r"(?i)\b(send|resend|re-send|again|open|show|display|read|reread|"
     r"re-read|pull up|bring up|what did it say|what does it say|"

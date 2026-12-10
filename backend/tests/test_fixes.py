@@ -14904,3 +14904,76 @@ def test_open_it_asks_when_two_files_were_handed_over(tmp_path):
     assert not docs, "it re-showed a guess"
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert any("Which file do you mean" in t for t in texts), texts
+
+
+def test_what_did_it_say_answers_from_the_files_own_lines(tmp_path):
+    """"what did it say" is answered from the file, not from memory of it.
+
+    A read-back that describes a file the run never opened is the defect
+    class this lane exists for, so the reply carries the file's own lines
+    and no worker is started.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    budget = tmp_path / "budget.csv"
+    budget.write_text("item,cost\nhotel,4200\ntrain,900\n")
+    tid = app.store.task_create("Budget for the trip", "budget for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in budget.csv", [str(budget)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "what did it say", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "hotel,4200" in joined, texts
+    assert "train,900" in joined, texts
+    assert not calls, "a read-back started a worker"
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_resend_route"][0]
+    assert "read back from its own lines" in detail, detail
+
+
+def test_a_capped_read_back_says_it_is_a_slice(tmp_path):
+    """A capped answer presented as the whole file is an overclaim."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    notes = tmp_path / "notes.md"
+    notes.write_text("row %04d\n" % 1 + "x" * 3000)
+    tid = app.store.task_create("Notes for the trip", "notes for the trip",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "in notes.md", [str(notes)])
+    run(app.handle({"text": "read it back", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "not the whole file" in joined, texts
+    assert len(joined) < 3000, len(joined)
+
+
+def test_a_pdf_read_back_says_it_cannot_and_resends(tmp_path):
+    """No description of a format it cannot read - say so and re-send."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    pdf = tmp_path / "market.pdf"
+    pdf.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in market.pdf", [str(pdf)])
+    docs = []
+
+    async def doc(path, caption=""):
+        docs.append(path)
+
+    app.tg.send_document = doc
+    run(app.handle({"text": "what did it say", "message_id": 9}))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    joined = "\n".join(texts)
+    assert "can't read" in joined and ".pdf" in joined, texts
+    assert docs == [str(pdf)], docs
+    detail = [r["detail"] for r in app.store.audit_list(20)
+              if r["action"] == "artefact_resend_route"][0]
+    assert "cannot read that format, re-sent" in detail, detail
