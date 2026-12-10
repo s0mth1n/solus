@@ -15174,3 +15174,65 @@ def test_an_evicted_entry_is_named_in_the_record(tmp_path):
     assert app._evicted_match("fix f0.txt please") == "f0.txt@100"
     assert app._evicted_match("fix f9.txt") == ""
     srv.stop()
+
+
+def test_a_named_file_that_is_not_there_says_so_and_stops(tmp_path):
+    """A name with no match must not fall into the pronoun branch.
+
+    The named file was evicted, a newer file is in play, and the old code
+    picked the newer one - the same confident-wrong edit through a name.
+    """
+    import json as _j
+    import time as _t
+    now = _t.time()
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    seeded = [{"name": f"f{i}.txt", "path": str(tmp_path / f"f{i}.txt"),
+               "ts": 100 + i} for i in range(40)]
+    app.store.kv_set("inbound_files", _j.dumps(seeded))
+    app._note_inbound("new.txt", str(tmp_path / "new.txt"))
+    ours = tmp_path / "our-report.pdf"
+    ours.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Market report for Pune",
+                                "market report on pune", origin_msg=1)
+    app.store.task_finish(tid, "done", "in report.pdf", [str(ours)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "fix f0.txt", "message_id": 9}))
+    srv.stop()
+    assert not calls, "it edited another file for a name it did not have"
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "I don't have a file called f0.txt" in joined, joined
+    assert "f0.txt@100" in joined, joined
+    acts = [r["action"] for r in app.store.audit_list(30)]
+    assert "artefact_missing" in acts, acts
+
+
+def test_a_near_miss_name_asks_and_never_picks_the_near_one(tmp_path):
+    """"market_report.pdf" vs a real market-report.pdf: ask, do not pick."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    real = tmp_path / "market-report.pdf"
+    real.write_bytes(b"%PDF-1.4 tiny")
+    tid = app.store.task_create("Pune data", "data", origin_msg=1)
+    app.store.task_finish(tid, "done", "in it", [str(real)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 99
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "change the heading in market_report.pdf",
+                    "message_id": 9}))
+    srv.stop()
+    assert not calls, "it silently picked the near file"
+    joined = "\n".join(b for k, b in app.tg.sent if k == "text")
+    assert "I don't have a file called market_report.pdf" in joined, joined
+    assert "Did you mean" in joined and "Pune data" in joined, joined
+    detail = [r["detail"] for r in app.store.audit_list(30)
+              if r["action"] == "artefact_missing"][0]
+    assert "near miss offered" in detail, detail

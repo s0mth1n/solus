@@ -6254,6 +6254,26 @@ class Solus:
             score = _topic_overlap(text, it)
             if score > best_score:
                 best, best_score = it, score
+        if named and not best:
+            # the ask names a file and nothing matched it. Falling into the
+            # pronoun branch would pick the last delivery - the same
+            # confident-wrong edit, reached through a name. So it says it
+            # has no such file, names an evicted match and any near miss,
+            # and stops (main 12-10)
+            import difflib
+            near = []
+            for it in items:
+                base = os.path.basename(it["path"]).lower()
+                if any(difflib.SequenceMatcher(None, n, base).ratio() >= 0.7
+                       for n in named):
+                    near.append(it)
+            return {"kind": "missing", "row": None, "path": "", "cue": cue,
+                    "side": "none", "missing": named[0],
+                    "why": "named a file that is not in the list"
+                           + (", near miss offered" if near else ""),
+                    "candidates": [{"row": c["row"], "path": c["path"],
+                                    "side": c["side"], "title": c["title"]}
+                                   for c in near[:3]]}
         if best:
             return self._picked(best, cue, "shared a topic with the ask")
         # nothing in the ask to match on: "fix that", "make it shorter",
@@ -6430,6 +6450,27 @@ class Solus:
             item["gone"] = not os.path.exists(str(r["path"]))
             out.append(item)
         return sorted(out, key=lambda r: float(r.get("ts") or 0), reverse=True)
+
+    async def _say_missing(self, target, text, item) -> None:
+        """No file by that name: say so, name an evicted match and any near
+        miss, and stop. A near miss is offered as a question, never picked
+        (main 12-10)."""
+        mid = item.get("message_id")
+        want = target.get("missing") or "that name"
+        out = f"I don't have a file called {want}."
+        ev = self._evicted_match(want)
+        if ev:
+            out += (f" It looks like one he sent that has dropped off my "
+                    f"list ({ev}).")
+        near = [str(c.get("title") or os.path.basename(str(c["path"])))[:40]
+                for c in target.get("candidates") or []]
+        if near:
+            out += " Did you mean " + " or ".join(near) + "?"
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="referent_missing")
+        self._react_pick(mid, reacts.UNCLEAR)
+        self._record_edit_route(text, target, action="artefact_missing")
 
     async def _say_gone(self, target, text, item, verb: str) -> None:
         """Say the file is no longer on disk, and stop there.
@@ -7365,6 +7406,9 @@ class Solus:
             self.trace("standing_rule_stored", id=rid, text=text[:60])
             return True
         _edit = self._edit_target(text) if isinstance(text, str) else None
+        if _edit and _edit["kind"] == "missing":
+            await self._say_missing(_edit, text, item)
+            return True
         if _edit and _edit["kind"] == "gone":
             # the file it means is not there any more: say so and stop,
             # never reach for the next candidate (main 12-10)
@@ -7420,6 +7464,9 @@ class Solus:
         _resend = (self._resend_target(text)
                    if isinstance(text, str) and not _FILE_REQ.search(text)
                    else None)
+        if _resend and _resend["kind"] == "missing":
+            await self._say_missing(_resend, text, item)
+            return True
         if _resend and _resend["kind"] == "gone":
             await self._say_gone(_resend, text, item, "send")
             return True
