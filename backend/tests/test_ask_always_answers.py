@@ -551,3 +551,38 @@ def test_r8_flight_ask_with_no_origin_never_becomes_a_job(tmp_path,
     assert run(asyncio.wait_for(go(), 30)) is False
     assert app.store.tasks() == [], app.store.tasks()
     srv.stop()
+
+
+def test_a_stop_line_never_replaces_a_report_with_substance(tmp_path):
+    """Live 12-10: a 1,184-character report naming a refusal id and four
+    refused rows reached him as 106 characters - "I was unable to generate
+    the PDF comparison document. Say the word and I'll try it again." - on
+    a run whose record also held a stop line. A stop line says the run
+    ended; it never says what the run found, so it is said beside the
+    report, and only when the report does not already say it."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("compare fares", "compare fares",
+                                origin_msg=31)
+    report = (
+        "Read the Goibibo page for Pune to Delhi on 12 December. Five rows "
+        "were read and all five were refused: refusal r-4471 names the fare "
+        "as the field, the page the fare came from as the check, and the fix "
+        "as citing that page; r-4472 names the departure of 6E-6671; r-4473 "
+        "names the arrival of AI-2404; r-4474 names the fare of UK-995; "
+        "r-4475 names the airline of SG-2244. Nothing was built from the "
+        "page because the four refusals left one row.")
+    assert len(report) > 400, len(report)
+    app.store.kv_set(f"task_stop:{tid}", "It ran out of steps before it "
+                                        "could build the document.")
+    app.store.task_finish(tid, "failed", report, [])
+    run(app._deliver({"task_id": tid, "ok": False, "text": report,
+                      "files": []}))
+    texts = _texts(app)
+    assert texts, texts
+    out = texts[0]
+    assert "r-4471" in out, out
+    assert "five" in out.lower(), out
+    assert "Say the word and I'll try it again" not in out, out
+    # the stop line is said beside the report, in its own words
+    assert "ran out of steps" in out.lower(), out
+    srv.stop()

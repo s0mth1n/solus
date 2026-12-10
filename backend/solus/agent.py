@@ -4127,15 +4127,25 @@ class Solus:
                     # carry is that no document came with it, and that is
                     # said beside it, never over it.
                     self.trace("noerror_report_relayed", id=tid)
-                    # the report goes as written only when nothing on the
-                    # record contradicts relaying it: a raw error is never
-                    # shown, and when the run's own record replaced the
-                    # reason (a held-back pdf, a refused set, a stop line)
-                    # the record's sentence is the one that is true
+                    # a report with substance goes as written. The record's
+                    # own sentence replaces it only when the record found
+                    # something the report contradicts - a held-back pdf is
+                    # not the document it says it built - or when the report
+                    # has nothing else to say. A stop line is not a finding:
+                    # it says the run ended, never what the run found, so it
+                    # is said beside the report and only when the report does
+                    # not already say it (live 12-10: a 1,184-character
+                    # report naming a refusal id and four refused rows
+                    # reached him as 106 characters)
                     _raw = str(res.get("text") or "").strip()
-                    _body = (_raw if (reason == _plain_reason(_raw)
-                                      and not _RAW_ERR.search(_raw))
-                             else reason)
+                    _substantive = (bool(_raw) and not _generic
+                                    and not _RAW_ERR.search(_raw))
+                    if _substantive and not _pdfdrops:
+                        _body = _raw
+                        if _stop_said and not _STOP_SAID_IN.search(_raw):
+                            _body = f"{_body.rstrip()} {_stop_said.strip()}"
+                    else:
+                        _body = reason
                     _body = tools.neutralize_untrusted(
                         _clean_visible(_body))
                     _note = ("" if re.search(
@@ -17869,6 +17879,13 @@ def _verify_kind(fname: str, args: str, files: list) -> str:
             if base and base in low:
                 return "readback"
     return ""
+
+
+# a report that already says the run ended does not need the stop line
+# stapled on after it
+_STOP_SAID_IN = re.compile(
+    r"(?i)\b(stopped|failed|ran out|couldn'?t finish|could not finish|"
+    r"unable to (?:finish|complete)|cut short)\b")
 
 
 _PLAIN_SHRUG = re.compile(
