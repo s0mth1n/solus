@@ -14330,10 +14330,42 @@ def _read_back(body: str, asks: list[str]) -> tuple:
     # document contains, never what a guard did. A guard's reasoning in his
     # file is our process explaining itself to a reader who did not ask
     # (live 12-10, REG-81)
-    note = ""
-    if dropped or span:
-        note = "Every figure below is one the table states."
-    return kept, note, False
+    return kept, _read_back_note(dropped, span,
+                                 any(_row_shaped(ln) for ln in out)), False
+
+
+def _read_back_note(dropped: int, span: int, has_table: bool) -> str:
+    """The sentence a read-back leaves behind, built from its own record.
+
+    The sentence that used to sit here said every figure below was one the
+    table stated, and it was emitted exactly when a figure had been dropped
+    for not being in the table: its reason for existing was the thing it
+    denied. It also said "below" while being printed at the foot, and said
+    "the table" in documents that had none (live 12-10, AQ5/AQ6, REG-125).
+
+    So the note names what went and nothing else. It states no position, so
+    it is true wherever it lands, and it never generalises to "every": a
+    count of what was removed cannot claim more than the removal did. When
+    nothing was removed there is no note at all - silence is the only
+    sentence that is always true, and a document that explains itself twice
+    has told the reader it does not trust them once."""
+    what = []
+    if dropped:
+        one = dropped == 1
+        what.append(
+            f"{'One line' if one else str(dropped) + ' lines'} that quoted "
+            f"{'a figure' if one else 'figures'} "
+            f"{'no row states' if has_table else 'the text does not state'} "
+            f"{'was' if one else 'were'} removed")
+    if span:
+        one = span == 1
+        what.append(
+            f"{'One schedule window' if one else str(span) + ' schedule windows'}"
+            f" {'was' if one else 'were'} counted as "
+            f"{'a row' if one else 'rows'} and removed")
+    if not what:
+        return ""
+    return " ".join(w + "." for w in what)
 
 
 _WINDOW_CLAIM = re.compile(

@@ -8704,9 +8704,11 @@ def test_the_document_is_read_back_against_its_own_rows():
     body = rows + "\nThe cheapest fare is Rs 6,619 on the same flight."
     out, note, fatal = _read_back(body, ["9:00"])
     assert not fatal and "6,619" not in out and "9,454" in out, out
-    # the note is written for him: it states what the document contains,
-    # never what a guard did (REG-81)
-    assert note and "removed" not in note and "table states" in note, note
+    # REG-125: the note is built from the read-back's own record, so it says
+    # what went and nothing more - no position word, no "every", no table in
+    # a document that has none
+    assert note and "removed" in note and "no row states" in note, note
+    assert "below" not in note and "every" not in note.lower(), note
     # a sentence quoting a figure the rows do carry is left alone
     ok = rows + "\nThe cheapest fare is Rs 9,454 on Akasa."
     out2, note2, fatal2 = _read_back(ok, ["9:00"])
@@ -8983,3 +8985,40 @@ def test_every_page_a_run_reads_is_kept_not_only_the_last(tmp_path):
         got_sha, got_txt = tools._page_text_get(three, url)
         assert got_sha == sha and got_txt
     assert "08:45" in tools._page_text_get(three, "https://ixigo.example/y")[1]
+
+
+def test_the_read_back_note_is_built_from_its_own_record():
+    """REG-125: one fixed string shipped into both a prose document and a
+    table document. It said "below" while printed at the foot, it said "the
+    table" in a document with no table, and it said "every figure" in a
+    document that had just dropped one. The sentence's reason for existing
+    was the thing it denied."""
+    from solus.agent import _read_back, _read_back_note
+    # nothing removed: no note at all, whatever the shape
+    assert _read_back_note(0, 0, True) == ""
+    assert _read_back_note(0, 0, False) == ""
+    # a prose document names the text, not a table it does not have
+    prose_note = _read_back_note(1, 0, False)
+    assert "table" not in prose_note and "text" in prose_note, prose_note
+    # a table document names the rows
+    table_note = _read_back_note(2, 0, True)
+    assert table_note.startswith("2 lines") and "no row states" in table_note
+    # no note ever states a position, so it is true at the top or the foot
+    for n in (prose_note, table_note, _read_back_note(0, 1, True)):
+        assert "below" not in n and "above" not in n and "every" not in \
+            n.lower(), n
+    # and it never claims more than the count it holds
+    assert "One line" in _read_back_note(1, 0, True)
+
+
+def test_a_document_that_explains_its_own_convention_is_not_explained_again():
+    """REG-125, the fourth case: a table that carries its own "not stated"
+    convention in its own line does not get a second explanation from us -
+    a document that tells the reader the same thing twice has told them it
+    does not trust them once."""
+    from solus.agent import _read_back
+    body = ("| QP1802 | 08:50 | 11:15 | 2h 25m | 9,454 |\n"
+            "| 6E 2375 | 07:40 | 09:55 | 2h 15m | not stated |\n"
+            "A fare shown as not stated was not published on the page.")
+    out, note, fatal = _read_back(body, ["9:00"])
+    assert out == body and not note and not fatal, (out, note)

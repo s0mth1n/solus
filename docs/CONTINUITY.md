@@ -1,0 +1,37 @@
+# Continuity
+
+Decisions that outlive one session, and where each instruction came from, so
+the next person sees how one sentence produced a piece of code.
+
+## Annotations get their own field, never a share of a value
+
+An annotation that shares a field with a value will eventually be read as part
+of that value, by a renderer or by a person. The only durable fix is to give it
+its own field.
+
+Source: the owner, relayed by main, 2026-12-10 4:48 AM - "the note belongs
+beside the value, not inside it". Built as `_label_outside`, which put
+"(outside the hour asked for)" inside the departure cell's own string, so the
+renderer wrapped the value and the note together and 6E6671 arrived as "6E667"
+and "1" (REG-130). The note was in the right cell and written the wrong way.
+Main approved the fix on 2026-12-10 with four conditions: the note column
+appears only when a row has a note, the header names the check with yes/no
+cells rather than repeating the sentence, the column is chosen by the departure
+value the row carries and never by a pattern match, and this file records that
+the instruction was main's.
+
+## A sentence must not be emitted by the thing it denies
+
+`_read_back` set the note "Every figure below is one the table states" when it
+dropped a line quoting a figure the table did not carry, and when it removed a
+schedule span. Its reason for existing was the thing it asserted. It also said
+"below" while the caller printed it at the foot, and said "the table" in
+documents that had none (REG-125).
+
+The note is now built from the read-back's own record: it names what went and
+how many, states no position so it is true wherever it lands, never
+generalises to "every", and prints nothing when nothing was removed. This
+narrows REG-81, which forbade a note describing what a guard did: a count of
+what was removed is a fact about the document the reader is holding, while the
+guard's reasoning about it is not. Main's order of 2026-12-10 6:22 AM is the
+authority for the count.
