@@ -5599,7 +5599,9 @@ class Solus:
               "plan or deadline with its time, date and codes kept "
               "verbatim (a flight, an expiry, an appointment). Reply with up "
               "to 3 lines, each 'kind: fact' where kind is fact, "
-              "preference or project. If nothing is durable, reply "
+              "preference or project. Never begin a line with remember, "
+              "note, save or keep, and never put two separate facts in "
+              "one line. If nothing is durable, reply "
               "exactly NOTHING." + one + "\n\n" + text[:1500]}],
             max_tokens=120, light=True, task="memory", background=True)
 

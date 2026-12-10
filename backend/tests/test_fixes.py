@@ -6470,6 +6470,74 @@ def test_two_dated_facts_in_one_sentence_are_two_rows(tmp_path):
     srv.stop()
 
 
+def test_two_dated_facts_saved_in_one_string_are_two_rows(tmp_path):
+    """REG-625 second half: one fact per row on write, not only per
+    sentence. The remember tool hands the store one string, so the rule
+    lives in the store: two dated facts in it are two rows, because the
+    single row holding both cannot be corrected (live 12-11)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+    app.store.remember("fact", "Delhi flight on Monday 14 Dec 2026; "
+                               "Pune flight on Friday 18 Dec 2026",
+                       source="chat")
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert len(live) == 2, live
+    assert any("Delhi" in t for t in live), live
+    assert any("Pune" in t for t in live), live
+    assert not any(";" in t for t in live), live
+    srv.stop()
+
+
+def test_an_unresolved_row_never_retires_a_resolved_one(tmp_path):
+    """REG-625 third half: quality of the fact decides, not recency of the
+    sentence. The dated row carries the year; the utterance row that
+    superseded it carried "tuesday 15 dec" and the answer lost the year,
+    so four turns later the store answered with no year at all."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+    dated = app.store.remember("fact", "the delhi flight is on Tuesday "
+                                        "15 Dec 2026", source="chat")
+    loose = app.store.remember("fact", "delhi flight moved to tuesday 15 dec",
+                               source="chat")
+    assert dated and loose
+    assert app.store.supersede(dated, loose) is False
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE id=? AND superseded_by IS NULL",
+        (dated,))]
+    assert live, "the dated row must stay live"
+    # and a row that carries a year still corrects it
+    fixed = app.store.remember("fact", "the delhi flight is on Wednesday "
+                                       "16 Dec 2026", source="chat")
+    assert app.store.supersede(dated, fixed) is True
+    srv.stop()
+
+
+def test_the_extraction_prompt_forbids_the_cue_and_the_merge(tmp_path):
+    """The extractor still writes "the remember my delhi flight ...". Every
+    path in the memory step strips the cue before the store boundary, so no
+    pin can see it in a row or at the store: the only real fix is at the
+    source, so this pins the instruction instead of a behaviour. A row that
+    comes back with the cue, or with two facts in one line, is the shape
+    that produced both live defects."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    seen = {}
+
+    async def capture(msgs, **kw):
+        seen["prompt"] = msgs[0]["content"]
+        return {"content": "NOTHING"}
+
+    app.llm.chat = capture
+
+    async def go():
+        await app._auto_remember_call("my delhi flight is on monday 14 dec")
+    run(go())
+    prompt = seen.get("prompt") or ""
+    assert "Never begin a line with remember" in prompt, prompt[:200]
+    assert "never put two separate facts in one line" in prompt, prompt[:200]
+    srv.stop()
+
+
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
     """REG-631: "check my gmail for the invoice from Priya" with no inbox
     connected raised a worker that searched the public web for his mail.

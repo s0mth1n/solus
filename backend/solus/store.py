@@ -716,6 +716,43 @@ def _value_tokens(words: list) -> set:
     return out
 
 
+_DATE_TOKEN = re.compile(
+    r"(?i)\b(?:\d{1,2}(?::\d{2})?\s?(?:am|pm)|(?:mon|tues|wednes|thurs|"
+    r"fri|satur|sun)day|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+    r"[a-z]*|\d{4}|\d{1,2}(?:st|nd|rd|th))\b")
+
+
+def has_date(text: str) -> bool:
+    """Whether a fact carries a day, a date or a clock time."""
+    return bool(_DATE_TOKEN.search(text or ""))
+
+
+_YEAR_TOKEN = re.compile(r"\b(?:19|20)\d{2}\b")
+
+
+def date_quality(text: str) -> int:
+    """How resolved the date in a fact is: 2 carries a year, 1 carries a
+    day or a date without one, 0 carries none. A fact that lost its year
+    is the row that answered "tuesday 15 dec" with no year at all."""
+    if _YEAR_TOKEN.search(text or ""):
+        return 2
+    return 1 if has_date(text) else 0
+
+
+def split_two_facts(fact: str) -> list:
+    """One fact, one row. Two dated commitments in one string is the row
+    that cannot be corrected: superseding it for one of them destroys the
+    other (live 12-11, the delhi and pune flights)."""
+    if not fact or not re.search(r"(?i)\s+and\s+|;", fact):
+        return [fact]
+    parts = [p.strip(" ,.") for p in re.split(r"(?i)\s+and\s+|;", fact)]
+    if len(parts) != 2 or not all(parts):
+        return [fact]
+    if all(has_date(p) or re.search(r"\d", p) for p in parts):
+        return parts
+    return [fact]
+
+
 class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
@@ -1580,6 +1617,21 @@ class Store:
         """Store a fact with its provenance. Anything the owner did not say
         himself (trust agent or web) is never confirmed on its own."""
         text = neutralize_boundaries(text)
+        # One fact, one row, enforced at the store rather than at each
+        # route: the remember tool and every other writer hand over one
+        # string, and two dated facts in it landed in a single row that
+        # no correction could touch (live 12-11: the delhi and pune
+        # flights merged into one row holding both days).
+        _parts = split_two_facts(text)
+        if len(_parts) > 1:
+            _first = None
+            for _p in _parts:
+                _one_id = self._remember(
+                    kind, _p, status=status, source=source, trust=trust,
+                    source_message_id=source_message_id, ts=ts)
+                if _first is None:
+                    _first = _one_id
+            return _first
         # REG-625: one owner for the cue and the person. Every writer goes
         # through here, so a composer or route added later cannot store the
         # instruction inside the fact or the fact in the third person.
@@ -2173,6 +2225,19 @@ class Store:
                 return False
         old = self.db.execute("SELECT text FROM memory WHERE id=?",
                               (int(old_id),)).fetchone()
+        if new_id and old:
+            # Quality of the fact decides, not recency of the sentence: a
+            # row carrying no date must never retire one carrying a date
+            # for the same fact (live 12-11: "delhi flight moved to
+            # tuesday 15 dec" retired the dated row and the answer lost
+            # the date entirely).
+            new = self.db.execute("SELECT text FROM memory WHERE id=?",
+                                  (int(new_id),)).fetchone()
+            if new and date_quality(old["text"]) > date_quality(new["text"]):
+                self.audit_add("model", "supersede_undated_refused",
+                               f"old={old_id} new={new_id} "
+                               f"{old['text'][:60]!r} vs {new['text'][:60]!r}")
+                return False
         cur = self.db.execute(
             "UPDATE memory SET superseded_by=?, valid_to=? WHERE id=? "
             "AND pinned=0 AND superseded_by IS NULL",
