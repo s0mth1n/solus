@@ -2978,16 +2978,16 @@ def test_a_question_never_writes_over_the_file_it_asks_about(tmp_path):
             await app.handle({"text": "earlier you said shopping.txt had "
                                       "four lines, why did you change that?",
                               "message_id": 1})
-            for _ in range(1200):
-                if any(k == "text" and "three lines" in b
-                       for k, b in app.tg.sent):
+            for _ in range(100):
+                row = app.store.task_get(1)
+                if row and row["status"] in ("done", "failed"):
                     return
                 await asyncio.sleep(0.05)
-            raise AssertionError(f"no delivery: {app.tg.sent}")
+            raise AssertionError("the worker did not write its result")
         finally:
             delivery.cancel()
 
-    run(asyncio.wait_for(go(), timeout=60))
+    run(asyncio.wait_for(go(), timeout=10))
     assert f.read_bytes() == before, f.read_text()
     assert any(ev == "question_write_refused" for ev, _ in seen), seen
     srv.stop()

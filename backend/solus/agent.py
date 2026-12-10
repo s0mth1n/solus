@@ -6894,8 +6894,52 @@ class Solus:
                             ask or ""):
             v = q[0] or q[1]
             add(v, [v])
-        for n in re.findall(r"(?<![\w])\d[\w,.:/-]*", ask or ""):
-            add(n.rstrip(".,"), [n.rstrip(".,")])
+        rest = ask or ""
+        # times: "3pm", "3:30 pm", "15:30" -> every way a text writes it
+        for m in re.finditer(
+                r"(?<![\w:])(\d{1,2})(?::(\d\d))?\s*(am|pm|a\.m\.|p\.m\.)"
+                r"(?!\w)|(?<![\w:.])([01]?\d|2[0-3]):([0-5]\d)(?![\w:])",
+                rest, re.I):
+            if m.group(3):
+                h, mi = int(m.group(1)), m.group(2) or "00"
+                ap = m.group(3).replace(".", "").lower()
+                h24 = h % 12 + (12 if ap == "pm" else 0)
+                forms = [f"{h}:{mi} {ap}", f"{h}:{mi}{ap}",
+                         f"{h:02d}:{mi}", f"{h24:02d}:{mi}", f"{h24}:{mi}"]
+                if mi == "00":
+                    forms += [f"{h} {ap}", f"{h}{ap}"]
+            else:
+                h, mi = int(m.group(4)), m.group(5)
+                h12 = h % 12 or 12
+                ap = "pm" if h >= 12 else "am"
+                forms = [f"{h}:{mi}", f"{h:02d}:{mi}", f"{h12}:{mi} {ap}",
+                         f"{h12}:{mi}{ap}"]
+                if mi == "00":
+                    forms += [f"{h12} {ap}", f"{h12}{ap}"]
+            add(m.group(0).strip(), forms)
+            rest = rest.replace(m.group(0), " ")
+        # a date in words: "5 March", "March 5th", "5th of March"
+        mons = ("january february march april may june july august "
+                "september october november december").split()
+        mpat = "|".join(mons + [m[:3] for m in mons] + ["sept"])
+        for m in re.finditer(
+                r"(?i)\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(" + mpat
+                + r")\b|(" + mpat + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b)",
+                rest):
+            day = int(m.group(1) or m.group(4))
+            mon = (m.group(2) or m.group(3)).lower()
+            full = next((x for x in mons if x.startswith(mon[:3])), mon)
+            M, a = full.capitalize(), full[:3].capitalize()
+            add(m.group(0).strip(), [f"{day} {M}", f"{M} {day}",
+                                     f"{day} {a}", f"{a} {day}",
+                                     f"{day}th {M}", f"{M} {day}th",
+                                     f"{day}st {M}", f"{M} {day}st",
+                                     f"{day}nd {M}", f"{M} {day}nd",
+                                     f"{day}rd {M}", f"{M} {day}rd"])
+            rest = rest.replace(m.group(0), " ")
+        for n in re.findall(r"(?<![\w])\d[\w,.:/-]*", rest):
+            n = n.rstrip(".,")
+            add(n, [n])
         for nm in re.findall(
                 r"\b(?:to|as|with|from)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)",
                 ask or ""):
@@ -6918,6 +6962,15 @@ class Solus:
                      f"{mon[:3]} {d.day}", d.strftime("%d/%m"),
                      d.strftime("%d-%m"), d.isoformat()]
             add(wd + " (" + d.isoformat() + ")", forms)
+        # a value the ask seems to name but none of the above can read
+        # ("change the title to better prices") is not asserted, and the
+        # record says so instead of skipping it silently
+        self._value_note = ""
+        if not out and re.search(
+                r"(?i)\b(?:change|set|replace|rename|turn|update)\b[^.?!]{0,60}"
+                r"\b(?:to|with|into)\s+(?!be\b|make\b|more\b|less\b|"
+                r"the\s+(?:top|end|bottom)\b)\S+", ask or ""):
+            self._value_note = "value not checkable"
         return out
 
     def _inline_artefacts(self) -> list:
@@ -7011,6 +7064,8 @@ class Solus:
             for label, forms in self._asked_values(text, orig):
                 if not any(f.lower() in lownew for f in forms):
                     missing.append(label)
+            if getattr(self, "_value_note", ""):
+                edit["why"] += ", " + self._value_note
         if new and new != orig.strip() and not missing:
             reply = new
             edit["why"] += ", edited inline against the stored text"
@@ -8082,7 +8137,7 @@ class Solus:
                       else _base[:50] + " (revised)")
             try:
                 await self.delegate(_title, brief, origin=mid,
-                                    seed=(str(_path), _copy))
+                                    seed=(str(_path), _copy, text))
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self._react_pick(mid, reacts.work_group(_title))
                 _edit["why"] += ", worked on a copy"
@@ -8153,6 +8208,16 @@ class Solus:
                 _resend["why"] += ", inline text shown again"
                 self._record_edit_route(text, _resend,
                                         action="artefact_resend_route")
+                return True
+            if _READBACK_CONFIRM.search(text):
+                row = _resend.get("row")
+                read = row and self.store.kv_get(f"task_readback:{row['id']}") == "1"
+                if _resend.get("side") == "ours" and read:
+                    proof = "The task did read the file back after writing it."
+                else:
+                    proof = "I don't have a record that the file was read back after it was written."
+                await self._send_and_record(proof, reply_to=mid,
+                                            path="readback_confirmation")
                 return True
             if _READ_CUE.search(text):
                 _body = self._read_back_lines(_path)
@@ -11126,9 +11191,11 @@ class Solus:
         if not reply or self._guard_work_went_to_a_task():
             return reply
         held = self._held_counts()
+        tid = self._guard_answering_for()
+        counted = self.store.kv_get(f"task_counted_line:{tid}") if tid else None
         kept, gone = [], []
         for sent in lookup.split_sentences(reply):
-            if lookup.count_earned(sent, held):
+            if sent.strip() == counted or lookup.count_earned(sent, held):
                 kept.append(sent)
                 continue
             unit = lookup.count_subject(sent)
@@ -12752,7 +12819,8 @@ class Solus:
             # scratch before it starts: isolation denies a write to another
             # worker's scratch and is not loosened for this (main 12-10)
             try:
-                self._stage_copy(task_id, seed[0], seed[1])
+                self._stage_copy(task_id, seed[0], seed[1],
+                                 seed[2] if len(seed) > 2 else "")
             except Exception as e:  # noqa: BLE001
                 try:
                     self.store.task_finish(task_id, "cancelled",
@@ -12773,7 +12841,8 @@ class Solus:
                 h.update(chunk)
         return h.hexdigest()
 
-    def _stage_copy(self, task_id: int, src: str, dest_name: str) -> None:
+    def _stage_copy(self, task_id: int, src: str, dest_name: str,
+                    ask: str = "") -> None:
         """Copy src into the new task's own scratch, and record the hashes.
 
         The source is never touched. The record carries source, destination
@@ -12791,7 +12860,7 @@ class Solus:
             raise OSError("the copy does not match its source")
         self.store.kv_set(f"edit_copy:{task_id}", json.dumps(
             {"src": src, "src_hash": before, "dst": dst,
-             "dst_hash": after}))
+             "dst_hash": after, "ask": ask[:500]}))
         self.store.audit_add(
             "front", "artefact_edit_copy",
             f"src={src} dst={dst} src_hash={before[:16]} "
@@ -12833,6 +12902,49 @@ class Solus:
         if not after:
             return ("The changed copy did not come back, so nothing was "
                     "changed.")
+        return self._check_copy_values(rec, got, tid)
+
+    _TEXT_EXT = (".txt", ".md", ".csv", ".json", ".html", ".htm", ".py",
+                 ".tsv", ".xml", ".yaml", ".yml", ".rst")
+
+    def _check_copy_values(self, rec: dict, got: str, tid) -> str:
+        """The asked value must be in the delivered copy when its text can
+        be read. A binary format (pdf, docx) cannot be, and the record says
+        "format not readable" rather than implying it was checked; an ask
+        whose value no reader can parse says "value not checkable"."""
+        ask = str(rec.get("ask") or "")
+        if not ask:
+            return ""
+
+        def audit(note, extra=""):
+            self.store.audit_add(
+                "front", "artefact_edit_values",
+                f"{note} file={os.path.basename(got)} task={tid}{extra}")
+
+        if not str(got).lower().endswith(self._TEXT_EXT):
+            audit("format not readable")
+            return ""
+        try:
+            with open(got, "rb") as fh:
+                new = fh.read(400000).decode("utf-8")
+            with open(rec["src"], "rb") as fh:
+                orig = fh.read(400000).decode("utf-8", "replace")
+        except (OSError, UnicodeDecodeError):
+            audit("format not readable")
+            return ""
+        wanted = self._asked_values(ask, orig)
+        if not wanted:
+            audit(self._value_note or "no value named")
+            return ""
+        low = new.lower()
+        missing = [lab for lab, forms in wanted
+                   if not any(f.lower() in low for f in forms)]
+        audit("checked " + str(len(wanted)) + " value(s)",
+              " missing=" + (", ".join(missing) if missing else "none"))
+        if missing:
+            return ("The copy changed, but " + ", ".join(
+                f'"{m}"' for m in missing) + " is not in it, so I am not "
+                "calling that done.")
         return ""
 
     async def _delegate_group(self, args: dict) -> str:
@@ -14588,6 +14700,7 @@ class Solus:
                              if not (any(t in x.lower() for t in _toks)
                                      and _PAST_CUE.search(x))]
                     text = _sent + (" " + " ".join(_keep) if _keep else "")
+                    self.store.kv_set(f"task_counted_line:{task_id}", _sent)
                     self.trace("premise_corrected", id=task_id,
                                claim=sorted(_toks)[0][:24])
             self.store.task_finish(
@@ -16823,6 +16936,11 @@ _READ_EXTS = (".txt", ".md", ".csv", ".json")
 _READ_LINES = 20
 _READ_LINE_CAP = 400        # one absurdly long line gets cut, and it says so
 _READ_COUNT_MAX = 200000    # stop counting a huge file and say "more than"
+
+_READBACK_CONFIRM = re.compile(
+    r"(?i)^\s*(?:you (?:didn['’]t|did not)|did you|have you) "
+    r"(?:actually )?read (?:it|that|the file) back\b.*\?\s*$")
+
 
 _RESEND_CUE = re.compile(
     r"(?i)\b(send|resend|re-send|again|open|show|display|read|reread|"
