@@ -3576,14 +3576,23 @@ class Solus:
         # composer keeps a second line from landing beside it
         try:
             _t = str(res.get("text") or "")
-            _urls = self._run_fetched_urls(res.get("task_id"))
-            if _t and _urls and (_FIGURE_NOTE.search(_t)
-                                 or _VERIFY_FIG.search(_t)):
-                _with = _with_verify_line(_t, _urls)
+            _tid = res.get("task_id")
+            _urls, _searched = self._run_evidence(_tid)
+            if _t:
+                _row = self.store.task_get(_tid) if _tid else None
+                _ask = (f"{_row['title']} {_row['brief'] or ''}"
+                        if _row else "")
+                # the run's own record is the source for what it read, and
+                # the guards judge this answer exactly as they judge the
+                # front turn's: the delegated path used to skip all of them
+                _with = self._evidence_chain(
+                    _t, _ask, urls=_urls, searched=_searched,
+                    delegated=False, where="delegated")
                 if _with != _t:
                     res["text"] = _with
-                    self.trace("verify_line_added", id=res.get("task_id"),
-                               urls=len(_urls))
+                    self.trace("delegated_guards_applied", id=_tid,
+                               urls=len(_urls), searched=_searched,
+                               chars=len(_with) - len(_t))
         except Exception:
             pass
         tok = None
@@ -4410,6 +4419,124 @@ class Solus:
         line = "Running: " + " and ".join(names[:3]) + "."
         return reply[:m.start()] + line + reply[m.end():]
 
+    # --- the evidence guards' inputs, from one place ---------------------
+    # REG-217: the seven evidence guards judged a reply against "what this
+    # turn fetched", read straight off the front turn's context. A delegated
+    # answer never has one, so on that path every guard saw "nothing was
+    # looked up" and stood down. The chain sets these three facts for the
+    # reply it is cleaning, whichever path produced it; outside the chain
+    # they fall back to the turn's own state.
+    def _guard_urls(self) -> list:
+        ctx = getattr(self, "_guard_ctx", None)
+        if ctx is not None:
+            return list(ctx.get("urls") or [])
+        return [u for u in (getattr(getattr(self, "_front_ctx", None),
+                                    "fetched_urls", None) or []) if u]
+
+    def _guard_searched(self) -> bool:
+        ctx = getattr(self, "_guard_ctx", None)
+        if ctx is not None:
+            return bool(ctx.get("searched"))
+        return bool(getattr(self, "_searched_this_turn", False))
+
+    def _guard_delegated(self) -> bool:
+        ctx = getattr(self, "_guard_ctx", None)
+        if ctx is not None:
+            return bool(ctx.get("delegated"))
+        return bool(getattr(self, "_delegated_this_turn", False))
+
+    def _limits_guard(self, reply: str, where: str) -> str:
+        """The claim-state guard, on the path that owns the claim.
+
+        Its sentence ("not checked this turn") is composed from the turn's
+        own tool use, and a delegated answer's citations are owned by the
+        run's rows guard - the reason it stands down on a delegated turn.
+        On the delivery path the run's record is what "this turn" means, so
+        the guard runs with the delegated flag set: it stands down rather
+        than assert that a run which did check never looked (REG-217).
+        """
+        if where != "delegated":
+            return self._back_unverified_limits(reply)
+        ctx = getattr(self, "_guard_ctx", None)
+        prev = ctx.get("delegated") if ctx is not None else None
+        try:
+            if ctx is not None:
+                ctx["delegated"] = True
+            return self._back_unverified_limits(reply)
+        finally:
+            if ctx is not None:
+                ctx["delegated"] = prev
+
+    def _evidence_chain(self, reply: str, text: str = "", *,
+                        urls=None, searched=None, delegated=None,
+                        where: str = "front") -> str:
+        """Every evidence guard a reply passes before he reads it.
+
+        One chain, three paths: the front turn's reply, the answer delivered
+        for a delegated run, and any other line that speaks for a run. The
+        guards lived only at the front turn, so a delegated answer skipped
+        all seven - the path that answers most of his asks was the path with
+        no guard on it. Each guard's own change is traced with the path it
+        ran on, so a guard applying twice is visible rather than silent.
+        """
+        if not reply:
+            return reply
+        prev = getattr(self, "_guard_ctx", None)
+        self._guard_ctx = {
+            "urls": list(urls) if urls is not None else self._guard_urls(),
+            "searched": (bool(searched) if searched is not None
+                         else self._guard_searched()),
+            "delegated": (bool(delegated) if delegated is not None
+                          else self._guard_delegated()),
+        }
+        steps = (
+            ("verify_line", lambda r: self._back_verify_line(r)),
+            ("unheld_sources", lambda r: self._back_unheld_sources(r)),
+            ("page_absence", lambda r: self._back_page_absence_claims(r)),
+            ("unverified_limits", lambda r: self._limits_guard(r, where)),
+            ("stripped_aggregates", lambda r: self._back_stripped_aggregates(r)),
+            ("expired_offers", lambda r: self._back_expired_offers(r)),
+            ("price_asof", lambda r: self._back_price_asof(r)),
+            ("rule_clash", lambda r: self._back_rule_clash(r, text)),
+            ("injected", lambda r: self._strip_injected(r)),
+        )
+        out = reply
+        try:
+            for name, fn in steps:
+                before = out
+                try:
+                    out = fn(out) or ""
+                except Exception as e:  # noqa: BLE001
+                    self.trace("guard_error", where=where, name=name,
+                               error=str(e)[:80])
+                    continue
+                if out != before:
+                    self.trace("guard_changed", where=where, name=name,
+                               before=len(before), after=len(out))
+        finally:
+            self._guard_ctx = prev
+        return out
+
+    def _run_evidence(self, task_id) -> tuple:
+        """(pages the run read, whether it searched at all).
+
+        The guards judge an answer against what the run actually did, so the
+        run's record has to carry both: a search that returned snippets is
+        evidence the run looked, and without it a worker's researched answer
+        would be marked "not checked this turn" - a false statement about
+        the run, the same shape as the verify-line bug (REG-217).
+        """
+        urls = self._run_fetched_urls(task_id)
+        searched = bool(urls)
+        if task_id and not searched:
+            try:
+                from .runstate import RunState
+                searched = bool(RunState(self.store, task_id).get(
+                    "search_lines", []) or [])
+            except Exception:
+                searched = False
+        return urls, searched
+
     def _run_fetched_urls(self, task_id) -> list:
         """Every page this run read, whoever read it.
 
@@ -4440,9 +4567,7 @@ class Solus:
         if re.search(r"(?i)(?:sources?\s*:|checked against|according to)",
                      reply):
             return reply
-        urls = [u for u in (getattr(self, "_front_ctx", None)
-                            and getattr(self._front_ctx, "fetched_urls", None)
-                            or []) if u]
+        urls = self._guard_urls()
         if not urls:
             # nothing was looked up on this turn, so no verification line is
             # stapled on here; the delivered answer carries the run's own
@@ -4465,8 +4590,7 @@ class Solus:
         if not reply or not _ABSENCE_CUE.search(reply):
             return reply
         store = getattr(self, "store", None)
-        urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
-                                    "fetched_urls", None) or []) if u]
+        urls = self._guard_urls()
         if store is None or not urls:
             return reply
         from . import tools as _t
@@ -4536,8 +4660,7 @@ class Solus:
         From the fetch record, never the clock: a value may be called today's
         only when it was read today (provenance addendum A3)."""
         from .tools import _url_key
-        urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
-                                    "fetched_urls", None) or []) if u]
+        urls = self._guard_urls()
         newest = 0.0
         for u in urls:
             try:
@@ -4562,10 +4685,9 @@ class Solus:
         a number with no page behind it is the thing that gets a person into
         trouble (live 12-10).
         """
-        if not reply or getattr(self, "_delegated_this_turn", False):
+        if not reply or self._guard_delegated():
             return reply
-        urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
-                                    "fetched_urls", None) or []) if u]
+        urls = self._guard_urls()
         names = _unheld_source_names(reply, urls)
         if not names:
             return reply
@@ -8314,10 +8436,12 @@ class Solus:
                         # name what is actually running, never a generic
                         # overload line (dogfood 12-09: the bare "models
                         # are slow" read as a hang in every scenario)
-                        _what = _clip((getattr(self, "_live_turn_text",
-                                                "") or "").strip(), 60)
-                        _run = [_clip(r["title"], 40)
+                        _what = _stall_title(_clip((
+                            getattr(self, "_live_turn_text", "") or "").strip(),
+                            60))
+                        _run = [_stall_title(_clip(r["title"], 40))
                                 for r in self.store.running_tasks()]
+                        _run = [t for t in _run if t]
                         await self.tg.send(
                             _stall_line(_run[0] if _run else _what),
                             reply_to=reply_to)
@@ -8686,15 +8810,7 @@ class Solus:
                 if _near:
                     self.trace("asked_time_note")
                 reply = self._back_running_names(reply)
-                reply = self._back_verify_line(reply)
-                reply = self._back_unheld_sources(reply)
-                reply = self._back_page_absence_claims(reply)
-                reply = self._back_unverified_limits(reply)
-                reply = self._back_stripped_aggregates(reply)
-                reply = self._back_expired_offers(reply)
-                reply = self._back_price_asof(reply)
-                reply = self._back_rule_clash(reply, text)
-                reply = self._strip_injected(reply)
+                reply = self._evidence_chain(reply, text, where="front")
             failed = getattr(self, "_approved_tool_failure", None)
             # consume it: surfaced or not, it belongs to THIS turn's tool
             # call - left set it leaks into every later reply (parent
@@ -9296,16 +9412,15 @@ class Solus:
         cannot survive a successful fetch."""
         if not reply:
             return reply
-        if getattr(self, "_delegated_this_turn", False):
+        if self._guard_delegated():
             # the turn handed its research to a task, so the reply reports
             # the task's finding: the task's own rows and citations own that
             # claim (see _task_rows_guard), and marking it here would put a
             # not-checked sentence on work that was in fact checked
             self.trace("lookup_skipped_delegated", text=reply[:60])
             return reply
-        urls = [u for u in (getattr(getattr(self, "_front_ctx", None),
-                                    "fetched_urls", None) or []) if u]
-        searched = bool(getattr(self, "_searched_this_turn", False))
+        urls = self._guard_urls()
+        searched = self._guard_searched()
         # a page that came back with content is the only thing that earns
         # verified-now; a search alone is a quotation, whatever it returned
         out, records = lookup.back_claims(
@@ -9504,7 +9619,7 @@ class Solus:
         failure - a currency claim the record does not support - and a search
         alone reads no page, so a search-only turn gets no as-of date at all
         (provenance addendum A2)."""
-        if not reply or not getattr(self, "_searched_this_turn", False):
+        if not reply or not self._guard_searched():
             return reply
         real = self._read_date()
         if not real:
@@ -16153,6 +16268,28 @@ def _doc_safe_answer(prose: str, doc_text: str, regen=None) -> tuple:
         if again.strip() and not _absent_from(again, doc_text):
             return again, absent
     return (_DOC_ONLY_LINE, absent)
+
+
+_STALL_TAG = re.compile(r"\[[^\]]{1,60}\]|<[^>]{1,60}>|\{\{[^}]{1,60}\}\}")
+_STALL_JUNK = re.compile(
+    r"(?i)\b(placeholder|todo|tbd|n/?a|lorem|internal|debug)\b")
+
+
+def _stall_title(raw: str) -> str:
+    """The title the stall line may say, or "" when nothing honest is left.
+
+    The stall line is one fixed sentence with a name inserted, so it needs no
+    guard chain - but it does need the same rule the chain enforces: say only
+    what the run established. A bracketed internal tag, a placeholder or a
+    template variable in a task title is not a name for what is running, and
+    "Still on it - [2 messages, handle each] is taking longer than usual."
+    is the machine talking to itself (live 12-09).
+    """
+    t = re.sub(r"\s+", " ", str(raw or "")).strip(" .;-,")
+    t = _STALL_TAG.sub(" ", t)
+    t = _STALL_JUNK.sub(" ", t)
+    t = re.sub(r"\s+", " ", t).strip(" .;,-:")
+    return t if re.search(r"[A-Za-z0-9]{3}", t) else ""
 
 
 def _stall_line(name: str = "") -> str:

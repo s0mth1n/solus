@@ -13007,6 +13007,61 @@ def test_the_prompt_asks_for_the_marker_and_the_code_reads_the_same_one():
     assert agent.ASK_MARK in prompts.FRONT
 
 
+def test_a_delegated_answer_passes_the_evidence_guards(tmp_path):
+    """The chain covers the path that answers most of his asks.
+
+    A run's answer used to reach him with no guard on it at all: the seven
+    evidence guards lived only at the front turn, and a delegated answer
+    never goes through it. So a claim the run could not support - an offer
+    that ended a week ago - was delivered exactly as the worker wrote it.
+    Fails when the delegated path goes back to its own one-line composer.
+    """
+    from solus.runstate import RunState
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("Plan price", "what the plan costs now",
+                                origin_msg=1)
+    RunState(app.store, tid).set("fetched_urls", [])
+    run(app._deliver({"task_id": tid, "ok": True, "files": [],
+                      "text": "The plan is Rs 499, valid till 1 Dec 2026."}))
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "valid till 1 Dec 2026" not in texts, texts
+    assert "ended on 1 Dec 2026" in texts, texts
+    srv.stop()
+
+
+def test_the_chain_says_which_guard_changed_the_reply(tmp_path):
+    """A guard that runs twice is invisible unless each change is traced
+    with the path it ran on - the trace is what makes a double application
+    visible rather than silent."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = []
+    orig = app.trace
+    app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
+    app._evidence_chain("The plan is Rs 499, valid till 1 Dec 2026.",
+                        "what the plan costs", urls=[], searched=False,
+                        delegated=False, where="delegated")
+    srv.stop()
+    changed = [kw for name, kw in seen if name == "guard_changed"]
+    assert changed, seen
+    assert all(kw.get("where") == "delegated" for kw in changed), changed
+    assert any(kw.get("name") == "expired_offers" for kw in changed), changed
+
+
+def test_the_stall_line_names_only_something_it_can_say_out_loud():
+    """The stall sentence is fixed and the name is inserted, so the name
+    carries the whole risk: an internal tag or a placeholder reads as the
+    machine talking to itself, and a title with nothing left after cleaning
+    is better dropped than printed."""
+    from solus.agent import _stall_line, _stall_title
+
+    assert _stall_title("[2 messages, handle each] Flights Pune to Delhi") \
+        == "Flights Pune to Delhi"
+    assert _stall_title("{{title}}") == ""
+    assert _stall_title("TODO") == ""
+    assert _stall_line(_stall_title("[2 messages, handle each] Fares")) == \
+        "Still on it - Fares is taking longer than usual."
+
+
 def test_a_marked_question_for_a_detail_he_holds_gets_the_unclear_reaction(tmp_path):
     """BC-20, live 12-10: of three clarifying questions in the run, only
     the one asking what he meant was marked, and two asking which city he
