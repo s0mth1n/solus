@@ -454,9 +454,13 @@ def test_r1_text_answer_is_the_result_when_no_document_was_built(tmp_path):
                           "brief": "compare free LLM providers, in text, "
                                    "not a pdf"})]},
         {"content": "On it."}],
+        # no web_search in this script: the test is about a text answer
+        # being the result when no document is built, and a live search that
+        # comes back weak (this box has no usable network) trips the
+        # weak-search guard, which then replaces the answer with "I couldn't
+        # find a reliable answer".  That guard has its own tests; here it
+        # would only measure the network.
         "worker": [
-        {"tool_calls": [("web_search", {"query": "free llm providers"})]},
-        {"tool_calls": [("web_search", {"query": "openrouter free tier"})]},
         {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
                     "Groq free tier. Shortest path: OpenRouter."},
         {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
