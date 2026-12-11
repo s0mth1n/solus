@@ -5,10 +5,12 @@ import asyncio
 import os
 
 from solus.store import Store
+from search_fake import install_fake_search
 from test_core import make_app, run
 
 
-def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path):
+def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path,
+                                                                monkeypatch):
     """Real path: 'short text' ask -> a stubborn worker's pdf calls are
     refused, the forced-final delivers honest words and no file entry.
 
@@ -35,6 +37,10 @@ def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path):
         {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
                     "Groq free tier. Shortest path: OpenRouter."}]}
     app, srv = make_app(tmp_path, script)
+    # the search this test runs must answer the same way on every box
+    install_fake_search(monkeypatch, app.cfg, results=[
+        "OpenRouter free models - https://openrouter.ai/docs",
+        "Gemini free tier - https://ai.google.dev/pricing"])
 
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())

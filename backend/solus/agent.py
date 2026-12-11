@@ -3974,8 +3974,18 @@ class Solus:
         # report" is a report because the front called it one), so when his
         # words are stored they are the whole ask
         allow = bool(row and _text_ok(ask))
-        wants = bool(row) and (_wants_file("", ask) or _wants_pdf("", ask))
-        pdfask = _wants_pdf("", ask)
+        # ONE RULE, ONE OWNER.  _wants_pdf answers "does this ask name a
+        # document"; _text_answer_ask answers "does he want the answer back
+        # in the reply".  A compound ask can do both ("list the pdfs, then
+        # summarise it"), and then the answer wins: the delivery path was
+        # asking only the first question, so a text ask shipped a pdf the
+        # worker never asked for (live 12-11, compound worker).  The
+        # negation and the wording both already live in _text_answer_ask;
+        # ask it, do not re-derive it here.
+        _textback = _text_answer_ask(ask)
+        wants = (bool(row) and not _textback
+                 and (_wants_file("", ask) or _wants_pdf("", ask)))
+        pdfask = (not _textback) and _wants_pdf("", ask)
         kept, seen, dropped = [], set(), []
         scanned_names = []
 
