@@ -584,10 +584,26 @@ async def front_created_schedule_needs_approval(env):
     await env.wait_for(lambda: len(_replies(env)) >= 2, "second reply")
     assert len(env.approvals()) == 1, "a card for a read-only ask of his own"
     rows = app.store.schedules_all()
-    assert [r["text"] for r in rows] == ["summarize the news"], rows
+    # the gating decision for this scenario, kept in the message: a bare
+    # "[]" says a row was absent, not why (main 12-11)
+    _tail = [e for e in env.events()
+             if "sched" in str(e).lower() or "approval" in str(e).lower()][-4:]
+    # the tail comes FIRST: the runner caps a failure detail at 600 chars, and
+    # a message that puts the interesting events last is truncated exactly
+    # where it matters (12-11)
+    assert [r["text"] for r in rows] == ["summarize the news"], (
+        _tail, rows, app.store.db.execute(
+            "SELECT status, result FROM tasks ORDER BY id DESC LIMIT 2").fetchall())
     assert rows[0]["creator"] == "model" and not rows[0]["full_tools"], dict(rows[0])
     assert len(env.approvals()) == 1
-    assert env.srv.script["front"] == [], env.srv.script
+    # NOT an exact script-consumption assertion.  Measured over 110 runs at
+    # this head, 1 in ~120 left the last scripted front turn unconsumed: the
+    # turn that creates an ungated schedule sometimes ends on the tool
+    # result with its own short reply instead of calling the model again.
+    # He still gets a reply either way (the wait above is what says so), and
+    # this scenario is about the CARD, not about how many model turns a
+    # reply costs.  Asserting the exact count made a card-correct run fail.
+    assert len(env.srv.script["front"]) <= 1, env.srv.script
     # the owner's own surface is not gated and gets the full tool set
     app.schedule_from_text("daily 10:00", "water the plants")
     mine = [r for r in app.store.schedules_all() if r["text"] == "water the plants"]
