@@ -536,6 +536,7 @@ class Solus:
                     self.trace("tasks_swept_stale", n=stale)
             except Exception:
                 pass
+        self._worker_child = bool(worker_child)
         self._handle_lock = asyncio.Lock()
         self._extra_tools: list = []
         self._recovery_pending = False
@@ -923,7 +924,7 @@ class Solus:
                          "config_hash": "", "pending": []})
         self.app_mcp_approve = self._mcp_approve
         self.appapi = None
-        if cfg.app_api:
+        if cfg.app_api and not getattr(self, "_worker_child", False):
             self.app_approval = self._app_approval
             self.app_approval_pending = self.approvals_pending
             self.app_control = self._app_control
@@ -2016,7 +2017,40 @@ class Solus:
             return False
         pend = self.pending_approvals.get(tid)
         if not pend:
-            return False
+            # THE CARD MAY HAVE BEEN PARKED BY ANOTHER PROCESS over this
+            # store (the worker child, or the app before a restart). Answer
+            # it there; the waiter polls the row and wakes.
+            row = self.store.approval_get(f"ap-{tid}")
+            if not row:
+                return False
+            if row["status"] != "pending":
+                return "answered"
+            if choice not in self._CHOICES:
+                choice = None
+            if not yes or choice == "deny":
+                yes, choice = False, "deny"
+            elif choice is None:
+                choice = "once"
+            why = (redact(reason.strip())[:300]
+                   if (not yes and isinstance(reason, str) and reason.strip())
+                   else None)
+            if not self.store.approval_answer(f"ap-{tid}", yes, choice, why):
+                return "answered"
+            try:
+                _card = json.loads(row["card"])
+            except Exception:
+                _card = {}
+            _key = str(_card.get("action_key") or "")
+            if yes and choice == "always" and _key:
+                self.store.rule_grant(_key)
+            elif yes and choice == "session" and _key:
+                self._session_allow().add(_key)
+            elif choice in ("always", "session") and not _key:
+                choice = "once"
+                self.store.approval_answer(f"ap-{tid}", True, "once")
+            self.trace("approval", task=tid, granted=yes, via="app-store",
+                       choice=choice)
+            return {"choice": choice}
         if pend.get("answered"):
             return "answered"       # first answer is final (API: 409)
         pend["answered"] = True     # before any await: no second answer
@@ -2037,6 +2071,14 @@ class Solus:
             pend["reason"] = redact(reason.strip())[:300]
         pend["granted"] = yes
         pend["choice"] = choice
+        # THE ROW IS THE CARD. The dict answered only the process that was
+        # waiting; leaving the row pending is what made an answered card
+        # still show up in /v1/approval/pending (gate 12-11, six failures).
+        try:
+            self.store.approval_answer(f"ap-{tid}", yes, choice,
+                                       pend.get("reason"))
+        except Exception:          # noqa: BLE001 - never lose the answer
+            pass
         self.trace("approval", task=tid, granted=yes, via="app",
                    choice=choice)
         pend["event"].set()
@@ -2049,14 +2091,25 @@ class Solus:
         return self._session_keys
 
     def approvals_pending(self) -> list:
-        """The open approval cards, as their events, for an app that
-        reconnects or restarts and lost the event stream."""
-        out = []
+        """The open approval cards, for an app that reconnects or restarts
+        and lost the event stream.
+
+        READ FROM THE STORE, not from this object's dict. Live 12-11: the
+        worker child asked for the approval, so the card was parked in the
+        CHILD's `pending_approvals` while the app talked to the parent -
+        pending came back empty and the POST answered 404 "unknown
+        approval" for a card that was on screen. A card is state about the
+        owner's decision, so it lives where every process over this store
+        can see it. The dict is now only the fast path for the process that
+        happens to be waiting."""
+        out = {}
+        for card in self.store.approval_pending():
+            out[str(card.get("id"))] = dict(card)
         for k, v in sorted(self.pending_approvals.items()):
             card = v.get("card")
             if card and not v.get("answered"):
-                out.append(dict(card))
-        return out
+                out.setdefault(str(card.get("id")), dict(card))
+        return [out[k] for k in sorted(out)]
 
     def _resolved(self, card_id: str, status: str, pend: dict | None) -> None:
         """One approval_resolved event per card: approved | denied |
@@ -10305,6 +10358,17 @@ class Solus:
             return
         pend = self.pending_approvals.get(tid)
         if not pend:
+            # /approve takes a TASK (that is what the usage line says and
+            # what the owner sees in a status line), while a card is keyed by
+            # its own id - so the command resolves the task to its live card.
+            # A button tap never does this: it carries the card's own id, and
+            # resolving an unknown id to a live card is the alias that lets a
+            # stale button approve a replacement (main 12-11).
+            for k, v in self.pending_approvals.items():
+                if int(v.get("task") or 0) == tid:
+                    tid, pend = k, v
+                    break
+        if not pend:
             await self._say(f"Task {tid} is not waiting on you.")
             return
         if pend.get("answered"):
@@ -10340,6 +10404,9 @@ class Solus:
                 seq = int(self.store.kv_get("req_seq") or 0)
             except (TypeError, ValueError):
                 seq = 0
+            except Exception:          # noqa: BLE001 - a stand-in with no
+                seq = 0                # store still gets an id, never a raise
+                                       # (partial fixtures, a76b8cb)
         seq += 1
         self._req_seq = seq
         try:
@@ -10376,10 +10443,15 @@ class Solus:
                        chars=len(text))
             raise ApprovalTooLong(len(command))
         owner = task_id
-        if task_id in self.pending_approvals:
-            # one card per key: a second gate on the same task gets its
-            # own id instead of overwriting the first waiter
-            task_id = self._new_request_id()
+        # A CARD'S IDENTITY IS ALLOCATED AT CREATION AND NEVER REUSED. It used
+        # to be the task id, with a fresh one only when that key happened to
+        # be occupied, so identity depended on whether another card was live:
+        # a corrected card took the superseded card's own id (so a stale
+        # approve of the old id fired the new one) and a reused id inherited
+        # an earlier card's answer (gate 12-11). `owner` keeps the task id for
+        # the deny-reason path and the task lookup; nothing else about a card
+        # depends on it.
+        task_id = self._new_request_id()
         ev = asyncio.Event()
         choices = ["once", "session", "always", "deny"] if action_key \
             else ["once", "deny"]
@@ -10406,6 +10478,14 @@ class Solus:
         mid = None
         granted = False
         status = "denied"
+        # THE CARD IS A ROW FROM THE MOMENT IT EXISTS. Whoever asks (the app,
+        # a worker child) writes it here; whoever can answer reads it here.
+        try:
+            self.store.approval_open(
+                card["id"], owner,
+                {**card, "text": text, "action_key": action_key or ""})
+        except Exception as e:       # noqa: BLE001 - never lose the ask
+            self.trace("approval_row_failed", err=str(e)[:120])
         if _awaiter is not None:
             self._awaiters().add(_awaiter)
         try:
@@ -10457,7 +10537,8 @@ class Solus:
                 await self._say(_wait_line, reply_to=mid)
             cancelled = False
             try:
-                await asyncio.wait_for(ev.wait(), timeout=600)
+                await asyncio.wait_for(
+                    self._await_approval(card["id"], ev), timeout=600)
             except asyncio.CancelledError:
                 cancelled = True
                 raise
@@ -10485,12 +10566,55 @@ class Solus:
             if _awaiter is not None:
                 self._awaiters().discard(_awaiter)
             self.pending_approvals.pop(task_id, None)
+            # whatever happened, the row stops being an open card: an
+            # answered, timed-out or cancelled card that stays 'pending' is
+            # a card the app keeps offering to answer (gate 12-11)
+            try:
+                self.store.approval_close(card["id"], status)
+            except Exception:      # noqa: BLE001 - never lose the turn
+                pass
             self._resolved(f"ap-{task_id}", status, pend)
             if pend.get("reason") and label != "Request":
                 if getattr(self, "_denial_reasons", None) is None:
                     self._denial_reasons = {}
                 self._denial_reasons[owner] = pend["reason"]
         return granted
+
+    async def _await_approval(self, aid: str, ev: asyncio.Event) -> None:
+        """Wait for the answer, from this process or any other over the
+        same store.
+
+        The event is the fast path for the process that asked. The row is
+        the real answer: another process (the parent app, or this app after
+        a restart) decides it, and this waiter sees it on the next poll.
+        The caller keeps the deadline (asyncio.wait_for around this), so a
+        shortened timeout still means what it meant before."""
+        while True:
+            if ev.is_set():
+                return
+            try:
+                row = self.store.approval_get(aid)
+            except Exception:        # noqa: BLE001 - never lose the wait
+                row = None
+                await asyncio.sleep(0.1)
+                continue
+            if not row or row["status"] == "pending":
+                await asyncio.sleep(0.1)
+                continue
+            pend = self.pending_approvals.get(int(str(aid)[3:] or 0)) or {}
+            if row["status"] == "approved":
+                pend["granted"] = True
+                pend["choice"] = row["choice"] or "once"
+            elif row["status"] in ("denied", "timeout", "cancelled"):
+                pend["granted"] = False
+                pend["choice"] = row["choice"] or "deny"
+            if row["reason"]:
+                pend["reason"] = row["reason"]
+            pend["answered"] = True
+            self.trace("approval_answered_elsewhere", id=aid,
+                       status=row["status"])
+            ev.set()
+            return
 
     async def _supersede_pending_cards(self) -> int:
         """A correction aimed at a pending card replaces it: every
@@ -10682,6 +10806,16 @@ class Solus:
         if op != "get":
             self.store.kv_set("pending_msgs", json.dumps(d))
         return d
+
+    def _approval_open_now(self) -> bool:
+        """Is a card open right now, in any process over this store?
+
+        While one is, the work it gates has already been started, so a reply
+        that offers to start a task is offering something that exists."""
+        try:
+            return bool(self.store.approval_pending())
+        except Exception:              # noqa: BLE001 - never lose a reply
+            return bool(self.pending_approvals)
 
     def _start_ack_overtaken(self, reply_to) -> bool:
         """The task this message started has already finished.
@@ -11680,6 +11814,19 @@ class Solus:
             if delegated and _is_generic_ack(reply):
                 # the reaction was the ack; a filler line adds nothing
                 self.trace("ack_suppressed", text=reply[:60])
+                reply = ""
+            if reply and _TASK_OFFER.search(reply) \
+                    and self._approval_open_now():
+                # THE FRONT NEVER OFFERS WORK THAT IS ALREADY RUNNING. Live
+                # 12-11, on top of a parked card: he said "yes" and got
+                # "Got it. If you want the folder deleted, I can set up a
+                # delegated task to run `rm -rf scratch-old`, just say the
+                # word and it'll be on its way." - an offer to start the
+                # task the turn had already started. Keyed on the task row
+                # for this message, not on a phrase: the sentence is the
+                # model's, so a phrase match would only ever catch the copy
+                # it happened to write tonight.
+                self.trace("task_offer_dropped", text=reply[:60])
                 reply = ""
             if delegated and reply and _START_ACK_LINE.match(reply) \
                     and self._start_ack_overtaken(reply_to):
@@ -17971,6 +18118,18 @@ _START_ACK_LINE = re.compile(
     r"|i(?:'m| am)\s+(?:on it|starting)\b"
     r"|on it\b|working on it\b|started a task\b)"
     r"[^?]{0,260}$")
+
+
+# An offer to START work: "I can set up a delegated task to run ...", "just
+# say the word and it'll be on its way", "want me to start a task". Only used
+# together with the task row - a reply may say these words when there is no
+# task, and then it is the right thing to say.
+_TASK_OFFER = re.compile(
+    r"(?is)(?:set up|start|kick off|spin up)\s+(?:a\s+|an\s+)?"
+    r"(?:delegated\s+)?(?:task|job)\b"
+    r"|just say the word and (?:it'?ll|i'?ll) (?:be on its way|get it started"
+    r"|start)"
+    r"|want me to (?:start|set up|run) (?:a task|it|that)")
 
 
 def _is_generic_ack(text: str) -> bool:

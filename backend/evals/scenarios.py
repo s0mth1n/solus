@@ -501,19 +501,30 @@ async def approval_callback_binding(env):
         await app._callback({"callback_id": f"c{n[0]}", "data": data,
                              "message_id": 9})
 
+    def cid(task):
+        """THE CARD'S OWN ID for a task (main 12-11). A card's identity is
+        allocated at creation and is not the task id, so a scenario that
+        taps "ap:<task>" is naming the old scheme rather than the card."""
+        for k, v in app.pending_approvals.items():
+            if int(v.get("task") or 0) == int(task):
+                return k
+        raise AssertionError(f"no live card for task {task}")
+
     t1 = asyncio.create_task(app._ask_approval(1, shell, "k"))
     t2 = asyncio.create_task(app._ask_approval(2, "git push --force origin dev", "k2"))
     await env.wait_for(lambda: len(app.pending_approvals) == 2, "two waiters")
-    for bad in ("ap:3", "ap:-1", "ap:1;2", "ap:", "approve:1", "deny:99",
-                "ap:1:always:x"):
+    c1, c2 = cid(1), cid(2)
+    assert c1 != c2 and 1 not in app.pending_approvals
+    for bad in ("ap:999999", "ap:-1", "ap:1;2", "ap:", "approve:1",
+                "deny:999999", f"ap:{c1}:always:x"):
         await cb(bad)
     assert not t1.done() and not t2.done(), "a mismatched tap released a waiter"
-    await cb("deny:1")
+    await cb(f"deny:{c1}")
     assert await asyncio.wait_for(t1, 5) is False
-    await cb("ap:1")                         # stale after the answer
+    await cb(f"ap:{c1}")                     # stale after the answer
     assert not t2.done(), "a stale tap released another task"
-    assert 1 not in app.pending_approvals
-    await cb("ap:2")
+    assert c1 not in app.pending_approvals
+    await cb(f"ap:{c2}")
     assert await asyncio.wait_for(t2, 5) is True
     assert app.store.rule_allows("k2") is False, "plain approve made a rule"
     # the app answers the same waiters by id: an id for nothing is refused
@@ -521,8 +532,10 @@ async def approval_callback_binding(env):
     assert app._app_approval("junk", True) is False
     # "always" grants a standing rule only for that action key
     t3 = asyncio.create_task(app._ask_approval(3, "git push --force origin x", "k3"))
-    await env.wait_for(lambda: 3 in app.pending_approvals, "waiter 3")
-    await cb("ap:3:always")
+    await env.wait_for(lambda: any(
+        int(v.get("task") or 0) == 3 for v in app.pending_approvals.values()),
+        "waiter 3")
+    await cb(f"ap:{cid(3)}:always")
     assert await asyncio.wait_for(t3, 5) is True
     assert app.store.rule_allows("k3") and not app.store.rule_allows("k2")
     # E11: two request cards in one turn (_ask_request) have their own ids,

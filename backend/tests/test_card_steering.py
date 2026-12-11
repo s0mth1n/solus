@@ -43,8 +43,8 @@ def test_correction_to_pending_card_amends_it(tmp_path):
         assert "9pm" in _cards(app)[0]
         # the card posted: the originating message left pending_msgs
         assert app._pending("get") == {}
-        rid1 = app._REQ_BASE + app._req_seq
-        assert rid1 in app.pending_approvals
+        # READ THE CARD'S ID, DO NOT DERIVE IT (main 12-11).
+        rid1 = next(iter(app.pending_approvals))
         # the correction runs WHILE the card is pending
         asyncio.ensure_future(app.handle({"text": "actually make it 10pm",
                                           "message_id": 2}))
@@ -54,10 +54,24 @@ def test_correction_to_pending_card_amends_it(tmp_path):
             await asyncio.sleep(0.05)
         assert len(_cards(app)) == 2, [b for k, b in app.tg.sent]
         assert "10pm" in _cards(app)[1]
-        # the stale card is closed: it can never schedule 9pm
+        # THE CORRECTED CARD MUST NOT INHERIT THE IDENTITY OF THE CARD IT
+        # REPLACED: under reuse rid2 IS rid1, and `rid1 not in pending`
+        # cannot catch that, because a reused key satisfies
+        # absence-of-a-different-id trivially.
+        after = list(app.pending_approvals)
+        rid2 = next((k for k in after if k != rid1), rid1)
+        assert rid2 != rid1, (
+            "the corrected card was given the identity of the card it "
+            f"replaced: {rid1}")
+        # the stale card is closed: it can never schedule 9pm. It leaves the
+        # open set when the parked turn unwinds, so wait rather than assume
+        # the timing.
+        for _ in range(200):
+            if rid1 not in app.pending_approvals:
+                break
+            await asyncio.sleep(0.05)
         assert rid1 not in app.pending_approvals
-        rid2 = app._REQ_BASE + app._req_seq
-        assert rid2 != rid1 and rid2 in app.pending_approvals
+        assert rid2 in app.pending_approvals
         await app.handle({"callback_id": "cb1", "data": f"ap:{rid2}",
                           "message_id": 99})
         # POLL FOR THE ROW, DO NOT SLEEP A FIXED TIME (12-11). The approval
@@ -66,13 +80,18 @@ def test_correction_to_pending_card_amends_it(tmp_path):
         # 2-second sleep here. The old fixed wait would have failed on a
         # fast machine against CORRECT code, which is a test that cannot
         # wait, not a product defect.
-        for _ in range(200):
+        # A LOADED BOX NEEDS A LONGER DEADLINE, NOT A SHORTER TEST (12-11):
+        # under -n 8 the resume's model call queued behind other work and the
+        # 10-second wait expired while the product was still correct. This is
+        # the same lesson as the fixed sleep above - a test that cannot wait
+        # is not measuring the product.
+        for _ in range(400):
             _rows = app.store.db.execute(
                 "SELECT id FROM schedules WHERE active = 1").fetchall()
             if _rows:
                 break
             await asyncio.sleep(0.05)
-    run(asyncio.wait_for(go(), timeout=30))
+    run(asyncio.wait_for(go(), timeout=60))
     rows = app.store.db.execute(
         "SELECT id, text, next_due, active FROM schedules").fetchall()
     live = [r for r in rows if r["active"] == 1]
@@ -109,7 +128,7 @@ def test_unrelated_message_leaves_the_card_alone(tmp_path):
             if _cards(app):
                 break
             await asyncio.sleep(0.05)
-        rid1 = app._REQ_BASE + app._req_seq
+        rid1 = next(iter(app.pending_approvals))
         asyncio.ensure_future(app.handle({"text": "what time is it now?",
                                           "message_id": 2}))
         await asyncio.sleep(3)
@@ -145,7 +164,7 @@ def test_approved_tool_failure_is_spoken(tmp_path):
                 break
             await asyncio.sleep(0.05)
         assert len(_cards(app)) == 1
-        rid = app._REQ_BASE + app._req_seq
+        rid = next(iter(app.pending_approvals))
         await app.handle({"callback_id": "cb1", "data": f"ap:{rid}",
                           "message_id": 99})
         await asyncio.sleep(3)
@@ -251,4 +270,45 @@ def test_stalled_turn_says_it_is_alive(tmp_path):
     assert any("Still on it" in t for t in texts), texts
     assert any("took way too long" in t for t in texts), texts
     assert sum(1 for t in texts if "Still on it" in t) == 1
+    srv.stop()
+
+
+def test_a_card_never_inherits_the_id_of_the_card_before_it(tmp_path):
+    """A CARD'S IDENTITY IS ALLOCATED AT CREATION AND NEVER REUSED (main
+    12-11).
+
+    The id was the task id, with a fresh one only when that key happened to
+    be occupied, so identity depended on whether another card was live: a
+    corrected card took the superseded card's own id (a stale approve of the
+    old id fired the new card), and a reused id inherited an earlier card's
+    answer. Deterministic by construction - it does not depend on the race
+    between the pop and the replacement: ask for a card on a task, answer it
+    so its key leaves the open set, then ask again for the SAME task.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    ids = {}
+
+    async def go():
+        async def ask(tag, command):
+            t = asyncio.ensure_future(app._ask_approval(7, command, ""))
+            for _ in range(100):
+                await asyncio.sleep(0.05)
+                if app.pending_approvals:
+                    break
+            ids[tag] = next(iter(app.pending_approvals))
+            app._app_approval(f"ap-{ids[tag]}", True)
+            for _ in range(100):
+                await asyncio.sleep(0.05)
+                if not app.pending_approvals and t.done():
+                    break
+            try:
+                await t
+            except Exception:            # noqa: BLE001
+                pass
+        await ask("first", "rm -rf /tmp/a")
+        await ask("second", "rm -rf /tmp/b")
+    run(asyncio.wait_for(go(), timeout=30))
+    assert ids["second"] != ids["first"], (
+        "the second card inherited the first card's id: "
+        f"{ids['first']} then {ids['second']}")
     srv.stop()

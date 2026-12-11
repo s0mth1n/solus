@@ -539,8 +539,12 @@ def test_second_gate_on_the_same_task_gets_its_own_card(tmp_path):
         await asyncio.sleep(0.05)
         assert len(a.pending_approvals) == 2        # nothing overwritten
         ids = sorted(a.pending_approvals)
-        for i in ids:
-            a.pending_approvals[i]["granted"] = (i == 7)
+        # EACH CARD HAS ITS OWN ID, and it is not the task id (main 12-11):
+        # a card's identity is allocated at creation, so this grants the
+        # second one by its own id rather than by the number 7.
+        assert len(set(ids)) == 2 and 7 not in ids, ids
+        for n, i in enumerate(ids):
+            a.pending_approvals[i]["granted"] = (n == 1)
             a.pending_approvals[i]["event"].set()
         return await t1, await t2
     assert sorted(run(go())) == [False, True]
@@ -558,7 +562,9 @@ def test_cancelled_approval_closes_card_and_frees_the_slot(tmp_path):
     async def go():
         t = asyncio.create_task(a._ask_approval(7, "echo hi", ""))
         await asyncio.sleep(0.05)
-        assert 7 in a.pending_approvals
+        # the card is keyed by its own id and NAMES the task it gates
+        assert len(a.pending_approvals) == 1
+        assert list(a.pending_approvals.values())[0]["task"] == 7
         t.cancel()
         try:
             await t

@@ -140,7 +140,8 @@ def test_deny_blocks_command_and_task_still_ends(tmp_path):
         assert await _until(
             lambda: any("Okay to run this" in t for t in _texts(app)))
         tid = app.store.tasks()[0]["id"]
-        await app.handle({"callback_id": "c", "data": f"deny:{tid}",
+        await app.handle({"callback_id": "c",
+                          "data": f"deny:{next(iter(app.pending_approvals))}",
                           "message_id": 50})
         assert await _until(
             lambda: app.store.tasks()[0]["status"] != "running")
@@ -312,7 +313,9 @@ def test_two_risky_calls_in_one_step_both_get_asked(tmp_path):
                 if tasks[0]["status"] != "running":
                     break
                 if any("Okay to run this" in t for t in _texts(app)):
-                    await app.handle({"callback_id": "c", "data": f"deny:{tid}",
+                    # THE TAP CARRIES THE CARD'S OWN ID (main 12-11)
+                    await app.handle({"callback_id": "c",
+                                      "data": f"deny:{next(iter(app.pending_approvals))}",
                                       "message_id": 70})
             await asyncio.sleep(0.05)
         assert app.store.tasks()[0]["status"] != "running", \

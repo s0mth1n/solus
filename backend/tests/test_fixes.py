@@ -5342,9 +5342,12 @@ def test_app_approval_answers_the_gate(tmp_path):
         await asyncio.sleep(0.1)
         ev = [e for e in app.appapi.events_since(0)
               if e["type"] == "approval"]
-        assert ev and ev[0]["approval"]["id"] == "ap-7"
+        # THE CARD'S OWN ID, read from the card (main 12-11): it is
+        # allocated at creation, not derived from the task id.
+        assert ev and ev[0]["approval"]["id"].startswith("ap-")
+        _cid = ev[0]["approval"]["id"]
         assert "#" not in ev[0]["text"]
-        assert app._app_approval("ap-7", True)
+        assert app._app_approval(_cid, True)
         assert await t is True
         assert not app._app_approval("ap-99", True)    # unknown id
     run(go())
@@ -19569,4 +19572,109 @@ def test_a_start_ack_never_lands_after_the_result(tmp_path):
     assert [l for l in lines2 if "started a task" in l], (
         "a start ack while the work is running is true and was dropped: "
         + repr(lines2))
+    srv2.stop()
+
+
+def test_a_parked_card_can_be_answered_by_another_app_over_the_same_store(
+        tmp_path):
+    """THE RECONNECT SHAPE (main 12-11), and the live defect it comes from.
+
+    Live 12-11: the verifier asked for a shell command, saw the card, and
+    every route to saying yes was dead - GET /v1/approval/pending returned
+    [] for the full 100s the card was on screen, POST /v1/approval answered
+    404 "unknown approval", and "yes" in chat did nothing. Cause, measured:
+    the worker child registers its own AppAPI, so the card was parked in
+    the CHILD's pending_approvals while the app talked to the parent.
+
+    So the pin is not "the dict has an entry": it is that a SECOND app
+    object over the same store - which is what a restart is, and what the
+    worker child already is - can list the card and answer it, and that the
+    object which asked wakes with the answer."""
+    appA, srvA = make_app(tmp_path, [{"content": "ok"}])
+    appB, srvB = make_app(tmp_path, [{"content": "ok"}])
+    out = {}
+
+    async def go():
+        async def asker():
+            try:
+                out["granted"] = await appA._ask_approval(
+                    7, "rm -rf /home/sandbox/cap/scratch-old", "",
+                    label="Task")
+            except Exception as e:              # noqa: BLE001
+                out["err"] = f"{type(e).__name__}: {e}"
+        t = asyncio.ensure_future(asker())
+        for _ in range(60):
+            await asyncio.sleep(0.1)
+            if appB.approvals_pending():
+                break
+        pending = appB.approvals_pending()
+        assert len(pending) == 1, pending
+        _cid = out["cid"] = pending[0]["id"]
+        assert _cid.startswith("ap-"), pending
+        assert "scratch-old" in pending[0]["text"], pending[0]
+        # the answer comes from the other object, as a reconnected app would
+        assert appB._app_approval(_cid, True, "once") == {"choice": "once"}
+        for _ in range(60):
+            await asyncio.sleep(0.1)
+            if t.done():
+                break
+        assert t.done(), "the asking object never woke"
+    run(asyncio.wait_for(go(), timeout=30))
+    assert out.get("granted") is True, out
+    assert appA.store.approval_get(out["cid"])["status"] == "approved"
+    assert appB.approvals_pending() == []
+    srvA.stop()
+    srvB.stop()
+
+
+def test_the_front_never_offers_work_it_already_started(tmp_path):
+    """live 12-11, with a card on screen: he said "yes" and got "Got it. If
+    you want the folder deleted, I can set up a delegated task to run it, just
+    say the word and it'll be on its way." - an offer to start the task whose
+    approval card was still up.
+
+    Keyed on the open card, not on this turn's message: the task's own row
+    belongs to the EARLIER message, and his "yes" arrives as a new one, so a
+    check on the reply's own message would never fire in the live shape. And
+    not on the words either - the sentence is the model's.
+
+    Second half: with no card open, the same offer is true and must reach him.
+    """
+    offer = ("Got it. If you want the folder deleted, I can set up a "
+             "delegated task to run it, just say the word and it'll be on "
+             "its way.")
+    # (a) a card is open: the offer is false
+    appA, srvA = make_app(tmp_path / "a", [{"content": "ok"}])
+    appB, srvB = make_app(tmp_path / "a", [{"content": offer}])
+    out = {}
+
+    async def park():
+        async def asker():
+            out["granted"] = await appA._ask_approval(
+                7, "rm -rf /home/sandbox/cap/scratch-old", "", label="Task")
+        t = asyncio.ensure_future(asker())
+        for _ in range(60):
+            await asyncio.sleep(0.05)
+            if appA.store.approval_pending():
+                break
+        await appB.handle({"text": "yes", "message_id": 2})
+        await asyncio.sleep(0.3)
+        appB.store.approval_answer(
+            next(iter(appA.store.approval_pending()))["id"], False, "deny")
+        for _ in range(40):
+            await asyncio.sleep(0.05)
+            if t.done():
+                break
+    run(asyncio.wait_for(park(), timeout=30))
+    texts = [str(b) for k, b in appB.tg.sent if k == "text"]
+    assert not [t for t in texts if "set up a delegated task" in t], texts
+    srvA.stop()
+    srvB.stop()
+
+    # (b) no card open: the same offer goes out
+    app2, srv2 = make_app(tmp_path / "b", [{"content": offer}])
+    run(app2.handle({"text": "how would you delete that folder",
+                     "message_id": 1}))
+    texts2 = [str(b) for k, b in app2.tg.sent if k == "text"]
+    assert [t for t in texts2 if "set up a delegated task" in t], texts2
     srv2.stop()

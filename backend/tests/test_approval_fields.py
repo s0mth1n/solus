@@ -43,6 +43,26 @@ def card_of(a):
     return [kw["approval"] for t, kw in a.emitted if t == "approval"][0]
 
 
+def card_id(a, tid):
+    """THE LIVE CARD'S ID, read from the card (main 12-11).
+
+    A card's id is allocated at creation and is not the task id, so a test
+    that writes "ap-3" is naming the allocator's old scheme rather than the
+    card in front of it."""
+    for k, v in a.pending_approvals.items():
+        if int(v.get("task") or 0) == int(tid):
+            return f"ap-{k}"
+    raise AssertionError(f"no live card for task {tid}")
+
+
+def tap(a, tid, always=False):
+    """Callback data for the live card on a task, in the wire format the app
+    sends: `ap:<card id>`, plus `:always` for the permanent choice. The card
+    id is the card's own, so this reads it rather than deriving it."""
+    return (card_id(a, tid).replace("ap-", "ap:", 1)
+            + (":always" if always else ""))
+
+
 def resolved(a):
     return [kw["approval"] for t, kw in a.emitted
             if t == "approval_resolved"]
@@ -61,14 +81,14 @@ def test_card_fields_with_and_without_an_action_key(tmp_path):
     async def go():
         t = await ask(a)
         c1 = card_of(a)
-        a._app_approval("ap-3", False)
+        a._app_approval(card_id(a, 3), False)
         await t
         a.emitted.clear()
         t = await ask(a, tid=4, key="", kind="mcp",
                       extra={"host": "api.example", "path": "/x",
                              "access": "write"})
         c2 = card_of(a)
-        a._app_approval("ap-4", False)
+        a._app_approval(card_id(a, 4), False)
         await t
         return c1, c2
     c1, c2 = run(go())
@@ -85,7 +105,7 @@ def test_choice_session_allows_that_key_until_restart(tmp_path):
 
     async def go():
         t = await ask(a)
-        r = a._app_approval("ap-3", True, choice="session")
+        r = a._app_approval(card_id(a, 3), True, choice="session")
         return r, await t
     r, granted = run(go())
     assert r == {"choice": "session"} and granted is True
@@ -98,7 +118,7 @@ def test_choice_always_persists_the_rule(tmp_path):
 
     async def go():
         t = await ask(a)
-        a._app_approval("ap-3", True, choice="always")
+        a._app_approval(card_id(a, 3), True, choice="always")
         return await t
     assert run(go()) is True
     assert a.store.rule_allows("shell:git push")
@@ -109,7 +129,7 @@ def test_session_and_always_fall_back_to_once_without_a_key(tmp_path):
 
     async def go():
         t = await ask(a, key="")
-        r = a._app_approval("ap-3", True, choice="always")
+        r = a._app_approval(card_id(a, 3), True, choice="always")
         await t
         return r
     assert run(go()) == {"choice": "once"}
@@ -129,7 +149,7 @@ def test_deny_reason_reaches_the_worker_and_the_event(tmp_path):
     async def go():
         t = asyncio.create_task(a._worker_tool_inner(call, ctx, 9))
         await asyncio.sleep(0.05)
-        a._app_approval("ap-9", False, reason="not on main, use a branch")
+        a._app_approval(card_id(a, 9), False, reason="not on main, use a branch")
         return await t
     out = run(go())
     assert out.startswith("denied") and "use a branch" in out
@@ -143,7 +163,7 @@ def test_decision_no_wins_over_a_grant_choice(tmp_path):
 
     async def go():
         t = await ask(a)
-        r = a._app_approval("ap-3", False, choice="always")
+        r = a._app_approval(card_id(a, 3), False, choice="always")
         return r, await t
     r, granted = run(go())
     assert r == {"choice": "deny"} and granted is False
@@ -155,7 +175,7 @@ def test_resolved_event_on_answer_timeout_and_cancel(tmp_path):
 
     async def go():
         t = await ask(a)
-        a._app_approval("ap-3", True)
+        a._app_approval(card_id(a, 3), True)
         await t
         real = asyncio.wait_for
 
@@ -173,9 +193,14 @@ def test_resolved_event_on_answer_timeout_and_cancel(tmp_path):
         except asyncio.CancelledError:
             pass
     run(go())
-    assert [(r["id"], r["status"]) for r in resolved(a)] == [
-        ("ap-3", "approved"), ("ap-4", "timeout"), ("ap-5", "cancelled")]
-    assert resolved(a)[0]["choice"] == "once"
+    # THE STATUSES IN ORDER, and three DIFFERENT ids - the id values are the
+    # allocator's business (main 12-11: a test that asserts "ap-3" is naming
+    # the old scheme, not the card).
+    _res = resolved(a)
+    assert [r["status"] for r in _res] == ["approved", "timeout",
+                                           "cancelled"], _res
+    assert len({r["id"] for r in _res}) == 3, _res
+    assert _res[0]["choice"] == "once"
 
 
 def test_pending_lists_open_cards_with_all_fields(tmp_path):
@@ -184,18 +209,21 @@ def test_pending_lists_open_cards_with_all_fields(tmp_path):
     async def go():
         t = await ask(a)
         rows = a.approvals_pending()
-        a._app_approval("ap-3", True)
+        a._app_approval(card_id(a, 3), True)
         await t
         return rows, a.approvals_pending()
     rows, after = run(go())
     (row,) = rows
-    assert row["id"] == "ap-3" and "git push origin main" in row["text"]
+    assert row["id"] and "git push origin main" in row["text"]
     assert row["choices"][-1] == "deny" and row["kind"] == "command"
     assert after == []
 
 
 def test_unknown_callback_closes_a_stale_card(tmp_path):
     a = agent(tmp_path)
+    # AN ID WE NEVER ISSUED (main 12-11): not derived from a card, because
+    # there is no card - this is the unknown-id path, and it must close
+    # nothing.
     run(a._callback({"data": "ap:424242", "callback_id": "c",
                      "message_id": 77}))
     assert a.cbs == ["Not waiting"] and a.edits[0][0] == 77
@@ -209,9 +237,12 @@ def test_cancel_after_card_sent_leaves_a_safe_stale_tap(tmp_path):
             await asyncio.sleep(30)        # delivered, id never returned
     a.tg = TG()
 
+    ids = {}
+
     async def go():
         t = asyncio.create_task(a._ask_request("schedule: x"))
         await asyncio.sleep(0.05)
+        ids["orphan"] = next(iter(a.pending_approvals))
         t.cancel()
         try:
             await t
@@ -227,7 +258,7 @@ def test_cancel_after_card_sent_leaves_a_safe_stale_tap(tmp_path):
         async def edit_message(self, mid, text, **kw):
             a.edits.append((mid, text))
     a.tg = TG2()
-    run(a._callback({"data": "ap:1000000001", "callback_id": "c",
+    run(a._callback({"data": f"ap:{ids['orphan']}", "callback_id": "c",
                      "message_id": 5}))
     assert a.cbs == ["Not waiting"]
     assert [r["status"] for r in resolved(a)] == ["cancelled"]
@@ -294,9 +325,10 @@ def test_first_answer_is_final_telegram_then_app(tmp_path):
 
     async def go():
         t = await ask(a)
-        await a._callback({"data": "ap:3", "callback_id": "c",
-                           "message_id": 1})
-        r = a._app_approval("ap-3", False, reason="late")
+        _cid = card_id(a, 3)          # captured: after the first answer
+        await a._callback({"data": _cid.replace("ap-", "ap:", 1),
+                           "callback_id": "c", "message_id": 1})
+        r = a._app_approval(_cid, False, reason="late")
         return r, await t
     r, granted = run(go())
     assert r == "answered" and granted is True
@@ -310,14 +342,15 @@ def test_double_tap_and_app_deny_then_always(tmp_path):
 
     async def go():
         t = await ask(a)
-        await a._callback({"data": "ap:3:always", "callback_id": "c",
+        await a._callback({"data": tap(a, 3, True), "callback_id": "c",
                            "message_id": 1})
-        await a._callback({"data": "ap:3:always", "callback_id": "c",
+        await a._callback({"data": tap(a, 3, True), "callback_id": "c",
                            "message_id": 1})
         await t
         t = await ask(a, tid=4)
-        r1 = a._app_approval("ap-4", False)
-        r2 = a._app_approval("ap-4", True, choice="always")
+        _cid = card_id(a, 4)          # capture it: the second call has no
+        r1 = a._app_approval(_cid, False)      # live card to look up
+        r2 = a._app_approval(_cid, True, choice="always")
         return r1, r2, await t
     r1, r2, granted = run(go())
     assert "Already answered" in a.cbs
@@ -332,8 +365,8 @@ def test_deny_via_app_after_app_approve_does_not_flip(tmp_path):
 
     async def go():
         t = await ask(a)
-        a._app_approval("ap-3", True, choice="session")
-        assert a._app_approval("ap-3", False) == "answered"
+        a._app_approval(card_id(a, 3), True, choice="session")
+        assert a._app_approval(card_id(a, 3), False) == "answered"
         return await t
     assert run(go()) is True
 
@@ -357,7 +390,7 @@ def test_deny_reason_is_cleared_for_non_shell_callers(tmp_path):
 
     async def go():
         t = await ask(a, key="", kind="browser")
-        a._app_approval("ap-3", False, reason="no thanks")
+        a._app_approval(card_id(a, 3), False, reason="no thanks")
         await t
         assert "Owner's reason: no thanks" in a._deny_why(3)
         assert a._deny_why(3) == ""             # popped once
@@ -417,7 +450,7 @@ def test_pending_hides_an_answered_card_before_the_waiter_pops(tmp_path):
 
     async def go():
         t = await ask(a)
-        a._app_approval("ap-3", True)         # answered, waiter not run yet
+        a._app_approval(card_id(a, 3), True)         # answered, waiter not run yet
         rows = a.approvals_pending()
         await t
         return rows
@@ -439,7 +472,7 @@ def test_session_allow_never_covers_a_force_push(tmp_path):
         t = asyncio.create_task(a._worker_tool_inner(call, ctx, 9))
         await asyncio.sleep(0.05)
         asked = bool(a.pending_approvals)       # the gate still asked
-        a._app_approval("ap-9", False)
+        a._app_approval(card_id(a, 9), False)
         return asked, await t
     asked, out = run(go())
     assert asked and out.startswith("denied")

@@ -427,6 +427,16 @@ CREATE TABLE IF NOT EXISTS search_cache (
     ts REAL,
     body TEXT
 );
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY,                 -- ap-<task id>
+  task INTEGER,
+  card TEXT NOT NULL,                  -- the card as the app renders it
+  status TEXT NOT NULL DEFAULT 'pending',  -- pending|approved|denied|timeout|cancelled|superseded
+  choice TEXT,                         -- once|session|always|deny
+  reason TEXT,
+  created REAL NOT NULL,
+  answered REAL
+);
 """
 
 
@@ -4359,6 +4369,66 @@ class Store:
         self.db.execute(
             "UPDATE tasks SET result=?, result_kind=? WHERE id=?",
             (result, result_kind, task_id))
+        self.db.commit()
+
+    # -- approvals: one row per card, so the card outlives the process that
+    # asked for it (live 12-11: a worker child parked the card in its own
+    # dict and the app's endpoint, on another object over this same store,
+    # listed nothing and answered 404).
+
+    def approval_open(self, aid: str, task: int, card: dict) -> None:
+        self.db.execute(
+            "INSERT INTO approvals(id, task, card, status, created) "
+            "VALUES(?,?,?,'pending',?) ON CONFLICT(id) DO UPDATE SET "
+            # A REUSED ID IS A NEW CARD. Task ids are reused across runs, so
+            # a row left 'approved' would hand the next ask its own answer
+            # before the owner said anything (gate 12-11: the eval harness's
+            # shell_risk_tiers ran "git push --force" before the answer).
+            "task=excluded.task, card=excluded.card, status='pending', "
+            "choice=NULL, reason=NULL, answered=NULL, created=excluded.created",
+            (str(aid), int(task or 0), json.dumps(card or {}), time.time()))
+        self.db.commit()
+
+    def approval_get(self, aid: str):
+        r = self.db.execute("SELECT * FROM approvals WHERE id=?",
+                            (str(aid),)).fetchone()
+        return dict(r) if r else None
+
+    def approval_pending(self) -> list:
+        rows = self.db.execute(
+            "SELECT * FROM approvals WHERE status='pending' ORDER BY id"
+        ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                card = json.loads(r["card"])
+            except Exception:
+                continue
+            card["status"] = "pending"
+            out.append(card)
+        return out
+
+    def approval_answer(self, aid: str, granted: bool,
+                        choice: str | None = None,
+                        reason: str | None = None) -> bool:
+        """Answer a card by id. True when this call decided it; False when
+        it was already answered or does not exist (first answer is final)."""
+        row = self.approval_get(aid)
+        if not row or row["status"] != "pending":
+            return False
+        status = "approved" if granted else "denied"
+        self.db.execute(
+            "UPDATE approvals SET status=?, choice=?, reason=?, answered=? "
+            "WHERE id=? AND status='pending'",
+            (status, choice, (reason or None), time.time(), str(aid)))
+        self.db.commit()
+        return True
+
+    def approval_close(self, aid: str, status: str) -> None:
+        self.db.execute(
+            "UPDATE approvals SET status=?, answered=? "
+            "WHERE id=? AND status='pending'",
+            (status, time.time(), str(aid)))
         self.db.commit()
 
     def task_mark_delivered(self, task_id: int,

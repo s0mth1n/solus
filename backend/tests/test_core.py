@@ -441,10 +441,11 @@ def test_approval_flow(tmp_path):
             await asyncio.sleep(0.05)
         else:
             raise AssertionError(f"no approval ask: {app.tg.sent}")
-        tid = app.store.tasks()[0]["id"]
-        # owner taps the "Always" inline button
+        # owner taps the "Always" inline button: THE BUTTON CARRIES THE
+        # CARD'S OWN ID, not the task id (main 12-11)
+        _cid = next(iter(app.pending_approvals))
         await app.handle({"callback_id": "cb1",
-                          "data": f"ap:{tid}:always", "message_id": 99})
+                          "data": f"ap:{_cid}:always", "message_id": 99})
         for _ in range(400):
             if app.store.tasks()[0]["status"] != "running":
                 break

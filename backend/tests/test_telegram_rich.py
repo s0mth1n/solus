@@ -313,14 +313,17 @@ def test_approval_shows_full_command_and_grants():
         t = asyncio.create_task(
             a._ask_approval(3, "rm -rf build dir", "shell:rm"))
         await asyncio.sleep(0.05)
-        pend = a.pending_approvals[3]
+        pend = next(iter(a.pending_approvals.values()))
         pend["granted"] = True
         pend["event"].set()
         return await t
     assert run(go()) is True
     text, buttons = sent[0]
     assert "rm -rf build dir" in text          # never a truncated head
-    assert any(b[1] == "ap:3:always" for b in buttons)
+    # the button carries THE CARD'S OWN ID, in the wire format (main 12-11):
+    # an id is allocated at creation, so "ap:3" was naming the old scheme
+    assert any(b[1].startswith("ap:") and b[1].endswith(":always")
+               for b in buttons), buttons
 
 
 def test_album_failure_message_names_every_file(tmp_path):
@@ -365,8 +368,8 @@ def test_approval_card_is_raw_and_labelled_exact(tmp_path):
     async def go():
         t = asyncio.create_task(a._ask_approval(4, cmd, ""))
         await asyncio.sleep(0.05)
-        a.pending_approvals[4]["granted"] = False
-        a.pending_approvals[4]["event"].set()
+        next(iter(a.pending_approvals.values()))["granted"] = False
+        next(iter(a.pending_approvals.values()))["event"].set()
         return await t
     run(go())
     (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
@@ -396,8 +399,8 @@ def test_approval_card_quotes_a_fence_spoofing_command(tmp_path):
     async def go():
         t = asyncio.create_task(a._ask_approval(6, cmd, ""))
         await asyncio.sleep(0.05)
-        a.pending_approvals[6]["granted"] = True
-        a.pending_approvals[6]["event"].set()
+        next(iter(a.pending_approvals.values()))["granted"] = True
+        next(iter(a.pending_approvals.values()))["event"].set()
         return await t
     assert run(go()) is True
     (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
@@ -421,8 +424,8 @@ def test_3899_char_command_arrives_in_one_message_with_buttons():
     async def go():
         t = asyncio.create_task(a._ask_approval(5, cmd, ""))
         await asyncio.sleep(0.05)
-        a.pending_approvals[5]["granted"] = True
-        a.pending_approvals[5]["event"].set()
+        next(iter(a.pending_approvals.values()))["granted"] = True
+        next(iter(a.pending_approvals.values()))["event"].set()
         return await t
     assert len(cmd) == 3899 and run(go()) is True
     payloads = [kw["json"] for m, kw in calls if m == "sendMessage"]
