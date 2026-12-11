@@ -6019,6 +6019,75 @@ class Solus:
                    ok=bool((out or {}).get("ok")))
         return bool(gone)
 
+    async def _drain_pending(self) -> None:
+        """Retry the extractions that were abandoned. One at a time, and the
+        queue only loses an item once its extraction has landed: emptying it
+        first lost the whole backlog when a turn was abandoned mid-drain."""
+        try:
+            pend = json.loads(self.store.kv_get(
+                "auto_remember_pending", "[]") or "[]")
+        except ValueError:
+            pend = []
+        if not pend or getattr(self, "_ar_draining", False):
+            return
+        self._ar_draining = True
+        try:
+            for p in pend[-20:]:
+                self._ar_failed = False
+                try:
+                    await self._auto_remember(p.get("text", ""),
+                                              p.get("msg_id"))
+                except Exception:
+                    # keep it: the next drain tries again, and the trace says
+                    # so rather than the item vanishing
+                    self.trace("memory_drain_item_failed",
+                               text=(p.get("text") or "")[:60])
+                    continue
+                if getattr(self, "_ar_failed", False):
+                    # the extraction reported its own failure and returned:
+                    # the item stays queued for the next attempt
+                    self.trace("memory_drain_item_failed",
+                               text=(p.get("text") or "")[:60],
+                               reported=True)
+                    continue
+                try:
+                    left = json.loads(self.store.kv_get(
+                        "auto_remember_pending", "[]") or "[]")
+                except ValueError:
+                    left = []
+                left = [x for x in left if x.get("text") != p.get("text")]
+                self.store.kv_set("auto_remember_pending",
+                                  json.dumps(left[-20:]))
+                self.trace("memory_drain_item_stored",
+                           text=(p.get("text") or "")[:60])
+        finally:
+            self._ar_draining = False
+
+    def _arm_pending_drain(self) -> None:
+        """A persisted extraction is retried on a timer, not only when he
+        next writes (REG-639). He says one thing and walks away; that is the
+        case the defect is about."""
+        t = getattr(self, "_pend_drain_task", None)
+        if t is not None and not t.done():
+            return
+        try:
+            self._pend_drain_task = self._spawn(self._drain_pending_later())
+        except Exception:
+            self._pend_drain_task = None
+
+    async def _drain_pending_later(self) -> None:
+        delay = float(getattr(self.cfg, "pending_drain_delay", 60.0) or 0)
+        for attempt in range(6):
+            await asyncio.sleep(delay * (attempt + 1) if delay else 0.05)
+            if not self._pending_len():
+                self.trace("memory_drain_empty", attempts=attempt + 1)
+                return
+            await self._drain_pending()
+            if not self._pending_len():
+                self.trace("memory_drain_done", attempts=attempt + 1)
+                return
+        self.trace("memory_drain_gave_up", left=self._pending_len())
+
     async def _memory_extract(self, text, msg_id, pre_done: bool) -> None:
         """The extraction half of the memory step, spawned and left running
         after the turn. Abandoned work is not lost: an extraction that fails
@@ -6042,6 +6111,9 @@ class Solus:
         # failed and the retry is queued for the next turn
         if self._pending_len() > before:
             self.trace("memory_extract_retried", msg=msg_id)
+            # the queue grew, so something is waiting: the timer is what
+            # retries it when he never writes again (REG-639)
+            self._arm_pending_drain()
         else:
             self.trace("memory_extract_stored", msg=msg_id)
 
@@ -6068,6 +6140,7 @@ class Solus:
         self.store.kv_set("auto_remember_pending", json.dumps(pend[-20:]))
         self.trace("memory_extract_abandoned_persisted", why=why[:60],
                    n=len(pend))
+        self._arm_pending_drain()
 
     async def _auto_remember(self, text: str, msg_id: int | None = None,
                              _pre_done: bool = False) -> None:
@@ -6126,28 +6199,7 @@ class Solus:
             except ValueError:
                 pend = []
             if pend:
-                # one at a time, and the queue only loses an item once its
-                # extraction has landed: emptying it first lost the whole
-                # backlog when a turn was abandoned mid-drain
-                self._ar_draining = True
-                try:
-                    for p in pend[-20:]:
-                        try:
-                            await self._auto_remember(
-                                p.get("text", ""), p.get("msg_id"))
-                        except Exception:
-                            continue
-                        try:
-                            left = json.loads(self.store.kv_get(
-                                "auto_remember_pending", "[]") or "[]")
-                        except ValueError:
-                            left = []
-                        left = [x for x in left
-                                if x.get("text") != p.get("text")]
-                        self.store.kv_set("auto_remember_pending",
-                                          json.dumps(left[-20:]))
-                finally:
-                    self._ar_draining = False
+                await self._drain_pending()
         try:
             out = None
             for attempt in range(2):
@@ -6264,6 +6316,10 @@ class Solus:
                                 "fact", _one, _self_id)
         except Exception as e:
             self.trace("auto_remember_error", error=str(e)[:120])
+            # the drain has to know this item did not land: without the flag
+            # a failure that returned normally looked like a success and the
+            # item was dropped from the queue (REG-639)
+            self._ar_failed = True
             if not getattr(self, "_ar_draining", False):
                 try:
                     pend = json.loads(self.store.kv_get(

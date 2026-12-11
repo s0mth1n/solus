@@ -6822,6 +6822,73 @@ def test_a_superseded_reminder_that_is_not_reasked_is_not_silent(tmp_path):
     srv.stop()
 
 
+def test_a_reminder_he_was_told_about_exists(tmp_path):
+    """REG-641: "remind me tomorrow at 7am to call the bank" answered "Got
+    it. You'll be reminded tomorrow at 7am to call the bank", left the
+    reminders table empty and filed the ask as a memory fact that can never
+    fire. A reminder he is told about must exist, at his clock, about his
+    object."""
+    script = {"front": [{"content": "Got it. You'll be reminded tomorrow at "
+                                    "7am to call the bank."}],
+              "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = False
+
+    async def go():
+        await app._front_turn("remind me tomorrow at 7am to call the bank",
+                              None, 1)
+    run(asyncio.wait_for(go(), timeout=30))
+    rows = [dict(r) for r in app.store.reminders_due(time.time() + 3 * 86400)]
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    srv.stop()
+    assert rows, "no reminder row: he was told about one that does not exist"
+    assert "call the bank" in rows[0]["text"].lower(), rows
+    from solus.agent import _tz_dt
+    local = _tz_dt(rows[0]["due"], app.cfg.timezone)
+    assert (local.hour, local.minute) == (7, 0), local
+    assert any("Reminder set" in t for t in texts), texts
+    assert not any("call the bank" in t.lower() for t in live), live
+
+
+def test_a_persisted_extraction_is_retried_with_no_next_message(tmp_path):
+    """REG-639, the half that matches how he behaves: he says one thing and
+    walks away. The queue used to drain only on his NEXT message, so a user
+    who never wrote again lost the fact. One message, then nothing, and the
+    row is in the store afterwards."""
+    script = {"front": [{"content": "ok"}], "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    app.cfg.pending_drain_delay = 0.05
+    calls = {"n": 0}
+
+    async def flaky(text, one_thought=False):
+        calls["n"] += 1
+        if calls["n"] <= 2:                 # both in-call attempts fail
+            raise RuntimeError("all providers unavailable, retry in 5s")
+        return {"content": "preference: the owner always takes the window "
+                           "seat on flights"}
+
+    app._auto_remember_call = flaky
+
+    async def go():
+        await app._front_turn("i always take the window seat on flights",
+                              None, 1)
+        for _ in range(60):                 # and he never writes again
+            live = [r["text"] for r in app.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL")]
+            if any("window seat" in t.lower() for t in live):
+                break
+            await asyncio.sleep(0.1)
+    run(asyncio.wait_for(go(), timeout=30))
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    srv.stop()
+    assert calls["n"] >= 3, calls
+    assert any("window seat" in t.lower() for t in live), live
+
+
 def test_a_reminder_is_built_from_this_turns_message_not_the_last(tmp_path):
     """P2 live 12-11, the exact shape: "remind me in 2 minutes to call
     surat", then a minute later "remind me in 2 minutes to stretch". The
