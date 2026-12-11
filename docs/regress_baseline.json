@@ -1,7 +1,6 @@
 {
  "expected_fail": {
-  "tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason": "NOT a box fault - the earlier 'no network (exit 1)' label was wrong: on a sandbox WITH internet it failed differently (timed out waiting for a card), so the label hid the cause. Not yet re-measured on the fake search provider (tests/search_fake.py). Red at this head, unexplained until then.",
-  "tests/test_lost_report.py::test_price_compare_two_sites_delivered": "red, no REG id yet: the script's ask never names a pdf, so the policy 'document only when he names one' delivers the answer as text and the scripted file_done step fails the task; the script needs an ask that names a pdf"
+  "tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason": "ONE scenario left, and it is a real defect: front_created_schedule_needs_approval. Traced 12-11: the front agent's schedule_task CREATED the schedule with no card at all - approvals 0, schedules_all carries 'email the report to my boss' with creator=model, nothing sent to the owner. The other two scenarios in this file now pass (schedule_needs_approval needed the STATUS-nudge turn its script never carried; shell_risk_tiers was asserting a card the app correctly refuses to offer)."
  },
  "known_flaky": {
   "tests/test_core.py::test_empty_completion_fails_over": "capacity: passes alone, fails under -n 4 on a loaded box (green alone 12-11 13:30). Counted as flaky, NOT toward the expected-fail set.",

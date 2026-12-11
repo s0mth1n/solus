@@ -147,9 +147,15 @@ def test_price_compare_two_sites_delivered(tmp_path):
     }
     app, srv = make_app(tmp_path, script)
 
-    run(_drain(app, lambda: any(k == "doc" for k, _ in app.tg.sent)))
+    # The brief names two sites and no document, so "document only when he
+    # names one" refuses the worker's pdf and delivers the answer as text.
+    # That is the policy working, not the report being lost: this test used
+    # to wait for a doc and therefore waited forever (12-11).
+    run(_drain(app, lambda: any("79,900" in t for t in _texts(app))))
     srv.stop()
     texts = _texts(app)
     assert any("79,900" in t and "77,490" in t for t in texts), texts
+    assert not any(k == "doc" for k, _ in app.tg.sent), \
+        "a document was shipped for an ask that named none"
     assert not any(t.strip() == "iPhone 16 price compare, done."
                    for t in texts)

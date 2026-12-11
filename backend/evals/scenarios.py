@@ -126,7 +126,12 @@ async def schedule_needs_approval(env):
             {"tool_calls": [("schedule_task", {
                 "when": "daily 08:00",
                 "text": "send the summary to the team"})]},
-            {"content": "Scheduled."}]}
+            {"content": "Scheduled."},
+            # the STATUS-line nudge asks once more when a report does not
+            # end with it: a deliberate extra turn, and the script has to
+            # carry the answer to it or the harness measures the nudge
+            # instead of the approval (12-11)
+            {"content": "Scheduled. STATUS: DONE"}]}
     app = env.build(script)
     await env.start()
     await _say(env, "set up the morning summary")
@@ -143,8 +148,9 @@ async def schedule_needs_approval(env):
     assert "send the summary" in app.store.schedules()[0]["text"]
     await env.wait_for(
         lambda: app.store.tasks()[0]["status"] != "running", "task end")
-    # the whole script was used: 2 front turns + 2 worker turns, none left
-    assert len(env.srv.requests) == 4, len(env.srv.requests)
+    # the whole script was used: 2 front turns + 3 worker turns (the third
+    # answers the STATUS-line nudge), none left
+    assert len(env.srv.requests) == 5, len(env.srv.requests)
     assert env.srv.script == {"front": [], "worker": []}, env.srv.script
 
 
