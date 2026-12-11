@@ -21404,6 +21404,11 @@ _NARRATION = re.compile(
     r"(?:built|created|generated|produced|prepared|written)"
     r"(?: as an? (?:pdf|document|report))?)[.!]?\s*$", re.I)
 # sentence ends, but not the dot of a list number ("1. file")
+# ONE definition.  This name was defined twice - here with the list guard
+# and again 2,500 lines below without it - and the later one won at import
+# time, so every caller silently got the unguarded split: an inline list
+# came out as "1.\n2026-12-07_...hprof (51.06 MB) 2.\na.pdf ..." because a
+# bare item number read as a sentence end.
 _SENT_SPLIT = re.compile(r"(?<=[.!?])(?<!\b\d\.)(?<!\b\d\d\.)\s+|\n+")
 _INLINE_ITEM = re.compile(r"(?:^|\s)\d{1,2}[.)]\s+\S")
 
@@ -23967,9 +23972,6 @@ def _access_label_from(text: str) -> str | None:
 _FAIL_DONE_CLAIM = re.compile(
     r"(?i)\b(has been created|ready for delivery|is ready to|"
     r"completed successfully|successfully (?:created|generated|saved))\b")
-
-
-_SENT_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
 def _without_claims(text: str) -> str:
