@@ -71,12 +71,19 @@ def _count(stdout: str, word: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+def _deselect() -> list:
+    """Files or node ids the gate must not run, space separated in
+    GATE_DESELECT. A test that hangs cannot be baselined: the baseline
+    records failures, and a run that never finishes records nothing."""
+    return [x for x in os.environ.get("GATE_DESELECT", "").split() if x]
+
+
 def _collect(files: list) -> tuple:
     """The number of tests the selection actually holds, and how it was
     read. Required: zero collected is not clean."""
     r = subprocess.run(
         [sys.executable, "-m", "pytest", *files, "--collect-only", "-q",
-         "-p", "no:cacheprovider"],
+         "-p", "no:cacheprovider", *_deselect()],
         cwd=BACKEND, capture_output=True, text=True)
     out = r.stdout + "\n" + r.stderr
     m = re.search(r"(\d+) tests? collected", out)
@@ -90,8 +97,14 @@ def _collect(files: list) -> tuple:
 def run_suite(shard: str = "") -> dict:
     files = test_files(shard)
     collected, collect_rc = _collect(files)
+    # a test that hangs produces no summary, so a parser that reads
+    # summaries sees nothing: the same silence REG-666 was about. The
+    # timeout turns a hang into a named failure. 180s is well above the
+    # slowest legitimate case here (the fragment chain runs 34-50s).
+    to = os.environ.get("GATE_TIMEOUT", "180")
     cmd = [sys.executable, "-m", "pytest", *files, "-q", *_xdist(),
-           "-p", "no:cacheprovider", "-rf"]
+           "-p", "no:cacheprovider", "-rf", "--timeout", to,
+           "--timeout-method=thread", *_deselect()]
     t0 = time.time()
     r = subprocess.run(cmd, cwd=BACKEND, capture_output=True, text=True)
     elapsed = time.time() - t0
