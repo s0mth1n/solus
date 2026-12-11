@@ -15835,9 +15835,13 @@ class Solus:
                     _load_failure_text(loads[0][0], loads[-1][2]))
                 self._nothing_to_give(ctx, text)
             if status == "done" and not real and tools.weak_only(ctx) \
-                    and not _answer_cites_results(text, ctx) \
                     and not await self._read_before_refusing(
-                        ctx, f"{title} {brief}"):
+                        ctx, f"{title} {brief}") \
+                    and not _answer_cites_results(text, ctx):
+                # the read comes FIRST: whether the answer is supported can
+                # only be judged against a page this run has actually read,
+                # and a title alone is not evidence (test_fixes: an answer
+                # repeating "Solus | Home" over a page about paint shops)
                 # every search came back weak or off-topic and reading the
                 # best hit did not cover the ask: an answer built on it
                 # would be a guess stated as fact
@@ -22689,23 +22693,50 @@ def _answer_cites_results(answer: str, ctx) -> bool:
     alone, so a worker that read two thin hits and answered from them was
     refused unread and the owner got "?" instead of the answer (run10 d2).
     The mark says how the search looked; this says whether the answer was
-    built on anything. A hit's domain, or a word from a hit that the ask
-    never contained, counts as citing it.
+    built on anything. A hit whose page this run actually READ is judged by
+    what the page says: an answer repeating a title over an irrelevant page
+    cites nothing. With no page read, naming the hit's domain is the
+    citation.
     """
     hits = getattr(ctx, "search_hits", None) or []
     a = (answer or "").lower()
     if not hits or len(a.strip()) < 20:
         return False
     asked = " ".join(getattr(ctx, "search_tried", None) or []).lower()
+    words = {w for w in re.findall(r"[a-z][a-z0-9'-]{4,}", a)
+             if w not in asked}
+    if not words:
+        return False
     for h in hits:
-        line = str(h).lower()
-        for m in re.finditer(r"https?://([^/\s)]+)", line):
-            dom = m.group(1)
-            if dom in a or dom.split(".")[0] in a:
+        line = str(h)
+        urls = re.findall(r"https?://[^\s)]+", line)
+        fetched, supported = False, False
+        for u in urls:
+            try:
+                _sha, txt = tools._page_text_get(ctx, u)
+            except Exception:
+                txt = ""
+            if txt:
+                fetched = True
+                page = set(re.findall(r"[a-z][a-z0-9'-]{4,}",
+                                      str(txt).lower()))
+                if words & page:
+                    supported = True
+        if fetched:
+            # the page was READ, so its words decide - not its title.  An
+            # answer that only repeats "Solus | Home" while the page says
+            # "this page is about paint shops" cites nothing (test_fixes
+            # ::test_worker_answer_from_weak_search_is_not_delivered)
+            if supported:
                 return True
-        body = re.sub(r"https?://\S+", " ", line)
-        for w in re.findall(r"[a-z][a-z0-9'-]{4,}", body):
-            if w in a and w not in asked:
+            continue
+        for u in urls:
+            dom = re.sub(r"^https?://", "", u).split("/")[0].lower()
+            label = dom.split(".")[0] if dom else ""
+            # naming the source counts only when the ask did not already
+            # name it: an answer that repeats "Solus" for an ask about
+            # solus cites the ask, not the hit (test_fixes 12-11)
+            if label and label not in asked and (dom in a or label in a):
                 return True
     return False
 
