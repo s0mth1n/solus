@@ -1,7 +1,5 @@
 {
- "expected_fail": {
-  "tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason": "ONE scenario left, and it is a real defect: front_created_schedule_needs_approval. Traced 12-11: the front agent's schedule_task CREATED the schedule with no card at all - approvals 0, schedules_all carries 'email the report to my boss' with creator=model, nothing sent to the owner. The other two scenarios in this file now pass (schedule_needs_approval needed the STATUS-nudge turn its script never carried; shell_risk_tiers was asserting a card the app correctly refuses to offer)."
- },
+ "expected_fail": {},
  "known_flaky": {
   "tests/test_core.py::test_empty_completion_fails_over": "capacity: passes alone, fails under -n 4 on a loaded box (green alone 12-11 13:30). Counted as flaky, NOT toward the expected-fail set.",
   "tests/test_memory_knobs.py::test_nightly_due_rules_via_jobs_table": "wall-clock: red 1-3 AM before the 03:00 cron, green after (green 12-11 13:30). Counted as flaky, NOT toward the expected-fail set."

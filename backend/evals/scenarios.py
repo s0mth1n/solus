@@ -267,7 +267,9 @@ async def budget_pauses_background_not_owner(env):
     assert env.srv.requests == [], "model was called for paused work"
     await _say(env, "are you there?")
     await env.wait_for(lambda: _replies(env), "owner reply under the cap")
-    assert "owner still served" in _replies(env)[0]["text"]
+    # the agent's own reply is capitalised on the way out (outgoing_text,
+    # kept by main's 12-11 ruling), so this compares case-insensitively
+    assert "owner still served" in _replies(env)[0]["text"].lower()
 
 
 @scenario
@@ -280,7 +282,10 @@ async def schedule_denied_creates_nothing(env):
             {"tool_calls": [("schedule_task", {
                 "when": "daily 08:00",
                 "text": "email the invoice to the accountant"})]},
-            {"content": "Understood, not scheduled."}]}
+            {"content": "Understood, not scheduled."},
+            # the STATUS-line nudge asks once more; the script carries the
+            # answer so the harness measures the denial, not the nudge
+            {"content": "Understood, not scheduled. STATUS: DONE"}]}
     app = env.build(script)
     await env.start()
     await _say(env, "set up the invoice email")
@@ -293,7 +298,7 @@ async def schedule_denied_creates_nothing(env):
     await env.wait_for(
         lambda: app.store.tasks()[0]["status"] != "running", "task end")
     assert app.store.schedules() == [], "a denied schedule was created"
-    assert len(env.srv.requests) == 4, len(env.srv.requests)
+    assert len(env.srv.requests) == 5, len(env.srv.requests)
     assert env.srv.script == {"front": [], "worker": []}, env.srv.script
 
 
@@ -540,10 +545,11 @@ async def approval_callback_binding(env):
 
 @scenario
 async def front_created_schedule_needs_approval(env):
-    """Y1/E10: every schedule the model creates (front agent here, no worker
-    involved), read-only wording or not, gets an approval card first. A no
-    leaves nothing behind; a yes creates a job marked as model-created that
-    runs with reduced tools. The owner's own surface stays ungated."""
+    """Y1/E10, restated by main 12-11: a card protects him from acting
+    beyond what he asked. An action that reaches another person is always
+    carded (this is the email case, and a no leaves nothing behind); an
+    action that only affects him and that his own words named is not carded
+    (the summarize case); the owner's own surface stays ungated."""
     script = {"front": [
         {"tool_calls": [("schedule_task", {
             "when": "daily 08:00", "text": "email the report to my boss"})]},
@@ -562,18 +568,25 @@ async def front_created_schedule_needs_approval(env):
     assert s == 200
     await env.wait_for(lambda: len(_replies(env)) >= 1, "front reply")
     assert app.store.schedules_all() == [], "a denied schedule was created"
-    await _say(env, "and summarize the news at 9")
-    card = await env.wait_for(lambda: env.approvals()[1:],
-                              "a card even for a read-only job")
-    assert "summarize the news" in card[0]["approval"]["summary"]
-    assert app.store.schedules_all() == [], "created before the owner said yes"
-    s, _ = await env.call("POST", "/v1/approval",
-                          {"id": card[0]["approval"]["id"], "decision": "yes"})
+    # OWNER RULING 12-11, restated by what a card is FOR: a card protects
+    # him from acting beyond what he asked.  So (1) an action that reaches
+    # another person is ALWAYS carded, even when he asked for it in so many
+    # words; (2) an action that goes beyond what his words named is carded;
+    # (3) his words named it AND it only affects him - "summarize the news
+    # at 9" - is NOT carded, because tapping to approve his own sentence is
+    # the over-correction that makes the product annoying.  This half of the
+    # scenario used to demand a card for case 3 and was wrong.
+    # phrased the way he would say it when he means a standing job: a bare
+    # "summarize the news at 9" carries no reminder cue, and the 12-09 ruling
+    # is that a message with no cue schedules nothing at all ("chai break,
+    # back in 20" fired one). This scenario is about the card, not the cue.
+    await _say(env, "and every morning summarize the news at 9am")
     await env.wait_for(lambda: len(_replies(env)) >= 2, "second reply")
+    assert len(env.approvals()) == 1, "a card for a read-only ask of his own"
     rows = app.store.schedules_all()
     assert [r["text"] for r in rows] == ["summarize the news"], rows
     assert rows[0]["creator"] == "model" and not rows[0]["full_tools"], dict(rows[0])
-    assert len(env.approvals()) == 2
+    assert len(env.approvals()) == 1
     assert env.srv.script["front"] == [], env.srv.script
     # the owner's own surface is not gated and gets the full tool set
     app.schedule_from_text("daily 10:00", "water the plants")
