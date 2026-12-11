@@ -5,6 +5,49 @@ sys.path.insert(0, os.path.dirname(__file__))
 import pytest as _pytest
 
 
+_CTXVARS = None
+_CTX_CLEAN = {}
+
+
+def _ctxvars():
+    """Every module-level ContextVar the app reads."""
+    global _CTXVARS
+    if _CTXVARS is None:
+        from solus import agent as A, llm as L, mirror as M, store as S
+        from solus import usage as U
+        _CTXVARS = [A._TURN_HIST, A._LOCK_HELD, A._PARK_CELL, A._TURN_TEXT,
+                    A._TURN_MSG, L.WORKER_PREF, L.WORKER_MODEL, L.WORKER_LEVEL,
+                    L.FRONT_REASONING, L.LIGHT_TURN, M._APP_ORIGIN, S.TURN_GEN,
+                    S.TURN_SEQ, U.CTX]
+        # captured before any test runs, so these are the real defaults
+        for v in _CTXVARS:
+            _CTX_CLEAN[v] = v.get()
+    return _CTXVARS
+
+
+@_pytest.fixture(autouse=True)
+def _no_inherited_context():
+    """No test inherits another test's ambient context.
+
+    A ContextVar set by one test and not reset is inherited by whatever runs
+    next in the same xdist worker. That is how worker_w3's park test passed
+    here and returned "error: his message ... in your reply" on the verifier's
+    box: the object-grounding guard read _TURN_TEXT, and the value came from
+    a neighbour (12-11). The same mechanism is the state-leak REG: three
+    test_core tests failed in 0.58s and were gone half an hour later.
+
+    A test that needs a value states it; nothing carries over.
+    """
+    vars_ = _ctxvars()
+    toks = [(v, v.set(_CTX_CLEAN[v])) for v in vars_]
+    yield
+    for v, t in reversed(toks):
+        try:
+            v.reset(t)
+        except Exception:
+            pass
+
+
 @_pytest.fixture(autouse=True)
 def _restore_tool_impls():
     """Some tests stub tools._IMPLS entries; never let that leak."""
