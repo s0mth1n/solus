@@ -190,3 +190,46 @@ Pins: `test_a_slow_extraction_does_not_hold_the_turn`,
 `test_a_superseded_reminder_that_is_not_reasked_is_not_silent`,
 `test_a_correction_retires_the_row_on_live_message_ids`,
 `test_turn_order_decides_a_supersede_not_the_id`.
+
+## A gate may not report clean on a suite it did not observe (REG-666)
+
+The gate was the instrument every other number depended on, and it could not
+fail. `run_suite` read only stdout, never the return code, parsed only lines
+beginning `FAILED `, and treated an empty failure list as clean. With xdist
+absent, pytest exits 2 on `-n 4 --dist load`, prints nothing parseable, and
+the gate reported "gate clean: no new failures vs the accepted head" in 0.2
+seconds on a head holding 34 real reds.
+
+A run now ends in exactly one of three states - passed, failed, or could not
+observe - and silence is not one of them. It must show that pytest ran to
+completion (exit 0/1 only), that the collection count matches the selection,
+that passed + failed + skipped + errors reconciles against that count, that
+`ERROR ` rows are failures, that stderr carries no error, and that a run was
+not too fast for the number of tests it claims (floor = collected/60).
+
+Two things the gate found while it was being fixed, both worth keeping:
+
+- Counts were read from the whole of stdout, so a nine-test run whose own
+  output contained the string "2951 passed" reconciled against 2952. Counts
+  come from pytest's summary line only. Any future parser in the gate reads a
+  summary line or a structured field, never raw stdout for a number.
+- `--shard i/n` round-robins over a sorted file list, so adding one test file
+  moved six files between shards: shard 2/8 held 228 tests before and 316
+  after, and both counts were right. A shard label means nothing across
+  commits; `--files` takes an explicit list and is what a time-capped runner
+  should use.
+
+Pins: `backend/tests/test_regress_gate.py` (nine cases, all red on the old
+script: the 0.2s exit-2 shape, zero collected, an unreconciled summary,
+ERROR rows, a run too fast to be real, a timed-out budget).
+
+A hang is not the same failure: `--timeout` (GATE_TIMEOUT, default 180s,
+signal method) turns one into a named failure, and `GATE_BUDGET` bounds the
+whole invocation so a gate that hangs still returns a verdict. The thread
+timeout method cannot interrupt a deadlock and must not be used.
+
+REG-667 was withdrawn: the node thought to hang
+(`test_real_cadence_fragments_stitch_one_turn[7]`) legitimately sleeps about
+45 seconds, and the faulthandler stack showed the main thread idle in
+`selectors.select` inside `asyncio.sleep` with no app frame on any thread.
+The instrument was too small, not the evidence ambiguous.
