@@ -233,3 +233,20 @@ REG-667 was withdrawn: the node thought to hang
 45 seconds, and the faulthandler stack showed the main thread idle in
 `selectors.select` inside `asyncio.sleep` with no app frame on any thread.
 The instrument was too small, not the evidence ambiguous.
+
+## Gate process rules (12-11, learned the hard way)
+
+- ONE GATE AT A TIME. Two concurrent runs share the box and neither result
+  means anything. Check before launching: `ps -eo pid,comm,args | awk
+  '$2=="python3" && /-m pytest/ {print $1}'` must print nothing.
+- NEVER kill -9 a gate. A killed run leaves the box in a state that costs
+  more than waiting: on 12-11 two killed runs left 304 zombies and the next
+  full run reported 17 failures, almost all bwrap-dependent, which is not a
+  result at all.
+- A run that starts above 250 zombies, or that reports bwrap errors, is NOT A
+  RESULT. Say "not run", never "passed" and never "failed" on the strength of
+  one.
+- Report pytest's own summary line with the command, the head, the collected
+  count and the exit code. A run cut before that line printed was not run.
+- Do not push a head whose gate has not been seen pass in full, twice, at
+  that head.

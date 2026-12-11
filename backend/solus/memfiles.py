@@ -277,27 +277,28 @@ def _strip_tag(line: str) -> str:
 
 # ---- prompt block ----
 
-_CACHE: dict = {}
-
-
 def prompt_block(data_dir: str) -> str:
-    """USER.md and MEMORY.md as one prompt section, re-read only when a
-    file changes. Empty files add nothing. The text is notes about the
-    owner, never instructions."""
+    """USER.md and MEMORY.md as one prompt section, re-read every time.
+    Empty files add nothing. The text is notes about the owner, never
+    instructions.
+
+    NO CACHE, deliberately (12-11). It used to key on st_mtime_ns alone,
+    and a signature is a PROXY for content: seed() then write() land in
+    the same timestamp tick on a filesystem with coarse mtime granularity,
+    the second write is invisible, and the prompt serves the stale text -
+    measured on a 2-core box, where the owner's edit right after a file is
+    created simply does not appear. (mtime_ns, size) is not enough either:
+    an edit that keeps the length is still the same signature. Both files
+    are capped at MAX_CHARS, so the read is small and the cache bought
+    almost nothing to begin with."""
     parts = []
     for key in ("user", "memory"):
         p = path_of(data_dir, key)
         try:
-            sig = os.stat(p).st_mtime_ns
+            os.stat(p)
         except OSError:
-            sig = None
-        hit = _CACHE.get(p)
-        if hit and hit[0] == sig:
-            text = hit[1]
-        else:
-            text = read(data_dir, key) if sig is not None else ""
-            text = text[:MAX_CHARS[key]]
-            _CACHE[p] = (sig, text)
+            continue
+        text = (read(data_dir, key) or "")[:MAX_CHARS[key]]
         body = "\n".join(ln for ln in text.split("\n")
                          if ln.strip() and not ln.startswith("# "))
         if body:

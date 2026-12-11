@@ -91,6 +91,26 @@ def test_prompt_block_sees_edits_and_ignores_empty_starters(tmp_path):
     assert M.prompt_block(d) == ""
 
 
+def test_prompt_block_sees_an_edit_that_keeps_the_same_mtime(tmp_path):
+    """THE PIN for the cache that was removed on 12-11 (main's box found
+    it: seed() then write() land in the same timestamp tick there, so the
+    prompt served the stale text). Forcing the mtime back makes the same
+    collision happen on any filesystem, so this fails on the old head
+    everywhere instead of only on a box with coarse mtime granularity."""
+    d = str(tmp_path)
+    M.seed(d)
+    assert M.prompt_block(d) == ""
+    p = M.path_of(d, "memory")
+    before = os.stat(p).st_mtime_ns
+    M.write(d, "memory", "# Durable notes\n- likes tea")
+    os.utime(p, ns=(before, before))     # same tick, as a coarse fs does
+    assert "likes tea" in M.prompt_block(d)
+    # and an edit that keeps the LENGTH is a new signature too
+    M.write(d, "memory", "# Durable notes\n- likes cof")
+    os.utime(p, ns=(before, before))
+    assert "likes cof" in M.prompt_block(d)
+
+
 def test_agent_edit_add_replace_remove_and_trust_tag(env):
     d, st = env
     assert M.agent_edit(d, st, "user", "add", "lives in Pune") == "added"

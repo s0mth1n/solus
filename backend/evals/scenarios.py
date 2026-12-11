@@ -2,7 +2,9 @@
 fail and Skip to skip."""
 import asyncio
 import json
+import os
 import re
+import time
 
 from solus import curator, skillimport
 from solus.phone import PhoneTools
@@ -581,9 +583,77 @@ async def front_created_schedule_needs_approval(env):
     # is that a message with no cue schedules nothing at all ("chai break,
     # back in 20" fired one). This scenario is about the card, not the cue.
     await _say(env, "and every morning summarize the news at 9am")
+    # ASSERT TURNS, NOT REPLY TEXT (main 12-11).  A reply count is satisfied
+    # by a queued notice ("Queued: ... Running: ...") - a reply the second
+    # message never got a turn for - so the rows assertion used to race the
+    # very turn it was waiting on.  Both messages must reach the model, and
+    # the second one's own text must be what reached it.
     await env.wait_for(lambda: len(_replies(env)) >= 2, "second reply")
+
+    def _paths_now():
+        out = {}
+        try:
+            with open(app._log_path) as fh:
+                for ln in fh:
+                    try:
+                        e = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if e.get("event") == "turn_path":
+                        out[(e.get("text") or "")[:200]] = (
+                            e.get("path"), e.get("lane"))
+        except OSError:
+            pass
+        return out
+
+    def _turned(what):
+        # substring, not prefix: a merged or labelled burst carries the
+        # message text inside a longer item, and a prefix match called
+        # that "never got a turn" when the turn had run (12-11)
+        return [v for k, v in _paths_now().items() if what in k]
+
+    # WAIT FOR BOTH TURNS TO END before asserting anything about them: a
+    # turn writes its schedule row DURING the turn and its turn_path marker
+    # at the END, so under load the row can exist while the marker has not
+    # been written yet - that read was the difference between 3 clean runs
+    # and 3 failures on a loaded box (12-11).
+    await env.wait_for(
+        lambda: len([e for e in env.events()
+                     if e.get("type") == "turn_end"]) >= 2,
+        "both turns", timeout=60.0)
     assert len(env.approvals()) == 1, "a card for a read-only ask of his own"
     rows = app.store.schedules_all()
+    if [r["text"] for r in rows] != ["summarize the news"]:
+        # CLASSIFY, never guess: a missing row is either a turn that never
+        # came, or a turn that landed after this window closed. The two
+        # mean opposite things and the old detail could not tell them
+        # apart (main 12-11).
+        _t = time.time()
+        _late = None
+        for _ in range(600):
+            if _turned("summarize"):
+                _late = round(time.time() - _t, 1)
+                break
+            await asyncio.sleep(0.05)
+        rows = app.store.schedules_all()
+        raise AssertionError((
+            "ROWS-MISSING",
+            "turn_late" if _late is not None else "NO_TURN",
+            _late, [r["text"] for r in rows], len(env.srv.requests),
+            [(k[:14], v) for k, v in _paths_now().items()]))
+    _p1 = _turned("email my boss")
+    _p2 = _turned("summarize")
+    assert _p1 and _p2, ("TURN-MISSING", _paths_now(),
+                         len(env.srv.requests),
+                         os.path.getsize(app._log_path),
+                         os.path.exists(app._log_path + ".1"))
+    assert _p1[0][0] == "model" and _p2[0][0] == "model", \
+        ("NOT-MODEL", _paths_now())
+    # a turn on the worker lane is still a turn for that message: the
+    # front door marks the front lane, delegate() marks the worker lane,
+    # and a message with neither is the only thing that counts as lost
+    assert _p1[0][1] == "front" and _p2[0][1] in ("front", "worker"), \
+        ("LANE", _paths_now())
     # the gating decision for this scenario, kept in the message: a bare
     # "[]" says a row was absent, not why (main 12-11)
     _tail = [e for e in env.events()
@@ -591,9 +661,29 @@ async def front_created_schedule_needs_approval(env):
     # the tail comes FIRST: the runner caps a failure detail at 600 chars, and
     # a message that puts the interesting events last is truncated exactly
     # where it matters (12-11)
+    # the front door's own trace names the path each message took, so a
+    # failure says WHICH code answered the second message instead of only
+    # that no row exists (the trace is a jsonl file, not the app stream)
+    _tl = []
+    _t0 = time.time()
+    try:
+        with open(app._log_path) as fh:
+            for ln in fh:
+                try:
+                    e = json.loads(ln)
+                except ValueError:
+                    continue
+                if e.get("event") in ("inbound", "turn_path", "chain_hold",
+                                      "flush_enter", "flush_drain",
+                                      "turn_queued_noted"):
+                    _tl.append((round(e["ts"] - _t0, 1),
+                                e["event"][:9],
+                                str(e.get("delay") or e.get("path") or
+                                    e.get("n") or "")))
+    except OSError:
+        _tl = [("no-trace",)]
     assert [r["text"] for r in rows] == ["summarize the news"], (
-        _tail, rows, app.store.db.execute(
-            "SELECT status, result FROM tasks ORDER BY id DESC LIMIT 2").fetchall())
+        len(env.srv.requests), _tl[-6:])
     assert rows[0]["creator"] == "model" and not rows[0]["full_tools"], dict(rows[0])
     assert len(env.approvals()) == 1
     # NOT an exact script-consumption assertion.  Measured over 110 runs at

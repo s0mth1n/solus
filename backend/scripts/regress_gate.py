@@ -228,11 +228,13 @@ except Exception:
     _TIMEOUT_PLUGIN = False
 
 
-def run_suite(shard: str = "", files: list | None = None) -> dict:
+def run_suite(shard: str = "", files: list | None = None,
+              workers: int | None = None) -> dict:
     files = files or test_files(shard)
     # capacity-sensitive files get one worker: their failures come from
     # concurrency, not from the tree
-    n = int(os.environ["GATE_N"]) if os.environ.get("GATE_N") else None
+    n = workers if workers else (
+        int(os.environ["GATE_N"]) if os.environ.get("GATE_N") else None)
     if files and set(files) <= CAPACITY_FILES:
         n = 1
     elif n is None:
@@ -387,17 +389,23 @@ def main() -> int:
         shard = sys.argv[sys.argv.index("--shard") + 1]
     if "--merge" not in sys.argv:
         z, lv = _proc_counts()
+        # ONE number: the smoke is run at the worker count the suite will
+        # actually use, and the line says which. It used to smoke at 4 and
+        # then run at whatever _pick_n() returned, so the line a reader
+        # uses to judge the box was measuring a different thing from the
+        # run (main 12-11).
         try:
-            smoke_n = max(1, int(os.environ.get("GATE_N", "4") or 4))
-        except ValueError:
+            smoke_n = (int(os.environ["GATE_N"]) if os.environ.get("GATE_N")
+                       else _pick_n())
+        except (ValueError, KeyError):
             smoke_n = 4
         src, smsg = _bwrap_smoke(smoke_n)
         bad_box = _box_problems(z, lv, src, smsg, smoke_n=smoke_n)
         # the box is always printed: the count is a warning beside the
         # number, never the thing that decides it
         print(f"head: {_head()}")
-        print(f"box: {z} zombies, {lv} live, bwrap smoke at "
-              f"{smoke_n} at once exit {src}"
+        print(f"box: {z} zombies, {lv} live, workers {smoke_n}, "
+              f"bwrap smoke at {smoke_n} at once exit {src}"
               + (f" (warning: {z} zombie processes, PID 1 never reaps them)"
                  if z > 200 else ""))
         if bad_box:
@@ -429,7 +437,7 @@ def main() -> int:
                                       + float(s.get("elapsed") or 0), 1)
         res = merged
     else:
-        res = run_suite(shard, explicit)
+        res = run_suite(shard, explicit, workers=smoke_n)
         if shard or explicit:
             label = (shard.replace("/", "_") if shard
                      else "files_%d" % abs(hash(tuple(explicit))))

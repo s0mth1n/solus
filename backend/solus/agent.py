@@ -586,7 +586,12 @@ class Solus:
             # phone storage is finite: rotate at ~1MB, keep one backup
             if os.path.getsize(self._log_path) > 1_000_000:
                 os.replace(self._log_path, self._log_path + ".1")
-        except OSError:
+        except Exception:
+            # no log path yet (a partially built agent in a test), or a
+            # rotation that failed: a trace never breaks the thing it
+            # traces.  OSError was too narrow - an AttributeError here
+            # took out every turn that logged before the agent was fully
+            # built (12-11).
             pass
         try:
             # redact each value, then serialise: redacting the serialised
@@ -626,13 +631,16 @@ class Solus:
         try:
             with open(self._log_path, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
-        except OSError:
+        except Exception:
             pass
         try:        # survey 16: the same redacted line on stdout (logcat)
             print(line, flush=True)
         except Exception:
             pass    # a broken pipe never breaks the agent
-        _rollup.note(self.store, event, fields)
+        try:
+            _rollup.note(self.store, event, fields)
+        except Exception:
+            pass    # the rollup is a convenience, never a turn blocker
 
     # ---------- main loops ----------
 
@@ -3692,6 +3700,11 @@ class Solus:
                     "prompt.")
         out = await asyncio.to_thread(self.schedule_from_text, when, text,
                                       "model", False)
+        # the tool's own answer, traced where it is produced: a schedule
+        # that exists with no row has to say what schedule_from_text
+        # returned, or the next reader is back to guessing (12-11)
+        self.trace("schedule_gated_out", when=when[:40], text=text[:40],
+                   out=str(out)[:100])
         if out.startswith("error"):
             # approved, then failed: the reply must SAY it failed, never
             # rely on the model mentioning the tool error
@@ -8279,6 +8292,7 @@ class Solus:
                 # wakes (see _ask_approval).
                 if await self._maybe_grant_resume(
                         item.get("text"), item.get("message_id")):
+                    self._mark(item, "grant_resume")
                     for i in ids:
                         self._pending("del", i)
                     return
@@ -8290,15 +8304,18 @@ class Solus:
                 _t0 = item.get("text") or ""
                 if (_CLOCK_Q.match(_t0) or _STANDING_RULE.match(_t0)) \
                         and await self._plain_command(_t0, item):
+                    self._mark(item, "plain_command")
                     for i in ids:
                         self._pending("del", i)
                     return
                 if await self._quick_lane(item):
+                    self._mark(item, "quick_lane")
                     for i in ids:
                         self._pending("del", i)
                     return
                 if self._handle_lock.locked() \
                         and await self._fast_delegate_nowait(item):
+                    self._mark(item, "fast_delegate")
                     for i in ids:
                         self._pending("del", i)
                     return
@@ -8391,6 +8408,18 @@ class Solus:
             getattr(self, "_queued_turns", {}).pop(
                 item.get("message_id"), None)
 
+    def _mark(self, item: dict, why: str) -> None:
+        """Name the front-door path a message took.  Every inbound message
+        gets one of these, so a message that never reached the model says
+        which code answered it instead of vanishing from the record
+        (12-11: a second message after a denied card produced no model
+        request at all and left no trace of where it went)."""
+        item["_path"] = why
+        self.trace("turn_path", path=why, lane="front",
+                   text=(item.get("text") or "")[:200],
+                   mid=item.get("message_id"),
+                   ids=[i for i in (item.get("_ids") or []) if i])
+
     def _pre_restart_claim(self, text: str) -> bool:
         """True once for a message that was pending when the last process
         died (the app replays its outbox on reconnect): it is answered as
@@ -8419,6 +8448,8 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        self.trace("inbound", text=t[:60], cb=bool(item.get("callback_id")),
+                   mid=item.get("message_id"))
         try:
             # the boundary for "what was I handed since I last spoke" is the
             # last user row at the moment the turn opened: the ask this turn
@@ -8510,6 +8541,10 @@ class Solus:
             self._stopped_tasks.discard(asyncio.current_task())
             if owner_turn:
                 self._end_turn(item.get("message_id"), t0)
+            # getattr: _turn is also driven on a partial stand-in in tests,
+            # and a turn must not fail because the marker is missing
+            if not item.get("_path") and hasattr(self, "_mark"):
+                self._mark(item, "model")
             if hist_tok is not None:
                 _TURN_HIST.reset(hist_tok)
 
@@ -8545,6 +8580,7 @@ class Solus:
 
     async def _handle_inner(self, item: dict) -> None:
         if item.get("callback_id"):
+            self._mark(item, "callback")
             await self._callback(item)
             return
         text = (item.get("text") or "").strip()
@@ -8561,15 +8597,18 @@ class Solus:
                         document_name=atts[0].get("name", "file"))
 
         if item.get("voice_file_id"):
+            self._mark(item, "voice")
             await self._voice(item)
             return
         if text and not item.get("edited") \
                 and not item.get("document_file_id") \
                 and await self._plain_command(text, item):
+            self._mark(item, "plain_command")
             return
         if not item.get("edited") and text:
             group = reacts.classify(text)
             if group is not None and reacts.is_thanks_only(text):
+                self._mark(item, "thanks_only")
                 # a bare thanks: a reaction alone is the whole reply;
                 # no placeholder in history (it leaked into replies once)
                 self._react_pick(item["message_id"], group)
@@ -13928,6 +13967,8 @@ class Solus:
         message (a model double-call) returns the first task. A toolsets
         pin only lands on a task this call creates; a deduped existing
         task keeps its own groups."""
+        self.trace("turn_path", path="delegate", lane="worker",
+                   text=(brief or title or "")[:200])
         _turn = (getattr(self, "_live_turn_text", "") or "").strip()
         if _turn:
             # a new ask never inherits a clock time from the one before it
