@@ -94,6 +94,21 @@ def _collect(files: list) -> tuple:
     return len(ids), r.returncode
 
 
+def _summary_line(out: str) -> str:
+    """pytest's own terminal summary line, and only that line.
+
+    It used to be "the last line mentioning passed, failed or error", which a
+    test's own output can satisfy: a chunk printed "9 failed, 175 passed in
+    74.37s" and the gate read a stray "error" line above it as a summary, so
+    its reconciliation check failed the run it had just measured.  A summary
+    line carries a count and a duration; nothing else does."""
+    for ln in reversed(out.splitlines()):
+        if re.search(r"\b\d+ (passed|failed|error|errors|skipped)\b", ln) \
+                and re.search(r"\bin \d", ln):
+            return ln.strip()
+    return ""
+
+
 def run_suite(shard: str = "", files: list | None = None) -> dict:
     files = files or test_files(shard)
     collected, collect_rc = _collect(files)
@@ -126,8 +141,7 @@ def run_suite(shard: str = "", files: list | None = None) -> dict:
             failed.append(ln.split(" ", 2)[1].split(" - ")[0])
         elif ln.startswith("ERROR "):
             errors.append(ln.split(" ", 2)[1].split(" - ")[0])
-    tail = [ln for ln in out.splitlines()
-            if " passed" in ln or " failed" in ln or "error" in ln][-1:]
+    tail = [_summary_line(out)] if _summary_line(out) else []
     return {
         "shard": shard,
         "cmd": " ".join(cmd),
@@ -143,7 +157,10 @@ def run_suite(shard: str = "", files: list | None = None) -> dict:
         "passed": _count(tail[0] if tail else "", "passed"),
         "failed_n": _count(tail[0] if tail else "", "failed"),
         "skipped": _count(tail[0] if tail else "", "skipped"),
-        "errors_n": _count(tail[0] if tail else "", "errors?") + len(errors),
+        # the summary's own error count, or the parsed rows when pytest
+        # printed none: max, not sum, so a run is never double counted
+        "errors_n": max(_count(tail[0] if tail else "", "errors?"),
+                        len(errors)),
         "failed": sorted(set(failed)),
         "errors": sorted(set(errors)),
         "summary": tail[0] if tail else "",
@@ -212,7 +229,8 @@ def main() -> int:
     if "--shard" in sys.argv:
         shard = sys.argv[sys.argv.index("--shard") + 1]
     if "--merge" in sys.argv:
-        merged = {"failed": [], "errors": [], "collected": 0, "passed": 0,
+        merged = {"collect_rc": 0,
+                  "failed": [], "errors": [], "collected": 0, "passed": 0,
                   "failed_n": 0, "skipped": 0, "errors_n": 0,
                   "summary": "merged shards", "cmd": "merged",
                   "rc": 0, "elapsed": 0.0, "stderr": "", "shard": "merged"}

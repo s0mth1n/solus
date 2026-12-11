@@ -95,3 +95,42 @@ def test_the_xdist_flags_are_dropped_when_xdist_is_missing():
         assert "-n" not in cmd
     finally:
         gate._xdist = real
+
+
+def test_the_summary_is_pytests_line_not_a_tests_own_output():
+    """A chunk printed "9 failed, 175 passed in 74.37s" and the gate read a
+    stray line above it as the summary: errors 1 with no error row, so the
+    reconciliation check failed the run it had just measured.  A summary line
+    carries a count and a duration; test output does not."""
+    out = ("tests/test_x.py::test_y FAILED\n"
+           "E   assert 1 error happened\n"
+           "E   assert False\n"
+           "1 failed, 2 passed in 3.21s\n")
+    assert gate._summary_line(out) == "1 failed, 2 passed in 3.21s"
+    assert gate._summary_line("E 9 error lines\nno summary here\n") == ""
+
+
+def test_a_reconciling_chunk_is_observable():
+    res = _res(shard="", collected=3, passed=2, failed_n=1, errors_n=0,
+               failed=["tests/test_x.py::t0"], elapsed=30.0)
+    assert gate.problems(res) == []
+
+
+def test_merge_prints_counts_and_does_not_crash(tmp_path, monkeypatch, capsys):
+    """--merge built a dict with no collect_rc, so problems() raised KeyError
+    after printing the counts: a merge could not deliver a verdict at all."""
+    import json
+    import sys
+    json.dump({"shard": "a", "cmd": "x", "collected": 3, "passed": 2,
+               "failed_n": 1, "skipped": 0, "errors_n": 0,
+               "failed": ["tests/test_a.py::test_x"], "errors": [], "rc": 1,
+               "elapsed": 1.5, "summary": "1 failed, 2 passed in 1.00s"},
+              open(os.path.join(str(tmp_path), "gate_shard_a.json"), "w"))
+    monkeypatch.setattr(gate, "SHARD_DIR", str(tmp_path))
+    monkeypatch.setattr(gate, "BASE", os.path.join(str(tmp_path), "none.json"))
+    monkeypatch.setattr(sys, "argv", ["regress_gate.py", "--merge"])
+    rc = gate.main()
+    out = capsys.readouterr().out
+    assert "collected 3, passed 2, failed 1" in out
+    assert "Traceback" not in out
+    assert rc == 1          # one red outside the baseline: a verdict, not a crash
