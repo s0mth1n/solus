@@ -129,3 +129,25 @@ def test_clean_and_first_boot_have_no_host_line(tmp_path):
         d.mkdir()
         msgs = _boot(d, kind)
         assert len(msgs) == 1 and "killed" not in msgs[0], kind
+
+
+def test_rollup_pending_counts_belong_to_the_store_not_its_address(tmp_path):
+    """THE PIN for the id(store) leak (12-11). id() is a PROXY for identity
+    and CPython reuses addresses: a Store that is freed hands its pending
+    counts to the next Store that lands on the same address, which is how
+    the week summary above started failing under xdist. Red on the old code,
+    which keyed _mem by id(store) - an int, never a path."""
+    import gc
+    import os
+    a = Store(str(tmp_path / "a"))
+    rollup.note(a, "turn_start", {})
+    keys = [k for k in rollup._mem if str(tmp_path / "a") in str(k[0])]
+    assert keys, ("pending counts are not attributed to the store's own data "
+                  "dir: " + repr(list(rollup._mem)[:3]))
+    assert os.path.abspath(str(tmp_path / "a")) in str(keys[0][0]), keys
+    # and a different store never sees them, even after the first is freed
+    del a
+    gc.collect()
+    b = Store(str(tmp_path / "b"))
+    assert rollup.days(b, 7)[0]["turns"] == 0, rollup.days(b, 7)[0]
+    rollup._mem.clear()

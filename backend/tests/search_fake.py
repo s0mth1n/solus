@@ -38,8 +38,10 @@ def install_fake_search(monkeypatch, cfg, results=None, down=False,
     """Point this config's search chain at one deterministic provider."""
     prov = FakeProvider(name=name, results=results, down=down)
     monkeypatch.setitem(S._PROVIDERS, name, prov)
-    try:
-        cfg.web_search_chain = [name]
-    except Exception:
-        pass
+    # THE THIRD AMBIENT-STATE CARRIER (12-11): a plain attribute assignment
+    # on a shared config object. monkeypatch restored the provider dict but
+    # NOT this, so the chain stayed pointing at a fake for the rest of the
+    # worker's life and later tests in the same worker inherited a search
+    # they never asked for. ContextVars and os.environ were the first two.
+    monkeypatch.setattr(cfg, "web_search_chain", [name], raising=False)
     return prov

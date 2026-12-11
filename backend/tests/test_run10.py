@@ -194,7 +194,8 @@ def test_k3_extraction_variants_from_one_message_stay_one_row(tmp_path):
     assert d is not None
 
 
-def test_d2_negated_file_word_never_becomes_a_document_ask(tmp_path):
+def test_d2_negated_file_word_never_becomes_a_document_ask(tmp_path,
+                                                           monkeypatch):
     """'in text, not a pdf' carries a file word only as a negation, so it
     must never become a document ask.
 
@@ -226,6 +227,15 @@ def test_d2_negated_file_word_never_becomes_a_document_ask(tmp_path):
         {"content": "Free tiers: OpenRouter free models, Gemini free tier, "
                     "Groq free tier."}]}
     app, srv = make_app(tmp_path, script)
+    # ITS OWN STATE (main 12-11): alone, this test used the real search chain
+    # and weak_search_gate refused the answer unread; with the file it passed
+    # only because a sibling had left the chain pointing at a fake. A test
+    # whose outcome depends on which other test shares its worker is a coin,
+    # not a test.
+    install_fake_search(monkeypatch, app.cfg, results=[
+        {"title": "Free LLM providers", "url": "https://example.com/llm",
+         "snippet": "OpenRouter free models, Gemini free tier, Groq free "
+                    "tier."}])
 
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())

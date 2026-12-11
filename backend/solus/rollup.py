@@ -6,6 +6,7 @@ No log levels, no exporters, nothing leaves the phone."""
 from __future__ import annotations
 
 import json
+import os
 import time
 
 from . import usage
@@ -15,6 +16,14 @@ _FLUSH_S = 60.0
 KEEP_DAYS = 30
 _mem: dict = {}          # day -> counts, not yet written
 _last_flush = [0.0]
+
+
+def _sid(store):
+    """A stable identity for a Store: its data dir, which is what a rollup
+    belongs to. id(store) is reused by the interpreter once a Store is
+    garbage collected, so two different stores could share pending counts."""
+    d = getattr(store, "data_dir", None)
+    return os.path.abspath(d) if d else id(store)
 
 
 def _empty() -> dict:
@@ -49,7 +58,13 @@ def note(store, event: str, fields: dict, day: str | None = None) -> None:
         if not kind:
             return
         day = day or usage.today()
-        key = (id(store), day)
+        # KEYED BY THE STORE'S OWN DATA DIR, NOT id(store) (12-11). id() is
+        # a PROXY for identity and Python reuses addresses: a test's Store
+        # is freed, the next test's Store lands on the same address, and it
+        # inherits the previous test's unflushed counts for that day. That
+        # is how test_logging16's week summary started failing under xdist -
+        # another test's turn_start counts were flushed into ITS store.
+        key = (_sid(store), day)
         c = _mem.get(key)
         if c is None:
             c = _mem[key] = _load(store, day)
@@ -71,7 +86,7 @@ def flush(store) -> None:
     """Write pending counts to kv (throttled on the hot path, forced at
     the nightly job and on clean shutdown)."""
     try:
-        sid = id(store)
+        sid = _sid(store)
         for (s, day), c in list(_mem.items()):
             if s == sid:
                 store.kv_set(_PREFIX + day, json.dumps(c))

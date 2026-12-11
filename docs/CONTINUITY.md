@@ -294,3 +294,18 @@ inside an app result ("no file was produced"), where pytest never sees it -
 that is how the acceptance pair's run 16 was misread as a tree defect. The
 worker result now carries the sandbox's own stderr, so the shell path names
 itself; any other app-level fault of that kind would still be invisible there.
+
+## The third ambient-state carrier (12-11)
+
+Two carriers were closed earlier today: ContextVars (per xdist worker) and
+os.environ (per process). The third is a PLAIN ATTRIBUTE MUTATION ON A SHARED
+OBJECT. tests/search_fake.py::install_fake_search registered its provider with
+monkeypatch.setitem - restored - but set `cfg.web_search_chain = [name]` with a
+bare assignment, which monkeypatch does not restore. Every test that installed
+a fake left the chain pointing at it for the rest of that worker's life, and a
+later test in the same worker inherited a search it never asked for: alone it
+failed, with the file it passed.
+
+The rule: ambient state a test does not state is ambient state a test inherits,
+whatever carries it. When a helper changes a shared object, it goes through
+monkeypatch.setattr so the change ends with the test that made it.
