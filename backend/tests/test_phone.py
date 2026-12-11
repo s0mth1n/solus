@@ -91,10 +91,14 @@ def test_worker_collapses_duplicate_deliverables(tmp_path):
     app, srv = make_app(tmp_path, script)
 
     async def fake_worker(task_id, title, brief, _retry=False, **k):
+        # real minimal PDFs, not one-byte stubs: the delivery path drops a
+        # file that carries no %PDF header as a pdf_stub and builds its own
+        # document from the answer instead, which is right but is not what
+        # this test is measuring
         old = tmp_path / "old.pdf"
         new = tmp_path / "new.pdf"
-        old.write_bytes(b"o")
-        new.write_bytes(b"n")
+        old.write_bytes(b"%PDF-1.4\n%old\n")
+        new.write_bytes(b"%PDF-1.4\n%new\n")
         os.utime(old, (1000, 1000))
         os.utime(new, (2000, 2000))
         ctx = tools.ToolContext(app.cfg, app.store)
@@ -221,4 +225,48 @@ def test_price_guard_passes_with_three_model_pages(tmp_path):
                     "- Galaxy S26 base: Rs 87,999\n",
             "filename": "p"}
     assert tools._pdf(args, ctx, app).startswith("built")
+    srv.stop()
+
+
+def test_substituted_document_is_announced(tmp_path):
+    """A declared deliverable is delivered.  If the app's own artefact takes
+    its place, the message says so: a silent swap changes what he asked for.
+    """
+    script = {"front": [{"tool_calls": [("delegate_task",
+                                         {"title": "Rash pdf",
+                                          "brief": "b"})]},
+                        {"content": "on it"}],
+              "worker": [{"content": "The Rashtrakuta empire ruled the Deccan "
+                                     "for two centuries, with its capital at "
+                                     "Manyakheta."}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def fake_worker(task_id, title, brief, _retry=False, **k):
+        new = tmp_path / "new.pdf"
+        new.write_bytes(b"n")          # not a real pdf: no %PDF header
+        ctx = tools.ToolContext(app.cfg, app.store)
+        ctx.multi = False
+        ctx.files = [str(new)]
+        app.store.task_finish(task_id, "done", "ok", ctx.files)
+        await app.results.put({"task_id": task_id, "ok": True, "text": "ok",
+                               "files": ctx.files, "caveat": ""})
+    app._worker_run = fake_worker
+    run(app.handle({"text": "rash pdf", "message_id": 1}))
+    import asyncio as _a
+    async def wait():
+        d = _a.create_task(app._delivery_loop())
+        try:
+            for _ in range(200):
+                if any(k == "doc" for k, _ in app.tg.sent):
+                    return
+                await _a.sleep(0.02)
+        finally:
+            d.cancel()
+    run(wait())
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    said = " ".join(str(b) for k, b in app.tg.sent if k != "doc")
+    print("SENT", [(k, str(b)[:80]) for k, b in app.tg.sent])
+    assert docs, "the app's own document is still delivered"
+    assert "new.pdf" not in docs[0]
+    assert "built from its answer" in said.lower(), said
     srv.stop()

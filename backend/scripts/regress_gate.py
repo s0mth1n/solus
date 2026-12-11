@@ -221,6 +221,13 @@ def _summary_line(out: str) -> str:
     return ""
 
 
+try:                                     # once, at import: the flag above
+    import pytest_timeout  # noqa: F401  # reports the same thing every run
+    _TIMEOUT_PLUGIN = True
+except Exception:
+    _TIMEOUT_PLUGIN = False
+
+
 def run_suite(shard: str = "", files: list | None = None) -> dict:
     files = files or test_files(shard)
     # capacity-sensitive files get one worker: their failures come from
@@ -236,8 +243,15 @@ def run_suite(shard: str = "", files: list | None = None) -> dict:
     # timeout turns a hang into a named failure. 180s is well above the
     # slowest legitimate case here (the fragment chain runs 34-50s).
     to = os.environ.get("GATE_TIMEOUT", "180")
+    # --timeout comes from pytest-timeout, a dev dependency.  A fresh
+    # checkout without it exited 2 on an unrecognised argument, so the gate
+    # could not run the suite it exists to measure.  Ask for the plugin, and
+    # when it is genuinely absent run without the per-test timeout and say
+    # so on the line rather than dying on the flag.
+    _has_to = _TIMEOUT_PLUGIN
     cmd = [sys.executable, "-m", "pytest", *files, "-q", *_xdist(n),
-           "-p", "no:cacheprovider", "-rf", "--timeout", to,
+           "-p", "no:cacheprovider", "-rf",
+           *(("--timeout", to) if _has_to else ()),
            *_deselect()]
     t0 = time.time()
     budget = float(os.environ.get("GATE_BUDGET", "900"))
@@ -407,6 +421,9 @@ def main() -> int:
     print(f"command: {res['cmd']}")
     print(f"head: {_head()}")
     print(f"n: {res.get('n', '-')}")
+    if not _TIMEOUT_PLUGIN:
+        print("no per-test timeout: pytest-timeout is not installed "
+              "(requirements-dev.txt); a hang will run to the budget")
     if res.get("box_faults"):
         print(f"box faults: {res['box_faults']} failures whose own text says "
               "the sandbox could not fork (counted, not excused)")

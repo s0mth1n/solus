@@ -4111,6 +4111,14 @@ class Solus:
                 self.trace("doc_built_from_answer", id=tid,
                            path=os.path.basename(built),
                            size=os.path.getsize(built))
+                # a substitution is never silent: the worker declared a file,
+                # it was dropped, and this one is the app's own.  He reads
+                # why, in the same message that carries the attachment.
+                _note = ("The file the run produced wasn't a real pdf, so "
+                         "this one is built from its answer.")
+                _t = str(res.get("text") or "").strip()
+                res["text"] = (_t + "\n\n" + _note).strip() if _t else _note
+                self.trace("doc_built_named", id=tid)
         self.__dict__["_drop_notes"] = list(dropped)
         if dropped:
             # a skip says which rule did it and what the file was called
