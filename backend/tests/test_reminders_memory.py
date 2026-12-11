@@ -431,6 +431,52 @@ def test_no_time_reminder_is_set_even_when_the_model_asks(tmp_path):
     assert abs(rows[0]["due"] - before - 3600) < 120
     assert "milk" in rows[0]["text"].lower()
     sent = app.tg.sent[-1][1]
-    assert "60-minute default" in sent, sent
+    # the time and nothing about defaults (main 12-11): "the 60-minute
+    # default" is our framing in his sentence, not something a person says
+    # the time and nothing about defaults (main 12-11): "the 60-minute
+    # default" is our framing in his sentence, not something a person says
+    assert "default" not in sent.lower(), sent
+    assert "Set for " in sent and "Say the word and I'll move it." in sent, sent
     assert not sent.strip().endswith("?"), sent
+    srv.stop()
+
+
+def test_a_reminder_question_sets_nothing_and_gets_answered(tmp_path):
+    """THE HALF THE POSITIVE PIN COULD NOT SEE (main 12-11, verifier's pass on
+    13e9832). "Remind me again what we said about Deepa and Hampi" is a
+    question about the past, and the hook turned it into a 60-minute reminder
+    with the fragment "again what we said about Deepa and Hampi." in it - no
+    answer, a wrong row, and the row invisible until it fired. Two for two on
+    the live box. A hook that writes to his reminder list must refuse to fire
+    unless it can name the action."""
+    cases = [
+        ("remind me again what we said about Deepa and Hampi",
+         "You said Deepa is in Hampi until the 14th."),
+        ("remind me what the wifi password was",
+         "The wifi password is on the card in the kitchen drawer."),
+        ("remind me if I already sent the invoice",
+         "Yes - you sent it on Tuesday morning."),
+    ]
+    for i, (ask, answer) in enumerate(cases):
+        app, srv = make_app(tmp_path / f"q{i}", [{"content": answer}])
+        run(app.handle({"text": ask, "message_id": 1}))
+        rows = app.store.reminders_upcoming(5)
+        assert rows == [], (ask, [dict(r) for r in rows])
+        said = [str(b) for _k, b in app.tg.sent if _k == "text"]
+        assert any(answer[:30] in l for l in said), (ask, said)
+        assert not [l for l in said if "Set for" in l], (ask, said)
+        assert not [l for l in said if "default" in l.lower()], (ask, said)
+        srv.stop()
+
+
+def test_a_reminder_ask_names_only_the_action_it_stores(tmp_path):
+    """The stored line has to read as something he would recognise when it
+    fires at 23:15 - not a fragment cut from the middle of his sentence, and
+    not starting with "again"."""
+    app, srv = make_app(tmp_path, [{"content": "Sure."}])
+    run(app.handle({"text": "remind me again to call Deepa about the visa",
+                    "message_id": 1}))
+    rows = app.store.reminders_upcoming(5)
+    assert len(rows) == 1, [dict(r) for r in rows]
+    assert rows[0]["text"] == "call Deepa about the visa", rows[0]["text"]
     srv.stop()

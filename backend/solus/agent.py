@@ -10683,6 +10683,30 @@ class Solus:
             self.store.kv_set("pending_msgs", json.dumps(d))
         return d
 
+    def _start_ack_overtaken(self, reply_to) -> bool:
+        """The task this message started has already finished.
+
+        A start notice is only true while the work is still going. When the
+        row for this message carries a finished time, the front turn was
+        slower than the work it announced, so the line is stale by the time
+        it goes out (live 12-11, seq 200: twelve seconds after the result).
+        The test is `finished`, not the delivered flag: delivery is marked
+        after the send, so a row can be finished and not yet marked, and
+        that window is exactly where this line lands."""
+        try:
+            mid = int(reply_to or 0)
+        except (TypeError, ValueError):
+            return False
+        if not mid:
+            return False
+        try:
+            row = self.store.db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE origin_msg=? AND "
+                "finished IS NOT NULL", (mid,)).fetchone()
+        except Exception:              # noqa: BLE001 - never lose a reply
+            return False
+        return bool(row and row[0])
+
     def _late_reply_marked(self, reply: str, reply_to) -> str:
         """Mark a reply that answers a message another answer has overtaken.
 
@@ -11657,6 +11681,19 @@ class Solus:
                 # the reaction was the ack; a filler line adds nothing
                 self.trace("ack_suppressed", text=reply[:60])
                 reply = ""
+            if delegated and reply and _START_ACK_LINE.match(reply) \
+                    and self._start_ack_overtaken(reply_to):
+                # HE IS NOT TOLD A JOB STARTED AFTER BEING TOLD HOW IT WENT.
+                # Live 12-11 (outbox seq 200): the front's own ack "I've
+                # started a task to find Iceland's current population..."
+                # landed twelve seconds after the worker's result and file,
+                # so the last thing he read was a start notice for work he
+                # already had the answer to. Keyed on the task's own row,
+                # never on a time window: the row is what knows whether the
+                # outcome reached him (the mistake 61ac813 made and e6a40d7
+                # reverted).
+                self.trace("start_ack_overtaken", text=reply[:60])
+                reply = ""
             if delegated and _MILESTONE_LINE.match(reply or ""):
                 # THE FRONT DOES NOT SAY THE WORKER'S LINE. Live 12-11: the
                 # front turn's own reply was "<task title>, researching",
@@ -11773,12 +11810,45 @@ class Solus:
                 # (a plain "no" is the one exception: no reaction)
                 self._react_pick(reply_to, reacts.CHAT)
 
-    def _reminder_text_from(self, text: str) -> str:
-        """The reminder's own words: his sentence minus the ask."""
-        s = re.sub(r"(?i)^\s*(?:please\s+)?(?:can you\s+|could you\s+)?"
-                   r"(?:remind me|reminder)\s*(?:to\s+|about\s+|that\s+)?",
-                   "", text or "").strip()
-        return (s or (text or "").strip())[:300]
+    def _reminder_action_from(self, text: str):
+        """The ACTION he wants to be reminded of, or None.
+
+        Live 12-11 (the verifier's pass on 13e9832): "remind me again what we
+        said about Deepa and Hampi" and "remind me what the wifi password
+        was" both set a 60-minute reminder and answered nothing - a question
+        about the past turned into a future reminder carrying a fragment of
+        his sentence ("again what we said about Deepa and Hampi."). The word
+        "remind" is not the test; whether there is an action to be reminded
+        OF is. So this names the action or it returns None, and None means
+        the hook does not fire at all and the turn falls through to the
+        model, which can still call set_reminder itself.
+
+        Only an infinitive counts ("remind me to call Deepa"): a wh-word, a
+        "that"/"if" clause, or anything else leaves the hook silent rather
+        than guessing. "remind me again to ..." keeps its action; "remind me
+        again what ..." does not."""
+        t = (text or "").strip()
+        m = re.match(r"(?is)^\s*(?:please\s+|hey[,\s]+|ok(?:ay)?[,\s]+)?"
+                     r"(?:can you\s+|could you\s+|would you\s+|will you\s+)?"
+                     r"(?:remind me|reminder)\b[\s,:]*(.*)$", t)
+        if not m:
+            return None
+        rest = m.group(1).strip()
+        if not rest:
+            return None
+        # a leading "again" is about the ask, not the action
+        rest = re.sub(r"(?is)^again\b[\s,:]*", "", rest).strip()
+        if not rest:
+            return None
+        # A question about the past has no action: never guess at one.
+        if re.match(r"(?is)^(?:what|when|where|who|whom|whose|why|how|which"
+                    r"|that|if|whether|about)\b", rest):
+            return None
+        act = re.match(r"(?is)^to\s+(.+)$", rest)
+        if not act:
+            return None          # no infinitive, no action, no hook
+        action = act.group(1).strip().rstrip(" .")
+        return action[:300] or None
 
     async def _no_time_reminder_default(self, text, reply, reply_to):
         """A reminder ask with no time in his words gets the short default
@@ -11792,9 +11862,14 @@ class Solus:
                 or _TIME_IN_TEXT.search(turn) \
                 or _tools._DAY_WORDS.search(turn):
             return reply
+        body = self._reminder_action_from(turn)
+        if not body:
+            # no action to name: "remind me what the wifi password was" is a
+            # question, not a request for a future reminder. The model
+            # answers it, and can still set a reminder if he did ask for one
+            return reply
         if _TURN_REMINDER.get() or getattr(self, "_reminder_acked", False):
             return reply          # a reminder is already set for this turn
-        body = self._reminder_text_from(turn)
         due = time.time() + _tools._NO_TIME_DEFAULT_MIN * 60
         try:
             rid = self.store.reminder_add(
@@ -11803,9 +11878,10 @@ class Solus:
             return reply
         _TURN_REMINDER.set(True)
         self.trace("reminder_no_time_default", id=rid, text=body[:60])
-        return (f"Set for {_owner_hm(self.cfg, due)} "
-                f"({_tools._NO_TIME_DEFAULT_MIN} minutes from now, the "
-                f"60-minute default). Say the word and I'll move it.")
+        # the time and nothing about defaults: "the 60-minute default" is our
+        # framing in his sentence and the one part a person would never say
+        return (f"Set for {_owner_hm(self.cfg, due)}. "
+                f"Say the word and I'll move it.")
 
     def _soul(self, force: bool = False) -> str:
         """K: voice rules live in SOUL.md in the data dir, re-read when
@@ -17884,6 +17960,17 @@ def _fresh_done(r) -> bool:
 # started a task must not send it a second time.
 _MILESTONE_LINE = re.compile(r"^\s*[^\n]{3,140},\s*(?:researching|"
                              r"writing the pdf)\W*$", re.I)
+
+
+# The whole reply is a start announcement and nothing else: "I've started a
+# task to ...", "on it", "working on it". A compound reply keeps its other
+# answers, so only a line that is nothing but the announcement matches.
+_START_ACK_LINE = re.compile(
+    r"(?is)^\s*(?:ok(?:ay)?[,.!\s]+)?(?:sure[,.!\s]+)?"
+    r"(?:i(?:'ve| have)?\s+(?:just\s+)?(?:started|begun|kicked off)\b"
+    r"|i(?:'m| am)\s+(?:on it|starting)\b"
+    r"|on it\b|working on it\b|started a task\b)"
+    r"[^?]{0,260}$")
 
 
 def _is_generic_ack(text: str) -> bool:

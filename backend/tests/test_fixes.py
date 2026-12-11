@@ -5687,10 +5687,17 @@ def test_a_result_never_overtakes_the_ack_of_the_turn_that_started_it(tmp_path):
     texts = [b for k, b in app.tg.sent if k == "text"]
     ack = [i for i, b in enumerate(texts) if "started a task" in b]
     res = [i for i, b in enumerate(texts) if "has been created" in b]
-    assert ack and res, texts
-    assert ack[0] < res[0], (
-        "the finished work was delivered before the ack that it had started: "
-        + repr(texts))
+    assert res, texts
+    # THE ACK IS DROPPED, NOT DELAYED (main 12-11). The original defect was
+    # order - the result went out and the start notice followed it twelve
+    # seconds later. The fix removes the case instead of reordering it: once
+    # the work has reported, a start notice is not late, it is false, so it
+    # is not sent at all. In this script the worker finishes while the front
+    # is still writing, so NO start announcement belongs in what he reads -
+    # not before the result and not after it. A person who already has the
+    # answer does not need to be told the job started.
+    assert not ack, ("a start ack went out for work that had already "
+                     "reported: " + repr(texts))
     srv.stop()
 
 
@@ -19491,3 +19498,75 @@ def test_a_forced_stop_says_the_reason_once_and_names_the_cap(tmp_path):
     assert "no model answer" in text2, text2
     assert text2.count("stopped answering") == 0, text2
     srv.stop()
+
+
+def test_a_start_ack_never_lands_after_the_result(tmp_path):
+    """live 12-11, outbox seq 200 (main's check, and it was still broken).
+
+    The front's own ack "I've started a task to find Iceland's current
+    population from a reliable source and save it to a file" landed twelve
+    seconds AFTER the worker's result and file. He read a start notice for a
+    job he already had the answer to. Nothing keyed on the words can fix
+    this - the words were fine, the timing was not - so the check is the
+    task's own row: if the task for this message has finished, the line is
+    stale and does not go out.
+
+    The second half is the half a bad fix fails: while the task is still
+    RUNNING, the same line is true and must still reach him.
+    """
+    ack = ("I've started a task to find Iceland's current population from a "
+           "reliable source and save it to a file")
+    # (a) the front is slower than the work
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Iceland population lookup",
+                          "brief": "find iceland's population"})]},
+        {"content": ack, "delay": 3}],
+        "worker": [{"content": "Iceland is home to about 404,906 people."}]})
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "find iceland's population",
+                              "message_id": 1})
+            for _ in range(200):
+                await asyncio.sleep(0.05)
+                if any("404,906" in str(b) for _k, b in app.tg.sent):
+                    break
+            await asyncio.sleep(1.5)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=40))
+    lines = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert not [l for l in lines if "started a task" in l], (
+        "the start ack landed after the result: " + repr(lines))
+    assert any("404,906" in l for l in lines), lines
+    srv.stop()
+
+    # (b) the work is slower than the front: the same line is true
+    app2, srv2 = make_app(tmp_path / "b", {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Iceland population lookup",
+                          "brief": "find iceland's population"})]},
+        {"content": ack, "delay": 0.2}],
+        "worker": [{"content": "Iceland is home to about 404,906 people.",
+                    "delay": 3}]})
+
+    async def go2():
+        delivery = asyncio.create_task(app2._delivery_loop())
+        try:
+            await app2.handle({"text": "find iceland's population",
+                               "message_id": 1})
+            for _ in range(200):
+                await asyncio.sleep(0.05)
+                if any("404,906" in str(b) for _k, b in app2.tg.sent):
+                    break
+            await asyncio.sleep(0.5)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go2(), timeout=40))
+    lines2 = [str(b) for k, b in app2.tg.sent if k == "text"]
+    assert [l for l in lines2 if "started a task" in l], (
+        "a start ack while the work is running is true and was dropped: "
+        + repr(lines2))
+    srv2.stop()
