@@ -382,10 +382,16 @@ _TRACE_RESULT_CAP = {"pdf": 1200, "web_fetch": 800, "web_search": 800}
 
 
 def _trace_cap(text, n: int) -> str:
+    """A cap is the length of the field, not the length of the body before
+    the marker: the marker goes inside it.  The two used to disagree - the
+    shell row capped at exactly n and every other tool capped at n plus a
+    28-character marker - so the same fact had two rules depending on which
+    tool produced it."""
     t = str(text or "")
     if len(t) <= n:
         return t
-    return t[:n] + f" ... [cut: {n} of {len(t)} chars]"
+    marker = f" ... [cut: {n} of {len(t)} chars]"
+    return t[:max(0, n - len(marker))] + marker
 
 
 def _tool_args_view(name: str, args: str) -> str:
