@@ -5,7 +5,6 @@
   "tests/test_behaviour_checks.py::test_ic_i2_a_fired_reminder_says_what_and_when": "red by design until REG-IC-I2 lands: a fired reminder must say what and when",
   "tests/test_behaviour_checks.py::test_ic_u3_a_standing_rule_is_stored_and_reaches_the_next_turn": "red by design until REG-IC-U3 lands: a standing rule must be stored and cited in the next turn",
   "tests/test_behaviour_checks.py::test_p6_the_rule_still_applies_after_a_restart": "red by design until REG-P6 lands: the rule must still apply after a restart",
-  "tests/test_browser_forms.py::test_forms_end_to_end": "flaky under load",
   "tests/test_core.py::test_empty_completion_fails_over": "flaky under -n 4, passes alone",
   "tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason": "schedule_needs_approval scenario fails on 86e5d47 (before this session)",
   "tests/test_fragment_chain.py::test_chain_held_and_answered_once": "fails on 86e5d47 (before this session); stitched prompt lacks the gate code text, investigate",
