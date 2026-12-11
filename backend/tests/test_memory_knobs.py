@@ -77,3 +77,16 @@ def test_nightly_due_rules_via_jobs_table(tmp_path):
     assert "nightly_prune" not in names   # off removes the job entirely
     assert "weekly_backup" in names
     srv.stop()
+
+
+import pytest as _pytest_env
+
+
+@_pytest_env.fixture(autouse=True)
+def _provider_keys_this_file_needs(monkeypatch):
+    """The providers built here name these env vars, so the file states them
+    rather than inheriting whatever the shell carries.  monkeypatch unsets
+    them after every test.  (A clean sandbox raised "all providers
+    unavailable" for a file that leaned on the shell - verifier 12-11.)"""
+    for _v in ['K']:
+        monkeypatch.setenv(_v, "test-key")

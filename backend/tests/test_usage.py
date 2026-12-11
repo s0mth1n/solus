@@ -186,3 +186,16 @@ def test_paused_task_finishes_cleanly_and_schedule_is_paused(tmp_path):
     assert not srv.requests
     assert tid not in app._waiting
     srv.stop()
+
+
+import pytest as _pytest_env
+
+
+@_pytest_env.fixture(autouse=True)
+def _provider_keys_this_file_needs(monkeypatch):
+    """The providers built here name these env vars, so the file states them
+    rather than inheriting whatever the shell carries.  monkeypatch unsets
+    them after every test.  (A clean sandbox raised "all providers
+    unavailable" for a file that leaned on the shell - verifier 12-11.)"""
+    for _v in ['K']:
+        monkeypatch.setenv(_v, "test-key")

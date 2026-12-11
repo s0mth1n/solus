@@ -494,3 +494,16 @@ def test_light_turn_suppresses_reasoning(tmp_path, monkeypatch):
         FRONT_REASONING.reset(tok)
     assert bodies[0].get("reasoning_effort") == "none"
     assert "reasoning_effort" not in bodies[1]
+
+
+import pytest as _pytest_env
+
+
+@_pytest_env.fixture(autouse=True)
+def _provider_keys_this_file_needs(monkeypatch):
+    """The providers built here name these env vars, so the file states them
+    rather than inheriting whatever the shell carries.  monkeypatch unsets
+    them after every test.  (A clean sandbox raised "all providers
+    unavailable" for a file that leaned on the shell - verifier 12-11.)"""
+    for _v in ['K_N']:
+        monkeypatch.setenv(_v, "test-key")
