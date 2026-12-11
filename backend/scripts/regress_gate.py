@@ -94,8 +94,8 @@ def _collect(files: list) -> tuple:
     return len(ids), r.returncode
 
 
-def run_suite(shard: str = "") -> dict:
-    files = test_files(shard)
+def run_suite(shard: str = "", files: list | None = None) -> dict:
+    files = files or test_files(shard)
     collected, collect_rc = _collect(files)
     # a test that hangs produces no summary, so a parser that reads
     # summaries sees nothing: the same silence REG-666 was about. The
@@ -137,10 +137,13 @@ def run_suite(shard: str = "") -> dict:
         "elapsed": round(elapsed, 1),
         "collected": collected,
         "collect_rc": collect_rc,
-        "passed": _count(out, "passed"),
-        "failed_n": _count(out, "failed"),
-        "skipped": _count(out, "skipped"),
-        "errors_n": _count(out, "errors?") + len(errors),
+        # counts come from the summary line only: a traceback or a test's
+        # own output can contain "2951 passed" and a whole-stdout search
+        # read a synthetic string as this run's result
+        "passed": _count(tail[0] if tail else "", "passed"),
+        "failed_n": _count(tail[0] if tail else "", "failed"),
+        "skipped": _count(tail[0] if tail else "", "skipped"),
+        "errors_n": _count(tail[0] if tail else "", "errors?") + len(errors),
         "failed": sorted(set(failed)),
         "errors": sorted(set(errors)),
         "summary": tail[0] if tail else "",
@@ -181,9 +184,13 @@ def problems(res: dict) -> list:
     if "error" in err or "usage:" in err or "unrecognized arguments" in err:
         out.append("pytest wrote an error to stderr: "
                    + " ".join(res["stderr"].split())[:200])
-    if not res["shard"] and res["elapsed"] < TIME_FLOOR_S:
-        out.append(f"the run took {res['elapsed']}s: {res['collected']} "
-                   f"tests cannot finish that fast")
+    # a floor that scales with the selection: the whole suite cannot finish
+    # in seconds, and neither can 500 tests, but a 9-test file can. The
+    # earlier flat 20s floor failed a legitimate small run.
+    floor = res["collected"] / 60.0
+    if not res["shard"] and res["collected"] and res["elapsed"] < floor:
+        out.append(f"the run took {res['elapsed']}s for {res['collected']} "
+                   f"tests: too fast to have run them (floor {floor:.1f}s)")
     return out
 
 
@@ -193,6 +200,15 @@ def main() -> int:
         base = json.load(open(BASE))
     known = set(base.get("known_flaky", {}))
     shard = ""
+    explicit = []
+    if "--files" in sys.argv:
+        # a file list is explicit, stable across commits and reviewable; a
+        # round-robin shard label shifts when one file is added, so the same
+        # label means a different selection on the next head
+        i = sys.argv.index("--files") + 1
+        while i < len(sys.argv) and not sys.argv[i].startswith("--"):
+            explicit.append(sys.argv[i])
+            i += 1
     if "--shard" in sys.argv:
         shard = sys.argv[sys.argv.index("--shard") + 1]
     if "--merge" in sys.argv:
@@ -217,11 +233,12 @@ def main() -> int:
                                       + float(s.get("elapsed") or 0), 1)
         res = merged
     else:
-        res = run_suite(shard)
-        if shard:
+        res = run_suite(shard, explicit)
+        if shard or explicit:
+            label = (shard.replace("/", "_") if shard
+                     else "files_%d" % abs(hash(tuple(explicit))))
             json.dump(res, open(os.path.join(
-                SHARD_DIR, f"gate_shard_{shard.replace('/', '_')}.json"),
-                "w"))
+                SHARD_DIR, f"gate_shard_{label}.json"), "w"))
     # 7. the command and the counts, in the gate's own output
     print(f"command: {res['cmd']}")
     print(f"head: {_head()}")

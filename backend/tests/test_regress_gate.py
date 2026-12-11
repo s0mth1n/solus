@@ -72,7 +72,7 @@ def test_a_run_too_fast_to_have_happened_is_not_clean():
     bad = gate.problems(_res(elapsed=0.2, passed=2951, failed_n=0,
                              failed=[], collected=2951,
                              summary="2951 passed in 0.20s"))
-    assert any("cannot finish that fast" in b for b in bad), bad
+    assert any("too fast to have run them" in b for b in bad), bad
 
 
 def test_a_run_that_exceeded_its_budget_is_not_clean():
