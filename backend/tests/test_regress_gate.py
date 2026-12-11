@@ -136,12 +136,12 @@ def test_merge_prints_counts_and_does_not_crash(tmp_path, monkeypatch, capsys):
     assert rc == 1          # one red outside the baseline: a verdict, not a crash
 
 
-def test_a_box_full_of_zombies_is_refused_before_the_suite_runs():
-    """821 zombies under a PID 1 that never reaps made clone() fail with
-    EAGAIN: every sandboxed test failed on a box fault and the merge still
-    printed a line somebody could quote.  The gate must refuse to measure."""
-    bad = gate._box_problems(821, 65, 0, "")
-    assert len(bad) == 1 and "821 zombie" in bad[0]
+def test_many_zombies_are_a_warning_and_the_smoke_is_the_verdict():
+    """The count is a proxy and the smoke is the measurement.  A box with 821
+    zombies and a passing smoke at the suite's concurrency CAN fork, and
+    refusing it was the instrument mistaking a warning for a verdict - the
+    same defect as a gate that never read pytest's return code."""
+    assert gate._box_problems(821, 65, 0, "") == []
     assert gate._box_problems(12, 65, 0, "") == []
 
 
@@ -165,12 +165,12 @@ def test_the_preflight_refuses_without_running_the_suite(monkeypatch, capsys):
     assert "box cannot fork" in out and "not run" in out
 
 
-def test_the_zombie_count_can_be_waived_but_the_smoke_cannot():
-    """The count is a proxy; forking is the thing.  A box with a pile can
-    still be usable serially, so the count is waivable - the smoke is not."""
-    assert gate._box_problems(821, 60, 0, "", allow_zombies=True) == []
-    bad = gate._box_problems(0, 60, 1, "cannot fork", allow_zombies=True)
+def test_the_smoke_alone_decides_and_nothing_waives_it():
+    """There is no waiver on the smoke, because it is the measurement rather
+    than a proxy for one."""
+    bad = gate._box_problems(0, 60, 1, "cannot fork")
     assert len(bad) == 1 and "smoke test" in bad[0]
+    assert gate._box_problems(900, 60, 0, "") == []
 
 
 def test_the_smoke_runs_at_the_concurrency_the_suite_will_use(monkeypatch):

@@ -121,20 +121,17 @@ def _bwrap_smoke(n: int = 1) -> tuple:
 
 
 def _box_problems(zombies: int, live: int, smoke_rc: int, smoke_msg: str,
-                  allow_zombies: bool = False, smoke_n: int = 1) -> list:
+                  smoke_n: int = 1) -> list:
     """Reasons this box cannot be trusted to run the suite at all.
 
-    The gate may not report clean about a box it did not verify, and it may
-    not report a line either: a degraded box produces plausible numbers that
-    somebody can quote, which is the failure this gate exists to prevent.
-    The zombie limit is generous - the suite spawns a few - and is about a
-    pile built up over many runs.  It is a proxy, so it can be waived; the
-    smoke test cannot, because it is the thing the proxy is a proxy for."""
+    The bwrap smoke test is the measurement: it starts as many sandboxed
+    commands at once as the suite will, and they either fork or they do not.
+    The zombie count is only a warning - a box with hundreds of zombies can
+    fork perfectly well, and refusing on the count made the gate report "could
+    not observe" about a box that could, which is the instrument mistaking a
+    warning for a verdict.  A count that is printed beside the number is
+    honest; a count that decides the verdict is a guess wearing a number."""
     out = []
-    if zombies > 200 and not allow_zombies:
-        out.append(f"{zombies} zombie processes on this box ({live} live): "
-                   "PID 1 never reaps, so clone() starts failing and every "
-                   "sandboxed test fails on a box fault")
     if smoke_rc != 0:
         out.append(f"bwrap smoke test at {smoke_n} at once exited "
                    f"{smoke_rc}: {smoke_msg}")
@@ -314,18 +311,14 @@ def main() -> int:
         except ValueError:
             smoke_n = 4
         src, smsg = _bwrap_smoke(smoke_n)
-        bad_box = _box_problems(z, lv, src, smsg,
-                               allow_zombies="--allow-zombies" in sys.argv,
-                               smoke_n=smoke_n)
-        if bad_box or "--allow-zombies" in sys.argv:
-            # a waived count is a caveat on the number, so it is printed
-            # beside the number: a reader must not have to take the waiver
-            # on trust
-            print(f"head: {_head()}")
-            print(f"box: {z} zombies, {lv} live, bwrap smoke at "
-                  f"{smoke_n} at once exit {src}"
-                  + (" (zombie count waived: --allow-zombies)"
-                     if "--allow-zombies" in sys.argv else ""))
+        bad_box = _box_problems(z, lv, src, smsg, smoke_n=smoke_n)
+        # the box is always printed: the count is a warning beside the
+        # number, never the thing that decides it
+        print(f"head: {_head()}")
+        print(f"box: {z} zombies, {lv} live, bwrap smoke at "
+              f"{smoke_n} at once exit {src}"
+              + (f" (warning: {z} zombie processes, PID 1 never reaps them)"
+                 if z > 200 else ""))
         if bad_box:
             print("GATE COULD NOT OBSERVE: box cannot fork, the suite was "
                   "not run:")
