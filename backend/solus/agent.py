@@ -10677,6 +10677,44 @@ class Solus:
             # the memory step entirely (REG-620)
             _forgetting = bool(isinstance(text, str)
                                and _FORGET_CUE.search(text))
+            # REG-BC-29: "note that the deposit is 25000 and it is due
+            # friday" is a finding he asked to keep.  The only writer of
+            # daily_notes was the session summary, so it landed when a
+            # session closed - an hour or a day later - instead of now.
+            # An explicit note request writes the note in the same hour.
+            _notecue = (_NOTE_CUE.search(text)
+                        if isinstance(text, str) else None)
+            # REG-IC-U3 / REG-P6: a standing rule he states ("always give
+            # prices in rupees with the source and the date") is a
+            # preference, and the extractor's silence was the only thing
+            # between it and the store - so it was lost and the next turn
+            # never saw it.  A rule he states is stored as a preference the
+            # moment he states it; the prompt then carries it, and it
+            # survives a restart because it is a row, not a memory of one.
+            try:
+                _msgid = locals().get("msg_id") or locals().get("message_id")
+            except Exception:
+                _msgid = None
+            _rulecue = (_RULE_CUE.search(text)
+                        if isinstance(text, str) else None)
+            if self.cfg.auto_memory and _rulecue \
+                    and 3 <= len(text.split()) <= 40:
+                try:
+                    if self.store.remember("preference", text.strip(),
+                                           source="chat",
+                                           source_message_id=_msgid):
+                        self.trace("rule_stored", chars=len(text))
+                except Exception as e:
+                    self.trace("rule_store_failed", error=str(e)[:120])
+            if self.cfg.auto_memory and _notecue:
+                _note = text[_notecue.end():].strip(" .!:;-")
+                if len(_note.split()) >= 2:
+                    try:
+                        self.store.daily_note_add(_note[:200])
+                        self.trace("daily_note_from_finding",
+                                   chars=len(_note))
+                    except Exception as e:
+                        self.trace("daily_note_failed", error=str(e)[:120])
             if self.cfg.auto_memory and isinstance(text, str) \
                     and (len(text.split()) >= 4 or _correcting
                          or _forgetting) \
@@ -24005,6 +24043,11 @@ _CORR_CLAIM = re.compile(
     r"no longer|moved (?:it )?to|updated (?:it|that) to)")
 
 
+_RULE_CUE = re.compile(
+    r"(?i)^\s*(?:always|never|from now on|whenever|every time)\b")
+_NOTE_CUE = re.compile(
+    r"(?i)\b(?:note that|note down|make a note(?: that)?|jot down|"
+    r"write down|remember that)\b")
 _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"
