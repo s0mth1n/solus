@@ -110,7 +110,9 @@ def test_send_uses_html_and_falls_back_to_plain_on_parse_error():
     assert html_call.get("parse_mode") == "HTML"
     assert "<b>world</b>" in html_call["text"]
     assert "parse_mode" not in plain_call
-    assert plain_call["text"] == "hello world <tag>"     # stripped, not rich
+    # stripped, not rich; the first letter is capitalised by outgoing_text
+    # on purpose (Solus's own reply), so the words are compared as written
+    assert plain_call["text"].lower() == "hello world <tag>"
     run(tg.close())
 
 
@@ -134,7 +136,10 @@ def test_send_strips_nul_bytes():
     run(tg.send("a\x00b **c\x00d**"))
     (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
     assert "\x00" not in payload["text"]
-    assert "ab" in payload["text"] and "<b>cd</b>" in payload["text"]
+    # the NUL is gone and the bold survives; the first letter is capitalised
+    # by outgoing_text on purpose (it is Solus's own reply, not his words),
+    # so the letters are checked case-insensitively
+    assert "ab" in payload["text"].lower() and "<b>cd</b>" in payload["text"]
     run(tg.close())
 
 
@@ -298,7 +303,8 @@ def test_approval_shows_full_command_and_grants():
     sent = []
 
     class TG:
-        async def send(self, text, buttons=None):
+        # the real send grew a reply_to argument and this fake did not follow
+        async def send(self, text, buttons=None, reply_to=None):
             sent.append((text, buttons))
             return 1
     a.tg = TG()

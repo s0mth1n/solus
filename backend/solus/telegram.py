@@ -82,7 +82,11 @@ def outgoing_text(text: str) -> str:
     opening pronoun - the strip is narrow on purpose, because cutting a
     pronoun out of a full sentence changes what it says."""
     t = str(text or "")
-    t = _re.sub(r"\*{2,}", "", t)
+    # bold markers are NOT stripped here any more: _md_to_html renders them
+    # as <b>...</b> for the rich message and _plain strips them for the
+    # fallback.  Stripping them here meant the renderer never saw them, so
+    # "hello **world** <tag>" went out as "Hello world &lt;tag&gt;" with the
+    # bold silently lost.
     # our own bookkeeping never leaves, in a message or a line of one
     t = "\n".join(ln for ln in t.split("\n")
                    if not _INTERNAL_MARKERS.search(ln))
