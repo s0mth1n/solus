@@ -16846,6 +16846,7 @@ class Solus:
                 if _why:
                     self.trace("approval_not_offered", task=task_id,
                                why=_why, cmd=cmd[:120])
+                    _why = _why[:1].upper() + _why[1:] if _why else _why
                     return ("denied: this command is not offered for "
                             "approval. Nothing ran. " + _why + ". Ask which "
                             "file or folder to act on, or use the working "
