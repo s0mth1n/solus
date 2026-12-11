@@ -5,7 +5,9 @@ import http.server
 import os
 import re
 import shutil
+import subprocess
 import threading
+import time
 
 import pytest
 
@@ -70,6 +72,42 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body.encode())
 
 
+def _chrome_procs(root):
+    """(pid, ppid, cmd) for every live chrome whose user-data-dir is under
+    root.  Read from /proc: pgrep -f on a path matches the pgrep process and
+    any wrapper that merely mentions it."""
+    out = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            cmd = open("/proc/" + pid + "/cmdline", "rb").read() \
+                .replace(b"\0", b" ").decode("utf-8", "replace")
+            ppid = int(open("/proc/" + pid + "/stat").read().split()[3])
+        except (OSError, ValueError, IndexError):
+            continue
+        if "--user-data-dir=" in cmd and root in cmd \
+                and ("chrome" in cmd or "chromium" in cmd):
+            out.append((int(pid), ppid, cmd[:120]))
+    return out
+
+
+def reap_orphan_chrome(root):
+    """Kill chromes under root whose pytest worker is gone (ppid 1): those are
+    the ones a killed or timed-out run leaves behind, and they hold the
+    debugging port and eat the CPU of every run after them.  A live sibling
+    worker's browser is untouched, so xdist stays safe."""
+    killed = []
+    for pid, ppid, _ in _chrome_procs(root):
+        if ppid == 1:
+            try:
+                os.kill(pid, 9)
+                killed.append(pid)
+            except OSError:
+                pass
+    return killed
+
+
 def run_site(tmp_path, fn):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -77,6 +115,7 @@ def run_site(tmp_path, fn):
     files = tmp_path / "files"
     files.mkdir()
     (files / "a.txt").write_text("hello")
+    reap_orphan_chrome(str(tmp_path.parents[1]))   # strays from killed runs
     orig = B.check_url
     B.check_url = lambda u: u
     b = B.Browser(endpoint="http://127.0.0.1:9444", chromium=CHROME,
@@ -289,3 +328,60 @@ def test_review_hardening_fill_dismiss_click(tmp_path):
         run_site(tmp_path, fn)
     finally:
         H.do_GET = old
+
+
+def _chrome_pids_for(path):
+    """Every live pid whose command line carries a chrome user-data-dir under
+    this test's tmp_path.  Read from /proc, so the search itself cannot match
+    (pgrep -f on the path matches the pgrep process and any wrapper that
+    merely mentions it)."""
+    hits = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/" + pid + "/cmdline", "rb") as fh:
+                cmd = fh.read().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if "--user-data-dir=" in cmd and path in cmd \
+                and ("chrome" in cmd or "chromium" in cmd):
+            hits.append(pid + " " + cmd[:120])
+    return hits
+
+
+def test_no_chrome_process_outlives_the_test(tmp_path):
+    """A browser leaked by a test poisons every run after it on the box: four
+    headless chromes from earlier runs were still alive and the browser tests
+    crept over their time caps.  Two paths leak: a close() that does not take
+    chrome's children with it, and a run that is killed before close() is
+    reached at all.  The first is covered by the group kill in Browser.close,
+    the second by reap_orphan_chrome, which runs before every browser test."""
+    seen = []
+
+    async def go(b, base, files):
+        await B.run("browser_open", {"url": base + "/"}, b, str(tmp_path))
+        seen.extend(p for p, _, _ in _chrome_procs(str(tmp_path)))
+        assert seen, "no chrome process was running while the browser was open"
+
+    run_site(tmp_path, go)
+    left = _chrome_procs(str(tmp_path))
+    assert not left, left
+
+    # the path a close() never reaches: a worker killed mid-test leaves an
+    # orphaned browser (ppid 1) behind
+    stale = tmp_path / "stale" / "prof"
+    stale.mkdir(parents=True)
+    subprocess.run(["sh", "-c", CHROME + " --headless --no-sandbox --disable-gpu"
+                    " --remote-debugging-port=0 --user-data-dir="
+                    + str(stale) + " about:blank >/dev/null 2>&1 &"],
+                   start_new_session=True, timeout=20)
+    for _ in range(40):
+        if any(ppid == 1 for _, ppid, _ in _chrome_procs(str(stale))):
+            break
+        time.sleep(0.25)
+    orphans = [p for p, ppid, _ in _chrome_procs(str(stale)) if ppid == 1]
+    assert orphans, "could not stage an orphaned browser"
+    reap_orphan_chrome(str(tmp_path.parents[1]))
+    time.sleep(1)
+    assert not _chrome_procs(str(stale)), _chrome_procs(str(stale))

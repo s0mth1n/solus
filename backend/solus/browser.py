@@ -21,6 +21,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import signal
 import re
 import shutil
 import socket
@@ -346,7 +347,13 @@ class Browser(FormOps):
             "--remote-debugging-address=127.0.0.1",
             "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run",
             *([f"--user-data-dir={self.profile_dir}"] if self.profile_dir else []),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            # its own session, so the whole process group can be killed:
+            # chrome's zygote and utility children outlive the parent, and
+            # four of them survived a test run and slowed every later run on
+            # the box (they are why test_forms_end_to_end was "flaky under
+            # load" and why the browser tests crept over their time caps)
+            start_new_session=True)
 
     async def start(self):
         async with self._lock:
@@ -447,13 +454,23 @@ class Browser(FormOps):
                 pass
             await self._cdp.close()
             self._cdp = None
-        if self._proc and self._proc.returncode is None:
-            self._proc.terminate()
+        proc, self._proc = self._proc, None
+        if proc and proc.returncode is None:
+            proc.terminate()
             try:
-                await asyncio.wait_for(self._proc.wait(), 3)
+                await asyncio.wait_for(proc.wait(), 3)
             except asyncio.TimeoutError:
-                self._proc.kill()
-        self._proc = None
+                proc.kill()
+        if proc is not None:
+            # the group is ours (start_new_session puts the child in a new
+            # session, so its pgid is its pid): take chrome's zygote and
+            # utility children with the parent, or a browser outlives every
+            # run that used one.  getpgid is not used here because the pid
+            # may already be reaped.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
 
     # -- actions --
     async def _eval(self, expr: str, timeout: float = 15):
