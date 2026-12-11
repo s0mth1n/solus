@@ -72,9 +72,11 @@ def test_summary_is_redacted():
 
 
 def test_worker_loop_summarises_on_a_small_window(tmp_path):
+    """The files go in the worker's own scratch, not in the data dir: a
+    worker may read its scratch and the shared output folder and nothing
+    else, so fixtures written to the data dir are denied and the window
+    never fills - the test then measures the read guard, not compaction."""
     from tests.test_fixes import make_app, run
-    for i in range(10):
-        (tmp_path / f"big{i}.txt").write_text("z" * 5000)
     script = {"worker": [{"tool_calls": [("read_file",
                                           {"path": f"big{i}.txt"})]}
                          for i in range(10)] + [{"content": "all done"}],
@@ -89,6 +91,31 @@ def test_worker_loop_summarises_on_a_small_window(tmp_path):
         return SUMMARY
     app._summarize_light = fake
     tid = app.store.task_create("t", "fetch pages several times")
+    scratch = tmp_path / "out" / f"w{tid}"
+    scratch.mkdir(parents=True, exist_ok=True)
+    for i in range(10):
+        (scratch / f"big{i}.txt").write_text("z" * 5000)
     run(app._worker_run(tid, "t", "fetch pages several times"))
     srv.stop()
     assert asked and app.store.task_get(tid)["status"] == "done"
+
+
+def test_a_worker_read_of_the_data_dir_is_denied_and_says_so(tmp_path):
+    """The guard that moved the fixtures above into the scratch folder: a
+    worker may read its own scratch and the shared output folder and
+    nothing else in the data dir, and it says so in words rather than
+    failing quietly. Pinned here so the guard cannot go silent later and
+    leave a test measuring it by accident."""
+    from types import SimpleNamespace
+    from solus import tools
+    (tmp_path / "out" / "w1").mkdir(parents=True)
+    (tmp_path / "secret.txt").write_text("credential")
+    ctx = SimpleNamespace(cfg=SimpleNamespace(data_dir=str(tmp_path)),
+                          data_path=lambda p: str(tmp_path / p),
+                          is_worker=True, task_id=1)
+    why = tools._private_guard(ctx, str(tmp_path / "secret.txt"))
+    assert why and why.startswith("denied: that path is inside the app's "
+                                  "own data folder")
+    assert "own scratch folder" in why
+    assert tools._private_guard(
+        ctx, str(tmp_path / "out" / "w1" / "big0.txt")) is None
