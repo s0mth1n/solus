@@ -3636,8 +3636,18 @@ class Solus:
             self.trace("schedule_not_asked", when=when[:40])
             return ("not scheduled: he did not ask for a reminder in this "
                     "message. Just answer; offer one only if it helps.")
-        owner_asked = task_id is None and _owner_asked_schedule(
-            _TURN_TEXT.get() or "", when, text)
+        # A schedule whose action REACHES SOMEONE ELSE is never ungated,
+        # whoever asked for it: he can approve a reminder to himself in one
+        # sentence, but "email my boss the report every morning" is a
+        # standing instruction to write to another person every day, and
+        # that is the case the approval system exists for (12-11: the front
+        # path created it with no card at all, creator=model, and he was
+        # never asked).  "send me"/"text me" is still his own inbox and
+        # stays ungated.
+        _outward = bool(_OUTWARD_ACTION.search(text or ""))
+        owner_asked = (task_id is None and not _outward
+                       and _owner_asked_schedule(
+                           _TURN_TEXT.get() or "", when, text))
         try:
             if owner_asked:
                 # his own message is the approval: "remind me every day
@@ -24047,6 +24057,9 @@ _CORR_CLAIM = re.compile(
     r"no longer|moved (?:it )?to|updated (?:it|that) to)")
 
 
+_OUTWARD_ACTION = re.compile(
+    r"(?i)\b(?:e-?mail|mail|send|forward|post|tweet|message|sms|"
+    r"whatsapp|telegram|dm)\b(?!\s+(?:me|myself)\b)")
 _RULE_CUE = re.compile(
     r"(?i)^\s*(?:always|never|from now on|whenever|every time)\b")
 _NOTE_CUE = re.compile(
