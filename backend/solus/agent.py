@@ -21802,6 +21802,12 @@ def _chain_open(items: list, in_chain: bool = False) -> bool:
     if _CONTINUES.match(last):
         return True
     if not re.search(r"[.!?][\"')\]]?$", last):
+        # a fragment that ends in a connector is unfinished whatever it
+        # starts with: "research laptops under 60k and" is not a complete
+        # request that happens to begin with a request verb, it is a
+        # thought with the rest still coming
+        if _CHAIN_TAIL.search(last):
+            return True
         # a complete request never holds for a full stop it never
         # needed (dogfood 12-09: "write a long essay about rivers" sat
         # in chain_hold for 14s+; while it sat, follow-ups looked lost)
