@@ -89,36 +89,55 @@ def _proc_counts() -> tuple:
     return zombies, live
 
 
-def _bwrap_smoke() -> tuple:
-    """(exit code, one line of what bwrap said). A trivial sandboxed command:
-    it either forks or it does not."""
+def _bwrap_smoke(n: int = 1) -> tuple:
+    """(worst exit code, one line of what bwrap said) for n sandboxed commands
+    started at once.  It either forks or it does not, and it can fork serially
+    while failing at the concurrency the suite would use: that difference is
+    the answer to "can this box do the job", which a zombie count only
+    approximates."""
+    argv = ["bwrap", "--dev-bind", "/", "/", "--unshare-net", "true"]
+    procs = []
     try:
-        r = subprocess.run(["bwrap", "--dev-bind", "/", "/", "--unshare-net",
-                            "true"], capture_output=True, text=True,
-                           timeout=30)
-        return r.returncode, " ".join((r.stderr or r.stdout).split())[:160]
+        for _ in range(max(1, int(n))):
+            procs.append(subprocess.Popen(argv, stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE, text=True))
     except FileNotFoundError:
         return 0, "bwrap not installed: no sandboxed test can run here"
-    except subprocess.TimeoutExpired:
-        return -1, "bwrap smoke test did not finish in 30s"
+    except OSError as e:
+        return 1, f"could not start bwrap: {e}"
+    worst, msgs = 0, []
+    for p in procs:
+        try:
+            out, err = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, err = p.communicate()
+            worst, msgs = -1, msgs + ["a smoke test did not finish in 30s"]
+            continue
+        if p.returncode != 0:
+            worst = p.returncode
+            msgs.append(" ".join((err or out).split())[:120])
+    return worst, "; ".join(msgs[:3])
 
 
-def _box_problems(zombies: int, live: int, smoke_rc: int,
-                  smoke_msg: str) -> list:
+def _box_problems(zombies: int, live: int, smoke_rc: int, smoke_msg: str,
+                  allow_zombies: bool = False, smoke_n: int = 1) -> list:
     """Reasons this box cannot be trusted to run the suite at all.
 
     The gate may not report clean about a box it did not verify, and it may
     not report a line either: a degraded box produces plausible numbers that
     somebody can quote, which is the failure this gate exists to prevent.
-    The limit is deliberately generous - the suite itself spawns a few - and
-    is about a pile built up over many runs, not about one."""
+    The zombie limit is generous - the suite spawns a few - and is about a
+    pile built up over many runs.  It is a proxy, so it can be waived; the
+    smoke test cannot, because it is the thing the proxy is a proxy for."""
     out = []
-    if zombies > 200:
+    if zombies > 200 and not allow_zombies:
         out.append(f"{zombies} zombie processes on this box ({live} live): "
                    "PID 1 never reaps, so clone() starts failing and every "
                    "sandboxed test fails on a box fault")
     if smoke_rc != 0:
-        out.append(f"bwrap smoke test exited {smoke_rc}: {smoke_msg}")
+        out.append(f"bwrap smoke test at {smoke_n} at once exited "
+                   f"{smoke_rc}: {smoke_msg}")
     return out
 
 
@@ -290,11 +309,18 @@ def main() -> int:
         shard = sys.argv[sys.argv.index("--shard") + 1]
     if "--merge" not in sys.argv:
         z, lv = _proc_counts()
-        src, smsg = _bwrap_smoke()
-        bad_box = _box_problems(z, lv, src, smsg)
+        try:
+            smoke_n = max(1, int(os.environ.get("GATE_N", "4") or 4))
+        except ValueError:
+            smoke_n = 4
+        src, smsg = _bwrap_smoke(smoke_n)
+        bad_box = _box_problems(z, lv, src, smsg,
+                               allow_zombies="--allow-zombies" in sys.argv,
+                               smoke_n=smoke_n)
         if bad_box:
             print(f"head: {_head()}")
-            print(f"box: {z} zombies, {lv} live, bwrap smoke exit {src}")
+            print(f"box: {z} zombies, {lv} live, bwrap smoke at "
+                  f"{smoke_n} at once exit {src}")
             print("GATE COULD NOT OBSERVE: box cannot fork, the suite was "
                   "not run:")
             for b in bad_box:

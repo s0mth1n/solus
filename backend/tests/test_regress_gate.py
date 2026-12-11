@@ -149,13 +149,13 @@ def test_a_box_that_cannot_fork_is_refused_even_with_no_zombies():
     bad = gate._box_problems(0, 60, 1,
                              "bwrap: Creating new namespace failed: "
                              "Resource temporarily unavailable")
-    assert len(bad) == 1 and "bwrap smoke test exited 1" in bad[0]
+    assert len(bad) == 1 and "bwrap smoke test at 1 at once exited 1" in bad[0]
 
 
 def test_the_preflight_refuses_without_running_the_suite(monkeypatch, capsys):
     import sys
     monkeypatch.setattr(gate, "_proc_counts", lambda: (900, 40))
-    monkeypatch.setattr(gate, "_bwrap_smoke", lambda: (1, "cannot fork"))
+    monkeypatch.setattr(gate, "_bwrap_smoke", lambda n=1: (1, "cannot fork"))
     monkeypatch.setattr(gate, "run_suite",
                         lambda *a, **k: (_ for _ in ()).throw(
                             AssertionError("the suite was run on a dead box")))
@@ -163,3 +163,34 @@ def test_the_preflight_refuses_without_running_the_suite(monkeypatch, capsys):
     assert gate.main() == 2
     out = capsys.readouterr().out
     assert "box cannot fork" in out and "not run" in out
+
+
+def test_the_zombie_count_can_be_waived_but_the_smoke_cannot():
+    """The count is a proxy; forking is the thing.  A box with a pile can
+    still be usable serially, so the count is waivable - the smoke is not."""
+    assert gate._box_problems(821, 60, 0, "", allow_zombies=True) == []
+    bad = gate._box_problems(0, 60, 1, "cannot fork", allow_zombies=True)
+    assert len(bad) == 1 and "smoke test" in bad[0]
+
+
+def test_the_smoke_runs_at_the_concurrency_the_suite_will_use(monkeypatch):
+    """Serial forking and parallel forking are different questions, and the
+    suite asks the second one.  The gate must ask it at GATE_N, not at 1."""
+    seen = {}
+
+    def fake_smoke(n=1):
+        seen["n"] = n
+        return 0, ""
+
+    monkeypatch.setattr(gate, "_bwrap_smoke", fake_smoke)
+    monkeypatch.setattr(gate, "_proc_counts", lambda: (0, 60))
+    clean = {"shard": "", "cmd": "x", "rc": 0, "elapsed": 300.0,
+             "collected": 2960, "collect_rc": 0, "passed": 2960,
+             "failed_n": 0, "skipped": 0, "errors_n": 0, "failed": [],
+             "errors": [], "summary": "2960 passed in 300.00s", "stderr": ""}
+    monkeypatch.setattr(gate, "run_suite", lambda *a, **k: dict(clean))
+    monkeypatch.setenv("GATE_N", "8")
+    import sys
+    monkeypatch.setattr(sys, "argv", ["regress_gate.py"])
+    assert gate.main() == 0          # the box was verified, then measured
+    assert seen["n"] == 8
