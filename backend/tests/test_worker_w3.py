@@ -233,10 +233,23 @@ def test_hung_front_tool_times_out_and_queue_is_released(tmp_path):
 def test_recurring_reminder_parks_on_card_and_is_not_cut_by_tool_cap(tmp_path):
     import asyncio
     import json
+    from solus.agent import _TURN_TEXT
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     app.cfg.front_timeout = 10      # a generic tool is cut at 5s
 
     async def go():
+        # This turn has no owner message.  Say so explicitly: _TURN_TEXT is
+        # a ContextVar, so without this the object-grounding guard reads
+        # whatever the test before this one left behind - which is how the
+        # same test passed here and returned "error: his message ... in your
+        # reply" on a box where the neighbour differed (verifier 12-11).
+        _tok = _TURN_TEXT.set("")
+        try:
+            return await _parked()
+        finally:
+            _TURN_TEXT.reset(_tok)
+
+    async def _parked():
         t = asyncio.create_task(app._front_tool({"id": "1", "function": {
             "name": "set_reminder", "arguments": json.dumps({
                 "text": "take my vitamins", "when": "daily 08:00"})}}))

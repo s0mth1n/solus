@@ -365,7 +365,14 @@ def main() -> int:
     base = {}
     if os.path.exists(BASE):
         base = json.load(open(BASE))
-    known = set(base.get("known_flaky", {}))
+    # two different things, counted differently: a name EXPECTED to fail
+    # (red by design until its REG lands) and a name that sometimes passes
+    # (capacity, wall clock).  The expected set is what the failing count is
+    # measured against; the flaky set is reported and never counted, because
+    # an entry that passes is not a failure and a baseline holding passing
+    # entries makes every total wrong.
+    known = set(base.get("expected_fail", {}))
+    flaky = set(base.get("known_flaky", {}))
     shard = ""
     explicit = []
     if "--files" in sys.argv:
@@ -463,9 +470,14 @@ def main() -> int:
         if not res["failed"] and not res["errors"]:
             print("  named: none parsed")
         return 2
-    new = [f for f in res["failed"] + res["errors"] if f not in known]
-    fixed = [k for k in known if k not in set(res["failed"]) | set(
-        res["errors"])]
+    _failed_names = res["failed"] + res["errors"]
+    _flaked = [f for f in _failed_names if f in flaky]
+    if _flaked:
+        print("flaky this run (not counted): " + ", ".join(_flaked[:6]))
+    new = [f for f in _failed_names if f not in known | flaky]
+    # a scoped run cannot say a baseline entry is fixed: it did not run it
+    fixed = [] if (shard or explicit) else [
+        k for k in known if k not in set(res["failed"]) | set(res["errors"])]
     if "--accept" in sys.argv and not new:
         base["known_flaky"] = {k: base.get("known_flaky", {}).get(
             k, "failed on accepted head")
