@@ -3,6 +3,7 @@ what is missing, ready, the grant path and the alternative; a grant from
 the owner resumes the task at once."""
 import asyncio
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -62,8 +63,13 @@ def test_blocked_worker_reports_missing_access_and_resumes(tmp_path):
     status = run(asyncio.wait_for(go(), timeout=60))
     assert status == "blocked"
     texts = [b for k, b in app.tg.sent if k == "text"]
+    # 5b8f1b1 ("a login-gated ask is a job, not a refusal") reworded the
+    # no-paste line from "Never paste" to "Don't paste it in chat" and left
+    # this assertion behind: the behaviour is the instruction not to paste a
+    # credential in chat, so pin that, not one phrasing of it.
     assert any("Blocked: I need github" in t and "public_repo" in t
-               and "granted github" in t and "Never paste" in t
+               and "granted github" in t
+               and re.search(r"(never|don't|do not) paste", t, re.I)
                for t in texts), texts
     # S3: the grant resumes the whole task, announced
     run(asyncio.wait_for(
@@ -116,7 +122,8 @@ def test_sb1_login_job_routes_through_manifest_no_android_pointer(tmp_path):
     run(asyncio.wait_for(go(), timeout=60))
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert any("Blocked: I need hdfc" in t and "granted hdfc" in t
-               and "Never paste" in t for t in texts), texts
+               and re.search(r"(never|don't|do not) paste", t, re.I)
+               for t in texts), texts
     for t in texts:
         assert "accessibility" not in t.lower(), t
         assert "android" not in t.lower(), t
@@ -236,5 +243,5 @@ def test_blocked_worker_names_every_missing_need(tmp_path):
     blocked = next(t for t in texts if "Blocked: I need" in t)
     assert "github" in blocked and "granted github" in blocked
     assert "openrouter" in blocked and "granted openrouter" in blocked
-    assert "Never paste" in blocked
+    assert re.search(r"(never|don't|do not) paste", blocked, re.I), blocked
     srv.stop()
