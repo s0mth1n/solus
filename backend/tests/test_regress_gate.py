@@ -194,3 +194,35 @@ def test_the_smoke_runs_at_the_concurrency_the_suite_will_use(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["regress_gate.py"])
     assert gate.main() == 0          # the box was verified, then measured
     assert seen["n"] == 8
+
+
+def test_n_is_derived_from_what_the_box_can_fork(monkeypatch):
+    """Eight workers on a one-core box manufactured bwrap namespace failures
+    in the cron_gate family.  The smoke decides the worker count now."""
+    def smoke(n=1):
+        return (0, "") if n <= 4 else (1, "cannot fork")
+    monkeypatch.setattr(gate, "_bwrap_smoke", smoke)
+    assert gate._pick_n() == 4
+    monkeypatch.setattr(gate, "_bwrap_smoke", lambda n=1: (0, ""))
+    assert gate._pick_n() == 8
+    monkeypatch.setattr(gate, "_bwrap_smoke", lambda n=1: (1, "cannot fork"))
+    assert gate._pick_n() == 1
+
+
+def test_capacity_files_run_at_one_worker(monkeypatch):
+    """A gate partition, not a baseline entry: the files whose failures are
+    manufactured by concurrency run alone."""
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        class R:
+            returncode = 0
+            stdout = "1 passed in 1.00s\n"
+            stderr = ""
+        return R()
+    monkeypatch.setattr(gate.subprocess, "run", fake_run)
+    monkeypatch.setattr(gate, "_collect", lambda files: (1, 0))
+    res = gate.run_suite(files=["tests/test_cron_gate.py"])
+    assert "-n" in seen["cmd"] and seen["cmd"][seen["cmd"].index("-n") + 1] == "1"
+    assert res["n"] == 1

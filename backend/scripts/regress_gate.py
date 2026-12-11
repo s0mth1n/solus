@@ -55,15 +55,35 @@ def test_files(shard: str) -> list:
     return [f for k, f in enumerate(rest) if k % (n - 1) == i - 2]
 
 
-def _xdist() -> list:
+# Files whose failures are manufactured by concurrency: the cron prechecks
+# fork a sandbox per call and the browser tests fight over one debugging
+# port.  They run at one worker so they are red or green on their own merits
+# rather than on the box's.  A gate partition, not a baseline entry.
+CAPACITY_FILES = {"tests/test_cron_gate.py", "tests/test_browser_forms.py"}
+
+
+def _pick_n() -> int:
+    """The highest worker count this box can actually fork at.
+
+    The smoke starts N sandboxed commands at once; the first N that passes is
+    the N the suite may use.  Derived, not assumed: 8 workers on a one-core
+    box with a zombie pile was manufacturing bwrap namespace failures, and a
+    slow honest run beats a fast wrong one."""
+    for n in (8, 6, 4, 2, 1):
+        rc, _ = _bwrap_smoke(n)
+        if rc == 0:
+            return n
+    return 1
+
+
+def _xdist(n: int | None = None) -> list:
     """-n only where xdist is installed: without it pytest exits 2 on an
     unrecognised argument, and an unread exit code made that look clean."""
     try:
         import xdist  # noqa: F401
     except Exception:
         return []
-    n = os.environ.get("GATE_N", "4")
-    return ["-n", n, "--dist", "load"]
+    return ["-n", str(n if n else _pick_n()), "--dist", "load"]
 
 
 def _proc_counts() -> tuple:
@@ -89,13 +109,29 @@ def _proc_counts() -> tuple:
     return zombies, live
 
 
+def _sandbox_argv() -> list:
+    """The argv the suite's sandboxed shell actually runs."""
+    try:
+        if BACKEND not in sys.path:
+            sys.path.insert(0, BACKEND)
+        from solus import shellrun
+        return shellrun.bwrap_argv("true", BACKEND, "/bin/sh", net=False)
+    except Exception:
+        return ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "--",
+                "true"]
+
+
 def _bwrap_smoke(n: int = 1) -> tuple:
     """(worst exit code, one line of what bwrap said) for n sandboxed commands
     started at once.  It either forks or it does not, and it can fork serially
     while failing at the concurrency the suite would use: that difference is
     the answer to "can this box do the job", which a zombie count only
     approximates."""
-    argv = ["bwrap", "--dev-bind", "/", "/", "--unshare-net", "true"]
+    # the app's own invocation, not a weaker one: the smoke exists to answer
+    # "can this box do what the suite asks", and a plain --unshare-net probe
+    # passed on a box where every sandboxed test was failing with EAGAIN
+    # because the real one also unshares pid, ipc and uts.
+    argv = _sandbox_argv()
     procs = []
     try:
         for _ in range(max(1, int(n))):
@@ -187,13 +223,20 @@ def _summary_line(out: str) -> str:
 
 def run_suite(shard: str = "", files: list | None = None) -> dict:
     files = files or test_files(shard)
+    # capacity-sensitive files get one worker: their failures come from
+    # concurrency, not from the tree
+    n = int(os.environ["GATE_N"]) if os.environ.get("GATE_N") else None
+    if files and set(files) <= CAPACITY_FILES:
+        n = 1
+    elif n is None:
+        n = _pick_n()
     collected, collect_rc = _collect(files)
     # a test that hangs produces no summary, so a parser that reads
     # summaries sees nothing: the same silence REG-666 was about. The
     # timeout turns a hang into a named failure. 180s is well above the
     # slowest legitimate case here (the fragment chain runs 34-50s).
     to = os.environ.get("GATE_TIMEOUT", "180")
-    cmd = [sys.executable, "-m", "pytest", *files, "-q", *_xdist(),
+    cmd = [sys.executable, "-m", "pytest", *files, "-q", *_xdist(n),
            "-p", "no:cacheprovider", "-rf", "--timeout", to,
            *_deselect()]
     t0 = time.time()
@@ -217,9 +260,14 @@ def run_suite(shard: str = "", files: list | None = None) -> dict:
             failed.append(ln.split(" ", 2)[1].split(" - ")[0])
         elif ln.startswith("ERROR "):
             errors.append(ln.split(" ", 2)[1].split(" - ")[0])
+    # a failure whose own text says the sandbox could not fork is a box
+    # fault, not a red: it is counted as a failure (the counts must not lie)
+    # and named separately so a reader can see which failures the box made
+    box_faults = out.count("Creating new namespace failed")
     tail = [_summary_line(out)] if _summary_line(out) else []
     return {
         "shard": shard,
+        "n": n,
         "cmd": " ".join(cmd),
         "timed_out": timed_out,
         "budget": budget,
@@ -240,6 +288,7 @@ def run_suite(shard: str = "", files: list | None = None) -> dict:
         "failed": sorted(set(failed)),
         "errors": sorted(set(errors)),
         "summary": tail[0] if tail else "",
+        "box_faults": box_faults,
         "stderr": err[-2000:],
     }
 
@@ -326,7 +375,7 @@ def main() -> int:
                 print("  ", b)
             return 2
     if "--merge" in sys.argv:
-        merged = {"collect_rc": 0,
+        merged = {"collect_rc": 0, "n": "-",
                   "failed": [], "errors": [], "collected": 0, "passed": 0,
                   "failed_n": 0, "skipped": 0, "errors_n": 0,
                   "summary": "merged shards", "cmd": "merged",
@@ -357,6 +406,10 @@ def main() -> int:
     # 7. the command and the counts, in the gate's own output
     print(f"command: {res['cmd']}")
     print(f"head: {_head()}")
+    print(f"n: {res.get('n', '-')}")
+    if res.get("box_faults"):
+        print(f"box faults: {res['box_faults']} failures whose own text says "
+              "the sandbox could not fork (counted, not excused)")
     print(f"collected {res['collected']}, passed {res['passed']}, "
           f"failed {res['failed_n']}, skipped {res['skipped']}, "
           f"errors {res['errors_n']}, exit {res['rc']}, "

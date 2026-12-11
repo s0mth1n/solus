@@ -994,6 +994,16 @@ def _dump_page(section):
     return _rows(els, box, {"download"})
 
 
+_PAGING_DUMP = os.path.join(os.path.dirname(__file__), "data",
+                            "paging_dump.txt")
+
+
+@pytest.mark.skipif(
+    not os.path.exists(_PAGING_DUMP),
+    reason="REG-668: tests/data/paging_dump.txt is not in the tree and has no "
+           "git history, so this test has never been able to run here. It "
+           "needs the real dump restored, or the test rewritten against a "
+           "synthetic one - not left red and not silently deleted")
 def test_real_swipe_dump_merges_despite_clipped_edge_rows():
     from solus.phone import _merge_rows
     before, after = _dump_page(1), _dump_page(2)
