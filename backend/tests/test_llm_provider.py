@@ -453,7 +453,7 @@ def test_hedge_empty_winner_keeps_the_loser_in_the_chain(tmp_path):
     assert "three.local" not in hits
 
 
-def test_light_turn_suppresses_reasoning(tmp_path):
+def test_light_turn_suppresses_reasoning(tmp_path, monkeypatch):
     """A simple-tier (light) front call sends reasoning_effort none to a
     provider that offers it: nemotron's thinking-ON default drowned a
     one-line question in 27s of reasoning_content (live 12-09); with
@@ -469,6 +469,11 @@ def test_light_turn_suppresses_reasoning(tmp_path):
                             reasoning_levels=["none", "low", "high"])],
         data_dir=str(tmp_path),
     )
+    # the key the provider needs: without it _available skips the entry and
+    # the call raises AllProvidersDown after a 5s retry, which is what a
+    # sandbox with a clean environment saw (verifier 12-11).  Set it here so
+    # the test states its own environment instead of inheriting a shell's.
+    monkeypatch.setenv("K_ONE", "test-key")
     llm = LLM(cfg)
     bodies = []
 
