@@ -15,7 +15,17 @@ def test_chain_open_shape():
     # textspeak has no full stops: a no-punct statement of ANY length is
     # a live fragment (his corpus: 4-8 word statements, median gap 7s)
     assert _chain_open(mk("arjun said the farmhouse gate code"))
-    assert _chain_open(mk("what is the time in tokyo now"))
+    # SPEC (main, 12-11 12:50): fragment-ness is decided by form and
+    # overlap, never by punctuation alone - three directions, pinned here.
+    assert _chain_open(mk("research laptops under 60k and"))       # connector
+    assert _chain_open(mk("book the tokyo flight",
+                          "what is the time in tokyo now"))        # overlap
+    # a self-contained question with nothing shared with the turn before it
+    # is a NEW REQUEST (dogfood G4: a zero-overlap question mid-build must
+    # not be absorbed into the build)
+    assert not _chain_open(mk("what is the time in tokyo now"))
+    assert not _chain_open(mk("fix the pdf export",
+                              "what is the time in tokyo now"))
     # terminal punctuation closes it - unless the burst is already a chain
     assert not _chain_open(mk("save that as a fact please."))
     assert _chain_open(mk("the code is 4417.", "save it."), in_chain=True)

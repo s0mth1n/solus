@@ -21786,6 +21786,15 @@ _CHAIN_TAIL = re.compile(
     r"\bon|\bat|\bfrom|\bif|\bwhen|[:;,\(+-])$", re.I)
 
 
+def _shared_terms(a: str, b: str) -> set:
+    """Content words two texts share: overlap is what keeps a fragment in
+    the same thought, and stopwords do not carry a topic."""
+    def keep(w: str) -> bool:
+        return len(w) > 2 and w not in _STOP
+    return {w for w in _words(a or "") if keep(w)} & \
+        {w for w in _words(b or "") if keep(w)}
+
+
 def _chain_open(items: list, in_chain: bool = False) -> bool:
     """The burst still reads as an unfinished thought. Textspeak mid-chain
     fragments are statements WITHOUT terminal punctuation (his measured
@@ -21812,7 +21821,15 @@ def _chain_open(items: list, in_chain: bool = False) -> bool:
         # needed (dogfood 12-09: "write a long essay about rivers" sat
         # in chain_hold for 14s+; while it sat, follow-ups looked lost)
         if _is_new_request(last) and len(last.split()) >= 4:
-            return False
+            # SPEC (main, 12-11 12:50): fragment-ness is form AND overlap,
+            # never punctuation alone.  A self-contained question that shares
+            # nothing with the fragment before it is a new request (dogfood
+            # G4: a zero-overlap question mid-build must not be absorbed);
+            # the same question picking up the earlier terms is one thought.
+            prior = " ".join(str(i.get("text") or "") for i in items[:-1])
+            if not _shared_terms(last, prior):
+                return False
+            return True
         return True                     # no terminal punctuation
     if bool(_CHAIN_TAIL.search(last)):
         return True
