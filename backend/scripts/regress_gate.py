@@ -317,10 +317,16 @@ def main() -> int:
         bad_box = _box_problems(z, lv, src, smsg,
                                allow_zombies="--allow-zombies" in sys.argv,
                                smoke_n=smoke_n)
-        if bad_box:
+        if bad_box or "--allow-zombies" in sys.argv:
+            # a waived count is a caveat on the number, so it is printed
+            # beside the number: a reader must not have to take the waiver
+            # on trust
             print(f"head: {_head()}")
             print(f"box: {z} zombies, {lv} live, bwrap smoke at "
-                  f"{smoke_n} at once exit {src}")
+                  f"{smoke_n} at once exit {src}"
+                  + (" (zombie count waived: --allow-zombies)"
+                     if "--allow-zombies" in sys.argv else ""))
+        if bad_box:
             print("GATE COULD NOT OBSERVE: box cannot fork, the suite was "
                   "not run:")
             for b in bad_box:
