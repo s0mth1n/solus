@@ -414,6 +414,19 @@ def main() -> int:
             for b in bad_box:
                 print("  ", b)
             return 2
+        # A RUN FROM A BOX ABOVE THE ZOMBIE LINE IS NOT A RESULT, whatever
+        # the suite said, so it is refused before the suite is spent. At 572
+        # zombies three sandboxed-shell tests failed on every one of six
+        # consecutive runs with "bwrap: Creating new namespace failed:
+        # Resource temporarily unavailable"; the same head is clean at 1
+        # zombie. Neither a clean nor a red run from such a box is a
+        # counter-example to a head.
+        if z > 250:
+            print(f"NOT A RESULT: the box starts at {z} zombies, above the "
+                  "250 line, so a sandboxed shell can fail to get a "
+                  "namespace for reasons that have nothing to do with the "
+                  "tree. Restart the box and run again.")
+            return 2
     if "--merge" in sys.argv:
         merged = {"collect_rc": 0, "n": "-",
                   "failed": [], "errors": [], "collected": 0, "passed": 0,
@@ -443,6 +456,15 @@ def main() -> int:
                      else "files_%d" % abs(hash(tuple(explicit))))
             json.dump(res, open(os.path.join(
                 SHARD_DIR, f"gate_shard_{label}.json"), "w"))
+    # the box at the END of the run as well as the start: a box that begins
+    # under the 250 line and ends far over it is telling us something the
+    # start count cannot, and that is exactly how a second back-to-back run
+    # spoils on a box whose PID 1 never reaps (main 12-11)
+    try:
+        _z2, _lv2 = _proc_counts()
+        print(f"box end: {_z2} zombies, {_lv2} live")
+    except Exception:
+        pass
     # 7. the command and the counts, in the gate's own output
     print(f"command: {res['cmd']}")
     print(f"head: {_head()}")
@@ -451,8 +473,17 @@ def main() -> int:
         print("no per-test timeout: pytest-timeout is not installed "
               "(requirements-dev.txt); a hang will run to the budget")
     if res.get("box_faults"):
+        # THE DETECTOR'S BLIND SPOT, stated where the count is: this scans
+        # PYTEST OUTPUT for fork text. A sandbox that cannot start can
+        # surface instead inside an app result ("no file was produced"),
+        # where pytest never sees it - that is how run 16 at bd318cb was
+        # misread as a tree defect. The worker result now carries the
+        # sandbox's own stderr, so the shell path names itself; any other
+        # app-level fault of the same kind would still be invisible here.
         print(f"box faults: {res['box_faults']} failures whose own text says "
-              "the sandbox could not fork (counted, not excused)")
+              "the sandbox could not fork (counted, not excused; this scans "
+              "pytest output only - an app-level sandbox fault surfaces as "
+              "an app result and the worker's own exit line names it)")
     print(f"collected {res['collected']}, passed {res['passed']}, "
           f"failed {res['failed_n']}, skipped {res['skipped']}, "
           f"errors {res['errors_n']}, exit {res['rc']}, "

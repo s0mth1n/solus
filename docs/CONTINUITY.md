@@ -250,3 +250,47 @@ The instrument was too small, not the evidence ambiguous.
   count and the exit code. A run cut before that line printed was not run.
 - Do not push a head whose gate has not been seen pass in full, twice, at
   that head.
+
+## Zombies are a box property, not a tree property (12-11, measured)
+
+A full-suite run leaves ONE zombie on a box whose PID 1 reaps (systemd). On a
+box whose PID 1 does not reap (Modal's `runch-agent`), each sandboxed-shell
+child orphaned to PID 1 stays a zombie permanently - 441 observed, every one
+of them parented to PID 1 - so a second consecutive full run there starts
+near the 250 threshold and can spoil on a single fork failure. That is a box
+property, not a tree property: the suite does not leak. The gate's 250-zombie
+rule stays as it is; where the box cannot reap, two clean passes need a
+restart between them, and a box that does reap can supply the second pass.
+
+## Make the thing carry its own evidence (12-11, five instances in one day)
+
+Every time one of us was wrong today, it was because a signal was read as more
+than it could carry: the gate printed a worker count it did not use; an eval
+pin read a schedule row between the write and the turn's end marker and called
+it a missing turn; REG-670 described an ordering window the synchronous write
+makes impossible; a worker result saying "no file was produced" was attributed
+to a fork failure; and main read the absence of fork text as proof there was
+no fork, when the result dict carries no exit code and no stderr at all.
+
+The fix that keeps working is the same one every time: make the thing carry
+its own evidence, then assert on the evidence rather than on a proxy for it.
+A result that cannot say why it failed will be explained wrongly, by whoever
+reads it next, including its author.
+
+## The box rule (12-11, measured)
+
+A gate is run from a restarted box, and the box-end line is part of the verdict.
+At 572 zombies three sandboxed-shell tests failed on every one of SIX
+consecutive runs with "bwrap: Creating new namespace failed: Resource
+temporarily unavailable"; at 1 zombie the same head is clean. At ~221 zombies
+it is one run in some number we have not measured. The gate now REFUSES to run
+above 250 zombies (exit 2, "NOT A RESULT") rather than spending the suite on a
+result that cannot count: neither a clean nor a red run from such a box is a
+counter-example to a head.
+
+And the detector's blind spot, stated where the count is printed: the fork-text
+scan reads PYTEST OUTPUT. A sandbox that cannot start can surface instead
+inside an app result ("no file was produced"), where pytest never sees it -
+that is how the acceptance pair's run 16 was misread as a tree defect. The
+worker result now carries the sandbox's own stderr, so the shell path names
+itself; any other app-level fault of that kind would still be invisible there.

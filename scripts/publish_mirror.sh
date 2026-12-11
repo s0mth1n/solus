@@ -116,4 +116,22 @@ fi
 POINTER=$(git rev-parse HEAD)
 GOT=$(python3 -c 'import json;print(json.load(open("mirror/POINTER.json"))["mirror_head"])')
 [ "$GOT" = "$NEW" ] || { echo "publish_mirror: pointer names $GOT, mirror head is $NEW" >&2; exit 7; }
+# 6. THE TREE IS WHAT WAS GATED, BY CONSTRUCTION. Steps 4 and 5 prove the
+# mirror names this commit; nothing proved the tree the caller pushes to
+# main carries the gated source and nothing else. The caller assembles that
+# commit from THIS tree, so the assertion belongs here - otherwise "main's
+# tree is what was gated" is true only because whoever assembled it was
+# careful (verifier, 12-11).
+if [ "$POINTER" = "$FULL" ]; then
+    echo "tree check: pointer already current at $FULL, nothing to compare"
+else
+    CHANGED=$(git diff --name-only "$FULL" "$POINTER" | sort | tr '\n' ' ')
+    if [ "$CHANGED" != "mirror/POINTER.json " ]; then
+        echo "publish_mirror: the pointer commit changes '$CHANGED', not" \
+             "mirror/POINTER.json alone - refusing to publish a tree that" \
+             "is not the gated source plus the pointer" >&2
+        exit 8
+    fi
+    echo "tree check: $FULL -> $POINTER changes mirror/POINTER.json only"
+fi
 echo "POINTER_COMMIT=$POINTER"

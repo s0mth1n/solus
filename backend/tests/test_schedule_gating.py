@@ -13,6 +13,7 @@ Plus: the owner's own surface (schedule_from_text, the app API) is never
 gated, because that is him scheduling it.
 """
 import asyncio
+import json
 
 import pytest
 
@@ -104,3 +105,57 @@ def test_the_owners_own_surface_is_never_gated():
     rows, cards = asyncio.run(go())
     assert rows == ["water the plants"], rows
     assert cards == 0, "his own scheduling was gated"
+
+
+# ---- REG-670: an approval that cannot create its row is never spent
+# silently. He taps approve, the process dies before the row is written,
+# boot recovery closes the card, nothing fires, and nobody tells him.
+
+def test_an_approved_schedule_is_journalled_before_its_row(monkeypatch):
+    """The journal is written BEFORE the write, so a death in between
+    leaves a record that a row is owed. Removing that line makes this
+    fail with 'null': the approval would be spent and nothing recorded."""
+    async def go():
+        async def inner(e, a):
+            from solus.agent import _TURN_TEXT
+
+            def boom(*_a, **_k):
+                # SYNC on purpose: the real call goes through
+                # asyncio.to_thread, so a coroutine here would be returned
+                # and never awaited - the pin would pass for the wrong
+                # reason (it did, once)
+                raise RuntimeError("the process died before the row")
+
+            monkeypatch.setattr(a, "schedule_from_text", boom)
+            tok = _TURN_TEXT.set("and every morning summarize the news at 9am")
+            try:
+                with pytest.raises(RuntimeError):
+                    await a.schedule_gated("daily 09:00", "summarize the news",
+                                           None)
+            finally:
+                _TURN_TEXT.reset(tok)
+            return (a.store.kv_get("sched_approved_pending", "null"),
+                    [r["text"] for r in a.store.schedules_all()])
+        return await _with_app(inner)
+    pending, rows = asyncio.run(go())
+    assert rows == [], rows
+    assert "summarize the news" in pending, (
+        "the approval was spent and nothing recorded that its row was owed")
+
+
+def test_boot_completes_a_schedule_whose_row_was_never_written():
+    """Removing _complete_pending_schedule (or its call at boot) makes this
+    fail with no row: the card is closed at boot and nothing ever fires."""
+    async def go():
+        async def inner(e, a):
+            a.store.kv_set("sched_approved_pending", json.dumps({
+                "when": "daily 09:00", "text": "summarize the news",
+                "ts": 1.0}))
+            out = a._complete_pending_schedule()
+            return (out, [r["text"] for r in a.store.schedules_all()],
+                    a.store.kv_get("sched_approved_pending", "null"))
+        return await _with_app(inner)
+    out, rows, left = asyncio.run(go())
+    assert rows == ["summarize the news"], rows
+    assert "scheduled" in out, out
+    assert left == "null", "the journal was not cleared after the row landed"

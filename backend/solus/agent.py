@@ -2503,6 +2503,13 @@ class Solus:
                 self.trace("approvals_closed_at_boot", n=len(open_cards))
         except Exception:
             pass          # no outbox table yet: first boot
+        try:
+            # an approval spent but never written: finish it, never let the
+            # card's closure be the last word on it (REG-670)
+            self._complete_pending_schedule()
+        except Exception as e:
+            self.trace("schedule_boot_complete_failed",
+                       err=f"{type(e).__name__}: {e}"[:160])
         if dropped:
             # messages killed in flight may arrive again (the app replays
             # its outbox): they get their own unit at the front door,
@@ -3623,6 +3630,27 @@ class Solus:
         except Exception:
             pass
 
+    def _complete_pending_schedule(self) -> str:
+        """Finish a schedule whose approval was spent but whose row was
+        never written (REG-670): the process died between the tap and the
+        write, boot recovery closed the card, and nothing would ever fire.
+        Anything still in the journal is an approval that produced nothing,
+        so it is completed here rather than silently dropped."""
+        try:
+            p = json.loads(self.store.kv_get("sched_approved_pending",
+                                             "null"))
+        except (ValueError, TypeError):
+            p = None
+        if not isinstance(p, dict) or not p.get("when") or not p.get("text"):
+            return ""
+        out = self.schedule_from_text(str(p["when"]), str(p["text"]),
+                                      "model", False)
+        self.trace("schedule_completed_at_boot",
+                   when=str(p["when"])[:40], text=str(p["text"])[:40],
+                   out=str(out)[:80])
+        self.store.kv_set("sched_approved_pending", "null")
+        return out
+
     async def schedule_gated(self, when: str, text: str,
                              task_id: int | None) -> str:
         """Every model-created schedule (front or worker) runs
@@ -3698,8 +3726,17 @@ class Solus:
         if not granted:
             return ("denied: the owner did not approve this scheduled "
                     "prompt.")
+        # DURABILITY (REG-670): his tap is spent above and the row is
+        # written in a thread below. A death in between leaves an approval
+        # that produced NOTHING - boot recovery closes the card, nothing
+        # fires, and nobody tells him. The journal is written BEFORE the
+        # row and cleared only after it, so anything still in it at boot is
+        # an approval that owes a row.
+        self.store.kv_set("sched_approved_pending", json.dumps({
+            "when": when, "text": text, "ts": time.time()}))
         out = await asyncio.to_thread(self.schedule_from_text, when, text,
                                       "model", False)
+        self.store.kv_set("sched_approved_pending", "null")
         # the tool's own answer, traced where it is produced: a schedule
         # that exists with no row has to say what schedule_from_text
         # returned, or the next reader is back to guessing (12-11)
@@ -15889,7 +15926,24 @@ class Solus:
                         max_steps=max_steps, timeout=timeout)
                 # no file, but the worker did the work: paste it rather
                 # than drop the content behind a "no file" line
-                status, text = _file_fallback(text)
+                status, text = _file_fallback(
+                    text, _last_shell_evidence(msgs))
+            _rc = _last_shell_rc(msgs)
+            if real and _rc not in (None, 0):
+                # FILES ARRIVED FROM A COMMAND THAT EXITED NON-ZERO: they are
+                # delivered and the task is done - the exit is a CAVEAT in
+                # the text, never a verdict. Calling this a failure said "no
+                # file was produced" while five files were delivered, with a
+                # sad reaction, and its retry turned 7 model requests into 9
+                # (main 12-11). "no file was produced" is said only when no
+                # file was produced.
+                _ev = _last_shell_evidence(msgs)
+                _why = _ev.split(": ", 1)[1] if ": " in _ev else _ev
+                self.trace("files_from_nonzero_shell", id=task_id, rc=_rc,
+                           n=len(real))
+                text = ((text or "").rstrip() + "\n(The last shell exited "
+                        f"{_rc}{(': ' + _why) if _why else ''}. The files "
+                        "it left are attached.)")
             if status == "done" and text and phone_failed \
                     and not (getattr(ctx, "list_verbatim", False)
                              and getattr(ctx, "list_complete", False)) \
@@ -20598,7 +20652,40 @@ _CLAIM_CREATED = re.compile(
     r"here(?:'s| is) (?:the|your) (?:file|pdf|document))\b")
 
 
-def _file_fallback(text: str) -> tuple:
+def _last_shell_rc(msgs):
+    """The exit code of the worker's last shell call, or None. A file a
+    FAILED command left behind is not a produced file: `> /nope/data.csv`
+    exits non-zero and still creates one under the rerouted path, and the
+    task reported "created data.csv" (12-11)."""
+    for m in reversed(list(msgs or [])):
+        c = m.get("content") if isinstance(m, dict) else m
+        if isinstance(c, str) and c.startswith("exit "):
+            try:
+                return int(c[5:].split()[0].strip("()"))
+            except (ValueError, IndexError):
+                return None
+    return None
+
+
+def _last_shell_evidence(msgs) -> str:
+    """The shell's own last words, for a file ask that produced no file.
+    Without them the result says a file is missing and never why, and that
+    cost a full round of guessing on 12-11: the dict {'ok': False,
+    'text': 'no file was produced', 'files': []} is produced identically by
+    a write that went elsewhere, a sandbox that failed to start, a fork
+    failure and a wrong cwd, so it named no cause at all."""
+    for m in reversed(list(msgs or [])):
+        c = m.get("content") if isinstance(m, dict) else m
+        if not isinstance(c, str) or not c.startswith("exit "):
+            continue
+        head = c.split("\n", 1)[0].strip()[:80]
+        body = c.split("\n", 1)[1].strip() if "\n" in c else ""
+        first = body.split("\n", 1)[0].strip()[:120] if body else ""
+        return (head + (": " + first if first else ""))[:200]
+    return ""
+
+
+def _file_fallback(text: str, evidence: str = "") -> tuple:
     """A file ask that produced no file. If the worker still wrote the
     content, paste it in the message instead of dropping it; a claim that
     the file was created is never relayed (dogfood 12-09)."""
@@ -20608,7 +20695,8 @@ def _file_fallback(text: str) -> tuple:
             and not t.lower().rstrip(".!").endswith("done"):
         return "done", t + ("\n(I couldn't put that in a file, so it's "
                             "here in the message.)")
-    return "failed", "no file was produced"
+    return "failed", ("no file was produced"
+                      + (f" (last shell {evidence})" if evidence else ""))
 
 
 _INTERNAL_LABEL = re.compile(

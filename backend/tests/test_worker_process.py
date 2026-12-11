@@ -239,6 +239,80 @@ def test_shell_created_file_counts_without_file_done(tmp_path):
     srv.stop()
 
 
+def test_a_nonzero_shell_with_files_delivers_them_and_says_so(tmp_path):
+    """THE PAIR, half one (main 12-11). A command that exits non-zero and
+    still left files: the files are delivered, the task is done, and the
+    exit rides as a CAVEAT in the text. The version that called this a
+    failure said "no file was produced" while five files were delivered,
+    with a sad reaction, and its retry turned 7 model requests into 9.
+    Red by removing the files_from_nonzero_shell caveat block."""
+    script = {"worker": [
+        {"tool_calls": [("shell", {"command":
+                                   "printf 'ALPHA\\n' > data.csv && exit 3"})]},
+        {"content": "created data.csv with ALPHA in it"}]}
+    brief = "save ALPHA to a csv file and send it to me"
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("save alpha csv", brief)
+
+    async def go():
+        await app._worker_subprocess(tid, "save alpha csv", brief)
+        return await asyncio.wait_for(app.results.get(), 20)
+
+    res = run(go())
+    assert res["ok"], res
+    assert any(f.endswith("data.csv") for f in res["files"]), res
+    assert "exited 3" in res["text"], (
+        "the non-zero exit is not carried as a caveat: " + str(res))
+    srv.stop()
+
+
+def test_a_nonzero_shell_with_no_files_says_no_file_and_why(tmp_path):
+    """THE PAIR, half two: non-zero and NO file - "no file was produced"
+    plus the shell's own exit line. Red by dropping the evidence argument."""
+    script = {"worker": [
+        {"tool_calls": [("shell", {"command": "exit 3"})]},
+        {"content": "created data.csv with ALPHA in it"}]}
+    brief = "save ALPHA to a csv file and send it to me"
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("save alpha csv", brief)
+
+    async def go():
+        await app._worker_subprocess(tid, "save alpha csv", brief)
+        return await asyncio.wait_for(app.results.get(), 20)
+
+    res = run(go())
+    assert not res["ok"], res
+    assert not res["files"], res
+    assert "no file was produced" in res["text"], res
+    assert "last shell exit 3" in res["text"], (
+        "the no-file failure does not name the exit: " + str(res))
+    srv.stop()
+
+
+def test_the_no_file_failure_carries_what_the_shell_did(tmp_path):
+    """'no file was produced' with no exit code named no cause at all: the
+    same dict came from a write that went elsewhere, a sandbox that failed
+    and a fork failure (12-11). The shell's last line now rides along."""
+    script = {"worker": [
+        {"tool_calls": [("shell", {"command":
+                                   "printf 'ALPHA\\n' > /tmp/elsewhere.csv"})]},
+        {"content": "created data.csv with ALPHA in it"}]}
+    brief = "save ALPHA to a csv file and send it to me"
+    app, srv = _proc_app(tmp_path, script)
+    tid = app.store.task_create("save alpha csv", brief)
+
+    async def go():
+        await app._worker_subprocess(tid, "save alpha csv", brief)
+        return await asyncio.wait_for(app.results.get(), 20)
+
+    res = run(go())
+    assert not res["ok"], res
+    assert "no file was produced" in res["text"], res
+    assert "last shell exit 0" in res["text"], (
+        "the no-file failure still says nothing about the shell: " + str(res))
+    srv.stop()
+
+
 def test_scratch_scan_never_admits_unasked_files(tmp_path):
     """The scratch fallback only runs when the ask names a file: a file
     the worker made on its own initiative for a plain chat question is
