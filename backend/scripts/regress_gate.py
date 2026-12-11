@@ -66,6 +66,62 @@ def _xdist() -> list:
     return ["-n", n, "--dist", "load"]
 
 
+def _proc_counts() -> tuple:
+    """(zombies, live) on this box, from /proc/<pid>/stat.
+
+    A zombie is a child whose parent never waited for it.  They hold PIDs
+    forever, and this box's PID 1 is a supervisor that never reaps, so a few
+    hundred runs leave hundreds of them behind and clone() starts failing
+    with EAGAIN."""
+    zombies = live = 0
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            stat = open("/proc/" + pid + "/stat").read()
+            state = stat.rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            continue
+        if state == "Z":
+            zombies += 1
+        else:
+            live += 1
+    return zombies, live
+
+
+def _bwrap_smoke() -> tuple:
+    """(exit code, one line of what bwrap said). A trivial sandboxed command:
+    it either forks or it does not."""
+    try:
+        r = subprocess.run(["bwrap", "--dev-bind", "/", "/", "--unshare-net",
+                            "true"], capture_output=True, text=True,
+                           timeout=30)
+        return r.returncode, " ".join((r.stderr or r.stdout).split())[:160]
+    except FileNotFoundError:
+        return 0, "bwrap not installed: no sandboxed test can run here"
+    except subprocess.TimeoutExpired:
+        return -1, "bwrap smoke test did not finish in 30s"
+
+
+def _box_problems(zombies: int, live: int, smoke_rc: int,
+                  smoke_msg: str) -> list:
+    """Reasons this box cannot be trusted to run the suite at all.
+
+    The gate may not report clean about a box it did not verify, and it may
+    not report a line either: a degraded box produces plausible numbers that
+    somebody can quote, which is the failure this gate exists to prevent.
+    The limit is deliberately generous - the suite itself spawns a few - and
+    is about a pile built up over many runs, not about one."""
+    out = []
+    if zombies > 200:
+        out.append(f"{zombies} zombie processes on this box ({live} live): "
+                   "PID 1 never reaps, so clone() starts failing and every "
+                   "sandboxed test fails on a box fault")
+    if smoke_rc != 0:
+        out.append(f"bwrap smoke test exited {smoke_rc}: {smoke_msg}")
+    return out
+
+
 def _count(stdout: str, word: str) -> int:
     m = re.search(r"(\d+) " + word + r"\b", stdout)
     return int(m.group(1)) if m else 0
@@ -86,7 +142,11 @@ def _collect(files: list) -> tuple:
          "-p", "no:cacheprovider", *_deselect()],
         cwd=BACKEND, capture_output=True, text=True)
     out = r.stdout + "\n" + r.stderr
-    m = re.search(r"(\d+) tests? collected", out)
+    m = None
+    for ln in out.splitlines():          # pytest's own line, not a test's
+        m = re.match(r"\s*(\d+) tests? collected", ln)
+        if m:
+            break
     if m:
         return int(m.group(1)), r.returncode
     # an older pytest prints one node id per line and no count
@@ -228,6 +288,18 @@ def main() -> int:
             i += 1
     if "--shard" in sys.argv:
         shard = sys.argv[sys.argv.index("--shard") + 1]
+    if "--merge" not in sys.argv:
+        z, lv = _proc_counts()
+        src, smsg = _bwrap_smoke()
+        bad_box = _box_problems(z, lv, src, smsg)
+        if bad_box:
+            print(f"head: {_head()}")
+            print(f"box: {z} zombies, {lv} live, bwrap smoke exit {src}")
+            print("GATE COULD NOT OBSERVE: box cannot fork, the suite was "
+                  "not run:")
+            for b in bad_box:
+                print("  ", b)
+            return 2
     if "--merge" in sys.argv:
         merged = {"collect_rc": 0,
                   "failed": [], "errors": [], "collected": 0, "passed": 0,

@@ -134,3 +134,32 @@ def test_merge_prints_counts_and_does_not_crash(tmp_path, monkeypatch, capsys):
     assert "collected 3, passed 2, failed 1" in out
     assert "Traceback" not in out
     assert rc == 1          # one red outside the baseline: a verdict, not a crash
+
+
+def test_a_box_full_of_zombies_is_refused_before_the_suite_runs():
+    """821 zombies under a PID 1 that never reaps made clone() fail with
+    EAGAIN: every sandboxed test failed on a box fault and the merge still
+    printed a line somebody could quote.  The gate must refuse to measure."""
+    bad = gate._box_problems(821, 65, 0, "")
+    assert len(bad) == 1 and "821 zombie" in bad[0]
+    assert gate._box_problems(12, 65, 0, "") == []
+
+
+def test_a_box_that_cannot_fork_is_refused_even_with_no_zombies():
+    bad = gate._box_problems(0, 60, 1,
+                             "bwrap: Creating new namespace failed: "
+                             "Resource temporarily unavailable")
+    assert len(bad) == 1 and "bwrap smoke test exited 1" in bad[0]
+
+
+def test_the_preflight_refuses_without_running_the_suite(monkeypatch, capsys):
+    import sys
+    monkeypatch.setattr(gate, "_proc_counts", lambda: (900, 40))
+    monkeypatch.setattr(gate, "_bwrap_smoke", lambda: (1, "cannot fork"))
+    monkeypatch.setattr(gate, "run_suite",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("the suite was run on a dead box")))
+    monkeypatch.setattr(sys, "argv", ["regress_gate.py"])
+    assert gate.main() == 2
+    out = capsys.readouterr().out
+    assert "box cannot fork" in out and "not run" in out
