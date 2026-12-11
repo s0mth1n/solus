@@ -21,8 +21,13 @@ def run(c):
 def bare_agent(store, granted=True):
     a = object.__new__(Solus)
     a.store = store
+    # data_dir: the real config always has one, and _task_scratch_files
+    # reads it (os.path.join(self.cfg.data_dir, "out", f"w{id}")).  Without
+    # it a delivery-path test died on AttributeError instead of measuring
+    # delivery - a stale fake, the fourth this session.
     a.cfg = SimpleNamespace(timezone="UTC", quiet_start=23, quiet_end=7,
-                            worker_timeout=600)
+                            worker_timeout=600,
+                            data_dir=str(getattr(store, "data_dir", ".")))
     a._current_msg_id = 0
     a.asked = []
 

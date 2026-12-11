@@ -336,8 +336,19 @@ def problems(res: dict) -> list:
     if res["errors"]:
         out.append(f"{len(res['errors'])} ERROR rows (collection or "
                    f"teardown): " + ", ".join(res["errors"][:3]))
+    # stderr is NOT a verdict on its own.  A test's own local HTTP server
+    # logs a socketserver traceback to stderr when its client disconnects,
+    # and the old substring check ("error" anywhere) turned that into
+    # "could not observe the suite" on both acceptance runs - the suite had
+    # run to completion and the counts reconciled.  Only pytest's own
+    # failures count here: a usage error, a missing path, or an internal
+    # crash.  Anything else on stderr is printed as a warning and nothing
+    # more.
     err = (res["stderr"] or "").lower()
-    if "error" in err or "usage:" in err or "unrecognized arguments" in err:
+    fatal = ("usage:" in err or "unrecognized arguments" in err
+             or "internalerror" in err or "no such file" in err
+             or "error: file or directory not found" in err)
+    if fatal:
         out.append("pytest wrote an error to stderr: "
                    + " ".join(res["stderr"].split())[:200])
     # a floor that scales with the selection: the whole suite cannot finish
@@ -433,11 +444,24 @@ def main() -> int:
           f"{res['elapsed']}s")
     if res["summary"]:
         print("pytest:", res["summary"])
+    if (res.get("stderr") or "").strip() and not any(
+            "stderr" in b for b in problems(res)):
+        # noise from a test's own process, not a verdict: say it happened,
+        # do not let it decide anything
+        print("stderr (test output, not a verdict): "
+              + " ".join(res["stderr"].split())[-160:])
     bad = problems(res)
     if bad:
         print("GATE COULD NOT OBSERVE THE SUITE, do not ship:")
         for b in bad:
             print("  ", b)
+        # the names come out whatever the verdict is.  A could-not-observe
+        # that swallows the failing names is the silence rule broken where
+        # it costs most: the run cannot be reproduced from the log.
+        for nm in res["failed"] + res["errors"]:
+            print("  named:", nm)
+        if not res["failed"] and not res["errors"]:
+            print("  named: none parsed")
         return 2
     new = [f for f in res["failed"] + res["errors"] if f not in known]
     fixed = [k for k in known if k not in set(res["failed"]) | set(
