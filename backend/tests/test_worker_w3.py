@@ -287,8 +287,12 @@ def test_model_made_schedule_still_gets_a_card_and_lane_is_free(tmp_path):
         _PARK_CELL.set({"released": False})
         tok = _TURN_TEXT.set("remind me tomorrow to eat")
         t = asyncio.create_task(app._front_tool({"id": "1", "function": {
+            # the object is grounded in his message on purpose: the
+            # object-from-this-turn guard refuses a reminder about something
+            # his message never mentioned, and this test is about the lane
+            # being free while the card is parked, not about that guard
             "name": "schedule_task", "arguments": json.dumps({
-                "text": "email the report to bob",
+                "text": "eat",
                 "when": "daily 08:00"})}}))
         await asyncio.sleep(0.3)
         assert app.pending_approvals               # card is up

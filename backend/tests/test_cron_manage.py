@@ -505,8 +505,13 @@ def test_two_gated_calls_in_a_turn_never_answer_each_other(tmp_path):
         t2 = asyncio.create_task(a.schedule_gated("in 2 hours", "second",
                                                   None))
         await asyncio.sleep(0.05)
-        assert len(a._sent) == 2 and len(a.pending_approvals) == 2
-        card = {("first" in t): [d for _, d in b] for t, b in a._sent}
+        # 48fd766 added a "Waiting for your OK on that card" line after every
+        # parked card (M6: silence read as a hang), so a turn with two gates
+        # sends four messages.  This test is about the two CARDS and their
+        # distinct ids, so it counts the sends that carry buttons.
+        cards = [(t, b) for t, b in a._sent if b]
+        assert len(cards) == 2 and len(a.pending_approvals) == 2
+        card = {("first" in t): [d for _, d in b] for t, b in cards}
         ap1 = [d for d in card[True] if d.startswith("ap:")][0]
         den2 = [d for d in card[False] if d.startswith("deny:")][0]
         assert ap1.split(":")[1] != den2.split(":")[1]     # distinct ids

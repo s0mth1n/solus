@@ -132,7 +132,11 @@ def test_voice_note_in_gets_voice_out(tmp_path, monkeypatch):
 def test_typed_message_stays_text(tmp_path, monkeypatch):
     app, srv, voices, synth = _voice_app(
         tmp_path, "Your flight is at six.", monkeypatch)
-    _go(app, {"text": "what time is my flight", "message_id": 12})
+    # a flight question with no city in it now gets the app's clarifying
+    # question ("Which city are you flying from?") before any model turn, so
+    # this test's subject - a TYPED message gets a text reply and no voice -
+    # is measured with a message that does not trip that short-circuit
+    _go(app, {"text": "read that back to me", "message_id": 12})
     assert voices == [] and synth == []
     assert any("flight is at six" in t for k, t in app.tg.sent)
     srv.stop()

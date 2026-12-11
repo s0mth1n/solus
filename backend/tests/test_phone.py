@@ -213,7 +213,10 @@ def test_price_guard_passes_with_three_model_pages(tmp_path):
         "https://www.apple.com/in/shop/buy-iphone/iphone-17",
         "https://www.smartprix.com/mobiles/samsung-galaxy-s26-ppd1",
         "https://www.gsmarena.com/samsung_galaxy_s26/review-2.php"]
+    # the pdf tool requires the caller to declare kind since the live 12-10
+    # AP2 change: it is never inferred from what came back
     args = {"title": "Galaxy S26 vs iPhone 17 price in India",
+            "kind": "prose",
             "body": "## Prices\n- iPhone 17 256GB: Rs 99,900\n"
                     "- Galaxy S26 base: Rs 87,999\n",
             "filename": "p"}
