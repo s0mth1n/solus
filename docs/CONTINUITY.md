@@ -129,7 +129,7 @@ instead of it. Replacing a substantive report with a template loses what
 the run actually found, and a composed reason asserts something nothing
 established, which is the fault the rest of that night was spent removing.
 
-## REG-632: the memory step split (next piece, design fixed 12-11)
+## REG-632: the memory step split (LANDED 12-11)
 
 The live trace settled why facts vanish: the memory step routinely exceeds
 its 8s cap, so the reply goes out before the write, and the next message
@@ -166,3 +166,27 @@ message: the turn was answered without the front turn, and `_safe_handle`
 is the site. `answered_without_front_turn` already fires from the send
 funnel; the parking line must name why the turn was parked rather than
 leave it to be inferred.
+
+### What landed
+
+- The local half (`_memory_prestep`: the swap, the forget) is awaited
+  before the reply with a 1.5s cap. Hitting it is loud and the reply is told
+  the store did not change, so nothing claims a write that did not land.
+- The extraction is bounded at 1.5s and then left running
+  (`memory_extract_left_running`). The reply has already gone out and the
+  local half has landed, so the wait only decides how long the turn keeps
+  the front, and a turn that keeps the front is what parks the next message.
+- A late write is safe because `Store.begin_turn` stamps every row with the
+  turn sequence and `supersede` orders on it, never on a message id.
+- No second message: the extraction never speaks.
+- The reply speaks only for the local half, and `_claim_guard` reads the
+  store (REG-630).
+- The superseded branch of the schedule path returns something the reply
+  must speak to unless the newer message genuinely re-asks: silence is
+  reserved for a restatement, and a superseded reminder that was not
+  re-asked says plainly that it was not set.
+
+Pins: `test_a_slow_extraction_does_not_hold_the_turn`,
+`test_a_superseded_reminder_that_is_not_reasked_is_not_silent`,
+`test_a_correction_retires_the_row_on_live_message_ids`,
+`test_turn_order_decides_a_supersede_not_the_id`.

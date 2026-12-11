@@ -6781,6 +6781,83 @@ def test_an_extracted_day_statement_carries_its_year(tmp_path):
     srv.stop()
 
 
+def test_a_superseded_reminder_that_is_not_reasked_is_not_silent(tmp_path):
+    """REG-629: the schedule branch answered a superseded card with "reply
+    with exactly NOTHING", on the assumption that the newer message carries
+    the same request. When it does not, the reminder is lost and he is told
+    nothing, which is worse than the wrong reminder. Silence is reserved for
+    the case where the newer message genuinely re-asks."""
+    from solus.agent import ApprovalSuperseded, _TURN_TEXT
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = False
+
+    async def boom(*a, **k):
+        raise ApprovalSuperseded()
+
+    app._ask_request = boom
+
+    async def go(newer):
+        app._superseded_by_text = newer
+        # a time ask without a schedule cue: his own message is not the
+        # approval, so the card path runs and can be superseded
+        tok = _TURN_TEXT.set("ping me about the boiler service a week before")
+        try:
+            return await app.schedule_gated("friday 8am",
+                                            "boiler service reminder", None)
+        finally:
+            _TURN_TEXT.reset(tok)
+
+    # a newer message that does not ask for the same reminder: the reply
+    # must say the reminder was not set
+    out = run(go("also the boiler was serviced in march"))
+    assert "NOTHING" not in out, out
+    assert "NOT set" in out or "not set" in out, out
+    assert app._approved_tool_failure, "the reply must be forced to say it"
+
+    # a newer message that does re-ask: silence is honest
+    app._approved_tool_failure = None
+    out = run(go("actually remind me two weeks before the boiler service"))
+    assert "NOTHING" in out, out
+    assert not app._approved_tool_failure
+    srv.stop()
+
+
+def test_a_slow_extraction_does_not_hold_the_turn(tmp_path):
+    """REG-632: the memory step routinely outlived its cap, so the turn kept
+    the front, the next message was parked, and the parked turn was answered
+    without the memory step at all. The local half is awaited and tight; the
+    extraction is bounded tightly and left running on the turn's sequence,
+    and its late write still lands."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    app.cfg.auto_memory = True
+
+    async def extract(text, one_thought=False):
+        await asyncio.sleep(5)
+        return {"content": "fact: the boiler service is on 3 Feb"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        t0 = time.monotonic()
+        await app._front_turn("my boiler service is on 3 feb", None, 1)
+        took = time.monotonic() - t0
+        # the same loop, because a task left running belongs to the app's
+        # loop and not to the turn: in the product that loop lives on
+        await asyncio.sleep(5)
+        return took
+
+    took = run(go())
+    assert took < 2.5, took
+    with open(app._log_path, encoding="utf-8") as f:
+        log = f.read()
+    assert "memory_extract_left_running" in log, log[-400:]
+    # the extraction is not abandoned: the write lands after the turn
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    assert live, "the late write must still land"
+    srv.stop()
+
+
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
     """REG-631: "check my gmail for the invoice from Priya" with no inbox
     connected raised a worker that searched the public web for his mail.

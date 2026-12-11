@@ -3586,9 +3586,26 @@ class Solus:
             return ("error: too long to approve in one message, "
                     "shorten it")
         except ApprovalSuperseded:
-            return ("superseded: the owner corrected this request in a "
-                    "new message; that message has its own turn. Reply "
-                    "with exactly NOTHING.")
+            # REG-632: "superseded" is not "replaced by the same request".
+            # Silence is honest only when the newer message asks for the
+            # same thing again; otherwise the reminder is lost and he is
+            # told nothing, which is worse than the wrong reminder.
+            _newer = getattr(self, "_superseded_by_text", "") or ""
+            _same = bool(_SCHED_CUE.search(_newer)) and bool(
+                _words(_newer) & (_words(text) | _words(when)))
+            self.trace("schedule_superseded", reasked=bool(_same),
+                       newer=_newer[:60])
+            if _same:
+                return ("superseded: the owner restated this request in a "
+                        "newer message; that message has its own turn. "
+                        "Reply with exactly NOTHING.")
+            self._approved_tool_failure = (
+                "the reminder was not set: a newer message replaced the "
+                "request and it does not ask for the same reminder")
+            return ("not scheduled: a newer message replaced this request "
+                    "and it does not ask for the same reminder. Tell him "
+                    "plainly that the reminder was NOT set and what it was "
+                    "for, so he can ask again.")
         if not granted:
             return ("denied: the owner did not approve this scheduled "
                     "prompt.")
@@ -10137,6 +10154,7 @@ class Solus:
                 return False
         except Exception:
             return False
+        self._superseded_by_text = text or ""
         n = await self._supersede_pending_cards()
         self.trace("card_superseded", n=n, text=text[:80])
         return n > 0
@@ -10347,11 +10365,19 @@ class Solus:
         task = getattr(self, "_memory_task", None)
         if task is None or task.done():
             return
-        cap = float(getattr(self.cfg, "memory_settle_cap", 8.0))
+        # REG-632: the reply has already gone out, and the local half of the
+        # memory step has already landed before it. This wait only decides
+        # how long the turn keeps the front, and a turn that keeps the front
+        # parks the next message - which is how a slow extractor lost the
+        # message after it. So the extraction is bounded tightly and then
+        # left running: it carries the turn's sequence, and REG-624's
+        # ordering makes a late write safe.
+        cap = float(getattr(self.cfg, "memory_settle_cap", 1.5))
         try:
             await asyncio.wait_for(asyncio.shield(task), timeout=cap)
         except asyncio.TimeoutError:
             self.trace("memory_settle_cap_hit", after=cap)
+            self.trace("memory_extract_left_running", after=cap)
         except Exception as e:
             self.trace("memory_settle_failed", error=type(e).__name__)
 
@@ -10440,12 +10466,18 @@ class Solus:
                         _pre = await asyncio.wait_for(
                             self._memory_prestep(text, reply_to),
                             timeout=float(getattr(
-                                self.cfg, "memory_prestep_cap", 4.0)))
+                                self.cfg, "memory_prestep_cap", 1.5)))
                     except asyncio.TimeoutError:
+                        # REG-632: the local half is deterministic and fast.
+                        # Hitting its cap means something is broken, so it
+                        # is loud, and the reply is told the change did not
+                        # land rather than being allowed to claim it.
                         _pre = {"kind": "correction" if _correcting
                                 else "forget", "changed": False, "ok": False,
                                 "gone": 0}
-                        self.trace("memory_prestep_cap_hit")
+                        self.trace("memory_prestep_cap_hit",
+                                   loud="local half exceeded its cap: the "
+                                        "store did not change")
                     except Exception as e:
                         _pre = {"kind": "correction" if _correcting
                                 else "forget", "changed": False, "ok": False,
