@@ -97,12 +97,21 @@ def test_T6_forget_and_T6b_no_relearn(tmp_path):
     r = st.forget_now("bike reg")
     assert r["ok"] and r["removed"]["memories"] == 1
     assert st.recall("bike reg") == []
-    # T6b: an adjacent mention must not relearn it
-    assert st.remember("fact", "saw the bike reg papers today",
-                       source="chat", trust="owner") is None
+    # T6b, under the ruling (main, 12-11 13:24): STORING and LIFTING are
+    # different acts.  An owner's ADJACENT mention is new information and is
+    # stored, but it does not lift the tombstone, so a derived mention of the
+    # forgotten fact stays refused.
+    adjacent = st.remember("fact", "saw the bike reg papers today",
+                           source="chat", trust="owner")
+    assert adjacent is not None                  # his words are kept
     assert st.remember("fact", "bike reg renewal is due in March",
                        source="dream", trust="agent") is None
-    assert st.recall("bike reg") == []
+    # a RESTATEMENT is his instruction and lifts the forget, after which a
+    # derived mention is allowed again
+    assert st.remember("fact", "my bike reg is KA01AB1234",
+                       source="chat", trust="owner") is not None
+    assert st.remember("fact", "bike reg renewal is due in March",
+                       source="dream", trust="agent") is not None
 
 
 def test_T7_owner_correction_supersedes(tmp_path):
@@ -131,3 +140,25 @@ def test_T7_owner_correction_supersedes(tmp_path):
     assert any("7" in h for h in hits)
     assert not any("at 6" in h for h in hits)
     srv.stop()
+
+
+def test_forget_keeps_storing_and_lifting_apart(tmp_path):
+    """RULING (main, 12-11 13:24): the tombstone governs re-ingestion, not
+    whether his own words are kept.  Three directions, pinned by name:
+    a restatement lifts, an adjacent mention stores without lifting, and a
+    derived mention stays refused after an adjacent mention."""
+    st = Store(str(tmp_path))
+    st.remember("fact", "my bike reg is KA01AB1234", source="chat",
+                trust="owner")
+    st.forget_now("bike reg")
+    # 1. adjacent mention: stored, tombstone untouched
+    assert st.remember("fact", "saw the bike reg papers today",
+                       source="chat", trust="owner") is not None
+    # 2. derived mention still refused
+    assert st.remember("fact", "bike reg renewal is due in March",
+                       source="dream", trust="agent") is None
+    # 3. restatement lifts the forget, and a derived mention is allowed again
+    assert st.remember("fact", "my bike reg is KA01AB1234",
+                       source="chat", trust="owner") is not None
+    assert st.remember("fact", "bike reg renewal is due in March",
+                       source="dream", trust="agent") is not None

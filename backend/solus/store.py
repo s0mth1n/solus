@@ -1731,9 +1731,15 @@ class Store:
             # privacy feature).
             return None
         if trust == "owner" and self._tombstoned(text):
-            # he is stating the fact again: his instruction wins over the
-            # earlier forget, and the topic stops being refused
-            self._tombstone_lift(text)
+            # STORING and LIFTING are two different acts (main, 12-11 and
+            # again 12-11 13:24).  A restatement of the forgotten fact is
+            # his instruction and wins, so the tombstone is lifted.  An
+            # adjacent mention that merely shares the words is stored on its
+            # own merits and lifts nothing - "saw the bike reg papers today"
+            # is new information, not a restatement of the renewal date, and
+            # it must not reopen the fact he asked to forget.
+            if self._tombstone_restated(text):
+                self._tombstone_lift(text)
         if trust != "owner" and looks_injection(text):
             # unprompted paths (auto-extract, dream, consolidate, worker)
             # never store instruction-shaped text; an owner-dictated
@@ -2964,6 +2970,23 @@ class Store:
             self._tombstones_save(keep)
             self.audit_add("owner", "tombstone_lift", text[:80])
         return lifted
+
+    def _tombstone_restated(self, text: str) -> bool:
+        """True when this text states the fact he asked to forget, not merely
+        a sentence that shares its words: same subject AND the same fact."""
+        norm = self._norm_text(text)
+        key = _fact_key(text)
+        words = set(self._topic_words(text))
+        for t in self._tombstones_load():
+            if t.get("text") is not None:
+                if t["text"] == norm:
+                    return True
+                if key and _fact_key(t["text"]) == key:
+                    return True
+            w = t.get("words")
+            if w and words and set(w) == words:
+                return True
+        return False
 
     def _tombstoned(self, text: str) -> bool:
         norm = self._norm_text(text)
