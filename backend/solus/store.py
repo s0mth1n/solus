@@ -3153,11 +3153,16 @@ class Store:
 
     @staticmethod
     def _has_words(text: str, words: list) -> bool:
-        """Every topic word appears as a whole word ("john" is not
-        "johnson")."""
-        low = (text or "").lower()
-        return all(re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", low)
-                   for w in words)
+        """Every topic word appears as a whole word, compared through the
+        same subject normaliser that produced the words ("john" is not
+        "johnson").
+
+        Comparing the raw text was a second normaliser: _topic_words runs
+        subject_key, which turns "likes" into "like", so a forget of "john
+        likes" looked for the whole word "like" in "john likes coffee", found
+        none, and reported zero matches for a fact it should have found."""
+        have = set(subject_key(text).split())
+        return all(w in have for w in words)
 
     def _topic_match(self, topic: str) -> tuple:
         """Memory ids and daily-note ids whose text mentions every word
