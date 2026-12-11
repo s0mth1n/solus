@@ -22158,6 +22158,16 @@ def _burst_groups(items: list) -> list:
                 # answer was ever delivered)
                 groups.append([it])
                 continue
+            if _full_ask(prev) and _full_ask(new) \
+                    and not _CONTINUES.match(new):
+                # two full asks are two turns. Merged, one reply answers the
+                # other's question and is delivered against the first
+                # message, so the answer arrives on the wrong turn (live
+                # 12-11: the dinner options arrived attached to the shoot
+                # note). A fragment or a continuation still merges: those
+                # are one thought.
+                groups.append([it])
+                continue
             span = (it.get("_burst_ts") or 0) - (g[0].get("_burst_ts") or 0)
             both_requests = _is_new_request(prev) and _is_new_request(new)
             fragment = len(new.split()) < 4 or len(prev.split()) < 4
@@ -22169,6 +22179,18 @@ def _burst_groups(items: list) -> list:
                 continue
         groups.append([it])
     return groups
+
+
+def _full_ask(text: str) -> bool:
+    """A message that asks for something by itself: a request for work, or a
+    question. Two of these in one turn is how an answer ends up attached to
+    the message that did not ask for it."""
+    t = (text or "").strip()
+    if _is_new_request(t) or t.endswith("?"):
+        return True
+    return bool(re.match(
+        r"(?i)^(who|what|when|where|which|why|how|whose|whom|is|are|do|does|"
+        r"did|can|could|should|would|will|any)\b", t))
 
 
 def _is_new_request(text: str) -> bool:

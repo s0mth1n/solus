@@ -6858,6 +6858,53 @@ def test_a_slow_extraction_does_not_hold_the_turn(tmp_path):
     srv.stop()
 
 
+def test_two_asks_a_second_apart_are_answered_on_their_own_turns(tmp_path):
+    """REG-638: the burst merge put two asks in one turn, so one reply
+    carried both answers and was delivered against the first message: the
+    dinner options arrived attached to the shoot note's turn. A reply is
+    bound to the turn that asked. Two full asks are two turns; a fragment or
+    a continuation still merges."""
+    script = {"front": [{"content": "Call time is 6am for the shoot."},
+                        {"content": "Dinner options: dal, khichdi or pasta."}],
+              "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.burst_debounce = 30.0
+    app.cfg.chain_max_hold = 0.0
+    sent = []
+    orig = app._say
+
+    async def spy(text, reply_to=None, **kw):
+        sent.append((reply_to, str(text)))
+        return await orig(text, reply_to=reply_to, **kw)
+
+    app._say = spy
+
+    async def go():
+        await app._route({"text": "what time is call time for the shoot?",
+                          "message_id": 1})
+        await asyncio.sleep(1.0)
+        await app._route({"text": "what are some dinner options?",
+                          "message_id": 2})
+        for _ in range(200):
+            if len(app._burst) == 2:
+                break
+            await asyncio.sleep(0.01)
+        if app._burst_task:
+            app._burst_task.cancel()
+        await app._flush_burst(0)
+        await asyncio.sleep(0.8)
+    run(asyncio.wait_for(go(), timeout=25))
+    replies = {}
+    for mid, text in sent:
+        if mid in (1, 2):
+            replies.setdefault(mid, []).append(text)
+    assert set(replies) == {1, 2}, sent
+    assert any("6am" in t for t in replies[1]), replies
+    assert any("dinner" in t.lower() for t in replies[2]), replies
+    assert not any("dinner" in t.lower() for t in replies[1]), replies
+    srv.stop()
+
+
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):
     """REG-631: "check my gmail for the invoice from Priya" with no inbox
     connected raised a worker that searched the public web for his mail.
@@ -9009,23 +9056,20 @@ def test_burst_reminder_plus_question_both_reach_model(tmp_path):
         await app._flush_burst(0)
         await asyncio.sleep(0.6)
     run(asyncio.wait_for(go(), timeout=20))
-    # one merged turn, both lines, and the bundle note on top
-    reqs = srv.requests
-    assert len(reqs) == 2                      # tool round + final reply
-    first_users = [m["content"] for m in reqs[0]["messages"]
-                   if m["role"] == "user"]
-    bundle = first_users[-2]
-    assert bundle.splitlines()[0] == "[2 messages, handle each]"
-    assert "electrician" in bundle and "imran" in bundle.lower()
-    note = first_users[-1]
-    assert note.startswith("[system note: the last bubble bundles 2")
-    assert "Cover EVERY one" in note
+    # REG-638: two full asks are two turns, so the question is answered in
+    # its own reply rather than inside the reminder's turn. The intent of
+    # this pin is unchanged - the question must reach the model and be
+    # answered, never dropped with the plant.
+    asked = [" ".join(m["content"] for m in r["messages"] if m["role"] == "user")
+             for r in srv.requests]
+    assert any("electrician" in a for a in asked), asked
+    assert any("tablecraft" in a.lower() for a in asked), asked
     # H1: the ack went out at schedule time; the reply keeps the answer
     # and its late copy of the ack sentence is stripped
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert any(b.startswith("Reminder set for") and "(in 60 minutes)" in b for b in texts)
-    assert texts and "98220" in texts[-1]
-    assert not texts[-1].startswith("Reminder set")
+    assert any("98220" in b for b in texts), texts
+    assert not any(b.startswith("Reminder set") and "98220" in b for b in texts)
     srv.stop()
 
 
