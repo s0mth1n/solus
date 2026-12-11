@@ -64,6 +64,22 @@ class RunState:
         return val
 
 
+def _key_for(app, store):
+    """A stable identity for the per-app/per-store state.
+
+    The store's own data dir when there is one; the object's address only
+    when there is nothing stable to key on, which is the case this function
+    exists to keep rare."""
+    d = getattr(store, "path", None) or getattr(store, "dir", None) \
+        or getattr(store, "data_dir", None)
+    if not d and store is not None:
+        d = getattr(getattr(store, "cfg", None), "data_dir", None)
+    if d:
+        import os
+        return ("store", os.path.abspath(str(d)))
+    return ("addr", id(app if app is not None else store))
+
+
 def for_ctx(ctx) -> RunState:
     """The run-state object for a context, made once per context.
 
@@ -77,8 +93,12 @@ def for_ctx(ctx) -> RunState:
     if not getattr(ctx, "task_id", None):
         app = getattr(ctx, "app", None)
         store = getattr(ctx, "store", None)
-        key = ("app", id(app)) if app is not None else (
-            ("store", id(store)) if store is not None else None)
+        # KEYED BY THE STORE'S DATA DIR, NOT BY AN ADDRESS (12-11). id(app)
+        # and id(store) are addresses: an object is freed, the next one is
+        # built at the same address, and it inherits the previous run's
+        # facts and even its store. This is the same carrier as rollup._mem
+        # and it is fixed the same way - by a key that IS the thing.
+        key = _key_for(app, store)
         if key is not None:
             st = _SHARED.get(key)
             if st is None:

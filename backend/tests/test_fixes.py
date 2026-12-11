@@ -5448,6 +5448,38 @@ def test_an_image_attachment_reaches_the_vision_lane(tmp_path):
     srv.stop()
 
 
+def test_run_state_is_keyed_by_the_store_not_an_address(tmp_path):
+    """THE FOURTH CARRIER'S SHAPE, in a module that was not swept (12-11):
+    runstate._SHARED keyed the no-task-yet state by id(app) / id(store) - an
+    address, which the next object is built at. Two app objects over the same
+    store are the same conversation and must share one state; two different
+    stores must never. Red on the address key, where the same store through a
+    second app object gets a second, empty state."""
+    import types
+    from solus import runstate
+
+    app, srv = _wired(tmp_path, [], app_api=True, app_port=0)
+    c1 = types.SimpleNamespace(app=app, store=app.store, task_id=None)
+    st1 = runstate.for_ctx(c1)
+    st1.set("probe_fact", 42)
+
+    # a second app OBJECT over the same store: the same conversation
+    other = types.SimpleNamespace(app=types.SimpleNamespace(), store=app.store,
+                                  task_id=None)
+    st2 = runstate.for_ctx(other)
+    assert st2.get("probe_fact") == 42, (
+        "the same store through another app object lost the run's facts")
+
+    # a different store is a different conversation, whatever the addresses
+    import tempfile
+    from solus.store import Store
+    d2 = tempfile.mkdtemp()
+    c3 = types.SimpleNamespace(app=types.SimpleNamespace(),
+                               store=Store(d2), task_id=None)
+    assert runstate.for_ctx(c3).get("probe_fact") is None
+    srv.stop()
+
+
 def test_the_front_does_not_say_the_workers_researching_line(tmp_path):
     """live 12-11, the verifier's two outbox rows attributed: seq 183 was the
     FRONT model's own reply, carrying usage and provider nim-main, word for

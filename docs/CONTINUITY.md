@@ -329,3 +329,23 @@ DESCRIBES, KEYED BY SOMETHING THAT IS NOT THE THING.
 So the question is never "which test is flaky". It is "what does this state
 outlive, and what is it keyed by" - and when the key is not the thing, the
 state belongs to whatever is built there next.
+
+## A FIXTURE CAN ANSWER A QUESTION THE TEST DID NOT ASK
+
+Three instances in one day, all the same shape: the harness supplied a value the
+test never chose, and the assertion passed on something nobody meant to measure.
+
+1. A single scripted 500 for a provider that retries once: the retry fell through
+   to the harness's default reply ("?"), the call "succeeded", and the test that
+   was supposed to prove a vision failure passed a lie. It scripts four 500s now.
+2. Every run of the publish-script test used a fresh worktree path, so the test
+   never ran the script twice in the same place - and the second real publish
+   refused with "missing but already registered worktree". The test now runs it
+   twice in one directory, and the second run is the one that would have failed.
+3. A pin that only proved one side of a two-sided rule: the milestone's duplicate
+   line was suppressed, and nothing asserted that two different tasks saying the
+   same words both reach him. A fix that suppressed watch fires passed it.
+
+The rule: when a pin goes red, read the RED run as carefully as the green one. A
+fixture that answers for you is indistinguishable from a fix that works, and the
+only thing that separates them is what the failing run actually printed.

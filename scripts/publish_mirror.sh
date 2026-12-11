@@ -97,7 +97,13 @@ NEW=$(git -C "$WT" rev-parse HEAD)
 # child of $FULL by construction and the check runs before anything is
 # pushed.
 WT_PTR=$WT.ptr
+# a removed directory can still be REGISTERED, and `worktree add` then fails
+# with "missing but already registered" - which is what happened on the second
+# real publish (12-11). Unregister, then remove, then prune: any one of them
+# alone leaves the next run unable to start.
+git worktree remove --force "$WT_PTR" 2>/dev/null || true
 rm -rf "$WT_PTR"
+git worktree prune
 git worktree add -q --detach "$WT_PTR" "$FULL"
 mkdir -p "$WT_PTR/mirror"
 python3 - "$NEW" "$FULL" "$WT/mirror/agent.py.manifest.json" "$WT_PTR/mirror/POINTER.json" <<'PYPTR'

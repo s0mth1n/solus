@@ -113,3 +113,15 @@ def test_the_pointer_is_built_on_the_commit_it_was_given(tmp_path):
     # and it differs from the code commit by the pointer and nothing else
     assert _git(repo, "diff", "--name-only", code, main_commit,
                 env=env) == "mirror/POINTER.json"
+
+    # A SECOND PUBLISH IN THE SAME WORKTREE MUST ALSO WORK. The first real
+    # publish of the assembly path refused with exit 128 - "'...ptr' is a
+    # missing but already registered worktree" - because the pointer worktree
+    # was removed without being unregistered. Every run of this test used a
+    # fresh MIRROR_WT path, which is why it passed and the real one did not.
+    out2 = subprocess.run(
+        ["sh", "scripts/publish_mirror.sh", code, str(bare)],
+        cwd=repo, capture_output=True, text=True, env=run_env)
+    assert out2.returncode == 0, ("the second publish in the same worktree "
+                                  "refused:\n" + out2.stderr[-1500:])
+    assert "MAIN_COMMIT=" in out2.stdout, out2.stdout[-800:]
