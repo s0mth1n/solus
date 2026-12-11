@@ -318,6 +318,21 @@ class NoVisionProvider(Exception):
         super().__init__("no vision-capable provider is available")
 
 
+class VisionUnavailable(Exception):
+    """A photo turn where the vision provider was there and FAILED.
+
+    Not the same as NoVisionProvider (nothing can see) and not a cooldown: the
+    provider answered with an error, so waiting five seconds changes nothing.
+    Live 12-11: nim-vision returned 503 on the image path while text was fine,
+    the turn retried into a cooldown and said NOTHING - he sent a photo and got
+    silence, which is worse than the "unsupported file type" line this whole
+    lane started from."""
+
+    def __init__(self, provider: str = ""):
+        self.provider = provider
+        super().__init__(f"the vision provider failed ({provider or 'unknown'})")
+
+
 _OPEN = 1e9      # "no pace limit" for a server on this machine or LAN
 
 
@@ -888,6 +903,10 @@ class LLM:
             else:
                 providers = providers[2:]
             if not providers:
+                if needs_vision:
+                    # the raced pair both failed and nothing that can see is
+                    # left: say it, do not park on a cooldown
+                    raise VisionUnavailable()
                 soonest = min(
                     self.cfg.providers,
                     key=lambda p: self._down_until.get(p.name, 0),
@@ -1073,6 +1092,12 @@ class LLM:
                       default=None)
         wait = max((self._down_until.get(soonest.name, 0) - time.time()),
                    5) if soonest else 30
+        if needs_vision and last_err is not None and providers \
+                and all(self._sees_images(p) for p in providers):
+            # every provider that could have read the image failed at it. A
+            # cooldown would park the turn on a wait that is not the reason,
+            # and he would get silence (live 12-11, nim-vision 503).
+            raise VisionUnavailable(provider=providers[0].name) from last_err
         if last_err:
             raise AllProvidersDown(
                 wait, provider=soonest.name if soonest else "",

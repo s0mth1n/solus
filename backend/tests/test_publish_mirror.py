@@ -54,6 +54,9 @@ def test_the_pointer_is_built_on_the_commit_it_was_given(tmp_path):
     _git(seed, "add", "-A", env=env)
     _git(seed, "commit", "-qm", "seed", env=env)
     _git(seed, "push", "-q", str(bare), "HEAD:refs/heads/mirror/agent", env=env)
+    # a trunk to hang the pointer on: the script reads it before pushing
+    # anything and refuses without it
+    _git(seed, "push", "-q", str(bare), "HEAD:refs/heads/main", env=env)
     # the real repo carries a local mirror/agent branch; give the caller one
     # too, so the OLD script's first worktree attempt succeeds and the defect
     # this test is for is the one that shows
@@ -87,3 +90,26 @@ def test_the_pointer_is_built_on_the_commit_it_was_given(tmp_path):
     remote = _git(repo, "ls-remote", str(bare), "refs/heads/mirror/agent",
                   env=env)
     assert remote, "nothing was pushed to mirror/agent"
+
+    # AND THE COMMIT TO PUSH TO MAIN IS BUILT AND PROVED HERE. On 12-11 main
+    # briefly carried the gated source with no mirror/POINTER.json, because
+    # the caller built main's commit from the code commit's tree: anyone
+    # reading main through the mirror found no pointer. The script now names
+    # the commit and refuses if its tree is not the pointer commit's.
+    main_line = [l for l in out.stdout.splitlines() if l.startswith("MAIN_COMMIT=")]
+    assert main_line, ("the script did not name the commit to push to main:\n"
+                       + out.stdout[-1500:])
+    main_commit = main_line[0].split("=", 1)[1]
+    assert _git(repo, "rev-parse", main_commit + "^{tree}", env=env) == \
+        _git(repo, "rev-parse", pointer + "^{tree}", env=env), (
+        "main's tree is not the pointer commit's tree")
+    trunk = _git(seed, "rev-parse", "HEAD", env=env)
+    assert _git(repo, "rev-parse", main_commit + "^", env=env) == trunk, (
+        "the commit for main is not parented on the trunk the remote holds")
+    # the gated source is byte-identical in the commit that goes to main
+    assert _git(repo, "rev-parse", main_commit + ":backend/solus/agent.py",
+                env=env) == _git(repo, "rev-parse",
+                                 code + ":backend/solus/agent.py", env=env)
+    # and it differs from the code commit by the pointer and nothing else
+    assert _git(repo, "diff", "--name-only", code, main_commit,
+                env=env) == "mirror/POINTER.json"

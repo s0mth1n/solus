@@ -17,6 +17,14 @@ COMMIT=${1:?usage: publish_mirror.sh <code-commit> [push-url]}
 URL=${2:-$SOLUS_PUSH_URL}
 [ -n "$URL" ] || { echo "publish_mirror: no push url (set SOLUS_PUSH_URL)" >&2; exit 2; }
 FULL=$(git rev-parse "$COMMIT^{commit}")
+# the trunk commit this publish will hang the pointer on, read BEFORE anything
+# is pushed: an unreadable trunk is a refusal, not a guess (builder 12-11)
+REMOTE_MAIN=$(git ls-remote "$URL" refs/heads/main 2>/dev/null | cut -f1)
+[ -n "$REMOTE_MAIN" ] || {
+    echo "publish_mirror: cannot read refs/heads/main at the push url, so the" \
+         "commit to push cannot be built - refusing before anything is pushed" >&2
+    exit 9
+}
 WT=${MIRROR_WT:-/tmp/solus-mirror-wt}
 
 # 1. the source as that commit holds it, never the working tree
@@ -133,4 +141,37 @@ GOT=$(git -C "$WT" show "$NEW:mirror/agent.py.manifest.json" | python3 -c \
 [ "$GOT" = "$FULL" ] || { echo "publish_mirror: manifest names $GOT, not $FULL" >&2; exit 4; }
 echo "mirror/agent published: $NEW names $FULL"
 
+# 6. THE COMMIT TO PUSH TO MAIN, BUILT AND CHECKED HERE. The script can no
+# longer half-publish, but the assembly around it still could: on 12-11 main
+# briefly carried the gated source with NO mirror/POINTER.json, because the
+# caller built main's commit from the code commit's tree. Anyone reading main
+# through the mirror would have found no pointer. So the commit is built here,
+# its tree is the POINTER commit's tree by construction, and it is verified
+# against $FULL before it is printed. Nothing about this is left to a caller's
+# memory of the recipe.
+MAIN_TREE=$(git -C "$WT_PTR" rev-parse "$POINTER^{tree}")
+MAIN=$(git -C "$WT_PTR" -c user.name="Instinct Agent" \
+    -c user.email="agent@instinct.com" commit-tree "$MAIN_TREE" \
+    -p "$REMOTE_MAIN" \
+    -m "mirror: pointer to mirror/agent $(echo "$NEW" | cut -c1-7) for $(echo "$FULL" | cut -c1-7)")
+[ "$(git -C "$WT_PTR" rev-parse "$MAIN^{tree}")" = "$MAIN_TREE" ] || {
+    echo "publish_mirror: main's tree is not the pointer commit's tree" >&2
+    exit 10
+}
+CHANGED_MAIN=$(git -C "$WT_PTR" diff --name-only "$FULL" "$MAIN" | sort | tr '\n' ' ')
+[ "$CHANGED_MAIN" = "mirror/POINTER.json " ] || {
+    echo "publish_mirror: the commit for main changes '$CHANGED_MAIN', not" \
+         "mirror/POINTER.json alone - refusing to name a tree that is not" \
+         "the gated source plus the pointer" >&2
+    exit 10
+}
+[ "$(git -C "$WT_PTR" rev-parse "$MAIN:backend/solus/agent.py")" = \
+  "$(git -C "$WT_PTR" rev-parse "$FULL:backend/solus/agent.py")" ] || {
+    echo "publish_mirror: main's agent.py is not the gated commit's" >&2
+    exit 10
+}
+echo "main commit: $MAIN on $REMOTE_MAIN, tree is the pointer commit's," \
+     "agent.py matches $(echo "$FULL" | cut -c1-7)"
+echo "MAIN_COMMIT=$MAIN"
+echo "MAIN_PARENT=$REMOTE_MAIN"
 echo "POINTER_COMMIT=$POINTER"

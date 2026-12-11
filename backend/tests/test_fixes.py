@@ -5448,6 +5448,69 @@ def test_an_image_attachment_reaches_the_vision_lane(tmp_path):
     srv.stop()
 
 
+def test_the_front_does_not_say_the_workers_researching_line(tmp_path):
+    """live 12-11, the verifier's two outbox rows attributed: seq 183 was the
+    FRONT model's own reply, carrying usage and provider nim-main, word for
+    word the milestone the worker was about to send (seq 184, relayed, no
+    usage). He read the same sentence twice from two paths. The worker owns
+    that line, so a front turn that started a task does not send it - and the
+    worker still does, which the second half of this test states."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Iceland population lookup",
+                          "brief": "find Iceland's current population"})]},
+        {"content": "Iceland population lookup, researching"}],
+        "worker": [{"content": "Iceland is home to about 404,906 people."}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "find iceland's current population",
+                              "message_id": 1})
+            for _ in range(200):
+                await asyncio.sleep(0.05)
+                if any("404,906" in str(b) for _k, b in app.tg.sent):
+                    break
+            await asyncio.sleep(0.3)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=40))
+
+    lines = [str(b) for k, b in app.tg.sent if k == "text"]
+    echo = [l for l in lines if l.strip().rstrip(".").lower()
+            == "iceland population lookup, researching"]
+    assert not echo, "the front said the worker's line as well: " + repr(lines)
+    # ... and the line itself is still the worker's to send
+    run(app._milestone("web_search", "Iceland population lookup", None,
+                       task_id=1))
+    said = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert any("researching" in l for l in said), (
+        "the milestone no longer sends its own line: " + repr(said))
+    srv.stop()
+
+
+def test_two_different_tasks_saying_the_same_line_both_reach_him(tmp_path):
+    """THE HALF MY LAST PIN WAS MISSING (main 12-11). The milestone's record is
+    keyed on (task_id, line), so a duplicate for ONE task is suppressed and the
+    same words from a DIFFERENT task still go out - two jobs that happen to be
+    titled alike are two things he asked for. A pin that only proved the
+    suppression half let a fix pass that was suppressing real messages."""
+    app, srv = _wired(tmp_path, [], app_api=True, app_port=0)
+
+    async def go():
+        await app._milestone("web_search", "Iceland population lookup",
+                             None, task_id=9)
+        await app._milestone("web_search", "Iceland population lookup",
+                             None, task_id=10)      # a different job
+    run(go())
+    said = [e.get("text") for e in app.appapi.events_since(0)
+            if e["type"] == "reply"]
+    assert said.count("Iceland population lookup, researching") == 2, (
+        "a second task's line was swallowed as a duplicate: " + repr(said))
+    srv.stop()
+
+
 def test_a_reminder_ack_and_its_fire_line_read_the_same_clock(tmp_path):
     """live 12-11, one reminder, two formats: the ack said "Reminder set for
     7:16 PM (in 2 minutes)" and it fired as "Reminder: Check the kettle (set
@@ -5596,6 +5659,42 @@ def test_a_result_never_overtakes_the_ack_of_the_turn_that_started_it(tmp_path):
     assert ack[0] < res[0], (
         "the finished work was delivered before the ack that it had started: "
         + repr(texts))
+    srv.stop()
+
+
+def test_a_vision_provider_that_errors_answers_plainly_not_with_silence(tmp_path):
+    """live 12-11, on the pushed head, with real keys: nim-vision returned 503
+    on the image path ("content safety screening is temporarily unavailable")
+    while text on the same model was 200. What he got was SILENCE - twenty
+    all_providers_cooling events at five-second intervals, three turn_starts,
+    no line, no reaction beyond the ack. The routing fix worked and the answer
+    did not: a man who sends a photo and hears nothing cannot tell thinking
+    from broken from ignored. Red at e6a40d7, where nothing is said at all."""
+    # the provider errors on BOTH of its bounded attempts: with a single 500
+    # the retry would fall through to the harness's default reply and the turn
+    # would look answered
+    app, srv = _wired(tmp_path, [{"status": 500}, {"status": 500},
+                                 {"status": 500}, {"status": 500}],
+                      app_api=True, app_port=0)
+    p = _whiteboard_png(tmp_path)
+    for pr in app.cfg.providers:
+        pr.vision = True              # the provider CAN see, and it fails
+
+    async def go():
+        await app.handle({"text": "what does the note in this photo say?",
+                          "message_id": -14, "source": "app",
+                          "app_attachments": [{"name": "whiteboard.png",
+                                               "mime": "image/png",
+                                               "path": str(p)}]})
+        await asyncio.sleep(0.2)
+    run(go())
+    said = [e.get("text") or "" for e in app.appapi.events_since(0)
+            if e["type"] == "reply"]
+    assert any("couldn't read that image" in t for t in said), (
+        "he sent a photo, the provider errored, and nothing was said: "
+        + repr(said))
+    assert not any("rate-limited" in t or "cooling" in t for t in said), said
+    assert not app._queued, "a failed image must not be parked for a retry"
     srv.stop()
 
 

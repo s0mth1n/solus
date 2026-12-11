@@ -27,7 +27,7 @@ from . import (docread, lookup, memfiles, prompts, reacts, risk,
                rows as rowsmod, summ, tools)
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
-                  _ContextTooLong, is_void_text)
+                  VisionUnavailable, _ContextTooLong, is_void_text)
 from .plan import Plan, RepeatGuard
 from .store import Store
 from .store import strip_imperative as _store_strip_imperative
@@ -5735,6 +5735,14 @@ class Solus:
         except BudgetPaused:
             self.trace("queued_retry_paused_budget")
             return
+        except VisionUnavailable:
+            self.trace("queued_retry_vision_failed")
+            _vf = ("I couldn't read that image just now - the model that "
+                   "reads images returned an error. Try again in a few "
+                   "minutes, or describe it and I'll work with that.")
+            self.store.add_message(CHAT_SESSION, "assistant", _vf)
+            await self._say(_vf, reply_to=reply_to)
+            return
         except NoVisionProvider:
             # the parked turn cannot be answered by waiting: the setup has
             # no eyes, so the wait ends with the truth instead of a loop
@@ -11359,6 +11367,18 @@ class Solus:
                     user_content, needs_vision)
             except BudgetPaused:
                 raise
+            except VisionUnavailable:
+                # the provider that reads images errored on it: one sentence he
+                # can act on, once, instead of silence and a cooldown that is
+                # not the reason (live 12-11: nim-vision 503, twenty cooling
+                # events, no reply at all)
+                self.trace("turn_vision_failed", photo=bool(photo_id))
+                _vf = ("I couldn't read that image just now - the model that "
+                       "reads images returned an error. Try again in a few "
+                       "minutes, or describe it and I'll work with that.")
+                self.store.add_message(CHAT_SESSION, "assistant", _vf)
+                await self._say(_vf, reply_to=reply_to)
+                return
             except NoVisionProvider:
                 # a photo with nothing that can see: say so, do not park.
                 # Parking would tell him to wait for a rate limit that will
@@ -11632,6 +11652,15 @@ class Solus:
             if delegated and _is_generic_ack(reply):
                 # the reaction was the ack; a filler line adds nothing
                 self.trace("ack_suppressed", text=reply[:60])
+                reply = ""
+            if delegated and _MILESTONE_LINE.match(reply or ""):
+                # THE FRONT DOES NOT SAY THE WORKER'S LINE. Live 12-11: the
+                # front turn's own reply was "<task title>, researching",
+                # word for word the milestone the worker was about to send,
+                # so he got the same sentence twice from two paths. The
+                # worker owns that line; a front turn that started a task
+                # has nothing to add by repeating it.
+                self.trace("milestone_echo_dropped", text=reply[:60])
                 reply = ""
             if (not reply or not reply.strip(" ?.!\u2026")) and not delegated \
                     and not getattr(self, "_reminder_acked", False):
@@ -17796,6 +17825,13 @@ def _fresh_done(r) -> bool:
         return time.time() - float(r["finished"]) < DONE_DEDUPE_S
     except (TypeError, ValueError):
         return False
+
+
+# "<anything>, researching" / "<anything>, writing the PDF": the exact shape
+# the worker's own milestone takes (agent.py _milestone). A front turn that
+# started a task must not send it a second time.
+_MILESTONE_LINE = re.compile(r"^\s*[^\n]{3,140},\s*(?:researching|"
+                             r"writing the pdf)\W*$", re.I)
 
 
 def _is_generic_ack(text: str) -> bool:
