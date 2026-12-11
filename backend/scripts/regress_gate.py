@@ -104,7 +104,7 @@ def run_suite(shard: str = "") -> dict:
     to = os.environ.get("GATE_TIMEOUT", "180")
     cmd = [sys.executable, "-m", "pytest", *files, "-q", *_xdist(),
            "-p", "no:cacheprovider", "-rf", "--timeout", to,
-           "--timeout-method=thread", *_deselect()]
+           *_deselect()]
     t0 = time.time()
     r = subprocess.run(cmd, cwd=BACKEND, capture_output=True, text=True)
     elapsed = time.time() - t0
