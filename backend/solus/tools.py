@@ -19,10 +19,19 @@ import urllib.parse
 import httpx
 
 
+# A credential is something where knowing it is the same as being able to act
+# as him: a password, a passcode, a PIN, an OTP, a card, a key.  Those are
+# never written to memory, whether he asks or a worker tries.
+#
+# A gate, door, lock, locker, access, entry, security, alarm, safe, vault or
+# building code is NOT one of those.  It is a fact about a place, it is the
+# kind of thing he asks to be remembered, and a refusal he never sees is worse
+# than the row.  Do not widen this list without that argument, and do not
+# narrow it to make a test pass.
+_CREDENTIAL_WORDS = (r"(api[_-]?key|password|passcode|pin|secret|cvv|cvc"
+                     r"|otp)")
 SECRET_PATTERNS = [
-    re.compile(r"(?i)(api[_-]?key|password|passcode|pin|secret|cvv|cvc|otp"
-               r"|(?:gate|door|lock|locker|access|entry|security|alarm"
-               r"|safe|vault|building)[_-]?\s*code)\s*[:=]"),
+    re.compile(r"(?i)" + _CREDENTIAL_WORDS + r"\s*[:=]"),
     re.compile(r"\b(sk-[A-Za-z0-9]{16,}|nvapi-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{16,})\b"),
     re.compile(r"\b\d{12,19}\b"),  # card-ish long numbers
 ]
@@ -41,9 +50,7 @@ SEARCH_SNIPPETS_PRE = (
 
 
 _SECRET_IS = re.compile(
-    r"(?i)\b(password|passcode|passwd|pin|cvv|cvc|otp|secret|api key"
-    r"|(?:gate|door|lock|locker|access|entry|security|alarm|safe|vault"
-    r"|building)\s+code)"
+    r"(?i)\b(api[_-]?key|password|passcode|passwd|pin|cvv|cvc|otp|secret)"
     r"\s+(?:is|was|=)\s*\S+")
 _GROUPED_NUM = re.compile(r"\b(?:\d[ -]?){12,19}\b")
 
@@ -1046,7 +1053,10 @@ def _remember(args, ctx, app):
         # personal code it is stored (egress scans still keep it home). A
         # worker or an unprompted save is still refused.
         if getattr(ctx, "is_worker", False) or not explicit:
-            return "refused: never store secrets in memory"
+            return ("refused: that looks like a credential - a password, "
+                    "PIN, OTP, card or key - so it was not stored. Say so "
+                    "plainly in your reply: tell him you did not save it and "
+                    "what kind of thing it was. Never refuse in silence.")
         owner_dictated = True
     if _from_own_reply(ctx.store, text):
         # never file our own sentence as his fact, whatever the model

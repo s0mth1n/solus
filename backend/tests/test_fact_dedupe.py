@@ -54,8 +54,12 @@ def test_owner_explicit_save_of_personal_code(tmp_path):
 
     class FakeApp:
         _current_msg_id = 41
-    assert tools._remember({"kind": "fact", "text": "password is hunter2x"},
-                           ctx, FakeApp()) == "refused: never store secrets in memory"
+    refused = tools._remember({"kind": "fact", "text": "password is hunter2x"},
+                              ctx, FakeApp())
+    # RULING (main, 12-11 12:56): a refusal is never silent, so the result
+    # tells the model to say it out loud.  The refusal itself is unchanged.
+    assert refused.startswith("refused: that looks like a credential")
+    assert "Never refuse in silence" in refused
     # same call inside a chat turn where he said "save it"
     import sys
     from solus import agent as ag

@@ -197,12 +197,22 @@ def test_real_cadence_fragments_stitch_one_turn(tmp_path, gap):
         await app._route({"text": "changed it yesterday", "message_id": 3})
         await asyncio.sleep(5 + 14 + 5)        # debounce + hold + margin
     run(asyncio.wait_for(go(), timeout=gap * 2 + 40))
-    # one turn = exactly one model call whose LAST message is the owner
-    # text (tool follow-ups repeat it deeper in history)
+    # one turn = exactly one model call whose last OWNER message carries the
+    # stitched text.  The bundle-cover note is a separate trailing user
+    # message by design (test_core pins that shape in two places), so the
+    # locator skips it rather than assuming the owner text is last.
+    def owner_text(r):
+        own = [m for m in (r.get("messages") or [])
+               if m.get("role") == "user"
+               and not str(m.get("content", "")).startswith("[system note:")]
+        return str(own[-1].get("content", "")) if own else ""
+
+    # a tool follow-up repeats the owner text deeper in history, so the turn
+    # is the call that carries it and no tool result yet
     turns = [r for r in srv.requests
-             if (r.get("messages") or [])
-             and r["messages"][-1].get("role") == "user"
-             and "changed it yesterday" in str(r["messages"][-1].get("content"))]
+             if not any(m.get("role") == "tool"
+                        for m in (r.get("messages") or []))
+             and "changed it yesterday" in owner_text(r)]
     assert len(turns) == 1                          # ONE turn
     blob = " ".join(str(m.get("content", ""))
                     for m in turns[0]["messages"])
@@ -211,4 +221,66 @@ def test_real_cadence_fragments_stitch_one_turn(tmp_path, gap):
     assert len(app.tg.sent) == 1                    # answered once
     rows = app.store.db.execute("SELECT text FROM memory").fetchall()
     assert len(rows) == 1 and "4417" in rows[0]["text"]
+    srv.stop()
+
+
+def test_a_gate_code_is_stored_and_comes_back_in_a_later_prompt(tmp_path):
+    """RULING (main, 12-11 12:56): a gate code is not a credential.  Pinned
+    as a ROUND TRIP - store, retrieve, present in a later prompt with the code
+    intact - because the stored path still runs the broad redact(), so a row
+    written as "[redacted]" would pass a write assertion and still be
+    useless."""
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("remember", {"kind": "fact",
+                                      "text": "farmhouse gate code is 4417"})]},
+        {"content": "saved"},
+        {"content": "it is 4417"},
+        {"content": "nothing to add"}]})
+    app.cfg.burst_debounce = 0.05
+    app.cfg.chain_hold = 0.2
+
+    async def go():
+        # no "remember" in the wording: the ruling is about the fact, not
+        # about how he asks, and the old head refused this sentence outright
+        await app._route({"text": "arjun said the farmhouse gate code is 4417",
+                          "message_id": 1})
+        await asyncio.sleep(0.9)
+        await app._route({"text": "what is the farmhouse gate code",
+                          "message_id": 2})
+        await asyncio.sleep(0.9)
+    run(go())
+    rows = app.store.db.execute("SELECT text FROM memory").fetchall()
+    assert rows and "4417" in rows[0]["text"]           # stored verbatim
+    later = [r for r in srv.requests
+             if "what is the farmhouse gate code"
+             in str(r.get("messages"))]
+    assert later and "4417" in str(later[-1]["messages"])   # and it comes back
+    srv.stop()
+
+
+def test_a_real_credential_is_still_refused_and_the_refusal_is_spoken(tmp_path):
+    """The narrow set keeps PINs, passwords, OTPs, cards and keys.  And a
+    refusal is never silent: the tool result tells the model to say it, which
+    is the same rule as a gate that may not report clean in silence."""
+    from solus.tools import looks_secret
+    assert not looks_secret("the farmhouse gate code is 4417")
+    assert not looks_secret("the building code is 1102")
+    for secret in ("my pin is 4821", "password is hunter2",
+                   "otp is 903112", "card 4111 1111 1111 1111",
+                   "api key: sk-abcdefghijklmnopqrstuvwx"):
+        assert looks_secret(secret), secret
+    app, srv = make_app(tmp_path, {"front": [
+        {"tool_calls": [("remember", {"kind": "fact", "text": "my pin is 4821"})]},
+        {"content": "I did not save that: it looks like a PIN."}]})
+    app.cfg.burst_debounce = 0.05
+    app.cfg.chain_hold = 0.2
+
+    async def go():
+        await app._route({"text": "my pin is 4821", "message_id": 1})
+        await asyncio.sleep(0.9)
+    run(go())
+    assert not app.store.db.execute("SELECT text FROM memory").fetchall()
+    said = " ".join(str(m.get("content")) for r in srv.requests
+                    for m in (r.get("messages") or []))
+    assert "not stored" in said and "Say so plainly" in said
     srv.stop()
