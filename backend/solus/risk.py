@@ -99,8 +99,6 @@ def _rm_blocked(cmd: str) -> bool:
     return False
 
 
-_PATHISH = re.compile(r"^(/|~|\.)")
-
 
 def _read_args_outside(c: str, data_dir: str) -> bool:
     """Any path-like argument (or any of a git verb's output flags) that
@@ -370,6 +368,11 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
 _BROAD_ROOTS = ("/", "/home", "/root", "/etc", "/usr", "/var", "/opt",
                 "/srv", "/mnt", "/media", "/sdcard", "/storage", "~")
 
+# ONE definition: the name was defined twice, an anchored pattern for the
+# argument check and an unanchored one for finding paths in prose, and the
+# later one won at import for both.  The anchored copy was dead; the argument
+# check below relies on match() against this pattern, which anchors itself at
+# position 0 through the lookbehind.
 _PATHISH = re.compile(r"(?<![\w.$])(~|/[^\s'\";|&)<>,]*)")
 
 

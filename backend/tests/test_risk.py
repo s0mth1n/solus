@@ -65,8 +65,11 @@ def test_smart_mode_asks_for_high_and_runs_medium(tmp_path):
     app, srv = make_app(tmp_path, [])
     asked = []
 
-    async def ask(task_id, cmd, key):
-        asked.append(cmd)
+    # the real _ask_approval grew a tier argument and this fake did not
+    # follow, so the test died on a TypeError instead of measuring the
+    # tier decision it exists for.  The tier is now asserted, not ignored.
+    async def ask(task_id, cmd, key, tier=None):
+        asked.append((cmd, tier))
         return False
     app._ask_approval = ask
     from solus import tools as T
@@ -78,9 +81,10 @@ def test_smart_mode_asks_for_high_and_runs_medium(tmp_path):
                                         "arguments": json.dumps({"command": cmd})}}
     f = getattr(app, "_worker_tool_inner", None) or app._worker_tool
     out = asyncio.run(f(call("git push origin x"), ctx, 1))
-    assert out.startswith("denied") and asked == ["git push origin x"]
+    assert out.startswith("denied")
+    assert asked == [("git push origin x", "high")], asked
     asyncio.run(f(call("echo hi"), ctx, 1))
-    assert asked == ["git push origin x"]
+    assert asked == [("git push origin x", "high")]
     srv.stop()
 
 

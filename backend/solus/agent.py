@@ -17113,11 +17113,6 @@ _TIME_IN_TEXT = re.compile(
 # a clock time he actually gave. A part of day ("friday morning") is not
 # one: the hour behind it is ours, so the reply has to name it (owner
 # ruling 12-11)
-_CLOCK_IN_TEXT = re.compile(
-    r"(?i)(\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
-    r"|\b\d{1,2}:\d{2}\b"
-    r"|\b(?:noon|midnight)\b)")
-
 _TEXT_CALL_RE = re.compile(
     r"^\s*([a-z][a-z0-9_]*)\((.*)\)\s*$", re.S)
 
@@ -18501,9 +18496,6 @@ def _origin_ok(cur: str, row) -> bool:
     return _subject_ok(cur, row)
 
 
-_DELIVERABLE = re.compile(
-    r"\bas an? (pdf|doc|file|table|list|sheet)\b|\bcompare\b.+\band\b",
-    re.I)
 _BOOKKEEPING = ("scratch", "tmp", "temp", "log", "debug", "blocked",
                 "blocker", "reason", "status", "task")
 _INTERNAL_NAME = re.compile(
@@ -20731,6 +20723,9 @@ def _fix_airline_labels(text: str) -> tuple:
 
 
 _ASK_CLOCK = re.compile(r"(?i)\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b")
+# ONE definition: this name was defined twice with different group shapes and
+# the later one won at import, so the earlier callers silently ran this
+# pattern.  It is the one that was actually running; the dead copy is gone.
 _CLOCK_IN_TEXT = re.compile(r"(?i)\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b")
 _TIME_HEDGE = re.compile(
     r"(?i)\b(?:no\s+(?:departures?|flights?)\s+(?:near|around|at)|"
