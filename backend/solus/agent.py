@@ -15380,7 +15380,8 @@ class Solus:
                         break
                     if not msg["tool_calls"] and fact_nudges < 2 \
                             and _WANTS_NUMBERS.search(f"{title} {brief}") \
-                            and not re.search(r"\d", msg["content"] or "") \
+                            and not _has_a_fact(msg["content"] or "",
+                                                f"{title} {brief}") \
                             and len((msg["content"] or "").strip()) >= 30 \
                             and not ctx.files:
                         # a research answer with no number or name in it:
@@ -15423,6 +15424,28 @@ class Solus:
                                          "confirm it is what you claim. Then "
                                          "report what the check showed."})
                             continue
+                        # A NON-ANSWER MUST NOT REPLACE A REPORT.  The
+                        # worker wrote one earlier in this conversation and
+                        # a nudge reply of "?" (or a status line) came back
+                        # last: walk the history for the last message that
+                        # actually reported something.  Keyed on the
+                        # conversation, not on ctx - a bounced retry gets a
+                        # fresh ctx, which is why the ctx-keyed version of
+                        # this fix never fired (run10 d2).
+                        _c = (msg["content"] or "").strip()
+                        if len(_c) < 20:
+                            _prev = next(
+                                (m.get("content") or "" for m in
+                                 reversed(msgs)
+                                 if m.get("role") == "assistant"
+                                 and (m.get("content") or "").strip() != _c
+                                 and len((m.get("content") or "")
+                                         .strip()) >= 20), "")
+                            if _prev:
+                                self.trace(
+                                    "worker_trivial_final_kept_report",
+                                    id=task_id, got=_c[:20])
+                                msg = dict(msg, content=_prev)
                         status, text = "done", msg["content"]
                         # a contact detail no source in this run produced
                         # is cut before it can reach the owner
@@ -22633,6 +22656,29 @@ _BUILD_FILE = re.compile(
 _ANSWER_BACK = re.compile(
     r"(?i)\b(summari[sz]e|summary|tell me|what(?:'s| is) in|contents? of|"
     r"which one|oldest|newest|largest)\b")
+
+
+def _has_a_fact(answer: str, ask: str) -> bool:
+    """Does the answer carry a finding: a number, or a name the ask did not
+    already contain?
+
+    The no-facts nudge used to test for a DIGIT, so an answer that named the
+    products it compared ("Free tiers: OpenRouter free models, Gemini free
+    tier") was nagged as if it had said nothing.  That is the same defect as
+    the weak-search gate: judging a proxy for the fact instead of the fact.
+    """
+    a = answer or ""
+    if re.search(r"\d", a):
+        return True
+    asked = {w.lower() for w in
+             re.findall(r"[A-Za-z][A-Za-z0-9'-]{3,}", ask or "")}
+    for m in re.finditer(r"\b[A-Z][A-Za-z0-9'-]{3,}\b", a):
+        start = m.start()
+        if start == 0 or re.search(r"[.!?:]\s+$", a[:start]):
+            continue          # a capitalised sentence opener is not a name
+        if m.group(0).lower() not in asked:
+            return True
+    return False
 
 
 def _answer_cites_results(answer: str, ctx) -> bool:
