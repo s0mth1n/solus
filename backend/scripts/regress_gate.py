@@ -7,22 +7,37 @@ failed on the last accepted head (known flaky tests, with the reason).
 Any failure NOT in the baseline blocks the push: fix it or revert. A
 baseline test that now passes is reported so it can be removed.
 
+REG-666: a gate may report clean only after it has shown three things -
+that pytest ran to completion, that it collected exactly the suite the
+gate selected, and that every channel a failure can arrive on was read
+and reconciled against that collection count. Absence of parsed failures
+is not evidence of absence of failures: the old run_suite read only
+stdout, never the return code, and called an empty failure list clean.
+
     python3 scripts/regress_gate.py            # run and compare
     python3 scripts/regress_gate.py --shard 1/3 ; --shard 2/3 ; --shard 3/3 ;
     python3 scripts/regress_gate.py --merge     # when one call is time-capped
     python3 scripts/regress_gate.py --accept   # after a clean gate: record
                                                # this head's failures as the
                                                # new baseline
-Exit 0 = ship, 1 = regression.
+Exit 0 = ship, 1 = regression, 2 = the gate could not observe the suite.
 """
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
 BASE = os.path.join(os.path.dirname(BACKEND), "docs", "regress_baseline.json")
+SHARD_DIR = "/tmp"
+
+# a full-suite run of this tree cannot finish in seconds (2951 tests, ~100s
+# at -n 8). The floor is a heuristic and it is deliberately low: it exists
+# to catch a run that died at import, not to police a fast machine.
+TIME_FLOOR_S = 20.0
 
 
 def test_files(shard: str) -> list:
@@ -40,17 +55,105 @@ def test_files(shard: str) -> list:
     return [f for k, f in enumerate(rest) if k % (n - 1) == i - 2]
 
 
-def run_suite(shard: str = "") -> tuple:
+def _xdist() -> list:
+    """-n only where xdist is installed: without it pytest exits 2 on an
+    unrecognised argument, and an unread exit code made that look clean."""
+    try:
+        import xdist  # noqa: F401
+    except Exception:
+        return []
+    n = os.environ.get("GATE_N", "4")
+    return ["-n", n, "--dist", "load"]
+
+
+def _count(stdout: str, word: str) -> int:
+    m = re.search(r"(\d+) " + word + r"\b", stdout)
+    return int(m.group(1)) if m else 0
+
+
+def _collect(files: list) -> tuple:
+    """The number of tests the selection actually holds, and how it was
+    read. Required: zero collected is not clean."""
     r = subprocess.run(
-        [sys.executable, "-m", "pytest", *test_files(shard), "-q", "-n", "4",
-         "--dist", "load", "-p", "no:cacheprovider", "-rf"],
+        [sys.executable, "-m", "pytest", *files, "--collect-only", "-q",
+         "-p", "no:cacheprovider"],
         cwd=BACKEND, capture_output=True, text=True)
-    failed = sorted({ln.split(" ", 2)[1].split(" - ")[0]
-                     for ln in r.stdout.splitlines()
-                     if ln.startswith("FAILED ")})
+    out = r.stdout + "\n" + r.stderr
+    m = re.search(r"(\d+) tests? collected", out)
+    if m:
+        return int(m.group(1)), r.returncode
+    # an older pytest prints one node id per line and no count
+    ids = [ln for ln in r.stdout.splitlines() if "::" in ln]
+    return len(ids), r.returncode
+
+
+def run_suite(shard: str = "") -> dict:
+    files = test_files(shard)
+    collected, collect_rc = _collect(files)
+    cmd = [sys.executable, "-m", "pytest", *files, "-q", *_xdist(),
+           "-p", "no:cacheprovider", "-rf"]
+    t0 = time.time()
+    r = subprocess.run(cmd, cwd=BACKEND, capture_output=True, text=True)
+    elapsed = time.time() - t0
+    failed, errors = [], []
+    for ln in r.stdout.splitlines():
+        if ln.startswith("FAILED "):
+            failed.append(ln.split(" ", 2)[1].split(" - ")[0])
+        elif ln.startswith("ERROR "):
+            errors.append(ln.split(" ", 2)[1].split(" - ")[0])
     tail = [ln for ln in r.stdout.splitlines()
-            if " passed" in ln or " failed" in ln][-1:]
-    return failed, (tail[0] if tail else r.stdout[-200:])
+            if " passed" in ln or " failed" in ln or "error" in ln][-1:]
+    return {
+        "shard": shard,
+        "cmd": " ".join(cmd),
+        "rc": r.returncode,
+        "elapsed": round(elapsed, 1),
+        "collected": collected,
+        "collect_rc": collect_rc,
+        "passed": _count(r.stdout, "passed"),
+        "failed_n": _count(r.stdout, "failed"),
+        "skipped": _count(r.stdout, "skipped"),
+        "errors_n": _count(r.stdout, "errors?") + len(errors),
+        "failed": sorted(set(failed)),
+        "errors": sorted(set(errors)),
+        "summary": tail[0] if tail else "",
+        "stderr": r.stderr[-2000:],
+    }
+
+
+def problems(res: dict) -> list:
+    """Every reason this run is not evidence. Empty means it is."""
+    out = []
+    if res["rc"] not in (0, 1):
+        out.append(f"pytest exited {res['rc']}: the tests did not run "
+                   f"(2=usage or collection, 3=internal, 4=usage, 5=no "
+                   f"tests, >5=signal)")
+    if res["collect_rc"] not in (0, 1):
+        out.append(f"collection exited {res['collect_rc']}")
+    if res["collected"] <= 0:
+        out.append("collected 0 tests: the selection was not observed")
+    if not res["summary"]:
+        out.append("no pytest summary line: the run did not finish")
+    total = res["passed"] + res["failed_n"] + res["skipped"] + res["errors_n"]
+    if res["collected"] and total != res["collected"]:
+        out.append(f"summary does not reconcile: collected "
+                   f"{res['collected']}, counted {total} "
+                   f"(passed {res['passed']} + failed {res['failed_n']} + "
+                   f"skipped {res['skipped']} + errors {res['errors_n']})")
+    if res["failed_n"] != len(res["failed"]):
+        out.append(f"parsed {len(res['failed'])} FAILED names for "
+                   f"{res['failed_n']} failures")
+    if res["errors"]:
+        out.append(f"{len(res['errors'])} ERROR rows (collection or "
+                   f"teardown): " + ", ".join(res["errors"][:3]))
+    err = (res["stderr"] or "").lower()
+    if "error" in err or "usage:" in err or "unrecognized arguments" in err:
+        out.append("pytest wrote an error to stderr: "
+                   + " ".join(res["stderr"].split())[:200])
+    if not res["shard"] and res["elapsed"] < TIME_FLOOR_S:
+        out.append(f"the run took {res['elapsed']}s: {res['collected']} "
+                   f"tests cannot finish that fast")
+    return out
 
 
 def main() -> int:
@@ -62,32 +165,78 @@ def main() -> int:
     if "--shard" in sys.argv:
         shard = sys.argv[sys.argv.index("--shard") + 1]
     if "--merge" in sys.argv:
-        failed, summary = [], "merged shards"
-        for fn in sorted(os.listdir("/tmp")):
-            if fn.startswith("gate_shard_"):
-                failed += json.load(open("/tmp/" + fn))
-        failed = sorted(set(failed))
+        merged = {"failed": [], "errors": [], "collected": 0, "passed": 0,
+                  "failed_n": 0, "skipped": 0, "errors_n": 0,
+                  "summary": "merged shards", "cmd": "merged",
+                  "rc": 0, "elapsed": 0.0, "stderr": "", "shard": "merged"}
+        files = sorted(f for f in os.listdir(SHARD_DIR)
+                       if f.startswith("gate_shard_"))
+        if not files:
+            print("no shard results in", SHARD_DIR)
+            return 2
+        for fn in files:
+            s = json.load(open(os.path.join(SHARD_DIR, fn)))
+            for k in ("failed", "errors"):
+                merged[k] = sorted(set(merged[k]) | set(s.get(k) or []))
+            for k in ("collected", "passed", "failed_n", "skipped",
+                      "errors_n"):
+                merged[k] += int(s.get(k) or 0)
+            merged["rc"] = max(merged["rc"], int(s.get("rc") or 0))
+            merged["elapsed"] = round(merged["elapsed"]
+                                      + float(s.get("elapsed") or 0), 1)
+        res = merged
     else:
-        failed, summary = run_suite(shard)
+        res = run_suite(shard)
         if shard:
-            json.dump(failed, open(f"/tmp/gate_shard_{shard.replace('/', '_')}.json", "w"))
-    new = [f for f in failed if f not in known]
-    fixed = [k for k in known if k not in failed]
-    print(summary)
+            json.dump(res, open(os.path.join(
+                SHARD_DIR, f"gate_shard_{shard.replace('/', '_')}.json"),
+                "w"))
+    # 7. the command and the counts, in the gate's own output
+    print(f"command: {res['cmd']}")
+    print(f"head: {_head()}")
+    print(f"collected {res['collected']}, passed {res['passed']}, "
+          f"failed {res['failed_n']}, skipped {res['skipped']}, "
+          f"errors {res['errors_n']}, exit {res['rc']}, "
+          f"{res['elapsed']}s")
+    if res["summary"]:
+        print("pytest:", res["summary"])
+    bad = problems(res)
+    if bad:
+        print("GATE COULD NOT OBSERVE THE SUITE, do not ship:")
+        for b in bad:
+            print("  ", b)
+        return 2
+    new = [f for f in res["failed"] + res["errors"] if f not in known]
+    fixed = [k for k in known if k not in set(res["failed"]) | set(
+        res["errors"])]
     if "--accept" in sys.argv and not new:
         base["known_flaky"] = {k: base.get("known_flaky", {}).get(
-            k, "failed on accepted head") for k in failed}
+            k, "failed on accepted head")
+            for k in res["failed"] + res["errors"]}
         json.dump(base, open(BASE, "w"), indent=1, sort_keys=True)
-        print("baseline updated:", len(failed), "known")
-    for f in fixed:
-        print("now passing (drop from baseline):", f)
+        print("baseline updated:", len(base["known_flaky"]), "known")
+    if not shard:
+        # a shard holds part of the suite, so "not in this shard" is not
+        # "passing now": that list is only honest over the whole selection
+        for f in fixed:
+            print("now passing (drop from baseline):", f)
     if new:
-        print("REGRESSION, do not ship:")
+        print(f"REGRESSION, do not ship: {len(new)} not in the baseline")
         for f in new:
             print("  ", f)
         return 1
-    print("gate clean: no new failures vs the accepted head")
+    print("gate clean: the suite ran to completion and nothing outside "
+          "the baseline failed")
     return 0
+
+
+def _head() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                              cwd=BACKEND, capture_output=True,
+                              text=True).stdout.strip()
+    except Exception:
+        return "unknown"
 
 
 if __name__ == "__main__":
