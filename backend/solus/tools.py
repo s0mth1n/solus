@@ -5658,8 +5658,14 @@ async def _set_reminder(args, ctx, app):
         # A reminder sharing no content word with his message is not his.
         from . import agent as _ag
         _own = (_ag._TURN_TEXT.get() or "").strip()
-        if _own and not grounded_in(args.get("text") or "", _own,
-                                    need=0.0001):
+        # a CORRECTION keeps the object of the card it amends ("actually
+        # make it 10pm" corrects "call suresh tomorrow at 9pm"), so the
+        # object is allowed when it came from the card this turn corrects
+        _obj = args.get("text") or ""
+        _correcting = bool(getattr(app, "_correction_grounds", None)) and \
+            app._correction_grounds(_obj, _own)
+        if _own and not grounded_in(_obj, _own, need=0.0001) \
+                and not _correcting:
             return ("error: that reminder is not about anything in his "
                     "current message. Set only what he asked for in this "
                     "message, in his own words, or ask him what he meant.")

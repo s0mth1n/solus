@@ -2076,6 +2076,14 @@ class Solus:
         pend = self.pending_approvals[key] = {
             "event": ev, "granted": False, "action_key": "",
             "card": {**card, "text": summary[:300]}}
+        # a card's words outlive the card: a correction amends a card that
+        # has already been answered or superseded by the time its schedule
+        # call runs, and the object belongs to that card
+        try:
+            self._recent_card_texts.append(summary[:300])
+        except AttributeError:
+            from collections import deque
+            self._recent_card_texts = deque([summary[:300]], maxlen=8)
         self._emit_app("approval", text=summary[:300], approval=card)
         granted, status = False, "denied"
         _awaiter = asyncio.current_task()
@@ -3532,7 +3540,13 @@ class Solus:
         if err:
             return f"error: {err}"
         _turn = _TURN_TEXT.get() or ""
-        if _turn and not tools.grounded_in(text, _turn, need=0.0001):
+        # a CORRECTION keeps the object of the card it corrects ("actually
+        # make it 10pm" corrects "call suresh tomorrow at 9pm"): the object
+        # is not from this turn, but it is from the card this turn amends.
+        # Refusing it here meant the amendment posted a fresh card and then
+        # wrote no schedule at all, so nothing could ever fire.
+        if _turn and not tools.grounded_in(text, _turn, need=0.0001) \
+                and not self._correction_grounds(text, _turn):
             # a turn's work is built from that turn's message (P2 live
             # 12-11: the second ask set the FIRST ask's reminder, "Reminder
             # set for 5:51 AM (in 2 minutes): Call Surat", because history
@@ -7020,6 +7034,18 @@ class Solus:
         if w and (_FILENAME.search(text or "") or _DOC_PART.search(text or "")):
             return (w.group(0) or "").lower()
         return ""
+
+    def _correction_grounds(self, text: str, turn: str) -> bool:
+        """A correction amends the message before it, so its object may come
+        from that message rather than from this one: "actually make it 10pm"
+        corrects "call suresh tomorrow at 9pm", and the reminder object is
+        "call suresh".  Both guards (schedule_from_text here and
+        tools._set_reminder) ask this one question, so the rule has one
+        owner."""
+        if not _CORRECTION_TURN.match((turn or "").strip()):
+            return False
+        prev = getattr(self, "_owner_text_prev", "") or ""
+        return bool(prev) and tools.grounded_in(text, prev, need=0.6)
 
     def _edit_target(self, text: str):
         """The delivered artefact this ask changes, or None.
@@ -10606,6 +10632,9 @@ class Solus:
             _PARK_CELL.set({"released": False})
             self._turn_started = self._turn_progress = \
                 asyncio.get_event_loop().time()
+            if isinstance(text, str) and text.strip():
+                self._owner_text_prev = getattr(self, "_owner_text_now", "")
+                self._owner_text_now = text
             _TURN_TEXT.set(text if isinstance(text, str) else "")
             _lt = text if isinstance(text, str) else ""
             # the burst label is internal routing, never owner-facing
@@ -18327,6 +18356,10 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]{4,}", text.lower())
             if w not in _STOP}
 
+
+_CORRECTION_TURN = re.compile(
+    r"(?i)^\s*(actually|no[,\s]|make it|change it|instead|wait[,\s]|"
+    r"i meant|rather|scratch that)")
 
 _CONTINUES = re.compile(r"^\s*(also|and|plus|btw|oh|actually|wait|"
                         r"and also|one more|sorry|ok so|i meant)\b", re.I)
