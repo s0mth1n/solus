@@ -3525,6 +3525,19 @@ class Solus:
         err = self._schedule_check(text, parsed)
         if err:
             return f"error: {err}"
+        _turn = _TURN_TEXT.get() or ""
+        if _turn and not tools.grounded_in(text, _turn, need=0.0001):
+            # a turn's work is built from that turn's message (P2 live
+            # 12-11: the second ask set the FIRST ask's reminder, "Reminder
+            # set for 5:51 AM (in 2 minutes): Call Surat", because history
+            # carries the parked ask and the model re-issued it). A
+            # reminder about something this message never mentioned is not
+            # this turn's reminder.
+            self.trace("schedule_not_this_turn", text=text[:60],
+                       turn=_turn[:60])
+            return ("error: that reminder is not about anything in his "
+                    "current message. Schedule only what he asked for in "
+                    "this message, in his own words, or ask him.")
         every, due, cron = parsed
         if full_tools is None:
             full_tools = creator == "owner"
@@ -3543,6 +3556,36 @@ class Solus:
                                self.cfg.timezone).strftime("%H:%M")
             moved = f"; the earlier {old_local} one is cancelled"
         return f"scheduled #{sid} ({kind}), first fire {local}{moved}"
+
+    async def _reminder_backstop(self, text: str) -> None:
+        """Create the reminder his own message asks for when the turn set
+        none, from his own words and his own clock (REG-641)."""
+        from .tools import _reminder_asked
+        if not text or not _reminder_asked(text):
+            return
+        when = _when_from_turn(text)
+        if not when:
+            return
+        try:
+            parsed = _parse_when(when, self.cfg.timezone)
+        except Exception:
+            return
+        if not parsed or parsed[0] or parsed[2]:
+            return                  # a recurrence: the schedule path owns it
+        obj = _reminder_object(text)
+        if not obj:
+            return
+        mid = getattr(self, "_current_msg_id", None)
+        self.store.reminder_add(parsed[1], obj[:300], msg_id=mid)
+        self.trace("reminder_backstop", when=when[:30], text=obj[:60])
+        try:
+            clock = _tz_dt(parsed[1], self.cfg.timezone).strftime("%-I:%M %p")
+            day = _tz_dt(parsed[1], self.cfg.timezone).strftime("%a %d %b")
+            await self.tg.send(f"Reminder set for {day}, {clock}: {obj[:80]}",
+                               reply_to=mid)
+            self._reminder_acked = True
+        except Exception:
+            pass
 
     async def schedule_gated(self, when: str, text: str,
                              task_id: int | None) -> str:
@@ -5911,6 +5954,19 @@ class Solus:
             out["ok"] = bool(lf.get("ok", out["ok"]))
             out["gone"] = int(lf.get("gone", 0))
             return out
+        if _REMIND_ASK_S.search(q):
+            # REG-641: a reminder ask is not a fact. "remind me tomorrow at
+            # 7am to call the bank" was filed as a memory row that can never
+            # fire, and the reminder itself did not exist. Sentences that
+            # ask for a reminder are dropped before extraction; a compound
+            # message keeps its other sentences, and a dated plan is written
+            # by the day-fact composer either way.
+            _keep = [x for x in re.split(r"(?<=[.!?])\s+|\n+", q)
+                     if x.strip() and not _REMIND_ASK_S.search(x)]
+            if not _keep:
+                self.trace("auto_remember_reminder_skipped", text=q[:60])
+                return
+            q = " ".join(_keep)
         if _CORRECTION_CUE.search(q):
             out["kind"] = "correction"
             try:
@@ -5962,6 +6018,56 @@ class Solus:
         self.trace("forget_from_text", topic=topic[:60], gone=gone,
                    ok=bool((out or {}).get("ok")))
         return bool(gone)
+
+    async def _memory_extract(self, text, msg_id, pre_done: bool) -> None:
+        """The extraction half of the memory step, spawned and left running
+        after the turn. Abandoned work is not lost: an extraction that fails
+        or is cancelled after the turn has ended is persisted and drained on
+        the next turn, and the trace records the outcome - stored, persisted,
+        failed - never the cap. The cap tells you the wait happened; only the
+        outcome tells you whether the fact landed (main 12-11)."""
+        before = self._pending_len()
+        try:
+            await self._auto_remember(text, msg_id, _pre_done=pre_done)
+        except asyncio.CancelledError:
+            # the turn, a stop or a shutdown took the task: nothing else
+            # will ever finish this extraction, so it must be kept
+            self._persist_extraction(text, msg_id, "cancelled")
+            raise
+        except Exception as e:
+            self._persist_extraction(text, msg_id, type(e).__name__)
+            self.trace("memory_extract_failed", why=type(e).__name__)
+            return
+        # the outcome, not the cap: retried means the extraction itself
+        # failed and the retry is queued for the next turn
+        if self._pending_len() > before:
+            self.trace("memory_extract_retried", msg=msg_id)
+        else:
+            self.trace("memory_extract_stored", msg=msg_id)
+
+    def _pending_len(self) -> int:
+        try:
+            return len(json.loads(self.store.kv_get(
+                "auto_remember_pending", "[]") or "[]"))
+        except ValueError:
+            return 0
+
+    def _persist_extraction(self, text, msg_id, why: str) -> None:
+        """Keep an abandoned extraction for the next turn to drain."""
+        try:
+            pend = json.loads(self.store.kv_get(
+                "auto_remember_pending", "[]") or "[]")
+        except ValueError:
+            pend = []
+        key = (text or "")[:1500]
+        if any(p.get("text") == key for p in pend):
+            self.trace("memory_extract_abandoned_persisted", why=why[:60],
+                       n=len(pend), already=True)
+            return
+        pend.append({"text": key, "msg_id": msg_id})
+        self.store.kv_set("auto_remember_pending", json.dumps(pend[-20:]))
+        self.trace("memory_extract_abandoned_persisted", why=why[:60],
+                   n=len(pend))
 
     async def _auto_remember(self, text: str, msg_id: int | None = None,
                              _pre_done: bool = False) -> None:
@@ -6020,15 +6126,28 @@ class Solus:
             except ValueError:
                 pend = []
             if pend:
-                self.store.kv_set("auto_remember_pending", "[]")
+                # one at a time, and the queue only loses an item once its
+                # extraction has landed: emptying it first lost the whole
+                # backlog when a turn was abandoned mid-drain
                 self._ar_draining = True
-                for p in pend[-20:]:
-                    try:
-                        await self._auto_remember(
-                            p.get("text", ""), p.get("msg_id"))
-                    except Exception:
-                        pass
-                self._ar_draining = False
+                try:
+                    for p in pend[-20:]:
+                        try:
+                            await self._auto_remember(
+                                p.get("text", ""), p.get("msg_id"))
+                        except Exception:
+                            continue
+                        try:
+                            left = json.loads(self.store.kv_get(
+                                "auto_remember_pending", "[]") or "[]")
+                        except ValueError:
+                            left = []
+                        left = [x for x in left
+                                if x.get("text") != p.get("text")]
+                        self.store.kv_set("auto_remember_pending",
+                                          json.dumps(left[-20:]))
+                finally:
+                    self._ar_draining = False
         try:
             out = None
             for attempt in range(2):
@@ -6110,6 +6229,12 @@ class Solus:
                     # same fact, and the quality rule then treats a good row
                     # as a lesser one (main 12-11).
                     if self._day_fact(_one, msg_id):
+                        # the composer wrote the row: count it, or the
+                        # self-fallback below writes his raw sentence again
+                        # as a second row for the same fact (live 12-11:
+                        # "the also remember my pune flight ..." beside the
+                        # composed row)
+                        stored_any = True
                         continue
                     new_id = self.store.remember(
                         kind, _one, source="chat", log_action=False,
@@ -10488,9 +10613,8 @@ class Solus:
                         self._claim_by_msg[reply_to] = _pre
                     self._pre_outcome = _pre
                 self._memory_task = self._spawn(
-                    self._auto_remember(text, reply_to,
-                                        _pre_done=bool(_correcting
-                                                       or _forgetting)))
+                    self._memory_extract(text, reply_to,
+                                         bool(_correcting or _forgetting)))
             elif isinstance(text, str):
                 # a skipped memory step used to leave no trace at all, so a
                 # live turn with no memory event could not be told apart
@@ -11183,6 +11307,13 @@ class Solus:
                 # "I wasn't able to..." from the front would contradict it
                 self.trace("front_failure_claim_dropped", text=reply[:60])
                 reply = ""
+            if not getattr(self, "_reminder_acked", False) and not delegated:
+                # REG-641: his message asks for a reminder and the turn set
+                # none. The live lane answered "Got it. You'll be reminded
+                # tomorrow at 7am to call the bank" with the reminders table
+                # empty and the ask filed as a memory fact that can never
+                # fire. A reminder he is told about must exist.
+                await self._reminder_backstop(text)
             if getattr(self, "_reminder_acked", False) and reply:
                 # the tool sent "Reminder set ..." at schedule time: strip
                 # the late copy from the reply. Only the ack SENTENCE
@@ -23163,6 +23294,28 @@ _FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
                 "watch_stop", "skills_admin", "agent_settings",
                 "messaging_admin", "service_set", "delegate_task",
                 "delegate_group", "shell", "commitment"}
+
+_REMIND_ASK_S = re.compile(
+    r"(?i)\b(?:remind me|set (?:a |an )?reminder(?: for me)?)\b")
+
+
+def _reminder_object(text: str) -> str:
+    """What the reminder is about, taken from his own sentence: the cue and
+    the time phrase come out, the rest stays as he wrote it."""
+    t = re.sub(r"(?i)^\s*(?:ok(?:ay)?,?\s+|hey,?\s+|please\s+|also\s+|"
+               r"and\s+|btw,?\s+)*", "", text or "")
+    t = re.sub(r"(?i)\b(?:can|could|would)\s+you\s+", "", t)
+    t = _REMIND_ASK_S.sub(" ", t)
+    t = re.sub(r"(?i)\b(?:tomorrow|today|tonight|day after tomorrow|"
+               r"(?:next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
+               " ", t)
+    t = re.sub(r"(?i)\bat\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", " ", t)
+    t = re.sub(r"(?i)\bin\s+\d+\s*(?:minute|min|hour|hr|day)s?\b", " ", t)
+    for _ in range(2):
+        t = re.sub(r"(?i)^\s*(?:to|about|that|for|on|at)\b", " ", t)
+    t = re.sub(r"\s+", " ", t).strip(" .,!")
+    return t
+
 
 _SCHED_CUE = re.compile(
     r"(?i)\b(remind me|set (?:a |an )?reminder|reminder|schedule|every "

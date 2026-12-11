@@ -6822,6 +6822,41 @@ def test_a_superseded_reminder_that_is_not_reasked_is_not_silent(tmp_path):
     srv.stop()
 
 
+def test_a_reminder_is_built_from_this_turns_message_not_the_last(tmp_path):
+    """P2 live 12-11, the exact shape: "remind me in 2 minutes to call
+    surat", then a minute later "remind me in 2 minutes to stretch". The
+    second turn answered "Reminder set for 5:51 AM (in 2 minutes): Call
+    Surat" - it set the FIRST ask's reminder, with the first ask's object,
+    and never set its own. History carries the parked ask; a turn's work is
+    built from that turn's message."""
+    script = {"front": [
+        {"tool_calls": [("set_reminder", {"text": "call surat",
+                                          "minutes": 2})]},
+        {"content": "Reminder set to call Surat in 2 minutes."},
+        # the second turn re-issues the parked ask, as the live model did
+        {"tool_calls": [("set_reminder", {"text": "call surat",
+                                          "minutes": 2})]},
+        {"tool_calls": [("set_reminder", {"text": "stretch",
+                                          "minutes": 2})]},
+        {"content": "Reminder set to stretch in 2 minutes."}],
+        "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.burst_debounce = 0.0
+
+    async def go():
+        await app._front_turn("remind me in 2 minutes to call surat", None, 1)
+        await app._front_turn("remind me in 2 minutes to stretch", None, 2)
+    run(asyncio.wait_for(go(), timeout=30))
+    due = app.store.reminders_due(time.time() + 600)
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    srv.stop()
+    objs = [dict(r)["text"].lower() for r in due]
+    assert any("surat" in t for t in objs), objs
+    assert any("stretch" in t for t in objs), objs
+    assert len(objs) == 2, objs
+    assert "stretch" in texts[-1].lower(), texts
+
+
 def test_a_slow_extraction_does_not_hold_the_turn(tmp_path):
     """REG-632: the memory step routinely outlived its cap, so the turn kept
     the front, the next message was parked, and the parked turn was answered
@@ -6903,6 +6938,101 @@ def test_two_asks_a_second_apart_are_answered_on_their_own_turns(tmp_path):
     assert any("dinner" in t.lower() for t in replies[2]), replies
     assert not any("dinner" in t.lower() for t in replies[1]), replies
     srv.stop()
+
+
+def test_the_cue_is_stripped_however_the_sentence_starts(tmp_path):
+    """REG-640: "also remember my pune flight is on friday 18 dec" came back
+    with no year. The extractor answered with the raw sentence, the cue
+    stripper knew "the remember ..." and "remember ..." but not "the also
+    remember my ...", so a second row for the same fact was written and the
+    reader answered from that one. One fact, one row, and the row carries
+    the year."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "Noted."}]})
+    app.cfg.auto_memory = True
+
+    async def echo(text, one_thought=False):
+        # the live extractor answered with the owner's own sentence
+        return {"content": "fact: also remember my pune flight is on "
+                           "friday 18 dec"}
+
+    app._auto_remember_call = echo
+
+    async def go():
+        await app._front_turn("also remember my pune flight is on friday "
+                              "18 dec", None, 1)
+        await asyncio.sleep(1.0)
+    run(asyncio.wait_for(go(), timeout=30))
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    srv.stop()
+    pune = [t for t in live if "pune" in t.lower()]
+    assert len(pune) == 1, pune
+    assert "remember" not in pune[0].lower(), pune[0]
+    assert "2026" in pune[0], pune[0]
+
+
+def test_an_abandoned_extraction_is_kept_and_lands_on_the_next_turn(tmp_path):
+    """REG-639: the split gives the extraction 1.5s and leaves it running,
+    which was built as if it always completes. It does not. An extraction
+    taken away after the turn - cancelled, or failed when the provider was
+    unavailable - was lost with the fact in it. The pin asserts the row is in
+    the store, not that the turn returned."""
+    script = {"front": [{"content": "ok"}, {"content": "ok"}],
+              "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    app.cfg.memory_settle_cap = 0.05
+    calls = {"n": 0}
+
+    async def extract(text, one_thought=False):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            await asyncio.sleep(30)      # still running when the turn ends
+        return {"content": "preference: the owner always takes the window "
+                           "seat on flights"}
+
+    app._auto_remember_call = extract
+
+    async def go():
+        await app._front_turn("i always take the window seat on flights",
+                              None, 1)
+        task = app._memory_task
+        assert task is not None and not task.done(), "must be left running"
+        task.cancel()                    # the abandonment
+        await asyncio.sleep(0.1)
+        # the next turn drains what was kept
+        await app._front_turn("and what is on my calendar", None, 2)
+        await asyncio.sleep(1.0)
+    run(asyncio.wait_for(go(), timeout=40))
+    live = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    srv.stop()
+    assert any("window seat" in t.lower() for t in live), live
+
+
+def test_a_failed_extraction_is_persisted_with_its_outcome_traced(tmp_path):
+    """The trace must record what happened to the fact, not that the cap was
+    hit: a line saying the extraction was left running says nothing about
+    whether the fact landed."""
+    script = {"front": [{"content": "ok"}], "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+
+    async def dead_extract(text, one_thought=False):
+        raise RuntimeError("all providers unavailable, retry in 5s")
+
+    app._auto_remember_call = dead_extract
+
+    async def go():
+        await app._front_turn("my pune flight is on friday 18 dec", None, 1)
+        await asyncio.sleep(0.5)
+    run(asyncio.wait_for(go(), timeout=30))
+    with open(app._log_path, encoding="utf-8") as f:
+        log = f.read()
+    pend = app.store.kv_get("auto_remember_pending", "[]")
+    srv.stop()
+    assert "memory_extract_retried" in log, log[-500:]
+    assert "pune" in pend.lower(), pend
 
 
 def test_a_mail_ask_with_no_mailbox_is_refused_not_searched(tmp_path):

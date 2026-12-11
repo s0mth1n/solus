@@ -5640,6 +5640,19 @@ async def _set_reminder(args, ctx, app):
                     "one, and do not mention a reminder in your reply")
     if isinstance(args.get("text"), str):
         args = dict(args, text=_no_task_ids(args["text"]) or "reminder")
+    if app is not None and not getattr(ctx, "is_worker", False):
+        # the object must be THIS message's. History carries the parked ask,
+        # and the live lane set the previous ask's reminder with the
+        # previous ask's object ("Reminder set for 5:51 AM (in 2 minutes):
+        # Call Surat" for "remind me in 2 minutes to stretch", P2 12-11).
+        # A reminder sharing no content word with his message is not his.
+        from . import agent as _ag
+        _own = (_ag._TURN_TEXT.get() or "").strip()
+        if _own and not grounded_in(args.get("text") or "", _own,
+                                    need=0.0001):
+            return ("error: that reminder is not about anything in his "
+                    "current message. Set only what he asked for in this "
+                    "message, in his own words, or ask him what he meant.")
     # a model that fills absent args with the string "None"/"null" means
     # no value, not the literal text (dogfood 12-09: minutes="None")
     when = args.get("when")

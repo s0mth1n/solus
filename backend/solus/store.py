@@ -559,6 +559,7 @@ def _key_token(w: str) -> str:
 
 _IMPERATIVE_CUE_S = re.compile(
     r"(?i)^(?:the\s+|my\s+|a\s+|an\s+)?(?:please\s+)?"
+    r"(?:also\s+|and\s+|oh\s+|btw,?\s+)?"
     r"(?:remember|note|save|keep in mind|don'?t forget|do not forget)"
     r"\b\s*(?:that\s+)?")
 
