@@ -5741,6 +5741,8 @@ async def _set_reminder(args, ctx, app):
     minutes = max(minutes, 0.1)
     rid = ctx.store.reminder_add(time.time() + minutes * 60, args["text"][:300],
                                  msg_id=getattr(app, "_current_msg_id", None))
+    from . import agent as _ag3
+    _ag3._TURN_REMINDER.set(True)
     if app is not None and not getattr(ctx, "is_worker", False):
         # dogfood captest2 H1: the ack used to be the front turn's own
         # reply, and a slow turn sent it AFTER a short reminder fired.

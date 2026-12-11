@@ -3,6 +3,7 @@ ordering, D2 worker toolset/scope, D1 progress dedupe."""
 
 import asyncio
 import os
+import re
 from types import SimpleNamespace
 
 from solus import tools
@@ -56,10 +57,21 @@ def test_reminder_ack_sent_at_schedule_time(tmp_path):
             {"minutes": 2, "text": "drink water"}, ctx_for(st), app)
 
     out = run(go())
-    assert len(sent) == 1 and sent[0][1] == 7 and sent[0][0].startswith("Reminder set for")
+    assert len(sent) == 1
+    text, reply_to = sent[0]
+    assert reply_to == 7
+    row = st.db.execute("SELECT due, text FROM reminders").fetchone()
+    # the rule: an ack always names the wall-clock time the reminder will
+    # fire at, in the same words the row holds - a duration alone leaves him
+    # reading back a time he has to work out himself
+    from datetime import datetime as _dt
+    from solus import usage as _u
+    clock = _dt.fromtimestamp(row["due"], _u.TZ).strftime("%-I:%M %p")
+    assert text == f"Reminder set for {clock} (in 2 minutes): drink water", text
+    assert re.match(r"^Reminder set for \d{1,2}:\d{2} (?:AM|PM) "
+                    r"\(in 2 minutes\): drink water$", text), text
     assert app._reminder_acked is True
     assert "ack is sent" in out
-    row = st.db.execute("SELECT text FROM reminders").fetchone()
     assert row["text"] == "drink water"
 
 

@@ -60,7 +60,18 @@ def test_correction_to_pending_card_amends_it(tmp_path):
         assert rid2 != rid1 and rid2 in app.pending_approvals
         await app.handle({"callback_id": "cb1", "data": f"ap:{rid2}",
                           "message_id": 99})
-        await asyncio.sleep(2)
+        # POLL FOR THE ROW, DO NOT SLEEP A FIXED TIME (12-11). The approval
+        # resumes a parked turn, which finishes its own model call before it
+        # writes the schedule - measured ~4s on a loaded box against a
+        # 2-second sleep here. The old fixed wait would have failed on a
+        # fast machine against CORRECT code, which is a test that cannot
+        # wait, not a product defect.
+        for _ in range(200):
+            _rows = app.store.db.execute(
+                "SELECT id FROM schedules WHERE active = 1").fetchall()
+            if _rows:
+                break
+            await asyncio.sleep(0.05)
     run(asyncio.wait_for(go(), timeout=30))
     rows = app.store.db.execute(
         "SELECT id, text, next_due, active FROM schedules").fetchall()

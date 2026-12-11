@@ -51,6 +51,10 @@ _TURN_TEXT: contextvars.ContextVar = contextvars.ContextVar(
     "solus_turn_text", default="")
 _TURN_MSG: contextvars.ContextVar = contextvars.ContextVar(
     "solus_turn_msg", default=None)
+# set when this turn already put a reminder in the store, so the no-time
+# default never doubles up with the model's own set_reminder call
+_TURN_REMINDER: contextvars.ContextVar = contextvars.ContextVar(
+    "solus_turn_reminder", default=False)
 from .llm import FRONT_REASONING as _FRONT_REASONING
 from .store import TURN_GEN as _TURN_GEN
 REASONING_BATCH_SECONDS = 0.3
@@ -11694,6 +11698,9 @@ class Solus:
                 # never stored (dogfood run9-ic8)
                 self.trace("correction_line", text=self._corr_line[:60])
                 reply = self._corr_line
+            if not delegated:
+                reply = await self._no_time_reminder_default(
+                    text, reply, reply_to)
             if reply and not delegated:
                 from . import style as _style
                 styled = _style.clean_reply(reply, _TURN_TEXT.get() or "")
@@ -11765,6 +11772,40 @@ class Solus:
                 # a chat answer with no reaction yet: 👍, never silence
                 # (a plain "no" is the one exception: no reaction)
                 self._react_pick(reply_to, reacts.CHAT)
+
+    def _reminder_text_from(self, text: str) -> str:
+        """The reminder's own words: his sentence minus the ask."""
+        s = re.sub(r"(?i)^\s*(?:please\s+)?(?:can you\s+|could you\s+)?"
+                   r"(?:remind me|reminder)\s*(?:to\s+|about\s+|that\s+)?",
+                   "", text or "").strip()
+        return (s or (text or "").strip())[:300]
+
+    async def _no_time_reminder_default(self, text, reply, reply_to):
+        """A reminder ask with no time in his words gets the short default
+        and a reply that names the time - never a question (owner ruling
+        12-10). The gate is his message and the store, never the model's
+        choice to call the tool: a model that asked instead of calling used
+        to bypass the default completely."""
+        from . import tools as _tools
+        turn = text if isinstance(text, str) else ""
+        if not turn or not _TIME_ASK.search(turn) \
+                or _TIME_IN_TEXT.search(turn) \
+                or _tools._DAY_WORDS.search(turn):
+            return reply
+        if _TURN_REMINDER.get() or getattr(self, "_reminder_acked", False):
+            return reply          # a reminder is already set for this turn
+        body = self._reminder_text_from(turn)
+        due = time.time() + _tools._NO_TIME_DEFAULT_MIN * 60
+        try:
+            rid = self.store.reminder_add(
+                due, body, msg_id=getattr(self, "_current_msg_id", None))
+        except Exception:         # noqa: BLE001 - never lose the reply
+            return reply
+        _TURN_REMINDER.set(True)
+        self.trace("reminder_no_time_default", id=rid, text=body[:60])
+        return (f"Set for {_owner_hm(self.cfg, due)} "
+                f"({_tools._NO_TIME_DEFAULT_MIN} minutes from now, the "
+                f"60-minute default). Say the word and I'll move it.")
 
     def _soul(self, force: bool = False) -> str:
         """K: voice rules live in SOUL.md in the data dir, re-read when
@@ -17170,6 +17211,17 @@ def _redact_deep(v):
     if isinstance(v, dict):
         return {k: _redact_deep(x) for k, x in v.items()}
     return v
+
+
+def _owner_hm(cfg, ts: float) -> str:
+    """His clock, not the box clock (the reschedule bug of 12-10)."""
+    try:
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(getattr(cfg, "timezone", "") or "")
+        return _dt.fromtimestamp(ts, zone).strftime("%H:%M")
+    except Exception:             # noqa: BLE001 - fall back to box time
+        return time.strftime("%H:%M", time.localtime(ts))
 
 
 def _clock_to_hm(text: str):

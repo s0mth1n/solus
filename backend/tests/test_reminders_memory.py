@@ -415,3 +415,22 @@ def test_a_plain_reply_is_never_touched_by_the_claim_guard(tmp_path):
               "Two jobs are running."]:
         assert app._back_reminder_claim(t) == t
     srv.stop()
+
+
+def test_no_time_reminder_is_set_even_when_the_model_asks(tmp_path):
+    """Live 12-10 (441e47e): "remind me to buy milk" came back as a
+    question and no reminder existed. The default has to hold even when
+    the model asks instead of calling the tool, because the model's
+    choice is not the gate."""
+    app, srv = make_app(tmp_path, [
+        {"content": "When should I remind you - in how many minutes?"}])
+    before = time.time()
+    run(app.handle({"text": "remind me to buy milk", "message_id": 1}))
+    rows = app.store.reminders_upcoming(5)
+    assert len(rows) == 1, rows
+    assert abs(rows[0]["due"] - before - 3600) < 120
+    assert "milk" in rows[0]["text"].lower()
+    sent = app.tg.sent[-1][1]
+    assert "60-minute default" in sent, sent
+    assert not sent.strip().endswith("?"), sent
+    srv.stop()
