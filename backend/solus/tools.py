@@ -5754,9 +5754,23 @@ async def _set_reminder(args, ctx, app):
                                       _u.TZ).strftime("%-I:%M %p")
             what = _no_task_ids(" ".join(str(args["text"]).split()))[:80]
             # BEHAVIOUR I1: the ack names the fire time and what is sent
+            # REG-IC-H3: a turn that sets a reminder AND asks for a note
+            # must be answered naming both halves.  The ack is composed and
+            # sent here, so it is the only place that can name the second
+            # half before the reply does - and the reply may never come.
+            _line = f"Reminder set for {clock} (in {minutes:g} {unit}): {what}"
+            try:
+                from .agent import _TURN_TEXT as _TT, _NOTE_CUE as _NC
+                _turn = _TT.get() or ""
+                _m = _NC.search(_turn)
+                if _m:
+                    _noted = _turn[_m.end():].strip(" .!:;-")
+                    if _noted:
+                        _line += f", and noted that {_noted[:120]}"
+            except Exception:
+                pass
             await app.tg.send(
-                f"Reminder set for {clock} (in {minutes:g} {unit}): {what}",
-                reply_to=getattr(app, "_current_msg_id", None))
+                _line, reply_to=getattr(app, "_current_msg_id", None))
             app._reminder_acked = True
         except Exception:
             pass

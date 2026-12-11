@@ -2742,7 +2742,11 @@ class Solus:
         and still fires after a restart; the worst case is one repeat, never
         a lost reminder. A reminder that came due while the agent was down
         says how late it is."""
-        line = f"Reminder: {r['text']}"
+        # REG-IC-I2: the fired message says WHAT it was for and WHEN it was
+        # set for.  It only ever said what, so a reminder that arrived out
+        # of the blue could not be placed against the day he asked for it.
+        when = time.strftime("%H:%M", time.localtime(r["due"]))
+        line = f"Reminder: {r['text']} (set for {when})"
         late = now - r["due"]
         if late >= 300:
             line += f" (was due {_ago(late)} ago)"

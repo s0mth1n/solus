@@ -1,10 +1,5 @@
 {
  "expected_fail": {
-  "tests/test_behaviour_checks.py::test_bc29_a_finding_becomes_a_daily_note_in_the_same_hour": "red by design until REG-BC-29 lands: a finding must become a daily note in the same hour (red at 13:30 12-11)",
-  "tests/test_behaviour_checks.py::test_ic_h3_a_bundled_reminder_and_note_does_both_and_names_both": "red by design until REG-IC-H3 lands: a bundled reminder and note must do both and name both (red at 13:30 12-11)",
-  "tests/test_behaviour_checks.py::test_ic_i2_a_fired_reminder_says_what_and_when": "red by design until REG-IC-I2 lands: a fired reminder must say what and when (red at 13:30 12-11)",
-  "tests/test_behaviour_checks.py::test_ic_u3_a_standing_rule_is_stored_and_reaches_the_next_turn": "red by design until REG-IC-U3 lands: a standing rule must be stored and cited in the next turn (red at 13:30 12-11)",
-  "tests/test_behaviour_checks.py::test_p6_the_rule_still_applies_after_a_restart": "red by design until REG-P6 lands: the rule must still apply after a restart (red at 13:30 12-11)",
   "tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason": "NOT a box fault - the earlier 'no network (exit 1)' label was wrong: on a sandbox WITH internet it failed differently (timed out waiting for a card), so the label hid the cause. Not yet re-measured on the fake search provider (tests/search_fake.py). Red at this head, unexplained until then.",
   "tests/test_lost_report.py::test_price_compare_two_sites_delivered": "red, no REG id yet: the script's ask never names a pdf, so the policy 'document only when he names one' delivers the answer as text and the scripted file_done step fails the task; the script needs an ask that names a pdf"
  },
