@@ -34,7 +34,12 @@ def test_reminder_survives_restart_and_fires_late(tmp_path):
     run(app._fire_reminder(app.store.reminders_due(time.time())[0],
                            time.time()))
     srv.stop()
-    assert sent == ["Reminder: call Ravi (was due 3 h ago)"]
+    # the exact sentence, not a substring: one parenthetical carrying the
+    # scheduled time and how late it is
+    _due = time.strftime("%H:%M", time.localtime(
+        app.store.db.execute("SELECT due FROM reminders WHERE id=?",
+                             (rid,)).fetchone()["due"]))
+    assert sent == [f"Reminder: call Ravi (due {_due}, 3 h ago)"]
     assert app.store.reminders_due(time.time()) == []
 
 
@@ -51,7 +56,10 @@ def test_failed_send_keeps_reminder_and_retries_with_backoff(tmp_path):
     assert [r["id"] for r in due] == [rid]
     run(app._fire_reminder(due[0], now + 31))
     srv.stop()
-    assert sent == ["Reminder: water plants"]
+    _due2 = time.strftime("%H:%M", time.localtime(
+        app.store.db.execute("SELECT due FROM reminders WHERE id=?",
+                             (rid,)).fetchone()["due"]))
+    assert sent == [f"Reminder: water plants (set for {_due2})"]
     assert app.store.reminders_due(now + 4000) == []
 
 

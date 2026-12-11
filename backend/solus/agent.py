@@ -2746,10 +2746,14 @@ class Solus:
         # set for.  It only ever said what, so a reminder that arrived out
         # of the blue could not be placed against the day he asked for it.
         when = time.strftime("%H:%M", time.localtime(r["due"]))
-        line = f"Reminder: {r['text']} (set for {when})"
         late = now - r["due"]
         if late >= 300:
-            line += f" (was due {_ago(late)} ago)"
+            # ONE parenthetical, and the fact he needs first: how late it is.
+            # Two brackets in a row ("(set for 12:08) (was due 3 h ago)") is
+            # not a sentence a person writes (main 12-11).
+            line = f"Reminder: {r['text']} (due {when}, {_ago(late)} ago)"
+        else:
+            line = f"Reminder: {r['text']} (set for {when})"
         try:
             await self._say(line)
         except Exception as e:
