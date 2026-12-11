@@ -5398,6 +5398,284 @@ def test_app_attachment_is_read_like_a_document(tmp_path):
     srv.stop()
 
 
+def _whiteboard_png(tmp_path, w=900, h=500):
+    """A real PNG of the size in the measured case. zlib+struct only, so the
+    test does not need an imaging library to build the thing he photographs."""
+    import struct, zlib
+    raw = b""
+    for y in range(h):
+        raw += b"\x00" + bytes([255 if (x // 60 + y // 50) % 2 else 40
+                                 for x in range(w)])
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, 6))
+           + chunk(b"IEND", b""))
+    p = tmp_path / "whiteboard.png"
+    p.write_bytes(png)
+    return p
+
+
+def test_an_image_attachment_reaches_the_vision_lane(tmp_path):
+    """THE PAIR, half one (12-11). An app attachment that is an image used to
+    become a DOCUMENT, so it went to docread - which cannot read images - and
+    he was told "unsupported file type" about a whiteboard he had just
+    photographed. It now routes to the photo branch, so the model request
+    carries an image part. Red by reverting the routing line in _handle_inner
+    to always set document_file_id."""
+    app, srv = _wired(tmp_path, [{"content": "It says GATE 4 / CODE 7731."}],
+                      app_api=True, app_port=0)
+    p = _whiteboard_png(tmp_path)
+    # THE VISION LANE NEEDS A MODEL THAT CAN SEE. _sees_images() takes the
+    # provider's own flag first and the probed capability table second; the
+    # harness never runs start(), which is where _caps_lookup is wired, so
+    # the test states the capability the way a config does. Without it the
+    # turn parks with "every free model is cooling off" and no request is
+    # made at all (measured 12-11).
+    app.cfg.providers[0].vision = True
+    run(app.handle({"text": "what does the note in this photo say?",
+                    "message_id": -11, "source": "app",
+                    "app_attachments": [{"name": "whiteboard.png",
+                                         "mime": "image/png",
+                                         "path": str(p)}]}))
+    msgs = json.dumps(srv.requests[0]["messages"])
+    assert "image_url" in msgs, (
+        "the image never reached the vision lane: " + msgs[:400])
+    assert "data:image" in msgs, msgs[:400]
+    assert "unsupported file type" not in msgs, msgs[:400]
+    srv.stop()
+
+
+def test_a_reminder_ack_and_its_fire_line_read_the_same_clock(tmp_path):
+    """live 12-11, one reminder, two formats: the ack said "Reminder set for
+    7:16 PM (in 2 minutes)" and it fired as "Reminder: Check the kettle (set
+    for 19:16)". The ack hardcoded 12-hour and the fire line read his rule.
+    Asserted on the two lines he reads, under his default rule and under a
+    12-hour rule, because the default alone is what he had."""
+    import re
+
+    def pair(rule):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            app, srv = make_app(td, [{"content": "ok"}])
+            if rule:
+                run(app.handle({"text": rule, "message_id": 1}))
+            ctx = tools.ToolContext(app.cfg, app.store)
+            run(tools.run_tool("set_reminder",
+                               {"minutes": 2, "text": "Check the kettle"},
+                               ctx, app=app))
+            ack = [b for k, b in app.tg.sent
+                   if k == "text" and "Reminder set for" in b]
+            row = app.store.reminders_upcoming(5)[0]
+            run(app._fire_reminder(row, row["due"]))
+            fired = [b for k, b in app.tg.sent
+                     if k == "text" and b.startswith("Reminder:")]
+            srv.stop()
+            assert ack and fired, (ack, fired)
+            a = re.search(r"set for (\d{1,2}:\d\d(?: ?[AP]M)?)", ack[0])
+            f = re.search(r"set for (\d{1,2}:\d\d(?: ?[AP]M)?)", fired[0])
+            assert a and f, (ack[0], fired[0])
+            return a.group(1), f.group(1), ack[0], fired[0]
+
+    a, f, ack0, fired0 = pair(None)          # his default: 24-hour
+    assert a == f, ("one reminder told him two different times: "
+                    + ack0 + " / " + fired0)
+    assert re.match(r"^\d\d:\d\d$", a), ("the ack ignored his default "
+                                            "24-hour rule: " + ack0)
+
+    a, f, ack0, fired0 = pair("from now on always give me times in 12-hour "
+                              "format with am and pm")
+    assert a == f, ("one reminder told him two different times: "
+                    + ack0 + " / " + fired0)
+    assert re.search(r"[AP]M$", a), ("his 12-hour rule was not honoured: "
+                                     + ack0)
+
+
+def test_the_interim_line_goes_out_once_when_two_callers_race(tmp_path):
+    """live 12-11: "Iceland population lookup, researching" twice, both stamped
+    the same second. The task-start milestone and the worker's own first
+    web_search are two callers reaching one record, and the record was written
+    AFTER the send, so both could read it empty. This is that window, held
+    open: two callers, one slow send. Red by recording after the send again."""
+    app, srv = _wired(tmp_path, [], app_api=True, app_port=0)
+    real_say = app._say
+
+    async def slow_say(*a, **k):
+        await asyncio.sleep(0.2)      # the window the other caller ran in
+        return await real_say(*a, **k)
+    app._say = slow_say
+
+    async def go():
+        await asyncio.gather(
+            app._milestone("web_search", "Iceland population lookup",
+                           None, task_id=9),
+            app._milestone("web_search", "Iceland population lookup",
+                           None, task_id=9))
+    run(go())
+    lines = [b for k, b in app.tg.sent if "researching" in b]
+    assert len(lines) == 1, f"the same interim line went out {len(lines)} times: {lines}"
+    srv.stop()
+
+
+def test_a_delegate_from_a_partial_object_does_not_explode(tmp_path):
+    """THE GATE'S OWN LESSON (main 12-11). The ack gate read _turn_open and
+    _ack_gate as attributes only __init__ creates, so three tests that build
+    a partial Solus - object.__new__(Solus), the convention several of them
+    use - failed deterministically at 029d0d5. The codebase's convention on
+    these paths is a tolerant read (__dict__.get / setdefault), and this pin
+    is the general form of it: a delegate from a partial object returns a
+    task, registers no gate, and raises nothing. Red at 029d0d5."""
+    app, srv = _wired(tmp_path, [], app_api=True, app_port=0)
+    a = object.__new__(Solus)
+    a.store = app.store
+    a.cfg = app.cfg
+    a._cancelled_msgs = set()
+    a._origin_task = {}
+    a.workers = {}
+    a._progress = {}
+    a.trace = lambda *args, **kw: None
+
+    async def fake_worker(tid, title, brief):
+        return None
+    a._worker = fake_worker
+
+    async def noop(*args):
+        return None
+    a._progress_nudge = noop
+
+    async def go():
+        return await a.delegate("check the mail", "brief", toolsets=["web"])
+    tid = run(go())
+    assert isinstance(tid, int) and tid > 0, tid
+    assert not a.__dict__.get("_ack_gate"), "no turn is open, so nothing is held"
+    for w in a.workers.values():
+        w.cancel()
+    srv.stop()
+
+
+def test_a_result_never_overtakes_the_ack_of_the_turn_that_started_it(tmp_path):
+    """live 12-11, capability pass, verbatim and in the order he read them:
+    "The file iceland_population.txt has been created with Iceland's current
+    population of 404,906." then, twelve seconds later, "I've started a task
+    to find Iceland's current population ...". The worker finished while the
+    front was still writing its ack, and delivery did not wait, so the start
+    notice read as the job beginning after it had ended. Red by removing the
+    ack gate in _delivery_loop."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task",
+                         {"title": "Iceland population",
+                          "brief": "find Iceland's current population"})]},
+        # the front is slower than the worker: this is the whole defect
+        {"content": "I've started a task to find Iceland's current population, "
+                    "and I'll report what it finds.", "delay": 0.6}],
+        "worker": [
+        {"content": "The file iceland_population.txt has been created with "
+                    "Iceland's current population of 404,906."}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "find iceland's current population and "
+                                      "save it to a file", "message_id": 1})
+            for _ in range(200):
+                await asyncio.sleep(0.05)
+                if len([1 for k, _b in app.tg.sent if k == "text"]) >= 2:
+                    break
+            await asyncio.sleep(0.3)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=40))
+
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    ack = [i for i, b in enumerate(texts) if "started a task" in b]
+    res = [i for i, b in enumerate(texts) if "has been created" in b]
+    assert ack and res, texts
+    assert ack[0] < res[0], (
+        "the finished work was delivered before the ack that it had started: "
+        + repr(texts))
+    srv.stop()
+
+
+def test_a_photo_with_no_vision_model_says_so_instead_of_parking(tmp_path):
+    """A photo turn with nothing that can see used to PARK with "every free
+    model is cooling off": it named a rate limit that did not exist and told
+    him to wait for one that would never lift. Now it answers with the real
+    reason. Red by deleting the _vision_possible() guard in llm.chat, which
+    puts the parked path back."""
+    app, srv = _wired(tmp_path, [{"content": "should never be asked"}],
+                      app_api=True, app_port=0)
+    p = _whiteboard_png(tmp_path)
+    for pr in app.cfg.providers:
+        pr.vision = False            # nothing here can see, and no cache says
+    app.store.kv_set("model_caps", json.dumps({"ts": time.time(),
+                                               "models": {}}))
+
+    async def go():
+        await app.handle({"text": "what does the note in this photo say?",
+                          "message_id": -12, "source": "app",
+                          "app_attachments": [{"name": "whiteboard.png",
+                                               "mime": "image/png",
+                                               "path": str(p)}]})
+        await asyncio.sleep(0.2)
+    run(go())
+    said = [e.get("text") or "" for e in app.appapi.events_since(0)
+            if e["type"] == "reply"]
+    assert any("can't read images" in t for t in said), said
+    assert not any("rate-limited" in t for t in said), said
+    assert not any("cooling" in t for t in said), said
+    assert srv.requests == [], "no model was asked, and none could be"
+    assert not app._queued, "a turn no wait can fix must not be parked"
+    srv.stop()
+
+
+def test_a_photo_while_the_vision_model_cools_still_waits(tmp_path):
+    """THE PAIR to the pin above, at the level the guard lives on: a real
+    cooldown on a vision-capable entry still raises AllProvidersDown, so the
+    turn parks and retries. Without this, "nothing here can see" could
+    quietly become the answer to every busy moment. (Asked of llm.chat
+    directly: through a turn, the front loop waits out three 20s retries
+    first, which would cost a minute to assert the same thing.)"""
+    from solus.llm import NoVisionProvider
+    app, _srv = _wired(tmp_path, [], app_api=True, app_port=0)
+    app.cfg.providers[0].vision = True
+    for pr in app.cfg.providers:
+        app.llm._down_until[pr.name] = time.time() + 600
+
+    async def go():
+        with pytest.raises(AllProvidersDown) as e:
+            await app.llm.chat([{"role": "user", "content": "look"}],
+                               needs_vision=True)
+        assert not isinstance(e.value, NoVisionProvider)
+    run(go())
+    _srv.stop()
+
+
+def test_a_pdf_attachment_still_reads_as_text(tmp_path):
+    """THE PAIR, half two: docread still owns real documents. A PDF's text
+    arrives as text, and nothing about it becomes an image part."""
+    from fpdf import FPDF
+    app, srv = _wired(tmp_path, [{"content": "Total 42, due 12 Jan."}],
+                      app_api=True, app_port=0)
+    d = FPDF()
+    d.add_page()
+    d.set_font("Helvetica", size=14)
+    d.cell(0, 10, "Invoice total 42 rupees, due 12 January.")
+    p = tmp_path / "invoice.pdf"
+    d.output(str(p))
+    run(app.handle({"text": "what is the total and the due date?",
+                    "message_id": -12, "source": "app",
+                    "app_attachments": [{"name": "invoice.pdf",
+                                         "mime": "application/pdf",
+                                         "path": str(p)}]}))
+    msgs = json.dumps(srv.requests[0]["messages"])
+    assert "Invoice total 42 rupees" in msgs, msgs[:400]
+    assert "image_url" not in msgs, "a PDF became an image part"
+    srv.stop()
+
+
 def test_worker_calls_fold_old_tool_results(tmp_path):
     app, srv = _wired(tmp_path, [])
     msgs = [{"role": "user", "content": "go"}]

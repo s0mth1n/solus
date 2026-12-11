@@ -309,3 +309,23 @@ failed, with the file it passed.
 The rule: ambient state a test does not state is ambient state a test inherits,
 whatever carries it. When a helper changes a shared object, it goes through
 monkeypatch.setattr so the change ends with the test that made it.
+
+The fourth carrier, closed the same day, is the one that looks least like
+state: a MODULE-LEVEL ACCUMULATOR KEYED BY AN ADDRESS. `rollup._mem` kept
+per-store pending counts under `id(store)`, and an address is not an identity -
+a store is freed and the next one is built at the same address, so a fresh store
+inherited the previous test's counts. Alone the test failed; with its file it
+passed.
+
+The four together, and the shape main named: STATE THAT OUTLIVES THE THING IT
+DESCRIBES, KEYED BY SOMETHING THAT IS NOT THE THING.
+
+- a ContextVar outlives the turn that set it, keyed by the worker process
+- os.environ outlives the test that set it, keyed by the process
+- a plain attribute on a shared object outlives the test that set it, keyed by
+  the object every test shares
+- a module dict keyed by `id(obj)` outlives the object, keyed by its address
+
+So the question is never "which test is flaky". It is "what does this state
+outlive, and what is it keyed by" - and when the key is not the thing, the
+state belongs to whatever is built there next.

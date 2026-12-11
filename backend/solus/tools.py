@@ -5750,8 +5750,14 @@ async def _set_reminder(args, ctx, app):
             unit = "minute" if minutes == 1 else "minutes"
             from datetime import datetime as _dt
             from . import usage as _u
-            clock = _dt.fromtimestamp(time.time() + minutes * 60,
-                                      _u.TZ).strftime("%-I:%M %p")
+            # ONE clock format for the whole feature: the ack used to
+            # hardcode 12-hour while the fire line used the owner's rule,
+            # so one reminder told him two different times (live 12-11)
+            _due = time.time() + minutes * 60
+            try:
+                clock = app._clock_hm(_due)
+            except Exception:
+                clock = _dt.fromtimestamp(_due, _u.TZ).strftime("%-I:%M %p")
             what = _no_task_ids(" ".join(str(args["text"]).split()))[:80]
             # BEHAVIOUR I1: the ack names the fire time and what is sent
             # REG-IC-H3: a turn that sets a reminder AND asks for a note

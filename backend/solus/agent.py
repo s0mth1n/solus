@@ -26,7 +26,8 @@ import types
 from . import (docread, lookup, memfiles, prompts, reacts, risk,
                rows as rowsmod, summ, tools)
 from .redact import redact
-from .llm import AllProvidersDown, BudgetPaused, LLM, _ContextTooLong, is_void_text
+from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
+                  _ContextTooLong, is_void_text)
 from .plan import Plan, RepeatGuard
 from .store import Store
 from .store import strip_imperative as _store_strip_imperative
@@ -476,6 +477,13 @@ class Solus:
         self.semaphore = _sem(self.n_workers)
         self._waiting: set[int] = set()      # task ids parked on the worker cap
         self.front_lock = asyncio.Lock()
+        # task id -> Event: a result held until the turn that delegated it has
+        # spoken. A worker can finish while the front is still writing its
+        # ack, and the result then landed FIRST (live 12-11: "The file
+        # iceland_population.txt has been created ..." twelve seconds before
+        # "I've started a task to find Iceland's current population ...").
+        self._ack_gate = {}
+        self._turn_open = False
         # one browser, two users (the owner's turn and background workers):
         # the owner's page turn holds this for the whole turn, a worker
         # holds it for one call, so a worker never navigates the page away
@@ -2760,7 +2768,7 @@ class Solus:
         # REG-IC-I2: the fired message says WHAT it was for and WHEN it was
         # set for.  It only ever said what, so a reminder that arrived out
         # of the blue could not be placed against the day he asked for it.
-        when = time.strftime("%H:%M", time.localtime(r["due"]))
+        when = self._clock_hm(r["due"])
         late = now - r["due"]
         if late >= 300:
             # ONE parenthetical, and the fact he needs first: how late it is.
@@ -3785,6 +3793,15 @@ class Solus:
             # one of them (live 12-09: a done turn with no delivery event
             # and no way to tell which side was missing)
             self._trace_queue("results_get", res)
+            _gate = self.__dict__.get("_ack_gate", {}).get(
+                (res or {}).get("task_id"))
+            if _gate is not None and not _gate.is_set():
+                # a result never overtakes the ack of the turn that started
+                # it; the wait is bounded so a wedged turn cannot swallow it
+                try:
+                    await asyncio.wait_for(_gate.wait(), timeout=180)
+                except asyncio.TimeoutError:
+                    self.trace("ack_gate_timeout", id=(res or {}).get("task_id"))
             try:
                 await self._deliver(res)
             except Exception as e:
@@ -5717,6 +5734,16 @@ class Solus:
             await self._front_turn(text, photo_id, reply_to, _queue=False)
         except BudgetPaused:
             self.trace("queued_retry_paused_budget")
+            return
+        except NoVisionProvider:
+            # the parked turn cannot be answered by waiting: the setup has
+            # no eyes, so the wait ends with the truth instead of a loop
+            self.trace("queued_retry_no_vision")
+            _nv = ("I can't read images on this setup - no model here "
+                   "can see them. Describe it or paste the text and "
+                   "I'll work with that.")
+            self.store.add_message(CHAT_SESSION, "assistant", _nv)
+            await self._say(_nv, reply_to=reply_to)
             return
         except AllProvidersDown as e:
             if attempt >= 10:
@@ -8572,8 +8599,16 @@ class Solus:
             self._emit_app("turn_start", ts_ms=int(t0 * 1000))
         self._front_tasks.add(asyncio.current_task())
         try:
+            self._turn_open = True
             await self._handle_inner(item)
         finally:
+            # the turn has spoken (or ended without speaking): every result
+            # held behind its ack is released, whatever happened above
+            self._turn_open = False
+            _gates = self.__dict__.get("_ack_gate") or {}
+            for _ev in list(_gates.values()):
+                _ev.set()
+            _gates.clear()
             self._front_tasks.discard(asyncio.current_task())
             self._stopped_tasks.discard(asyncio.current_task())
             if owner_turn:
@@ -8629,8 +8664,19 @@ class Solus:
             except Exception:
                 pass
         if atts and not item.get("document_file_id"):
-            # app uploads behave like Telegram documents
-            item = dict(item, document_file_id="app:" + atts[0]["path"],
+            # AN IMAGE IS A PHOTO, NOT A DOCUMENT (12-11). An app attachment
+            # used to become a document unconditionally, so a photographed
+            # whiteboard went to docread - which cannot read images - and he
+            # was told "unsupported file type" about a picture he had just
+            # taken. The vision lane already exists on the photo branch and
+            # the capability lookup is already wired (agent.py:746); this is
+            # only the routing. docread still owns every real document.
+            _ap = str(atts[0].get("path") or "")
+            _is_img = _ap.lower().endswith((".png", ".jpg", ".jpeg", ".webp",
+                                            ".gif", ".bmp", ".heic", ".heif"))
+            item = dict(item,
+                        **({"photo_file_id": "app:" + _ap} if _is_img
+                           else {"document_file_id": "app:" + _ap}),
                         document_name=atts[0].get("name", "file"))
 
         if item.get("voice_file_id"):
@@ -11313,6 +11359,17 @@ class Solus:
                     user_content, needs_vision)
             except BudgetPaused:
                 raise
+            except NoVisionProvider:
+                # a photo with nothing that can see: say so, do not park.
+                # Parking would tell him to wait for a rate limit that will
+                # never lift, and he would keep trying (12-11).
+                self.trace("turn_no_vision", photo=bool(photo_id))
+                _nv = ("I can't read images on this setup - no model here "
+                       "can see them. Describe it or paste the text and "
+                       "I'll work with that.")
+                self.store.add_message(CHAT_SESSION, "assistant", _nv)
+                await self._say(_nv, reply_to=reply_to)
+                return
             except AllProvidersDown as e:
                 if not _queue:
                     raise
@@ -13087,12 +13144,22 @@ class Solus:
                 want["unsupported"].append(m.group(1) + "-hour")
         return want
 
+    def _clock_hm(self, ts: float | None = None) -> str:
+        """A clock time in the format his own rule asks for.
+
+        ONE formatter, because a feature that says the time in two places was
+        saying it in two formats: "Reminder set for 7:16 PM (in 2 minutes)"
+        then "Reminder: Check the kettle (set for 19:16)" (live 12-11)."""
+        rule = self._time_rule()
+        t = time.localtime(ts if ts is not None else time.time())
+        return (time.strftime("%H:%M", t) if rule["hour24"]
+                else time.strftime("%-I:%M %p", t))
+
     def _clock_line(self) -> str:
         """The clock, in the format his own rule asks for."""
         rule = self._time_rule()
         now = self._local_now()
-        hm = (now.strftime("%H:%M") if rule["hour24"]
-              else now.strftime("%-I:%M %p"))
+        hm = self._clock_hm()
         when = []
         if rule["weekday"]:
             when.append(now.strftime("%A %-d %B %Y"))
@@ -14083,6 +14150,14 @@ class Solus:
                 except Exception:
                     pass
                 raise _StageError(str(e)) from e
+        # __dict__ because a partial Solus (object.__new__, the way several
+        # tests build one) never ran __init__: the codebase's convention on
+        # these paths is a tolerant read, not an attribute the constructor
+        # alone creates
+        if self.__dict__.get("_turn_open"):
+            # the ack for this task belongs to the turn that asked for it
+            self.__dict__.setdefault("_ack_gate", {})[task_id] = \
+                asyncio.Event()
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
         return task_id
@@ -16273,8 +16348,24 @@ class Solus:
             if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
-            mid = await self._say(line)
+            # CLAIM THE LINE BEFORE SENDING IT. The worker runs in its own
+            # process and reaches this same record from its own store, so a
+            # record written after the send leaves a window in which both
+            # the task-start milestone and the worker's first web_search
+            # send the identical line (live 12-11: "Iceland population
+            # lookup, researching" twice in one second). Record, send, and
+            # put the record back if the send fails so nothing is lost.
             _say(line)
+            try:
+                mid = await self._say(line)
+            except Exception:
+                sent.pop(key, None)
+                try:
+                    self.store.kv_del(kv_key) if hasattr(self.store, "kv_del") \
+                        else self.store.kv_set(kv_key, "")
+                except Exception:
+                    pass
+                raise
             return mid
         if fname in ("web_search", "web_fetch"):
             line = f"{title}, researching"
@@ -16282,8 +16373,16 @@ class Solus:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
             if progress_id is None:
-                mid = await self._say(line)
-                _say(line)
+                _say(line)          # claimed before it is sent, as above
+                try:
+                    mid = await self._say(line)
+                except Exception:
+                    sent.pop(key, None)
+                    try:
+                        self.store.kv_set(kv_key, "")
+                    except Exception:
+                        pass
+                    raise
                 return mid
         return progress_id
 

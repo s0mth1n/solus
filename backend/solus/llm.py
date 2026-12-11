@@ -305,6 +305,19 @@ class BudgetPaused(AllProvidersDown):
         return self.args[0]
 
 
+class NoVisionProvider(Exception):
+    """A photo turn with nothing on this setup that can see.
+
+    NOT a cooldown and deliberately not a subclass of AllProvidersDown: a
+    cooldown ends by waiting and this does not, so the caller must say the
+    real reason instead of parking the turn on a rate limit that is not
+    there (12-11: a photo parked with "every free model is cooling off",
+    which reads as "try again later" and would be wrong forever)."""
+
+    def __init__(self):
+        super().__init__("no vision-capable provider is available")
+
+
 _OPEN = 1e9      # "no pace limit" for a server on this machine or LAN
 
 
@@ -809,6 +822,11 @@ class LLM:
             providers = self._available(light=light, background=background)
             if needs_vision:
                 providers = [p for p in providers if self._sees_images(p)]
+                if not providers and not self._vision_possible():
+                    # nothing usable can see: the cooldown path below would
+                    # blame a rate limit and park a turn that no wait can
+                    # fix. Say the real reason (see NoVisionProvider).
+                    raise NoVisionProvider()
             providers = [p for p in providers if self._within_budget(p)]
             if providers:
                 break
@@ -1077,6 +1095,21 @@ class LLM:
         return await self.chat(messages, tools=tools, max_tokens=max_tokens,
                                needs_vision=needs_vision, light=light,
                                _on_delta=on_delta)
+
+    def _vision_possible(self) -> bool:
+        """Whether any usable entry can see images, ignoring cooldown.
+
+        This is the line between "a model will free up" and "this setup has
+        no eyes": cooldown is temporary, a missing or keyless vision entry
+        is not."""
+        for p in self.cfg.providers:
+            if not p.enabled and not p.keyless:
+                continue
+            if not p.api_key() and not p.keyless:
+                continue
+            if self._sees_images(p):
+                return True
+        return False
 
     def _sees_images(self, p: Provider) -> bool:
         """Vision for photo routing: the config flag wins when set;

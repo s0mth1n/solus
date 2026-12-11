@@ -49,7 +49,8 @@ PY
 # 3. the orphan worktree, updated to that content only
 if [ ! -e "$WT/.git" ]; then
     git worktree add -q --detach "$WT" mirror/agent 2>/dev/null \
-        || git worktree add -q --detach -b mirror/agent "$WT"
+        || git worktree add -q -b mirror/agent "$WT"   # -b and --detach are\
+                                                       # mutually exclusive
 fi
 # the mirror commit is a child of whatever the branch already holds, so a
 # publish is a fast-forward and never needs a force: the orphan is created
@@ -80,21 +81,20 @@ git -C "$WT" -c user.name="Instinct Agent" -c user.email="agent@instinct.com" \
     commit -q -m "mirror: agent.py at $(git rev-parse --short "$FULL")" || true
 NEW=$(git -C "$WT" rev-parse HEAD)
 
-# 4. push, then prove the remote holds what this run built
-git -C "$WT" push "$URL" "$NEW:refs/heads/mirror/agent" 2>&1 | sed "s#$URL#***#g"
-REMOTE=$(git -C "$WT" ls-remote "$URL" refs/heads/mirror/agent 2>/dev/null | cut -f1)
-[ "$REMOTE" = "$NEW" ] || { echo "publish_mirror: remote head $REMOTE != $NEW" >&2; exit 3; }
-GOT=$(git -C "$WT" show "$NEW:mirror/agent.py.manifest.json" | python3 -c \
-    'import json,sys; print(json.load(sys.stdin)["commit"])')
-[ "$GOT" = "$FULL" ] || { echo "publish_mirror: manifest names $GOT, not $FULL" >&2; exit 4; }
-echo "mirror/agent published: $NEW names $FULL"
-
-# 5. the pointer on the code branch: a few hundred bytes, and the reader
-# needs no branch ref - it reads this file at the code sha, then fetches
-# the manifest and chunks at the mirror sha named here
-python3 - "$NEW" "$FULL" "$WT/mirror/agent.py.manifest.json" <<'PY2'
+# 3b. THE POINTER IS BUILT ON THE CODE COMMIT, NOT ON THE CALLER'S HEAD.
+# It used to be committed in whatever checkout called this script, so a
+# caller whose branch had moved on got a pointer commit carrying its later
+# commits, and the tree check refused AFTER the mirror had been pushed -
+# a half-publish from the outside (builder 12-11). Now the pointer is a
+# child of $FULL by construction and the check runs before anything is
+# pushed.
+WT_PTR=$WT.ptr
+rm -rf "$WT_PTR"
+git worktree add -q --detach "$WT_PTR" "$FULL"
+mkdir -p "$WT_PTR/mirror"
+python3 - "$NEW" "$FULL" "$WT/mirror/agent.py.manifest.json" "$WT_PTR/mirror/POINTER.json" <<'PYPTR'
 import json, sys, time
-mirror_sha, code_commit, man_path = sys.argv[1], sys.argv[2], sys.argv[3]
+mirror_sha, code_commit, man_path, out = sys.argv[1:5]
 man = json.load(open(man_path))
 ptr = {"mirror_branch": "mirror/agent", "mirror_head": mirror_sha,
        "manifest_path": "mirror/agent.py.manifest.json",
@@ -104,34 +104,33 @@ ptr = {"mirror_branch": "mirror/agent", "mirror_head": mirror_sha,
        "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
        "read": "fetch mirror/agent.py.manifest.json and the parts at "
                "mirror_head, reassemble in name order, compare sha256"}
-open("mirror/POINTER.json", "w").write(json.dumps(ptr, indent=2) + "\n")
-PY2
-git add mirror/POINTER.json
-if git diff --cached --quiet; then
-    echo "publish_mirror: pointer already current"
+open(out, "w").write(json.dumps(ptr, indent=2) + "\n")
+PYPTR
+git -C "$WT_PTR" add mirror/POINTER.json
+if git -C "$WT_PTR" diff --cached --quiet; then
+    # $FULL already carries this exact pointer: nothing to publish
+    POINTER=$FULL
 else
-    git -c user.name="Instinct Agent" -c user.email="agent@instinct.com" \
-        commit -q -m "mirror: pointer to mirror/agent $(echo "$NEW" | cut -c1-7) for $(echo "$FULL" | cut -c1-7)"
+    git -C "$WT_PTR" -c user.name="Instinct Agent" \
+        -c user.email="agent@instinct.com" commit -q \
+        -m "mirror: pointer to mirror/agent $(echo "$NEW" | cut -c1-7) for $(echo "$FULL" | cut -c1-7)"
+    POINTER=$(git -C "$WT_PTR" rev-parse HEAD)
 fi
-POINTER=$(git rev-parse HEAD)
-GOT=$(python3 -c 'import json;print(json.load(open("mirror/POINTER.json"))["mirror_head"])')
-[ "$GOT" = "$NEW" ] || { echo "publish_mirror: pointer names $GOT, mirror head is $NEW" >&2; exit 7; }
-# 6. THE TREE IS WHAT WAS GATED, BY CONSTRUCTION. Steps 4 and 5 prove the
-# mirror names this commit; nothing proved the tree the caller pushes to
-# main carries the gated source and nothing else. The caller assembles that
-# commit from THIS tree, so the assertion belongs here - otherwise "main's
-# tree is what was gated" is true only because whoever assembled it was
-# careful (verifier, 12-11).
-if [ "$POINTER" = "$FULL" ]; then
-    echo "tree check: pointer already current at $FULL, nothing to compare"
-else
-    CHANGED=$(git diff --name-only "$FULL" "$POINTER" | sort | tr '\n' ' ')
-    if [ "$CHANGED" != "mirror/POINTER.json " ]; then
-        echo "publish_mirror: the pointer commit changes '$CHANGED', not" \
-             "mirror/POINTER.json alone - refusing to publish a tree that" \
-             "is not the gated source plus the pointer" >&2
-        exit 8
-    fi
-    echo "tree check: $FULL -> $POINTER changes mirror/POINTER.json only"
+CHANGED=$(git -C "$WT_PTR" diff --name-only "$FULL" "$POINTER" | sort | tr '\n' ' ')
+if [ "$CHANGED" != "mirror/POINTER.json " ] && [ "$POINTER" != "$FULL" ]; then
+    echo "publish_mirror: the pointer commit changes '$CHANGED', not" \
+         "mirror/POINTER.json alone - refusing to publish, and nothing has" \
+         "been pushed" >&2
+    exit 8
 fi
+
+# 4. push, then prove the remote holds what this run built
+git -C "$WT" push "$URL" "$NEW:refs/heads/mirror/agent" 2>&1 | sed "s#$URL#***#g"
+REMOTE=$(git -C "$WT" ls-remote "$URL" refs/heads/mirror/agent 2>/dev/null | cut -f1)
+[ "$REMOTE" = "$NEW" ] || { echo "publish_mirror: remote head $REMOTE != $NEW" >&2; exit 3; }
+GOT=$(git -C "$WT" show "$NEW:mirror/agent.py.manifest.json" | python3 -c \
+    'import json,sys; print(json.load(sys.stdin)["commit"])')
+[ "$GOT" = "$FULL" ] || { echo "publish_mirror: manifest names $GOT, not $FULL" >&2; exit 4; }
+echo "mirror/agent published: $NEW names $FULL"
+
 echo "POINTER_COMMIT=$POINTER"
