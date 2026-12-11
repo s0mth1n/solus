@@ -26,3 +26,53 @@ def test_secret_shapes_hidden(text, secret):
 ])
 def test_plain_text_untouched(text):
     assert redact(text) == text
+
+
+def test_a_four_digit_code_survives_egress_but_a_key_does_not():
+    """The stitched turn reached the provider as "the gate code is
+    [redacted]": scrub_messages ran the broad prose patterns, so a gate code
+    or an OTP the owner sends was invisible to the model.  Credentials still
+    go, and so does a registered secret."""
+    from solus.redact import scrub_messages, register_secret
+    msgs = [{"role": "user",
+             "content": "the gate code is 4417, save it"},
+            {"role": "user", "content": "key gsk_" + "A" * 24 + " here"},
+            {"role": "user", "content": "call me on 9876543210 please"}]
+    out, changed = scrub_messages(msgs)
+    text = " ".join(m["content"] for m in out)
+    assert "4417" in text
+    assert "gsk_" + "A" * 24 not in text
+    assert changed >= 1
+    register_secret("hunter2hunter2")
+    out2, _ = scrub_messages([{"role": "user",
+                               "content": "the password is hunter2hunter2 ok"}])
+    assert "hunter2hunter2" not in out2[0]["content"]
+
+
+def test_egress_keeps_the_code_and_still_strips_every_credential_shape():
+    """One payload, both invariants.  What the model must be able to use
+    survives verbatim; what is actually a credential does not leave the
+    device, whatever its shape."""
+    from solus.redact import scrub_messages
+    payload = (
+        "the gate code is 4417 and the OTP was 903112. "
+        "card 4111 1111 1111 1111 exp 12/28, ssn 123-45-6789, "
+        "key gsk_" + "B" * 24 + ", aws AKIA" + "C" * 16 + ", "
+        "ghp_" + "D" * 24 + ", bearer sk-" + "E" * 24)
+    out, changed = scrub_messages([{"role": "user", "content": payload}])
+    text = out[0]["content"]
+    assert "4417" in text and "903112" in text      # codes survive
+    for secret in ("4111 1111 1111 1111", "123-45-6789",
+                   "gsk_" + "B" * 24, "AKIA" + "C" * 16,
+                   "ghp_" + "D" * 24, "sk-" + "E" * 24):
+        assert secret not in text, secret
+    assert changed >= 1
+
+
+def test_a_private_key_block_never_leaves_the_device():
+    from solus.redact import scrub_messages
+    pem = ("-----BEGIN OPENSSH PRIVATE KEY-----\\n"
+           "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\\n"
+           "-----END OPENSSH PRIVATE KEY-----")
+    out, _ = scrub_messages([{"role": "user", "content": "here: " + pem}])
+    assert "b3BlbnNzaC1rZXktdjE" not in out[0]["content"]

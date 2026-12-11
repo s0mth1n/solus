@@ -219,6 +219,56 @@ def scrub_ingest(text: str) -> tuple[str, int]:
 _SKIP_KEYS = {"role", "id", "type", "name", "tool_call_id", "model", "url"}
 
 
+def redact_egress(text: str) -> str:
+    """Egress scrub for a payload on its way to a model: registered secrets,
+    private-key blocks and credential shapes, and nothing else.
+
+    This is not redact(): the prose patterns (pins, cards, query strings,
+    labelled values) stay off this path, exactly as _KEY_SHAPES and
+    redact_literals say they should.  A four-digit gate code the owner types
+    is not a credential, and scrubbing it made the model blind to the one
+    number the message was about (fragment chain: the stitched turn reached
+    the provider as "the gate code is [redacted]")."""
+    if not text:
+        return text
+    for lit in sorted(_LITERALS, key=len, reverse=True):
+        if lit in text:
+            text = text.replace(lit, "[redacted]")
+    text = _redact_pem(text)
+    from . import secrets
+    text = secrets.scrub(text)
+    for p in _KEY_SHAPES:
+        text = p.sub("[redacted]", text)
+    text = _SSN_RE.sub("[redacted]", text)
+    return _scrub_cards(text)
+
+
+_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+_CARD_RE = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
+
+
+def _luhn_ok(digits: str) -> bool:
+    tot, alt = 0, False
+    for ch in reversed(digits):
+        d = ord(ch) - 48
+        if alt:
+            d *= 2
+            if d > 9:
+                d -= 9
+        tot += d
+        alt = not alt
+    return tot % 10 == 0
+
+
+def _scrub_cards(text: str) -> str:
+    """A card number is a credential whatever path it arrives on.  Luhn
+    decides, so a long order number or a timestamp stays readable."""
+    def sub(m: re.Match) -> str:
+        digits = re.sub(r"\D", "", m.group(0))
+        return "[redacted]" if _luhn_ok(digits) else m.group(0)
+    return _CARD_RE.sub(sub, text)
+
+
 def scrub_messages(messages):
     """Egress scan: a copy of an OpenAI-style message list with secrets
     redacted in every text field (content, tool-call arguments), right
@@ -234,7 +284,7 @@ def scrub_messages(messages):
         if isinstance(v, str):
             if key in _SKIP_KEYS or len(v) < 8:
                 return v
-            out = redact(v)
+            out = redact_egress(v)
             if out != v:
                 changed += 1
             return out
