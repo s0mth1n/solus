@@ -15812,6 +15812,7 @@ class Solus:
                     _load_failure_text(loads[0][0], loads[-1][2]))
                 self._nothing_to_give(ctx, text)
             if status == "done" and not real and tools.weak_only(ctx) \
+                    and not _answer_cites_results(text, ctx) \
                     and not await self._read_before_refusing(
                         ctx, f"{title} {brief}"):
                 # every search came back weak or off-topic and reading the
@@ -22632,6 +22633,34 @@ _BUILD_FILE = re.compile(
 _ANSWER_BACK = re.compile(
     r"(?i)\b(summari[sz]e|summary|tell me|what(?:'s| is) in|contents? of|"
     r"which one|oldest|newest|largest)\b")
+
+
+def _answer_cites_results(answer: str, ctx) -> bool:
+    """The worker's own words name something the search returned.
+
+    The weak-search gate used to decide on the SHAPE of the search output
+    alone, so a worker that read two thin hits and answered from them was
+    refused unread and the owner got "?" instead of the answer (run10 d2).
+    The mark says how the search looked; this says whether the answer was
+    built on anything. A hit's domain, or a word from a hit that the ask
+    never contained, counts as citing it.
+    """
+    hits = getattr(ctx, "search_hits", None) or []
+    a = (answer or "").lower()
+    if not hits or len(a.strip()) < 20:
+        return False
+    asked = " ".join(getattr(ctx, "search_tried", None) or []).lower()
+    for h in hits:
+        line = str(h).lower()
+        for m in re.finditer(r"https?://([^/\s)]+)", line):
+            dom = m.group(1)
+            if dom in a or dom.split(".")[0] in a:
+                return True
+        body = re.sub(r"https?://\S+", " ", line)
+        for w in re.findall(r"[a-z][a-z0-9'-]{4,}", body):
+            if w in a and w not in asked:
+                return True
+    return False
 
 
 def _text_answer_ask(ask: str) -> bool:

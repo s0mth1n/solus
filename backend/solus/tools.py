@@ -2133,6 +2133,10 @@ async def _web_search(args, ctx, app):
             ctx.search_marks, ctx.search_tried = [], []
         weak = search_is_weak(res)
         ctx.search_marks.append("weak" if weak else "ok")
+        # keep what the search actually returned: the answer's citation of
+        # it is the signal the weak-search gate needs, and a mark alone
+        # cannot tell an answer built on nothing from one built on a hit
+        ctx.search_hits = list(getattr(ctx, "search_hits", None) or []) + [res]
         ctx.search_tried.append(" ".join(str(args["query"]).split()))
         if weak:
             # the note is a hint, not a verdict: keep the best hit so the

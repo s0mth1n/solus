@@ -6,7 +6,7 @@
   "tests/test_behaviour_checks.py::test_ic_u3_a_standing_rule_is_stored_and_reaches_the_next_turn": "red by design until REG-IC-U3 lands: a standing rule must be stored and cited in the next turn (red at 13:30 12-11)",
   "tests/test_behaviour_checks.py::test_p6_the_rule_still_applies_after_a_restart": "red by design until REG-P6 lands: the rule must still apply after a restart (red at 13:30 12-11)",
   "tests/test_core.py::test_empty_completion_fails_over": "flaky pool, capacity: passes alone, fails under -n 4 (green alone at 13:30 12-11); documented in CONTINUITY",
-  "tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason": "box fault, held separately: the schedule_needs_approval scenario shells out and gets exit 1 (no network) on this sandbox; not a behaviour result",
+  "tests/test_eval_harness.py::test_all_scenarios_pass_or_skip_with_a_reason": "NOT a box fault - the earlier 'no network (exit 1)' label was wrong: on a sandbox WITH internet it failed differently (timed out waiting for a card), so the label hid the cause. Not yet re-measured on the fake search provider (tests/search_fake.py). Red at this head, unexplained until then.",
   "tests/test_lost_report.py::test_price_compare_two_sites_delivered": "red, no REG id yet: the script's ask never names a pdf, so the policy 'document only when he names one' delivers the answer as text and the scripted file_done step fails the task; the script needs an ask that names a pdf",
   "tests/test_memory_knobs.py::test_nightly_due_rules_via_jobs_table": "wall-clock dependent: red 1-3 AM before the 03:00 cron, green after (green at 13:30 12-11)"
  }
