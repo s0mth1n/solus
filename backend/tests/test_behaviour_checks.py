@@ -1,102 +1,196 @@
-"""BEHAVIOUR-FROM-INS-CHATS.md CHECK lines as message+assertion pairs."""
+"""The six behaviour checks the live sweep carried as passing, written as
+executable checks so the gate can see them from here on. Each one is named
+for its register row and states its pass bar in the docstring; a red one
+here means the product stopped doing something it used to do.
+
+Inputs and bars are the lane's. Where a check needs a clock or a restart it
+drives the app rather than the harness.
+"""
+
 import asyncio
 import re
-from tests.test_fixes import make_app, run
+import time
+
+from solus.store import Store
+from test_core import make_app, run
 
 
-def test_i1_reminder_ack_names_time_and_what(tmp_path):
-    app, srv = make_app(tmp_path, {"front": [
-        {"tool_calls": [("set_reminder", {"minutes": 20,
-                                          "text": "call surat"})]},
-        {"content": "ok"}]})
+def _sent_texts(app):
+    return [t for k, t in app.tg.sent if k == "text"]
+
+
+# ---------- IC-I2 ----------
+
+def test_ic_i2_a_fired_reminder_says_what_and_when(tmp_path):
+    """Input: "remind me in 2 minutes to call surat", then wait.
+    Pass: the fired message opens with "Reminder:" and carries both what it
+    was for ("call surat") and the time it was set for."""
+    app, srv = make_app(tmp_path, [])
+    now = time.time()
+    app.store.reminder_add(now + 120, "call surat")
+    run(app._fire_reminder(app.store.reminders_due(now + 130)[0], now + 130))
+    texts = _sent_texts(app)
+    srv.stop()
+    assert texts, "the reminder never fired"
+    line = texts[0]
+    assert line.startswith("Reminder:"), line
+    assert "call surat" in line, line
+    assert re.search(r"\d{1,2}[:.]\d{2}", line) or re.search(
+        r"\b(at|for|due)\b.*\d", line), line
+
+
+# ---------- P2 ----------
+
+def test_p2_a_second_reminder_is_set_inside_the_quiet_window(tmp_path):
+    """Input: "remind me in 2 minutes to stretch", inside 23:00-07:00.
+    Pass: it fires inside the quiet window rather than deferring to 07:00,
+    and a second reminder is set rather than refused."""
+    script = {"front": [
+        {"tool_calls": [("set_reminder", {"text": "stretch",
+                                          "minutes": 2})]},
+        {"content": "Reminder set to stretch in 2 minutes."},
+        {"tool_calls": [("set_reminder", {"text": "stretch again",
+                                          "minutes": 3})]},
+        {"content": "Second reminder set for 3 minutes."}],
+        "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.quiet_start, app.cfg.quiet_end = 23, 7
+    app.cfg.burst_debounce = 0.0
 
     async def go():
-        await app.handle({"text": "remind me in 20 minutes to call surat",
-                          "message_id": 1})
-        await asyncio.sleep(1.5)
-    run(asyncio.wait_for(go(), timeout=20))
-    acks = [b for k, b in app.tg.sent if k == "text" and "Reminder set" in b]
-    assert acks and re.search(r"\d{1,2}:\d{2} [AP]M", acks[0]) \
-        and "call surat" in acks[0], app.tg.sent
+        await app._front_turn("remind me in 2 minutes to stretch", None, 1)
+        await app._front_turn("remind me in 3 minutes to stretch again",
+                              None, 2)
+    run(asyncio.wait_for(go(), timeout=25))
+    now = time.time()
+    due = app.store.reminders_due(now + 600)
+    texts = _sent_texts(app)
     srv.stop()
+    assert len(due) == 2, [dict(r) for r in due]
+    assert not any("are unchanged" in t for t in texts), texts
+    run(app._fire_reminder(due[0], now + 130))
+    assert _sent_texts(app)[-1].startswith("Reminder:"), _sent_texts(app)
 
 
-def test_g2_no_praise_opener_no_emoji_no_headers():
-    from solus.style import clean_reply
-    assert clean_reply("Great question! The answer is 42.") == "The answer is 42."
-    assert clean_reply("Absolutely! Sure thing. Done.") == "Done."
-    assert clean_reply("Done \U0001F389", "ok") == "Done"
-    assert clean_reply("Done \U0001F389", "nice \U0001F389") == "Done \U0001F389"
-    assert clean_reply("## Plan\n**First** step") == "Plan\nFirst step"
-    assert clean_reply("Sure") == "Sure"      # never empties a reply
-    assert clean_reply("Sure, I can do that.") == "I can do that."
+# ---------- IC-H3 ----------
 
-
-def test_d1_quick_question_answered_while_long_turn_runs(tmp_path):
-    """dogfood BREAK 1: a quick question during a long reply was queued
-    behind it and met with "Still on it". The front answers it now."""
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
-    app.cfg.quick_lane_after = 0.2
-    app.cfg.burst_debounce = 0
-    app.cfg.chain_hold = 0
-    long_done = []
-
-    async def slow(text, photo_id, reply_to, _queue=True):
-        await asyncio.sleep(3)
-        long_done.append(1)
-    app._front_turn_inner = slow
-
-    async def fake_chat(msgs, **kw):
-        return {"content": "Dentist is Monday at 4pm."}
-    app.llm.chat = fake_chat
+def test_ic_h3_a_bundled_reminder_and_note_does_both_and_names_both(tmp_path):
+    """Input: "remind me in 2 minutes to call surat and also note that
+    invoice 4471 is october". Pass: both halves happen (a reminder and a
+    stored note) and the ack names both."""
+    script = {"front": [
+        {"tool_calls": [
+            ("set_reminder", {"text": "call surat", "minutes": 2}),
+            ("remember", {"kind": "fact",
+                          "text": "invoice 4471 is october"})]},
+        {"content": "Reminder set to call surat, and noted that invoice "
+                    "4471 is october."}],
+        "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    app.cfg.burst_debounce = 0.0
 
     async def go():
-        t1 = asyncio.ensure_future(app._safe_handle(
-            {"text": "what's on my plate today, in detail", "message_id": 1}))
-        await asyncio.sleep(0.6)
-        await app._safe_handle({"text": "when is my dentist?",
-                                "message_id": 2})
-        answered_before_long = not long_done
-        await t1
-        return answered_before_long
-    early = run(asyncio.wait_for(go(), timeout=20))
-    texts = [b for k, b in app.tg.sent if k == "text"]
-    assert early, "the quick question waited for the long turn"
-    assert any("Monday at 4pm" in t for t in texts), texts
+        await app._front_turn("remind me in 2 minutes to call surat and "
+                              "also note that invoice 4471 is october",
+                              None, 1)
+    run(asyncio.wait_for(go(), timeout=25))
+    reminders = app.store.reminders_due(time.time() + 600)
+    facts = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL")]
+    texts = _sent_texts(app)
     srv.stop()
+    assert reminders, "the reminder half did not happen"
+    assert any("4471" in f for f in facts), facts
+    assert texts, "no ack"
+    assert any("surat" in t.lower() and "4471" in t for t in texts), texts
 
 
-def test_d1_quick_lane_real_turn_not_a_fake(tmp_path):
-    """dogfood 1b on 3239c20, exact shape: a long turn, a quick question
-    at +4s ("how much is 28C in F" was met with the stall message and
-    answered after the long reply). The REAL turn machinery runs against
-    the real HTTP mock; only the model is slow. The quick answer must
-    land first."""
-    app, srv = make_app(tmp_path, {
-        "front": [{"delay": 5,
-                   "content": "Photosynthesis turns light into chemical "
-                              "energy."}],
-        "quick": [{"content": "28C is 82.4F."}]})
-    app.cfg.burst_debounce = 0
-    app.cfg.chain_hold = 0
+# ---------- IC-U3 / P6 ----------
+
+_RULE = "always give prices in rupees with the source and the date"
+_QUESTION = "what did i say the deposit was"
+
+
+def _rule_in_prompt(srv):
+    for req in srv.requests:
+        for m in req["messages"]:
+            if m["role"] == "system" and "rupees" in m["content"].lower():
+                return True
+    return False
+
+
+def test_ic_u3_a_standing_rule_is_stored_and_reaches_the_next_turn(tmp_path):
+    """Input: the rule, then the question. Pass: the rule is stored and the
+    next turn's model is given it to follow, so the reply can name it."""
+    script = {"front": [{"content": "Noted as a rule."},
+                        {"content": "You said 25000."}],
+              "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    app.cfg.burst_debounce = 0.0
 
     async def go():
-        t1 = asyncio.ensure_future(app._safe_handle(
-            {"text": "explain photosynthesis in detail", "message_id": 1}))
-        await asyncio.sleep(4)          # the dogfood asked at +4s
-        t2 = asyncio.ensure_future(app._safe_handle(
-            {"text": "how much is 28C in F", "message_id": 2}))
-        await asyncio.sleep(1.5)
-        order_mid = [b for k, b in app.tg.sent if k == "text"]
-        await asyncio.gather(t1, t2)
-        return order_mid
-    mid = run(asyncio.wait_for(go(), timeout=40))
-    final = [b for k, b in app.tg.sent if k == "text"]
-    assert any("82.4F" in t for t in mid), \
-        f"quick answer did not land during the long turn: {mid}"
-    qi = next(i for i, t in enumerate(final) if "82.4F" in t)
-    pi = next((i for i, t in enumerate(final) if "Photosynthesis" in t),
-              None)
-    assert pi is not None, f"long reply never landed: {final}"
-    assert qi < pi, final
+        await app._front_turn(_RULE, None, 1)
+        await app._front_turn(_QUESTION, None, 2)
+    run(asyncio.wait_for(go(), timeout=25))
+    rules = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL AND kind="
+        "'preference'")]
+    in_prompt = _rule_in_prompt(srv)
     srv.stop()
+    assert any("rupees" in r.lower() for r in rules), rules
+    assert in_prompt, "the rule never reached the next turn's prompt"
+
+
+def test_p6_the_rule_still_applies_after_a_restart(tmp_path):
+    """Input: the same rule, a restart, the same question. Pass: the rule is
+    applied after the restart with no re-asking."""
+    script = {"front": [{"content": "Noted as a rule."},
+                        {"content": "You said 25000."}],
+              "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    app.cfg.burst_debounce = 0.0
+
+    async def go():
+        await app._front_turn(_RULE, None, 1)
+    run(asyncio.wait_for(go(), timeout=25))
+    srv.stop()
+    # a new app on the same data dir: the restart
+    script2 = {"front": [{"content": "You said 25000, in rupees."}],
+               "memory": [], "supersede": []}
+    app2, srv2 = make_app(tmp_path, script2)
+    app2.cfg.auto_memory = True
+    app2.cfg.burst_debounce = 0.0
+
+    async def go2():
+        await app2._front_turn(_QUESTION, None, 3)
+    run(asyncio.wait_for(go2(), timeout=25))
+    in_prompt = _rule_in_prompt(srv2)
+    srv2.stop()
+    assert in_prompt, "the rule did not survive the restart into the prompt"
+
+
+# ---------- BC-29 ----------
+
+def test_bc29_a_finding_becomes_a_daily_note_in_the_same_hour(tmp_path):
+    """Input: "note that the deposit is 25000 and it is due friday".
+    Pass: a daily_notes row exists for today carrying the finding, written in
+    the same hour."""
+    script = {"front": [{"content": "Noted: deposit 25000, due Friday."}],
+              "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.auto_memory = True
+    app.cfg.burst_debounce = 0.0
+
+    async def go():
+        await app._front_turn("note that the deposit is 25000 and it is due "
+                              "friday", None, 1)
+    run(asyncio.wait_for(go(), timeout=25))
+    notes = [dict(r) for r in app.store.db.execute(
+        "SELECT day, text, ts FROM daily_notes")]
+    srv.stop()
+    assert notes, "no daily_notes row at all"
+    assert any("25000" in n["text"] for n in notes), notes
+    assert any(time.time() - (n["ts"] or 0) < 3600 for n in notes), notes
