@@ -75,6 +75,14 @@ def test_a_run_too_fast_to_have_happened_is_not_clean():
     assert any("cannot finish that fast" in b for b in bad), bad
 
 
+def test_a_run_that_exceeded_its_budget_is_not_clean():
+    # a gate that hangs produces no verdict, and no verdict reads as clean
+    bad = gate.problems(_res(timed_out=True, budget=900, rc=-1,
+                             collected=2951, passed=0, failed_n=0,
+                             failed=[], summary=""))
+    assert any("wall-clock budget" in b for b in bad), bad
+
+
 def test_a_shard_may_be_fast():
     assert gate.problems(_res(shard="2/8", elapsed=3.0)) == []
 

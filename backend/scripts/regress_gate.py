@@ -106,37 +106,55 @@ def run_suite(shard: str = "") -> dict:
            "-p", "no:cacheprovider", "-rf", "--timeout", to,
            *_deselect()]
     t0 = time.time()
-    r = subprocess.run(cmd, cwd=BACKEND, capture_output=True, text=True)
+    budget = float(os.environ.get("GATE_BUDGET", "900"))
+    timed_out = False
+    try:
+        r = subprocess.run(cmd, cwd=BACKEND, capture_output=True,
+                           text=True, timeout=budget)
+    except subprocess.TimeoutExpired:
+        # a gate that hangs produces no verdict at all, and no verdict is
+        # indistinguishable from clean to anyone reading a log. Every run
+        # ends passed, failed, or could not observe - never in silence.
+        timed_out = True
+        r = None
     elapsed = time.time() - t0
     failed, errors = [], []
-    for ln in r.stdout.splitlines():
+    out = "" if r is None else r.stdout
+    err = "" if r is None else r.stderr
+    for ln in out.splitlines():
         if ln.startswith("FAILED "):
             failed.append(ln.split(" ", 2)[1].split(" - ")[0])
         elif ln.startswith("ERROR "):
             errors.append(ln.split(" ", 2)[1].split(" - ")[0])
-    tail = [ln for ln in r.stdout.splitlines()
+    tail = [ln for ln in out.splitlines()
             if " passed" in ln or " failed" in ln or "error" in ln][-1:]
     return {
         "shard": shard,
         "cmd": " ".join(cmd),
-        "rc": r.returncode,
+        "timed_out": timed_out,
+        "budget": budget,
+        "rc": -1 if r is None else r.returncode,
         "elapsed": round(elapsed, 1),
         "collected": collected,
         "collect_rc": collect_rc,
-        "passed": _count(r.stdout, "passed"),
-        "failed_n": _count(r.stdout, "failed"),
-        "skipped": _count(r.stdout, "skipped"),
-        "errors_n": _count(r.stdout, "errors?") + len(errors),
+        "passed": _count(out, "passed"),
+        "failed_n": _count(out, "failed"),
+        "skipped": _count(out, "skipped"),
+        "errors_n": _count(out, "errors?") + len(errors),
         "failed": sorted(set(failed)),
         "errors": sorted(set(errors)),
         "summary": tail[0] if tail else "",
-        "stderr": r.stderr[-2000:],
+        "stderr": err[-2000:],
     }
 
 
 def problems(res: dict) -> list:
     """Every reason this run is not evidence. Empty means it is."""
     out = []
+    if res.get("timed_out"):
+        out.append(f"the run exceeded its wall-clock budget of "
+                   f"{res.get('budget')}s: it did not finish, so there is "
+                   f"no verdict (GATE_BUDGET)")
     if res["rc"] not in (0, 1):
         out.append(f"pytest exited {res['rc']}: the tests did not run "
                    f"(2=usage or collection, 3=internal, 4=usage, 5=no "
