@@ -36,3 +36,24 @@ if [ -n "$NEW" ]; then
   exit 1
 fi
 echo "no new red"
+
+# --- pin check: a commit that claims to fix a REG id must carry a test that
+# names it. This does not judge the pin; it makes "the fix shipped without a
+# pin" impossible to do silently (a pin that does not exist cannot be red,
+# which is how the REG-641 pin was lost in d2974ef while gate 1 passed).
+RANGE=${PIN_RANGE:-HEAD~1..HEAD}
+CLAIMED=$(git log --format=%B "$RANGE" 2>/dev/null | grep -oE 'REG-[0-9]+' \
+          | sort -u)
+MISSING=""
+for id in $CLAIMED; do
+  if ! git diff "$RANGE" -- 'backend/tests/*' 2>/dev/null \
+       | grep -E '^\+' | grep -q "$id"; then
+    MISSING="$MISSING $id"
+  fi
+done
+if [ -n "$MISSING" ]; then
+  echo "NO PIN for:$MISSING - the commit claims these and no test in it names them"
+  exit 1
+fi
+[ -n "$CLAIMED" ] && echo "pins present for: $(echo $CLAIMED)"
+exit 0
