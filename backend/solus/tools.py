@@ -1273,9 +1273,24 @@ async def _shell(args, ctx, app):
         # worst answer the product can give (main 12-12). Say what is true
         # and do not run.
         from . import shellrun as _sr
+        _sr.ensure_workspace()      # his folder, on first use
         _out = _sr.paths_out_of_reach(cmd, cwd)
         if _out:
             app.trace("shell_out_of_reach", path=_out[0][:120])                 if hasattr(app, "trace") else None
+            if not _sr.workspace_root_ok():
+                # a bad setting must not become a wider sandbox (main 12-12)
+                return ("The folder setting on your device points at the "
+                        "whole filesystem, so I won't use it. Nothing was run "
+                        "and nothing was changed.")
+            if _sr.workspace_unreachable(_out):
+                # THE FOLDER IS HIS, THE PERMISSION IS NOT (main 12-12). On
+                # Android the app cannot see shared storage without access,
+                # and the honest answer names that - it never reads as a
+                # deletion that happened.
+                return ("I can't reach the Solus folder on your device yet, "
+                        "so I haven't touched it: it needs storage access "
+                        "before I can work in it. Nothing was run and "
+                        "nothing was changed.")
             return ("I can only work inside my own space, so I can't touch "
                     f"that: {_out[0]} is outside it. Nothing was run and "
                     "nothing was changed.")
@@ -1300,6 +1315,37 @@ async def _shell(args, ctx, app):
             raw = (head + f"\n[... {size - 131072} bytes skipped ...]\n"
                    + tf.read().decode("utf-8", "replace"))
         out = _bounded_preview(raw, 8000, app, "shell")
+    # AND THE EFFECT IS CHECKED WHERE HIS FILES ARE (main 12-12). A command
+    # that meant to remove something inside his folder and did not is
+    # answered with the truth, from the unsandboxed parent, whatever the exit
+    # code said - the box's copy is not his device.
+    if bool(getattr(ctx.cfg, "shell_sandbox", True)):
+        from . import shellrun as _sr2
+        _eff = _sr2.real_effect(cmd, cwd)
+        _rem, _miss = _eff["removed_but_there"], _eff["created_but_missing"]
+        _ok = _eff["removed_ok"] + _eff["created_ok"]
+        if _rem or _miss:
+            said = []
+            # "Nothing was changed." is only true when nothing was (main
+            # 12-12): a partial change says which target took effect and
+            # which did not, and never a blanket denial over it.
+            if _rem and _ok:
+                said.append("Partly done: " + _ok[0] + " took effect, but "
+                            + _rem[0] + " is still there on your device.")
+            elif _rem:
+                said.append("That did not take effect: " + _rem[0] +
+                            " is still there on your device.")
+            if _miss and _ok:
+                said.append("Partly done: " + _ok[0] + " took effect, but "
+                            "nothing was created at " + _miss[0] + ".")
+            elif _miss:
+                said.append("That did not take effect: nothing was created "
+                            "at " + _miss[0] + " on your device.")
+            if not _ok:
+                said.append("Nothing was changed.")
+            app.trace("shell_no_effect", path=(_rem or _miss)[0][:120]) \
+                if hasattr(app, "trace") else None
+            return " ".join(said) + (f"\n{out}" if out else "")
     head = f"exit {rc}{note}"
     return f"{head}\n{out}" if out else head
 

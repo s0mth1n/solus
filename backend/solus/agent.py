@@ -17368,6 +17368,30 @@ class Solus:
                     "guess around it.")
         if name == "shell":
             cmd = args.get("command", "")
+            # D1 (main 12-12): REACHABILITY IS KNOWN BEFORE THE CARD. He was
+            # shown "Okay to run this? > rm -rf /home/sandbox/cap/scratch-out",
+            # tapped yes, and only then heard the path was unreachable - a
+            # card spent on something that can never run, which teaches him
+            # the card is noise. Refuse instead of asking.
+            from . import shellrun as _sr4
+            _sr4.ensure_workspace()
+            _cwd = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+            _bad = _sr4.paths_out_of_reach(cmd, _cwd)
+            if _bad:
+                self.trace("shell_out_of_reach_precard", task=task_id,
+                           path=_bad[0][:120])
+                if not _sr4.workspace_root_ok():
+                    return ("The folder setting on your device points at the "
+                            "whole filesystem, so I won't use it. Nothing was "
+                            "run and nothing was changed.")
+                if _sr4.workspace_unreachable(_bad):
+                    return ("I can't reach the Solus folder on your device "
+                            "yet, so I haven't touched it: it needs storage "
+                            "access before I can work in it. Nothing was run "
+                            "and nothing was changed.")
+                return ("I can only work inside my own space, so I can't "
+                        f"touch that: {_bad[0]} is outside it. Nothing was "
+                        "run and nothing was changed.")
             if _INSTALL_CMD.search(cmd):
                 self.trace("install_blocked", task=task_id, cmd=cmd[:80])
                 return ("denied: workers never install packages. Retry the "

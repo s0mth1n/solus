@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from solus import shellrun
+
 from solus import reacts, tools
 from solus.agent import Solus, _clean_visible, _clean_title, CHAT_SESSION
 from solus.config import Provider
@@ -19759,3 +19761,269 @@ def test_a_new_object_is_a_new_task_not_a_revision_of_the_last_one(tmp_path):
     assert out2 is True, "a real revision was refused"
     assert [t for t in app.store.tasks() if "(revised)" in t["title"]]
     srv.stop()
+
+
+def test_the_one_real_folder_is_reachable_and_a_delete_there_is_checked_at_the_real_path(tmp_path, monkeypatch):
+    """main 12-12, his decision ("Do what is best"): NO blanket filesystem
+    access - one named real folder (/storage/emulated/0/Solus by default) is
+    mounted read-write into the worker, everything outside it stays out of
+    reach, and an effect inside it is verified at the REAL path, not the
+    box's copy.
+
+    Three halves, because a fix that only does the first is a wider sandbox
+    pretending to be a workspace:
+    (a) a path under the root is allowed where the same path outside it is
+        still refused;
+    (b) a delete that only happened inside the box is not reported as done;
+    (c) a delete that really happened is not second-guessed.
+    """
+    from types import SimpleNamespace
+
+    from solus import shellrun, tools
+
+    root = tmp_path / "Solus"
+    root.mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+
+    inside = root / "notes.txt"
+    inside.write_text("his")
+    outside = "/home/sandbox/cap/scratch-old"   # the live 12-11 path
+
+    # (a) classification
+    assert shellrun.paths_out_of_reach(f"rm -rf {inside}", str(tmp_path)) == []
+    assert shellrun.paths_out_of_reach(f"rm -rf {outside}", str(tmp_path)) \
+        == [outside], "a path outside the folder was treated as reachable"
+
+    # (b) the box's copy is not his device: the run reports success and the
+    # file is still there, so the answer is the truth, not the exit code
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=10,
+                          shell_sandbox=True, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str(tmp_path.joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+
+    real_run = shellrun.run
+    monkeypatch.setattr(shellrun, "run",
+                        lambda *a, **k: (0, ""))   # exits 0, changes nothing
+    out = run(tools._shell({"command": f"rm -rf {inside}"}, ctx, App()))
+    assert inside.exists(), "the test's own premise broke"
+    assert "still there" in out and "did not take effect" in out, out
+    assert not out.strip().startswith("exit 0"), out
+
+    # (c) a delete that really happened is reported as done
+    monkeypatch.setattr(shellrun, "run", real_run)
+    cfg2 = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=10,
+                           shell_sandbox=False, shell_mem_mb=0)
+    ctx2 = tools.ToolContext(cfg2, None)
+    ctx2.data_path = ctx.data_path
+    out2 = run(tools._shell({"command": f"rm -f {inside}"}, ctx2, App()))
+    assert not inside.exists()
+    assert "exit 0" in out2 and "did not take effect" not in out2, out2
+
+
+def test_a_workspace_delete_is_judged_at_the_real_path_however_it_was_written(tmp_path, monkeypatch):
+    """The check has to follow the command, not one spelling of it: a delete
+    written with a cd, with a glob, and a creation that never happened are the
+    same lie as REG-675 in a smaller room (main 12-12)."""
+    from solus import shellrun
+
+    root = tmp_path / "Solus"
+    (root / "sub").mkdir(parents=True)
+    (root / "a.txt").write_text("x")
+    (root / "b.txt").write_text("y")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+
+    assert shellrun.real_effect(f"rm -rf {root}/a.txt", str(tmp_path))[
+        "removed_but_there"] == [str(root / "a.txt")]
+    # written relative to a cd into his folder
+    assert shellrun.real_effect(f"cd {root} && rm -rf sub", str(tmp_path))[
+        "removed_but_there"] == [str(root / "sub")]
+    # written with a glob
+    assert shellrun.real_effect(f"rm -f {root}/*.txt", str(tmp_path))[
+        "removed_but_there"] == [f"{root}/*.txt"]
+    # a creation that did not happen
+    assert shellrun.real_effect(f"mkdir -p {root}/newdir", str(tmp_path))[
+        "created_but_missing"] == [str(root / "newdir")]
+    # outside his folder: not this check's business
+    assert shellrun.real_effect("rm -rf /home/sandbox/cap/scratch-old",
+                                str(tmp_path)) == {
+        "removed_but_there": [], "created_but_missing": [],
+        "removed_ok": [], "created_ok": []}
+    # and when it really happened, nothing is claimed against it
+    (root / "a.txt").unlink()
+    assert shellrun.real_effect(f"rm -f {root}/a.txt", str(tmp_path))[
+        "removed_but_there"] == []
+
+
+def test_a_missing_folder_is_created_or_explained_and_never_reads_as_a_deletion(tmp_path, monkeypatch):
+    """main 12-12, the two the device probe will hit:
+    (1) the folder does not exist yet -> create it on first use;
+    (2) it cannot be created (Android storage access is the permission, not
+        the folder) -> say that, and never let the answer read as a deletion
+        that happened.
+    """
+    from types import SimpleNamespace
+
+    from solus import shellrun, tools
+
+    # (1) created on first use
+    root = tmp_path / "Solus"
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    assert shellrun.ensure_workspace() == str(root) and root.is_dir()
+
+    # (2) a parent that cannot be created under it: the honest line, no run
+    blocked = tmp_path / "blocked" / "Solus"
+    blocker = tmp_path / "blocked"
+    blocker.write_text("not a directory")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
+    assert shellrun.ensure_workspace() == ""
+    assert shellrun.workspace_unreachable([str(blocked / "x.txt")]) is True
+
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=10,
+                          shell_sandbox=True, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str(tmp_path.joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+    out = run(tools._shell({"command": f"rm -rf {blocked}/x.txt"}, ctx, App()))
+    assert "storage access" in out, out
+    assert "deleted" not in out.lower() and "done" not in out.lower(), out
+    assert "Nothing was run" in out, out
+
+
+def test_an_unreachable_path_is_refused_instead_of_carded(tmp_path):
+    """D1, live 12-12: he was shown "Okay to run this? > rm -rf
+    /home/sandbox/cap/scratch-out", he approved, and only then did the
+    product tell him the path was unreachable. Reachability is known before
+    the card is drawn, so the refusal comes INSTEAD of the card - a card
+    spent on something that can never run teaches him the card is noise.
+    Same rule when his folder cannot be reached: say so, do not ask.
+    """
+    app, srv = make_app(tmp_path, [])
+    asked = []
+
+    async def rec(*a, **k):
+        asked.append(a)
+        return True
+    app._ask_approval = rec
+    app._phone_approve = rec
+    app.approve = rec
+
+    from solus import tools as T
+    ctx = T.ToolContext(app.cfg, app.store)
+    call = {"id": "c1", "function": {
+        "name": "shell",
+        "arguments": json.dumps(
+            {"command": "rm -rf /home/sandbox/cap/scratch-out"})}}
+    out = run(app._worker_tool_inner(call, ctx, 1))
+    srv.stop()
+    assert not asked, "a card was drawn for a command that can never run"
+    assert "can't touch" in out and "Nothing was run" in out, out
+
+
+@pytest.mark.skipif(not shellrun.bwrap_available(),
+                    reason="bwrap cannot create a namespace on this box, so "
+                           "the real bind mount cannot be exercised here")
+def test_a_delete_in_his_folder_really_happens_through_the_sandbox(tmp_path, monkeypatch):
+    """The pin the earlier two were missing: a REAL sandboxed run against the
+    mount, both spellings. Skipped, never passed, where bwrap cannot make a
+    namespace."""
+    from types import SimpleNamespace
+
+    import os as _os
+    import pathlib as _pathlib
+    import shutil as _shutil
+    import tempfile as _tempfile
+
+    from solus import shellrun, tools
+
+    # OUTSIDE /tmp on purpose: /tmp is in the reroute's safe-read list and the
+    # sandbox mounts a fresh tmpfs there, so a root under it cannot show the
+    # reroute bug that made the mount unreachable by design.
+    root = _pathlib.Path(_tempfile.mkdtemp(prefix="solus-ws-",
+                                           dir=_os.path.expanduser("~")))
+    f = root / "notes.txt"
+    f.write_text("his")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=20,
+                          shell_sandbox=True, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str(tmp_path.joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+
+    out = run(tools._shell({"command": f"rm -f {f}"}, ctx, App()))
+    assert not f.exists(), f"the real file survived: {out}"
+    assert "did not take effect" not in out, out
+
+    g = root / "notes2.txt"
+    g.write_text("his too")
+    out2 = run(tools._shell({"command": "rm -f /workspace/notes2.txt"},
+                            ctx, App()))
+    assert not g.exists(), f"the /workspace spelling missed his folder: {out2}"
+    _shutil.rmtree(root, ignore_errors=True)
+
+
+def test_a_create_the_same_command_removes_is_not_reported_missing(tmp_path, monkeypatch):
+    """F1, live 12-12: for `mkdir -p <root>/newdir && rm -rf <root>/newdir &&
+    rm -f <root>/keep2.txt` he got "Partly done: .../newdir took effect, but
+    nothing was created at .../newdir" - the same path, both claims, one
+    sentence. A creation the command removes later is not a creation that
+    went missing."""
+    from types import SimpleNamespace
+
+    from solus import shellrun, tools
+
+    root = tmp_path / "Solus"
+    root.mkdir()
+    (root / "keep2.txt").write_text("x")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    cmd = (f"mkdir -p {root}/newdir && rm -rf {root}/newdir && "
+           f"rm -f {root}/keep2.txt")
+    eff = shellrun.real_effect(cmd, str(tmp_path))
+    assert eff["created_but_missing"] == [], eff
+
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=20,
+                          shell_sandbox=False, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str(tmp_path.joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+    out = run(tools._shell({"command": cmd}, ctx, App()))
+    assert "nothing was created at" not in out, out
+
+
+def test_a_workspace_root_of_slash_is_refused_and_never_mounts_everything(tmp_path, monkeypatch):
+    """F2, live 12-12: with SOLUS_WORKSPACE_ROOT="/" every path is "in the
+    workspace", /workspace allows everything and the bind becomes the whole
+    filesystem. bwrap happened to refuse; that is luck, not a rule."""
+    from types import SimpleNamespace
+
+    from solus import shellrun, tools
+
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", "/")
+    assert shellrun.workspace_root_ok() is False
+    assert shellrun.workspace_ready() is False
+    assert shellrun.paths_out_of_reach("rm -rf /workspace/anything",
+                                       str(tmp_path)) == ["/workspace/anything"]
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=10,
+                          shell_sandbox=True, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str(tmp_path.joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+    out = run(tools._shell({"command": "rm -rf /workspace/anything"},
+                           ctx, App()))
+    assert "points at the whole filesystem" in out, out
+    assert "Nothing was run" in out, out

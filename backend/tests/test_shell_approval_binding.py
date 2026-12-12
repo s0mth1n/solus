@@ -95,8 +95,15 @@ def test_a_high_risk_command_never_runs_without_a_card(tmp_path):
                 break
         if task.done():
             out = task.result()
-            assert str(out).startswith("denied"), out
-            assert "Nothing ran" in str(out), out
+            # D1 (main 12-12): reachability is known BEFORE the card, so a
+            # target the sandbox cannot reach is refused earlier with its own
+            # sentence instead of a card followed by "denied". Both are
+            # refusals and neither ran anything; the carded case below still
+            # requires the card.
+            assert str(out).startswith("denied") \
+                or "can't touch" in str(out), out
+            assert "Nothing ran" in str(out) \
+                or "Nothing was run" in str(out), out
             assert not os.path.exists(marker), "a refused command ran"
         else:
             assert carded, "the command neither asked nor refused"

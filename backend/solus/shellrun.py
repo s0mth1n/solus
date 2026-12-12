@@ -82,6 +82,191 @@ _SEEN_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc",
                "/dev")
 
 
+# THE ONE REAL FOLDER (main 12-12, his decision: "Do what is best").
+# Solus gets a single named folder at the top of shared storage that he can
+# find with a file manager and put things into, bind-mounted read-write into
+# the worker at a fixed path. Everything outside it stays out of reach, and
+# the narrow sandbox is NOT widened: opening the whole filesystem means an
+# approved `rm -rf` typo can take his photos, and the card does not protect
+# against a path that is wrong but approved.
+# The root is a SETTING so the name is a value and not a rebuild.
+WORKSPACE_MOUNT = "/workspace"
+WORKSPACE_DEFAULT = "/storage/emulated/0/Solus"
+
+
+def workspace_root() -> str:
+    """Where his folder is. A setting, defaulted to the folder main named."""
+    p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or WORKSPACE_DEFAULT).strip()
+    return os.path.abspath(p) if p else WORKSPACE_DEFAULT
+
+
+def workspace_root_ok() -> bool:
+    """Is the SETTING itself sane? A bad setting must not become a wider
+    sandbox: with the root at "/" every path is "in the workspace", the mount
+    path allows everything and the bind becomes the whole filesystem (main
+    12-12). Refuse it rather than trust bwrap to fail."""
+    root = workspace_root()
+    if root == "/" or not root.startswith("/"):
+        return False
+    return len([p for p in root.split(os.sep) if p]) >= 2
+
+
+def workspace_ready() -> bool:
+    """Is there a real folder to mount? If not, nothing under it is reachable
+    and saying otherwise would be the same lie in a smaller room."""
+    if not workspace_root_ok():
+        return False
+    try:
+        return os.path.isdir(workspace_root())
+    except OSError:
+        return False
+
+
+def ensure_workspace() -> str:
+    """His folder, created on first use if it is not there yet.
+
+    Friendly when it can be, honest when it cannot: if the parent is not
+    writable (on Android that is the storage permission, not a missing
+    folder), this returns "" and the caller says so - it never pretends the
+    folder is reachable, and it never reads as "I deleted it"."""
+    root = workspace_root()
+    try:
+        if not os.path.isdir(root):
+            os.makedirs(root, exist_ok=True)
+    except OSError:
+        return ""
+    try:
+        return root if os.path.isdir(root) else ""
+    except OSError:
+        return ""
+
+
+def workspace_unreachable(paths) -> bool:
+    """A named path that lives under his folder while the folder itself is not
+    reachable - the storage-permission case, not an out-of-reach path."""
+    if workspace_ready():
+        return False
+    root = workspace_root()
+    for p in paths or ():
+        try:
+            real = os.path.realpath(p)
+        except OSError:
+            continue
+        for r in (root, WORKSPACE_MOUNT):
+            if real == r or real.startswith(r + os.sep):
+                return True
+    return False
+
+
+def in_workspace(real: str) -> bool:
+    """A path the worker may really touch: under the workspace root, or under
+    the fixed mount path, and only while the real folder exists."""
+    if not workspace_ready():
+        return False
+    root = workspace_root()
+    for r in (root, WORKSPACE_MOUNT):
+        if real == r or real.startswith(r + os.sep):
+            return True
+    return False
+
+
+_DESTRUCTIVE = re.compile(
+    r"(?i)(?:^|[\s;&|(])(?:rm|rmdir|unlink|shred)\s+([^;&|)]+)")
+_CREATES = re.compile(
+    r"(?i)(?:^|[\s;&|(])(?:mkdir|touch)\s+([^;&|)]+)")
+_CD = re.compile(r"(?:^|[;&|(]\s*)cd\s+([^;&|)]+)")
+
+
+def _workspace_base(cmd: str, cwd: str) -> str:
+    """Where a RELATIVE path in this command lands. Inside the sandbox the
+    worker's cwd is its scratch, but `cd /workspace && rm notes.txt` means his
+    folder, so a cd into the workspace is followed."""
+    base = cwd
+    for m in _CD.finditer(cmd or ""):
+        tok = m.group(1).split()[0].strip("'\"") if m.group(1).split() else ""
+        if not tok:
+            continue
+        p = tok if tok.startswith("/") else os.path.join(base, tok)
+        try:
+            real = os.path.realpath(p)
+        except OSError:
+            continue
+        if in_workspace(real):
+            base = real
+    return base
+
+
+def _targets(cmd: str, cwd: str, rx) -> list:
+    base = _workspace_base(cmd, cwd)
+    out: list = []
+    for m in rx.finditer(cmd or ""):
+        for tok in m.group(1).split():
+            tok = tok.strip("'\"")
+            if not tok or tok.startswith("-") or tok in (">", ">>"):
+                continue
+            p = tok if tok.startswith("/") else os.path.join(base, tok)
+            try:
+                real = os.path.realpath(os.path.dirname(p)) + "/" + \
+                    os.path.basename(p)
+            except OSError:
+                continue
+            if not in_workspace(real if not any(c in real for c in "*?[")
+                                else os.path.realpath(os.path.dirname(real))):
+                continue
+            out.append(real)
+    return out
+
+
+def real_effect(cmd: str, cwd: str) -> dict:
+    """What the command MEANT to do to his folder, checked where his files
+    are.
+
+    THE RULE (main 12-12): the check runs in the unsandboxed parent, so it
+    sees his folder and not the box's copy - and it applies inside the
+    workspace too, because a workspace that reports a deletion it did not
+    make is the same lie in a smaller room.
+
+    removed_but_there:  a path it meant to remove is still there.
+    created_but_missing: a path it meant to create is not there.
+    """
+    out = {"removed_but_there": [], "created_but_missing": [],
+           "removed_ok": [], "created_ok": []}
+    if not workspace_ready():
+        return out
+    import glob as _glob
+    for real in _targets(cmd, cwd, _DESTRUCTIVE):
+        if any(c in real for c in "*?["):
+            if _glob.glob(real):
+                out["removed_but_there"].append(real)
+            else:
+                out["removed_ok"].append(real)
+        elif os.path.exists(real) or os.path.islink(real):
+            out["removed_but_there"].append(real)
+        else:
+            out["removed_ok"].append(real)
+    _removed = set(out["removed_but_there"]) | set(out["removed_ok"])
+    for real in _targets(cmd, cwd, _CREATES):
+        if any(c in real for c in "*?["):
+            continue
+        if any(real == r or real.startswith(r + os.sep) for r in _removed):
+            # the same command removes it later, so it is not a creation that
+            # went missing - "Partly done: newdir took effect, but nothing was
+            # created at newdir" was one sentence contradicting itself
+            # (main 12-12)
+            continue
+        if not (os.path.exists(real) or os.path.islink(real)):
+            out["created_but_missing"].append(real)
+        else:
+            out["created_ok"].append(real)
+    return out
+
+
+def still_there_after(cmd: str, cwd: str) -> list:
+    """Paths the command meant to remove that are still there (kept as the
+    narrow reader of real_effect)."""
+    return real_effect(cmd, cwd)["removed_but_there"]
+
+
 def paths_out_of_reach(cmd: str, cwd: str) -> list:
     """Absolute paths in this command that the sandbox cannot see.
 
@@ -110,6 +295,8 @@ def paths_out_of_reach(cmd: str, cwd: str) -> list:
             continue
         if any(real == r or real.startswith(r + os.sep) for r in _SEEN_ROOTS):
             continue
+        if in_workspace(real):
+            continue          # his folder is really mounted, so it is reachable
         out.append(p)
     return out
 
@@ -128,7 +315,17 @@ def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
               sys.base_prefix):
         if os.path.exists(p):
             argv += ["--ro-bind-try", p, p]
-    argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+    argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    if workspace_ready():
+        # read-write, at BOTH spellings: the path his file manager shows him
+        # and the fixed /workspace. It is the only writable thing outside the
+        # worker's scratch, and a command that runs here changes his folder.
+        # AFTER the /tmp tmpfs on purpose: a workspace that happens to live
+        # under /tmp would otherwise be hidden by it (the sandbox mounts a
+        # fresh tmpfs there, so the bind would be invisible).
+        _root = workspace_root()
+        argv += ["--bind", _root, _root, "--bind", _root, WORKSPACE_MOUNT]
+    argv += [
              "--bind", out, out, "--chdir", out,
              "--setenv", "HOME", out, "--", shell, "-c", cmd]
     return argv
@@ -161,6 +358,16 @@ _SAFE_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc",
               "/proc", "/dev", "/sys", "/tmp")
 
 
+def is_workspace_path(p: str) -> bool:
+    """Is this path in his folder, by either spelling? Pure: no existence
+    check, because this decides what must NOT be rewritten."""
+    root = workspace_root()
+    for r in (root, WORKSPACE_MOUNT):
+        if p == r or p.startswith(r + os.sep):
+            return True
+    return False
+
+
 def reroute_absolute_paths(cmd: str, out: str) -> tuple:
     """A write to an absolute path outside the scratch (/data, /home, ...)
     lands on the sandbox's throwaway root and vanishes with exit 0 (or,
@@ -173,6 +380,13 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
         p = m.group(0)
         if p.startswith(_SAFE_READ) or p == out \
                 or p.startswith(out + os.sep):
+            return p
+        # NOTHING ABOUT HIS FOLDER IS REWRITTEN (main 12-12). Rerouting
+        # /storage/emulated/0/Solus/... or /workspace/... into the throwaway
+        # rootfs is what made the mount unreachable by design: the bind was
+        # never used and a delete of a real file answered "exit 0 (absolute
+        # paths land in your scratch instead)" - the REG-675 lie again.
+        if is_workspace_path(p):
             return p
         real = os.path.join(out, "rootfs", p.lstrip("/"))
         if (p, real) not in moved:
@@ -197,6 +411,12 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     allow_net = wants_network(cmd) if net is None else net
     note = ""
     cmd, moved = reroute_absolute_paths(cmd, cwd)
+    _bad = [a for a, _ in moved if is_workspace_path(a)]
+    if _bad:
+        # cannot happen while the skip above is in place; if it ever does,
+        # refuse instead of rewriting his folder into a throwaway
+        return 126, (f" (refused: {_bad[0]} is in his folder and is not "
+                     "rewritten into the sandbox)")
     for _, real in moved:
         # a redirect into a rerouted path needs its folder to exist
         try:
