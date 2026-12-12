@@ -537,3 +537,63 @@ reaction already there, and a failure never adds one. This also settles the
 done mark on a run that answered nothing (REG-698): a done mark is a reaction,
 there is only ever one, so it cannot contradict itself - a run that found
 nothing leaves the meaning reaction standing and says the rest in words.
+
+## No test may depend on the wall-clock time of day or the calendar date
+
+A test that reads the clock asserts the hour it ran at, not the rule it names.
+`test_nightly_due_rules_via_jobs_table` passed `time.time()` into a due check
+whose grace is 20 hours: between 23:00 and 03:00 the gap since the last 03:00
+slot is more than that, the job correctly reads as NOT due, and the assertion
+that it IS due failed. Red for four hours every night, on every head including
+main, and red on a gate run for that reason alone (REG-706, found by the
+verifier, which also proved the baseline by running the published head in the
+same minute).
+
+A red a quarter of the time is worse than a flake: it trains a reader to call
+that file's failures known and move on, and then it hides a real one.
+
+The rule: any test about a schedule, a grace, a due date, a window, a cutoff
+or a weekday passes its time in - `datetime(2026, 5, 12, 12, 0)` for a local
+noon, an injected date for a weekday - and never lets the code under test read
+the clock or the calendar. It is the same family as an environment leak: a
+test that passes on one box and fails on another, except these pass in the
+morning and fail at night, or pass on a Tuesday and fail on a Sunday.
+
+Both faces arrived within one hour on 2026-12-12/13. The clock face was four
+hours a night (REG-706). The calendar face was four tests in
+`tests/test_delegate_dedupe.py`: on Sunday 13 December, "the shoot is on
+sunday" correctly resolves to the 20th, so an expectation written as
+"13 Dec 2026" failed for the whole of Sunday on every head including main
+(REG-707). Both were fixed the same way, by injecting the time and computing
+the expectation from it rather than writing the date as a literal, and both
+fixes are checked away from the day they were written: across time zones for
+the clock, and at a Tuesday, a Saturday and a month boundary for the
+calendar.
+
+## A job longer than one run is launched detached and polled, never run in the foreground
+
+Anything whose runtime can exceed the run that started it - a full suite, a
+release build, a long crawl - is started detached with its output going to a
+file, and the agent polls that file. The reason is not that the job fails
+otherwise: it is that the POLLING RUN is the thing that can hit its own wall
+clock, and a run that dies mid-poll must not be read as the job having died.
+
+Tonight shows the shape, and it is systematic rather than a one-off: four
+long jobs, each launched detached (setsid, output to a file, polled each
+turn), each with exactly ONE polling run stopped by the wall clock while the
+job carried on and finished.
+
+  20:23:15-21:03:45  pathmsg suite     stop at 20:59:25
+  21:12:17-21:52:40  hermesiso suite   stop at 21:47:22
+  22:24:07-23:04:45  hiswords suite    stop at 22:59:36
+  23:24:33-00:08:06  f78b3da suite     stop at 23:59:03, four phases
+
+(A fifth suite in between was stopped by hand when a new candidate arrived,
+not by the clock, so it does not belong in the count.) Nothing about any of
+those jobs was ever in doubt; only the runs watching them were.
+
+So the instruction is: launch detached, poll the file, and when a run ends
+early, the next one reads the same output and the same exit status instead of
+restarting the work. Never run a job this long in the foreground, and never
+conclude from a dead run that the job failed. The QA's release build is the
+same pattern.

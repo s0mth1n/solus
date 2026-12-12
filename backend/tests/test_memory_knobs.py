@@ -45,37 +45,72 @@ def test_yaml_section(tmp_path):
 
 
 def test_nightly_due_rules_via_jobs_table(tmp_path):
-    """The nightly prune's due rules, now expressed on the scheduler
-    table: cron slot at the configured hour, catch-up window from
-    nightly_catch_up, nothing when the hour is off."""
-    import time
+    """The nightly prune's due rules on the scheduler table: a cron slot at
+    the configured hour, a catch-up window from nightly_catch_up, and
+    nothing when the hour is off.
+
+    The time is a literal local noon, and each due assertion is derived from
+    the job's own cron and grace rather than from a magic age, so a change to
+    either fails the assertion that names it.
+
+    What it pins: the grace (20h with catch-up on, shortened with it off) and
+    that the registered cron is BUILT from the configured hour - hardcoding
+    "0 4 * * *" in the product fails here. What it deliberately does not pin:
+    the default value of nightly_hour. The test sets the hour itself, so
+    changing the product default from 3 to 4 leaves this green, and that is
+    by choice: 3am versus 4am is a product decision, not a rule to protect.
+    (An earlier report of mine claimed the hour mutation went red; what went
+    red was the wiring, not the default - corrected here.)"""
+    from datetime import datetime
     from test_core import make_app
+    from solus import cron as cronmod
     app, srv = make_app(tmp_path, [])
-    now = time.time()
+    # a fixed LOCAL noon, never the wall clock: with the real clock between
+    # 23:00 and 03:00 the gap since the last 03:00 slot is past the 20-hour
+    # grace, so the catch-up assertion failed for four hours every night on
+    # every head (REG-706)
+    now = datetime(2026, 5, 12, 12, 0, 0).timestamp()
 
     app.cfg.nightly_hour = 3
     app.cfg.nightly_catch_up = True
     app._jobs_spec()
     job = [j for j in app.store.jobs_all() if j["name"] == "nightly_prune"][0]
-    assert job["cron"] == "0 3 * * *" and job["grace_s"] == 20 * 3600
+    assert job["cron"] == "0 3 * * *", f"nightly cron changed: {job['cron']!r}"
+    grace = float(job["grace_s"])
+    assert grace == 20 * 3600, f"nightly catch-up grace changed: {grace:.0f}s"
     # never ran: anchored, not due immediately
-    assert not app._job_due(job, now)
-    # slot missed 2h ago, catch-up on: due
-    job["last_run"] = now - 26 * 3600
-    assert app._job_due(job, now)
-    # catch-up off: a slot missed past grace is skipped
+    assert not app._job_due(job, now), \
+        "a job that never ran must not be due at once"
+    # the slot after last_run, from the job's own cron, inside its grace
+    last = now - 26 * 3600
+    slot = cronmod.cron_next(job["cron"], after=last)
+    assert now - slot <= grace, (
+        f"the fixture is outside the grace window: the slot is "
+        f"{now - slot:.0f}s old and grace is {grace:.0f}s")
+    job["last_run"] = last
+    assert app._job_due(job, now), \
+        "a missed slot inside grace is due (catch-up on)"
+    # catch-up off: the same slot is past the window, so it is skipped
     app.cfg.nightly_catch_up = False
     app._jobs_spec()
     job = [j for j in app.store.jobs_all() if j["name"] == "nightly_prune"][0]
-    job["last_run"] = now - 26 * 3600
-    assert not app._job_due(job, now)
+    eff = max(float(job["grace_s"] or 0),
+              2 * max(5, getattr(app.cfg, "jobs_poll_s", 60)))
+    job["last_run"] = last
+    assert now - slot > eff, (
+        f"catch-up off must shorten the window: it still covers the "
+        f"{now - slot:.0f}s-old slot (effective grace {eff:.0f}s)")
+    assert not app._job_due(job, now), \
+        "catch-up off: a slot past grace is skipped"
     # hour off: the nightly job is not registered at all (weekly_backup
     # is a separate job with its own schedule, it stays)
     app.cfg.nightly_hour = -1
     app._jobs_spec()
     names = [j["name"] for j in app.store.jobs_all()]
-    assert "nightly_prune" not in names   # off removes the job entirely
-    assert "weekly_backup" in names
+    assert "nightly_prune" not in names, \
+        "hour off must remove the nightly job entirely"
+    assert "weekly_backup" in names, \
+        "hour off must leave the other jobs alone"
     srv.stop()
 
 

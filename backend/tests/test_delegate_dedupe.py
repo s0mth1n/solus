@@ -1729,10 +1729,46 @@ def test_a_bare_question_mark_still_gets_a_line(tmp_path):
     assert "say it once more" in " ".join(_texts(app)).lower()
 
 
+
+def _freeze_today(app, when=(2026, 12, 8)):
+    """Freeze the app's clock at a fixed date (a Tuesday by default).
+
+    A weekday statement resolves against the clock, so an expectation written
+    with a literal date is green on some days and red on others: on Sunday
+    13 Dec 2026 "sunday" resolves to the 20th, and four tests in this file
+    failed on every head including main (REG-707). Injecting the date makes
+    the assertion test the rule - the next occurrence of a named weekday -
+    rather than the calendar."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try:
+        tz = ZoneInfo(app.cfg.timezone)
+    except Exception:
+        tz = None
+    fixed = datetime(when[0], when[1], when[2], 10, 0, tzinfo=tz)
+    real = app._local_now
+    app._local_now = lambda ts=None: (real(ts) if ts is not None else fixed)
+    return fixed.date()
+
+
+def _next_day_from(today, wd):
+    """The date a bare weekday resolves to, from a given today: the next
+    occurrence, never today itself (the rule the product applies)."""
+    from solus.dates import weekday_on_or_after
+    return weekday_on_or_after(today, wd, strict=True)
+
+
+def _row_day(d):
+    """The day as the stored row words it: 'Sunday 13 Dec 2026'."""
+    return f"{d.strftime('%A')} {d.day} {d.strftime('%b')} {d.year}"
+
+
 def test_day_statements_land_and_supersede_each_other(tmp_path):
     """Dogfood 12-09: seven weekday statements left five contradictory
     rows and two statements with no row at all."""
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 10})
+    today = _freeze_today(app)
+    sunday = _row_day(_next_day_from(today, 6))
 
     async def go():
         for day in ("monday", "tuesday", "wednesday", "thursday", "friday",
@@ -1747,7 +1783,7 @@ def test_day_statements_land_and_supersede_each_other(tmp_path):
         "SELECT text FROM memory WHERE superseded_by IS NULL AND "
         "instr(lower(text), 'tablecraft') > 0").fetchall()
     assert len(live) == 1, [r["text"] for r in live]
-    assert "Sunday" in live[0]["text"] and "13 Dec 2026" in live[0]["text"]
+    assert sunday in live[0]["text"], (sunday, live[0]["text"])
 
 
 def test_move_to_a_day_is_recorded_not_researched(tmp_path):
@@ -1855,6 +1891,8 @@ def test_seven_statements_leave_one_live_row_and_one_date_in_the_reply(tmp_path)
     import re
     app, srv = make_app(tmp_path, {"front": [{"content": "I have both dates "
                                                          "noted."}] * 12})
+    today = _freeze_today(app)
+    sunday = _row_day(_next_day_from(today, 6))
     days = ("monday", "tuesday", "wednesday", "thursday", "friday",
             "saturday", "sunday")
     # the extractor's own undated rows land first, as they do live
@@ -1874,7 +1912,7 @@ def test_seven_statements_leave_one_live_row_and_one_date_in_the_reply(tmp_path)
         "SELECT text FROM memory WHERE superseded_by IS NULL AND "
         "instr(lower(text), 'tablecraft') > 0").fetchall()
     assert len(live) == 1, [r["text"] for r in live]
-    assert "Sunday" in live[0]["text"] and "13 Dec 2026" in live[0]["text"]
+    assert sunday in live[0]["text"], (sunday, live[0]["text"])
     # older rows are superseded, never deleted
     hist = app.store.db.execute(
         "SELECT count(*) c FROM memory WHERE superseded_by IS NOT NULL AND "
@@ -1883,7 +1921,7 @@ def test_seven_statements_leave_one_live_row_and_one_date_in_the_reply(tmp_path)
     sent = " ".join(_texts(app))
     assert not re.search(r"(?i)\b(both|all (?:two|three|four)|two|three)\s+"
                          r"dates?\b", sent), sent
-    assert "Sunday 13 Dec 2026" in sent
+    assert sunday in sent, sent
 
 
 def test_a_time_is_never_the_place_he_meant():
@@ -2300,6 +2338,9 @@ def test_a_correction_cue_is_not_part_of_the_subject_and_is_announced(tmp_path):
     d.mkdir(parents=True, exist_ok=True)
     app, srv = make_app(d, {"front": [{"content": "ok"}] * 8,
                            "memory": [{"content": "NOTHING"}] * 8})
+    today = _freeze_today(app)
+    sunday = _row_day(_next_day_from(today, 6))
+    monday = _row_day(_next_day_from(today, 0))
 
     async def go():
         for t in ("the tablecraft shoot is on monday",
@@ -2311,11 +2352,11 @@ def test_a_correction_cue_is_not_part_of_the_subject_and_is_announced(tmp_path):
     srv.stop()
     live = _live_day_rows(app, "tablecraft")
     assert len(live) == 1, [r["text"] for r in live]
-    assert "Sunday 13 Dec 2026" in live[0]["text"], live[0]["text"]
+    assert sunday in live[0]["text"], live[0]["text"]
     assert "actually" not in live[0]["text"].lower(), live[0]["text"]
     sent = " ".join(_texts(app))
-    assert "I had Monday 14 Dec 2026" in sent, sent
-    assert "now Sunday 13 Dec 2026" in sent, sent
+    assert f"I had {monday}" in sent, sent
+    assert f"now {sunday}" in sent, sent
     assert "actually" not in sent.lower(), sent
 
 
@@ -2326,6 +2367,8 @@ def test_the_replace_line_quotes_the_row_without_doubling_on(tmp_path):
     d.mkdir(parents=True, exist_ok=True)
     app, srv = make_app(d, {"front": [{"content": "ok"}] * 6,
                            "memory": [{"content": "NOTHING"}] * 6})
+    today = _freeze_today(app)
+    sunday = _row_day(_next_day_from(today, 6))
 
     async def go():
         for t in ("the tablecraft shoot is on sunday",
@@ -2337,7 +2380,7 @@ def test_the_replace_line_quotes_the_row_without_doubling_on(tmp_path):
     srv.stop()
     sent = " ".join(_texts(app))
     assert " on on " not in sent.lower(), sent
-    assert "the tablecraft shoot is on Sunday 13 Dec 2026" in sent, sent
+    assert f"the tablecraft shoot is on {sunday}" in sent, sent
     assert "I keep the Saturday one" in sent, sent
 
 
@@ -3367,3 +3410,26 @@ def test_our_machinery_never_speaks_to_him():
     for good in ("The worker strike cancelled two flights.",
                  "A front agent at the desk helped."):
         assert _strip_internal_wording(good) == good, good
+
+
+def test_a_weekday_statement_resolves_from_the_date_it_is_given(tmp_path):
+    """REG-707: the resolution must follow the date it is given, not the
+    calendar it happens to run on.
+
+    Checked at three injected dates - a Tuesday, a Saturday, and one across a
+    month boundary - so a fix that only works on the day it was written fails
+    here. The expected date is computed from the injected one, never written
+    as a literal."""
+    for when in ((2026, 12, 8), (2026, 12, 12), (2026, 1, 29)):
+        d = tmp_path / f"{when[0]}-{when[1]}-{when[2]}"
+        d.mkdir(parents=True, exist_ok=True)
+        app, srv = make_app(d, {"front": [{"content": "ok"}] * 4})
+        today = _freeze_today(app, when)
+        want = _row_day(_next_day_from(today, 6))
+        run(app.handle({"text": "the tablecraft shoot is on sunday",
+                        "message_id": 1}))
+        srv.stop()
+        live = _live_day_rows(app, "tablecraft")
+        assert len(live) == 1, (when, [r["text"] for r in live])
+        assert want in live[0]["text"], (when, want, live[0]["text"])
+        assert want != _row_day(today), (when, "a bare weekday is not today")
