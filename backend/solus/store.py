@@ -2460,6 +2460,35 @@ class Store:
 
     RECALL_LIMIT = 8
 
+    # Words that carry no signal about WHICH fact is wanted. A question's
+    # interrogatives and connectives ("which", "did", "about") match rows
+    # that have nothing to do with the answer, and a fixed word COUNT was
+    # never the real filter: recall used to take the first six words, so
+    # "which electricity bill did I pay for the old apartment" became which,
+    # electricity, bill, did, pay, for and the two words that identify the
+    # flat never reached the search (main 12-13, measured).
+    #
+    # Dropping these instead of counting words keeps every discriminating
+    # term however long the question is. The list is NOT load-bearing: a
+    # second, much smaller list (articles and prepositions only) was measured
+    # on the same seven cases and gave the same result, so this is the idea
+    # rather than the vocabulary. Pinned by
+    # test_the_recall_stoplist_is_about_signal_not_a_word_count.
+    # The relevance a row gets when it carries no bm25 (the semantic lane).
+    # Half the scale, so a strong semantic hit can still beat a weak lexical
+    # one and a weak semantic hit still sinks below a strong one - the
+    # midpoint is the only value that keeps both directions possible. Pinned
+    # by test_a_semantic_row_with_no_bm25_sits_at_the_midpoint; changing it
+    # reddens that test.
+    _MAG_MISSING_REL = 0.5
+
+    _QUERY_STOP = frozenset("""
+        which what who when where why how did do does the a an for about
+        say said tell me my your his her their our is are was were be been
+        that this these those of to in on at and or but if then than there
+        here it its i you we they he she them us
+        """.split())
+
     def _vec_ready(self) -> bool:
         """True only when sqlite-vec is compiled in AND the embedding
         model is available; probed once per store."""
@@ -2574,10 +2603,47 @@ class Store:
             return list(rows)[:limit]
         k = 60.0
         top = 1.0 / (k + 1)
+        # RELEVANCE IS MAGNITUDE, NOT RANK POSITION (main 12-13). Folded
+        # through 1/(k+rank), adjacent ranks differ by 0.008 of score
+        # whatever the bm25 gap behind them, so a row matching the words a
+        # little better and a row matching them far better were
+        # indistinguishable: the exact answer, 20 days old, ranked third
+        # behind two rows matching one word each. bm25 comes from the same
+        # statement the lane already ran, normalised against the best and
+        # worst candidate IN THIS QUERY, because bm25 is corpus-relative and
+        # absolute values are not comparable across queries (measured: a
+        # 4-row corpus scored every candidate ~-2e-6).
+        mags = {}
+        for r in rows:
+            try:
+                mags[r["id"]] = -float(r["b"])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue        # a semantic-lane row carries no bm25
+        # A ROW WITH NO bm25 GETS THE MIDPOINT, NOT THE WORST (main 12-13).
+        # The semantic lane's rows carry no bm25 at all, and scoring them as
+        # the worst magnitude made relevance 0.0 for every one of them - so a
+        # pure semantic hit could never outrank any lexical row, however good
+        # it was, and memory could only find what shares words with the
+        # question. That is the one case the vector lane exists for. Half the
+        # scale lets a strong semantic hit beat a weak lexical one and still
+        # sink below a strong one.
+        #
+        # The lane is NOT runnable on this box - _vec_ready() is False, there
+        # is no sqlite-vec and no embedding model - so this behaviour is
+        # reasoned and unit-tested rather than exercised end to end
+        # (test_a_semantic_row_with_no_bm25_sits_at_the_midpoint).
+        # Pinned by the same test and by _MAG_MISSING_REL below.
+        best = max(mags.values()) if mags else 0.0
+        worst = min(mags.values()) if mags else 0.0
         scored = []
         for i, r in enumerate(rows):
             rank = i if i < lexical_n else i - lexical_n
-            rel = (1.0 / (k + 1 + rank)) / top
+            if best > worst:
+                _m = mags.get(r["id"])
+                rel = self._MAG_MISSING_REL if _m is None \
+                    else (_m - worst) / (best - worst)
+            else:
+                rel = (1.0 / (k + 1 + rank)) / top    # no magnitude to use
             age = max(0.0, now - float(r["ts"] or now)) / 86400.0
             rec = 0.5 ** (age / self.RECALL_HALF_LIFE_DAYS)
             tw = self._TRUST_WEIGHT.get(r["trust"] or "agent", 0.6)
@@ -2594,7 +2660,12 @@ class Store:
         Superseded facts never come back. Each line carries its date."""
         limit = limit or self.RECALL_LIMIT
         now = time.time() if now is None else now
-        words = [w for w in re.findall(r"\w+", query) if len(w) > 2][:6]
+        words = [w for w in re.findall(r"\w+", query) if len(w) > 2]
+        # every discriminating word, not the first six (main 12-13): filler
+        # is dropped by what it MEANS, not by where it sits. A question made
+        # only of filler still searches, on its first six words.
+        words = [w for w in words if w.lower() not in self._QUERY_STOP] \
+            or words[:6]
         # a number he typed is part of the question, not noise: with a
         # numbered set ("milestone 3", "day 3") every row shares the same
         # words, so bm25 and recency alone answer with the newest sibling.
@@ -2618,7 +2689,8 @@ class Store:
             fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
             try:
                 rows = self.db.execute(
-                    "SELECT m.id, m.text, m.status, m.ts, m.trust FROM "
+                    "SELECT m.id, m.text, m.status, m.ts, m.trust, "
+                    "bm25(vault_fts) AS b FROM "
                     "vault_fts f JOIN memory m ON "
                     "m.id=CAST(f.ref AS INTEGER) WHERE "
                     "vault_fts MATCH ? AND f.source='memory' AND "

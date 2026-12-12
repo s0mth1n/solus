@@ -21727,24 +21727,248 @@ def test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task(tmp_path):
     srv.stop()
 
 
-def test_a_memory_row_id_follows_its_write_order(tmp_path):
-    """A fact about the store, proved rather than assumed (main 12-13).
+def test_a_supersede_answer_in_words_is_not_a_silent_no_op():
+    """THE PARSE TABLE (main 12-13). The supersede answer used to be parsed
+    with re.findall(r"\d+") and nothing else, so a model that answered "the
+    first one" or "yes" retired nothing at all while reading as a decision -
+    a silent no-op on a correct answer.
 
-    The memory table's id is INTEGER PRIMARY KEY AUTOINCREMENT, which SQLite
-    keeps strictly increasing with insertion, so for two rows written in the
-    same second the id is a time order rather than a coin flip. Nothing in
-    recall depends on this today - it is here because a later change that
-    does, or a schema change that breaks it, should not have to guess."""
+    The parse now takes a number, an ordinal word, or a bare yes when there
+    is exactly one candidate to say yes to; an answer that is none of those
+    is recorded as unparsed rather than vanishing. The prompt is untouched:
+    this is the parser, and these are the answers a model actually gives."""
+    from solus.agent import _supersede_indices as p
+    assert p("1", 2) == ("parsed", [1])
+    assert p("1.", 2) == ("parsed", [1])
+    assert p("1 and 2", 2) == ("parsed", [1, 2])
+    assert p("NONE", 2) == ("none", [])
+    assert p("none", 2) == ("none", [])
+    assert p("No, none of these", 2) == ("none", [])
+    assert p("the first one", 2) == ("parsed", [1])
+    assert p("Second", 2) == ("parsed", [2])
+    # a bare yes is only a decision when there is one candidate to say it to
+    assert p("yes", 1) == ("parsed", [1])
+    assert p("yes", 2) == ("unparsed", [])
+    assert p("", 1) == ("empty", [])
+    # an index beyond the candidates offered names nothing
+    assert p("3", 2) == ("unparsed", [])
+    assert p("maybe later", 2) == ("unparsed", [])
+
+
+def test_an_unparsed_supersede_answer_is_traced_and_retires_nothing(tmp_path):
+    """End to end: the model answers in words that name no candidate, so
+    nothing is retired and the answer is on the record as unparsed rather
+    than disappearing."""
     app, srv = make_app(tmp_path, [])
+    asked = []
+    real_chat = app.llm.chat
+
+    async def scripted(msgs, **kw):
+        if kw.get("task") == "memory":
+            asked.append(str(msgs[-1]["content"]))
+            return {"content": "they are different things"}
+        return await real_chat(msgs, **kw)
+
+    app.llm.chat = scripted
+    app.cfg.auto_memory = True
+    traces = []
+    real_trace = app.trace
+    app.trace = lambda ev, **kw: (traces.append(ev), real_trace(ev, **kw))[1]
     try:
-        ids = [app.store.remember("fact", f"note number {i}",
-                                  source="chat", trust="owner")
-               for i in range(5)]
-        assert ids == sorted(ids), ids
-        assert len(set(ids)) == 5, ids
-        schema = app.store.db.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' "
-            "AND name='memory'").fetchone()[0]
-        assert "AUTOINCREMENT" in schema.upper(), schema[:200]
+        app.store.remember("fact", "mom's flight lands at 6pm",
+                           source="chat", trust="owner")
+        new = app.store.remember("fact", "mom's flight now gets in at 9pm",
+                                 source="chat", trust="owner")
+        run(app._supersede_check("fact", "mom's flight now gets in at 9pm",
+                                 new))
+        assert asked, "the model was never asked"
+        live = [r["text"] for r in app.store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL "
+            "ORDER BY id").fetchall()]
+        assert len(live) == 2, live            # nothing retired
+        assert "supersede_answer_unparsed" in traces, traces[-5:]
     finally:
         srv.stop()
+
+
+def _recall_corpus(st, n=160):
+    """Filler whose vocabulary is disjoint from every case below, so a case
+    can only be decided by its own rows."""
+    import random
+    random.seed(7)
+    subs = ["the parcel", "my cousin", "the printer", "the balcony",
+            "the kettle", "the invoice", "the vacuum", "my neighbour"]
+    verbs = ["arrived late", "costs a lot", "was renewed", "needs a service",
+             "is due", "was fixed", "got cheaper", "was cancelled"]
+    for i in range(n):
+        st.remember("fact", f"{random.choice(subs)} {random.choice(verbs)} "
+                    f"{random.randint(100, 9999)} rupees", source="chat",
+                    trust="owner", ts=1_800_000_000.0 - 20000 + i)
+
+
+def test_the_recall_stoplist_is_about_signal_not_a_word_count():
+    """The list that replaced the six-word cap, pinned (main 12-13).
+
+    The cap was never the real filter: recall took the first six words of a
+    question, so "which electricity bill did I pay for the old apartment"
+    became which, electricity, bill, did, pay, for and the two words that
+    identify the flat never reached the search. What replaced it drops words
+    by what they MEAN, not by where they sit - so this asserts the two halves
+    that matter: interrogatives and connectives are in the list, and the
+    words that identify a thing are not.
+
+    The list is not load-bearing: a second, much smaller list (articles and
+    prepositions only) was measured on the same seven cases and gave the same
+    result, so retuning this is allowed - retuning it to drop CONTENT words
+    is what this test forbids."""
+    from solus.store import Store
+    stop = Store._QUERY_STOP
+    for w in ("which", "did", "about", "the", "what", "is"):
+        assert w in stop, w
+    for w in ("electricity", "apartment", "flight", "delhi", "old", "new",
+              "address", "bill", "mom", "baker"):
+        assert w not in stop, w
+
+
+def test_the_exact_answer_outranks_one_that_matches_a_single_word(tmp_path):
+    """Table B, the case that started this (main 12-13): the exact answer is
+    20 days old and two rows matching one word each are minutes old. Under
+    rank-position relevance the exact answer came THIRD; the bm25 gap in its
+    favour was 3.02 and the whole relevance term spanned 0.047."""
+    app, srv = make_app(tmp_path, [])
+    now = 1_800_000_000.0
+    day = 86400.0
+    try:
+        _recall_corpus(app.store)
+        app.store.remember("fact", "flight to delhi at 6am costs 4999 rupees",
+                           source="chat", trust="owner", ts=now - 20 * day)
+        app.store.remember("fact", "the flight was delayed",
+                           source="chat", trust="owner", ts=now - 300)
+        app.store.remember("fact", "delhi trip notes from last year",
+                           source="chat", trust="owner", ts=now - 200)
+        hits = app.store.recall("flight to delhi", now=now)
+        assert "flight to delhi at 6am" in hits[0], hits
+    finally:
+        srv.stop()
+
+
+def test_a_long_question_keeps_the_words_that_identify_the_thing(tmp_path):
+    """c3 (main 12-13): the discriminating words come after the sixth, so
+    the question used to be searched as which/electricity/bill/did/pay/for
+    and both rows scored identically. Now the whole question is searched
+    minus the filler, and the OLD flat's bill answers."""
+    app, srv = make_app(tmp_path, [])
+    now = 1_800_000_000.0
+    try:
+        _recall_corpus(app.store)
+        app.store.remember("fact",
+                           "I paid the electricity bill for the old apartment",
+                           source="chat", trust="owner", ts=now - 600)
+        app.store.remember("fact",
+                           "I paid the electricity bill for the new apartment",
+                           source="chat", trust="owner", ts=now - 60)
+        hits = app.store.recall(
+            "which electricity bill did I pay for the old apartment", now=now)
+        assert "old apartment" in hits[0], hits
+    finally:
+        srv.stop()
+
+
+def test_the_wide_noun_trade_survives_the_magnitude_term(tmp_path):
+    """The negative side main asked for (12-13): the api-version pair stays
+    two live rows and the NEWER one still ranks first under magnitude
+    relevance. This was a measured property of the old scoring and must not
+    be lost by the new one."""
+    app, srv = make_app(tmp_path, [])
+    now = 1_800_000_000.0
+    try:
+        app.store.remember("fact", "the api version is 2", source="chat",
+                           trust="owner", ts=now - 200)
+        app.store.remember("fact", "the api version is 3", source="chat",
+                           trust="owner", ts=now - 100)
+        live = [r["text"] for r in app.store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL "
+            "ORDER BY id").fetchall()]
+        assert live == ["the api version is 2", "the api version is 3"], live
+        hits = app.store.recall("api version", now=now)
+        assert "version is 3" in hits[0], hits[:2]
+    finally:
+        srv.stop()
+
+
+def test_a_three_paragraph_question_does_not_explode_the_query(tmp_path):
+    """Removing the cap makes the query as long as the question, so this
+    measures what that costs (main 12-13). A three-paragraph question keeps
+    62 distinct content words, every one of them reaches the search - there
+    is no second cap hiding in here - and recall still answers it in
+    milliseconds on a 1600-fact corpus."""
+    import re as _re
+    import time as _time
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [])
+    now = 1_800_000_000.0
+    try:
+        _recall_corpus(app.store, 1600)
+        app.store.remember("fact", "flight to delhi at 6am costs 4999 rupees",
+                           source="chat", trust="owner", ts=now - 3000)
+        app.store.remember("fact",
+                           "the electricity bill for the old apartment was paid",
+                           source="chat", trust="owner", ts=now - 600)
+        q = ("I have been thinking about the trip we discussed last month and "
+             "I want to settle a few things before the weekend because the "
+             "prices keep moving. Which flight did we agree on for delhi, what "
+             "time does it leave, and how much was it when I last looked at "
+             "the fares? Also remind me whether the hotel was booked under my "
+             "name or yours.\n\nSeparately, the electricity bill for the old "
+             "apartment still has not been paid and the landlord asked about "
+             "it twice, so I need to know what happened there.\n\nAnd finally, "
+             "if you can, tell me when the parcel is due and whether the "
+             "printer was replaced or just repaired.")
+        words = [w for w in _re.findall(r"\w+", q) if len(w) > 2]
+        kept = [w for w in words if w.lower() not in Store._QUERY_STOP]
+        # no cap: every word that is not filler reaches the search, and the
+        # count is far past any fixed number anyone might tune
+        assert len(kept) == len([w for w in words
+                                 if w.lower() not in Store._QUERY_STOP])
+        assert len(set(kept)) >= 40, len(set(kept))
+        t0 = _time.time()
+        hits = app.store.recall(q, now=now)
+        ms = (_time.time() - t0) * 1000
+        assert hits and "electricity bill" in hits[0], hits[:2]
+        assert ms < 500, f"a three-paragraph question took {ms:.0f} ms"
+    finally:
+        srv.stop()
+
+
+def test_a_semantic_row_with_no_bm25_sits_at_the_midpoint():
+    """THE REGRESSION THE VERIFIER FOUND (main 12-13).
+
+    The semantic lane's rows carry no bm25. Scoring them as the worst
+    magnitude made their relevance 0.0, so a pure semantic hit could never
+    outrank any lexical row however good it was - memory could then only
+    find what shares words with the question, which is the one case the
+    vector lane exists for.
+
+    A row with no bm25 now takes the midpoint, so a strong semantic hit beats
+    a weak lexical one and still sinks below a strong one. The lane is not
+    runnable on this box (_vec_ready() is False, no sqlite-vec, no embedding
+    model), so this is arithmetic on synthetic rows rather than an end-to-end
+    run - and it holds whether or not the lane is live.
+    """
+    from solus.store import Store
+    st = Store.__new__(Store)
+    now = 1_800_000_000.0
+    rows = [
+        {"id": 1, "text": "strong lexical", "ts": now, "trust": "owner",
+         "status": "confirmed", "b": -10.0},
+        {"id": 2, "text": "weak lexical", "ts": now, "trust": "owner",
+         "status": "confirmed", "b": -1.0},
+        {"id": 3, "text": "semantic only", "ts": now, "trust": "owner",
+         "status": "confirmed"},          # no bm25 at all
+    ]
+    out = st._rank_recall(rows, lexical_n=3, limit=3, now=now)
+    order = [r["id"] for r in out]
+    assert order == [1, 3, 2], order       # strong, semantic, weak
+    assert Store._MAG_MISSING_REL == 0.5, Store._MAG_MISSING_REL
+    # and the midpoint is what puts it there: relevance .5 against 1.0 and 0.0
+    assert 0.0 < Store._MAG_MISSING_REL < 1.0

@@ -652,23 +652,25 @@ not close the receipt, because the answer is what resolves it; a run that
 leaves no answer still does, so "researching" never outlives the work
 (REG-699).
 
-## Two dedupe records, not one: the most recent line and every line
+## A rephrased correction is a measured limit, not a solved problem
 
-The milestone guard in `_milestone` is keyed on (task_id, line) and the
-dedupe check below it reads `milestone:<task_id>`, which holds only the MOST
-RECENT line for that task. They are not the same check, and an earlier
-paragraph here said they were.
+"mom's flight lands at 6pm" then "mom's flight now gets in at 9pm" leaves both
+rows live, and recall answers with the older one, because the older row
+carries the words of the question and the newer says "now gets in" (main
+12-13). Three ways it could be closed, none of them taken tonight:
 
-What that means in behaviour: `_last_line()` catches an adjacent repeat and
-nothing else. By the third call in a sequence the stored line is the second
-one, so a return to the first line is not a repeat as far as that check can
-see. The per-line key remembers every line already sent for the task, so it
-catches the non-adjacent one.
-
-Measured by the verifier: three calls for one task - researching, then
-writing the PDF, then researching again - give two lines with the guard and
-three without it, the third being a second "researching" for work that never
-stopped. Deleting the guard leaves both older dedupe tests green, which is
-the point: nothing tested that sequence until
-`test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task` was added in
-a5a2703. The guard stays.
+1. A tie-break in recall that prefers the fresher row when two candidates are
+   one subject with two values. Built, measured and withdrawn: the rule needs
+   a keyword list of referent words to know that "the old apartment" and "the
+   new apartment" are two different things, and a list cannot catch the next
+   sentence. It also traded one wrong answer for another.
+2. Feeding bm25 magnitude into the relevance term. Measured against seven
+   cases: it fixes the "exact answer 20 days old" case and cannot fix this
+   one, because here the older row genuinely matches better and the newer
+   must still win. Two cases pulling in opposite directions.
+3. The store's own supersede check, which asks a model whether the new row
+   replaces an older one. This is the right lane, and it is unmeasured: the
+   question, the candidates offered and the parse are all known and recorded,
+   but no provider key exists on the box, so what the model actually answers
+   is not known. The parse was a defect in its own right - a word answer
+   retired nothing - and is fixed.

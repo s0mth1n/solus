@@ -434,6 +434,43 @@ def _keep_owner_currency(fact: str, said: str) -> str:
     return re.sub(r"\$\s?(\d[\d,]*(?:\.\d+)?)", r"\1 rupees", fact)
 
 
+# A supersede answer the model gives in WORDS used to be a silent no-op:
+# the parse was re.findall(r"\d+") and nothing else, so "the first one" and
+# "yes" retired nothing at all while reading as a decision (main 12-13).
+# The parse now accepts a number, an ordinal word, or a bare yes when there
+# is exactly one candidate to say yes to - and an answer that is none of
+# those is RECORDED as unparsed rather than vanishing.
+_SUPERSEDE_NONE = re.compile(r"(?i)\b(?:none|nothing|nope|no)\b")
+_SUPERSEDE_ORDINALS = {
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+    "sixth": 6, "seventh": 7, "eighth": 8,
+    "1st": 1, "2nd": 2, "3rd": 3, "4th": 4, "5th": 5,
+}
+
+
+def _supersede_indices(body: str, n: int) -> tuple:
+    """Which candidates a supersede answer names, and what kind of answer it
+    was: ("none"|"parsed"|"unparsed"|"empty", [indices])."""
+    text = (body or "").strip()
+    if not text:
+        return ("empty", [])
+    hits = sorted({int(x) for x in re.findall(r"\d+", text)
+                   if 1 <= int(x) <= n})
+    if hits:
+        return ("parsed", hits)
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    ords = sorted({_SUPERSEDE_ORDINALS[w] for w in words
+                   if w in _SUPERSEDE_ORDINALS and _SUPERSEDE_ORDINALS[w] <= n})
+    if ords:
+        return ("parsed", ords)
+    if _SUPERSEDE_NONE.search(text):
+        return ("none", [])
+    # a bare yes is a decision without a subject: only unambiguous when one
+    # candidate was offered, and only then does it name that candidate
+    if n == 1 and re.fullmatch(r"(?i)\W*(?:yes|yeah|yep|true)\W*", text):
+        return ("parsed", [1])
+    return ("unparsed", [])
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -5973,6 +6010,7 @@ class Solus:
               "exactly NOTHING." + one + "\n\n" + text[:1500]}],
             max_tokens=120, light=True, task="memory", background=True)
 
+
     async def _supersede_check(self, kind: str, fact: str,
                                new_id: int | None) -> None:
         """Write-time supersede (memory rebuild step 1): when a new fact
@@ -6021,14 +6059,18 @@ class Solus:
                 max_tokens=30, light=True, task="memory", background=True)
             body = (out.get("content") or "").strip()
             corrected = False
-            for n in re.findall(r"\d+", body):
-                i = int(n)
-                if 1 <= i <= len(cands):
-                    if self.store.supersede(cands[i - 1]["id"], new_id):
-                        corrected = True
-                        self.trace("supersede_auto",
-                                   old=cands[i - 1]["id"], new=new_id,
-                                   text=cands[i - 1]["text"][:60])
+            kind_of_answer, indices = _supersede_indices(body, len(cands))
+            if kind_of_answer == "unparsed":
+                # visible rather than silent: the model answered, the answer
+                # named no candidate, and nothing was retired because of it
+                self.trace("supersede_answer_unparsed", new=new_id,
+                           answer=body[:60], cands=len(cands))
+            for i in indices:
+                if self.store.supersede(cands[i - 1]["id"], new_id):
+                    corrected = True
+                    self.trace("supersede_auto",
+                               old=cands[i - 1]["id"], new=new_id,
+                               text=cands[i - 1]["text"][:60])
             if corrected:
                 try:
                     from . import vault
