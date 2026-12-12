@@ -8177,6 +8177,17 @@ class Solus:
                 n = _topic_overlap(text, r)
                 if n < 2:
                     continue
+                # A MESSAGE THAT NAMES SOMETHING THE OLD TASK NEVER
+                # MENTIONED IS ITS OWN REQUEST, NOT A REVISION OF IT (live
+                # 12-12): "create a folder called junk-test in your working
+                # folder with one file inside it, then delete the folder"
+                # shares "folder" and "delete" with "delete the folder
+                # /home/sandbox/cap/scratch-old", so topic overlap said
+                # revision and he got that task rebuilt instead of his own.
+                # A revision changes a deliverable he already has; a new
+                # object in the sentence means a new job.
+                if _names_something_new(text, r):
+                    continue
             if n > best_n:
                 best, best_n = r, n
         if best is None:
@@ -22261,6 +22272,27 @@ def _named(text: str) -> set[str]:
                 or (w[0].isupper() and i > 0 and len(w) > 1):
             out.add(low)
     return out
+
+
+def _names_something_new(text: str, row) -> bool:
+    """Does the message name a thing this task's title/brief never had?
+
+    "called junk-test", "named X", a quoted name, or a token with a digit
+    that appears nowhere in the task - each is a new object, and a new object
+    is a new request rather than a revision of the old deliverable."""
+    try:
+        have = f"{row['title']} {row['brief'] or ''}".lower()
+    except (KeyError, IndexError):
+        have = str(row).lower()
+    for m in re.finditer(
+            r"(?i)\b(?:called|named|titled)\s+[\"']?([A-Za-z0-9][\w.\-]{1,60})",
+            text or ""):
+        if m.group(1).lower() not in have:
+            return True
+    for m in re.finditer(r"[\"']([^\"']{2,60})[\"']", text or ""):
+        if m.group(1).lower() not in have:
+            return True
+    return False
 
 
 def _subject_ok(text: str, row) -> bool:

@@ -73,6 +73,47 @@ def bwrap_available() -> bool:
     return _bwrap_ok
 
 
+# What the sandbox can actually see. Everything else is a path the command
+# cannot touch, however cleanly it exits.
+# /tmp is NOT here on purpose: the sandbox mounts a fresh tmpfs there, so
+# `/tmp/x` inside it is not the host's /tmp/x - a command that deletes one
+# deletes nothing of his, however cleanly it exits.
+_SEEN_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc",
+               "/dev")
+
+
+def paths_out_of_reach(cmd: str, cwd: str) -> list:
+    """Absolute paths in this command that the sandbox cannot see.
+
+    THE RULE THIS EXISTS FOR (main 12-12): an exit code is not evidence of
+    an effect on the owner's filesystem. Live 12-11: he approved
+    `rm -rf /home/sandbox/cap/scratch-old`, the folder was not mounted in the
+    sandbox at all, `rm` exited 0 having deleted nothing, and the product
+    reported the deletion as done - then verified the nothing inside its own
+    box and reported the box's emptiness as his device's emptiness.
+    """
+    out = []
+    try:
+        base = os.path.realpath(os.path.abspath(cwd))
+    except OSError:
+        return out
+    for tok in re.findall(r"(?:^|[\s'\"=<>|;&(])"
+                          r"(/[^\s'\"|;&<>()]*)", cmd or ""):
+        p = tok.strip()
+        if not p or p == "/":
+            continue
+        try:
+            real = os.path.realpath(p)
+        except OSError:
+            real = p
+        if real == base or real.startswith(base + os.sep):
+            continue
+        if any(real == r or real.startswith(r + os.sep) for r in _SEEN_ROOTS):
+            continue
+        out.append(p)
+    return out
+
+
 def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
     out = os.path.abspath(cwd)
     argv = ["bwrap", "--new-session", "--die-with-parent",

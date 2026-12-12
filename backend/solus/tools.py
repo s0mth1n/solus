@@ -1265,6 +1265,20 @@ async def _shell(args, ctx, app):
     # worker's shell can never reach a sibling worker's files
     cwd = _scratch(ctx) or ctx.data_path("out")
     os.makedirs(cwd, exist_ok=True)
+    if bool(getattr(ctx.cfg, "shell_sandbox", True)):
+        # A COMMAND THAT CANNOT REACH THE PATH IS NOT A COMMAND THAT WORKED.
+        # The sandbox binds only this scratch and a few read-only system
+        # roots, so a path outside them is not there at all - `rm -rf` on it
+        # exits 0 having deleted nothing, and reporting that as done is the
+        # worst answer the product can give (main 12-12). Say what is true
+        # and do not run.
+        from . import shellrun as _sr
+        _out = _sr.paths_out_of_reach(cmd, cwd)
+        if _out:
+            app.trace("shell_out_of_reach", path=_out[0][:120])                 if hasattr(app, "trace") else None
+            return ("I can only work inside my own space, so I can't touch "
+                    f"that: {_out[0]} is outside it. Nothing was run and "
+                    "nothing was changed.")
     # capture to a temp file, never an in-memory pipe: a command that
     # prints hundreds of MB must not inflate RSS; only a cap is read back
     with tempfile.TemporaryFile(prefix="solus-shell-") as tf:

@@ -19678,3 +19678,84 @@ def test_the_front_never_offers_work_it_already_started(tmp_path):
     texts2 = [str(b) for k, b in app2.tg.sent if k == "text"]
     assert [t for t in texts2 if "set up a delegated task" in t], texts2
     srv2.stop()
+
+
+def test_a_shell_that_cannot_reach_the_path_never_reports_success(tmp_path):
+    """live 12-11, the verifier's card probe on 960d31e: he approved
+    `rm -rf /home/sandbox/cap/scratch-old`. The folder was NOT mounted in the
+    sandbox, so `rm` exited 0 having deleted nothing - and the product told
+    him the deletion was done, then "verified" it inside its own box and
+    reported that emptiness as his device's emptiness. On the real filesystem
+    the folder was still there with a.txt in it.
+
+    THE RULE: an exit code is not evidence of an effect on the owner's
+    filesystem. A path the sandbox cannot see is answered honestly, and
+    nothing runs.
+    """
+    from types import SimpleNamespace
+
+    from solus import tools
+
+    target = tmp_path / "cap" / "scratch-old"
+    target.mkdir(parents=True)
+    (target / "a.txt").write_text("keep me")
+
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=10,
+                          shell_sandbox=True, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str(tmp_path.joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+    out = run(tools._shell({"command": f"rm -rf {target}"}, ctx, App()))
+    assert target.exists() and (target / "a.txt").exists(), "it ran anyway"
+    assert "exit 0" not in out, out
+    assert "can't touch" in out.lower() or "outside" in out.lower(), out
+
+    # and a command inside its own space still runs. The sandbox is off for
+    # this half only: bwrap cannot create a namespace in every CI sandbox
+    # ("Resource temporarily unavailable"), and the point here is that the
+    # path guard does not block the worker's own space.
+    cfg2 = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=10,
+                           shell_sandbox=False, shell_mem_mb=0)
+    ctx2 = tools.ToolContext(cfg2, None)
+    ctx2.data_path = ctx.data_path
+    ok = run(tools._shell({"command": "echo hello > own.txt"}, ctx2, App()))
+    assert "exit 0" in ok, ok
+    assert (tmp_path / "out" / "own.txt").exists()
+
+
+def test_a_new_object_is_a_new_task_not_a_revision_of_the_last_one(tmp_path):
+    """live 12-12, the verifier's second probe: after "delete the folder
+    /home/sandbox/cap/scratch-old" finished, his next message - "Create a
+    folder called junk-test in your working folder with one file inside it,
+    then delete the folder" - never became its own task. The front spent the
+    turn on the old path and started "Delete the folder ... (revised)".
+
+    A revision changes a deliverable he already has. A sentence that names a
+    NEW object is a new request, even when it shares ordinary words ("folder",
+    "delete") with the old one. The second half is the half a blanket fix
+    breaks: a real revision of a finished deliverable must still revise it.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    app.store.task_create("Delete the folder /home/sandbox/cap/scratch-old",
+                          "delete /home/sandbox/cap/scratch-old", 1)
+    app.store.task_finish(app.store.tasks()[0]["id"], "done", "deleted", [])
+
+    new_ask = ("Create a folder called junk-test in your working folder with "
+               "one file inside it, then delete the folder")
+    out = run(app._revise_finished(new_ask, 2))
+    assert out is False, "a new object was treated as a revision"
+    assert not [t for t in app.store.tasks()
+                if t["title"].endswith("(revised)")], app.store.tasks()
+
+    # (b) a genuine revision of the same deliverable still revises it
+    app.store.task_create("Q3 supplier comparison",
+                          "compare the three suppliers on price", 3)
+    app.store.task_finish(app.store.tasks()[0]["id"], "done", "done", [])
+    out2 = run(app._revise_finished("make the supplier comparison include "
+                                    "delivery times", 4))
+    assert out2 is True, "a real revision was refused"
+    assert [t for t in app.store.tasks() if "(revised)" in t["title"]]
+    srv.stop()
