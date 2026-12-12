@@ -7506,6 +7506,19 @@ class Solus:
             near = [c for c in cands if c["ts"] >= since]
             how = "since his last message, " + since_how
             if not near:
+                # A PATH OF ITS OWN IS A DIFFERENT JOB (E3, main 12-12). The
+                # ask named /home/sandbox/cap/scratch-out - not a delivered
+                # file - and the fallback still edited the last delivery,
+                # briefing "trip-notes-revised-revised.md" for a delete. A
+                # path that is not on the delivery list points at nothing
+                # this app handed him.
+                _have = {os.path.basename(str(it["path"])) for it in items}
+                _own = [p for p in re.findall(r"(/[^\s'\"|;&<>()]+)", text)
+                        if os.path.basename(p) not in _have]
+                if _own:
+                    self._edit_skip = ("named a path that is not a delivery: "
+                                       "a new ask, not an edit")
+                    return None
                 near, how = [cands[0]], "nothing since his last message"
         else:
             newest = cands[0]["ts"]

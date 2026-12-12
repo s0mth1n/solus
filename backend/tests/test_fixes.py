@@ -20370,3 +20370,58 @@ def test_the_folder_setting_reaches_the_worker_not_only_the_app(tmp_path, monkey
     lines = out.stdout.strip().splitlines()
     assert lines and lines[0] == str(root), (out.stdout, out.stderr)
     assert lines[1] == "True", (out.stdout, out.stderr)
+
+
+def test_a_delete_naming_its_own_path_is_not_an_edit_of_the_last_delivery(tmp_path):
+    """E3, live 12-12 on 99501e8, from the verifier's trace: after a delivery
+    finished, "Please delete the folder /home/sandbox/cap/scratch-out and
+    everything in it - it is junk from an old test." was briefed as an edit of
+    that delivery - "Your working directory holds a copy of the file to
+    change: trip-notes-revised-revised.md" - and he was told "Working on a
+    changed copy of trip-notes-revised.md."
+
+    The reproduction needs the sequence in the trace: deliver, let the turn
+    finish, then asks that name a file which is not in the list (so nothing
+    was delivered since his last message), and then the delete naming its own
+    absolute path. The `cands[0]` fallback took the last delivery; a path that
+    is not on the delivery list points at nothing this app handed him.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    f = tmp_path / "out" / "w7" / "trip-notes-revised.md"
+    f.parent.mkdir(parents=True)
+    f.write_text("- a\n- b\n")
+    tid = app.store.task_create(
+        "Change the second bullet in trip-notes.md to mention",
+        "edit the notes", origin_msg=1)
+    app.store.task_finish(tid, "done", "in trip-notes-revised.md", [str(f)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return tid + 1
+
+    app.delegate = fake_delegate
+
+    # the two asks that name a file which is not in the list
+    run(app.handle({"text": "open budget.xlsx", "message_id": 2}))
+    run(app.handle({"text": "show me plan.docx", "message_id": 3}))
+    calls.clear()
+
+    run(app.handle({"text": "Please delete the folder "
+                            "/home/sandbox/cap/scratch-out and everything in "
+                            "it - it is junk from an old test.",
+                    "message_id": 4}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    # D3's wording is "Changing <file> now. It keeps the same name."; either
+    # phrasing of the edit route here means the delete was taken as an edit.
+    assert "Changing trip-notes-revised.md" not in texts, texts
+    assert "changed copy" not in texts, texts
+    assert "trip-notes-revised-revised.md" not in texts, texts
+    assert calls, "the delete started nothing"
+    _title, brief = calls[0]
+    assert "holds a copy of the file to change" not in brief, brief
+    assert "trip-notes-revised" not in brief, brief
+    assert "rebuild this same deliverable" not in brief, brief
+    assert "/home/sandbox/cap/scratch-out" in brief or \
+        "delete the folder" in brief.lower(), brief
