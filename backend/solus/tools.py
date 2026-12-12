@@ -1277,23 +1277,32 @@ async def _shell(args, ctx, app):
         _out = _sr.paths_out_of_reach(cmd, cwd)
         if _out:
             app.trace("shell_out_of_reach", path=_out[0][:120])                 if hasattr(app, "trace") else None
+            # E4 (main 12-12): a tool's refusal is what he reads, VERBATIM.
+            # The worker paraphrased this one into "outside the accessible
+            # data directory ... Access to paths outside the sandbox is not
+            # available" - jargon, and not the product's sentence. The mark
+            # on the ctx is what makes the composed turn use it as written.
             if not _sr.workspace_root_ok():
                 # a bad setting must not become a wider sandbox (main 12-12)
-                return ("The folder setting on your device points at the "
+                _ref = ("The folder setting on your device points at the "
                         "whole filesystem, so I won't use it. Nothing was run "
                         "and nothing was changed.")
-            if _sr.workspace_unreachable(_out):
+            elif _sr.workspace_unreachable(_out):
                 # THE FOLDER IS HIS, THE PERMISSION IS NOT (main 12-12). On
                 # Android the app cannot see shared storage without access,
                 # and the honest answer names that - it never reads as a
                 # deletion that happened.
-                return ("I can't reach the Solus folder on your device yet, "
+                _ref = ("I can't reach the Solus folder on your device yet, "
                         "so I haven't touched it: it needs storage access "
                         "before I can work in it. Nothing was run and "
                         "nothing was changed.")
-            return ("I can only work inside my own space, so I can't touch "
-                    f"that: {_out[0]} is outside it. Nothing was run and "
-                    "nothing was changed.")
+            else:
+                _ref = ("I can only work inside my own space, so I can't "
+                        f"touch that: {_out[0]} is outside it. Nothing was "
+                        "run and nothing was changed.")
+            ctx.refusal_verbatim = _ref
+            ctx.refusal_superseded = False
+            return _ref
     # capture to a temp file, never an in-memory pipe: a command that
     # prints hundreds of MB must not inflate RSS; only a cap is read back
     with tempfile.TemporaryFile(prefix="solus-shell-") as tf:
@@ -1346,6 +1355,12 @@ async def _shell(args, ctx, app):
             app.trace("shell_no_effect", path=(_rem or _miss)[0][:120]) \
                 if hasattr(app, "trace") else None
             return " ".join(said) + (f"\n{out}" if out else "")
+    # a shell that RAN supersedes an earlier refusal: the refusal is only
+    # true while it is the outcome (main 12-12)
+    try:
+        ctx.refusal_superseded = True
+    except AttributeError:
+        pass
     head = f"exit {rc}{note}"
     return f"{head}\n{out}" if out else head
 

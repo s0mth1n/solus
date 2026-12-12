@@ -16361,6 +16361,16 @@ class Solus:
                 self.trace("worker_exception", id=task_id, step=steps,
                            error=f"{type(e).__name__}: {e}"[:200])
 
+            # E4 (main 12-12): when a tool refused, that refusal is what he
+            # reads, verbatim - the worker does not get to rewrite it into
+            # its own words.
+            _refusal = str(getattr(ctx, "refusal_verbatim", "") or "")
+            # ONLY WHILE IT IS THE OUTCOME (main 12-12): a turn that was
+            # refused once and then got there another way ends done, and
+            # telling him "Nothing was run and nothing was changed" then is
+            # false about work that did happen.
+            if _refusal and not getattr(ctx, "refusal_superseded", False):
+                text = _refusal
             text = _strip_foreign_list(text, f"{title} {brief}", ctx)
             text = _apply_list_count(text, ctx)
             if status == "done" and getattr(ctx, "list_rows", None) \
@@ -17546,17 +17556,25 @@ class Solus:
                 self.trace("shell_out_of_reach_precard", task=task_id,
                            path=_bad[0][:120])
                 if not _sr4.workspace_root_ok():
-                    return ("The folder setting on your device points at the "
+                    _ref = ("The folder setting on your device points at the "
                             "whole filesystem, so I won't use it. Nothing was "
                             "run and nothing was changed.")
-                if _sr4.workspace_unreachable(_bad):
-                    return ("I can't reach the Solus folder on your device "
+                elif _sr4.workspace_unreachable(_bad):
+                    _ref = ("I can't reach the Solus folder on your device "
                             "yet, so I haven't touched it: it needs storage "
                             "access before I can work in it. Nothing was run "
                             "and nothing was changed.")
-                return ("I can only work inside my own space, so I can't "
-                        f"touch that: {_bad[0]} is outside it. Nothing was "
-                        "run and nothing was changed.")
+                else:
+                    _ref = ("I can only work inside my own space, so I can't "
+                            f"touch that: {_bad[0]} is outside it. Nothing "
+                            "was run and nothing was changed.")
+                # E4: the refusal is what he reads, verbatim.
+                try:
+                    ctx.refusal_verbatim = _ref
+                    ctx.refusal_superseded = False
+                except AttributeError:
+                    pass
+                return _ref
             if _INSTALL_CMD.search(cmd):
                 self.trace("install_blocked", task=task_id, cmd=cmd[:80])
                 return ("denied: workers never install packages. Retry the "

@@ -20258,3 +20258,61 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
         assert "I don't have a file called" not in t, t
         assert "task's output folder" not in t, t
     assert not calls, calls
+
+
+def test_a_tool_refusal_is_what_he_reads_verbatim_not_the_workers_paraphrase(tmp_path):
+    """E4, live 12-12: the product's refusal - "I can only work inside my own
+    space, so I can't touch that: <path> is outside it. Nothing was run and
+    nothing was changed." - reached him as the worker's own words: "I cannot
+    delete the folder ... because it lies outside the accessible data
+    directory ... Access to paths outside the sandbox is not available."
+    Jargon, and not the sentence the product wrote.
+
+    Pinned on the worker's composition, not on the helper: the worker calls
+    the shell on an out-of-reach path, then says its own paraphrase, and what
+    he reads is the product's sentence.
+    """
+    cmd = "rm -rf /home/sandbox/cap/scratch-out"
+    paraphrase = ("I cannot delete the folder because it lies outside the "
+                  "accessible data directory, so access to paths outside the "
+                  "sandbox is not available.")
+    script = {"worker": [{"tool_calls": [("shell", {"command": cmd})]},
+                         {"content": paraphrase}],
+              "front": []}
+    app, srv = make_app(tmp_path, script)
+    tid = app.store.task_create("Delete the folder", "delete it")
+    run(app._worker_run(tid, "Delete the folder", "delete it"))
+    row = app.store.db.execute(
+        "SELECT result FROM tasks WHERE id=?", (tid,)).fetchone()
+    srv.stop()
+    text = str(row["result"] or "")
+    assert "I can only work inside my own space" in text, text
+    assert "accessible data directory" not in text, text
+    assert "sandbox is not available" not in text, text
+
+
+def test_a_refused_then_succeeded_turn_reads_its_success_not_the_refusal(tmp_path):
+    """main 12-12, E4's hole: the override applied unconditionally, so a
+    worker refused once and then getting there another way ended 'done' and
+    still said "Nothing was run and nothing was changed" - false about work
+    that did happen. The refusal is only true while it is the outcome."""
+    cmd_bad = "rm -rf /home/sandbox/cap/scratch-out"
+    script = {"worker": [{"tool_calls": [("shell", {"command": cmd_bad})]},
+                         {"tool_calls": [("shell",
+                                          {"command": "echo hi > ok.txt"})]},
+                         {"content": "Done: I wrote ok.txt in my working "
+                                     "folder."}],
+              "front": []}
+    app, srv = make_app(tmp_path, script)
+    tid = app.store.task_create("Write ok.txt",
+                                "write ok.txt in your working folder with "
+                                "hi inside")
+    run(app._worker_run(tid, "Write ok.txt",
+                        "write ok.txt in your working folder with hi inside"))
+    row = app.store.db.execute(
+        "SELECT result, status FROM tasks WHERE id=?", (tid,)).fetchone()
+    srv.stop()
+    text = str(row["result"] or "")
+    assert row["status"] == "done", dict(row)
+    assert "Nothing was run" not in text, text
+    assert "can't touch" not in text, text
