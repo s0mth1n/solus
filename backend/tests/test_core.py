@@ -264,7 +264,20 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     assert any("Obsidian" in b for b in texts[1:])
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert docs and docs[-1].endswith("cmp.pdf")
-    assert len(app.tg.sent) <= 4
+    # the feed he sees: at most four NEW messages. The progress line is
+    # closed out by an EDIT of the message he already has, never a fifth
+    # bubble in the feed, and a count that mixes both cannot tell the
+    # difference - it moves for a reason he never sees (main 12-12: the
+    # fifth entry was the "- done." edit of the milestone)
+    fresh = [k for k, _ in app.tg.sent if k != "edit"]
+    assert len(fresh) <= 4, fresh
+    edits = [b for k, b in app.tg.sent if k == "edit"]
+    # the close-out is its own edit, saying the state the run reached. An
+    # "any edit" assertion would pass on the PDF milestone edit alone and
+    # pin nothing (checked by mutation: without the close-out it still
+    # passed)
+    assert [e for e in edits if e.rstrip().endswith("- done.")], edits
+    assert not any("researching" in e for e in edits), edits
     # task ledger
     rows = app.store.tasks()
     assert rows[0]["status"] == "done"

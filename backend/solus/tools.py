@@ -1435,6 +1435,14 @@ def read_path(ctx, p: str) -> str:
                 alt = None
             if alt and os.path.exists(alt):
                 return alt
+            if alt and not os.path.exists(full):
+                # nothing at either place: the path is the task's own, so
+                # the read says the file is missing. Handing back the data
+                # folder's path made a file that is not there read as a
+                # permission denial - "that path is inside the app's own
+                # data folder" for a file that never existed (dogfood
+                # 12-12, REG-696)
+                return alt
         except ValueError:
             pass
     return full

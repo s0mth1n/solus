@@ -130,7 +130,12 @@ def test_d1_retry_never_resends_the_same_milestone(tmp_path):
     # the trailing output constraint dropped (see
     # test_a_trailing_output_constraint_is_not_the_title), and
     # _canonical_title singularises the last word by design.
-    assert lines == ["Free LLM provider, researching"], lines
+    # the line shows his own words now (main's ruling 12-12: a synthesized
+    # title cut mid-phrase is replaced by the ask's words, clipped at a
+    # clause boundary), and D1's point is unchanged: exactly one line, never
+    # a second on the bounce
+    assert lines == ["compare free LLM providers, short text please, "
+                     "researching"], lines
     srv.stop()
 
 

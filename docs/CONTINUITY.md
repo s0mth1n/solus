@@ -427,3 +427,58 @@ reading a cluster of these failures as a regression, measure the zombie count
 and try `bwrap --ro-bind / / true` on its own: when that succeeds and the
 spawning tests still fail, the ceiling is the cause. The cure is a fresh box
 or a suite run on the verifier's sandbox, not a test change.
+
+## Any component that composes a sentence about his request must read his words
+
+A gate that speaks about the owner's ask has to hold the ask itself. Where it
+cannot, it must stay silent, never substitute our own composed brief: the brief
+carries our instructions, so our instruction becomes his subject.
+
+The offtopic gate learned this once (REG-239): the brief's own words became
+"there is nothing about Open" 364 times in the live archive. It was fixed by
+storing the owner's request text (`origin_text`) when a task is made and
+reading that field. What that fix missed is the paths that never call
+`delegate_task`: the rec-ask router and a clear-work message make a task
+straight from `handle()`, so no field was written, and the gate fell back to
+stripping the brief. On 2026-12-12 dogfood that fallback read our own rule
+"The pick must be something he can call from code" as a place named "code",
+and replaced a correct answer with "I couldn't find anything about Code."
+(REG-695).
+
+The durable rule, and the reason the fix is at the choke point rather than in
+that one gate: his words are recorded in `delegate()`, where every delegation
+passes, and the fallback may never hand a gate a composed brief - it reads the
+ask after the `His question:` marker, and otherwise leaves the gate with
+nothing to fire on.
+
+The same shape, still open and not yet measured: `_subject_ok` and
+`_named_hits` judge whether an incoming message belongs to a running task
+against `title + _original_brief(brief)`, and a rec-ask brief carries our
+instruction block in that haystack, so a message naming a word of ours can be
+routed to a task of his that it is not about.
+
+Two related instances from the same dogfood run, both the same class of
+asserting something untrue rather than saying nothing: a progress line about
+work that produced nothing, and a missing file described as a permission
+denial ("that path is inside the app's own data folder") for a file that never
+existed (REG-696, fixed by reporting the task's own folder when nothing is at
+either path).
+
+## A done mark means delivered, and a progress line dies with its run
+
+Main's ruling, 2026-12-12, on a run that ended "I couldn't find a reliable
+answer": no done reaction on a run that produced no answer. The reaction set
+is the owner's own vocabulary, and this is not a redefinition of it - a done
+mark means the thing was delivered. He reads reactions before he reads text,
+so 💯 on a run that answered nothing tells him something false with a symbol.
+Where the run genuinely completed, the done mark stays exactly as it is.
+
+The same message pair, from the same run: a progress line that says
+"researching" must not outlive the run that was researching. Whatever ends the
+run overwrites it, and a run that ends with no answer leaves the line in that
+same state (REG-699). The milestone name is the owner's ask, clipped at a
+clause boundary he wrote, not our synthesized title cut mid-phrase - the live
+line read "Check the free tier rate limits for three LLM provider,
+researching" about an ask that said "providers" (REG-700). Main's words: if a
+synthesized title cannot be shown whole, show the ask's own words rather than
+a fragment of ours.

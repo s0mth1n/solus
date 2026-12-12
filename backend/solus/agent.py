@@ -3883,6 +3883,17 @@ class Solus:
             pass
 
     async def _deliver(self, res: dict) -> None:
+        # a progress line that says "researching" is closed out here, before
+        # any branch below can return early: whatever ends the run overwrites
+        # it (main 12-12, REG-699)
+        try:
+            if isinstance(res, dict):
+                _txt = str(res.get("text") or "")
+                _state = ("no answer" if _no_answer_line(_txt)
+                          else "done" if res.get("ok") else "stopped")
+                await self._milestone_close(res.get("task_id"), _state)
+        except Exception as e:  # noqa: BLE001
+            self.trace("milestone_close_error", err=str(e)[:120])
         try:
             res = await self._edit_delivery(res)
             if res is None:
@@ -4978,8 +4989,14 @@ class Solus:
         sent_files = await self._deliver_files(files, origin)
         self.trace("deliver_step", id=tid, step="files_done",
                    n=len(files))
-        # big finish (delivered files) gets 🎉, a plain finish 💯
-        self._react_pick(origin, reacts.DONE_BIG if files else reacts.DONE)
+        # big finish (delivered files) gets 🎉, a plain finish 💯. A run
+        # that answered nothing gets no done mark at all: a done mark means
+        # the thing was delivered, and he reads reactions before the text
+        # (main's ruling 12-12, REG-698)
+        if files:
+            self._react_pick(origin, reacts.DONE_BIG)
+        elif not _no_answer_line(line):
+            self._react_pick(origin, reacts.DONE)
         # a delivered answer can ask him something too, and a lane reading
         # the log must see that on this path as well: the emoji here is the
         # finish, not an answer to a question, and the record says so
@@ -5496,6 +5513,12 @@ class Solus:
             said = str(raw.get(str(task_id)) or "").strip()
         except Exception:
             said = ""
+        if not said:
+            # the ask inside a composed brief, when the field is
+            # missing (a record from before it existed)
+            _m = _HIS_QUESTION.search(brief or "")
+            if _m:
+                said = brief[_m.end():].split("\n\n")[0].strip()
         return said or _original_brief(f"{title} {brief}")
 
     def _back_out_claim(self, tid: int, text: str) -> str:
@@ -9841,7 +9864,11 @@ class Solus:
                 # and routing made the answer worse (BC-09 dogfood 12-09)
                 brief += "\n\n" + _cons
             self.store.add_message(CHAT_SESSION, "user", text)
-            line = "Checking which one is best - one pick, coming up."
+            # an ack promises attention, not a result (main 12-12): the
+            # old line promised "one pick, coming up" and a run that found
+            # nothing left it standing as a broken promise. The outcome
+            # message is now the answer to this line (REG-701)
+            line = "Checking which one is best."
             self.store.add_message(CHAT_SESSION, "assistant", line)
             await self._send_and_record(line, reply_to=mid)
             try:
@@ -14652,6 +14679,25 @@ class Solus:
             # worse than the duplicate it would prevent
             self.__dict__.setdefault("_origin_ask", {})[origin] = title
         self.trace("task_origin", id=task_id, origin=origin)
+        if origin and _turn:
+            # his own words for this task, recorded where every
+            # delegation passes. A path that never called delegate_task
+            # (the rec-ask router, a clear-work message) used to leave
+            # this field empty, so the offtopic gate fell back to our
+            # own composed brief and read our instructions as his ask:
+            # "The pick must be something he can call from code" became
+            # "I couldn't find anything about Code" (dogfood 12-12,
+            # REG-695). A scheduled or watch task has no origin and
+            # records nothing.
+            try:
+                _said = json.loads(self.store.kv_get("origin_text",
+                                                     "{}"))
+            except ValueError:
+                _said = {}
+            if not str(_said.get(str(task_id)) or "").strip():
+                _said[str(task_id)] = _turn[:300]
+                self.store.kv_set("origin_text", json.dumps(
+                    dict(list(_said.items())[-150:])))
         if seed is not None:
             # a file the worker must change is copied into the worker's own
             # scratch before it starts: isolation denies a write to another
@@ -16852,6 +16898,64 @@ class Solus:
                               in_parent=type(self.tg).__name__ != "LineTG")
             await self.results.put(_r)
 
+    def _milestone_name(self, task_id, title: str) -> str:
+        """The name a progress line carries.
+
+        Our own synthesized title is cut mid-phrase ("three LLM provider"
+        for an ask that said "providers"), so where his ask is available the
+        line shows his words, clipped on a word boundary. Main's rule
+        12-12: if a synthesized title cannot be shown whole, show the ask's
+        own words rather than a fragment of ours (REG-700)."""
+        name = ""
+        try:
+            row = self.store.task_get(task_id) if task_id else None
+            if row is not None:
+                name = self._owner_ask_text(row["id"], row["title"],
+                                            row["brief"]) or ""
+        except Exception:
+            name = ""
+        name = (name or title or "").strip().rstrip(" .")
+        if len(name) <= 60:
+            return name
+        # a progress line carries a phrase, never a fragment cut mid-clause:
+        # prefer a boundary his own sentence has (a comma, "and") inside the
+        # budget, then a word boundary (main 12-12, REG-700)
+        head = name[:60]
+        for sep in (", ", "; ", " and ", " - "):
+            i = head.rfind(sep)
+            if i >= 12:
+                return head[:i].strip().rstrip(",")
+        return head[:head.rfind(" ")] if " " in head else head
+
+    async def _milestone_close(self, task_id, state: str) -> None:
+        """A line that says "researching" must not outlive the run that was
+        researching (main 12-12, REG-699).
+
+        Whatever ends the run overwrites it, and a run that ended with no
+        answer leaves the line in that same state. The edit is the last
+        thing that happens to that message, so it is the outcome he reads."""
+        if not task_id:
+            return
+        try:
+            mid = self.store.kv_get(f"milestone_mid:{task_id}")
+            last = self.store.kv_get(f"milestone:{task_id}") or ""
+        except Exception:
+            return
+        if not mid or not last or not _MILESTONE_LINE.match(last):
+            return
+        name = re.sub(r",\s*(?:researching|writing the PDF)\s*$", "", last)
+        try:
+            await self.tg.edit_message(int(mid), f"{name} - {state}.")
+        except Exception as e:  # noqa: BLE001 - a stale line is not a crash
+            self.trace("milestone_close_failed", id=task_id,
+                       err=str(e)[:120])
+            return
+        try:
+            self.store.kv_set(f"milestone:{task_id}", "")
+        except Exception:
+            pass
+        self.trace("milestone_closed", id=task_id, state=state)
+
     async def _milestone(self, fname: str, title: str,
                          progress_id: int | None,
                          task_id: int | None = None) -> int | None:
@@ -16883,7 +16987,7 @@ class Solus:
                 pass
 
         if fname == "pdf":
-            line = f"{title}, writing the PDF"
+            line = f"{self._milestone_name(task_id, title)}, writing the PDF"
             if progress_id is not None:
                 try:
                     await self.tg.edit_message(progress_id, line)
@@ -16904,6 +17008,8 @@ class Solus:
             _say(line)
             try:
                 mid = await self._say(line)
+                if task_id:
+                    self.store.kv_set(f"milestone_mid:{task_id}", str(mid))
             except Exception:
                 sent.pop(key, None)
                 try:
@@ -16914,7 +17020,7 @@ class Solus:
                 raise
             return mid
         if fname in ("web_search", "web_fetch"):
-            line = f"{title}, researching"
+            line = f"{self._milestone_name(task_id, title)}, researching"
             if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
@@ -16922,6 +17028,9 @@ class Solus:
                 _say(line)          # claimed before it is sent, as above
                 try:
                     mid = await self._say(line)
+                    if task_id:
+                        self.store.kv_set(f"milestone_mid:{task_id}",
+                                          str(mid))
                 except Exception:
                     sent.pop(key, None)
                     try:
@@ -22643,6 +22752,9 @@ def _subject_ok(text: str, row) -> bool:
     return hit == total or (total >= 5 and hit >= total - 1)
 
 
+_HIS_QUESTION = re.compile(r"\n\nHis question:\s*")
+
+
 _BRIEF_APPENDS = re.compile(
     r"\n\n(Owner correction|Revision:|What the first version said|Your last "
     r"attempt|Owner note|Grounding check|Coverage check|Citation check)", re.I)
@@ -22657,10 +22769,47 @@ def _original_brief(brief) -> str:
     return b[:m.start()] if m else b
 
 
+_NO_ANSWER = re.compile(
+    r"(?i)^\s*(?:I couldn't find|I could not find|I don't have a file "
+    r"called|There is no file|No file)",)
+
+
+def _no_answer_line(text: str) -> bool:
+    """A delivered line that found nothing. It is an honest answer and it
+    is not a delivery: it gets no done mark, and a progress line that ends
+    on it says so too (main's ruling 12-12)."""
+    t = str(text or "").strip()
+    if not t:
+        return False
+    try:
+        from . import tools as _t
+        if t.startswith(_t.NOT_FOUND):
+            return True
+    except Exception:
+        pass
+    return bool(_NO_ANSWER.match(t))
+
+
+def _task_words(brief) -> str:
+    """The task's own words for subject matching.
+
+    A brief composed by a router carries our instruction block, and that
+    block names products, places and files of its own ("a consumer chat
+    product (ChatGPT, the Gemini app, Claude.ai)"). Read as his subjects
+    they make a message of his score as belonging to a task it is not about
+    (dogfood 12-12, REG-697). Where the brief is ours, his words are the
+    ask inside it, after the "His question:" marker."""
+    b = _original_brief(brief)
+    m = _HIS_QUESTION.search(b)
+    if m:
+        return b[m.end():].split("\n\n")[0]
+    return b
+
+
 def _named_hits(text: str, row) -> tuple[int, int]:
     """(named subjects of the message found in the task, total named)."""
     named = _named(text)
-    hay = f"{row['title']} {_original_brief(row['brief'])}".lower()
+    hay = f"{row['title']} {_task_words(row['brief'])}".lower()
     toks = set(re.findall(r"[a-z0-9][a-z0-9+.\-]*", hay))
     return len([n for n in named if n in toks]), len(named)
 

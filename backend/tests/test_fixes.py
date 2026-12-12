@@ -21170,3 +21170,218 @@ def test_a_count_of_one_is_written_as_one_file_not_one_files(tmp_path):
     srv.stop()
     texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     assert "1 files" not in texts, texts
+
+
+# --------------------------------------------------------------- dogfood 12-12
+# The class both of these come from: a component composes a sentence about
+# the owner's request without having the request. It reads a proxy (our own
+# composed brief, a path that only looks like the app's data folder) and
+# states something about him that is not true.
+
+def _dogfood_drive(app, text, timeout=90):
+    """One real message through handle() with the delivery loop running."""
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": text, "message_id": 1})
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+        finally:
+            delivery.cancel()
+    asyncio.run(asyncio.wait_for(go(), timeout=timeout))
+
+
+def test_a_gate_never_reads_our_own_instruction_as_his_ask(tmp_path):
+    """REG-695 (dogfood 12-12): "which free tier rate limits are best" is
+    routed by the rec path, which appends our own rule "The pick must be
+    something he can call from code". The task was made without an
+    origin_text row, so the offtopic gate fell back to the composed brief,
+    read "from code" as a place, and replaced the worker's answer with
+    "I couldn't find anything about Code." - a failure that never happened,
+    about a word he never said, in place of a correct answer.
+
+    Fails when the owner's words are not recorded for a task made by a path
+    that never called delegate_task."""
+    from solus.agent import _ask_places
+    script = {"worker": [
+        {"tool_calls": [("web_search",
+                         {"query": "free tier rate limits 2026"})]},
+        {"content": "Pick Groq: the highest free throughput of the three. "
+                    "STATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        _dogfood_drive(
+            app, "check the free tier rate limits for three LLM providers "
+                 "and tell me which is best")
+        texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+        assert "about Code" not in texts, texts
+        row = app.store.task_get(app.store.tasks()[0]["id"])
+        ask = app._owner_ask_text(row["id"], row["title"], row["brief"])
+        assert _ask_places(ask) == [], (ask, _ask_places(ask))
+    finally:
+        srv.stop()
+
+
+def test_a_missing_file_in_the_task_folder_is_missing_not_denied(tmp_path):
+    """REG-696 (dogfood 12-12): a worker asked to read "invoices/oct.pdf"
+    was told "denied: that path is inside the app's own data folder ... a
+    worker may read its own scratch folder and the shared output folder" -
+    a permission wall about a file that simply does not exist. The worker's
+    relative path means its own task folder; when nothing is there it is a
+    missing file, and a worker that repeats the tool's words tells him
+    access was denied when it was not.
+
+    Fails when read_path hands back the data-folder path for a relative
+    path that exists in neither place."""
+    import os
+    from solus.tools import _read_file, read_path
+
+    class Ctx:
+        is_worker = True
+        task_id = 7
+
+        def data_path(self, rel):
+            # the real context returns an absolute path (tools.ToolContext)
+            return os.path.abspath(os.path.join(str(tmp_path), rel))
+
+    ctx = Ctx()
+    os.makedirs(os.path.join(str(tmp_path), "out", "w7"), exist_ok=True)
+    got = read_path(ctx, "invoices/oct.pdf")
+    assert got == os.path.join(str(tmp_path), "out", "w7", "invoices",
+                               "oct.pdf"), got
+    out = _read_file({"path": "invoices/oct.pdf"}, ctx, None)
+    assert "no file at" in out, out
+    assert "denied" not in out, out
+    # the guard itself is untouched: an existing app file is still denied
+    from solus.tools import _private_guard
+    token = os.path.join(str(tmp_path), "app_token")
+    assert _private_guard(ctx, token), "the credential file was readable"
+
+
+def test_subject_matching_reads_his_ask_not_our_instruction_block(tmp_path):
+    """REG-697 (dogfood 12-12): the rec-ask brief carries our own rules,
+    and one of them names products - "a consumer chat product (ChatGPT, the
+    Gemini app, Claude.ai)". Subject matching read the whole brief, so a
+    message of his naming ChatGPT scored as belonging to that task: measured
+    _named_hits("tell me how ChatGPT handles memory", row) == (1, 1) against
+    a task about rate limits, and (2, 2) for "compare Gemini and ChatGPT".
+
+    End to end I could not make that route a message anywhere wrong on this
+    head - every live call site pairs the subject filter with a word-overlap
+    or title test a different ask fails - so this pins the helper's rule, not
+    a live mis-route. Our words are not his subjects."""
+    from solus.agent import _named_hits, _subject_ok
+    brief = ("Answer his question with ONE named pick in the first sentence. "
+             "This is a hosted service, tier or API question: local runtimes "
+             "that run on his own machine (Ollama, LM Studio) are out of "
+             "scope, and neither is a consumer chat product (ChatGPT, the "
+             "Gemini app, Claude.ai): those are apps, not hosted API tiers."
+             "\n\nHis question: check the free tier rate limits for three "
+             "LLM providers and tell me which is best")
+    row = {"title": "Check the free tier rate limits for three LLM provider",
+           "brief": brief}
+    assert _named_hits("tell me how ChatGPT handles memory", row) == (0, 1)
+    assert _subject_ok("tell me how ChatGPT handles memory", row) is False
+    assert _named_hits("compare Gemini and ChatGPT free tiers", row) == (0, 2)
+    # his own words still count, so a real follow-up still matches
+    assert _named_hits("and the Groq limits?", row) == (0, 1)
+    own = {"title": "Flights to Delhi", "brief": "flights from Pune to Delhi"}
+    assert _subject_ok("Pune to Delhi next week", own) is True
+
+
+def _dogfood_weak_run(tmp_path):
+    """The measured case: a comparison ask whose search comes back weak, so
+    the run ends with the honest not-found line. Returns (app, srv, texts,
+    edits, reacts)."""
+    # the report itself says it found nothing, so the outcome does not
+    # depend on what this box's search returns
+    script = {"worker": [
+        {"tool_calls": [("web_search",
+                         {"query": "free tier rate limits 2026"})]},
+        {"content": "I couldn't find a reliable answer for the rate limits, "
+                    "none of the results matched so I won't guess. "
+                    "STATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    _dogfood_drive(
+        app, "check the free tier rate limits for three LLM providers and "
+             "tell me which is best")
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    edits = [b for k, b in app.tg.sent if k == "edit"]
+    return app, srv, texts, edits
+
+
+def test_a_run_that_answered_nothing_gets_no_done_mark(tmp_path):
+    """REG-698 (main's ruling, 12-12): "no done reaction on a run that
+    produced no answer ... a done mark means the thing was delivered". A
+    not-found run ended with 💯, and he reads reactions before he reads
+    text. The honest sentence, and nothing that looks like a tick."""
+    from solus import reacts
+    app, srv, texts, edits = _dogfood_weak_run(tmp_path)
+    try:
+        assert any("couldn't find" in t for t in texts), texts
+        assert not any("Pick Groq" in t for t in texts), texts
+        emojis = [e for _m, e in app.tg.reacts]
+        assert not [e for e in emojis if e in reacts.DONE], emojis
+        assert not [e for e in emojis if e in reacts.DONE_BIG], emojis
+    finally:
+        srv.stop()
+
+
+def test_a_researching_line_does_not_outlive_the_run(tmp_path):
+    """REG-699 (main 12-12): "a line that says researching must not outlive
+    the run that was researching ... if the run ends with no answer the line
+    should end in the same state the answer does". The milestone was edited
+    in place only for later milestones, so a run that ended with no answer
+    left "researching" standing forever."""
+    app, srv, texts, edits = _dogfood_weak_run(tmp_path)
+    try:
+        assert any(t.endswith(", researching") for t in texts), texts
+        assert edits, "the milestone line was never closed out"
+        assert not any("researching" in e for e in edits), edits
+        assert any("no answer" in e for e in edits), edits
+    finally:
+        srv.stop()
+
+
+def test_a_milestone_line_shows_his_words_not_a_clipped_fragment(tmp_path):
+    """REG-700 (main 12-12): "if a synthesized title cannot be shown whole,
+    show the ask's own words rather than a fragment of ours". The line read
+    "Check the free tier rate limits for three LLM provider, researching" -
+    our own title, singularised mid-phrase, about an ask that said
+    "providers"."""
+    app, srv, texts, edits = _dogfood_weak_run(tmp_path)
+    try:
+        line = [t for t in texts if t.endswith(", researching")][0]
+        assert "providers" in line, line
+        assert "three LLM provider," not in line, line
+    finally:
+        srv.stop()
+
+
+def test_the_ack_promises_attention_not_a_result(tmp_path):
+    """REG-701 (main 12-12): "one pick, coming up" promises a specific
+    outcome we cannot guarantee, and the run it acked ended with "I couldn't
+    find a reliable answer". An acknowledgement promises attention, not a
+    result; the outcome message is then the answer to it rather than a
+    broken promise. The line is not withdrawn - a message he may have read
+    never disappears."""
+    script = {"worker": [
+        {"tool_calls": [("web_search",
+                         {"query": "free tier rate limits 2026"})]},
+        {"content": "I couldn't find a reliable answer for the rate limits. "
+                    "STATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        _dogfood_drive(
+            app, "check the free tier rate limits for three LLM providers "
+                 "and tell me which is best")
+        ack = [b for k, b in app.tg.sent if k == "text"][0]
+        assert ack == "Checking which one is best.", ack
+        for promise in ("coming up", "one pick", "here it is"):
+            assert promise not in ack.lower(), ack
+    finally:
+        srv.stop()

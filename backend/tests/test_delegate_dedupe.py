@@ -900,7 +900,10 @@ def test_a_which_is_best_ask_goes_to_a_pick_shaped_task(tmp_path):
                            {"message_id": 1}))
     srv.stop()
     out = app.tg.sent[-1][1]
-    assert "one pick" in out and "?" not in out
+    # the ack promises attention, not a result (main 12-12, REG-701); what
+    # this test pins is unchanged: an ack, no question, no menu
+    assert "Checking which one is best." in out and "?" not in out
+    assert "coming up" not in out
     rows = app.store.db.execute("SELECT brief FROM tasks").fetchall()
     assert rows
     brief = rows[0]["brief"]
