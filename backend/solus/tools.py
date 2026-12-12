@@ -1274,6 +1274,8 @@ async def _shell(args, ctx, app):
         # and do not run.
         from . import shellrun as _sr
         _sr.ensure_workspace()      # his folder, on first use
+        # the fixed mount path counts only when bubblewrap really bound it
+        _sr.set_mount_real(bool(_sr.bwrap_available()))
         _out = _sr.paths_out_of_reach(cmd, cwd)
         if _out:
             app.trace("shell_out_of_reach", path=_out[0][:120])                 if hasattr(app, "trace") else None

@@ -162,15 +162,35 @@ def workspace_unreachable(paths) -> bool:
     return False
 
 
+# IS THE FIXED MOUNT PATH REAL? Only when bubblewrap actually bound the root
+# there (main 12-12, item A). Without a mount /workspace is an ordinary host
+# path - on a cloud host it could be a real directory - so treating it as his
+# folder would let a request act on THAT directory with the check waving it
+# through.
+_MOUNT_REAL = False
+
+
+def set_mount_real(value: bool) -> None:
+    global _MOUNT_REAL
+    _MOUNT_REAL = bool(value)
+
+
+def mount_real() -> bool:
+    return _MOUNT_REAL
+
+
 def in_workspace(real: str) -> bool:
     """A path the worker may really touch: under the workspace root, or under
-    the fixed mount path, and only while the real folder exists."""
+    the fixed mount path while that mount is real, and only while the real
+    folder exists."""
     if not workspace_ready():
         return False
     root = workspace_root()
-    for r in (root, WORKSPACE_MOUNT):
-        if real == r or real.startswith(r + os.sep):
-            return True
+    if real == root or real.startswith(root + os.sep):
+        return True
+    if _MOUNT_REAL and (real == WORKSPACE_MOUNT
+                        or real.startswith(WORKSPACE_MOUNT + os.sep)):
+        return True
     return False
 
 
@@ -334,8 +354,11 @@ def paths_out_of_reach(cmd: str, cwd: str) -> list:
         base = os.path.realpath(os.path.abspath(cwd))
     except OSError:
         return out
+    # absolute paths, and relative ones that climb out of the worker's own
+    # space (main 12-12, item C: a relative token was quoted back at him as
+    # "out/" when he had named a path of his own)
     for tok in re.findall(r"(?:^|[\s'\"=<>|;&(])"
-                          r"(/[^\s'\"|;&<>()]*)", cmd or ""):
+                          r"((?:/|\.\./)[^\s'\"|;&<>()]*)", cmd or ""):
         p = tok.strip()
         if not p or p == "/":
             continue
@@ -349,7 +372,12 @@ def paths_out_of_reach(cmd: str, cwd: str) -> list:
             continue
         if in_workspace(real):
             continue          # his folder is really mounted, so it is reachable
-        out.append(p)
+        # QUOTE THE PATH, NOT A FRAGMENT OF THE COMMAND (main 12-12, item C):
+        # the refusal said "out/ is outside it" when he named
+        # /home/sandbox/cap/scratch-out - the worker's own scratch, quoted
+        # back at him. A relative token is quoted as the absolute path it
+        # resolves to.
+        out.append(p if p.startswith("/") else real)
     return out
 
 

@@ -20510,3 +20510,87 @@ def test_a_delete_naming_its_own_path_never_opens_with_the_copy_line(tmp_path):
     assert "Changing" not in texts, texts
     assert "keeps the same name" not in texts, texts
     assert calls, "the delete started nothing"
+
+def test_the_fixed_mount_path_is_his_folder_only_when_the_bind_is_real(tmp_path, monkeypatch):
+    """main 12-12, item A, the safety hole: with bwrap unavailable the app
+    takes the no-sandbox branch, there is no bind, and /workspace is just a
+    path on the host - but the reachability check still accepted the
+    /workspace prefix, so a request naming /workspace/<x> was allowed. On a
+    cloud host with a real /workspace directory that acts on THAT directory
+    with the check waving it through.
+    """
+    from solus import shellrun
+
+    root = tmp_path / "Solus"
+    root.mkdir()
+    (root / "note.txt").write_text("his")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+
+    # no mount: the alias is an ordinary host path and is refused
+    shellrun.set_mount_real(False)
+    assert shellrun.in_workspace("/workspace/note.txt") is False
+    assert shellrun.paths_out_of_reach("rm -f /workspace/note.txt",
+                                       str(tmp_path)) == ["/workspace/note.txt"]
+
+    # with the bind in place it is his folder
+    shellrun.set_mount_real(True)
+    assert shellrun.in_workspace("/workspace/note.txt") is True
+    assert shellrun.paths_out_of_reach("rm -f /workspace/note.txt",
+                                       str(tmp_path)) == []
+
+    # the real path is his folder either way
+    shellrun.set_mount_real(False)
+    assert shellrun.in_workspace(str(root / "note.txt")) is True
+
+
+def test_an_unsandboxed_instance_is_visible_and_can_be_refused(tmp_path, monkeypatch):
+    """main 12-12, item B: nothing in the running system said the sandbox was
+    absent - the only mention was a preflight note that exits 0, so a deploy
+    passed. It is now in /v1/status, and SOLUS_REQUIRE_SANDBOX makes the app
+    refuse to start rather than run unsandboxed.
+    """
+    from solus import doctor, shellrun
+
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    st = doctor.status(app)
+    srv.stop()
+    assert "sandbox" in st, st.keys()
+    assert "bubblewrap" in st["sandbox"] and "required" in st["sandbox"], st
+    assert st["sandbox"]["workspace_root"] == shellrun.workspace_root(), st
+
+    # the preflight refuses when the sandbox is required and absent
+    from solus import __main__ as mainmod
+    monkeypatch.setattr(shellrun, "bwrap_available", lambda: False)
+    monkeypatch.setenv("SOLUS_REQUIRE_SANDBOX", "1")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("data_dir: " + str(tmp_path / "data") + "\n")
+    rc = mainmod.check(str(cfg_path))
+    assert rc == 1, "a required sandbox that is missing did not fail the preflight"
+    monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
+
+
+def test_the_refusal_quotes_a_path_not_a_fragment_of_the_workers_scratch(tmp_path, monkeypatch):
+    """main 12-12, item C: he named /home/sandbox/cap/scratch-out and was told
+    "I can only work inside my own space, so I can't touch that: out/ is
+    outside it" - the worker's own scratch quoted back at him. The refusal
+    must quote what he asked about, so a relative token is quoted as the
+    absolute path it resolves to.
+    """
+    from types import SimpleNamespace
+
+    from solus import shellrun, tools
+
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=10,
+                          shell_sandbox=True, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str(tmp_path.joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+    out = run(tools._shell({"command": "rm -rf ../../../cap/scratch-out"},
+                           ctx, App()))
+    assert "can't touch" in out, out
+    quoted = out.split("can't touch that: ")[1].split(" is outside it")[0]
+    assert quoted.startswith("/"), out
+    assert ".." not in quoted, out

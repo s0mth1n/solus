@@ -61,6 +61,14 @@ def check(cfg_path: str) -> int:
         from . import shellrun
         if not shellrun.bwrap_available():
             print("note: bubblewrap unavailable, shell runs without the sandbox")
+            # AN UNSANDBOXED INSTANCE MUST BE VISIBLE (main 12-12, item B):
+            # the note used to be the only mention and this exits 0, so a
+            # deploy passed. SOLUS_REQUIRE_SANDBOX makes it a hard stop.
+            if str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
+                    in ("1", "true", "yes", "on"):
+                problems.append("bubblewrap unavailable and "
+                                "SOLUS_REQUIRE_SANDBOX is set: refusing to run "
+                                "the shell without a sandbox")
     except Exception:  # noqa: BLE001
         pass
     for p in problems:
@@ -93,6 +101,26 @@ async def amain() -> None:
     if not cfg.any_usable():
         raise SystemExit("no provider is usable: every provider needs a key "
                          "that is missing from the environment")
+
+    # IS THE SHELL SANDBOXED? (main 12-12, item B) An unsandboxed instance
+    # used to be invisible: the only mention was the preflight note, and it
+    # exits 0, so a deploy passed without anyone knowing.
+    try:
+        from . import shellrun as _srs
+        _bwrap = bool(_srs.bwrap_available())
+    except Exception:  # noqa: BLE001
+        _bwrap = False
+    _require = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
+        in ("1", "true", "yes", "on")
+    print(f"[sandbox] bubblewrap={'yes' if _bwrap else 'NO'} "
+          f"shell={'sandboxed' if _bwrap else 'UNSANDBOXED'} "
+          f"required={'yes' if _require else 'no'} "
+          f"workspace={_srs.workspace_root() if _bwrap or True else ''}",
+          flush=True)
+    if _require and not _bwrap:
+        raise SystemExit("SOLUS_REQUIRE_SANDBOX is set and bubblewrap is "
+                         "unavailable: refusing to start with an unsandboxed "
+                         "shell")
 
     # one process per data dir: a second solus against the same db corrupts
     # state and double-answers messages (seen during a deploy restart)

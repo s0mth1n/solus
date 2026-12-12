@@ -17591,6 +17591,7 @@ class Solus:
             # the card is noise. Refuse instead of asking.
             from . import shellrun as _sr4
             _sr4.ensure_workspace()
+            _sr4.set_mount_real(bool(_sr4.bwrap_available()))
             _cwd = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
             _bad = _sr4.paths_out_of_reach(cmd, _cwd)
             if _bad:

@@ -73,6 +73,33 @@ def last_errors(app, limit: int = 10) -> list:
     return out
 
 
+def _sandbox_state() -> dict:
+    """Is the shell sandboxed on this host, and is that required?"""
+    try:
+        from . import shellrun
+        ok = bool(shellrun.bwrap_available())
+    except Exception:  # noqa: BLE001
+        ok = False
+    return {"bubblewrap": ok,
+            "shell_sandboxed": ok,
+            "required": shellrun_requires() if ok or True else False,
+            "workspace_root": _ws_root()}
+
+
+def shellrun_requires() -> bool:
+    import os as _os
+    return str(_os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
+        in ("1", "true", "yes", "on")
+
+
+def _ws_root() -> str:
+    try:
+        from . import shellrun
+        return shellrun.workspace_root()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def status(app) -> dict:
     cfg = app.cfg
     data = cfg.data_dir
@@ -90,6 +117,10 @@ def status(app) -> dict:
         "python": sys.version.split()[0],
         "platform": platform.system().lower(),
         "uptime_s": int(time.time() - getattr(app, "_boot_ts", time.time())),
+        # AN UNSANDBOXED INSTANCE MUST BE VISIBLE (main 12-12, item B): the
+        # only mention used to be a preflight note that exits 0, so a deploy
+        # passed without anyone knowing the shell had no sandbox.
+        "sandbox": _sandbox_state(),
         "paused": app.paused,
         "providers": llm.provider_states(),
         "pinned": llm.pinned(),
