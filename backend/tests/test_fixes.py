@@ -21127,4 +21127,46 @@ def test_a_missing_answer_names_the_path_he_gave_not_just_its_basename(
                     "message_id": 11}))
     srv.stop()
     texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
-    assert "/home/sandbox/cap/nowhere/final.txt" in texts, texts
+    # the SENTENCE SHAPE, not just the substring (main 12-12): a later refactor
+    # must not keep the path and lose the sentence he reads
+    import re as _re
+    assert _re.search(
+        r"I don't have a file called /home/sandbox/cap/nowhere/final\.txt\.",
+        texts), texts
+    assert "I don't have a file called final.txt." not in texts, texts
+
+
+def test_a_count_of_one_is_written_as_one_file_not_one_files(tmp_path):
+    """"the 1 files I have delivered" is the sentence a one-delivery session
+    reads most, and the plural there is the kind of carelessness that makes
+    every other line suspect. The counts are pluralised properly wherever they
+    appear in the not-found sentence."""
+    from solus.agent import _n_files, _not_found_line
+    assert _n_files(0) == "0 files"
+    assert _n_files(1) == "1 file"
+    assert _n_files(3) == "3 files"
+    one = _not_found_line("x.txt", {"sent": 1, "total": 1})
+    assert "1 file you have sent me" in one, one
+    assert "1 files" not in one, one
+    two = _not_found_line("x.txt", {"sent": 2})
+    assert "2 files you have sent me" in two, two
+    assert "2 file " not in two, two
+
+    # and the sentence the front speaks when the referent is missing
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    f = tmp_path / "out" / "w9" / "final.txt"
+    f.parent.mkdir(parents=True)
+    f.write_text("status")
+    tid = app.store.task_create("Something", "something", origin_msg=1)
+    app.store.task_finish(tid, "done", "in final.txt", [str(f)])
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        return tid + 1
+
+    app.delegate = fake_delegate
+    app._last_user_ts = lambda text: (None, "none")
+    run(app.handle({"text": "change the heading of Ghost-Notes.md to URGENT",
+                    "message_id": 11}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "1 files" not in texts, texts

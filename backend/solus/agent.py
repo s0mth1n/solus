@@ -8107,7 +8107,7 @@ class Solus:
         if _typed:
             want = _typed.group(0)      # as he typed it
         out = (f"I don't have a file called {want}. I looked through "
-               f"the {int(getattr(self, '_looked', 0))} files I have "
+               f"the {_n_files(getattr(self, '_looked', 0))} I have "
                "delivered or you have sent, and every task's output "
                "folder.")
         ev = self._evicted_match(want)
@@ -18999,14 +18999,14 @@ def _not_found_line(name: str, rec) -> str:
                 + _where_in_session(hits[0], root) + ".")
     sent = int((rec or {}).get("sent") or 0)
     if sent and total:
-        looked = ("I looked through the " + str(sent) + " files you have "
-                  "sent me and the " + str(total) + " files in every task's "
+        looked = ("I looked through the " + _n_files(sent) + " you have "
+                  "sent me and the " + _n_files(total) + " in every task's "
                   "output folder.")
     elif total:
-        looked = ("I looked through the " + str(total) + " files in every "
+        looked = ("I looked through the " + _n_files(total) + " in every "
                   "task's output folder.")
     elif sent:
-        looked = ("I looked through the " + str(sent) + " files you have "
+        looked = ("I looked through the " + _n_files(sent) + " you have "
                   "sent me.")
     else:
         looked = ("I looked through the files you have sent me and every "
@@ -19024,6 +19024,17 @@ def _without_change_claims(text: str) -> str:
     sents = re.split(r"(?<=[.!?])\s+", str(text or ""))
     kept = [x for x in sents if not _CHANGE_CLAIM.search(x)]
     return " ".join(x.strip() for x in kept if x.strip()).strip()
+
+
+def _n_files(n) -> str:
+    """"1 file", not "1 files". A count of one is the commonest case in a
+    one-delivery session, and the plural there makes the product look
+    careless in the sentence he reads most (main 12-12)."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        n = 0
+    return f"{n} file" if n == 1 else f"{n} files"
 
 
 def _claim_words(sent: str) -> str:

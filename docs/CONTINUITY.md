@@ -406,3 +406,24 @@ not clear itself.
 Those three are NOT RUN on such a box - not skipped, not passed. The state is
 recorded here and in the publish note for the commit that carries this
 paragraph, and the fix is a fresh box rather than a test change.
+
+### The box degrades over a night, and the not-run list grows with it
+
+Measured across one evening on the same machine, same code path:
+
+- first measurement: 571 zombie processes, pids.current at the pids.max
+  ceiling, three tests in `tests/test_core.py` not run;
+- forty minutes later: 853 zombies, and ten tests not run across three files -
+  the three in `test_core.py`, five in `test_worker_process.py`, two in
+  `test_phone.py` - every one carrying the same sentence,
+  `bwrap: Creating new namespace failed: Resource temporarily unavailable`.
+
+The count only rises because every killed run leaves bwrap children that are
+reparented to a pid 1 which does not reap them, and nothing on the box can
+clear them (`/sys/fs/cgroup/pids.max` is not writable from this user).
+
+So a growing not-run list on a long-lived box is the box, not the code. Before
+reading a cluster of these failures as a regression, measure the zombie count
+and try `bwrap --ro-bind / / true` on its own: when that succeeds and the
+spawning tests still fail, the ceiling is the cause. The cure is a fresh box
+or a suite run on the verifier's sandbox, not a test change.
