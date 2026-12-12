@@ -651,3 +651,24 @@ depends on how long anything really takes. A run that delivers an answer does
 not close the receipt, because the answer is what resolves it; a run that
 leaves no answer still does, so "researching" never outlives the work
 (REG-699).
+
+## Two dedupe records, not one: the most recent line and every line
+
+The milestone guard in `_milestone` is keyed on (task_id, line) and the
+dedupe check below it reads `milestone:<task_id>`, which holds only the MOST
+RECENT line for that task. They are not the same check, and an earlier
+paragraph here said they were.
+
+What that means in behaviour: `_last_line()` catches an adjacent repeat and
+nothing else. By the third call in a sequence the stored line is the second
+one, so a return to the first line is not a repeat as far as that check can
+see. The per-line key remembers every line already sent for the task, so it
+catches the non-adjacent one.
+
+Measured by the verifier: three calls for one task - researching, then
+writing the PDF, then researching again - give two lines with the guard and
+three without it, the third being a second "researching" for work that never
+stopped. Deleting the guard leaves both older dedupe tests green, which is
+the point: nothing tested that sequence until
+`test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task` was added in
+a5a2703. The guard stays.

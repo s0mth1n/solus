@@ -21725,3 +21725,26 @@ def test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task(tmp_path):
     assert said == ["Iceland population lookup, researching",
                     "Iceland population lookup, writing the PDF"], said
     srv.stop()
+
+
+def test_a_memory_row_id_follows_its_write_order(tmp_path):
+    """A fact about the store, proved rather than assumed (main 12-13).
+
+    The memory table's id is INTEGER PRIMARY KEY AUTOINCREMENT, which SQLite
+    keeps strictly increasing with insertion, so for two rows written in the
+    same second the id is a time order rather than a coin flip. Nothing in
+    recall depends on this today - it is here because a later change that
+    does, or a schema change that breaks it, should not have to guess."""
+    app, srv = make_app(tmp_path, [])
+    try:
+        ids = [app.store.remember("fact", f"note number {i}",
+                                  source="chat", trust="owner")
+               for i in range(5)]
+        assert ids == sorted(ids), ids
+        assert len(set(ids)) == 5, ids
+        schema = app.store.db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='memory'").fetchone()[0]
+        assert "AUTOINCREMENT" in schema.upper(), schema[:200]
+    finally:
+        srv.stop()
