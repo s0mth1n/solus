@@ -432,7 +432,7 @@ def _pure_reader(cmd: str) -> bool:
 
 
 def confine(path: str, cwd: str, write: bool = False,
-            confined: bool = True) -> tuple:
+            confined: bool = True, allow=()) -> tuple:
     """(real, reason). reason is None when this run may touch the path.
 
     READ AND WRITE DO NOT SHARE ONE ANSWER (main 12-12): the read-only system
@@ -484,6 +484,13 @@ def confine(path: str, cwd: str, write: bool = False,
         return real, None          # his folder, really bound there
     # a real directory at the mount path that nothing bound is an ordinary
     # host path, not his folder (main 12-12, item A)
+    for r in allow or ():
+        try:
+            rr = os.path.realpath(os.path.abspath(r))
+        except OSError:
+            continue
+        if real == rr or real.startswith(rr + os.sep):
+            return real, None      # the app's own data root, for the tools
     try:
         base = os.path.realpath(os.path.abspath(cwd))
     except OSError:

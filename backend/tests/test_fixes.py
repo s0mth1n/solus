@@ -20948,3 +20948,82 @@ def test_a_high_tier_command_on_an_unbound_path_is_refused_not_carded(
         "the confined chokepoint must refuse this path")
     assert shellrun.confine_cmd(cmd, str(root), confined=False) == [], (
         "on the device the same path is reachable")
+
+
+def test_the_read_tools_judge_the_path_and_refuse_one_outside_his_folder(
+        tmp_path, monkeypatch):
+    """The shell was closed and the tool surface was not: a read tool took any
+    path it was given. Reading his folder still works; reading outside it is
+    refused with the same sentence the shell uses."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    (root / "his.txt").write_text("HIS-READ")
+    outside = tmp_path / "cap"
+    outside.mkdir()
+    (outside / "a.txt").write_text("SECRET-OUTSIDE")
+    ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, root)
+
+    ok = tools._read_file({"path": str(root / "his.txt")}, ctx, app)
+    assert "HIS-READ" in ok, ok
+
+    bad = tools._read_file({"path": str(outside / "a.txt")}, ctx, app)
+    assert "can't touch that" in bad, bad
+    assert "SECRET-OUTSIDE" not in bad, bad
+
+
+def test_the_write_tools_judge_the_path_and_refuse_a_system_root(
+        tmp_path, monkeypatch):
+    """A write is judged in write mode, so a path in a read-only system root
+    is refused even though the read tools may read it, and a write inside his
+    folder is still allowed."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, root)
+
+    bad = tools._write_file({"path": "/etc/solus-should-not-exist",
+                             "content": "x"}, ctx, app)
+    assert "can't touch that" in bad, bad
+    assert not os.path.exists("/etc/solus-should-not-exist")
+
+    bad2 = tools._file_done({"path": "/etc/solus-should-not-exist"},
+                            ctx, app)
+    assert "can't touch that" in bad2, bad2
+
+
+def test_the_tools_shared_storage_allowance_is_limited_to_the_shared_roots(
+        tmp_path, monkeypatch):
+    """The narrower claim main asked to be verified, not assumed: the tools'
+    allowance covers the shared roots the product advertises and nothing else.
+    A path inside one is reachable; a path outside every allowed root is still
+    refused by the chokepoint, so the allowance opens exactly the advertised
+    storage and no more.
+
+    What this test also records, because it is a real finding and not part of
+    this head: read_path's all-files gate only guards its SHARED_ROOTS branch.
+    An absolute path outside those roots falls through to ctx.data_path(p),
+    and os.path.join with an absolute second argument returns that argument, so
+    the older read tools would open any absolute path with access off. The
+    chokepoint is therefore strictly NARROWER than the behaviour it replaced.
+    That gate is worth its own head; it is not widened by this one."""
+    from solus import tools as T
+
+    shared = tmp_path / "sdcard"
+    shared.mkdir()
+    (shared / "note.txt").write_text("SHARED-CONTENT")
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / "x.txt").write_text("OUTSIDE-CONTENT")
+    monkeypatch.setattr(T, "SHARED_ROOTS", (str(shared),))
+    (tmp_path / "Solus-live").mkdir(exist_ok=True)
+    ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, tmp_path / "Solus-live")
+
+    out = T._read_file({"path": str(shared / "note.txt")}, ctx, app)
+    assert "SHARED-CONTENT" in str(out), out
+
+    out = T._read_file({"path": str(other / "x.txt")}, ctx, app)
+    assert "can't touch that" in str(out), out
+    assert "OUTSIDE-CONTENT" not in str(out), out

@@ -1440,6 +1440,28 @@ def read_path(ctx, p: str) -> str:
     return full
 
 
+def _confine_tool(ctx, path, write: bool):
+    """The same chokepoint the shell uses, for a tool that names a path.
+    None when the path may be touched, otherwise the sentence he reads."""
+    from . import shellrun as _sr
+    cwd = _scratch(ctx) or ctx.data_path(".")
+    # the app's own data root, and the shared storage the product advertises:
+    # read_path and _write_file already gate a shared path on all-files access,
+    # so a path that got this far from them is one the app can really reach
+    real, why = _sr.confine(str(path or ""), cwd, write=write,
+                            allow=(os.path.abspath(ctx.data_path(".")),)
+                            + tuple(SHARED_ROOTS))
+    if not why:
+        return None
+    if why == "variable":
+        return ("I can't check a path built from a variable, so I haven't "
+                f"touched it: {path}. Nothing was run and nothing was "
+                "changed.")
+    return ("I can only work inside my own space, so I can't touch that: "
+            f"{real} is outside it. You wrote {path}. Nothing was run and "
+            "nothing was changed.")
+
+
 def _note(ctx, attr: str, path: str) -> None:
     """Record a read or a write on the run.
 
@@ -1469,6 +1491,9 @@ def _seen_paths(ctx) -> set:
 def _read_document(args, ctx, app):
     from . import docread
     p = read_path(ctx, args["path"])
+    deny = _confine_tool(ctx, p, write=False)
+    if deny:
+        return deny
     out = docread.extract_text(p)
     if not str(out).startswith("error"):
         _note(ctx, "note_read", p)
@@ -1477,6 +1502,9 @@ def _read_document(args, ctx, app):
 
 def _read_file(args, ctx, app):
     p = read_path(ctx, args["path"])
+    deny = _confine_tool(ctx, p, write=False)
+    if deny:
+        return deny
     deny = _scratch_guard(ctx, p)
     if deny:
         return deny
@@ -1528,6 +1556,10 @@ def _write_file(args, ctx, app):
     from . import protect
     from .agent import _pdf_verdict
     raw = str(args["path"] or "")
+    if raw.startswith("/"):
+        deny = _confine_tool(ctx, raw, write=True)
+        if deny:
+            return deny
     scr0 = _scratch(ctx)
     if raw.startswith("/") and scr0 is not None:
         full = os.path.abspath(raw)
@@ -5632,7 +5664,12 @@ def _drawn_columns(body: str) -> list[str]:
 
 
 def _file_done(args, ctx, app):
-    path = ctx.data_path(args["path"])
+    _raw = str(args["path"] or "")
+    if _raw.startswith("/"):
+        deny = _confine_tool(ctx, _raw, write=True)
+        if deny:
+            return deny
+    path = ctx.data_path(_raw)
     if not os.path.exists(path):
         # a bare name from a "built NAME.pdf" line: look in out/ and among
         # the files this task already made
