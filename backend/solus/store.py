@@ -692,7 +692,17 @@ _QUERY_BRIDGE = {
     "wifi": ("wi-fi", "router", "broadband", "internet"),
 }
 _ID_NOUNS = {"invoice", "flight", "number", "order", "ticket",
-             "booking", "ref", "id", "no", "code", "serial", "seat"}
+             "booking", "ref", "id", "no", "code", "serial", "seat",
+             # a number that labels an item in a series is an identifier,
+             # never a changed value: "milestone 3" and "milestone 4" are
+             # two facts, not a correction. Without these, storing a
+             # numbered list one item at a time kept only the last item -
+             # the value-change branch read the number as a new scalar
+             # (parity gap list 12-13, REG-708)
+             "milestone", "step", "phase", "stage", "item", "chapter",
+             "part", "round", "level", "version", "episode", "lesson",
+             "question", "page", "slide", "row", "line", "week", "day",
+             "task", "unit", "attempt", "draft", "revision"}
 
 
 # words that only say HOW a dated fact is phrased: "expires 22 dec",
@@ -2585,6 +2595,19 @@ class Store:
         limit = limit or self.RECALL_LIMIT
         now = time.time() if now is None else now
         words = [w for w in re.findall(r"\w+", query) if len(w) > 2][:6]
+        # a number he typed is part of the question, not noise: with a
+        # numbered set ("milestone 3", "day 3") every row shares the same
+        # words, so bm25 and recency alone answer with the newest sibling.
+        # The fetch is widened and the rows carrying every number he named
+        # are kept, before the ranking truncates to the limit
+        # (parity gap list 12-13, REG-708)
+        nums = re.findall(r"\d+", query or "")
+
+        def _carries_all(r) -> bool:
+            t = str(r["text"] if "text" in r.keys() else r[1])
+            return all(re.search(r"(?<!\d)%s(?!\d)" % re.escape(n), t)
+                       for n in nums)
+
         rows = []
         if words:
             # every term quoted so punctuation never breaks the FTS syntax.
@@ -2601,7 +2624,7 @@ class Store:
                     "vault_fts MATCH ? AND f.source='memory' AND "
                     "m.superseded_by IS NULL "
                     "ORDER BY bm25(vault_fts), m.id DESC LIMIT ?",
-                    (fts_q, limit * 3),
+                    (fts_q, limit * (8 if nums else 3)),
                 ).fetchall()
             except sqlite3.OperationalError:
                 clause = " OR ".join("text LIKE ?" for _ in words)
@@ -2634,6 +2657,10 @@ class Store:
         # semantic lane beside FTS (B3): catches the paraphrase FTS
         # cannot - 'where did we eat last week' finds 'dinner at Malaka
         # Spice on Tuesday'. No-op without sqlite-vec + the model.
+        if nums and rows:
+            carried = [r for r in rows if _carries_all(r)]
+            if carried:
+                rows = carried
         n_lex = len(rows)
         rows = self._vec_recall(query or "", rows, limit * 3)
         rows = self._rank_recall(rows, n_lex, limit, now)

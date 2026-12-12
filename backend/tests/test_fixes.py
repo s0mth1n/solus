@@ -21500,3 +21500,65 @@ def test_one_reaction_per_message_and_a_failure_goes_in_words(tmp_path):
         assert any("nothing was dialled" in t for t in texts), texts
     finally:
         srv.stop()
+
+
+def test_a_numbered_series_is_not_a_correction(tmp_path):
+    """REG-708 (parity gap list, 12-13): facts that differ only by a number
+    were collapsed into one, so a numbered series was destroyed as it was
+    written. Storing "project alpha milestone 0 ships on day 0", then 1,
+    then 2 left ONE live row - the newest - because the value-change branch
+    read the number as a corrected scalar.
+
+    The fixture names the OLDEST row of the set, so a recall that answers
+    with the newest fails here by construction."""
+    app, srv = make_app(tmp_path, [])
+    try:
+        for i in range(4):
+            app.store.remember("fact",
+                               f"project alpha milestone {i} ships on day {i}",
+                               source="chat", trust="owner")
+        live = app.store.db.execute(
+            "SELECT count(*) c FROM memory WHERE superseded_by IS NULL"
+        ).fetchone()["c"]
+        assert live == 4, f"a numbered series lost rows: {live} live"
+        hits = app.store.recall("milestone 1")
+        assert hits, "recall found nothing for the oldest numbered row"
+        assert "milestone 1 " in hits[0], hits[0]
+        # and the newest is still reachable by its own number
+        hits2 = app.store.recall("milestone 3")
+        assert "milestone 3 " in hits2[0], hits2[0]
+        # at scale, the OLDEST of a long numbered set is what a query naming
+        # it must return - the case that failed before the fix, because the
+        # ranking truncated to the newest eight before any number was read
+        for i in range(4, 25):
+            app.store.remember("fact",
+                               f"project alpha milestone {i} ships on day {i}",
+                               source="chat", trust="owner")
+        live = app.store.db.execute(
+            "SELECT count(*) c FROM memory WHERE superseded_by IS NULL"
+        ).fetchone()["c"]
+        assert live == 25, f"a long numbered series lost rows: {live} live"
+        old_row = app.store.recall("milestone 0")
+        assert old_row and "milestone 0 " in old_row[0], old_row[:2]
+    finally:
+        srv.stop()
+
+
+def test_a_real_value_change_still_supersedes(tmp_path):
+    """REG-708 control: the fix must not turn every correction into a second
+    fact. "mom's flight lands 6pm" then 8pm is one fact with a new value."""
+    app, srv = make_app(tmp_path, [])
+    try:
+        app.store.remember("fact", "mom's flight lands 6pm", source="chat",
+                           trust="owner")
+        app.store.remember("fact", "mom's flight lands 8pm", source="chat",
+                           trust="owner")
+        live = app.store.db.execute(
+            "SELECT count(*) c FROM memory WHERE superseded_by IS NULL"
+        ).fetchone()["c"]
+        assert live == 1, f"a correction left {live} live rows"
+        row = app.store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL").fetchone()
+        assert "8pm" in row["text"], row["text"]
+    finally:
+        srv.stop()
