@@ -20994,21 +20994,19 @@ def test_the_write_tools_judge_the_path_and_refuse_a_system_root(
     assert "can't touch that" in bad2, bad2
 
 
-def test_the_tools_shared_storage_allowance_is_limited_to_the_shared_roots(
+def test_a_real_tool_context_refuses_an_outside_path_and_shared_storage_still_works(
         tmp_path, monkeypatch):
     """The narrower claim main asked to be verified, not assumed: the tools'
     allowance covers the shared roots the product advertises and nothing else.
     A path inside one is reachable; a path outside every allowed root is still
-    refused by the chokepoint, so the allowance opens exactly the advertised
-    storage and no more.
+    refused by the chokepoint.
 
-    What this test also records, because it is a real finding and not part of
-    this head: read_path's all-files gate only guards its SHARED_ROOTS branch.
-    An absolute path outside those roots falls through to ctx.data_path(p),
-    and os.path.join with an absolute second argument returns that argument, so
-    the older read tools would open any absolute path with access off. The
-    chokepoint is therefore strictly NARROWER than the behaviour it replaced.
-    That gate is worth its own head; it is not widened by this one."""
+    And the OLD gate is checked here too, with a real ToolContext rather than a
+    stub whose data_path skips the check: read_path and data_path refuse an
+    absolute path outside the data root with all-files access OFF. An earlier
+    version of this test used a stub data_path that returned whatever it was
+    handed and I read that as a hole in the product; it was a hole in the
+    stub."""
     from solus import tools as T
 
     shared = tmp_path / "sdcard"
@@ -21027,3 +21025,18 @@ def test_the_tools_shared_storage_allowance_is_limited_to_the_shared_roots(
     out = T._read_file({"path": str(other / "x.txt")}, ctx, app)
     assert "can't touch that" in str(out), out
     assert "OUTSIDE-CONTENT" not in str(out), out
+
+    # the old gate, on a context that really checks: access off refuses an
+    # absolute path outside the data root, in both directions
+    from types import SimpleNamespace
+    real = T.ToolContext(SimpleNamespace(data_dir=str(tmp_path / "data"),
+                                         shell_timeout=10,
+                                         shell_sandbox=False,
+                                         shell_mem_mb=0), None)
+    for fn in (real.data_path, lambda p: T.read_path(real, p)):
+        try:
+            got = fn(str(other / "x.txt"))
+        except ValueError:
+            continue
+        raise AssertionError("the old gate let an outside path through: "
+                             + str(got))
