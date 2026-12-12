@@ -21385,3 +21385,118 @@ def test_the_ack_promises_attention_not_a_result(tmp_path):
             assert promise not in ack.lower(), ack
     finally:
         srv.stop()
+
+
+def test_no_failure_line_while_the_work_is_still_running(tmp_path):
+    """REG-703 (dogfood 12-12): he asked for a pick, then sent a follow-up
+    naming subjects the running task did not have, so it was neither steered
+    nor delegated; its own turn then produced a void reply, and the
+    last-resort line went out - "I didn't get a usable answer out of that
+    one. Say it once more and I'll run it." - while the task it followed was
+    still running and about to answer. We told him we failed while we were
+    succeeding.
+
+    Fails when the last-resort line fires with work in flight."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task", {"title": "pick a tier",
+          "brief": "pick one tier from the three named"})]},
+        {"content": "Picking."},
+        {"content": "?"}],         # the follow-up turn's void reply
+      "worker": [
+        {"delay": 1.2, "content": "Pick Groq: fastest free tier. STATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "pick a tier for me from Groq, Gemini "
+                                      "and OpenRouter", "message_id": 1})
+            await asyncio.sleep(0.4)
+            assert app.store.running_tasks(), "the task should be running"
+            await app.handle({"text": "only those three, not the others",
+                              "message_id": 2})
+            for _ in range(300):
+                rows = app.store.tasks()
+                if rows and all(r["status"] in ("done", "failed")
+                                for r in rows):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.8)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=60))
+    try:
+        texts = [b for k, b in app.tg.sent if k == "text"]
+        assert not any("usable answer" in t for t in texts), texts
+        assert any("Groq" in t for t in texts), texts
+    finally:
+        srv.stop()
+
+
+def test_a_done_report_is_not_called_unfinished(tmp_path):
+    """REG-704 (dogfood 12-12): the delivered payload read "Pick Groq:
+    fastest free tier. STATUS: DONE (Part of this is unfinished.)" - one
+    message telling him the run is done and unfinished at once. The worker
+    declared DONE; the nudge that followed it declared nothing, and the note
+    was appended from the nudge's missing status rather than from the status
+    the restored report carries."""
+    app, srv = make_app(tmp_path, _status_script(
+        ["Pick Groq: fastest free tier. STATUS: DONE", "?"]))
+    rows = run(asyncio.wait_for(_run_worker_turn(app), timeout=60))
+    srv.stop()
+    assert rows[0]["status"] == "done"
+    assert "unfinished" not in rows[0]["result"], rows[0]["result"]
+    assert "STATUS:" not in rows[0]["result"], rows[0]["result"]
+    assert "Pick Groq" in rows[0]["result"], rows[0]["result"]
+def test_a_late_reply_marker_never_goes_out_alone(tmp_path):
+    """REG-702 (dogfood 12-12, steering task): he asked for a comparison,
+    then steered it while it ran. The messages he received were the
+    milestone, his steering ack, the milestone closed out, and then
+    "This answers your earlier message." on its own - the marker that
+    belongs above a late answer, sent with no answer under it, because the
+    turn's own reply was empty. A sentence about our plumbing stood where
+    his answer should have been.
+
+    The marker is only ever a preface: with nothing to preface it does not
+    go out."""
+    app, srv = make_app(tmp_path, [])
+    try:
+        app._last_answered_mid = 2          # a later message was answered
+        assert app._late_reply_marked("", 1) == ""
+        # and with an answer under it, the marker still does its job
+        out = app._late_reply_marked("Pick Groq.", 1)
+        assert out.startswith("This answers your earlier message"), out
+        assert out.endswith("Pick Groq."), out
+    finally:
+        srv.stop()
+
+
+def test_one_reaction_per_message_and_a_failure_goes_in_words(tmp_path):
+    """REG-705 (main's ruling, 12-12): "the tap is fixed, tell my landlord"
+    is good news with a request attached, so the celebration is the right
+    reaction and it doubles as the receipt for the request. Three reactions
+    landed on that one message - the win, then a 👀 for the work, then a 😢
+    for the blocked run - and a second emoji on the same message reads as us
+    changing our mind about the first one.
+
+    One reaction per message, chosen for the meaning of what he said. When
+    the run attached to it later fails, the failure goes in words and adds
+    no reaction."""
+    script = {"front": [
+        {"tool_calls": [("delegate_task", {"title": "call the landlord",
+          "brief": "call the landlord and say the tap is fixed"})]},
+        {"content": ""}],
+      "worker": [
+        {"content": "I have no phone or calling tool, so nothing was dialled. "
+                    "STATUS: BLOCKED"}]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        _dogfood_drive(app, "call my landlord and tell him the tap is fixed")
+        emojis = [e for m, e in app.tg.reacts if m == 1]
+        assert len(emojis) == 1, emojis
+        assert emojis[0] == "🎉", emojis       # the meaning of what he said
+        # the failure is carried in words, on its own message
+        texts = [b for k, b in app.tg.sent if k == "text"]
+        assert any("nothing was dialled" in t for t in texts), texts
+    finally:
+        srv.stop()

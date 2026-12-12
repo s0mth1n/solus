@@ -6944,9 +6944,21 @@ class Solus:
         reacted = getattr(self, "_reacted_ids", None)
         if reacted is None:
             reacted = self._reacted_ids = set()
+        _already = message_id in reacted
         reacted.add(message_id)
         if group is reacts.FAILED and not failure:
             self.trace("failure_react_refused", message_id=message_id)
+            return
+        if _already and (group is reacts.FAILED
+                         or group in (reacts.SEEN, reacts.WRITING)):
+            # ONE reaction per message, chosen for the meaning of what he
+            # said, and it doubles as the receipt (main 12-12, REG-705).
+            # "the tap is fixed, tell my landlord" is good news with a
+            # request attached: the celebration stands, a work marker does
+            # not stack on it, and the run's later failure goes in words
+            # rather than as a second emoji that reads as a change of mind.
+            self.trace("react_stacked_refused", message_id=message_id,
+                       group=str(group[:1]))
             return
         recent = getattr(self, "_recent_reacts", [])
         emoji = reacts.pick(group, recent)
@@ -11111,6 +11123,11 @@ class Solus:
         except Exception:
             txt = ""
         txt = txt[:70].rstrip()
+        if not (reply or "").strip():
+            # a marker with no answer under it is a sentence about our
+            # plumbing where his answer belongs: it only ever prefaces
+            # something (dogfood 12-12, REG-702)
+            return reply
         line = ("This answers your earlier message"
                 + (f' about "{txt}"' if txt else "") + ".")
         self.trace("late_reply_marked", msg=reply_to, last=last)
@@ -12155,6 +12172,11 @@ class Solus:
                 # a lone "?" is not an answer (dogfood 12-09: silence)
                 self.trace("void_reply_dropped", text=reply[:20])
                 reply = ""
+            _in_flight = False
+            try:
+                _in_flight = bool(self.store.running_tasks())
+            except Exception:          # noqa: BLE001 - never lose a reply
+                _in_flight = False
             if not reply and not delegated and reply_to \
                     and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
@@ -12162,9 +12184,15 @@ class Solus:
                     and not getattr(self, "_dup_silence", False) \
                     and not getattr(self, "_reminder_acked", False):
                 # never silent: an empty or void completion always gets
-                # one honest line (dogfood 12-09: a bare "?" got nothing)
-                self.trace("last_resort_line", msg=reply_to)
-                reply = ("I didn't get a usable answer out of that one. "
+                # one honest line (dogfood 12-09: a bare "?" got nothing).
+                # It may not claim a failure while work is in flight: the
+                # follow-up turn whose own reply was void said "I didn't get
+                # a usable answer" at the moment the task it followed was
+                # about to answer (dogfood 12-12, REG-703)
+                self.trace("last_resort_line", msg=reply_to,
+                           in_flight=_in_flight)
+                reply = ("Still working on that one." if _in_flight else
+                         "I didn't get a usable answer out of that one. "
                          "Say it once more and I'll run it.")
             if reply:
                 self.store.add_message(CHAT_SESSION, "assistant", reply)
@@ -16268,8 +16296,16 @@ class Solus:
                                     len((text or "").strip()) <= \
                                     len(first_report.strip()):
                                 # a weak nudge reply never replaces the
-                                # longer report it was asked to fix
+                                # longer report it was asked to fix, and the
+                                # restored report carries its OWN status:
+                                # reading the nudge's silence instead put
+                                # "(Part of this is unfinished.)" on a report
+                                # that said STATUS: DONE (dogfood 12-12,
+                                # REG-704)
                                 text = first_report
+                                _d, _t = _split_status(first_report)
+                                if _d:
+                                    declared, text = _d, _t
                         if declared in ("done", "partial") \
                                 and _BLOCKED_WORD.search(text or "") \
                                 and _access_label_from(text or ""):
@@ -21314,6 +21350,14 @@ def _split_status(text: str) -> tuple[str | None, str]:
     a DONE whose own note admits unfinished work counts as PARTIAL."""
     m = re.search(r"(?im)^\s*STATUS:\s*(DONE|PARTIAL|BLOCKED)\b([^\n]*)$",
                   text or "")
+    if not m:
+        # the protocol asks for the status on its own line; a report that
+        # types it inline at the end of its last sentence still carries the
+        # run's verdict, and leaving it unrecognised shipped "STATUS: DONE"
+        # to the owner while the note path called that same report
+        # unfinished (dogfood 12-12, REG-704)
+        m = re.search(r"(?i)\s*\bSTATUS:\s*(DONE|PARTIAL|BLOCKED)"
+                      r"([^\n]*?)\s*[.!]?\s*$", text or "")
     if not m:
         return None, text
     declared = m.group(1).lower()

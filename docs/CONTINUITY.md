@@ -482,3 +482,58 @@ line read "Check the free tier rate limits for three LLM provider,
 researching" about an ask that said "providers" (REG-700). Main's words: if a
 synthesized title cannot be shown whole, show the ask's own words rather than
 a fragment of ours.
+
+## The gate lesson: pin the feed, not the entry count
+
+A test that counted `app.tg.sent` entries pinned the wrong thing. When the
+progress line began being closed out by an edit, the count went from four to
+five and the test failed - but an edit of a message he already has is not a
+new bubble in his feed, so the number moved for a reason that never reaches
+him. Bumping 4 to 5 would have pinned the wrong thing, and it would keep
+moving.
+
+The shape that holds: at most four NEW messages, counted as entries that are
+not edits, plus the close-out asserted as its own edit ending in the state the
+run reached. And prove the pin by mutation, because the first shape of that
+assertion - "an edit exists" - passed with the close-out removed: the PDF
+milestone edit alone satisfied it. Main's verifier repeated the mutation in a
+separate worktree (early return as the first statement of `_milestone_close`)
+and it went red on exactly the close-out assertion, then green again once
+reverted.
+
+## The class rule, earned
+
+Any sentence or signal he sees about his request must be grounded in his
+words and in what the run actually did. Where it cannot be, it stays silent:
+it does not compose something plausible out of our own brief, and it does not
+report an outcome the run did not reach. Silence is a worse experience than a
+good answer and a much better one than a confident wrong one (main, 12-12).
+
+Both halves are in tonight's seven. Six are a signal that did not read his
+words: a gate that called a correct answer off-topic because it read our own
+rule as his subject (REG-695); subject matching that counted a product name
+out of our instruction block as his (REG-697); a missing file described as a
+permission denial (REG-696); a progress line that outlived its run (REG-699);
+a synthesized title cut mid-phrase standing where his ask belongs (REG-700);
+an ack promising a result we cannot guarantee (REG-701). The seventh is a
+signal that was not true about what the run did: a done mark on a run that
+answered nothing (REG-698), which reads his words nowhere because it is a
+reaction and not a sentence - the rule has to cover it anyway, since he sees
+it before he reads anything.
+
+## One reaction per message, and it is the meaning of what he said
+
+Main's ruling, 2026-12-12. A message gets one reaction, chosen for the human
+meaning of what he said, and it doubles as the receipt that we picked it up.
+When the run attached to that message later fails, the failure goes in words
+and adds no reaction: a second emoji on the same message reads as us changing
+our mind about the first one.
+
+"the tap is fixed, tell my landlord" is good news with a request attached, so
+the celebration is right and it is also the receipt for the request. Before
+the rule, three landed on that one message - the win, a 👀 for the work, then
+a 😢 for the blocked run (REG-705). A work marker no longer stacks on a
+reaction already there, and a failure never adds one. This also settles the
+done mark on a run that answered nothing (REG-698): a done mark is a reaction,
+there is only ever one, so it cannot contradict itself - a run that found
+nothing leaves the meaning reaction standing and says the rest in words.
