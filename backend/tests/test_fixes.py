@@ -4701,16 +4701,64 @@ def test_progress_message_edited_at_milestones(tmp_path):
     srv.stop()
 
 
-def test_no_progress_message_without_milestones(tmp_path):
+def test_a_fast_task_costs_one_message(tmp_path):
+    """The first side of the receipt rule (main 12-13, gate fail on
+    9ca5e55): a task that is about to answer must not announce itself. He
+    has said plainly that he does not want to be shown work in progress, and
+    a receipt five seconds before the answer is that, plus a second message.
+
+    No receipt, and the answer appears exactly once."""
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "sum", "brief": "add two numbers"})]},
                         {"content": "On it."}],
               "worker": [{"content": "STATUS: DONE\n"
                                      "Plain answer: four."}]}
     app, srv = make_app(tmp_path, script)
-    _drive(app)
-    assert not any("researching" in b or "writing the PDF" in b
-                   for k, b in app.tg.sent)
+    _drive(app, text="what is two plus two")
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert not any("researching" in t for t in texts), texts
+    assert sum(1 for t in texts if "four" in t) == 1, texts
+    srv.stop()
+
+
+def test_the_receipt_threshold_is_30_seconds():
+    """A chosen number, pinned so it is not quietly lowered again (main
+    12-13). At 20 s the band where a receipt is followed straight away by
+    its answer was wide enough to matter; the answer is never folded into an
+    edit of the receipt, because an edit may not notify him at all and an
+    answer he can miss has not arrived. So the threshold goes up and the
+    remaining two-message case is accepted as both messages being true."""
+    import solus.agent as A
+    assert A._PROGRESS_RECEIPT_S >= 30.0, A._PROGRESS_RECEIPT_S
+
+
+def test_a_slow_task_gets_a_receipt_then_its_answer(tmp_path, monkeypatch):
+    """The second side: a task that runs long does announce itself, because
+    silence for that long reads as a stall, and the receipt plus the answer
+    is two messages that are both earned.
+
+    The receipt is NOT edited to a state word when the answer lands: the
+    answer is what resolves it, and "<name> - done." on top of the answer
+    was the extra message the gate caught (main 12-13). The threshold is
+    lowered here rather than the task slowed, so the test never depends on
+    how long anything really takes."""
+    import solus.agent as A
+    monkeypatch.setattr(A, "_PROGRESS_RECEIPT_S", 0.2)
+    script = {"front": [{"tool_calls": [("delegate_task", {
+                  "title": "sum", "brief": "add two numbers slowly"})]},
+                        {"content": "On it."}],
+              "worker": [{"delay": 1.5, "content": "working"},
+                         {"content": "STATUS: DONE\n"
+                                     "Plain answer: four."}]}
+    app, srv = make_app(tmp_path, script)
+    _drive(app, text="what is two plus two slowly")
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    receipts = [t for t in texts if "researching" in t]
+    assert len(receipts) == 1, texts
+    assert receipts[0].endswith(", researching"), receipts[0]
+    assert sum(1 for t in texts if "four" in t) == 1, texts
+    assert not any(k == "edit" and str(b).endswith(" - done.")
+                   for k, b in app.tg.sent), app.tg.sent
     srv.stop()
 
 
@@ -6399,7 +6447,11 @@ def test_a_two_worker_ask_delivers_once(tmp_path):
     assert len(tasks) == 2 and all(t["status"] == "done" for t in tasks), \
         tasks                              # both workers finished
     delivered = [b for k, b in app.tg.sent if k == "text"]
-    assert len(delivered) == 1, delivered  # and the ask spoke once
+    # ONE message for the ask, total - not "one answer once the status lines
+    # are filtered out". The looser form stopped constraining the thing that
+    # broke: 9ca5e55 gave a fast task a receipt and then its answer, and the
+    # filtered count still read 1 (main 12-13, gate fail).
+    assert len(delivered) == 1, delivered
 
 
 def test_an_answer_never_states_a_number_its_own_document_lacks():
@@ -21560,5 +21612,90 @@ def test_a_real_value_change_still_supersedes(tmp_path):
         row = app.store.db.execute(
             "SELECT text FROM memory WHERE superseded_by IS NULL").fetchone()
         assert "8pm" in row["text"], row["text"]
+    finally:
+        srv.stop()
+
+
+def test_every_task_in_a_batch_gets_its_own_progress_line(tmp_path,
+                                                           monkeypatch):
+    """REG-709 (parity gap list 12-13): three asks sent together ran in
+    parallel, but only the research-shaped ones showed a progress line -
+    measured 2 of 3 for research asks and 0 of 3 for the rest, because the
+    start line fired only on _RESEARCH_ASK. He sees one line of progress and
+    then silence for work that is running fine, which is what makes him ask
+    whether anything is happening.
+
+    Three lines, three DIFFERENT tasks named - not one line repeated."""
+    # the receipt fires on a task that outlives the threshold, so the
+    # threshold is lowered here instead of making the work slow (main 12-13)
+    import solus.agent as A
+    monkeypatch.setattr(A, "_PROGRESS_RECEIPT_S", 0.5)
+    asks = ["compare three free LLM tiers and pick one",
+            "write me a shopping list file for the weekend",
+            "summarise the notes I sent into three lines"]
+    front = []
+    for i in range(3):
+        front.append({"tool_calls": [("delegate_task",
+                      {"title": f"task {i}", "brief": f"do job {i}"})]})
+        front.append({"content": ""})
+    worker = []
+    for i in range(3):
+        for _ in range(3):
+            worker.append({"delay": 1.2,
+                           "content": f"job {i} done. STATUS: DONE"})
+    app, srv = make_app(tmp_path, {"front": front, "worker": worker})
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            for i, a in enumerate(asks):
+                await app.handle({"text": a, "message_id": i + 1})
+                await asyncio.sleep(0.05)
+            for _ in range(400):
+                rows = app.store.tasks()
+                if rows and all(r["status"] in ("done", "failed")
+                                for r in rows):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(1.0)
+        finally:
+            delivery.cancel()
+    run(asyncio.wait_for(go(), timeout=90))
+    try:
+        lines = [b for k, b in app.tg.sent
+                 if k == "text" and str(b).endswith(", researching")]
+        assert len(lines) == 3, lines
+        names = {str(b).rsplit(", researching", 1)[0] for b in lines}
+        assert len(names) == 3, names
+        for a in asks:
+            assert any(a[:20] in n for n in names), (a, names)
+    finally:
+        srv.stop()
+
+
+def test_the_wide_id_noun_list_is_a_deliberate_trade(tmp_path):
+    """REG-708 follow-up, main's ruling 12-13: keep the noun list WIDE.
+
+    A real correction that leaves the old value live is recoverable - the
+    newer value ranks first and the stale row sits below it. A numbered
+    series destroyed on write is not recoverable, because those rows never
+    exist. So "the api version is 2" then "the api version is 3" leaves BOTH
+    rows live, with 3 ranked first.
+
+    This asserts the current behaviour on purpose. It is a chosen trade, not
+    an oversight, and narrowing the list to a handful of nouns would re-break
+    the fixture that found REG-708."""
+    app, srv = make_app(tmp_path, [])
+    try:
+        app.store.remember("fact", "the api version is 2", source="chat",
+                           trust="owner")
+        app.store.remember("fact", "the api version is 3", source="chat",
+                           trust="owner")
+        live = app.store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL "
+            "ORDER BY id").fetchall()
+        assert len(live) == 2, [r["text"] for r in live]
+        hits = app.store.recall("api version")
+        assert "version is 3" in hits[0], hits[:2]
     finally:
         srv.stop()

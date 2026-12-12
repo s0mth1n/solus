@@ -597,3 +597,57 @@ early, the next one reads the same output and the same exit status instead of
 restarting the work. Never run a job this long in the foreground, and never
 conclude from a dead run that the job failed. The QA's release build is the
 same pattern.
+
+## A correction phrased with a noun keeps both rows, on purpose
+
+The write path retires an older row when a new fact changes its value. The
+guard that decides "this word is a value, not an identifier" reads the word
+before the number: `invoice 7`, `flight 521`, `ticket 12A`, `seat 14C`,
+`ref 88`, `serial 4`, and also `day 3`, `page 12`, `version 2`. That list is
+deliberately wide, and it is a chosen trade, not an oversight.
+
+The trade: a real correction that keeps the old row live is recoverable - the
+new value ranks first in recall and the stale row sits below it, where he can
+see both and say which one is right. A numbered series being destroyed on
+write is not recoverable, because those rows never exist. Storing "project
+alpha milestone N ships on day N" for N in 0..24 kept exactly one row before
+REG-708; it now keeps 25, and `recall('milestone 3')` returns its own row.
+
+So `test_the_wide_id_noun_list_is_a_deliberate_trade` asserts that "the api
+version is 2" then "the api version is 3" leaves BOTH rows live with 3 ranked
+first. It pins current behaviour on purpose. Narrowing the list to a handful
+of nouns turns it red, which is the point: the day and page cases are the
+ones that cost him a fact, and they are in the list for that reason.
+
+## A task announces itself only once silence would read as a stall
+
+Three asks sent in quick succession ran in parallel while one of them showed a
+progress line: he saw a single line and then silence for work that was running
+fine (REG-709, parity gap 2). The start line was conditional on the ask
+looking like research, and it is not any more.
+
+The first fix for that was wrong, and the gate caught it: the line was sent at
+the start of every task, so a task that answered in five seconds cost TWO
+messages - a receipt, then the answer - and a receipt is the thing he has told
+me plainly not to show him. 9ca5e55 also edited the line to "<name> - done."
+when the answer landed, which is a state word rather than the outcome and was
+a third change to one task's message.
+
+The rule is two-sided and both sides are tested:
+
+  fast task   no receipt at all, one message (the answer).
+  slow task   a receipt when the task outlives the threshold, and the answer
+              may still arrive as its own message - two messages, both
+              earned, because the first said the work was still alive.
+
+The threshold is `_PROGRESS_RECEIPT_S`, 30 seconds: long enough that silence
+would read as a stall, short enough that a real research task is not left
+unannounced, and wide enough that the band where a receipt is followed
+straight away by its answer stays narrow. The answer is never folded into an
+edit of the receipt: an edit may not notify him at all, so an answer that
+exists only as a change to a message he has already read is an answer he can
+miss, and notifying him matters more than the message count. It is lowered in tests rather than the work slowed, so no test
+depends on how long anything really takes. A run that delivers an answer does
+not close the receipt, because the answer is what resolves it; a run that
+leaves no answer still does, so "researching" never outlives the work
+(REG-699).

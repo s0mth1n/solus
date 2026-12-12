@@ -3888,10 +3888,26 @@ class Solus:
         # it (main 12-12, REG-699)
         try:
             if isinstance(res, dict):
+                _tid = res.get("task_id")
+                # an answer is ready: the receipt timer must not fire now,
+                # even if the task outlived the threshold (main 12-13)
+                try:
+                    if _tid:
+                        self.store.kv_set(f"task_live:{_tid}", "")
+                except Exception:
+                    pass
                 _txt = str(res.get("text") or "")
                 _state = ("no answer" if _no_answer_line(_txt)
                           else "done" if res.get("ok") else "stopped")
-                await self._milestone_close(res.get("task_id"), _state)
+                # A run that delivers an answer does NOT close the receipt:
+                # the answer is what resolves it, and editing it to
+                # "<name> - done." gave one task a second state word on top
+                # of its answer, which is the noise the gate caught on
+                # 9ca5e55 (main 12-13). A run that leaves no answer still
+                # closes it, so "researching" never outlives the work
+                # (REG-699).
+                if _state != "done":
+                    await self._milestone_close(_tid, _state)
         except Exception as e:  # noqa: BLE001
             self.trace("milestone_close_error", err=str(e)[:120])
         try:
@@ -16024,15 +16040,42 @@ class Solus:
             first_report: str | None = None
             phone_failed = 0
             progress_id: int | None = None   # Q: one edited progress msg
-            if _RESEARCH_ASK.search(f"{title} {brief}"):
-                # latency: a research ask shows its milestone within a
-                # few seconds, not after the first model and tool round
-                # trip (the worker's first call is the slow one)
+            # EVERY delegated task announces itself once it has run long
+            # enough that silence would read as a stall - not at the start,
+            # and not only the research-shaped ones. Three asks sent in
+            # quick succession ran in parallel while one of them showed
+            # progress, so he saw a single line and then silence for work
+            # that was running fine (parity gap list 12-13, REG-709). But a
+            # receipt for a task that answers in five seconds is noise, and
+            # one task cost TWO messages: the receipt, then the answer
+            # (main 12-13, gate fail on 9ca5e55). So the receipt is armed
+            # here and fires only if the run is still going after
+            # _PROGRESS_RECEIPT_S; _deliver clears the marker the moment an
+            # answer is ready, and a fast task therefore sends nothing.
+            try:
+                if task_id:
+                    self.store.kv_set(f"task_live:{task_id}", "1")
+            except Exception:
+                pass
+            _receipt = None
+            if task_id:
+                async def _receipt_later(tid=task_id, t=title):
+                    await asyncio.sleep(_PROGRESS_RECEIPT_S)
+                    try:
+                        if str(self.store.kv_get(
+                                f"task_live:{tid}") or "") != "1":
+                            return
+                    except Exception:
+                        return
+                    try:
+                        await self._milestone("web_search", t, None,
+                                              task_id=tid)
+                    except Exception:   # noqa: BLE001 - a receipt is optional
+                        pass
                 try:
-                    progress_id = await self._milestone(
-                        "web_search", title, None, task_id=task_id)
+                    _receipt = asyncio.ensure_future(_receipt_later())
                 except Exception:
-                    progress_id = None
+                    _receipt = None
             force_reason = None          # set -> tool-free final report
             steps = 0
             last_compact = -99
@@ -17057,9 +17100,45 @@ class Solus:
             return mid
         if fname in ("web_search", "web_fetch"):
             line = f"{self._milestone_name(task_id, title)}, researching"
+            # the same line is announced once, even when two workers carry
+            # the same ask: two identical "researching" lines for one
+            # message is the noise this rule exists to remove, not add
+            # (parity gap list 12-13, REG-709)
+            # KEYED ON THE TASK, NOT ON THE LINE ALONE (main 12-13, gate
+            # fail on 2617b92): with the text as the whole key, a second,
+            # different task whose line happened to read the same got the
+            # first task's message id back and sent nothing, so a real
+            # message was suppressed. Two jobs that happen to be titled
+            # alike are two things he asked for. With the task id in the
+            # key this guard now covers exactly what the dedupe below
+            # covers, and it is kept because it runs before anything is
+            # claimed.
+            _lk = (f"milestone_line:{key}:"
+                   + str(abs(hash(line)) % (10 ** 12)))
+            try:
+                _seen_mid = self.store.kv_get(_lk)
+            except Exception:          # noqa: BLE001
+                _seen_mid = ""
+            if _seen_mid:
+                try:
+                    return int(_seen_mid)
+                except (TypeError, ValueError):
+                    return progress_id
+            try:
+                self.store.kv_set(_lk, "pending")
+            except Exception:          # noqa: BLE001
+                pass
             if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
-                return progress_id
+                # the line already exists, so a later milestone edits THAT
+                # message instead of sending a second one: with the start
+                # receipt armed on a timer the id lives in the store, not in
+                # this frame (main 12-13, two messages for one task)
+                try:
+                    mid = self.store.kv_get(f"milestone_mid:{task_id}")
+                    return int(mid) if mid else progress_id
+                except (TypeError, ValueError):
+                    return progress_id
             if progress_id is None:
                 _say(line)          # claimed before it is sent, as above
                 try:
@@ -17067,6 +17146,10 @@ class Solus:
                     if task_id:
                         self.store.kv_set(f"milestone_mid:{task_id}",
                                           str(mid))
+                    try:
+                        self.store.kv_set(_lk, str(mid))
+                    except Exception:      # noqa: BLE001
+                        pass
                 except Exception:
                     sent.pop(key, None)
                     try:
@@ -18579,6 +18662,20 @@ def _fresh_done(r) -> bool:
 # started a task must not send it a second time.
 _MILESTONE_LINE = re.compile(r"^\s*[^\n]{3,140},\s*(?:researching|"
                              r"writing the pdf)\W*$", re.I)
+
+# A task that answers quickly must cost ONE message: a receipt for a 5-second
+# task is noise, and he has said plainly that he does not want to be shown
+# work in progress (main 12-13). So the start line is not sent at the start -
+# it is sent only if the task is still running after this long, which is the
+# point where silence starts to read as a stall. Measured: the verifier's
+# three-task batch finished in 5.6 s, so it gets no receipt at all.
+#
+# 30 s, not 20 (main 12-13): the band where a receipt is followed quickly by
+# its answer has to be narrow enough that it rarely happens, and the answer
+# must arrive as its own message. An answer folded into an edit of a message
+# he has already read can be missed entirely, which is worse than two
+# messages: both of these notify him and both are true.
+_PROGRESS_RECEIPT_S = 30.0
 
 
 # The whole reply is a start announcement and nothing else: "I've started a
