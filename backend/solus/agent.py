@@ -7407,9 +7407,20 @@ class Solus:
             self._looked = len(items)
             # an exact filename beats every other signal and every other
             # candidate, gone or not: the file he named, under its own name
+            # A NAME IS NOT A PATH (main 12-12): "change the heading of
+            # /home/sandbox/cap/nowhere/final.txt" is not the delivered
+            # final.txt, and matching on the basename let the route open with
+            # "Changing final.txt now" for a file it had never looked at. A
+            # bare name still matches by name; an absolute path has to be the
+            # file itself.
+            _abs = {os.path.realpath(p) for p in re.findall(
+                r"(/[^\s'\"|;&<>()]+)", text)}
             for it in items:
                 if it["side"] != "inline" and os.path.basename(
                         it["path"]).lower() in named:
+                    if _abs and os.path.realpath(
+                            str(it["path"])) not in _abs:
+                        continue
                     return self._picked(it, cue, "named the file exactly")
         # a creation ask ("make me a one page pdf notice about ...") names
         # something new; with no pronoun, no "again" and no filename the
@@ -7429,7 +7440,12 @@ class Solus:
             if named:
                 if it["side"] != "inline" and all(n in hay for n in named):
                     # a filename named outright beats every other signal:
-                    # the ask names the file it means (main 12-10)
+                    # the ask names the file it means (main 12-10) - but a
+                    # NAME IS NOT A PATH: when the ask gives an absolute path,
+                    # the item has to be that path (main 12-12)
+                    if _abs and os.path.realpath(
+                            str(it["path"])) not in _abs:
+                        continue
                     return self._picked(it, cue, "named the file")
                 continue
             # one distinctive word shared with the artefact is the
@@ -7474,8 +7490,16 @@ class Solus:
                 if any(difflib.SequenceMatcher(None, n, base).ratio() >= 0.7
                        for n in named):
                     near.append(it)
+            # NAME THE PATH HE GAVE, not just its basename (main 12-12): an
+            # ask that names /home/sandbox/cap/nowhere/final.txt is answered
+            # with that path, so the "both forms" rule holds here too.
+            _want = named[0]
+            for _p in re.findall(r"(/[^\s'\"|;&<>()]+)", text):
+                if os.path.basename(_p).lower() == _want:
+                    _want = _p
+                    break
             return {"kind": "missing", "row": None, "path": "", "cue": cue,
-                    "side": "none", "missing": named[0],
+                    "side": "none", "missing": _want,
                     "why": "named a file that is not in the list"
                            + (", near miss offered" if near else ""),
                     "candidates": [{"row": c["row"], "path": c["path"],

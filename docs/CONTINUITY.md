@@ -386,3 +386,23 @@ So the boundary is the sandbox, not the scan. The cloud profile must run with
 no-sandbox mode is a development mode only. With bwrap absent, the guardrail
 still refuses the shapes in this document, and it does not make an
 unsandboxed instance safe.
+
+## Suite runs on a box at its process ceiling (2026-12-12)
+
+Three tests in `tests/test_core.py` do not run on a box whose pids cgroup is
+full: `test_chat_stays_free_while_worker_runs`, `test_tool_output_redacted`
+and the stop test beside them. They spawn processes, and a full pids cgroup
+makes every clone return EAGAIN - the sandbox then reports
+`bwrap: Creating new namespace failed: Resource temporarily unavailable`.
+
+Measured on this box: 571 unreaped zombie processes, almost all `<defunct>`
+bwrap reparented to a pid 1 that does not reap, with `pids.current` at the
+`pids.max` ceiling. `max_user_namespaces` was 3854 with 221 user namespaces in
+use, so namespaces were not the limit; PIDs were. `bwrap --ro-bind / / true`
+succeeded on its own, which is why only the process-spawning tests failed.
+`/sys/fs/cgroup/pids.max` was not writable from this user, so the box could
+not clear itself.
+
+Those three are NOT RUN on such a box - not skipped, not passed. The state is
+recorded here and in the publish note for the commit that carries this
+paragraph, and the fix is a fresh box rather than a test change.

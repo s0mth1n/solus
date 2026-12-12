@@ -21070,3 +21070,61 @@ def test_a_no_change_outcome_never_carries_a_worker_claim_that_it_saved_one(
     assert "saved it" not in text, text
     assert "I added a note" not in text, text
     assert "could not be made" in text, text
+
+
+def test_an_absolute_path_that_is_not_the_delivery_never_opens_with_the_copy_line(
+        tmp_path):
+    """main 12-12, the narration probe: one delivery out/w9/final.txt, and the
+    ask "change the heading of /home/sandbox/cap/nowhere/final.txt to URGENT"
+    - a path that does not exist. He read "Changing final.txt now. It keeps
+    the same name." and the worker was briefed to change the DELIVERED file.
+    A name is not a path: two branches of _edit_target matched on the
+    basename, so an absolute path with a delivery's name was taken as that
+    delivery."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    f = tmp_path / "out" / "w9" / "final.txt"
+    f.parent.mkdir(parents=True)
+    f.write_text("status")
+    tid = app.store.task_create("Something", "something", origin_msg=1)
+    app.store.task_finish(tid, "done", "in final.txt", [str(f)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return tid + 1
+
+    app.delegate = fake_delegate
+    app._last_user_ts = lambda text: (None, "none")
+    run(app.handle({"text": "change the heading of "
+                            "/home/sandbox/cap/nowhere/final.txt to URGENT",
+                    "message_id": 11}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "Changing" not in texts, texts
+    assert "keeps the same name" not in texts, texts
+
+
+def test_a_missing_answer_names_the_path_he_gave_not_just_its_basename(
+        tmp_path):
+    """main 12-12, the wording head: when the ask gives an absolute path and
+    nothing matches, the answer names that path. "I don't have a file called
+    final.txt" loses the location; both forms is the rule we already hold
+    refusals to."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    f = tmp_path / "out" / "w9" / "final.txt"
+    f.parent.mkdir(parents=True)
+    f.write_text("status")
+    tid = app.store.task_create("Something", "something", origin_msg=1)
+    app.store.task_finish(tid, "done", "in final.txt", [str(f)])
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        return tid + 1
+
+    app.delegate = fake_delegate
+    app._last_user_ts = lambda text: (None, "none")
+    run(app.handle({"text": "change the heading of "
+                            "/home/sandbox/cap/nowhere/final.txt to URGENT",
+                    "message_id": 11}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "/home/sandbox/cap/nowhere/final.txt" in texts, texts
