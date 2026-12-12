@@ -738,3 +738,26 @@ def test_resume_survives_an_open_write(tmp_path):
     out = st.resume_session("chat-9")
     assert out and out["resumed"]["id"] == "chat-9"
     assert len(st.history(CHAT_SESSION, 10)) == 2
+
+
+def test_the_host_provider_keys_are_not_in_any_tests_world(tmp_path, monkeypatch):
+    """verifier 12-12: test_http_models_and_commands expected 4 models and got
+    6 in file order, one of them "key-nvidia" with an empty model, because
+    sync_catalog() adds a provider for every provider key the ENVIRONMENT
+    holds. It passed alone and failed in file order: the difference was the
+    machine, not the code. The autouse fixture removes those keys for every
+    test, so no test's world includes the host's.
+
+    The second half keeps the mechanism honest: with a key set inside a test,
+    the extra provider really is created, so the fixture is what stops it
+    rather than the feature being dead."""
+    import os
+    from solus import providerenv as pe
+    leaked = [k for k in pe.ENDPOINTS if os.environ.get(k)]
+    assert not leaked, "the host's provider keys reached a test: " + str(leaked)
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test-value")
+    a = mk_agent(tmp_path, PROVS)
+    a.sync_catalog()
+    names = [p.name for p in a.llm.cfg.providers]
+    assert any(n.startswith("key-") for n in names), names

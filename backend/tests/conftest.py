@@ -49,6 +49,27 @@ def _no_inherited_context():
 
 
 @_pytest.fixture(autouse=True)
+def _no_host_provider_keys(monkeypatch):
+    """The machine's provider keys are not part of any test's world.
+
+    sync_catalog() adds a "key-<slug>" provider for every provider key the
+    environment holds, so on a box with NVIDIA_API_KEY set /v1/models came
+    back with 6 entries where the test expects 4 - including "key-nvidia" with
+    an empty model. It passed alone and failed in file order, and the
+    difference was the machine rather than the code (verifier 12-12).
+
+    A test that wants a key sets it itself; nothing inherits the host's.
+    """
+    try:
+        from solus import providerenv as _pe
+        keys = list(_pe.ENDPOINTS)
+    except Exception:            # noqa: BLE001
+        keys = []
+    for k in keys:
+        monkeypatch.delenv(k, raising=False)
+
+
+@_pytest.fixture(autouse=True)
 def _restore_tool_impls():
     """Some tests stub tools._IMPLS entries; never let that leak."""
     from solus import tools as _t
