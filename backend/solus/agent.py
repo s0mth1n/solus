@@ -9111,7 +9111,98 @@ class Solus:
                 self._forced_verb = None
         return await self._plain_command_inner(text, item)
 
+    async def _workspace_ask(self, text: str, item: dict) -> bool:
+        """E1+E2 (main 12-12): his Solus folder is a REAL folder on his
+        device, not an entry in an inventory. He asked "Delete the file
+        /storage/emulated/0/Solus/test-note.txt" and was told "I don't have a
+        file called test-note.txt. I looked through the 2 files I have
+        delivered ..." - the folder was never consulted - and "What's in my
+        Solus folder?" listed the delivery and output folders instead of the
+        one real file inside it.
+
+        So: a listing ask is answered from the folder itself, and any other
+        ask that names it goes to the shell path, which is the only lane that
+        can touch it. Neither is answered from the inventory.
+        """
+        from . import shellrun
+        if not isinstance(text, str):
+            return False
+        # WHICH FOLDER HE MEANS IS DECIDED BEFORE REACHABILITY (main 12-12).
+        # On a phone without storage access the folder is not ready, and the
+        # old order fell through to the inventory and told him "I don't have
+        # a file called test-note.txt" - blaming him for a file that exists,
+        # in the one case where the folder is the whole point.
+        _roots = (shellrun.workspace_root(), shellrun.WORKSPACE_DEFAULT,
+                  shellrun.WORKSPACE_MOUNT)
+        named = []
+        for _p in re.findall(r"(/[^\s'\"|;&<>()]+)", text):
+            try:
+                _rp = os.path.realpath(_p)
+            except OSError:
+                _rp = _p
+            if any(_rp == r or _rp.startswith(r + os.sep) for r in _roots):
+                named.append(_p)
+        says = re.search(r"(?i)\b(?:my |the )?solus folder\b", text)
+        if not says and not named:
+            return False
+        mid = item.get("message_id")
+        if not shellrun.workspace_ready():
+            # the folder he means is there, but we cannot reach it: say that
+            # and nothing else - no inventory, no listing, no delegation
+            out = ("I can't reach the Solus folder on your device yet, so I "
+                   "haven't touched it: it needs storage access before I can "
+                   "work in it. Nothing was run and nothing was changed.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="workspace_unreachable")
+            self.trace("workspace_unreachable_front", n=len(named))
+            return True
+        root = shellrun.workspace_root()
+        if re.match(r"(?i)^\s*(?:what(?:'s| is)? in|list|show me|what does .* "
+                    r"contain)", text) or (says and "?" in text
+                                           and len(text) < 60):
+            try:
+                entries = sorted(os.listdir(root))
+            except OSError:
+                entries = []
+            shown = [e for e in entries if not e.startswith(".")]
+            if shown:
+                out = ("In your Solus folder: " + ", ".join(shown[:20])
+                       + ("." if len(shown) <= 20 else ", and more."))
+            else:
+                out = "Your Solus folder is empty."
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="workspace_list")
+            self.trace("workspace_list", n=len(shown))
+            return True
+        target = named[0] if named else root
+        title = (_clean_title(text) or "Work in the Solus folder")
+        brief = ("The owner's own folder is " + root + ", mounted read-write "
+                 "at " + shellrun.WORKSPACE_MOUNT + ". Work on the real path "
+                 "with the shell. Request, in his words: " + text.strip())
+        try:
+            await self.delegate(title, brief, origin=mid)
+        except Exception as e:  # noqa: BLE001
+            self.trace("workspace_ask_delegate_failed", error=str(e)[:80])
+            out = ("I couldn't start that in your Solus folder just now, so "
+                   "nothing has been changed.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="workspace_ask_failed")
+            return True
+        self.store.add_message(CHAT_SESSION, "user", text)
+        await self._send_and_record(
+            "On it: " + os.path.basename(target) + " in your Solus folder.",
+            reply_to=mid, path="workspace_ask_started")
+        self.trace("workspace_ask", target=target[:120])
+        return True
+
     async def _plain_command_inner(self, text: str, item: dict) -> bool:
+        if await self._workspace_ask(text, item):
+            return True
         if isinstance(text, str) and _CLOCK_Q.match(text):
             # a clock question needs no model, no tool and no lock, so it
             # is answered now even while a long turn holds the front

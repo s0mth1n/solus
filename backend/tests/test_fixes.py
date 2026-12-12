@@ -20171,3 +20171,90 @@ def test_a_changed_file_that_comes_back_under_another_name_never_overwrites_his(
     texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     assert "did not come back as notes.md" in texts, texts
     assert "was not changed" in texts, texts
+
+
+def test_a_request_that_names_his_solus_folder_is_answered_from_the_folder(tmp_path, monkeypatch):
+    """E1+E2, live 12-12: "Delete the file /storage/emulated/0/Solus/
+    test-note.txt" -> "I don't have a file called test-note.txt. I looked
+    through the 2 files I have delivered or you have sent, and every task's
+    output folder" - the folder was never consulted - and "What's in my Solus
+    folder?" listed the delivery and output folders, while the folder held one
+    file. A request that names his folder goes to the shell path or is
+    answered from the folder itself, never from the inventory.
+    """
+    from solus import shellrun
+
+    root = tmp_path / "Solus"
+    root.mkdir()
+    (root / "test-note.txt").write_text("his")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 7
+
+    app.delegate = fake_delegate
+
+    # E2: the listing comes from the folder
+    run(app.handle({"text": "What's in my Solus folder?", "message_id": 3}))
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "test-note.txt" in texts, texts
+    assert "task's output folder" not in texts, texts
+    assert "delivered" not in texts.lower(), texts
+
+    # E1: naming a file in it is work on the real folder, not a miss
+    run(app.handle({"text": "Delete the file " + str(root / "test-note.txt"),
+                    "message_id": 4}))
+    srv.stop()
+    texts2 = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "I don't have a file called" not in texts2, texts2
+    assert calls, "nothing was started for a path in his folder"
+    _title, brief = calls[0]
+    assert str(root / "test-note.txt") in brief or str(root) in brief, brief
+
+
+def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames_a_missing_file(tmp_path, monkeypatch):
+    """main 12-12, the gap in E1+E2: with the folder unreachable - a phone
+    without storage access - "Delete /storage/emulated/0/Solus/test-note.txt"
+    still fell through to the inventory and told him "I don't have a file
+    called test-note.txt. I looked through the 2 files I have delivered".
+
+    With the folder unreachable, every phrasing that names it gets the
+    storage sentence, and none of them mentions a missing file.
+    """
+    blocked = tmp_path / "blocked" / "Solus"
+    (tmp_path / "blocked").write_text("not a directory")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
+
+    from solus import shellrun
+    assert shellrun.workspace_ready() is False
+
+    phrasings = [
+        "Delete the file /storage/emulated/0/Solus/test-note.txt",
+        "delete /storage/emulated/0/Solus/test-note.txt",
+        "rm /storage/emulated/0/Solus/test-note.txt",
+        "Delete the file test-note.txt in my Solus folder",
+        "What's in my Solus folder?",
+        "Please delete the folder /storage/emulated/0/Solus/scratch-out",
+    ]
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 7
+
+    app.delegate = fake_delegate
+    for i, text in enumerate(phrasings):
+        run(app.handle({"text": text, "message_id": 100 + i}))
+    srv.stop()
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert len(texts) >= len(phrasings), texts
+    for t in texts:
+        assert "storage access" in t, t
+        assert "I don't have a file called" not in t, t
+        assert "task's output folder" not in t, t
+    assert not calls, calls
