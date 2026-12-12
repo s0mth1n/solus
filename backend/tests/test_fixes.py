@@ -21040,3 +21040,33 @@ def test_a_real_tool_context_refuses_an_outside_path_and_shared_storage_still_wo
             continue
         raise AssertionError("the old gate let an outside path through: "
                              + str(got))
+def test_a_no_change_outcome_never_carries_a_worker_claim_that_it_saved_one(
+        tmp_path):
+    """Live 12-12: a worker's "I added a note about the requested deletion to
+    the file and saved it" was relayed under "Nothing has been changed" - two
+    contradictory claims in one breath, and the false one was the worker's.
+    The state sentence is the outcome; a sentence in which the worker says it
+    changed the file does not ride along."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    rec = {"src": str(tmp_path / "final.txt"), "dst": str(tmp_path / "final-revised.txt")}
+    said = {}
+
+    async def fake_end(res, rec_, text, status):
+        said["text"] = text
+        return None
+
+    app._edit_rec = lambda tid: rec
+    app._withhold_copy = lambda rec_, tid: None
+    app._say_edit_end = fake_end
+    res = {"task_id": 1, "ok": False,
+           "text": "I added a note about the requested deletion to the file "
+                   "and saved it. The requested change could not be made.",
+           "files": []}
+    run(app._edit_delivery(res))
+    srv.stop()
+    text = said.get("text", "")
+    assert "Nothing has been changed" in text, text
+    assert "final.txt is as it was" in text, text
+    assert "saved it" not in text, text
+    assert "I added a note" not in text, text
+    assert "could not be made" in text, text

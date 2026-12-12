@@ -14752,10 +14752,12 @@ class Solus:
                 "front", "artefact_edit_result",
                 f"src={rec['src']} worker did not finish, copy withheld "
                 f"task={tid}")
-            return await self._say_edit_end(
-                res, rec, "Nothing has been changed: "
-                + os.path.basename(rec["src"]) + " is as it was. "
-                + str(res.get("text") or ""), "failed")
+            _rest = _without_change_claims(str(res.get("text") or ""))
+            _said = ("Nothing has been changed: "
+                     + os.path.basename(rec["src"]) + " is as it was.")
+            if _rest:
+                _said += " " + _rest
+            return await self._say_edit_end(res, rec, _said, "failed")
         line = self._audit_edit_result(res)
         if line.startswith(self._EDIT_NOOP):
             self._withhold_copy(rec, tid)
@@ -18986,6 +18988,18 @@ def _not_found_line(name: str, rec) -> str:
         looked = ("I looked through the files you have sent me and every "
                   "task's output folder.")
     return "I don't have a file called " + name + ". " + looked
+
+
+def _without_change_claims(text: str) -> str:
+    """Drop sentences in which the WORKER says it changed the file.
+
+    A turn whose outcome is "nothing has been changed" cannot also carry the
+    worker's "I added a note and saved it": two contradictory claims in one
+    breath are their own defect, and the one that is false is the worker's
+    (main 12-12). The state sentence is the outcome; the claim is not."""
+    sents = re.split(r"(?<=[.!?])\s+", str(text or ""))
+    kept = [x for x in sents if not _CHANGE_CLAIM.search(x)]
+    return " ".join(x.strip() for x in kept if x.strip()).strip()
 
 
 def _claim_words(sent: str) -> str:
