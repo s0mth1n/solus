@@ -4289,6 +4289,71 @@ class Solus:
         except Exception:
             pass
 
+    def _apply_replacement(self, tid: int, res: dict) -> dict:
+        """D3 (main 12-12): an edit of a delivered file replaces THAT file.
+
+        The worker runs in its own scratch and cannot write his folder, so the
+        changed file is copied back over the original from here, and the real
+        file is read back before anything is reported. If it did not change,
+        the task is blocked with one sentence - the worker never gets to say
+        "changed" about a file this has not verified.
+        """
+        row = self.store.task_get(tid)
+        try:
+            brief = str(row["brief"] or "") if row is not None else ""
+        except (KeyError, IndexError, TypeError):
+            brief = ""
+        m = re.search(r"(?m)^Replaces:\s*(\S+)\s*$", brief)
+        if not m:
+            return res
+        target = m.group(1)
+        base = os.path.basename(target)
+        files = [str(f) for f in (res.get("files") or [])]
+        # NO BASENAME MATCH MEANS NO WRITE (main 12-12): falling back to
+        # files[0] would put whatever the worker produced over his file even
+        # when it is a differently named file - his file replaced by
+        # something that is not the edit he asked for.
+        cand = [f for f in files if os.path.basename(f) == base]
+        if not cand:
+            self.trace("replacement_no_match", id=tid, name=base)
+            return dict(res, ok=False, files=[],
+                        text=("The changed file did not come back as " + base
+                              + ", so " + base + " was not changed."))
+        src = cand[0]
+        try:
+            before = open(target, "rb").read() if os.path.exists(target) else b""
+            data = open(src, "rb").read()
+            if not data:
+                raise OSError("empty")
+            parent = os.path.dirname(target)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(target, "wb") as fh:
+                fh.write(data)
+            after = open(target, "rb").read()
+        except OSError:
+            self.trace("replacement_failed", id=tid, name=base)
+            return dict(res, ok=False, files=[],
+                        text=("I couldn't save the change to " + base
+                              + ", so " + base + " was not changed."))
+        if after != data:
+            # VERIFIED BY THE READ-BACK, not by the write's return (main
+            # 12-12): if the file on disk is not what the worker produced,
+            # the change did not land and nothing says it did.
+            self.trace("replacement_readback_differs", id=tid, name=base)
+            return dict(res, ok=False, files=[],
+                        text=("I couldn't save the change to " + base
+                              + ", so " + base + " was not changed."))
+        if after == before:
+            self.trace("replacement_no_change", id=tid, name=base)
+            return dict(res, ok=False, files=[],
+                        text=("Nothing in " + base + " actually changed, so I "
+                              "left it as it was."))
+        self.trace("replacement_written", id=tid, name=base)
+        out = dict(res)
+        out["files"] = [target] + [f for f in files if f != src]
+        return out
+
     async def _deliver_inner(self, res: dict) -> bool | None:
         tid = res.get("task_id")
         origin = self._origin(tid)
@@ -4305,6 +4370,7 @@ class Solus:
             # internal filter and the stub check all happen here once
             res = dict(res)
             res["files"] = self._assemble_deliverables(tid, res)
+            res = self._apply_replacement(tid, res)
             name = res.get("ambiguous_artifact")
             if name:
                 line = (f"This run produced different copies of {name}. "
@@ -9128,7 +9194,11 @@ class Solus:
             _row, _path = _edit["row"], _edit["path"]
             mid = item.get("message_id")
             _stem, _ext = os.path.splitext(os.path.basename(str(_path)))
-            _copy = f"{_stem}-revised{_ext}"
+            # D3 (main 12-12): a change to HIS file edits HIS file and keeps
+            # its name. The worker gets the file at its own name; the target
+            # travels in the brief so delivery can put the result back where
+            # he keeps it (see _apply_replacement).
+            _copy = os.path.basename(str(_path))
             if not (os.path.isfile(str(_path))
                     and os.access(str(_path), os.R_OK)):
                 # nothing to copy: say so and stop, never start a worker to
@@ -9167,6 +9237,10 @@ class Solus:
                      "else in it stays as it is. If that file is not there, "
                      "say so and stop: do not create it and do not write a "
                      "replacement.")
+            brief += ("\n\nReplaces: " + str(_path) +
+                      "\nThe result is saved over the owner's file of the "
+                      "same name, so change THAT file rather than making a "
+                      "neighbour copy of it.")
             # the title is the ask's own words (live 12-10, REG-268): an
             # edit ask that names its file and its change brings its own
             # subject, so the previous task's title is not carried into it
@@ -9181,9 +9255,9 @@ class Solus:
                 _edit["why"] += ", worked on a copy"
                 self._record_edit_route(text, _edit)
                 await self._send_and_record(
-                    "Working on a changed copy of "
-                    + os.path.basename(str(_path)) + ". The original stays "
-                    "as it is.", reply_to=mid, path="edit_copy_note")
+                    "Changing " + os.path.basename(str(_path))
+                    + " now. It keeps the same name.", reply_to=mid,
+                    path="edit_copy_note")
             except _StageError as e:
                 self.trace("artefact_edit_copy_failed", error=str(e)[:80])
                 out = ("I couldn't copy " + os.path.basename(str(_path))

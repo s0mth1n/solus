@@ -16967,10 +16967,20 @@ def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_p
         if text in edits:
             assert calls, f"not routed: {text!r} replied {sent!r}"
             _title, brief = calls[0]
-            assert "critique-revised.pdf" in brief and "/tmp/critique.pdf" not in brief, brief
+            # D3: the brief seeds the file at ITS OWN NAME and carries the
+            # target in a Replaces line, so delivery can put the result back
+            # where he keeps it (main 12-12).
+            assert "critique.pdf" in brief, brief
+            assert "Replaces: /tmp/critique.pdf" in brief, brief
+            assert "-revised" not in brief, brief
             assert text in brief, brief
             assert "in place" in brief and "Do not rebuild" in brief, brief
-            assert sent.strip().startswith("Working on a changed copy of critique.pdf"), sent
+            # D3: the reply names the file and says it keeps its name - it
+            # no longer promises the original is left alone, because the
+            # owner's file is the one being changed (main 12-12).
+            assert sent.strip().startswith("Changing critique.pdf"), sent
+            assert "keeps the same name" in sent, sent
+            assert "original stays as it is" not in sent, sent
             assert "answered" not in sent and len(sent) < 100, sent
         else:
             # a new ask may still become a task - that is right - but never
@@ -17012,8 +17022,9 @@ def test_the_edit_routes_to_the_file_the_ask_names(tmp_path):
     srv.stop()
     assert calls, "the ask did not route"
     _title, brief = calls[0]
-    assert "market-revised.pdf" in brief, brief
-    assert "letter-revised.pdf" not in brief, brief
+    assert "market.pdf" in brief and "Replaces: " in brief, brief
+    assert "letter.pdf" not in brief, brief
+    assert "-revised" not in brief, brief
     assert "If that file is not there, say so and stop" in brief, brief
     assert "do not create it" in brief, brief
 
@@ -17073,7 +17084,8 @@ def test_a_pronoun_edit_reaches_the_last_delivery(tmp_path):
     run(app.handle({"text": "make it shorter", "message_id": 9}))
     srv.stop()
     assert calls, "the pronoun did not reach the edit route"
-    assert "budget-revised.csv" in calls[0][1], calls[0][1]
+    assert "budget.csv" in calls[0][1] and "-revised" not in calls[0][1], \
+        calls[0][1]
 
 
 def test_a_pronoun_with_two_deliveries_asks_which_file(tmp_path):
@@ -17180,8 +17192,9 @@ def test_a_message_between_the_deliveries_leaves_one_file(tmp_path):
     run(app.handle({"text": "fix that", "message_id": 9}))
     srv.stop()
     assert calls, "the pronoun did not reach the edit route"
-    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
-    assert "market-revised.pdf" not in calls[0][1], calls[0][1]
+    assert "letter.pdf" in calls[0][1] and "-revised" not in calls[0][1], \
+        calls[0][1]
+    assert "market.pdf" not in calls[0][1], calls[0][1]
 
 
 def test_an_ask_already_stored_does_not_move_the_boundary_back(tmp_path):
@@ -17214,7 +17227,8 @@ def test_an_ask_already_stored_does_not_move_the_boundary_back(tmp_path):
     run(app.handle({"text": "fix that", "message_id": 9}))
     srv.stop()
     assert calls, "the pronoun did not reach the edit route"
-    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
+    assert "letter.pdf" in calls[0][1] and "-revised" not in calls[0][1], \
+        calls[0][1]
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert not any("Which file should I change" in t for t in texts), texts
 
@@ -17412,8 +17426,9 @@ def test_a_pronoun_after_his_own_attachment_means_his_file(tmp_path):
     run(app.handle({"text": "fix that", "message_id": 9}))
     srv.stop()
     assert calls, "the pronoun did not reach the edit route"
-    assert "his-budget-revised.csv" in calls[0][1], calls[0][1]
-    assert "our-report-revised.pdf" not in calls[0][1], calls[0][1]
+    assert "his-budget.csv" in calls[0][1] and "-revised" not in calls[0][1], \
+        calls[0][1]
+    assert "our-report.pdf" not in calls[0][1], calls[0][1]
     detail = [r["detail"] for r in app.store.audit_list(20)
               if r["action"] == "artefact_edit_route"][0]
     assert "side=his" in detail, detail
@@ -17637,7 +17652,8 @@ def test_a_yes_after_the_offered_near_miss_picks_it(tmp_path):
     run(app.handle({"text": "yes", "message_id": 10}))
     srv.stop()
     assert calls, "the yes did not resolve the offer"
-    assert "market-report-revised.pdf" in calls[0][1], calls[0][1]
+    assert "market-report.pdf" in calls[0][1] and "-revised" not in calls[0][1], \
+        calls[0][1]
     assert "change the heading in market_report.pdf" in calls[0][1]
     acts = {r["action"]: r["detail"] for r in app.store.audit_list(30)}
     assert "artefact_pending_resolved" in acts, acts
@@ -17684,7 +17700,8 @@ def test_a_pending_pick_by_ordinal_among_two(tmp_path):
     run(app.handle({"text": "the landlord one", "message_id": 11}))
     srv.stop()
     assert calls, "naming one did not resolve it"
-    assert "letter-revised.pdf" in calls[0][1], calls[0][1]
+    assert "letter.pdf" in calls[0][1] and "-revised" not in calls[0][1], \
+        calls[0][1]
 
 
 def test_a_held_offer_expires_by_time(tmp_path):
@@ -17913,11 +17930,12 @@ def test_the_edit_works_on_a_copy_in_the_new_workers_scratch(tmp_path):
     assert started, "the worker was not started"
     new_tid = started[0][0]
     copy = os.path.join(app.cfg.data_dir, "out", f"w{new_tid}",
-                        "market-revised.pdf")
+                        "market.pdf")
     assert os.path.isfile(copy), "the copy is not in the new worker's scratch"
     assert hashlib.sha256(open(copy, "rb").read()).hexdigest() == before
     brief = started[0][2]
-    assert "market-revised.pdf" in brief and str(src) not in brief, brief
+    assert "market.pdf" in brief and "-revised" not in brief, brief
+    assert "Replaces: " + str(src) in brief, brief
     # the worker edits its copy; the delivery check then compares hashes
     open(copy, "wb").write(b"%PDF-1.4 changed heading")
     note = app._audit_edit_result({"task_id": new_tid, "files": [copy]})
@@ -17931,8 +17949,9 @@ def test_the_edit_works_on_a_copy_in_the_new_workers_scratch(tmp_path):
     assert "src_unchanged=True" in acts["artefact_edit_result"], acts
     assert "changed=True" in acts["artefact_edit_result"], acts
     texts = "\n".join(b for k, b in app.tg.sent if k == "text")
-    assert "changed copy of market.pdf" in texts, texts
-    assert "original stays as it is" in texts, texts
+    assert "Changing market.pdf" in texts, texts
+    assert "keeps the same name" in texts, texts
+    assert "original stays as it is" not in texts, texts
     srv.stop()
 
 
@@ -18061,7 +18080,7 @@ def _deliver_copy_case(tmp_path, change):
                     "message_id": 9}))
     tid = started[0][0]
     copy = os.path.join(app.cfg.data_dir, "out", f"w{tid}",
-                        "market-revised.pdf")
+                        "market.pdf")
     if change:
         open(copy, "wb").write(b"%PDF-1.4 changed heading")
     n = len(app.tg.sent)
@@ -18127,7 +18146,7 @@ def _worker_values_case(tmp_path, name, ask, body_after, orig=b"old heading\n"):
     assert started, "no worker"
     new = started[0][0]
     copy = os.path.join(app.cfg.data_dir, "out", f"w{new}",
-                        name.rsplit(".", 1)[0] + "-revised." + name.rsplit(".", 1)[1])
+                        name)
     open(copy, "wb").write(body_after)
     line = app._audit_edit_result({"task_id": new, "files": [copy]})
     rows = [r["detail"] for r in app.store.audit_list(40)
@@ -18281,7 +18300,7 @@ def test_an_identical_pdf_copy_is_withheld_and_never_sent_as_revised(tmp_path):
     app._start_worker = lambda *a, **k: started.append(a)
     run(app.handle({"text": "add a date to the gate letter", "message_id": 9}))
     tid = started[0][0]
-    copy = os.path.join(app.cfg.data_dir, "out", f"w{tid}", "letter-revised.pdf")
+    copy = os.path.join(app.cfg.data_dir, "out", f"w{tid}", "letter.pdf")
     assert os.path.isfile(copy)
     n = len(app.tg.sent)
     run(app._deliver({"task_id": tid, "ok": True,
@@ -18738,7 +18757,7 @@ def test_a_no_change_edit_is_never_filed_done(tmp_path):
                             "says URGENT", "message_id": 9}))
     tid = started[0][0]
     copy = os.path.join(app.cfg.data_dir, "out", f"w{tid}",
-                        "letter-revised.pdf")
+                        "letter.pdf")
     assert os.path.isfile(copy)
     n = len(app.tg.sent)
     run(app._deliver({"task_id": tid, "ok": True,
@@ -20027,3 +20046,128 @@ def test_a_workspace_root_of_slash_is_refused_and_never_mounts_everything(tmp_pa
                            ctx, App()))
     assert "points at the whole filesystem" in out, out
     assert "Nothing was run" in out, out
+
+def test_a_change_to_his_file_edits_his_file_and_keeps_its_name(tmp_path):
+    """D3, live 12-12: he asked "Change the second bullet in trip-notes.md to
+    mention the river." The reply was "Working on a changed copy of
+    trip-notes.md. The original stays as it is." and it delivered
+    trip-notes-revised.md - a neighbour file, in another task's folder, while
+    his trip-notes.md kept the old second bullet byte for byte. He asked to
+    change HIS file and now has to work out which one is his.
+
+    Pinned on the LIVE route, not on a helper's return value: the brief the
+    front hands the worker names the same file, and the reply does not tell
+    him the original is being left alone.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "trip-notes.md"
+    his.write_text("- drive north\n- camp at the lake\n- home\n")
+    tid = app.store.task_create("Trip notes", "write the trip notes",
+                                origin_msg=1)
+    app.store.task_finish(tid, "done", "The notes are in trip-notes.md",
+                          [str(his)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief, kw))
+        return tid + 1
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "Change the second bullet in trip-notes.md to "
+                            "mention the river.", "message_id": 9}))
+    srv.stop()
+    assert calls, "the ask was not routed as an edit"
+    _title, brief, kw = calls[0]
+    assert "trip-notes-revised.md" not in brief, brief
+    assert "trip-notes.md" in brief, brief
+    sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "original stays as it is" not in sent, sent
+
+
+def test_an_edit_replaces_his_file_and_is_verified_before_it_is_called_done(tmp_path):
+    """D3's other half: the worker's changed file is copied back over HIS
+    path from the unsandboxed side, and the real file is read back before
+    anything is reported. A copy-back that changes nothing, or fails, leaves
+    the task blocked with one sentence - never "changed"."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "trip-notes.md"
+    his.write_text("- drive north\n- camp at the lake\n")
+    tid = app.store.task_create(
+        "Change the second bullet in trip-notes.md",
+        "edit the notes\n\nReplaces: " + str(his), origin_msg=1)
+
+    edited = tmp_path / "scratch" / "trip-notes.md"
+    edited.parent.mkdir()
+    edited.write_text("- drive north\n- camp by the river\n")
+
+    # THROUGH DELIVERY, not the helper: the pin is on the wiring, because a
+    # pin that calls _apply_replacement itself stays green with the call site
+    # removed - the wrong layer, twice over (main 12-12).
+    run(app._deliver_inner({"task_id": tid, "ok": True,
+                            "text": "Changed the second bullet.",
+                            "files": [str(edited)]}))
+    srv.stop()
+    assert his.read_text() == "- drive north\n- camp by the river\n", \
+        "his file was not the one changed"
+
+    # a copy that changes nothing is not called done
+    same = tmp_path / "scratch2" / "trip-notes.md"
+    same.parent.mkdir()
+    same.write_text(his.read_text())
+    out2 = app._apply_replacement(tid, {"task_id": tid, "ok": True,
+                                        "files": [str(same)]})
+    assert out2["ok"] is False and "left it as it was" in out2["text"], out2
+
+
+def test_a_copy_back_that_does_not_read_back_as_the_workers_file_is_blocked(tmp_path):
+    """main 12-12: the copy-back is verified by READING THE REAL FILE BACK and
+    comparing it to what the worker produced - never by trusting the write's
+    return. Here the write succeeds and the read-back is empty, so the task is
+    blocked and he is told the file was not changed."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "notes.md"
+    his.write_text("old\n")
+    # a path whose write "succeeds" but whose read-back can never equal the
+    # worker's bytes: /dev/null swallows the write
+    devnull = "/dev/null"
+    tid = app.store.task_create(
+        "Change notes.md", "edit\n\nReplaces: " + devnull, origin_msg=1)
+    # the produced file must carry the target's basename, or the no-match
+    # guard blocks before the read-back is reached (D3 amendment)
+    edited = tmp_path / "scratch" / "null"
+    edited.parent.mkdir()
+    edited.write_text("new content the worker produced\n")
+    out = app._apply_replacement(tid, {"task_id": tid, "ok": True,
+                                       "files": [str(edited)]})
+    srv.stop()
+    assert out["ok"] is False, out
+    assert "was not changed" in out["text"], out
+    assert "changed" not in out["text"].replace("was not changed", ""), out
+
+
+def test_a_changed_file_that_comes_back_under_another_name_never_overwrites_his(tmp_path):
+    """main 12-12, the D3 amendment: the copy-back used to fall back to the
+    first produced file when none matched the target's name, so a worker that
+    produced "notes (1).md" would have had THAT written over his notes.md.
+    No basename match means no write, and the task says the changed file did
+    not come back as notes.md."""
+    import hashlib
+
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    his = tmp_path / "notes.md"
+    his.write_text("his original\n")
+    before = hashlib.sha256(his.read_bytes()).hexdigest()
+    tid = app.store.task_create("Change notes.md",
+                                "edit\n\nReplaces: " + str(his), origin_msg=1)
+    other = tmp_path / "scratch" / "notes (1).md"
+    other.parent.mkdir()
+    other.write_text("something else entirely\n")
+    run(app._deliver_inner({"task_id": tid, "ok": True,
+                            "text": "Changed notes.md.",
+                            "files": [str(other)]}))
+    srv.stop()
+    assert hashlib.sha256(his.read_bytes()).hexdigest() == before, \
+        "his file was overwritten by a differently named file"
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "did not come back as notes.md" in texts, texts
+    assert "was not changed" in texts, texts
