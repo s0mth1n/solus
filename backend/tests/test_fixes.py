@@ -21699,3 +21699,29 @@ def test_the_wide_id_noun_list_is_a_deliberate_trade(tmp_path):
         assert "version is 3" in hits[0], hits[:2]
     finally:
         srv.stop()
+
+
+def test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task(tmp_path):
+    """researching, then writing the PDF, then researching again is three
+    milestone calls and must be TWO lines (main 12-13, verifier measurement).
+
+    The record that holds only the most recent line per task catches an
+    adjacent repeat and nothing else: by the third call the last line is
+    "writing the PDF", so the second "researching" would go out as a new
+    message. The per-line guard is the only thing suppressing it, which is
+    why it is not redundant with the check below it."""
+    app, srv = _wired(tmp_path, [], app_api=True, app_port=0)
+
+    async def go():
+        await app._milestone("web_search", "Iceland population lookup",
+                             None, task_id=9)
+        await app._milestone("pdf", "Iceland population lookup",
+                             None, task_id=9)
+        await app._milestone("web_search", "Iceland population lookup",
+                             None, task_id=9)
+    run(go())
+    said = [e.get("text") for e in app.appapi.events_since(0)
+            if e["type"] == "reply"]
+    assert said == ["Iceland population lookup, researching",
+                    "Iceland population lookup, writing the PDF"], said
+    srv.stop()

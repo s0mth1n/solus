@@ -17104,15 +17104,22 @@ class Solus:
             # the same ask: two identical "researching" lines for one
             # message is the noise this rule exists to remove, not add
             # (parity gap list 12-13, REG-709)
-            # KEYED ON THE TASK, NOT ON THE LINE ALONE (main 12-13, gate
-            # fail on 2617b92): with the text as the whole key, a second,
-            # different task whose line happened to read the same got the
-            # first task's message id back and sent nothing, so a real
-            # message was suppressed. Two jobs that happen to be titled
-            # alike are two things he asked for. With the task id in the
-            # key this guard now covers exactly what the dedupe below
-            # covers, and it is kept because it runs before anything is
-            # claimed.
+            # KEYED ON (TASK, LINE) AND NOT ON THE LINE ALONE (main 12-13,
+            # gate fail on 2617b92): with the text as the whole key, a
+            # second, different task whose line happened to read the same
+            # got the first task's message id back and sent nothing, so a
+            # real message was suppressed. Two jobs that happen to be
+            # titled alike are two things he asked for.
+            #
+            # It is NOT the same check as the _last_line() dedupe below, and
+            # an earlier version of this comment said it was. kv_key holds
+            # only the MOST RECENT line for a task, so it catches an
+            # adjacent repeat and nothing else. This key is per line, so it
+            # still catches a non-adjacent one: researching, then writing
+            # the PDF, then researching again is three calls, two lines,
+            # and this guard is the only thing suppressing the third
+            # (verifier measurement 12-13; test_a_repeat_of_an_earlier_
+            # line_is_suppressed_for_one_task).
             _lk = (f"milestone_line:{key}:"
                    + str(abs(hash(line)) % (10 ** 12)))
             try:
