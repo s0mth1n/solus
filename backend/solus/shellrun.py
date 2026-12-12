@@ -19,7 +19,11 @@ import sys
 
 ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
              "TMPDIR", "USER", "LOGNAME", "SHELL", "PYTHONIOENCODING",
-             "VIRTUAL_ENV", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
+             "VIRTUAL_ENV", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+             # the one folder he may work in: the worker's shell needs the
+             # same setting the app has, or it falls back to the default and
+             # refuses his real folder (main 12-12, FAIL 1)
+             "SOLUS_WORKSPACE_ROOT")
 _NET_VERBS = {"curl", "wget", "git", "pip", "pip3", "npm", "npx", "yarn",
               "pnpm", "ssh", "scp", "rsync", "apt", "apt-get", "ping",
               "nslookup", "dig", "uv", "cargo", "go", "gh"}

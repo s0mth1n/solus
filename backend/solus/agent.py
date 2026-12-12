@@ -15401,6 +15401,14 @@ class Solus:
                 env[p.api_key_env] = v   # the model keys the loop needs
         env[self.cfg.telegram_token_env] = "worker-no-token"
         env["SOLUS_WORKER_CONFIG"] = self._worker_cfg_path(configmod)
+        # THE FOLDER SETTING REACHES THE WORKER TOO (main 12-12, FAIL 1): it
+        # reached the app and not the worker, so in the worker workspace_root()
+        # fell back to the default and a real delete in a configured folder was
+        # refused as "needs storage access". Passed the same way the config is.
+        try:
+            env["SOLUS_WORKSPACE_ROOT"] = shellrun.workspace_root()
+        except Exception:  # noqa: BLE001
+            pass
         pkg_root = os.path.dirname(os.path.dirname(
             os.path.abspath(__file__)))
         env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(
@@ -16371,6 +16379,14 @@ class Solus:
             # false about work that did happen.
             if _refusal and not getattr(ctx, "refusal_superseded", False):
                 text = _refusal
+                # FAIL 2 (main 12-12): a turn whose outcome is a refusal is
+                # not "done". It was marked done with the file untouched.
+                if status == "done":
+                    status = "blocked"
+                # FAIL 3 (main 12-12): on a refusal outcome he reads the
+                # product's sentence and nothing else - no delivered status
+                # report, no worker narration stitched onto it.
+                ctx.refusal_outcome = True
             text = _strip_foreign_list(text, f"{title} {brief}", ctx)
             text = _apply_list_count(text, ctx)
             if status == "done" and getattr(ctx, "list_rows", None) \
@@ -16655,6 +16671,8 @@ class Solus:
                     # a final-check retry that comes back no richer must
                     # not replace the first answer: deliver the original
                     text = _retry
+            if getattr(ctx, "refusal_outcome", False):
+                real = []          # a refusal delivers no file (FAIL 3)
             ctx.files = _unique_files(real)
             if not ctx.multi:
                 # one deliverable per task: several same-kind files mean

@@ -20277,15 +20277,33 @@ def test_a_tool_refusal_is_what_he_reads_verbatim_not_the_workers_paraphrase(tmp
                   "accessible data directory, so access to paths outside the "
                   "sandbox is not available.")
     script = {"worker": [{"tool_calls": [("shell", {"command": cmd})]},
+                         {"tool_calls": [("write_file",
+                                          {"path": "final.txt",
+                                           "content": "status report"})]},
+                         {"tool_calls": [("file_done",
+                                          {"path": "final.txt"})]},
                          {"content": paraphrase}],
               "front": []}
     app, srv = make_app(tmp_path, script)
     tid = app.store.task_create("Delete the folder", "delete it")
     run(app._worker_run(tid, "Delete the folder", "delete it"))
     row = app.store.db.execute(
-        "SELECT result FROM tasks WHERE id=?", (tid,)).fetchone()
+        "SELECT result, status FROM tasks WHERE id=?", (tid,)).fetchone()
+    # the turn's delivery, as the front would run it
+    run(app._deliver_inner({"task_id": tid, "ok": False,
+                            "text": str(row["result"]), "files": []}))
     srv.stop()
     text = str(row["result"] or "")
+    # FAIL 2 (main 12-12): a turn whose outcome is a refusal is not done
+    assert row["status"] != "done", dict(row)
+    # FAIL 3: he reads the product's sentence and nothing stitched onto it.
+    # The path is shortened for him ("scratch-out"), so the sentence is
+    # compared by its words, not byte for byte.
+    sent = " ".join(str(b) for k, b in app.tg.sent if k == "text").strip()
+    assert sent.startswith("I can only work inside my own space"), sent
+    assert sent.endswith("Nothing was run and nothing was changed."), sent
+    assert "accessible data directory" not in sent, sent
+    assert "resume" not in sent.lower() and "status report" not in sent, sent
     assert "I can only work inside my own space" in text, text
     assert "accessible data directory" not in text, text
     assert "sandbox is not available" not in text, text
@@ -20316,3 +20334,39 @@ def test_a_refused_then_succeeded_turn_reads_its_success_not_the_refusal(tmp_pat
     assert row["status"] == "done", dict(row)
     assert "Nothing was run" not in text, text
     assert "can't touch" not in text, text
+
+
+
+def test_the_folder_setting_reaches_the_worker_not_only_the_app(tmp_path, monkeypatch):
+    """FAIL 1, live 12-12: the setting reached the app and not the worker.
+    `_worker_subprocess` builds its env from `shellrun.scrub_env()`, and
+    SOLUS_WORKSPACE_ROOT was not in ENV_ALLOW, so in the worker
+    workspace_root() fell back to /storage/emulated/0/Solus, workspace_ready()
+    was False, and a real delete in a real configured folder was refused as
+    "needs storage access".
+    """
+    import os as _os
+    import subprocess as _sp
+    import sys as _sys
+
+    from solus import shellrun
+
+    root = tmp_path / "his-own-folder"
+    root.mkdir()
+    (root / "note.txt").write_text("his")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+
+    env = shellrun.scrub_env()
+    assert env.get("SOLUS_WORKSPACE_ROOT") == str(root), env.keys()
+
+    pkg_root = _os.path.dirname(_os.path.dirname(_os.path.abspath(
+        shellrun.__file__)))
+    out = _sp.run([_sys.executable, "-c",
+                   "from solus import shellrun;"
+                   "print(shellrun.workspace_root());"
+                   "print(shellrun.workspace_ready())"],
+                  env={**_os.environ, **env}, cwd=pkg_root,
+                  capture_output=True, text=True, timeout=60)
+    lines = out.stdout.strip().splitlines()
+    assert lines and lines[0] == str(root), (out.stdout, out.stderr)
+    assert lines[1] == "True", (out.stdout, out.stderr)
