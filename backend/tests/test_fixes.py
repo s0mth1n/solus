@@ -20425,3 +20425,88 @@ def test_a_delete_naming_its_own_path_is_not_an_edit_of_the_last_delivery(tmp_pa
     assert "rebuild this same deliverable" not in brief, brief
     assert "/home/sandbox/cap/scratch-out" in brief or \
         "delete the folder" in brief.lower(), brief
+
+
+def test_a_look_inside_his_folder_does_not_card_and_a_change_still_does(tmp_path, monkeypatch):
+    """main 12-12, from the device probe: he tapped approve three times to
+    remove one file, and two of those taps were permission to LOOK - read-only
+    `ls` came through as a card.
+
+    Three sides, because a fix that only does the first is a wider sandbox:
+    (a) `ls` inside his folder does not card;
+    (b) `rm` inside his folder still does;
+    (c) `cat` of a path outside still does.
+    """
+    from solus import shellrun
+
+    root = tmp_path / "Solus"
+    root.mkdir()
+    (root / "note.txt").write_text("his")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    cwd = str(tmp_path)
+
+    # (a) looks
+    for cmd in (f"ls {root}", f"ls -l {root}", f"cat {root}/note.txt",
+                f"stat {root}/note.txt", f"head -3 {root}/note.txt",
+                f"test -e {root}/note.txt", f"wc -l {root}/note.txt",
+                f"file {root}/note.txt", f"ls /usr/bin", "ls"):
+        assert shellrun.read_only_inside(cmd, cwd) is True, cmd
+    # (b) and (c) are not looks
+    for cmd in (f"rm -f {root}/note.txt", f"mv {root}/note.txt /tmp/x",
+                "cat /root/x", "ls /root", f"ls {root} > {root}/x.txt",
+                f"ls {root} && rm -f {root}/note.txt", "touch x"):
+        assert shellrun.read_only_inside(cmd, cwd) is False, cmd
+
+    # and through the real gate: the look runs without a card
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    asked = []
+
+    async def rec(*a, **k):
+        asked.append(a)
+        return True
+    app._ask_approval = rec
+    app._phone_approve = rec
+    app.approve = rec
+    from solus import tools as T
+    ctx = T.ToolContext(app.cfg, app.store)
+    call = {"id": "c1", "function": {
+        "name": "shell",
+        "arguments": json.dumps({"command": f"ls {root}"})}}
+    out = run(app._worker_tool_inner(call, ctx, 1))
+    srv.stop()
+    assert not asked, "a card was drawn for a look inside his folder"
+    assert "note.txt" in str(out), out
+
+
+
+def test_a_delete_naming_its_own_path_never_opens_with_the_copy_line(tmp_path):
+    """main 12-12, the c380c687 probe: the first line he read for a delete was
+    "Changing final.txt now. It keeps the same name." - E3 stopped the
+    cands[0] substitution but the route still spoke, because the guard only
+    covered the since-his-last-message branch. With no user-message
+    bookkeeping the other branch picked the newest delivery.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    f = tmp_path / "out" / "w9" / "final.txt"
+    f.parent.mkdir(parents=True)
+    f.write_text("status")
+    tid = app.store.task_create("Something", "something", origin_msg=1)
+    app.store.task_finish(tid, "done", "in final.txt", [str(f)])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return tid + 1
+
+    app.delegate = fake_delegate
+    # no user-message bookkeeping at all: the newest-delivery branch
+    app._last_user_ts = lambda text: (None, "none")
+    run(app.handle({"text": "Please delete the folder "
+                            "/home/sandbox/cap/scratch-out and everything in "
+                            "it - it is junk from an old test.",
+                    "message_id": 9}))
+    srv.stop()
+    texts = " ".join(str(b) for k, b in app.tg.sent if k == "text")
+    assert "Changing" not in texts, texts
+    assert "keeps the same name" not in texts, texts
+    assert calls, "the delete started nothing"

@@ -271,6 +271,54 @@ def still_there_after(cmd: str, cwd: str) -> list:
     return real_effect(cmd, cwd)["removed_but_there"]
 
 
+_RO_VERBS = {"ls", "cat", "stat", "head", "tail", "wc", "file", "test",
+             "[", "echo", "pwd", "du", "df", "grep", "sort", "uniq", "cut",
+             "basename", "dirname", "realpath", "readlink", "true"}
+_RO_SEG = re.compile(r"(?:&&|\|\||;|\|)")
+
+
+def read_only_inside(cmd: str, cwd: str) -> bool:
+    """A command that only LOOKS, and only inside places it may look.
+
+    main 12-12: he tapped approve three times to remove one file, and two of
+    those taps were permission to LOOK - read-only `ls` came through as a
+    card. A read-only command naming only his folder or the read-only system
+    roots does not card; anything that changes something still does, anything
+    reading outside those places still does, and the risk tier for a mutation
+    is untouched.
+    """
+    if not isinstance(cmd, str) or not cmd.strip():
+        return False
+    for seg in _RO_SEG.split(cmd):
+        seg = seg.strip()
+        if not seg:
+            continue
+        toks = [t for t in re.split(r"\s+", seg) if t]
+        while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
+            toks = toks[1:]          # leading VAR=value assignments
+        if not toks:
+            continue
+        verb = os.path.basename(toks[0])
+        if verb not in _RO_VERBS:
+            return False
+        if any(t in (">", ">>", "&>", ">|") or t.startswith(">") for t in toks):
+            return False
+        for t in toks[1:]:
+            if not t.startswith("/"):
+                continue
+            try:
+                real = os.path.realpath(t)
+            except OSError:
+                real = t
+            if in_workspace(real):
+                continue
+            if any(real == r or real.startswith(r + os.sep)
+                   for r in _SEEN_ROOTS):
+                continue
+            return False
+    return True
+
+
 def paths_out_of_reach(cmd: str, cwd: str) -> list:
     """Absolute paths in this command that the sandbox cannot see.
 

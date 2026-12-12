@@ -3899,8 +3899,13 @@ class Solus:
             # file is composed from this app's search before any branch
             # reads it
             if isinstance(res, dict) and res.get("text"):
+                # ITEM 3 (main 12-12): after a real operation in his folder,
+                # a not-found claim is not rewritten into an inventory line -
+                # "I don't have a file called delete-two.txt ... Deletion
+                # verified" said the opposite of what happened.
                 res = dict(res, text=_compose_not_found(
                     str(res["text"]), self._search))
+
         except Exception:
             pass
         # the parent's side of a done turn was invisible in the log for a
@@ -7496,6 +7501,18 @@ class Solus:
                                "a new ask, not an edit")
             return None
         cands = sorted(items, key=lambda it: it["ts"], reverse=True)
+        # A PATH THAT IS NOT A DELIVERY POINTS AT NOTHING THIS APP HANDED HIM
+        # (E3, main 12-12), and that holds whichever branch would pick: the
+        # probe on c380c687 still opened with "Changing final.txt now" for a
+        # delete naming /home/sandbox/cap/scratch-out, because the guard only
+        # covered the since-his-last-message branch.
+        _have = {os.path.basename(str(it["path"])) for it in items}
+        _own = [p for p in re.findall(r"(/[^\s'\"|;&<>()]+)", text)
+                if os.path.basename(p) not in _have]
+        if _own:
+            self._edit_skip = ("named a path that is not a delivery: "
+                               "a new ask, not an edit")
+            return None
         # the rule a person would state is "what I was handed since my last
         # message", so that decides. A time window would misjudge the case it
         # exists for - two files from one ask landing a quarter of an hour
@@ -7512,13 +7529,6 @@ class Solus:
                 # briefing "trip-notes-revised-revised.md" for a delete. A
                 # path that is not on the delivery list points at nothing
                 # this app handed him.
-                _have = {os.path.basename(str(it["path"])) for it in items}
-                _own = [p for p in re.findall(r"(/[^\s'\"|;&<>()]+)", text)
-                        if os.path.basename(p) not in _have]
-                if _own:
-                    self._edit_skip = ("named a path that is not a delivery: "
-                                       "a new ask, not an edit")
-                    return None
                 near, how = [cands[0]], "nothing since his last message"
         else:
             newest = cands[0]["ts"]
@@ -17624,7 +17634,18 @@ class Solus:
             if prot and tier != risk.BLOCK:
                 # config, tokens, databases: the owner decides, every time
                 tier = risk.HIGH
-            if (prot or risk.needs_ask(tier, self.cfg.approval_mode)) \
+            # A LOOK IS NOT A CHANGE (main 12-12): a read-only command that
+            # names only his folder or the read-only system roots does not
+            # card. Mutations still do, reads outside those places still do,
+            # and the risk tier for a mutation is untouched.
+            from . import shellrun as _sr5
+            if not prot and _sr5.read_only_inside(cmd, _cwd):
+                self.trace("read_only_no_card", task=task_id,
+                           cmd=cmd[:80])
+                _skip_card = True
+            else:
+                _skip_card = False
+            if not _skip_card and (prot or risk.needs_ask(tier, self.cfg.approval_mode)) \
                     and (prot or always_ask(cmd)
                          or not (key and (self.store.rule_allows(key)
                                           or key in self._session_allow()))):
