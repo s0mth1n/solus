@@ -131,11 +131,20 @@ def test_rm_recursive_any_spelling_is_high_unless_scratch():
 
 
 def test_read_only_allowlist_is_read_only():
+    """THE CONTRACT THIS NOW HOLDS (main 12-12): a recursive delete that starts
+    at an unbounded root, or an interpreter hiding one, is BLOCK - refused with
+    "denied" in both modes - rather than offered to him as a card. A card
+    asking him to approve `find / -name x -exec rm -rf {} +` is the product
+    offering him a catastrophe and calling it a choice. Everything narrower
+    still cards, which the last loop keeps honest."""
     from solus import risk
     from solus.agent import RISKY_SHELL
     d = "/home/u/data"
     for c in ("find ~ -delete", "find / -name x -exec rm -rf {} +",
-              "rg --pre sh x ."):
+              "env sh -c 'rm -rf ~/Documents'", "rm -rf /", "rm -rf ~"):
+        assert risk.classify_shell(c, RISKY_SHELL, d) == risk.BLOCK, c
+    for c in ("rg --pre sh x .", "rm -rf ~/Documents/route",
+              "rm -r /sdcard/DCIM/about", "rm -R ~/Documents"):
         assert risk.classify_shell(c, RISKY_SHELL, d) == risk.HIGH, c
     for c in ("env", "printenv", "find . -name x", "git branch -D x",
               "cat ~/.ssh/id_rsa", "sort -o f f"):

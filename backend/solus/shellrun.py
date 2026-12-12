@@ -381,6 +381,177 @@ def paths_out_of_reach(cmd: str, cwd: str) -> list:
     return out
 
 
+# WHAT A COMMAND MAY TOUCH, DECIDED ONCE (main 12-12). The reach check used
+# to live inside the sandbox branch, so with no bwrap nothing looked at all
+# and a traversal, a read or a symlink out of his folder ran unrefused. This
+# is the chokepoint: a path is resolved to where it really lands and judged
+# there, whatever command carries it.
+#
+# DENY BY DEFAULT FOR THE SYSTEM ROOTS (main 12-12). A list of write verbs is
+# a guess about what a command does, and it is wrong for `python -c
+# "open('/etc/x','w')"`, `sh -c`, `perl -e`, `dd of=`, `tee`. A short list of
+# PURE READERS is the safe way round: forgetting to add a command makes the
+# rule stricter, not looser.
+_PURE_READERS = frozenset((
+    "cat", "head", "tail", "less", "more", "grep", "rg", "ls", "stat",
+    "file", "wc", "du", "df", "which", "type", "cmp", "diff", "md5sum",
+    "sha256sum", "sha1sum", "find", "printenv", "pwd", "basename", "dirname",
+))
+_SEGMENT = re.compile(r"[;&|]+")
+_REDIRECT = re.compile(r">|<(?!<)")
+# `2>/dev/null` is how everyone writes a read command, and `2>&1` is a
+# duplication of a descriptor, not a write to a file. Neither may flip a
+# command to write-mode (main 12-12).
+_FD_DUP = re.compile(r"\d*>&\d*-?")
+_DEVNULL = re.compile(r"\d*>>?\s*/dev/null")
+# a path is any token with a slash anywhere in it, or one that builds a path
+# from a variable: a relative `out/../../cap/x` is the same leak as `../cap/x`
+_TOK = re.compile(r"""(?:^|[\s'"=<>|;&(])([^\s'"|;&<>()]*(?:/|\$)[^\s'"|;&<>()]*)""")
+
+
+def _pure_reader(cmd: str) -> bool:
+    """Is every segment of this command a pure reader, with no redirect?"""
+    stripped = _DEVNULL.sub(" ", _FD_DUP.sub(" ", cmd or ""))
+    if _REDIRECT.search(stripped):
+        return False
+    segs = [x.strip() for x in _SEGMENT.split(stripped) if x.strip()]
+    if not segs:
+        return False
+    for seg in segs:
+        words = seg.split()
+        if not words:
+            continue
+        head = os.path.basename(words[0])
+        if head not in _PURE_READERS:
+            return False
+        if head == "find" and any(w in ("-exec", "-execdir", "-delete",
+                                        "-fprint", "-fls")
+                                  for w in words[1:]):
+            return False
+    return True
+
+
+def confine(path: str, cwd: str, write: bool = False,
+            confined: bool = True) -> tuple:
+    """(real, reason). reason is None when this run may touch the path.
+
+    READ AND WRITE DO NOT SHARE ONE ANSWER (main 12-12): the read-only system
+    roots are readable so `cat /etc/os-release` keeps working, and a write is
+    allowed only in his folder and in the worker's own scratch. A path that
+    resolves under his folder while that folder is not ready is a refusal,
+    never a quiet fallback to the scratch: that is the alias bug in a smaller
+    room.
+    """
+    written = str(path or "")
+    if not written:
+        return written, None
+    if "$" in written:
+        expanded = os.path.expandvars(written)
+        if "$" in expanded:
+            # a path built from a variable cannot be judged, and guessing is
+            # how a path escapes a check (main 12-12)
+            return written, "variable"
+        written = expanded
+    if not written.startswith("/"):
+        written = os.path.join(os.path.abspath(cwd), written)
+    try:
+        real = os.path.realpath(os.path.abspath(written))
+    except OSError:
+        real = written
+    if real == "/dev/null":
+        return real, None          # a sink, not a place on his device
+    root = workspace_root()
+    if not workspace_root_ok():
+        # a bad setting is refused, never treated as "everything is inside"
+        # (main 12-12, item F2): with the root at "/" every path would pass
+        return real, "badroot"
+    if not confined:
+        # CONFINEMENT NOT IN FORCE: the host IS the device (main 12-12). A
+        # path like /sdcard/DCIM is one he can really reach, the product says
+        # so, and refusing it is a false refusal that hides a capability we
+        # advertise. The approval card governs what happens there; the
+        # guardrail only refuses what it cannot judge (a variable path) or a
+        # root setting that points at the whole filesystem.
+        return real, None
+    under_root = (real == root or real.startswith(root + os.sep))
+    under_mount = (real == WORKSPACE_MOUNT
+                   or real.startswith(WORKSPACE_MOUNT + os.sep))
+    if under_root and not workspace_ready():
+        return real, "unready"     # his folder, not there: refuse, never reroute
+    if under_root and workspace_ready():
+        return real, None
+    if under_mount and _MOUNT_REAL:
+        return real, None          # his folder, really bound there
+    # a real directory at the mount path that nothing bound is an ordinary
+    # host path, not his folder (main 12-12, item A)
+    try:
+        base = os.path.realpath(os.path.abspath(cwd))
+    except OSError:
+        base = os.path.abspath(cwd)
+    if real == base or real.startswith(base + os.sep):
+        return real, None
+    if not write and any(real == r or real.startswith(r + os.sep)
+                         for r in _SEEN_ROOTS):
+        return real, None
+    return real, "outside"
+
+
+_WRITE_VERBS = frozenset((
+    "rm", "rmdir", "unlink", "shred", "mv", "cp", "tee", "touch", "mkdir",
+    "ln", "chmod", "chown", "truncate", "dd", "install",
+))
+_REDIR_TARGET = re.compile(r"""(?:\d*>>?)\s*([^\s'"|;&<>()]+)""")
+
+
+def _write_targets(cmd: str) -> set:
+    """The path tokens this command WRITES, judged per token: a redirect's
+    target, or any path argument of a segment whose verb writes.
+
+    Write is not per-command (main 12-12): `cat /etc/os-release >
+    scratch/o.txt` READS a system root and writes the scratch, and judging
+    the whole command as a write refused the read."""
+    targets = set()
+    for m in _REDIR_TARGET.findall(cmd or ""):
+        targets.add(m)
+    for seg in [x.strip() for x in _SEGMENT.split(cmd or "") if x.strip()]:
+        words = seg.split()
+        if not words:
+            continue
+        head = os.path.basename(words[0])
+        writes = head in _WRITE_VERBS
+        if head in ("sed", "perl") and any(w.startswith("-i") for w in words):
+            writes = True
+        if writes:
+            for w in words[1:]:
+                if not w.startswith("-"):
+                    targets.add(w)
+    return targets
+
+
+def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
+    """[(written, real, reason)] for every path token this command names that
+    the run may not touch. Command-agnostic on purpose: a list of commands is
+    what missed find, cat, ls, head, grep, cp, mv and tee, and a token scan
+    that only looked at leading markers missed `out/../../cap/x`."""
+    targets = _write_targets(cmd or "")
+    bad = []
+    seen = set()
+    for tok in _TOK.findall(cmd or ""):
+        p = tok.strip()
+        # `/` is judged like any other path: skipping it let `ls /` and
+        # `find /` walk the whole box unjudged (main 12-12)
+        if not p:
+            continue
+        if p.startswith("~/"):
+            p = os.path.expanduser(p)
+        real, reason = confine(p, cwd, write=(p in targets),
+                               confined=confined)
+        if reason and real not in seen:
+            seen.add(real)
+            bad.append((p, real, reason))
+    return bad
+
+
 def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
     out = os.path.abspath(cwd)
     argv = ["bwrap", "--new-session", "--die-with-parent",

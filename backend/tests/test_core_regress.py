@@ -129,7 +129,13 @@ def _approval_script(cmd="git push origin main"):
         {"content": "Pick skip. Did not run it."}]
 
 
-def test_deny_blocks_command_and_task_still_ends(tmp_path):
+def test_deny_blocks_command_and_task_still_ends(tmp_path, monkeypatch):
+    # THE MARKER NAMES A PATH THAT CAN RUN IN THE MODE THE TEST RUNS IN
+    # (main 12-12): the app runs confined, so a marker outside anything bwrap
+    # bound would be refused before the card and the test would be asserting a
+    # card for a command that cannot run. tmp_path is his folder here; the
+    # assertion is untouched.
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
     marker = tmp_path / "ran.txt"
     app, srv = make_app(
         tmp_path, _approval_script(f"git push origin main; touch {marker}"))

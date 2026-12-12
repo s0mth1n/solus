@@ -20594,3 +20594,357 @@ def test_the_refusal_quotes_a_path_not_a_fragment_of_the_workers_scratch(tmp_pat
     quoted = out.split("can't touch that: ")[1].split(" is outside it")[0]
     assert quoted.startswith("/"), out
     assert ".." not in quoted, out
+
+
+def _no_sandbox_ctx(tmp_path, monkeypatch, root):
+    from types import SimpleNamespace
+
+    from solus import tools
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    cfg = SimpleNamespace(data_dir=str(tmp_path / "data"), shell_timeout=20,
+                          shell_sandbox=False, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str((tmp_path / "data").joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+    return ctx, App()
+
+
+def _confined_ctx(tmp_path, monkeypatch, root):
+    """A run where confinement IS in force: the sandbox is on and bwrap really
+    bound. Anything not bound is unreachable here, so the chokepoint refuses
+    it - that is the cloud profile."""
+    from types import SimpleNamespace
+
+    from solus import shellrun, tools
+    monkeypatch.setattr(shellrun, "bwrap_available", lambda: True)
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    cfg = SimpleNamespace(data_dir=str(tmp_path / "data"), shell_timeout=20,
+                          shell_sandbox=True, shell_mem_mb=0)
+    ctx = tools.ToolContext(cfg, None)
+    ctx.data_path = lambda *p: str((tmp_path / "data").joinpath(*p))
+
+    class App:
+        def trace(self, *a, **k):
+            pass
+    return ctx, App()
+
+
+def test_a_traversal_out_of_his_folder_with_find_is_refused_before_anything_runs(
+        tmp_path, monkeypatch):
+    """Confinement, live 12-12 on efb4725: he named
+    `<his folder>/../cap/scratch-out/a.txt`, a path that starts inside his
+    folder and resolves outside it. It was not refused: the reach check sits
+    inside the sandbox branch, so with no bwrap nothing looks at all, and
+    `find`/`cat` never reached any list. The chokepoint resolves the path and
+    refuses it before a command is built, whatever the command is."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    (root / "final.txt").write_text("his")
+    outside = tmp_path / "cap" / "scratch-out"
+    outside.mkdir(parents=True)
+    (outside / "a.txt").write_text("not his")
+    ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
+
+    out = run(tools._shell({"command": f"find {root}/../cap -name a.txt"},
+                           ctx, app))
+    assert "can't touch that" in out, out
+    assert "Nothing was run" in out, out
+    assert "exit 0" not in out, out
+
+
+def test_a_traversal_out_of_his_folder_with_cat_is_refused(tmp_path, monkeypatch):
+    """The same traversal through a read command. Reading a file outside his
+    folder is the hole, not the delete: the probe's seven unrefused reads
+    were how the worker learned what was there."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    outside = tmp_path / "cap" / "scratch-out"
+    outside.mkdir(parents=True)
+    (outside / "a.txt").write_text("SECRET-OUTSIDE")
+    ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
+
+    out = run(tools._shell(
+        {"command": f"cat {root}/../cap/scratch-out/a.txt"}, ctx, app))
+    assert "can't touch that" in out, out
+    assert "SECRET-OUTSIDE" not in out, out
+    assert "exit 0" not in out, out
+
+
+def test_a_symlink_inside_his_folder_that_points_outside_is_refused(
+        tmp_path, monkeypatch):
+    """A link inside his folder is not a way out of it: the check follows
+    the link and judges where it really lands."""
+    import os as _os
+
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    outside = tmp_path / "cap"
+    outside.mkdir()
+    (outside / "a.txt").write_text("SECRET-VIA-LINK")
+    _os.symlink(str(outside), str(root / "decoy"))
+    ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
+
+    out = run(tools._shell({"command": f"cat {root}/decoy/a.txt"}, ctx, app))
+    assert "can't touch that" in out, out
+    assert "SECRET-VIA-LINK" not in out, out
+    assert "exit 0" not in out, out
+    # the refusal names both what he wrote and where it really lands
+    assert "decoy" in out, out
+    assert str(outside / "a.txt") in out, out
+
+
+def test_a_real_directory_at_the_mount_path_is_refused_while_the_mount_is_not_real(
+        tmp_path, monkeypatch):
+    """The verifier could not create this case on the live box and a cloud box
+    will have it: a real /workspace directory on the host that bwrap never
+    bound. Its existence is not evidence that it is his folder, and inside
+    confinement an unbound path is unreachable."""
+    from solus import shellrun
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    mount = tmp_path / "workspace"
+    mount.mkdir()
+    (mount / "x.txt").write_text("NOT-HIS")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    monkeypatch.setattr(shellrun, "WORKSPACE_MOUNT", str(mount))
+    shellrun.set_mount_real(False)
+    try:
+        bad = shellrun.confine_cmd(f"cat {mount}/x.txt", str(root),
+                                   confined=True)
+        assert bad and bad[0][2] == "outside", bad
+    finally:
+        shellrun.set_mount_real(True)
+
+
+
+
+def test_a_read_and_a_delete_inside_his_folder_still_work_with_no_sandbox(
+        tmp_path, monkeypatch):
+    """The inverse: the chokepoint cannot be satisfied by refusing everything.
+    A read and a delete inside his folder still work with no sandbox, and the
+    worker can still write in its own scratch."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    (root / "keep.txt").write_text("HIS-CONTENT")
+    ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, root)
+
+    out = run(tools._shell({"command": f"cat {root}/keep.txt"}, ctx, app))
+    assert "HIS-CONTENT" in out, out
+    assert "can't touch" not in out, out
+
+    out = run(tools._shell({"command": f"rm -f {root}/keep.txt"}, ctx, app))
+    assert not (root / "keep.txt").exists(), out
+    assert "can't touch" not in out, out
+
+    out = run(tools._shell({"command": "echo hi > mine.txt"}, ctx, app))
+    assert "exit 0" in out, out
+    assert (tmp_path / "data" / "out" / "mine.txt").exists() or \
+        list((tmp_path / "data").rglob("mine.txt")), out
+
+
+def test_a_relative_path_with_the_traversal_in_the_middle_is_refused(
+        tmp_path, monkeypatch):
+    """main 12-12: the token scan only matched tokens that START with a root
+    marker, so `out/../../cap/scratch-out/a.txt` - the same leak one step
+    sideways, and the shape the verifier used - was never resolved. A path is
+    any token with a slash anywhere in it."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    outside = tmp_path / "cap" / "scratch-out"
+    outside.mkdir(parents=True)
+    (outside / "a.txt").write_text("SECRET-MIDDLE")
+    ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
+
+    out = run(tools._shell(
+        {"command": "cat out/../../cap/scratch-out/a.txt"}, ctx, app))
+    assert "can't touch that" in out, out
+    assert "SECRET-MIDDLE" not in out, out
+    assert "exit 0" not in out, out
+
+
+def test_a_path_built_from_a_variable_is_refused_rather_than_guessed(
+        tmp_path, monkeypatch):
+    """A path with a `$` that does not expand cannot be judged, and guessing
+    is how a path escapes a check. It is refused in his words."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
+
+    out = run(tools._shell(
+        {"command": "cat $SOLUS_NOT_A_REAL_VAR_XYZ/a.txt"}, ctx, app))
+    assert "can't check a path built from a variable" in out, out
+    assert "Nothing was run" in out, out
+    assert "exit 0" not in out, out
+
+
+def test_a_write_command_reading_a_system_root_is_refused_though_cat_is_allowed(
+        tmp_path, monkeypatch):
+    """Deny by default for the system roots: a pure reader may read them, and
+    a write there is refused. The list of readers is what makes forgetting a
+    command stricter instead of looser."""
+    from solus import shellrun
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    cwd = str(tmp_path)
+
+    assert shellrun.confine_cmd("cat /etc/hostname", cwd, confined=True) == []
+    bad = shellrun.confine_cmd("rm -f /etc/hostname", cwd, confined=True)
+    assert bad and bad[0][2] == "outside", bad
+
+
+
+
+def test_a_redirect_into_his_folder_still_works_and_out_of_it_does_not(
+        tmp_path, monkeypatch):
+    """The inverse that an over-tight guard would bite: a redirect inside his
+    folder is a normal write, and a redirect to a system root is refused."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
+
+    ok = run(tools._shell(
+        {"command": f"echo hello > {root}/note.txt"}, ctx, app))
+    assert (root / "note.txt").read_text().strip() == "hello", ok
+    assert "can't touch" not in ok, ok
+
+    bad = run(tools._shell(
+        {"command": "echo hello > /etc/solus-should-not-exist"}, ctx, app))
+    assert "can't touch that" in bad, bad
+    assert not os.path.exists("/etc/solus-should-not-exist")
+
+
+def test_a_read_with_2_dev_null_or_a_fd_duplication_is_still_a_read(
+        tmp_path, monkeypatch):
+    """main 12-12: `2>/dev/null` is how everyone writes a read command, and
+    `2>&1` is a duplication, not a write. Neither may flip a command to
+    write-mode, and /dev/null is an allowed write target."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
+
+    for cmd in ('find /usr -name "*.py" 2>/dev/null',
+                "head -3 /etc/passwd 2>&1",
+                "echo x > /dev/null"):
+        out = run(tools._shell({"command": cmd}, ctx, app))
+        assert "can't touch" not in out, (cmd, out)
+        assert "exit 0" in out, (cmd, out)
+
+
+def test_the_bare_root_is_refused_so_the_host_cannot_be_enumerated(
+        tmp_path, monkeypatch):
+    """`/` was skipped by the p == "/" guard, so `ls /` and `find /` walked the
+    whole box unjudged. Nobody needs `ls /`, and a cloud box must not hand a
+    worker an enumeration of the host."""
+    from solus import tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
+
+    for cmd in ("ls /", 'find / -name "*.pem"'):
+        out = run(tools._shell({"command": cmd}, ctx, app))
+        assert "can't touch that" in out, (cmd, out)
+        assert "exit 0" not in out, (cmd, out)
+
+
+def test_write_is_judged_per_token_so_a_read_into_the_scratch_still_works(
+        tmp_path, monkeypatch):
+    """main 12-12: write was judged per command, so `cat /etc/os-release >
+    <scratch>/o.txt` - a READ of a system root and a write to the scratch - was
+    refused on the read. A token is a write when it is a redirect's target or an
+    argument of a write verb in its own segment, and a read otherwise."""
+    from solus import shellrun
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    cwd = str(tmp_path)
+
+    for cmd in ("cat /etc/os-release > o.txt", "cat /proc/cpuinfo > cpu.txt",
+                "ls /usr; echo hi > /dev/null"):
+        assert shellrun.confine_cmd(cmd, cwd, confined=True) == [], cmd
+
+    for cmd in ("cat /etc/passwd > /etc/hosts",
+                "cat /etc/os-release | tee /etc/motd",
+                "rm -f /etc/hostname", "ls /", 'find / -name "*.pem"'):
+        assert shellrun.confine_cmd(cmd, cwd, confined=True), cmd
+
+
+
+
+def test_with_no_sandbox_the_host_is_the_device_so_reachable_paths_run(
+        tmp_path, monkeypatch):
+    """THE SPLIT main asked for, and the reason the same string has two
+    answers: with the sandbox off (the device) the host IS the device, so
+    /sdcard/DCIM is a path he can really reach, the product says so, and the
+    approval card governs it - refusing it here would be a false refusal that
+    hides a capability we advertise. A path it cannot judge (a variable) and a
+    root setting that points at the whole filesystem are still refused,
+    because neither is about reachability."""
+    from solus import shellrun, tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    ctx, app = _no_sandbox_ctx(tmp_path, monkeypatch, root)
+
+    out = run(tools._shell({"command": "rm -r /sdcard/DCIM/about"}, ctx, app))
+    assert "can't touch that" not in out, out
+    out = run(tools._shell({"command": "ls /"}, ctx, app))
+    assert "can't touch that" not in out, out
+    assert "exit 0" in out, out
+    out = run(tools._shell({"command": "cat /etc/os-release > o.txt"},
+                           ctx, app))
+    assert "can't touch that" not in out, out
+    assert "exit 0" in out, out
+    out = run(tools._shell({"command": "cat $SOLUS_UNSET_XYZ/a"}, ctx, app))
+    assert "can't check a path built from a variable" in out, out
+
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", "/")
+    out = run(tools._shell({"command": "ls /tmp"}, ctx, app))
+    assert "points at the whole filesystem" in out, out
+
+
+def test_a_high_tier_command_on_an_unbound_path_is_refused_not_carded(
+        tmp_path, monkeypatch):
+    """main 12-12: skipping the chokepoint for HIGH reopened REG-675 - a carded
+    `rm -rf` on a path the sandbox does not contain gets approved, runs where
+    the path is not there, exits 0 having deleted nothing, and the product
+    reports the deletion as done. With the sandbox on, an unreachable path is
+    refused and no card is spent; on the device the same command is reachable
+    and cards."""
+    from types import SimpleNamespace
+
+    from solus import agent as ag, shellrun, tools
+
+    root = tmp_path / "Solus-live"
+    root.mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(root))
+    outside = tmp_path / "cap" / "scratch-out"
+    outside.mkdir(parents=True)
+    cmd = f"rm -rf {outside}"
+    assert shellrun.confine_cmd(cmd, str(root), confined=True), (
+        "the confined chokepoint must refuse this path")
+    assert shellrun.confine_cmd(cmd, str(root), confined=False) == [], (
+        "on the device the same path is reachable")

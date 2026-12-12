@@ -60,3 +60,13 @@ workers with reports, reminders and tools all run in this one process.
 Update: `sudo -u solus git -C /opt/solus pull && sudo systemctl restart solus`.
 Backups: data/backups (weekly, also sent to you in Telegram). Restore
 steps are in HOSTING.md.
+
+## Sandbox is required in production
+
+Run the cloud profile with `SOLUS_REQUIRE_SANDBOX=1`. The path guardrail in
+`solus/shellrun.py` (confine / confine_cmd) is a guardrail, not the boundary:
+it refuses traversals, symlinks out of his folder, variable-built paths, writes
+to system roots and the bare root, and it cannot confine an arbitrary
+interpreter (`python3 -c "open(chr(47)+chr(101)).read()"` passes it). The
+boundary is bwrap. An instance without bwrap is a development instance, and the
+app refuses to start unsandboxed when this is set.

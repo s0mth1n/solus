@@ -349,3 +349,40 @@ test never chose, and the assertion passed on something nobody meant to measure.
 The rule: when a pin goes red, read the RED run as carefully as the green one. A
 fixture that answers for you is indistinguishable from a fix that works, and the
 only thing that separates them is what the failing run actually printed.
+
+## Confinement: what a command may touch (2026-12-12, REG-689, REG-690)
+
+A path is judged where it really lands, not by the string that names it.
+Every token containing a slash anywhere is resolved (normalising `..`,
+following symlinks) and checked before any command is built; a `$` that does
+not expand is refused rather than guessed.
+
+His folder is reachable when it is ready, the fixed `/workspace` mount only
+while bwrap really bound it, and the worker's own scratch. The read-only
+system roots are deny-by-default: they are readable only through a short list
+of pure readers (`cat`, `head`, `tail`, `less`, `more`, `grep`, `rg`, `ls`,
+`stat`, `file`, `wc`, `du`, `df`, `which`, `type`, `cmp`, `diff`, `md5sum`,
+`sha256sum`, `find` without `-exec`/`-delete`) and only when every segment of
+the command is a reader with no redirect. Everything else is write-mode for
+those roots and refused.
+
+The trade this makes, in plain words: reading outside his folder is allowed
+only through the listed readers, and everything else is refused even when it
+would only read. `git -C /usr/...` and `python3 -c 'print(open("/etc/hostname").read())'`
+are refused on purpose. Forgetting to add a command to that list makes the
+rule stricter, never looser, which is the failure mode we want.
+
+### The scanner is a guardrail; the sandbox is the boundary
+
+Stated plainly, because it is the truth and not a claim of containment: the
+path scan catches the ordinary shapes - a traversal in a token, a symlink, a
+path built from a variable, a write command naming a system root - and it
+cannot confine an arbitrary interpreter. `python3 -c
+"print(open(chr(47)+chr(101)).read())"` builds a path with no token at all and
+passes the scan; nothing that reads command text can judge it.
+
+So the boundary is the sandbox, not the scan. The cloud profile must run with
+`SOLUS_REQUIRE_SANDBOX=1` (the app refuses to start unsandboxed), and the
+no-sandbox mode is a development mode only. With bwrap absent, the guardrail
+still refuses the shapes in this document, and it does not make an
+unsandboxed instance safe.

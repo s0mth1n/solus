@@ -24,6 +24,17 @@ _BLOCK = [
     re.compile(r">\s*/dev/(sd|nvme|mmcblk|block)"),
     re.compile(r":\(\)\s*\{\s*:\|:&\s*\};:"),
     re.compile(r"\bchmod\s+-R\s+\d+\s+(/|~)(\s|$)"),
+    # AN UNBOUNDED ROOT (main 12-12): a recursive delete of everything, or a
+    # find that deletes from one. A card asking him to approve this is the
+    # product offering him a catastrophe and calling it a choice.
+    re.compile(r"\brm\s+(?:-\w+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+"
+               r"(?:-\w+\s+)*(?:/\*?|~\/?|\$HOME\/?)(?:\s|;|&|\||$)"),
+    re.compile(r"\bfind\s+(?:/|~|\$HOME)(?=\s|/|$)"
+               r"[^;&|]*?\s-(?:delete|exec|execdir|ok|okdir)\b"),
+    # AN INTERPRETER AROUND A DELETE: nothing legitimate needs to hide a
+    # delete from the scanner. Say it plainly and it gets asked about.
+    re.compile(r"\b(?:sh|bash|zsh|dash|env|eval)\b[^;&|]*\b(?:sh|bash|zsh|dash)"
+               r"\s+-c\s+[\"']?[^;&|]*\brm\b[^;&|]*\s-[a-zA-Z]*[rR]"),
 ]
 _READ_ONLY = re.compile(
     r"^\s*(ls|cat|head|tail|wc|grep|pwd|echo|date|whoami|df|du|"

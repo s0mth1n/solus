@@ -1265,46 +1265,70 @@ async def _shell(args, ctx, app):
     # worker's shell can never reach a sibling worker's files
     cwd = _scratch(ctx) or ctx.data_path("out")
     os.makedirs(cwd, exist_ok=True)
-    if bool(getattr(ctx.cfg, "shell_sandbox", True)):
-        # A COMMAND THAT CANNOT REACH THE PATH IS NOT A COMMAND THAT WORKED.
-        # The sandbox binds only this scratch and a few read-only system
-        # roots, so a path outside them is not there at all - `rm -rf` on it
-        # exits 0 having deleted nothing, and reporting that as done is the
-        # worst answer the product can give (main 12-12). Say what is true
-        # and do not run.
-        from . import shellrun as _sr
-        _sr.ensure_workspace()      # his folder, on first use
-        # the fixed mount path counts only when bubblewrap really bound it
-        _sr.set_mount_real(bool(_sr.bwrap_available()))
-        _out = _sr.paths_out_of_reach(cmd, cwd)
-        if _out:
-            app.trace("shell_out_of_reach", path=_out[0][:120])                 if hasattr(app, "trace") else None
-            # E4 (main 12-12): a tool's refusal is what he reads, VERBATIM.
-            # The worker paraphrased this one into "outside the accessible
-            # data directory ... Access to paths outside the sandbox is not
-            # available" - jargon, and not the product's sentence. The mark
-            # on the ctx is what makes the composed turn use it as written.
-            if not _sr.workspace_root_ok():
-                # a bad setting must not become a wider sandbox (main 12-12)
-                _ref = ("The folder setting on your device points at the "
-                        "whole filesystem, so I won't use it. Nothing was run "
-                        "and nothing was changed.")
-            elif _sr.workspace_unreachable(_out):
-                # THE FOLDER IS HIS, THE PERMISSION IS NOT (main 12-12). On
-                # Android the app cannot see shared storage without access,
-                # and the honest answer names that - it never reads as a
-                # deletion that happened.
-                _ref = ("I can't reach the Solus folder on your device yet, "
-                        "so I haven't touched it: it needs storage access "
-                        "before I can work in it. Nothing was run and "
-                        "nothing was changed.")
-            else:
-                _ref = ("I can only work inside my own space, so I can't "
-                        f"touch that: {_out[0]} is outside it. Nothing was "
-                        "run and nothing was changed.")
-            ctx.refusal_verbatim = _ref
-            ctx.refusal_superseded = False
-            return _ref
+    # THE CHOKEPOINT (main 12-12). This used to sit inside the sandbox
+    # branch, so with no bwrap nothing looked at all: a path that started in
+    # his folder and resolved outside it ran unrefused, and so did every read
+    # outside it. It now runs before the sandbox branch and before any
+    # command is built, on every token the command names, whatever the
+    # command is. Failing bwrap makes the sandbox stricter, never the rule
+    # looser.
+    from . import shellrun as _sr
+    _sr.ensure_workspace()      # his folder, on first use
+    # the fixed mount path counts only when bubblewrap really bound it
+    _sr.set_mount_real(bool(_sr.bwrap_available()))
+    # REACHABILITY IS DECIDED BY WHETHER CONFINEMENT IS IN FORCE (main 12-12):
+    # inside a sandbox anything not bound is unreachable and refused; with no
+    # sandbox the host is the device, so a reachable path is not refused and
+    # the approval card governs it. A variable path and a bad root setting are
+    # refused in both modes because they are not about reachability.
+    # CONFINEMENT IS A SETTING, NOT A PROBE (main 12-12): the cloud profile has
+    # the sandbox on, so a path that is not bound is unreachable and refused;
+    # the device profile has it off, so the host is the device and a reachable
+    # path is left to the approval card. An absent bwrap with the sandbox on is
+    # a misconfigured box and stays strict.
+    _confined = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    _bad = _sr.confine_cmd(cmd, cwd, confined=_confined)
+    if _bad:
+        _written, _real, _why = _bad[0]
+        _out = [b[1] for b in _bad]
+        app.trace("shell_out_of_reach", path=_real[:120]) \
+            if hasattr(app, "trace") else None
+        # E4 (main 12-12): a tool's refusal is what he reads, VERBATIM. The
+        # worker paraphrased this one into jargon, and the mark on the ctx is
+        # what makes the composed turn use it as written.
+        if not _sr.workspace_root_ok():
+            # a bad setting must not become a wider sandbox (main 12-12)
+            _ref = ("The folder setting on your device points at the "
+                    "whole filesystem, so I won't use it. Nothing was run "
+                    "and nothing was changed.")
+        elif _why == "variable":
+            # a path built at runtime cannot be judged, and guessing is how a
+            # path escapes a check (main 12-12)
+            _ref = ("I can't check a path built from a variable, so I "
+                    f"haven't touched it: {_written}. Nothing was run and "
+                    "nothing was changed.")
+        elif _why == "unready" or _sr.workspace_unreachable(_out):
+            # THE FOLDER IS HIS, THE PERMISSION IS NOT (main 12-12). On
+            # Android the app cannot see shared storage without access, and
+            # the honest answer names that - it never reads as a deletion
+            # that happened. A path that resolves under his folder while the
+            # folder is not there is refused, never rerouted to the scratch.
+            _ref = ("I can't reach the Solus folder on your device yet, "
+                    "so I haven't touched it: it needs storage access "
+                    "before I can work in it. Nothing was run and "
+                    "nothing was changed.")
+        else:
+            # QUOTE BOTH FORMS WHEN THEY DIFFER (main 12-12): the path he
+            # wrote and where it really lands. One alone loses either the
+            # location or what he typed.
+            _ref = ("I can only work inside my own space, so I can't "
+                    f"touch that: {_real} is outside it.")
+            if _written != _real:
+                _ref += f" You wrote {_written}."
+            _ref += " Nothing was run and nothing was changed."
+        ctx.refusal_verbatim = _ref
+        ctx.refusal_superseded = False
+        return _ref
     # capture to a temp file, never an in-memory pipe: a command that
     # prints hundreds of MB must not inflate RSS; only a cap is read back
     with tempfile.TemporaryFile(prefix="solus-shell-") as tf:

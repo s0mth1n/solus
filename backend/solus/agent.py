@@ -17593,7 +17593,31 @@ class Solus:
             _sr4.ensure_workspace()
             _sr4.set_mount_real(bool(_sr4.bwrap_available()))
             _cwd = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
-            _bad = _sr4.paths_out_of_reach(cmd, _cwd)
+            # the same chokepoint the shell uses, so the card is never spent
+            # on a path that cannot run - and, with no sandbox, the host is
+            # the device, so a reachable path is carded rather than refused
+            # (main 12-12)
+            _confined = bool(getattr(self.cfg, "shell_sandbox", True))
+            # a BLOCK-tier command is refused by the deny list, and its
+            # refusal is the one he should read: `rm -rf /` is not "outside my
+            # space", it is denied (main 12-12)
+            try:
+                from . import risk as _rk5
+                # ONLY A BLOCK-TIER COMMAND SKIPS THE CHOKEPOINT (main 12-12):
+                # both are refusals and the deny message is the truer one. A
+                # HIGH command must still be judged, or a carded `rm -rf` on a
+                # path the sandbox does not contain gets approved, runs where
+                # the path is not there, exits 0 having deleted nothing, and
+                # the product reports the deletion as done - REG-675 again, on
+                # the destructive commands it matters most for.
+                _tier5 = _rk5.classify_shell(cmd, RISKY_SHELL,
+                                             str(self.cfg.data_dir))
+            except Exception:
+                _tier5 = ""
+            _bads = [] if _tier5 == "block" else _sr4.confine_cmd(
+                cmd, _cwd, confined=_confined)
+            _bad = [b[1] for b in _bads]
+            _written, _why = (_bads[0][0], _bads[0][2]) if _bads else ("", "")
             if _bad:
                 self.trace("shell_out_of_reach_precard", task=task_id,
                            path=_bad[0][:120])
@@ -17606,10 +17630,16 @@ class Solus:
                             "yet, so I haven't touched it: it needs storage "
                             "access before I can work in it. Nothing was run "
                             "and nothing was changed.")
+                elif _why == "variable":
+                    _ref = ("I can't check a path built from a variable, so "
+                            f"I haven't touched it: {_written}. Nothing was "
+                            "run and nothing was changed.")
                 else:
                     _ref = ("I can only work inside my own space, so I can't "
-                            f"touch that: {_bad[0]} is outside it. Nothing "
-                            "was run and nothing was changed.")
+                            f"touch that: {_bad[0]} is outside it.")
+                    if _written and _written != _bad[0]:
+                        _ref += f" You wrote {_written}."
+                    _ref += " Nothing was run and nothing was changed."
                 # E4: the refusal is what he reads, verbatim.
                 try:
                     ctx.refusal_verbatim = _ref

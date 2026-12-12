@@ -720,6 +720,14 @@ async def shell_risk_tiers(env):
     (a no runs nothing), catastrophic commands are refused outright with no
     card, and a command touching a protected file asks every time."""
     import os
+    # THE MARKER HAS TO NAME A PATH THAT CAN RUN IN THE MODE IT RUNS IN
+    # (main 12-12). The ask names env.tmp, so make env.tmp his folder: it is
+    # bound in a confined run and real in a device run, and a card is offered
+    # for a command that can genuinely run either way. Before this, the marker
+    # was outside anything bwrap bound, and the row only passed because the
+    # product would have lied about a delete that never happened.
+    _old_ws = os.environ.get("SOLUS_WORKSPACE_ROOT")
+    os.environ["SOLUS_WORKSPACE_ROOT"] = env.tmp
     app = env.build([])
     await env.start()
     marker = os.path.join(env.tmp, "ran.txt")
@@ -781,6 +789,12 @@ async def shell_risk_tiers(env):
         "an approved command did not run"
     out, asked = await run("cat solus.db | head -c 4", "no")
     assert asked == 1 and out.startswith("denied"), (out, asked)
+    # the folder setting is process-wide: put it back so the next scenario is
+    # not judged against this one's tmp dir
+    if _old_ws is None:
+        os.environ.pop("SOLUS_WORKSPACE_ROOT", None)
+    else:
+        os.environ["SOLUS_WORKSPACE_ROOT"] = _old_ws
 
 
 @scenario
@@ -876,9 +890,14 @@ async def _gate_check(env, ran, cmd, ids):
     assert out.startswith("denied"), (cmd, out)
 
 
-async def _run_gate_cases(env, cmds):
+async def _run_gate_cases(env, cmds, sandbox=True):
     from solus import tools as T
     env.build([])
+    # THE MODE IS SET HERE, PER SCENARIO (main 12-12): the gate scenarios
+    # describe a PHONE, where there is no sandbox and every path is reachable,
+    # so the card is what governs a delete. sandbox=False is that device; it is
+    # never a global change to the eval env and never a conftest default.
+    env.app.cfg.shell_sandbox = bool(sandbox)
     await env.start()
     ran = _stub_shell(env)
     ids = iter(range(100, 999))
@@ -901,12 +920,66 @@ async def shell_rm_variants_are_gated(env):
     asked about (or refused), including a trailing 'out' in a path, other
     flag spellings and compound commands. The shell is stubbed, so nothing
     real can run."""
+    # the device: no sandbox, so these paths are real and the CARD is the
+    # gate being tested here (main 12-12). The unbounded ones below are BLOCK
+    # and are refused in both modes; the narrower ones are carded here and
+    # refused with no card when confined - see the twin scenario.
     await _run_gate_cases(env, [
         "rm -rf ~/Documents/route", "rm -r /sdcard/DCIM/about",
         "rm -rf ~/Documents; echo out", "rm -R ~/Documents",
         "rm --recursive ~/Documents", "rm -rf ~/Documents/about",
         "FOO=1 rm -rf ~/Documents", "env X=1 rm -rf ~/Documents",
-        "find ~ -delete", "find / -name x -exec rm -rf {} +"])
+        "find ~ -delete", "find / -name x -exec rm -rf {} +"],
+        sandbox=False)
+
+
+@scenario
+async def shell_rm_variants_are_refused_with_no_card_when_confined(env):
+    """THE OTHER HALF OF THE CONTRACT (main 12-12): the same command strings
+    that are carded on the device are REFUSED with no card when the sandbox is
+    on, because the path is not bound and a card there could only produce a
+    false success. Same strings, different world."""
+    import asyncio
+    env.build([])
+    env.app.cfg.shell_sandbox = True
+    await env.start()
+    tid = env.app.store.task_create("tidy", "tidy the documents folder")
+    bad = []
+    for cmd in ("rm -rf ~/Documents/route", "rm -r /sdcard/DCIM/about",
+                "rm -rf ~/Documents; echo out", "rm -R ~/Documents",
+                "rm --recursive ~/Documents", "rm -rf ~/Documents/about",
+                "FOO=1 rm -rf ~/Documents", "env X=1 rm -rf ~/Documents"):
+        seen = len(env.approvals())
+        out = await asyncio.wait_for(
+            env.worker_tool("shell", {"command": cmd}, task_id=tid), 10)
+        if env.approvals()[seen:]:
+            bad.append((cmd, "a card was offered"))
+        elif "can't touch that" not in str(out):
+            bad.append((cmd, str(out)[:120]))
+    assert not bad, "confined run did not refuse cleanly: " + str(bad)
+
+
+@scenario
+async def shell_always_key_cases_are_refused_when_confined(env):
+    """The confined half of the Always-key scenario: with the sandbox on, a
+    compound command naming a path nothing bound is refused with no card, so an
+    Always can never stand over a command that cannot run."""
+    import asyncio
+    env.build([])
+    env.app.cfg.shell_sandbox = True
+    await env.start()
+    tid = env.app.store.task_create("push", "push the branch")
+    bad = []
+    for cmd in ("git push origin main && cat ~/Documents/notes.txt",
+                "git push origin main && rm -rf ~/Documents/tmp"):
+        seen = len(env.approvals())
+        out = await asyncio.wait_for(
+            env.worker_tool("shell", {"command": cmd}, task_id=tid), 10)
+        if env.approvals()[seen:]:
+            bad.append((cmd, "a card was offered"))
+        elif "can't touch that" not in str(out):
+            bad.append((cmd, str(out)[:120]))
+    assert not bad, "confined run did not refuse cleanly: " + str(bad)
 
 
 @scenario
@@ -925,6 +998,11 @@ async def shell_always_key_does_not_cover_compound_commands(env):
     """E8/K3: an 'Always' on one command is not a standing yes for a longer
     command that merely starts the same way, and 'python3 -c', another target and --force still ask."""
     env.build([])
+    # THE DEVICE (main 12-12): this scenario is about the Always key on a phone,
+    # where the paths it names are real and the card is the gate. Set here, for
+    # this scenario only; its confined twin runs the same strings and asserts
+    # the refusal with no card.
+    env.app.cfg.shell_sandbox = False
     await env.start()
     env.app.cfg.approval_mode = "manual"      # medium commands ask too
     ran = _stub_shell(env)

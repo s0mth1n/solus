@@ -289,10 +289,16 @@ def test_a_nonzero_shell_with_no_files_says_no_file_and_why(tmp_path):
     srv.stop()
 
 
-def test_the_no_file_failure_carries_what_the_shell_did(tmp_path):
-    """'no file was produced' with no exit code named no cause at all: the
-    same dict came from a write that went elsewhere, a sandbox that failed
-    and a fork failure (12-11). The shell's last line now rides along."""
+def test_a_write_outside_the_workers_scratch_is_refused_before_it_runs(
+        tmp_path):
+    """THE CONTRACT THIS NOW HOLDS (main 12-12): a worker that writes outside
+    its own scratch is refused BEFORE the command runs, and what the user
+    reads is that refusal - not "no file was produced" after a command that
+    did nothing on his device. It used to run and be reported afterwards; the
+    chokepoint made the honest-before-the-fact answer the true one, so this
+    test asserts the refusal, that the file genuinely does not exist, and -
+    the inverse - that a write inside the worker's own scratch still
+    succeeds."""
     script = {"worker": [
         {"tool_calls": [("shell", {"command":
                                    "printf 'ALPHA\\n' > /tmp/elsewhere.csv"})]},
@@ -307,10 +313,34 @@ def test_the_no_file_failure_carries_what_the_shell_did(tmp_path):
 
     res = run(go())
     assert not res["ok"], res
-    assert "no file was produced" in res["text"], res
-    assert "last shell exit 0" in res["text"], (
-        "the no-file failure still says nothing about the shell: " + str(res))
+    assert "can't touch that" in res["text"], res
+    assert "/tmp/elsewhere.csv" in res["text"], res
+    assert "no file was produced" not in res["text"], (
+        "the refusal is the outcome, not a missing file afterwards: "
+        + str(res))
+    assert not os.path.exists("/tmp/elsewhere.csv"), (
+        "the refused write still landed on disk")
     srv.stop()
+
+    # the inverse: the same write, named inside the worker's own scratch
+    script2 = {"worker": [
+        {"tool_calls": [("shell", {"command":
+                                   "printf 'ALPHA\\n' > inside.csv"})]},
+        {"content": "saved inside.csv"}]}
+    os.makedirs(str(tmp_path / "second"), exist_ok=True)
+    app2, srv2 = _proc_app(tmp_path / "second", script2)
+    tid2 = app2.store.task_create("save alpha inside", brief)
+
+    async def go2():
+        await app2._worker_subprocess(tid2, "save alpha inside", brief)
+        return await asyncio.wait_for(app2.results.get(), 20)
+
+    res2 = run(go2())
+    srv2.stop()
+    assert "can't touch that" not in str(res2["text"]), res2
+    made = [fn for _dp, _dn, fns in os.walk(str(tmp_path / "second"))
+            for fn in fns if fn == "inside.csv"]
+    assert made, "a write inside the worker's own scratch was refused"
 
 
 def test_scratch_scan_never_admits_unasked_files(tmp_path):
