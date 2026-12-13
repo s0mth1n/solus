@@ -1,0 +1,59 @@
+embedding model available: True
+_vec_ready(): False
+vec_version(): FAILED -> OperationalError
+lane off: nothing below can show a semantic row. Every case runs on the lexical lane only.
+
+=== COMFORTABLE MARGIN (the headline) ===
+query: when is my mother's birthday
+note:  the question and the answer share no word: 'mother' and 'birthday' appear only in the wrong rows
+   lane OFF: no row gets a vector, so no semantic row can appear below and the two rankings must be identical
+
+-- BEFORE midpoint (no-bm25 row scored as worst) (_MAG_MISSING_REL=0.00) --
+   4 lexical + 0 semantic-lane rows (lexical_n=4)
+   bm25 spread: best -1.271140 worst -1.348701
+  1. [LEX] bm25=-1.348701 mother rang about the wedding in April
+  2. [LEX] bm25=-1.348701 birthday cards are in the top drawer
+  3. [LEX] bm25=-1.308772 the birthday dinner booking is under my name
+  4. [LEX] bm25=-1.271140 my mother's car is due for a service
+
+-- NOW midpoint (_MAG_MISSING_REL=0.50) --
+   4 lexical + 0 semantic-lane rows (lexical_n=4)
+   bm25 spread: best -1.271140 worst -1.348701
+  1. [LEX] bm25=-1.348701 mother rang about the wedding in April
+  2. [LEX] bm25=-1.348701 birthday cards are in the top drawer
+  3. [LEX] bm25=-1.308772 the birthday dinner booking is under my name
+  4. [LEX] bm25=-1.271140 my mother's car is due for a service
+
+=== MARGINAL (informative, not the headline) ===
+query: what was that restaurant we went to
+note:  a real paraphrase that sits 0.022 above the 0.40 floor
+   lane OFF: no row gets a vector, so no semantic row can appear below and the two rankings must be identical
+
+-- BEFORE midpoint (no-bm25 row scored as worst) (_MAG_MISSING_REL=0.00) --
+   2 lexical + 0 semantic-lane rows (lexical_n=2)
+   bm25 spread: best -0.392293 worst -0.402732
+  1. [LEX] bm25=-0.402732 the new restaurant on FC Road takes card payments
+  2. [LEX] bm25=-0.392293 we went to the bank to sign the loan papers
+
+-- NOW midpoint (_MAG_MISSING_REL=0.50) --
+   2 lexical + 0 semantic-lane rows (lexical_n=2)
+   bm25 spread: best -0.392293 worst -0.402732
+  1. [LEX] bm25=-0.402732 the new restaurant on FC Road takes card payments
+  2. [LEX] bm25=-0.392293 we went to the bank to sign the loan papers
+
+=== TWO SEMANTIC ROWS (a limit, not a headline) ===
+query: when is my mother's birthday
+note:  two rows are semantically on topic - 'mum was born on the third of July' and 'my aunt was born in June' - and both take the same 0.5 relevance, so nothing in the score can rank one above the other; their order is the neighbour search's order
+   lane OFF: no row gets a vector, so no semantic row can appear below and the two rankings must be identical
+
+-- BEFORE midpoint (no-bm25 row scored as worst) (_MAG_MISSING_REL=0.00) --
+   2 lexical + 0 semantic-lane rows (lexical_n=2)
+   bm25 spread: best -1.760457 worst -1.868608
+  1. [LEX] bm25=-1.868608 birthday cards are in the top drawer
+  2. [LEX] bm25=-1.760457 my mother's car is due for a service
+
+-- NOW midpoint (_MAG_MISSING_REL=0.50) --
+   2 lexical + 0 semantic-lane rows (lexical_n=2)
+   bm25 spread: best -1.760457 worst -1.868608
+  1. [LEX] bm25=-1.868608 birthday cards are in the top drawer
+  2. [LEX] bm25=-1.760457 my mother's car is due for a service

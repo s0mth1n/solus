@@ -2,6 +2,8 @@
 and the merge logic is exercised with a deterministic double."""
 import math
 import struct
+import sys
+import types
 
 from solus import embedding as embed
 from solus.store import Store
@@ -141,3 +143,33 @@ def test_fts_hits_not_duplicated(tmp_path, monkeypatch):
                 trust="owner")
     out = st.recall("works")
     assert sum(1 for o in out if "Crux" in o) == 1
+
+
+def test_store_loads_the_sqlite_vec_extension(tmp_path, monkeypatch):
+    """vec0 is a loadable extension, not a feature a sqlite build has
+    compiled in: the `sqlite_vec` package hands it to a connection with
+    sqlite_vec.load(db). Nothing ever made that call, so CREATE VIRTUAL
+    TABLE ... vec0 raised on every install and the lane could never
+    engage however well the model was set up (measured 12-13: model in
+    place and sqlite_vec importable, _vec_ready() still False). The
+    store must hand its own connection to the loader."""
+    seen = []
+    stub = types.SimpleNamespace(load=lambda db: seen.append(db))
+    monkeypatch.setitem(sys.modules, "sqlite_vec", stub)
+    monkeypatch.setattr(embed, "available", lambda data_dir=None: True)
+    monkeypatch.setattr(Store, "_vec_table", lambda self: True)
+    st = Store(str(tmp_path))
+    assert st._vec_ready()
+    assert seen == [st.db]
+
+
+def test_no_sqlite_vec_package_leaves_the_lane_off(tmp_path, monkeypatch):
+    """The package is optional: without it recall stays FTS-only and a
+    boot never raises."""
+    monkeypatch.setitem(sys.modules, "sqlite_vec", None)
+    monkeypatch.setattr(embed, "available", lambda data_dir=None: True)
+    monkeypatch.setattr(Store, "_vec_table", lambda self: True)
+    st = Store(str(tmp_path))
+    assert not st._vec_ready()
+    st.remember("fact", "dinner at Malaka Spice on Tuesday", trust="owner")
+    assert any("Malaka" in o for o in st.recall("Malaka Spice"))

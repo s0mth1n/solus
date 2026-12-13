@@ -180,8 +180,11 @@ memory:
   # (sentence-transformers/all-MiniLM-L6-v2 -> onnx/model.onnx +
   # tokenizer.json) into ~/.local/share/solus/models/all-MiniLM-L6-v2,
   # or set this path / SOLUS_EMBED_MODEL. Needs the optional
-  # onnxruntime + numpy packages and a sqlite build with sqlite-vec.
-  # FTS recall stays the fallback while the lane is unavailable.
+  # onnxruntime + numpy packages plus sqlite-vec (pip install
+  # sqlite-vec): vec0 is a loadable extension, and the store loads it
+  # into its own connection on the first recall - a build that already
+  # has vec0 compiled in needs nothing extra. FTS recall stays the
+  # fallback while the lane is unavailable.
   embed_model_path: ""
   nightly_hour: 3       # local hour for the nightly prune and dream; -1 = never
   nightly_catch_up: true  # run later the same day if that hour was missed

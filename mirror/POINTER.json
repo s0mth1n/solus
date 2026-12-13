@@ -1,13 +1,13 @@
 {
   "mirror_branch": "mirror/agent",
-  "mirror_head": "cadbcd942a6569938fa22295c2bb502ba023f930",
+  "mirror_head": "3bc905886ac550f80c9ee3eb523cdb705788625a",
   "manifest_path": "mirror/agent.py.manifest.json",
   "code_path": "backend/solus/agent.py",
-  "code_commit": "a1e63b123355e80aedfba3a144f088f8ab8df6b6",
+  "code_commit": "33951730ceaf70dc626da613ad6927fef215cc7c",
   "size_bytes": 1236794,
   "sha256": "d1b74ef11243ac432a882f6cefbf76bd136deb62ac3f9d4dc10d90a2e3a17073",
   "chunk_size": 900000,
   "chunk_count": 2,
-  "built_at": "2026-12-12T20:10:04Z",
+  "built_at": "2026-12-13T04:58:13Z",
   "read": "fetch mirror/agent.py.manifest.json and the parts at mirror_head, reassemble in name order, compare sha256"
 }

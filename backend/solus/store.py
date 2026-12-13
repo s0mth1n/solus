@@ -2490,19 +2490,52 @@ class Store:
         """.split())
 
     def _vec_ready(self) -> bool:
-        """True only when sqlite-vec is compiled in AND the embedding
-        model is available; probed once per store."""
+        """True only when vec0 is reachable AND the embedding model is
+        available; probed once per store."""
         if not self._vec_checked:
             self._vec_checked = True
             ok = False
             try:
                 from . import embedding as embed
                 if embed.available(self.data_dir):
-                    ok = self._vec_table()
+                    ok = self._vec_ext() and self._vec_table()
             except Exception:
                 ok = False
             self._vec_ok = ok
         return bool(self._vec_ok)
+
+    def _vec_ext(self) -> bool:
+        """Make vec0 reachable on this connection.
+
+        vec0 is not part of sqlite: it is a loadable extension, and the
+        `sqlite_vec` package is the way to get it on a stock build. No
+        code ever loaded it, so CREATE VIRTUAL TABLE ... vec0 raised on
+        every install and the lane could never engage however well the
+        model was set up (measured 12-13: model present and sqlite_vec
+        importable, _vec_ready() was still False until this call
+        existed). A build that already has vec0 compiled in answers
+        vec_version() and needs nothing; a missing package is not an
+        error - FTS stays the fallback."""
+        try:
+            self.db.execute("SELECT vec_version()")
+            return True
+        except Exception:
+            pass
+        try:
+            import sqlite_vec
+        except Exception:
+            return False
+        try:
+            self.db.enable_load_extension(True)
+            sqlite_vec.load(self.db)
+            return True
+        except Exception:
+            return False
+        finally:
+            try:
+                self.db.enable_load_extension(False)
+            except Exception:
+                pass
 
     def _vec_table(self) -> bool:
         try:
@@ -2628,11 +2661,16 @@ class Store:
         # scale lets a strong semantic hit beat a weak lexical one and still
         # sink below a strong one.
         #
-        # The lane is NOT runnable on this box - _vec_ready() is False, there
-        # is no sqlite-vec and no embedding model - so this behaviour is
-        # reasoned and unit-tested rather than exercised end to end
-        # (test_a_semantic_row_with_no_bm25_sits_at_the_midpoint).
-        # Pinned by the same test and by _MAG_MISSING_REL below.
+        # Measured end to end 12-13 once the lane could run at all (the
+        # extension was never loaded - see _vec_ext): query "what was that
+        # restaurant we went to" over a corpus whose answer shares no word
+        # with it - "dinner was at Malaka Spice, the Thai place on Lane 7"
+        # (cosine 0.422) - ranked THIRD, behind both lexical rows, when a
+        # semantic row took the worst; at 0.5 it ranks second, above the
+        # weaker lexical row and still below the stronger one, which is
+        # the trade this value is for. Pinned by
+        # test_a_semantic_row_with_no_bm25_sits_at_the_midpoint and by
+        # _MAG_MISSING_REL below.
         best = max(mags.values()) if mags else 0.0
         worst = min(mags.values()) if mags else 0.0
         scored = []
