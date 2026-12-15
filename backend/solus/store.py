@@ -2642,8 +2642,8 @@ class Store:
         # little better and a row matching them far better were
         # indistinguishable: the exact answer, 20 days old, ranked third
         # behind two rows matching one word each. bm25 comes from the same
-        # statement the lane already ran, normalised against the best and
-        # worst candidate IN THIS QUERY, because bm25 is corpus-relative and
+        # statement the lane already ran, and is used as a share of the best
+        # candidate IN THIS QUERY, because bm25 is corpus-relative and
         # absolute values are not comparable across queries (measured: a
         # 4-row corpus scored every candidate ~-2e-6).
         mags = {}
@@ -2671,15 +2671,25 @@ class Store:
         # the trade this value is for. Pinned by
         # test_a_semantic_row_with_no_bm25_sits_at_the_midpoint and by
         # _MAG_MISSING_REL below.
+        # A NEAR TIE MUST STAY A NEAR TIE (main 12-15). Rescaling to the worst
+        # candidate made the best row 1.0 and the worst 0.0 whatever the gap
+        # between them: two rows whose bm25 differed by 8% of the best - a tie
+        # to any reader - landed a full 0.5 of score apart, and the older,
+        # weaker-sourced row won on relevance alone, out of reach of recency
+        # and owner trust. The spread between candidates says nothing about
+        # how well the best one matched, so relevance is the share of the
+        # best match, not a rank position dressed as a magnitude. Pinned by
+        # test_recall_rank.py::test_a_near_tie_on_match_quality_is_not_
+        # rescaled_into_a_full_gap and ::test_recent_and_owner_facts_outrank_
+        # old_weak_ones, which fails without this line.
         best = max(mags.values()) if mags else 0.0
-        worst = min(mags.values()) if mags else 0.0
         scored = []
         for i, r in enumerate(rows):
             rank = i if i < lexical_n else i - lexical_n
-            if best > worst:
+            if best > 0:
                 _m = mags.get(r["id"])
                 rel = self._MAG_MISSING_REL if _m is None \
-                    else (_m - worst) / (best - worst)
+                    else min(1.0, _m / best)
             else:
                 rel = (1.0 / (k + 1 + rank)) / top    # no magnitude to use
             age = max(0.0, now - float(r["ts"] or now)) / 86400.0
