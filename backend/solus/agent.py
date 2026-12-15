@@ -1956,7 +1956,8 @@ class Solus:
                 when, text = str(obj["when"]), str(obj["text"])
             except (ValueError, KeyError, TypeError):
                 return {"ok": False, "error": "need when and text"}
-            parsed = _parse_when(when, self.cfg.timezone)
+            parsed = _parse_when(when, self.cfg.timezone,
+                                 now=self._local_now().timestamp())
             if parsed is None:
                 return {"ok": False,
                         "error": f"can't parse when: {when[:60]}"}
@@ -3767,7 +3768,8 @@ class Solus:
     def schedule_from_text(self, when: str, text: str,
                            creator: str = "owner",
                            full_tools: bool | None = None) -> str:
-        parsed = _parse_when(when, self.cfg.timezone)
+        parsed = _parse_when(when, self.cfg.timezone,
+                             now=self._local_now().timestamp())
         if parsed is None:
             if re.fullmatch(
                     r"(?:next\s+)?(monday|tuesday|wednesday|thursday|"
@@ -3831,7 +3833,8 @@ class Solus:
         if not when:
             return
         try:
-            parsed = _parse_when(when, self.cfg.timezone)
+            parsed = _parse_when(when, self.cfg.timezone,
+                                 now=self._local_now().timestamp())
         except Exception:
             return
         if not parsed or parsed[0] or parsed[2]:
@@ -18298,8 +18301,14 @@ def _when_from_turn(turn: str):
     return None
 
 
-def _parse_when(when: str, tz: str):
-    """-> (every_seconds | None, next_due_epoch, cron | None) or None."""
+def _parse_when(when: str, tz: str, now: float | None = None):
+    """-> (every_seconds | None, next_due_epoch, cron | None) or None.
+
+    `now` is the app's clock, so a caller that already holds one hands
+    it in rather than the parse reading the wall clock behind it: the
+    app has one clock (main 12-15, the same defect as 12-10 below - a
+    faked clock reached _local_now and not this)."""
+    _now = time.time() if now is None else now
     from .cron import cron_next, parse_cron
     w = when.strip().lower()
     def _mk(days, hh, mm):
@@ -18314,12 +18323,12 @@ def _parse_when(when: str, tz: str):
         # the same clock _wd() reads: datetime.now() ignored the faked
         # time in the test, so "at 4" resolved against the real date and
         # the test went red at midnight (12-10)
-        d = datetime.fromtimestamp(time.time(), zone) + timedelta(days=days)
+        d = datetime.fromtimestamp(_now, zone) + timedelta(days=days)
         return d.replace(hour=hh, minute=mm, second=0,
                          microsecond=0).timestamp()
 
     def _wd():
-        return _tz_dt(time.time(), tz).weekday()
+        return _tz_dt(_now, tz).weekday()
 
     # natural recurring phrasing: 'every weekday 7am', 'every monday 9:30'
     m = re.match(
@@ -18358,13 +18367,13 @@ def _parse_when(when: str, tz: str):
     if m:
         n = int(m.group(1))
         mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
-        return None, time.time() + n * mult, None
+        return None, _now + n * mult, None
     m = re.match(r"every\s+(\d+)\s*(minute|min|hour|day)s?", w)
     if m:
         n = int(m.group(1))
         mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
         every = n * mult
-        return every, time.time() + every, None
+        return every, _now + every, None
     m = re.match(r"tomorrow\s+(\d{1,2})[:.h]?(\d{2})?\s*(am|pm)?", w)
     if m:
         hh = int(m.group(1)) % 24
@@ -18391,7 +18400,7 @@ def _parse_when(when: str, tz: str):
         target = (_WEEKDAYS[m.group(1)] - 1) % 7
         days = (target - _wd()) % 7
         due = _mk(days, _PART_OF_DAY_H[m.group(2)], 0)
-        if due <= time.time():
+        if due <= _now:
             due += 7 * 86400
         return None, due, None
     m = re.match(
@@ -18415,7 +18424,7 @@ def _parse_when(when: str, tz: str):
             target = (_WEEKDAYS[m.group(1)] - 1) % 7
             days = (target - _wd()) % 7
             due = _mk(days, hh, mm)
-            if due <= time.time():
+            if due <= _now:
                 due += 7 * 86400
             return None, due, None
     # one-off clock time: 'at 6pm', '18:30', '6.30 pm'. Minutes may be
@@ -18430,7 +18439,7 @@ def _parse_when(when: str, tz: str):
             hh += 12
         mm = int(m.group(2) or 0)
         due = _mk(0, hh, mm)
-        if due <= time.time():
+        if due <= _now:
             due = _mk(1, hh, mm)
         return None, due, None
     # a bare hour: 'at 4', '6'. While that hour's pm is still ahead
@@ -18441,14 +18450,14 @@ def _parse_when(when: str, tz: str):
         hh = int(m.group(1))
         if 1 <= hh <= 12:
             due = _mk(0, hh % 12 + 12, 0)
-            if due > time.time():
+            if due > _now:
                 return None, due, None
         return None
     m = re.match(r"daily\s+(\d{1,2})[:.h](\d{2})?", w)
     if m:
         hh, mm = int(m.group(1)), int(m.group(2) or 0)
         due = _mk(0, hh, mm)
-        if due <= time.time():
+        if due <= _now:
             due = _mk(1, hh, mm)
         return 86400, due, None
     return None

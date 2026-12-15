@@ -2070,6 +2070,11 @@ def test_a_compound_message_supersedes_and_writes_one_row(tmp_path):
     app, srv = make_app(d, {"front": [{"content": "ok"}] * 12,
                             "memory": [{"content": "fact: tablecraft shoot "
                                                    "scheduled for Monday"}] * 12})
+    # the weekday resolves against the clock, so the expected date has to be
+    # worked out from a frozen one (REG-707): the literal "Monday 14 Dec
+    # 2026" was right only while the run happened to fall before that date.
+    today = _freeze_today(app)
+    monday = _row_day(_next_day_from(today, 0))
     app.store.remember("fact",
                        "the tablecraft shoot is on Sunday 13 Dec 2026",
                        source="chat", log_action=False)
@@ -2084,7 +2089,7 @@ def test_a_compound_message_supersedes_and_writes_one_row(tmp_path):
     srv.stop()
     live = _live_day_rows(app, "tablecraft")
     assert len(live) == 1, [r["text"] for r in live]
-    assert "Monday 14 Dec 2026" in live[0]["text"], live[0]["text"]
+    assert monday in live[0]["text"], live[0]["text"]
     sup = app.store.db.execute(
         "SELECT count(*) c FROM memory WHERE superseded_by IS NOT NULL AND "
         "instr(lower(text), 'tablecraft') > 0").fetchone()["c"]
@@ -2120,6 +2125,8 @@ def test_a_compound_move_still_lets_the_reminder_through(tmp_path):
     app, srv = make_app(d, {"front": [{"content": "ok"}] * 8,
                            "memory": [{"content": "NOTHING"}] * 8})
     app.cfg.timezone = "Asia/Calcutta"
+    today = _freeze_today(app)          # frozen before the first turn (REG-707)
+    monday = _next_day_from(today, 0)
     app.store.remember("fact",
                        "the tablecraft shoot is on Sunday 13 Dec 2026",
                        source="chat", log_action=False)
@@ -2129,7 +2136,7 @@ def test_a_compound_move_still_lets_the_reminder_through(tmp_path):
     handled = run(app._plain_command(text, {"message_id": 1}))
     assert handled is False, "the move branch swallowed the reminder"
     live = _live_day_rows(app, "tablecraft")
-    assert len(live) == 1 and "Monday 14 Dec 2026" in live[0]["text"], \
+    assert len(live) == 1 and _row_day(monday) in live[0]["text"], \
         [r["text"] for r in live]
     # the reminder half the model would place still lands on that day
     tok = ag._TURN_TEXT.set(text)
@@ -2142,7 +2149,8 @@ def test_a_compound_move_still_lets_the_reminder_through(tmp_path):
     srv.stop()
     assert row and "lights" in row["text"].lower(), row["text"] if row else None
     when = datetime.fromtimestamp(row["next_due"], ZoneInfo("Asia/Calcutta"))
-    assert (when.day, when.month, when.hour) == (14, 12, 17), when
+    assert (when.day, when.month, when.hour) == (monday.day, monday.month,
+                                                 17), when
 
 
 def test_a_tool_failure_note_never_carries_an_instruction(tmp_path):
