@@ -1,6 +1,8 @@
 """Fragment chains: his #1 requirement. A thought sent as several short
 messages at human typing gaps (2-10s) is held, stitched, answered once."""
 import asyncio
+import time
+
 from test_core import make_app, run
 from solus.agent import _chain_open
 
@@ -283,4 +285,41 @@ def test_a_real_credential_is_still_refused_and_the_refusal_is_spoken(tmp_path):
     said = " ".join(str(m.get("content")) for r in srv.requests
                     for m in (r.get("messages") or []))
     assert "not stored" in said and "Say so plainly" in said
+    srv.stop()
+
+
+def test_a_trickle_faster_than_the_debounce_is_still_answered(tmp_path):
+    """discord.js MessageCollector's `time` option, ported (Apache-2.0):
+    a hard cap on the whole collection, not just on the gap between
+    messages. Someone who types faster than the merge window never
+    leaves a gap for it to expire - every fragment cancelled and re-armed
+    the debounce - so the turn waited until they stopped. The cap starts
+    the answer mid-trickle instead."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "got it"}] * 4,
+                                   "worker": [{"content": "done"}]})
+    app.cfg.burst_debounce = 0.5
+    app.cfg.chain_hold = 0
+    app.cfg.chain_max_hold = 60
+    app.cfg.burst_max_wait = 2.0
+
+    async def go():
+        async def trickle():
+            for i in range(8):
+                await app._route({"text": f"fragment {i} of one thought",
+                                  "message_id": 100 + i})
+                await asyncio.sleep(0.4)
+
+        task = asyncio.create_task(trickle())
+        t0 = time.time()
+        try:
+            while time.time() - t0 < 2.5:
+                if _calls_with(srv, "fragment 0 of one thought"):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(
+                f"no turn during the trickle: {srv.requests}")
+        finally:
+            task.cancel()
+
+    run(go())
     srv.stop()

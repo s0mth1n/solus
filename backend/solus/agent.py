@@ -23275,11 +23275,22 @@ _QUEUE_NOTICE_AFTER = 4.0
 def _burst_wait(items: list, cfg) -> float:
     """Merge window for rapid texts, matched to human fragment cadence
     (seconds, not milliseconds); a long paste (4000+ chars) stretches it
-    so the sender finishes before the turn starts."""
+    so the sender finishes before the turn starts.
+
+    The window is capped from the batch's FIRST fragment (discord.js
+    MessageCollector's `time`, Apache-2.0): the debounce restarts on
+    every fragment, so a sender typing faster than the window never
+    leaves a gap for it to expire and the turn never started - measured
+    here as no turn at all across a 2.8s trickle with a 0.5s window."""
     total = sum(len(i.get("text") or "") for i in items)
+    wait = getattr(cfg, "burst_debounce", 5.0)
     if total >= 4000:
-        return max(1.5, getattr(cfg, "burst_debounce", 5.0))
-    return getattr(cfg, "burst_debounce", 5.0)
+        wait = max(1.5, wait)
+    cap = getattr(cfg, "burst_max_wait", 30.0)
+    first = (items[0].get("_burst_ts") if items else None) or 0
+    if cap > 0 and first:
+        wait = max(0.0, min(wait, cap - (time.time() - first)))
+    return wait
 
 
 # a bare ack is a complete message, never a chain fragment
