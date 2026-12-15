@@ -12,6 +12,7 @@ import dataclasses
 import contextlib
 import contextvars
 import json
+import os
 import re
 import random
 import time
@@ -536,6 +537,17 @@ class LLM:
                 continue
             out.append(p)
         if light and any(p.light for p in out):
+            # A LIGHT CHOICE IS ABOUT THE MODEL, NOT THE ACCOUNT (12-15):
+            # one entry being marked light put it ahead of its own
+            # interchangeable siblings on every casual turn, so a four-key
+            # pool served 4/3/1/0 with the first key never reached. An
+            # entry whose slot is light is light too.
+            _lit = [q for q in out if q.light]
+
+            def _is_light(p, _lit=_lit):
+                return p.light or any(self._same_slot_pair(p, q)
+                                      for q in _lit)
+            out.sort(key=lambda p: not _is_light(p))
             # casual chat: try light-flagged providers first, keep the rest
             # as fallback (idea: picoclaw's rule-based model routing).
             # With no light provider enabled, every enabled provider is a
@@ -993,6 +1005,11 @@ class LLM:
                                        dropped_turns=dropped)
                                 except Exception:
                                     pass
+                    if os.environ.get("SOLUS_DEBUG_AVAIL"):
+                        print(f"[build] {p.name} lane="
+                              f"{'bg' if background else 'front'} "
+                              f"ctx={p.context} msgs={len(send)} "
+                              f"max_tokens={max_tokens}", flush=True)
                     await self._pace(p)
                     async with self._sem, gate:
                         # one wall-clock cap per provider call: a
@@ -1098,6 +1115,8 @@ class LLM:
                     last_err = e
                     break
                 except _EmptyCompletion as e:
+                    if os.environ.get("SOLUS_DEBUG_AVAIL"):
+                        print(f"[empty] {p.name} {e}", flush=True)
                     # an empty completion from a capped call is the model
                     # spending the cap on reasoning, not a sick provider:
                     # it never escalates the ladder or dents health
