@@ -192,24 +192,32 @@ _CORRECTION = re.compile(
 # note leaves him with silence and a thumbs up, so the no-judge path needs the
 # message to read as an amendment too: a back-reference to what the task is
 # about, or enough shared words with it to be about the same thing.
-_AMEND_BACKREF = re.compile(
-    r"(?i)\b(it|its|that|this|those|these|them|the same|the one|"
-    r"instead of|rather than|not \w+ but|i meant|i said|make it|"
-    r"change it|same again)\b")
+# A SUBSTITUTION IS AN AMENDMENT BY SHAPE: "<new value> not <old value>",
+# which is how he actually corrects a fact ("Kopia not Borg", "Malaka Spice
+# not the German Bakery", "friday not saturday"). Bare pronouns are NOT - a
+# fresh ask says "them", "this", "the same" and "it" all the time, and using
+# them as the test swallowed "actually, research the best llm apis and compare
+# them" and "wait, send an email to the landlord about this" (gate 12-15). So
+# the shape is narrow: a substitution, or an explicit restatement phrase.
+_AMEND_SUBST = re.compile(r"(?i)\b\S+\s+not\s+\S+")
+_AMEND_RESTATE = re.compile(
+    r"(?i)\b(instead of|rather than|i meant|i said|make it|change it|"
+    r"same again)\b")
 
 
 def _amend_shape(text: str, task) -> bool:
     """Does the message read as an amendment of THIS task, not just open
-    with a correction cue? A back-reference or a restatement, or it is not
-    an amendment and the judge is asked.
+    with a correction cue? A substitution or an explicit restatement, or it
+    is not an amendment and the judge is asked.
 
-    Shared words were tried first and dropped: "instead, research the 3 best
-    free hosted llm apis" shares "research" with the running brief and slipped
-    through as an amendment, which is the swallow the gate found. A new
-    request and the task it interrupts routinely share the verb. Erring
-    toward the judge costs a duplicate task; erring the other way costs
-    silence, so the test is narrow on purpose."""
-    return bool(_AMEND_BACKREF.search(text or ""))
+    Two earlier shapes were tried and dropped, each by evidence: shared words
+    ("instead, research the 3 best free hosted llm apis" shares "research"
+    with the running brief and slipped through), and bare pronouns ("them",
+    "this", "the same" appear in ordinary fresh asks and swallowed two of
+    them). What survives is the shape he actually corrects in. Erring toward
+    the judge costs a duplicate task; erring the other way costs silence."""
+    t = text or ""
+    return bool(_AMEND_SUBST.search(t) or _AMEND_RESTATE.search(t))
 
 
 _AMEND = re.compile(
