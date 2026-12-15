@@ -40,3 +40,20 @@ def test_front_prompt_carries_resolved_date(tmp_path):
     import re
     m = re.search(r'"next monday" = Monday (\d{4})-(\d\d)-(\d\d)', sys_)
     assert m and date(*map(int, m.groups())).weekday() == 0
+
+
+def test_a_promised_check_back_is_built_from_the_clock_it_is_given():
+    """_check_back_due read the wall clock, so a promise made under any other
+    clock - a test's frozen one, or a caller that already holds its own now -
+    resolved against the real date instead. Same defect _parse_when had
+    (main 12-15). "tomorrow evening" promised at 21:00 on Tue 15 Dec is
+    Wed 16 Dec 18:00, whatever the wall clock says when this runs."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solus.agent import _check_back_due
+    tz = "Asia/Calcutta"
+    now = datetime(2026, 12, 15, 21, 0, tzinfo=ZoneInfo(tz)).timestamp()
+    due = _check_back_due("tomorrow evening", tz, now=now)
+    got = datetime.fromtimestamp(due, ZoneInfo(tz))
+    assert (got.year, got.month, got.day, got.hour) == (2026, 12, 16, 18), (
+        got, "built from the wall clock, not the one it was given")

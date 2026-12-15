@@ -13789,8 +13789,9 @@ class Solus:
 
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
         promise = next((s for s in sents if _CHECK_BACK.search(s)), "")
-        due = (_check_back_due(promise, self.cfg.timezone)
-               or _check_back_due(text, self.cfg.timezone))
+        _now_ts = self._local_now().timestamp()
+        due = (_check_back_due(promise, self.cfg.timezone, now=_now_ts)
+               or _check_back_due(text, self.cfg.timezone, now=_now_ts))
         if due is not None:
             self.store.reminder_add(
                 due, _clip("check back: " + text, 120))
@@ -18471,10 +18472,16 @@ _PART_OF_DAY_H = {"morning": 9, "afternoon": 14, "evening": 18,
                   "lunchtime": 13, "midday": 12}
 
 
-def _check_back_due(phrase: str, tz: str):
+def _check_back_due(phrase: str, tz: str, now: float | None = None):
     """Epoch for a promised check-back phrase ("tomorrow evening",
     "tonight", "tomorrow at 9am"), or None when it names no day. Built in
-    the owner's zone: a promise is a real row or it is not a promise."""
+    the owner's zone: a promise is a real row or it is not a promise.
+
+    `now` is the app's clock, handed in by the caller that holds one. Read
+    from the wall clock instead and a promise made under any other clock
+    resolves against the real date, so "tomorrow evening" said at 23:00
+    lands on the wrong evening - the same defect _parse_when had (main
+    12-15, and 12-10 before it)."""
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
     p = (phrase or "").lower()
@@ -18504,10 +18511,11 @@ def _check_back_due(phrase: str, tz: str):
         zone = ZoneInfo(str(tz)) if tz else None
     except Exception:
         zone = None
-    now = datetime.now(zone)
-    d = (now + timedelta(days=day)).replace(
+    _now = time.time() if now is None else now
+    at = datetime.fromtimestamp(_now, zone)
+    d = (at + timedelta(days=day)).replace(
         hour=hour, minute=minute, second=0, microsecond=0)
-    if d.timestamp() <= time.time():
+    if d.timestamp() <= _now:
         if day:
             return None
         d += timedelta(days=1)
