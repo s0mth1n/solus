@@ -11531,14 +11531,14 @@ class Solus:
                         # land rather than being allowed to claim it.
                         _pre = {"kind": "correction" if _correcting
                                 else "forget", "changed": False, "ok": False,
-                                "gone": 0}
+                                "gone": 0, "unknown": True}
                         self.trace("memory_prestep_cap_hit",
                                    loud="local half exceeded its cap: the "
                                         "store did not change")
                     except Exception as e:
                         _pre = {"kind": "correction" if _correcting
                                 else "forget", "changed": False, "ok": False,
-                                "gone": 0}
+                                "gone": 0, "unknown": True}
                         self.trace("memory_prestep_failed",
                                    err=str(e)[:200])
                     if _pre.get("kind"):
@@ -13828,6 +13828,16 @@ class Solus:
         except Exception:
             return text
         if not claim:
+            return text
+        if claim.get("unknown") and not _CLAIM_SAID.search(str(text or "")):
+            # THE LOCAL HALF NEVER REACHED A VERDICT (cap or error), so the
+            # store is not evidence either way and the reply is not owed
+            # the failure line: a plain answer keeps its words. REG-632's
+            # line is for a reply that claims a change it cannot back.
+            # Measured live (12-15, real NIM): "actually i meant the rivers
+            # of europe, not india" hit the prestep cap, and the owner's
+            # answer was replaced wholesale by "That change did not save on
+            # my side - memory still holds the old version."
             return text
         if not claim.get("changed"):
             # the prestep may have missed the write while another path in
