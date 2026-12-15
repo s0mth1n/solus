@@ -87,7 +87,16 @@ def test_a_fresh_process_does_not_repeat_the_milestone(tmp_path):
     lines = [b for k, b in app.tg.sent if k == "text"]
     assert lines == ["Free LLM providers comparison, researching",
                      "Free LLM providers comparison, writing the PDF"], lines
-    assert first and again is None and other
+    # THE REPEAT HANDS BACK THE LINE IT ALREADY SENT, NOT None (main 12-15).
+    # This clause used to read `again is None`, which was true when the
+    # dedupe only suppressed. Since 12-13 a repeat returns the existing
+    # message id so a later milestone EDITS that message instead of sending
+    # a second one (two messages for one task, main 12-13), and returning
+    # None would tell the caller nothing exists. The outcome this test is
+    # named for is the line above - one "researching" line for one task
+    # across a fresh process - and it still holds.
+    assert first and again == first and other and other != first, (
+        first, again, other)
 
 
 def test_d1_retry_never_resends_the_same_milestone(tmp_path):
