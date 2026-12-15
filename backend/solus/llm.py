@@ -1300,6 +1300,21 @@ class LLM:
         self.__dict__.setdefault("_bg_down_until", {})[p.name] = \
             time.time() + min(120 * n, 900)
 
+    def _others_can_serve(self, p: Provider) -> bool:
+        """Whether another configured entry could take this turn right now."""
+        now = time.time()
+        for q in self.cfg.providers:
+            if q is p:
+                continue
+            if not q.enabled and not q.keyless:
+                continue
+            if not q.api_key() and not q.keyless:
+                continue
+            if self._down_until.get(q.name, 0) > now:
+                continue
+            return True
+        return False
+
     def _fail(self, p: Provider, kind: str, server_wait: float = 0) -> float:
         """Record a failure and set the cooldown, escalating per consecutive
         failure: 1m, 5m, 15m, capped at 1h (OpenClaw model-failover /
@@ -1320,6 +1335,15 @@ class LLM:
             n = 0                       # 24h clean: forget the streak
         n += 1
         self._fails[key] = (n, now)
+        # A BENCH IS ONLY USEFUL IF SOMEONE ELSE CAN TAKE THE TURN (12-15):
+        # benching the only entry that could serve turns a recoverable
+        # failure into a turn that waits out a cooldown it caused itself
+        # (integration run: an empty answer benched the single provider,
+        # all_providers_cooling wait=40, and the retry had nowhere to go).
+        # The failure is still counted above and still traced.
+        if not self._others_can_serve(p):
+            self._down_reason[p.name] = f"{kind} (only provider, not benched)"
+            return 0.0
         if kind == "billing":
             wait = 4 * 3600.0
         elif server_wait > 0:
