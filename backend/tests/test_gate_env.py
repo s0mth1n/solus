@@ -21,7 +21,12 @@ REQ = ("requirements.txt", "requirements-dev.txt")
 # module name -> package that provides it
 ALIAS = {"yaml": "pyyaml", "fpdf": "fpdf2", "pytest_timeout": "pytest-timeout",
          "xdist": "pytest-xdist", "duckduckgo_search": "duckduckgo-search",
-         "edge_tts": "edge-tts"}
+         "edge_tts": "edge-tts",
+         # the module and the distribution do not share a spelling: the
+         # optional semantic lane imports sqlite_vec and the commented line in
+         # requirements.txt names sqlite-vec. Without this the gate reported a
+         # fresh checkout as broken when the declaration was already there.
+         "sqlite_vec": "sqlite-vec"}
 
 # the gate's flags that are only understood with a plugin installed
 GATE_FLAGS = {"--timeout": "pytest-timeout", "-n": "pytest-xdist"}

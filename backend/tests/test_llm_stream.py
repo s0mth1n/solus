@@ -123,9 +123,13 @@ def test_stream_tool_calls_assembled(tmp_path):
 
 
 def test_stream_failover_after_429(tmp_path):
-    # p1 429s twice (the one bounded same-model retry), p2 streams
+    # THE OLD SHAPE OF THIS TEST had p1 429 twice (the hit plus one bounded
+    # same-model retry) and p2 stream. That pinned the fallback-list rule.
+    # Since 2cf2cf5 the keys are a pool: a 429 in a pool goes straight to the
+    # next key, because that answers sooner than a 2-5s retry, so the bounded
+    # retry is kept for the single-provider case only (see the test below).
     llm, srv = make_llm(tmp_path, [
-        {"status": 429}, {"status": 429},
+        {"status": 429},
         {"chunks": ["back", " up"]},
     ], two=True)
     seen = []
@@ -133,6 +137,19 @@ def test_stream_failover_after_429(tmp_path):
     assert out["content"] == "back up"
     assert seen == ["back", " up"]
     assert llm.last_served == "p2"
+    srv.stop()
+
+
+def test_a_lone_provider_takes_its_bounded_429_retry(tmp_path):
+    # the other half of the rule: with nowhere else to go, one 429 is retried
+    # in place before any cooldown, so a single transient error does not cost
+    # the only provider the turn
+    llm, srv = make_llm(tmp_path, [
+        {"status": 429}, {"chunks": ["back", " up"]},
+    ], two=False)
+    out = run(llm.chat_stream(MSGS, on_delta=lambda t: None))
+    assert out["content"] == "back up"
+    assert not llm._down_until, llm._down_until
     srv.stop()
 
 
