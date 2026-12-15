@@ -2806,6 +2806,19 @@ class Solus:
         except Exception:          # noqa: BLE001 - a notice never breaks a turn
             pass
 
+    def _cancel_pending_flushes(self) -> None:
+        """Drop every scheduled merge flush.
+
+        A capped batch leaves its overflow in a flush of its own, so the
+        pending debounce is not the only task waiting to fire. A cancel
+        aimed at "the" flush must reach both, or the overflow is lost
+        while the batch it belongs to goes out without it (verifier code
+        read, 12-15)."""
+        for attr in ("_burst_task", "_burst_overflow"):
+            task = getattr(self, attr, None)
+            if task is not None and not task.done():
+                task.cancel()
+
     def _task_just_finished(self, window: float = 120.0) -> bool:
         """Did a task finish in the last `window` seconds?
 
@@ -2880,10 +2893,13 @@ class Solus:
         if not items:
             return
         if _cap_items > 0 and len(items) > _cap_items:
-            # the overflow is not dropped: it starts its own turn
+            # the overflow is not dropped: it starts its own turn, in a
+            # task of its own - overwriting _burst_task here would put a
+            # later cancel on the overflow instead of the flush in flight
             self._burst = items[_cap_items:]
             items = items[:_cap_items]
-            self._burst_task = asyncio.create_task(self._flush_burst(0))
+            self._burst_overflow = asyncio.create_task(
+                self._flush_burst(0))
         for grp in _burst_groups(items):
             if len(grp) == 1:
                 grp[0]["_merged"] = True
@@ -8953,9 +8969,7 @@ class Solus:
                 and self._pre_restart_claim(t):
             # replayed from before the restart: its own turn, marked so
             # nobody answers it as if it were just typed
-            if self._burst_task is not None \
-                    and not self._burst_task.done():
-                self._burst_task.cancel()
+            self._cancel_pending_flushes()
             await self._flush_burst(0)
             item["text"] = t + "\n[from before the restart]"
             await self._safe_handle(item)
@@ -8995,18 +9009,14 @@ class Solus:
                 # correction answered at +27.1s. The new turn carries the
                 # finished task's brief and result in history, so nothing is
                 # rebuilt and nothing is lost.
-                if self._burst_task is not None \
-                        and not self._burst_task.done():
-                    self._burst_task.cancel()
+                self._cancel_pending_flushes()
                 await self._flush_burst(0)
             else:
                 item.setdefault("_burst_ts", time.time())
                 if self._burst and not self._burst[0].get("_burst_ts"):
                     self._burst[0]["_burst_ts"] = item["_burst_ts"]
                 self._burst.append(item)
-                if self._burst_task is not None \
-                        and not self._burst_task.done():
-                    self._burst_task.cancel()
+                self._cancel_pending_flushes()
                 self._burst_task = asyncio.create_task(
                     self._flush_burst(_burst_wait(self._burst, self.cfg)))
                 return

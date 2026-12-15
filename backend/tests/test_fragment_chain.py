@@ -362,3 +362,30 @@ def test_one_merged_turn_takes_at_most_max_items(tmp_path):
     assert counts, srv.requests
     assert max(counts) <= 3, counts      # never more than the cap in one turn
     assert sum(counts) >= 5, counts      # and none of them is dropped
+
+
+def test_the_overflow_flush_has_its_own_handle(tmp_path):
+    """The capped batch's overflow is a flush of its own, never the
+    pending burst task: overwriting _burst_task with it would put a later
+    cancel on the overflow instead of the flush in flight, and the
+    overflow would be dropped (verifier code read, 12-15)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "got it"}] * 6,
+                                   "worker": [{"content": "done"}]})
+    app.cfg.burst_debounce = 0.3
+    app.cfg.chain_hold = 0
+    app.cfg.chain_max_hold = 0
+    app.cfg.burst_max_items = 2
+
+    async def go():
+        for i in range(4):
+            await app._route({"text": f"fragment {i} of one thought",
+                              "message_id": 300 + i})
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.6)          # the capped flush has run
+
+    run(go())
+    srv.stop()
+    overflow = getattr(app, "_burst_overflow", None)
+    assert overflow is not None, "the overflow never got its own task"
+    assert overflow is not getattr(app, "_burst_task", None), \
+        "the overflow took over the pending burst task"
