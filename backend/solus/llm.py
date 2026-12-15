@@ -1186,11 +1186,24 @@ class LLM:
                     # live, key 1 was tried first on nine turns, never
                     # served, and left no trace. Record it with its reason
                     # and let the ladder cool it briefly.
-                    wait = self._fail(p, "empty")
+                    # RECORDED, NOT BENCHED (12-15): an empty is the model's
+                    # behaviour, not a sick provider, so it leaves a trace and
+                    # a reason but never touches the health ladder. A key that
+                    # answers nothing on every turn still shows up in the
+                    # trace and the rollup; a cooldown here would dent a
+                    # healthy key and, with one provider, strand the turn.
+                    cb = getattr(self, "trace_cb", None)
+                    if cb:
+                        try:
+                            cb("provider_error", provider=p.name,
+                               kind="empty")
+                        except Exception:
+                            pass
                     self._down_reason[p.name] = (
                         "empty answer (reasoning only)"
                         if (getattr(e, "reasoning", "") or "")
                         else "empty answer")
+                    wait = 0.0
                     # two empties in a row (idea: hermes agent/
                     # empty_response_guard.py, MIT): the next model will
                     # most likely do the same, so stop walking the chain

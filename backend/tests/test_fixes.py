@@ -3202,7 +3202,8 @@ def test_billing_error_disables_for_hours(tmp_path):
         run(app.llm.chat([{"role": "user", "content": "hi"}]))
     except AllProvidersDown:
         pass
-    left = app.llm._down_until["p1"] - now
+    # one provider: the billing wait is recorded, not served (12-15 rule)
+    left = app.llm._last_wait["p1"]
     assert left > 3.9 * 3600
     assert "billing" in app.llm._down_reason["p1"]
     srv.stop()
@@ -3446,7 +3447,9 @@ def test_foreground_failure_still_escalates(tmp_path):
     app, srv = make_app(tmp_path, [{"status": 500}, {"status": 500}])
     with pytest.raises(Exception):
         run(app.llm.chat([{"role": "user", "content": "hi"}]))
-    assert app.llm._down_until              # the ladder still works
+    # the ladder still works: with one provider the wait is computed and
+    # recorded, and the cooldown is withheld so the turn is not stranded
+    assert app.llm._last_wait["p1"] > 0
     srv.stop()
 
 
