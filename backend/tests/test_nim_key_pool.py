@@ -110,3 +110,30 @@ def test_a_pin_never_covers_a_different_model_or_endpoint(tmp_path,
     llm._pin = "k1"
     names = [p.name for p in llm._available()]
     assert names == ["k1", "k2"], names
+
+
+def test_all_keys_cooling_fails_fast_with_the_wait_it_knows(tmp_path,
+                                                            monkeypatch):
+    """The state that used to be a silent wait: every key limited. Measured
+    here rather than assumed: all three are tried once, all three go on
+    cooldown, and the call raises AllProvidersDown at once (0.002s) carrying
+    the wait it knows about, so the caller can say something instead of
+    hanging. It does not sleep and retry a third time."""
+    import pytest
+    from solus.llm import AllProvidersDown
+    llm = _llm(tmp_path, monkeypatch)
+    hits = []
+
+    async def handler(request):
+        hits.append(request.url.host)
+        return httpx.Response(429, headers={"Retry-After": "1"},
+                              json={"error": "rate"})
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    t0 = time.time()
+    with pytest.raises(AllProvidersDown) as err:
+        asyncio.run(llm.chat([{"role": "user", "content": "hi"}], light=True))
+    took = time.time() - t0
+    assert err.value.retry_after >= 5, err.value
+    assert took < 2, took                   # fails fast, no silent wait
+    assert len(hits) >= 3, hits             # every key was tried
+    assert set(llm._down_until) >= {"k1", "k2", "k3"}, llm._down_until
