@@ -773,6 +773,16 @@ class LLM:
                     self._down_reason[p.name] = "no first byte in time"
             return None
         losers = [n for n in tasks if n != w]
+        # A RACE LOSER LEAVES NO RECORD (12-15): the front hedges its first
+        # two healthy providers and cancels the loser, so a key can lose
+        # every single race and look idle rather than broken - measured
+        # live, key 1 was tried first on every turn, never served, and
+        # nothing anywhere said why. Say who won and who was cancelled.
+        if getattr(self, "on_event", None):
+            try:
+                self.on_event("hedge_result", winner=w, losers=losers)
+            except Exception:
+                pass
         for n in losers:
             tasks[n].cancel()
         await asyncio.gather(*(tasks[n] for n in losers),
