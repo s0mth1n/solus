@@ -1341,9 +1341,6 @@ class LLM:
         # (integration run: an empty answer benched the single provider,
         # all_providers_cooling wait=40, and the retry had nowhere to go).
         # The failure is still counted above and still traced.
-        if not self._others_can_serve(p):
-            self._down_reason[p.name] = f"{kind} (only provider, not benched)"
-            return 0.0
         if kind == "billing":
             wait = 4 * 3600.0
         elif server_wait > 0:
@@ -1352,6 +1349,12 @@ class LLM:
             base = p.cooldown_429 if kind == "429" else p.cooldown_5xx
             ladder = (60, 300, 900, 3600)
             wait = float(max(base, ladder[min(n - 1, 3)]))
+        if not self._others_can_serve(p):
+            # the ladder is still computed and the streak still counted, so
+            # the key's health is on record; only the cooldown is withheld
+            self._down_reason[p.name] = f"{kind} (only provider, not benched)"
+            self.__dict__.setdefault("_last_wait", {})[key] = wait
+            return 0.0
         self._down_until[key] = now + wait
         return wait
 

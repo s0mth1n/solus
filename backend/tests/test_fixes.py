@@ -3127,14 +3127,20 @@ def test_cooldown_escalates_per_consecutive_failure(tmp_path):
         run(app.llm.chat([{"role": "user", "content": "hi"}]))
     except AllProvidersDown:
         pass
-    first = app.llm._down_until["p1"] - time.time()
+    # THE OLD ASSERTIONS READ app.llm._down_until["p1"]: a lone provider was
+    # put on cooldown. A bench is only useful if another entry can take the
+    # turn (12-15), so with one provider the ladder is computed and the
+    # streak counted, but the cooldown is withheld - the wait it would have
+    # served is recorded in _last_wait instead.
+    assert "p1" not in app.llm._down_until, app.llm._down_until
+    first = app.llm._last_wait["p1"]
     assert 55 < first <= 61            # first failure: ~1m
-    app.llm._down_until["p1"] = time.time() - 1   # let it try again
+    app.llm.__dict__.setdefault("_last_wait", {}).clear()
     try:
         run(app.llm.chat([{"role": "user", "content": "hi"}]))
     except AllProvidersDown:
         pass
-    second = app.llm._down_until["p1"] - time.time()
+    second = app.llm._last_wait["p1"]
     assert 250 < second <= 301         # second consecutive: ~5m
     srv.stop()
 
@@ -3154,7 +3160,8 @@ def test_success_resets_cooldown_ladder(tmp_path):
         run(app.llm.chat([{"role": "user", "content": "hi"}]))
     except AllProvidersDown:
         pass
-    left = app.llm._down_until["p1"] - time.time()
+    # same rule as above: with one provider the wait is recorded, not served
+    left = app.llm._last_wait["p1"]
     assert left <= 61                  # back to the bottom of the ladder
     srv.stop()
 
@@ -3167,7 +3174,8 @@ def test_retry_after_header_wins_over_ladder(tmp_path):
         run(app.llm.chat([{"role": "user", "content": "hi"}]))
     except AllProvidersDown:
         pass
-    left = app.llm._down_until["p1"] - now
+    # one provider: the wait is recorded, not served (12-15 rule)
+    left = app.llm._last_wait["p1"]
     assert 40 < left <= 43             # server wait used, not the ladder
     srv.stop()
 
@@ -3182,7 +3190,7 @@ def test_quota_reset_header_parsed(tmp_path):
         run(app.llm.chat([{"role": "user", "content": "hi"}]))
     except AllProvidersDown:
         pass
-    left = app.llm._down_until["p1"] - now
+    left = app.llm._last_wait["p1"]
     assert 74 < left <= 78
     srv.stop()
 
