@@ -154,6 +154,12 @@ class Config:
     # on the event loop (spec F); never blocks, tests assert on it
     burst_debounce: float = 5.0  # merge window for rapid texts; a
     # 4000+ char paste stretches it a little (see agent._burst_wait)
+    front_reasoning_default: str = "none"  # effort a FRONT turn sends when
+    # no reasoning_level is set and the provider lists it: nemotron thinks by
+    # default and that cost 25.3s per non-light front call against 0.6s with
+    # "none" (measured live 12-15, same prompt, same provider, same tool
+    # decision). "" keeps the provider default; a per-chat reasoning_level
+    # still wins.
     chain_hold: float = 14.0     # extra wait when a burst still reads as
     # an unfinished thought (his chains run 2-10s per fragment)
     chain_max_hold: float = 90.0  # most time one chain may be held before
@@ -432,6 +438,7 @@ def load(path: str) -> Config:
         loop_guard=bool(raw.get("loop_guard", False)),
         burst_debounce=float(raw.get("burst_debounce", 5.0)),
         chain_hold=float(raw.get("chain_hold", 14.0)),
+        front_reasoning_default=str(raw.get("front_reasoning_default", "none")),
         chain_max_hold=float(raw.get("chain_max_hold", 90.0)),
         burst_max_wait=float(raw.get("burst_max_wait", 30.0)),
         burst_max_items=int(raw.get("burst_max_items", 8)),
