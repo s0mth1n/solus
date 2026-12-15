@@ -536,6 +536,12 @@ class LLM:
             if not p.api_key() and not p.keyless:
                 continue
             out.append(p)
+        if os.environ.get("SOLUS_DEBUG_AVAIL"):
+            print(f"[avail-in] light={light} honor_pin={honor_pin} "
+                  f"aux={list(getattr(self, '_aux', {}) or {})} "
+                  f"entries=" + ", ".join(
+                      f"{p.name}(light={p.light},aux={bool((getattr(self, '_aux', {}) or {}).get(p.name))})"
+                      for p in out), flush=True)
         if light and any(p.light for p in out):
             # A LIGHT CHOICE IS ABOUT THE MODEL, NOT THE ACCOUNT (12-15):
             # one entry being marked light put it ahead of its own
@@ -903,7 +909,8 @@ class LLM:
                 # the headroom each one's own bucket has left; the sort is
                 # stable, so ties keep the configured order and a
                 # single-key install is unchanged.
-                providers = sorted(providers, key=self._headroom,
+                providers = sorted(providers,
+                                   key=lambda _p: self._headroom(_p, background),
                                    reverse=True)
             if providers:
                 break
@@ -940,12 +947,20 @@ class LLM:
         # of reporting "unavailable". A full bucket (after ~60s idle)
         # allows a burst of up to rpm calls.
         def _gap(p):
-            return self._bucket_wait(p)
+            return self._bucket_wait(p, background)
         free = [p for p in providers if _gap(p) <= 0]
         if not free:
             soonest = min(providers, key=_gap)
             await asyncio.sleep(max(_gap(soonest), 0))
             free = [soonest]
+        if len(free) > 1 and not background:
+            # STRICT ROUND-ROBIN OVER THE HEALTHY KEYS (12-15): ordering by
+            # headroom alone ping-pongs between two keys, because the one
+            # just used is the only one below full. Rotating the head each
+            # turn spreads the pool evenly; headroom still decides who is
+            # eligible, so a cooling or paced key is never forced in.
+            self._rr = (getattr(self, "_rr", 0) + 1) % len(free)
+            free = free[self._rr:] + free[:self._rr]
         providers = free + [p for p in providers if p not in free]
 
         if hedge and not background and len(providers) >= 2 \
@@ -1010,7 +1025,7 @@ class LLM:
                               f"{'bg' if background else 'front'} "
                               f"ctx={p.context} msgs={len(send)} "
                               f"max_tokens={max_tokens}", flush=True)
-                    await self._pace(p)
+                    await self._pace(p, background)
                     async with self._sem, gate:
                         # one wall-clock cap per provider call: a
                         # drip-feeding stream resets httpx's read
@@ -1339,35 +1354,45 @@ class LLM:
             up = min(up, float(p.rpm))        # the owner's number is the ceiling
         st["rate"] = up
 
-    def _bucket_wait(self, p: Provider) -> float:
+    def _bucket_wait(self, p: Provider, bg: bool = False) -> float:
         """Seconds until this provider's token bucket holds one token,
         without consuming. Capacity = the current pace, refill pace/60
         per second."""
         r = self._rate_of(p)
         now = time.time()
-        tokens, ts = self._bucket.get(p.name, (r, now))
+        key = f"{p.name}:bg" if bg else p.name
+        tokens, ts = self._bucket.get(key, (r, now))
         tokens = min(r, tokens + (now - ts) * (r / 60.0))
         return 0.0 if tokens >= 1.0 else (1.0 - tokens) * 60.0 / r
 
-    def _headroom(self, p: Provider) -> float:
+    def _headroom(self, p: Provider, bg: bool = False) -> float:
         """Tokens this provider's own bucket has left, as a fraction of its
         rate: 1.0 is untouched, 0.0 means it would have to wait now."""
         r = self._rate_of(p) or 1.0
-        tokens, ts = self._bucket.get(p.name, (r, time.time()))
+        key = f"{p.name}:bg" if bg else p.name
+        tokens, ts = self._bucket.get(key, (r, time.time()))
         tokens = min(r, tokens + (time.time() - ts) * (r / 60.0))
         return tokens / r if r else 0.0
 
-    async def _pace(self, p: Provider) -> None:
-        """Wait for and consume one bucket token before a request."""
+    async def _pace(self, p: Provider, bg: bool = False) -> None:
+        """Wait for and consume one bucket token before a request.
+
+        Background work draws from its OWN bucket (12-15): a memory-extraction
+        call spending a serving key's token left that key just under a full
+        token, so it lost the headroom comparison on every front turn that
+        followed and never served the chat at all - measured, four keys, the
+        first one only ever built for the background lane.
+        """
+        key = f"{p.name}:bg" if bg else p.name
         while True:
             r = self._rate_of(p)
             now = time.time()
-            tokens, ts = self._bucket.get(p.name, (r, now))
+            tokens, ts = self._bucket.get(key, (r, now))
             tokens = min(r, tokens + (now - ts) * (r / 60.0))
             if tokens >= 1.0:
-                self._bucket[p.name] = (tokens - 1.0, now)
+                self._bucket[key] = (tokens - 1.0, now)
                 return
-            self._bucket[p.name] = (tokens, now)
+            self._bucket[key] = (tokens, now)
             await asyncio.sleep((1.0 - tokens) * 60.0 / r)
 
     def _within_budget(self, p: Provider) -> bool:
