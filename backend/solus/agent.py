@@ -6086,12 +6086,16 @@ class Solus:
         value in his message replaces the old one in the fact text, his
         old row stays as superseded history (never deleted)."""
         q = (q or "").strip()
+        self._corr_had_target = False
         if getattr(self, "_corr_text", "") == q:
             return True         # already applied for this message
         m_old = re.search(r"(?i)\bnot\s+(\d{1,2}(?::\d{2})?(?:\s?[ap]m)?)\b", q)
         m_new = re.search(r"(?i)\b(\d{1,2}(?::\d{2})?\s?(?:am|pm))\b", q)
         if not m_new:
-            return self._day_correction(q, msg_id)
+            swapped = self._day_correction(q, msg_id)
+            if swapped:
+                self._corr_had_target = True
+            return swapped
         old_v = (m_old.group(1).replace(" ", "").lower() if m_old else None)
         new_v = m_new.group(1).replace(" ", "")
         rows = self.store.db.execute(
@@ -6113,6 +6117,7 @@ class Solus:
                         and any(c.isdigit() for c in t)), None)
             if not hit or hit == new_v.lower():
                 continue
+            self._corr_had_target = True
             fixed = re.sub(r"(?i)\b" + re.escape(hit) + r"\b",
                            new_v, r["text"], count=1)
             if fixed == r["text"]:
@@ -6319,12 +6324,26 @@ class Solus:
             q = " ".join(_keep)
         if _CORRECTION_CUE.search(q):
             out["kind"] = "correction"
+            # None means nobody told us whether there was a row to correct
+            # (a stubbed or failed swap): that stays a correction claim, and
+            # the reply is disclosed. False means the swap looked and found
+            # nothing to correct, which is not a failed write.
+            self._corr_had_target = None
             try:
                 out["changed"] = bool(await self._correction_swap(q, msg_id))
             except Exception as e:
                 self.trace("memory_prestep_failed", err=str(e)[:200])
             if not out["changed"]:
                 out["ok"] = False
+                if getattr(self, "_corr_had_target", None) is False:
+                    # HE WAS CORRECTING THE QUESTION, NOT A STORED FACT
+                    # (live 12-15: "actually i meant the rivers of europe,
+                    # not india" replaced his whole answer with "That change
+                    # did not save on my side"). No live row was behind the
+                    # correction, so there is no change to enforce and the
+                    # guard has nothing to hold the reply to.
+                    self.trace("correction_without_target", text=q[:80])
+                    out["kind"] = None
         return out
 
     def _swap_date(self, row: str, day: str, q: str) -> str:
