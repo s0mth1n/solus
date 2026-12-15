@@ -1,0 +1,69 @@
+"""The NIM keys are a pool, not a fallback list.
+
+Measured problem (12-15): every request started at the head of the chain, so
+key 1 did all the work, ran dry first, and every 429 cost a round trip before
+the call landed on a key with room. The chain now starts with whichever key
+has the most headroom left in its own bucket, and a 429 puts that key on
+cooldown for its stated window instead of retrying it in place while other
+keys sit idle.
+"""
+import asyncio
+import time
+
+import httpx
+
+from solus.config import Config, Provider
+from solus.llm import LLM
+
+
+def _llm(tmp_path, monkeypatch, n=3):
+    provs = [Provider(name=f"k{i}", base_url=f"http://k{i}.local/v1",
+                      api_key_env=f"K_{i}", model="m1", rpm=35)
+             for i in range(1, n + 1)]
+    for i in range(1, n + 1):
+        monkeypatch.setenv(f"K_{i}", "test-key")
+    return LLM(Config(telegram_token_env="T", allowed_users=[1],
+                      providers=provs, data_dir=str(tmp_path)))
+
+
+def _ok():
+    return httpx.Response(200, json={
+        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        "usage": {"total_tokens": 3}})
+
+
+def test_a_pool_spreads_calls_across_its_keys(tmp_path, monkeypatch):
+    llm = _llm(tmp_path, monkeypatch)
+    seen = []
+
+    async def handler(request):
+        seen.append(request.url.host)
+        return _ok()
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    for _ in range(3):
+        asyncio.run(llm.chat([{"role": "user", "content": "hi"}], light=True))
+    assert len(set(seen)) == 3, seen          # all three keys served a call
+    assert seen[0] != seen[1] != seen[2], seen
+
+
+def test_a_429_key_goes_quiet_while_the_others_serve(tmp_path, monkeypatch):
+    llm = _llm(tmp_path, monkeypatch)
+    seen = []
+
+    async def handler(request):
+        host = request.url.host
+        seen.append(host)
+        if host == "k1.local":
+            return httpx.Response(429, headers={"Retry-After": "5"},
+                                  json={"error": "rate"})
+        return _ok()
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    asyncio.run(llm.chat([{"role": "user", "content": "hi"}], light=True))
+    assert llm._down_until.get("k1", 0) > time.time(), "k1 not cooled"
+    assert "k2.local" in seen, seen           # the call still landed
+
+    seen.clear()
+    asyncio.run(llm.chat([{"role": "user", "content": "hi"}], light=True))
+    assert "k1.local" not in seen, seen       # the cooled key stayed quiet
+    assert seen, "nothing served the second call"

@@ -843,6 +843,16 @@ class LLM:
                     # fix. Say the real reason (see NoVisionProvider).
                     raise NoVisionProvider()
             providers = [p for p in providers if self._within_budget(p)]
+            if providers and not background and len(providers) > 1:
+                # SPREAD THE POOL (12-15): the chain used to start at its
+                # head every time, so the first key did all the work, ran
+                # dry first, and every 429 cost a round trip before the
+                # call landed on a key with room. Order the candidates by
+                # the headroom each one's own bucket has left; the sort is
+                # stable, so ties keep the configured order and a
+                # single-key install is unchanged.
+                providers = sorted(providers, key=self._headroom,
+                                   reverse=True)
             if providers:
                 break
             wait = min(
@@ -980,7 +990,11 @@ class LLM:
                         last_err = rl
                         break
                     ra = getattr(rl, "retry_after", 0)
-                    if attempt == 0 and ra <= 5 and not LIGHT_TURN.get():
+                    if attempt == 0 and ra <= 5 and not LIGHT_TURN.get() \
+                            and len(providers) == 1:
+                        # ...and only when there is no other key to try: in
+                        # a pool the next key answers faster than a 2-5s
+                        # retry, so the 429 goes straight to cooldown
                         # transient 429: one bounded same-model retry
                         # (2-5s) before cooling down and advancing. A
                         # simple-tier turn never waits it out: the next
@@ -1262,6 +1276,14 @@ class LLM:
         tokens, ts = self._bucket.get(p.name, (r, now))
         tokens = min(r, tokens + (now - ts) * (r / 60.0))
         return 0.0 if tokens >= 1.0 else (1.0 - tokens) * 60.0 / r
+
+    def _headroom(self, p: Provider) -> float:
+        """Tokens this provider's own bucket has left, as a fraction of its
+        rate: 1.0 is untouched, 0.0 means it would have to wait now."""
+        r = self._rate_of(p) or 1.0
+        tokens, ts = self._bucket.get(p.name, (r, time.time()))
+        tokens = min(r, tokens + (time.time() - ts) * (r / 60.0))
+        return tokens / r if r else 0.0
 
     async def _pace(self, p: Provider) -> None:
         """Wait for and consume one bucket token before a request."""
