@@ -2771,6 +2771,28 @@ class Solus:
         # front door every interface uses
         self._spawn(self.handle(item))
 
+    async def _queued_notice_later(self, item: dict, line: str,
+                                   delay: float) -> None:
+        """The queued/running notice, but only if the wait is real.
+
+        A notice is worth sending when the message will sit behind a long
+        turn; it is noise when the answer is already a breath away, and it
+        was going out unconditionally the moment the lock was found held.
+        Fires once, after `delay`, and is cancelled the instant the turn
+        starts (measured 12-15: the two-messages case got its notice at
+        +22.0s and its answer at +22.1s)."""
+        try:
+            await asyncio.sleep(delay)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self._say(line, reply_to=item.get("message_id"))
+            if item.get("message_id"):
+                self._react_pick(item["message_id"], reacts.QUEUED)
+            self.trace("turn_queued_noted", msg=item.get("message_id"))
+        except asyncio.CancelledError:
+            raise
+        except Exception:          # noqa: BLE001 - a notice never breaks a turn
+            pass
+
     async def _flush_album(self, gid: str) -> None:
         await asyncio.sleep(getattr(self.cfg, "album_debounce", 1.5))
         items = self._albums.pop(gid, [])
@@ -8682,18 +8704,24 @@ class Solus:
                     if not hasattr(self, "_queued_turns"):
                         self._queued_turns = {}
                     self._queued_turns[item.get("message_id")] = _new
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           _qline)
-                    await self._say(
-                        _qline, reply_to=item.get("message_id"))
-                    if item.get("message_id"):
-                        self._react_pick(item["message_id"],
-                                         reacts.QUEUED)
-                    self.trace("turn_queued_noted",
-                               msg=item.get("message_id"))
+                    # the notice is now a timer, not a message: sent only
+                    # if the turn is still waiting when it fires. It used
+                    # to go out the instant the lock was found held, so a
+                    # message answered 0.1s later still got "Queued: ...
+                    # Running: ..." ahead of its answer (measured 12-15,
+                    # case 1: notice at +22.0s, answer at +22.1s).
+                    if not hasattr(self, "_queued_notes"):
+                        self._queued_notes = {}
+                    self._queued_notes[item.get("message_id")] =                         asyncio.create_task(
+                            self._queued_notice_later(item, _qline,
+                                                      _QUEUE_NOTICE_AFTER))
                 await self._handle_lock.acquire()
                 getattr(self, "_queued_turns", {}).pop(
                     item.get("message_id"), None)
+                _note = getattr(self, "_queued_notes", {}).pop(
+                    item.get("message_id"), None)
+                if _note is not None:
+                    _note.cancel()
                 t0 = item.get("text")
                 if isinstance(t0, str) and t0.strip():
                     # name the running turn from the start, so a queued
@@ -8851,10 +8879,23 @@ class Solus:
             if _STOP_PLAIN.match(t) or _AFFIRMATIVE.match(t) \
                     or _NO.match(t) or _STATUS_PLAIN.match(t) \
                     or reacts.is_thanks_only(t) or self._quick_now(t) \
-                    or _clear_work(t):
+                    or _clear_work(t) \
+                    or (_CORRECTION.match(t) and self.store.running_tasks()):
                 # stop, yes/no, a mid-job quick question and a clear new
                 # work request answer what is live NOW: they never sit in
-                # the debounce window behind other texts
+                # the debounce window behind other texts.
+                #
+                # A CORRECTION AIMED AT RUNNING WORK IS ONE OF THOSE (12-15).
+                # The steer path already folds an amendment into a running
+                # task - restarting it with a merged brief if it has not
+                # taken a model step, or handing it the note live if it has.
+                # But the correction had to get to that check first, and it
+                # was sitting in the merge window while the task it was
+                # correcting produced its answer: measured, corrected at
+                # +8s, task finished at +20.1s on the OLD ask, correction's
+                # own turn at +27.0s. Work in flight is what makes a
+                # correction urgent; with nothing running it is an ordinary
+                # message and keeps the window.
                 if self._burst_task is not None \
                         and not self._burst_task.done():
                     self._burst_task.cancel()
@@ -23171,6 +23212,12 @@ def _clean_title_raw(title: str) -> str:
     if t != title.strip():
         t = t[:1].upper() + t[1:]
     return t[:80]
+
+
+# how long a queued message waits before the owner is told it is queued.
+# Below the burst window on purpose: a notice that fires inside the debounce
+# would be describing a wait that was about to end anyway.
+_QUEUE_NOTICE_AFTER = 4.0
 
 
 def _burst_wait(items: list, cfg) -> float:
