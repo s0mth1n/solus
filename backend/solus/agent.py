@@ -192,34 +192,6 @@ _CORRECTION = re.compile(
 # note leaves him with silence and a thumbs up, so the no-judge path needs the
 # message to read as an amendment too: a back-reference to what the task is
 # about, or enough shared words with it to be about the same thing.
-# A SUBSTITUTION IS AN AMENDMENT BY SHAPE: "<new value> not <old value>",
-# which is how he actually corrects a fact ("Kopia not Borg", "Malaka Spice
-# not the German Bakery", "friday not saturday"). Bare pronouns are NOT - a
-# fresh ask says "them", "this", "the same" and "it" all the time, and using
-# them as the test swallowed "actually, research the best llm apis and compare
-# them" and "wait, send an email to the landlord about this" (gate 12-15). So
-# the shape is narrow: a substitution, or an explicit restatement phrase.
-_AMEND_SUBST = re.compile(r"(?i)\b\S+\s+not\s+\S+")
-_AMEND_RESTATE = re.compile(
-    r"(?i)\b(instead of|rather than|i meant|i said|make it|change it|"
-    r"same again)\b")
-
-
-def _amend_shape(text: str, task) -> bool:
-    """Does the message read as an amendment of THIS task, not just open
-    with a correction cue? A substitution or an explicit restatement, or it
-    is not an amendment and the judge is asked.
-
-    Two earlier shapes were tried and dropped, each by evidence: shared words
-    ("instead, research the 3 best free hosted llm apis" shares "research"
-    with the running brief and slipped through), and bare pronouns ("them",
-    "this", "the same" appear in ordinary fresh asks and swallowed two of
-    them). What survives is the shape he actually corrects in. Erring toward
-    the judge costs a duplicate task; erring the other way costs silence."""
-    t = text or ""
-    return bool(_AMEND_SUBST.search(t) or _AMEND_RESTATE.search(t))
-
-
 _AMEND = re.compile(
     r"(^\s*(also|add|include|make it|change|can you also|could you also|"
     r"please also|and also|oh and)\b|\bi (meant|said)\b|\binstead of\b|"
@@ -7202,22 +7174,32 @@ class Solus:
             self.trace("steer_skipped_other_subject", task=task["id"])
             return False
         try:
+            # THE QUESTION IS SHARPER THAN IT WAS (main 12-15): it says what
+            # the running task actually is - title AND the ask behind it -
+            # and forces a binary between amending and new work, instead of
+            # asking a vague "is this about that?" that a judge answered
+            # like a coin-flip. The failure mode is safe either way: a wrong
+            # AMEND costs a note in a running task, a wrong NEW costs a
+            # duplicate task, and neither loses work.
             out = await self.llm.chat(
                 [{"role": "user", "content":
-                  f'Task in progress: "{task["title"][:120]}".\n'
-                  f'The owner now says: "{text[:300]}".\n'
-                  "Is he correcting, changing, adding to, or asking about "
-                  "the CONTENT of THAT SAME task (same subject)? A "
-                  "question about whether a file exists, what the task has "
-                  "produced, or how long it will take is NOT an amendment: "
-                  "NO. A "
-                  "request about a different topic or a separate "
-                  "deliverable is NO, even if it starts with 'also' or "
-                  "'and'. Pure status pings ('are you done', 'how long'), "
-                  "thanks, and unrelated messages are NO. "
-                  "Answer YES or NO."}],
+                  f'Task in progress: "{task["title"][:120]}"\n'
+                  f'The ask it is working on: '
+                  f'"{_original_brief(task["brief"] or "")[:200]}"\n'
+                  f'The owner now says: "{text[:300]}"\n'
+                  "Is he AMENDING that task - correcting, changing or adding "
+                  "to the thing it is making - or is this NEW WORK that "
+                  "should be its own task?\n"
+                  "NEW if it asks for a different subject or a separate "
+                  "deliverable, even when it opens with 'actually', 'no', "
+                  "'wait', 'instead' or 'not'. A status question ('are you "
+                  "done'), thanks, or anything about a different subject is "
+                  "NEW.\n"
+                  "AMEND if it changes the task in progress.\n"
+                  "Answer with one word: AMEND or NEW."}],
                 max_tokens=3, light=True, task="steering")
-            return (out.get("content") or "").strip().upper().startswith("YES")
+            _v = (out.get("content") or "").strip().upper()
+            return _v.startswith("AMEND") or _v.startswith("YES")
         except Exception:
             return False
 
@@ -7301,44 +7283,22 @@ class Solus:
         self.trace("task_resumed", title=best["title"][:60])
         return True
 
-    async def _steer(self, task: dict, text: str, additive: bool = False) -> None:
-        """Fold an owner amendment into a running task. A worker that has
-        not consumed a model step yet is restarted with the merged brief;
-        a running one gets the note live in its context.
+    async def _steer(self, task: dict, text: str) -> None:
+        """Fold an owner amendment into a running task: a note in its
+        context, never a rewritten brief.
 
-        `additive` forbids the restart-and-replace path: the amendment goes
-        in as a note whatever state the worker is in. That is what an
-        unjudged cue gets (main 12-15) - if the cue was misread and the
-        message was really a new request, an extra note in a running task
-        is harmless, while rewriting its brief destroys work."""
+        The restart-and-replace branch is gone (main 12-15). If the judge
+        was wrong and the message was really new work, an extra note in a
+        running task is harmless, while replacing its brief destroys work
+        that was already done - so the failure mode is chosen to be the
+        cheap one."""
         tid = task["id"]
-        if not additive and tid not in self._worker_started \
-                and self.workers.get(tid):
-            worker = self.workers.pop(tid)
-            worker.cancel()
-            nudge = self._progress.pop(tid, None)
-            if nudge:
-                nudge.cancel()
-            self._worker_started.discard(tid)
-            full = self.store.task_get(tid)
-            self.store.task_finish(tid, "cancelled",
-                                   "superseded by owner correction", [])
-            brief = ((full["brief"] if full else task["title"])
-                     + "\n\nOwner correction that replaces any conflicting "
-                       "part of the brief: " + text)
-            origin = self._origin(tid)
-            new_id = await self.delegate(task["title"], brief, origin=origin,
-                                         same_origin_ok=True)
-            if origin:
-                self._task_msg[new_id] = origin
-            self.trace("task_restarted", old=tid, new=new_id, note=text[:80])
-        else:
-            self.store.note_add(tid, text)
-            # the title is the record of what is running: a later message
-            # never rewrites it (live 12-10, REG-270 - a question renamed a
-            # running notice to "Check Leaking-Tap-Notice.pdf exists", and
-            # the row no longer said what was being made)
-            self.trace("task_noted", id=tid, note=text[:80])
+        self.store.note_add(tid, text)
+        # the title is the record of what is running: a later message
+        # never rewrites it (live 12-10, REG-270 - a question renamed a
+        # running notice to "Check Leaking-Tap-Notice.pdf exists", and
+        # the row no longer said what was being made)
+        self.trace("task_noted", id=tid, note=text[:80])
 
     async def _maybe_steer(self, text: str, msg_id: int) -> bool:
         """A message that amends a running task steers it, never starts
@@ -7404,23 +7364,19 @@ class Solus:
             self.trace("steer_skipped_question")
             return False
         target = None
-        _additive = False
         if len(running) == 1:
-            if _CORRECTION.match(text) and not _CREATION_ASK.match(text) \
-                    and _amend_shape(text, running[0]):
-                # ONE TASK RUNNING AND HE OPENED WITH A CORRECTION CUE: the
-                # judge is not asked (main 12-15). With one task there is no
-                # candidate to pick wrong, and he is correcting rather than
-                # starting - so the only risk left is that the cue was
-                # misread, which the additive steer below makes harmless.
-                # Every other case still goes to the judge: two or more
-                # tasks, no explicit cue, or anything that could be a new
-                # ask.
-                target = running[0]
-                _additive = True
-                self.trace("steer_cue_no_judge", id=target["id"])
-            # cue words alone never decide; the judge checks relatedness
-            elif await self._is_steer(text, running[0]):
+            # NO STRING TEST DECIDES THIS (main 12-15, third round). Three
+            # shapes were tried and each was defeated by ordinary English:
+            # shared words swallowed "instead, research the 3 best free
+            # hosted llm apis"; bare pronouns swallowed "compare them" and
+            # "about this"; the substitution shape swallowed "wait, research
+            # the best free llm apis, not the paid ones". "X not Y" is
+            # ordinary English for a fresh constraint, not a marker of a
+            # correction. Every cue goes to the judge, which is asked a
+            # sharper question than before and costs a model call rather
+            # than a delay, because the correction no longer waits out the
+            # merge window.
+            if await self._is_steer(text, running[0]):
                 target = running[0]
         else:
             best = self._match_task(text, running)
@@ -7437,7 +7393,7 @@ class Solus:
                 return True
         if target is None:
             return await self._revise_finished(text, msg_id)
-        await self._steer(target, text, additive=_additive)
+        await self._steer(target, text)
         self.store.add_message(CHAT_SESSION, "user", text)
         # owner table: a park request parks (😴); any other same-task
         # amendment is steering absorbed (👍); 🫡 is for accepted orders

@@ -333,7 +333,86 @@ async def run_case(n, spec):
                                                      default=0.0), end))
 
 
+# ---- the sweep: every text from both rounds, on the judged path ----------
+# The invariant: with the judge saying NO, each of these must get its own
+# answered turn and leave NO note behind; with the judge saying AMEND, each
+# must steer with a note. None may end as a note with no answer.
+SWEEP = [
+    # round 1 - fresh asks that a cue-based path swallowed
+    "instead, research the 3 best free hosted llm apis",
+    "no, send an email to the landlord",
+    "wait, i need a pdf of my resume",
+    # round 2 - corrections a pronoun list missed
+    "actually Kopia not Borg",
+    "no, Malaka Spice not the German Bakery",
+    "wait, friday not saturday",
+    # round 3 - fresh asks that a substitution shape swallowed
+    "wait, research the best free llm apis, not the paid ones",
+    "no, send an email to the landlord, not the agent",
+    "actually, research llm pricing, not the free tier",
+    # main's own example
+    "no, i don't want the 60k one, not the 80k one",
+    # and the correction the rule was first written for
+    "actually make it 80k",
+]
+
+
+async def sweep(verdict, lo, hi):
+    bad = 0
+    for text in SWEEP[lo:hi]:
+        app, srv, tg, clock = build({"front": [{"content": "On it - looking "
+                                                "now."}],
+                                     "worker": [{"delay": 30,
+                                                 "content": "x\nSTATUS: DONE"}],
+                                     "memory": [], "supersede": []})
+        asked = []
+
+        async def _judge(t, task, _v=verdict):
+            asked.append(t)
+            return _v
+        app._is_steer = _judge
+        t0 = clock[0]
+        try:
+            await app.handle({"text": "research the best budget laptops "
+                                      "under 60k", "message_id": 1})
+            await asyncio.sleep(1.0)
+            await app.handle({"text": text, "message_id": 2})
+            last = time.monotonic()
+            while time.monotonic() - t0 < 40:
+                await asyncio.sleep(0.5)
+                now = time.monotonic()
+                if now - last > 6 and (tg.events or now - t0 > 12):
+                    if now - last > 6:
+                        break
+        finally:
+            srv.stop()
+        outs = [e for e in tg.events if e[1] == "out"]
+        notes = []
+        try:
+            notes = [n["text"] for n in app.store.db.execute(
+                "SELECT text FROM task_notes").fetchall()]
+        except Exception:
+            pass
+        ok = (len(outs) >= 1 and not notes) if verdict is False \
+            else (len(notes) == 1)
+        if not ok:
+            bad += 1
+        print("%-56s judge=%-5s notes=%d outs=%d %s"
+              % (text[:56], "AMEND" if verdict else "NEW", len(notes),
+                 len(outs), "ok" if ok else "*** BAD"))
+    return bad
+
+
 async def main(argv):
+    if "--sweep" in argv:
+        v = argv[argv.index("--sweep") + 1].lower() in ("yes", "amend", "1")
+        rng = [a for a in argv if "-" in a and a[0].isdigit()]
+        lo, hi = (int(rng[0].split("-")[0]), int(rng[0].split("-")[1])) \
+            if rng else (0, len(SWEEP))
+        bad = await sweep(v, lo, hi)
+        print("\nsweep judge=%s: %d bad of %d"
+              % ("AMEND" if v else "NEW", bad, hi - lo))
+        return
     want = [int(a) for a in argv if a.isdigit()] or sorted(CASES)
     for n in want:
         await run_case(n, CASES[n])
