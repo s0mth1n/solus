@@ -12,6 +12,7 @@ import dataclasses
 import contextlib
 import contextvars
 import json
+import os
 import re
 import random
 import time
@@ -477,6 +478,35 @@ class LLM:
             self.pin_fell_back = False
         return out
 
+    @staticmethod
+    def _same_slot_pair(a: Provider, b: Provider) -> bool:
+        """Two entries that serve the same model on the same endpoint.
+
+        NEVER RACE THESE (12-15): the answers are identical, so the race can
+        only buy first-byte latency, and it spends the loser's quota for
+        nothing - measured live, the front hedged two interchangeable NIM
+        keys on every turn, so every turn cost two calls where one would do.
+        A race is worth having only between genuinely different models or
+        providers.
+        """
+        return (a.model or "") == (b.model or "") and \
+            (a.base_url or "") == (b.base_url or "")
+
+    def _same_slot(self, p: Provider) -> bool:
+        """Is this entry the same model on the same endpoint as the pinned
+        one? The NIM keys are interchangeable accounts under one model, so a
+        pin on one of them must not strand the other two. Matching is on
+        model and base_url ONLY - never on a key or account name - so a
+        genuinely different model or endpoint is never swapped in, and a
+        pinned chat still runs exactly one model.
+        """
+        pin = next((x for x in self.cfg.providers
+                    if x.name == self._pin), None)
+        if pin is None:
+            return False
+        return (p.model or "") == (pin.model or "") and \
+            (p.base_url or "") == (pin.base_url or "")
+
     def _available_inner(self, light: bool, honor_pin: bool,
                          background: bool = False) -> list[Provider]:
         now = time.time()
@@ -486,7 +516,8 @@ class LLM:
             # a sub-agent's own provider is reachable even when the main
             # chat is pinned to another entry
             if honor_pin and self._pin is not None \
-                    and p.name not in (self._pin, pref):
+                    and p.name not in (self._pin, pref) \
+                    and not self._same_slot(p):
                 continue
             # an entry the owner picked for sub-agents or an auxiliary job
             # runs even when it is off in the failover chain (needs a key)
@@ -506,6 +537,17 @@ class LLM:
                 continue
             out.append(p)
         if light and any(p.light for p in out):
+            # A LIGHT CHOICE IS ABOUT THE MODEL, NOT THE ACCOUNT (12-15):
+            # one entry being marked light put it ahead of its own
+            # interchangeable siblings on every casual turn, so a four-key
+            # pool served 4/3/1/0 with the first key never reached. An
+            # entry whose slot is light is light too.
+            _lit = [q for q in out if q.light]
+
+            def _is_light(p, _lit=_lit):
+                return p.light or any(self._same_slot_pair(p, q)
+                                      for q in _lit)
+            out.sort(key=lambda p: not _is_light(p))
             # casual chat: try light-flagged providers first, keep the rest
             # as fallback (idea: picoclaw's rule-based model routing).
             # With no light provider enabled, every enabled provider is a
@@ -757,6 +799,16 @@ class LLM:
                     self._down_reason[p.name] = "no first byte in time"
             return None
         losers = [n for n in tasks if n != w]
+        # A RACE LOSER LEAVES NO RECORD (12-15): the front hedges its first
+        # two healthy providers and cancels the loser, so a key can lose
+        # every single race and look idle rather than broken - measured
+        # live, key 1 was tried first on every turn, never served, and
+        # nothing anywhere said why. Say who won and who was cancelled.
+        if getattr(self, "on_event", None):
+            try:
+                self.on_event("hedge_result", winner=w, losers=losers)
+            except Exception:
+                pass
         for n in losers:
             tasks[n].cancel()
         await asyncio.gather(*(tasks[n] for n in losers),
@@ -843,6 +895,17 @@ class LLM:
                     # fix. Say the real reason (see NoVisionProvider).
                     raise NoVisionProvider()
             providers = [p for p in providers if self._within_budget(p)]
+            if providers and not background and len(providers) > 1:
+                # SPREAD THE POOL (12-15): the chain used to start at its
+                # head every time, so the first key did all the work, ran
+                # dry first, and every 429 cost a round trip before the
+                # call landed on a key with room. Order the candidates by
+                # the headroom each one's own bucket has left; the sort is
+                # stable, so ties keep the configured order and a
+                # single-key install is unchanged.
+                providers = sorted(providers,
+                                   key=lambda _p: self._headroom(_p, background),
+                                   reverse=True)
             if providers:
                 break
             wait = min(
@@ -878,16 +941,30 @@ class LLM:
         # of reporting "unavailable". A full bucket (after ~60s idle)
         # allows a burst of up to rpm calls.
         def _gap(p):
-            return self._bucket_wait(p)
+            return self._bucket_wait(p, background)
         free = [p for p in providers if _gap(p) <= 0]
         if not free:
             soonest = min(providers, key=_gap)
             await asyncio.sleep(max(_gap(soonest), 0))
             free = [soonest]
+        if len(free) > 1 and not background \
+                and self._same_slot_pair(free[0], free[1]):
+            # STRICT ROUND-ROBIN OVER THE HEALTHY KEYS (12-15): ordering by
+            # headroom alone ping-pongs between two keys, because the one
+            # just used is the only one below full. Rotating the head each
+            # turn spreads the pool evenly; headroom still decides who is
+            # eligible, so a cooling or paced key is never forced in.
+            _grp = [p for p in free
+                    if self._same_slot_pair(p, free[0])]
+            self._rr = (getattr(self, "_rr", 0) + 1) % len(_grp)
+            _k = self._rr
+            _grp = _grp[_k:] + _grp[:_k]
+            free = _grp + [p for p in free if p not in _grp]
         providers = free + [p for p in providers if p not in free]
 
         if hedge and not background and len(providers) >= 2 \
-                and providers[0].light == providers[1].light:
+                and providers[0].light == providers[1].light \
+                and not self._same_slot_pair(providers[0], providers[1]):
             # benchmark 2: the front races its first two healthy
             # providers of the SAME tier (a light fallback never steals a
             # complex turn); the first valid first byte serves the turn
@@ -942,7 +1019,7 @@ class LLM:
                                        dropped_turns=dropped)
                                 except Exception:
                                     pass
-                    await self._pace(p)
+                    await self._pace(p, background)
                     async with self._sem, gate:
                         # one wall-clock cap per provider call: a
                         # drip-feeding stream resets httpx's read
@@ -980,7 +1057,11 @@ class LLM:
                         last_err = rl
                         break
                     ra = getattr(rl, "retry_after", 0)
-                    if attempt == 0 and ra <= 5 and not LIGHT_TURN.get():
+                    if attempt == 0 and ra <= 5 and not LIGHT_TURN.get() \
+                            and len(providers) == 1:
+                        # ...and only when there is no other key to try: in
+                        # a pool the next key answers faster than a 2-5s
+                        # retry, so the 429 goes straight to cooldown
                         # transient 429: one bounded same-model retry
                         # (2-5s) before cooling down and advancing. A
                         # simple-tier turn never waits it out: the next
@@ -1052,6 +1133,18 @@ class LLM:
                                          8192)
                         continue        # one retry with room to answer
                     last_err = e
+                    # AN EMPTY IS NOT A SUCCESS AND NOT A SILENT SKIP
+                    # (12-15): it used to advance to the next provider with
+                    # no record at all, so one key could answer nothing on
+                    # every single turn and nothing showed it - measured
+                    # live, key 1 was tried first on nine turns, never
+                    # served, and left no trace. Record it with its reason
+                    # and let the ladder cool it briefly.
+                    wait = self._fail(p, "empty")
+                    self._down_reason[p.name] = (
+                        "empty answer (reasoning only)"
+                        if (getattr(e, "reasoning", "") or "")
+                        else "empty answer")
                     # two empties in a row (idea: hermes agent/
                     # empty_response_guard.py, MIT): the next model will
                     # most likely do the same, so stop walking the chain
@@ -1253,27 +1346,45 @@ class LLM:
             up = min(up, float(p.rpm))        # the owner's number is the ceiling
         st["rate"] = up
 
-    def _bucket_wait(self, p: Provider) -> float:
+    def _bucket_wait(self, p: Provider, bg: bool = False) -> float:
         """Seconds until this provider's token bucket holds one token,
         without consuming. Capacity = the current pace, refill pace/60
         per second."""
         r = self._rate_of(p)
         now = time.time()
-        tokens, ts = self._bucket.get(p.name, (r, now))
+        key = f"{p.name}:bg" if bg else p.name
+        tokens, ts = self._bucket.get(key, (r, now))
         tokens = min(r, tokens + (now - ts) * (r / 60.0))
         return 0.0 if tokens >= 1.0 else (1.0 - tokens) * 60.0 / r
 
-    async def _pace(self, p: Provider) -> None:
-        """Wait for and consume one bucket token before a request."""
+    def _headroom(self, p: Provider, bg: bool = False) -> float:
+        """Tokens this provider's own bucket has left, as a fraction of its
+        rate: 1.0 is untouched, 0.0 means it would have to wait now."""
+        r = self._rate_of(p) or 1.0
+        key = f"{p.name}:bg" if bg else p.name
+        tokens, ts = self._bucket.get(key, (r, time.time()))
+        tokens = min(r, tokens + (time.time() - ts) * (r / 60.0))
+        return tokens / r if r else 0.0
+
+    async def _pace(self, p: Provider, bg: bool = False) -> None:
+        """Wait for and consume one bucket token before a request.
+
+        Background work draws from its OWN bucket (12-15): a memory-extraction
+        call spending a serving key's token left that key just under a full
+        token, so it lost the headroom comparison on every front turn that
+        followed and never served the chat at all - measured, four keys, the
+        first one only ever built for the background lane.
+        """
+        key = f"{p.name}:bg" if bg else p.name
         while True:
             r = self._rate_of(p)
             now = time.time()
-            tokens, ts = self._bucket.get(p.name, (r, now))
+            tokens, ts = self._bucket.get(key, (r, now))
             tokens = min(r, tokens + (now - ts) * (r / 60.0))
             if tokens >= 1.0:
-                self._bucket[p.name] = (tokens - 1.0, now)
+                self._bucket[key] = (tokens - 1.0, now)
                 return
-            self._bucket[p.name] = (tokens, now)
+            self._bucket[key] = (tokens, now)
             await asyncio.sleep((1.0 - tokens) * 60.0 / r)
 
     def _within_budget(self, p: Provider) -> bool:
@@ -1334,6 +1445,13 @@ class LLM:
             # otherwise (live dogfood 12-09). NOT yet verified live:
             # z.ai was 429-saturated at probe time
             body["thinking"] = {"type": "disabled"}
+        if body.get("reasoning_effort") == "none" \
+                and "integrate.api.nvidia.com" in (p.base_url or ""):
+            # NIM's own switch for this model, documented on the model page:
+            # reasoning_effort alone left nemotron streaming reasoning with a
+            # null content on some keys (12-15), which the empty-answer guard
+            # then threw away. Belt and braces with the effort above.
+            body["chat_template_kwargs"] = {"enable_thinking": False}
 
     def _record_usage(self, p: Provider, out: dict, sent=None) -> None:
         u = out.get("usage") or {}
