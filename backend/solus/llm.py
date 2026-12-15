@@ -1082,6 +1082,18 @@ class LLM:
                                          8192)
                         continue        # one retry with room to answer
                     last_err = e
+                    # AN EMPTY IS NOT A SUCCESS AND NOT A SILENT SKIP
+                    # (12-15): it used to advance to the next provider with
+                    # no record at all, so one key could answer nothing on
+                    # every single turn and nothing showed it - measured
+                    # live, key 1 was tried first on nine turns, never
+                    # served, and left no trace. Record it with its reason
+                    # and let the ladder cool it briefly.
+                    wait = self._fail(p, "empty")
+                    self._down_reason[p.name] = (
+                        "empty answer (reasoning only)"
+                        if (getattr(e, "reasoning", "") or "")
+                        else "empty answer")
                     # two empties in a row (idea: hermes agent/
                     # empty_response_guard.py, MIT): the next model will
                     # most likely do the same, so stop walking the chain
@@ -1360,6 +1372,13 @@ class LLM:
             # otherwise (live dogfood 12-09). NOT yet verified live:
             # z.ai was 429-saturated at probe time
             body["thinking"] = {"type": "disabled"}
+        if body.get("reasoning_effort") == "none" \
+                and "integrate.api.nvidia.com" in (p.base_url or ""):
+            # NIM's own switch for this model, documented on the model page:
+            # reasoning_effort alone left nemotron streaming reasoning with a
+            # null content on some keys (12-15), which the empty-answer guard
+            # then threw away. Belt and braces with the effort above.
+            body["chat_template_kwargs"] = {"enable_thinking": False}
 
     def _record_usage(self, p: Provider, out: dict, sent=None) -> None:
         u = out.get("usage") or {}

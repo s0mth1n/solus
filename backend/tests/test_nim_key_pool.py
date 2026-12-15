@@ -137,3 +137,49 @@ def test_all_keys_cooling_fails_fast_with_the_wait_it_knows(tmp_path,
     assert took < 2, took                   # fails fast, no silent wait
     assert len(hits) >= 3, hits             # every key was tried
     assert set(llm._down_until) >= {"k1", "k2", "k3"}, llm._down_until
+
+
+def test_nim_gets_its_own_thinking_switch(tmp_path, monkeypatch):
+    """reasoning_effort "none" alone left nemotron streaming reasoning with a
+    null content on some keys (12-15), which the empty-answer guard then threw
+    away: key 1 was tried first on nine turns and never served. The model's
+    documented switch goes with it, on the NIM host only."""
+    llm = _llm(tmp_path, monkeypatch)
+    from solus import llm as _lm
+    _lm.FRONT_REASONING.set("")
+    _lm.WORKER_LEVEL.set(None)
+    _lm.LIGHT_TURN.set(False)
+    llm.reasoning_level = "none"      # the explicit path, same switch
+    nim = Provider(name="k1", base_url="https://integrate.api.nvidia.com/v1",
+                   api_key_env="K_1", model="m1",
+                   reasoning_levels=["none", "low"])
+    other = Provider(name="k2", base_url="http://elsewhere.local/v1",
+                     api_key_env="K_2", model="m1",
+                     reasoning_levels=["none", "low"])
+    body = {}
+    llm._apply_reasoning(nim, body)
+    assert body.get("reasoning_effort") == "none", body
+    assert body.get("chat_template_kwargs") == {"enable_thinking": False}, body
+    other_body = {}
+    llm._apply_reasoning(other, other_body)
+    assert "chat_template_kwargs" not in other_body, other_body
+
+
+def test_an_empty_answer_is_recorded_not_skipped(tmp_path, monkeypatch):
+    """An abandoned empty attempt used to leave no record at all, so a key
+    could answer nothing every turn and nothing showed it. It is now a
+    failure with a reason, and the next key still serves."""
+    llm = _llm(tmp_path, monkeypatch)
+
+    async def handler(request):
+        if request.url.host == "k1.local":
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": "", "reasoning_content": "thinking..."},
+                             "finish_reason": "length"}],
+                "usage": {"total_tokens": 3}})
+        return _ok()
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    out = asyncio.run(llm.chat([{"role": "user", "content": "hi"}], light=True))
+    assert out.get("content") == "ok", out
+    assert "k1" in llm._down_reason, llm._down_reason
+    assert "empty" in llm._down_reason["k1"], llm._down_reason
