@@ -103,8 +103,10 @@ def test_a_pin_never_covers_a_different_model_or_endpoint(tmp_path,
         Provider(name="other-host", base_url="http://elsewhere.local/v1",
                  api_key_env="K_4", model="m1"),
     ]
-    for i in range(1, 5):
-        monkeypatch.setenv(f"K_{i}", "test-key")
+    monkeypatch.setenv("K_1", "test-key")
+    monkeypatch.setenv("K_2", "test-key")
+    monkeypatch.setenv("K_3", "test-key")
+    monkeypatch.setenv("K_4", "test-key")
     llm = LLM(Config(telegram_token_env="T", allowed_users=[1],
                      providers=provs, data_dir=str(tmp_path)))
     llm._pin = "k1"

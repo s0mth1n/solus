@@ -15,8 +15,10 @@ from test_core import make_app
 
 
 def _prov(levels):
+    # no key is set and none is needed: these cases only build a request body
+    # and never open a connection, so the env name says the key is absent.
     return Provider(name="nim-main", base_url="https://integrate.api.nvidia.com/v1",
-                    api_key_env="K1", model="m1", reasoning_levels=levels)
+                    api_key_env="NOKEY_UNSET", model="m1", reasoning_levels=levels)
 
 
 def _front(app):
