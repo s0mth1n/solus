@@ -12780,7 +12780,8 @@ class Solus:
         # all, and the hedge now says which run it describes.
         out, records = lookup.back_claims(
             reply, fetched_ok=bool(urls), searched=searched, append=True,
-            when=self._guard_when())
+            when=self._guard_when(),
+            user_text=getattr(self, "_live_turn_text", "") or "")
         if searched and not urls:
             self.trace("lookup_quoted_only",
                        label=bool(getattr(self, "_search_quoted_this_turn",

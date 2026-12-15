@@ -667,9 +667,36 @@ def _drop_hedge(sentence: str) -> str:
     return out or sentence
 
 
+_FIGURE = re.compile(r"\d[\d,._]*")
+
+
+def _figures(text: str) -> set:
+    """Every number in a piece of text, as bare digits, so ₹5,000 and 5000
+    are the same figure."""
+    out = set()
+    for m in _FIGURE.finditer(str(text or "")):
+        digits = re.sub(r"\D", "", m.group(0))
+        if digits:
+            out.add(digits.lstrip("0") or "0")
+    return out
+
+
+def from_user(sentence: str, user_text: str = "") -> bool:
+    """True when every figure the sentence asserts is one the user gave us.
+
+    His own budget, deadline or headcount is his record, not a live claim: it
+    cannot go stale behind our back and no page carries it. A sentence that
+    rewrites his number, or asserts one he never gave, is not covered.
+    """
+    if not user_text:
+        return False
+    mine = _figures(sentence)
+    return bool(mine) and mine <= _figures(user_text)
+
+
 def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                 need: str | None = None, append: bool = False,
-                when: str = "") -> tuple:
+                when: str = "", user_text: str = "") -> tuple:
     """Layer 2 on the reply: what it asserts, against what the turn did.
 
     Returns (reply, records). A claim the turn cannot support is replaced
@@ -755,6 +782,16 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                                 "action": "answer-quoted", "retrieved": True,
                                 "tool": "web_search", "state": QUOTED})
                 continue
+        if from_user(s, user_text):
+            # a figure he supplied in this conversation is ground: no hedge,
+            # no "not checked", no request for a page that cannot carry it
+            # (live 12-15: his own "budget of 5000" came back hedged)
+            out.append(s)
+            mixed = True
+            records.append({"proposition": subject or s[:60], "class": "R",
+                            "action": DATED, "retrieved": False,
+                            "state": DATED_STATE})
+            continue
         if _ATTRIBUTED.search(s):
             # the sentence carries who said it or when: dated, not a claim
             # about the present
