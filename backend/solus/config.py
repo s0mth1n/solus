@@ -158,6 +158,9 @@ class Config:
     # an unfinished thought (his chains run 2-10s per fragment)
     chain_max_hold: float = 90.0  # most time one chain may be held before
     # it is answered as it stands
+    burst_max_items: int = 8      # most fragments one merged turn takes
+    # (discord.js MessageCollector's `max`): a longer trickle splits into
+    # turns instead of growing into one giant prompt. 0 disables the cap.
     burst_max_wait: float = 30.0  # hard cap on one merged batch, counted
     # from its first fragment (discord.js MessageCollector's `time`): a
     # sender typing faster than burst_debounce never leaves a gap for the
@@ -242,7 +245,7 @@ class Config:
             problems.append("llm_max_concurrent must be >= 0 (0 = no cap)")
         if self.burst_debounce < 0 or self.album_debounce < 0 \
                 or self.chain_hold < 0 or self.chain_max_hold < 0 \
-                or self.burst_max_wait < 0:
+                or self.burst_max_wait < 0 or self.burst_max_items < 0:
             problems.append("debounce windows must be >= 0")
         if self.heartbeat_minutes < 0:
             problems.append("heartbeat_minutes must be >= 0")
@@ -431,6 +434,7 @@ def load(path: str) -> Config:
         chain_hold=float(raw.get("chain_hold", 14.0)),
         chain_max_hold=float(raw.get("chain_max_hold", 90.0)),
         burst_max_wait=float(raw.get("burst_max_wait", 30.0)),
+        burst_max_items=int(raw.get("burst_max_items", 8)),
         front_timeout=int(raw.get("front_timeout", 240)),
         loop_lag_seconds=float(raw.get("loop_lag_seconds", 10)),
         quiet_start=int(raw.get("quiet_start", 23)),

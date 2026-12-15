@@ -323,3 +323,42 @@ def test_a_trickle_faster_than_the_debounce_is_still_answered(tmp_path):
 
     run(go())
     srv.stop()
+
+
+def test_one_merged_turn_takes_at_most_max_items(tmp_path):
+    """discord.js MessageCollector's `max`, ported (Apache-2.0): one
+    batch takes at most N messages. A long trickle splits into turns
+    instead of growing into one giant prompt, and nothing is dropped."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "got it"}] * 6,
+                                   "worker": [{"content": "done"}]})
+    app.cfg.burst_debounce = 0.3
+    app.cfg.chain_hold = 0
+    app.cfg.chain_max_hold = 0
+    app.cfg.burst_max_items = 3
+
+    async def go():
+        for i in range(5):
+            await app._route({"text": f"fragment {i} of one thought",
+                              "message_id": 200 + i})
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(2.0)
+
+    run(go())
+    srv.stop()
+    # count only the turn's OWN prompt (the last user message), not the
+    # history that rides with it
+    counts = []
+    for r in srv.requests:
+        users = [str(m.get("content", ""))
+                 for m in (r.get("messages") or [])
+                 if str(m.get("role", "")) == "user"]
+        frag = [u for u in users if "of one thought" in u]
+        if not frag:
+            continue
+        # the turn's own prompt is the last fragment-bearing user message;
+        # the earlier ones are the history that rides with it
+        counts.append(sum(1 for i in range(5)
+                          if f"fragment {i} of one thought" in frag[-1]))
+    assert counts, srv.requests
+    assert max(counts) <= 3, counts      # never more than the cap in one turn
+    assert sum(counts) >= 5, counts      # and none of them is dropped

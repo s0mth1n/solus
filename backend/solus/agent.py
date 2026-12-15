@@ -2824,6 +2824,11 @@ class Solus:
             delay = _burst_wait(self._burst, self.cfg)
         if delay > 0:
             await asyncio.sleep(delay)
+        # discord.js `max` (Apache-2.0, MessageCollectorOptions): one
+        # batch takes at most burst_max_items messages. A trickle longer
+        # than that is split into turns - never dropped, and never grown
+        # into one giant prompt that answers everything at once.
+        _cap_items = int(getattr(self.cfg, "burst_max_items", 8) or 0)
         # fragments held until the chain completes: an unfinished thought
         # waits out the typing gap instead of answering half a request
         _in_chain = len(self._burst) >= 2 or \
@@ -2832,7 +2837,9 @@ class Solus:
         if _chain_open(self._burst, _in_chain) and not (
                 _STOP_PLAIN.match(self._burst[-1].get("text") or "")
                 or _STATUS_PLAIN.match(self._burst[-1].get("text") or "")
-                or _ACK_PLAIN.match(self._burst[-1].get("text") or "")):
+                or _ACK_PLAIN.match(self._burst[-1].get("text") or "")) \
+                and not (_cap_items > 0
+                         and len(self._burst) > _cap_items):
             first_ts = self._burst[0].get("_burst_ts") or 0
             held = time.time() - first_ts if first_ts else 0
             tail = (len(self._burst), self._burst[-1].get("message_id"))
@@ -2850,6 +2857,11 @@ class Solus:
         items, self._burst = self._burst, []
         if not items:
             return
+        if _cap_items > 0 and len(items) > _cap_items:
+            # the overflow is not dropped: it starts its own turn
+            self._burst = items[_cap_items:]
+            items = items[:_cap_items]
+            self._burst_task = asyncio.create_task(self._flush_burst(0))
         for grp in _burst_groups(items):
             if len(grp) == 1:
                 grp[0]["_merged"] = True
