@@ -457,7 +457,8 @@ def test_light_turn_suppresses_reasoning(tmp_path, monkeypatch):
     """A simple-tier (light) front call sends reasoning_effort none to a
     provider that offers it: nemotron's thinking-ON default drowned a
     one-line question in 27s of reasoning_content (live 12-09); with
-    none it answers in 0.3s. A non-light call leaves the default alone."""
+    none it answers in 0.3s. A non-light front call sends the configured
+    default effort too (12-15, see below)."""
     import asyncio
     import httpx
     import json as _json
@@ -493,7 +494,15 @@ def test_light_turn_suppresses_reasoning(tmp_path, monkeypatch):
     finally:
         FRONT_REASONING.reset(tok)
     assert bodies[0].get("reasoning_effort") == "none"
-    assert "reasoning_effort" not in bodies[1]
+    # A NON-LIGHT FRONT CALL NOW SENDS NONE TOO (12-15). This used to assert
+    # "reasoning_effort" not in bodies[1] - the non-light call left the
+    # provider default alone, which is thinking-on for nemotron: measured
+    # live, the same non-light front turn cost 25.3s with 1337 reasoning
+    # chunks against 0.6s with none, and made the same tool call either
+    # way. The default is Config.front_reasoning_default; an explicit
+    # per-chat reasoning_level still wins, and a provider that does not
+    # list "none" is untouched (tests/test_front_reasoning_default.py).
+    assert bodies[1].get("reasoning_effort") == "none"
 
 
 import pytest as _pytest_env
