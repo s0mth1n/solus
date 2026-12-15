@@ -477,6 +477,20 @@ class LLM:
             self.pin_fell_back = False
         return out
 
+    @staticmethod
+    def _same_slot_pair(a: Provider, b: Provider) -> bool:
+        """Two entries that serve the same model on the same endpoint.
+
+        NEVER RACE THESE (12-15): the answers are identical, so the race can
+        only buy first-byte latency, and it spends the loser's quota for
+        nothing - measured live, the front hedged two interchangeable NIM
+        keys on every turn, so every turn cost two calls where one would do.
+        A race is worth having only between genuinely different models or
+        providers.
+        """
+        return (a.model or "") == (b.model or "") and \
+            (a.base_url or "") == (b.base_url or "")
+
     def _same_slot(self, p: Provider) -> bool:
         """Is this entry the same model on the same endpoint as the pinned
         one? The NIM keys are interchangeable accounts under one model, so a
@@ -923,7 +937,8 @@ class LLM:
         providers = free + [p for p in providers if p not in free]
 
         if hedge and not background and len(providers) >= 2 \
-                and providers[0].light == providers[1].light:
+                and providers[0].light == providers[1].light \
+                and not self._same_slot_pair(providers[0], providers[1]):
             # benchmark 2: the front races its first two healthy
             # providers of the SAME tier (a light fallback never steals a
             # complex turn); the first valid first byte serves the turn
