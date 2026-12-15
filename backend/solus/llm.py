@@ -1316,6 +1316,18 @@ class LLM:
             # berlin wall fall?"; reasoning_effort "none" answers in
             # 0.3s, verified against NIM)
             body["reasoning_effort"] = "none"
+        elif (getattr(self.cfg, "front_reasoning_default", "") or "") \
+                in (p.reasoning_levels or []) \
+                and not WORKER_LEVEL.get():
+            # A NON-LIGHT FRONT TURN DEFAULTS TO THE CHEAP EFFORT (12-15):
+            # nemotron's default is thinking-on, and on the same prompt that
+            # cost 25.3s and 1337 reasoning chunks against 0.6s and none
+            # with "none", with the same tool decision either way. A
+            # per-chat reasoning_level still wins above, a worker's own
+            # level still wins, and a provider that does not list the level
+            # is untouched.
+            body["reasoning_effort"] = getattr(
+                self.cfg, "front_reasoning_default")
         elif LIGHT_TURN.get() and "api.z.ai" in (p.base_url or ""):
             # GLM-4.5's documented thinking switch; the flash reserves
             # stream 70-200 reasoning chunks for a one-line answer
