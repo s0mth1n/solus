@@ -2806,6 +2806,28 @@ class Solus:
         except Exception:          # noqa: BLE001 - a notice never breaks a turn
             pass
 
+    def _task_just_finished(self, window: float = 120.0) -> bool:
+        """Did a task finish in the last `window` seconds?
+
+        The Signal-with-Start test (Temporal, MIT): a correction is aimed
+        at work that exists. While it runs, the steer path amends it; once
+        it has finished, the correction is still about that work, so it
+        starts a new turn instead of waiting out the merge window.
+        """
+        try:
+            row = self.store.db.execute(
+                "SELECT finished FROM tasks WHERE status IN "
+                "('done','failed') AND finished IS NOT NULL "
+                "ORDER BY finished DESC LIMIT 1").fetchone()
+        except Exception:      # noqa: BLE001 - never break the front door
+            return False
+        if not row:
+            return False
+        try:
+            return (time.time() - float(row["finished"] or 0)) <= window
+        except (TypeError, ValueError):
+            return False
+
     async def _flush_album(self, gid: str) -> None:
         await asyncio.sleep(getattr(self.cfg, "album_debounce", 1.5))
         items = self._albums.pop(gid, [])
@@ -8944,7 +8966,9 @@ class Solus:
                     or _NO.match(t) or _STATUS_PLAIN.match(t) \
                     or reacts.is_thanks_only(t) or self._quick_now(t) \
                     or _clear_work(t) \
-                    or (_CORRECTION.match(t) and self.store.running_tasks()):
+                    or (_CORRECTION.match(t)
+                        and (self.store.running_tasks()
+                             or self._task_just_finished())):
                 # stop, yes/no, a mid-job quick question and a clear new
                 # work request answer what is live NOW: they never sit in
                 # the debounce window behind other texts.
@@ -8960,6 +8984,17 @@ class Solus:
                 # own turn at +27.0s. Work in flight is what makes a
                 # correction urgent; with nothing running it is an ordinary
                 # message and keeps the window.
+                #
+                # A TASK THAT JUST FINISHED IS THE SAME CASE (12-15, ported
+                # from Temporal's Signal-with-Start: deliver to the running
+                # execution if there is one, otherwise start a new one, but
+                # never leave the caller waiting on the old one). The
+                # correction is about work that is still the subject of the
+                # conversation even though nothing is running, and it used
+                # to sit the whole window: measured, task done at +0.1s,
+                # correction answered at +27.1s. The new turn carries the
+                # finished task's brief and result in history, so nothing is
+                # rebuilt and nothing is lost.
                 if self._burst_task is not None \
                         and not self._burst_task.done():
                     self._burst_task.cancel()
