@@ -7520,7 +7520,7 @@ class Solus:
                 target = yes[0]
             elif len(yes) > 1:
                 self._pending_steer = {"text": text, "candidates": yes}
-                names = " or ".join(f"{t['title'][:40]}"
+                names = " or ".join(_say_title(t['title'], 40)
                                     for t in yes)
                 await self._say(f"Which task is that for: {names}?")
                 return True
@@ -13591,7 +13591,11 @@ class Solus:
             self._react_pick(origin, reacts.work_group(ask))
         except Exception:
             pass
-        return f"Looking into {title[:1].lower() + title[1:]}."
+        # he does not need his own question read back to him, cut mid-word
+        # (live 12-15: "Looking into [2 messages, one thought] explain the
+        # history of river."). The title still names the task in the store;
+        # the sentence just says what is happening.
+        return "Looking into it."
 
     def _ground_front_figures(self, reply: str, fc) -> str:
         """A turn-one answer states figures before any document exists, so
@@ -15607,7 +15611,7 @@ class Solus:
             if rows:
                 # the title comes from the live row: a steer may have
                 # retitled the task after this nudge was scheduled
-                line = f"Still on it: {rows[0]['title'][:60]}."
+                line = f"Still on it: {_say_title(rows[0]['title'])}."
                 sent = self.__dict__.setdefault("_progress_sent", {})
                 if sent.get(task_id) == line:
                     # captest2 D1: the same line went out twice (two
@@ -25048,8 +25052,32 @@ def _failed_line(reason: str) -> str:
     return f"That one failed: {line}. {_RETRY_OFFER}"
 
 
+_MERGED_TAG = re.compile(r"^\s*\[\d+\s+messages?,[^\]]*\]\s*")
+
+
+def _ask_text(text: str) -> str:
+    """His ask, without our own bookkeeping on the front of it.
+
+    A merged burst arrives as "[4 messages, one thought]\n..." - a tag we
+    write for ourselves. Anything that shows him a title or a sentence built
+    from his words has to strip it first (live 12-15: "Looking into [4
+    messages, one thought] i need a plan for the weekend").
+    """
+    return _MERGED_TAG.sub("", str(text or ""), count=1)
+
+
+def _say_title(raw, limit: int = 60) -> str:
+    """A task title as it may appear in a sentence shown to him.
+
+    One helper for every user-visible template that names a task, so the
+    next one cannot reintroduce the tag or a mid-word cut (live 12-15: three
+    templates were fixed one at a time, each after he saw it).
+    """
+    return _milestone_phrase(_ask_text(str(raw or "")), limit)
+
+
 def _title_from(text: str) -> str:
-    t = re.sub(r"\s+", " ", text).strip()
+    t = re.sub(r"\s+", " ", _ask_text(text)).strip()
     return (t[:60].rsplit(" ", 1)[0] if len(t) > 60 else t) or "task"
 
 
