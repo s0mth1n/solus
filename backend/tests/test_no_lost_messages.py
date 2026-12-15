@@ -72,6 +72,88 @@ def test_three_messages_during_a_slow_turn_all_handled(tmp_path):
         and "thanks" in bodies, bodies
     # no internal burst label ever reaches the owner
     assert not any("handle each" in t for t in texts), texts
-    # the queued message said so at once instead of sitting silent
-    assert any(t.startswith("Queued") for t in texts), texts
+    # THE QUEUED NOTICE IS A TIMER NOW (12-15), not an immediate send: it
+    # fires only if the message is still waiting 4s after it was queued.
+    # Message 2 is queued at +5s behind a turn that ends at +9s, so its
+    # turn starts 3s later - right at the timer's edge - and whether a
+    # notice appears is a race this test must not hang on. The notice has
+    # its own two tests: ..._fires_when_the_wait_outlasts_the_timer and
+    # ..._is_absent_when_the_turn_starts_inside_the_timer. What this test
+    # exists for is that the message is not lost, asserted above.
     srv.stop()
+
+
+def test_queued_notice_fires_when_the_wait_outlasts_the_timer(tmp_path):
+    """The other half of the 12-15 timer rule: a message that really does
+    wait still gets its notice. Queued at +5s behind a turn that runs to
+    +15s, the notice goes out 4s after queueing (+9s), naming the queued
+    message and the running job. Before 12-15 it went out at +5s, the
+    instant the lock was found held."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 14, "content": "essay done"},
+                  {"content": "on it, weather task started"}],
+        "worker": [{"content": "sunny\nSTATUS: DONE"}],
+        "quick": []})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 2
+
+    async def go():
+        await app.handle({"text": "explain the history of rivers in "
+                                  "the indian subcontinent in detail?",
+                          "message_id": 1})
+        await asyncio.sleep(5)
+        await app.handle({"text": "check the weather in pune and save "
+                                  "it to weather.txt", "message_id": 2})
+        for _ in range(200):
+            if any(t.startswith("Queued")
+                   for t in [b for k, b in app.tg.sent if k == "text"]):
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"no queued notice: {app.tg.sent}")
+
+    run(asyncio.wait_for(go(), timeout=40))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    notice = next(t for t in texts if t.startswith("Queued"))
+    assert notice.startswith(
+        "Queued: check the weather in pune and save it to weather.txt"), notice
+    assert "Running: explain the history of rivers" in notice, notice
+
+
+def test_queued_notice_is_absent_when_the_turn_starts_inside_the_timer(
+        tmp_path):
+    """The timer's other edge (12-15): a message whose turn starts inside
+    the 4s window gets no notice at all. Queued at +10s behind a turn
+    that runs to +13s, its turn starts 2s after queueing and the pending
+    notice is cancelled, so no "Queued:" line reaches the owner. Before
+    12-15 the notice went out the instant the lock was found held."""
+    app, srv = make_app(tmp_path, {
+        "front": [{"delay": 12, "content": "essay done"},
+                  {"content": "on it"}],
+        "worker": [{"content": "sunny\nSTATUS: DONE"}],
+        "quick": []})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+    app.cfg.quick_lane_after = 2
+
+    async def go():
+        await app.handle({"text": "explain the history of rivers in "
+                                  "the indian subcontinent in detail?",
+                          "message_id": 1})
+        await asyncio.sleep(10)
+        await app.handle({"text": "check the weather in pune and save "
+                                  "it to weather.txt", "message_id": 2})
+        # past the moment a notice would have fired (queue + 4s) and past
+        # the end of the running turn, so an immediate notice is caught
+        for _ in range(140):
+            texts = [b for k, b in app.tg.sent if k == "text"]
+            if any("essay done" in t for t in texts):
+                break
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(1)
+
+    run(asyncio.wait_for(go(), timeout=40))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert not any(t.startswith("Queued") for t in texts), texts

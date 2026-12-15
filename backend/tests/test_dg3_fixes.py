@@ -111,7 +111,14 @@ def test_queued_notice_and_labels_clip_at_a_word_edge(tmp_path):
         await asyncio.sleep(4)
         await app.handle({"text": "check the weather in pune tomorrow",
                           "message_id": 2})
-        for _ in range(100):
+        # THE NOTICE IS A TIMER NOW (12-15), not an immediate send: it goes
+        # out only if the message is still waiting after _QUEUE_NOTICE_AFTER
+        # (4s), so a message answered at once never gets one. This loop used
+        # to allow 5s, which was enough when the notice was sent the instant
+        # the lock was found held, and is not enough now. The clipping this
+        # test exists for is unchanged - the line it eventually prints still
+        # ends "subcontinent….".
+        for _ in range(400):
             if any(t.startswith("Queued") for t in _texts(app)):
                 break
             await asyncio.sleep(0.05)
@@ -459,6 +466,19 @@ def test_dg3_two_job_status_reads_straight(tmp_path):
             await asyncio.sleep(0.05)
         else:
             raise AssertionError(f"no status reply: {_texts(app)}")
+        # THE QUEUED NOTICE IS A TIMER NOW (12-15), not an immediate
+        # send: it goes out 4s after the message is queued, so here it
+        # lands at +9.0s, AFTER the status reply this test asks for
+        # (+8.0s). This used to assert the notice as texts[0] and the
+        # status second; the timer flipped the order. What the test is
+        # for - the status reads straight, the notice names both jobs -
+        # is unchanged.
+        for _ in range(200):
+            if any(t.startswith("Queued:") for t in _texts(app)):
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError(f"no queued notice: {_texts(app)}")
         await asyncio.sleep(1)
     run(asyncio.wait_for(go(), timeout=40))
     srv.stop()
@@ -468,10 +488,11 @@ def test_dg3_two_job_status_reads_straight(tmp_path):
     assert "Queued: also check what the weather will be in pune " \
            "tomorrow" in reply, reply
     assert not any("nothing" in t.lower() for t in texts), texts
-    # exactly the queued notice + the status reply, no third line yet
+    # exactly the status reply + the queued notice, no third line yet
     assert len(texts) == 2, texts
     # the notice names the queued message AND the running job
-    assert texts[0].startswith(
+    notice = next(t for t in texts if t.startswith("Queued:"))
+    assert notice.startswith(
         "Queued: also check what the weather will be in pune tomorrow"), texts
     assert ". Running: check the current price of bitcoin in usd." \
-           in texts[0], texts
+           in notice, texts

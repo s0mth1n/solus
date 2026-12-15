@@ -1,6 +1,8 @@
 """Fragment chains: his #1 requirement. A thought sent as several short
 messages at human typing gaps (2-10s) is held, stitched, answered once."""
 import asyncio
+import time
+
 from test_core import make_app, run
 from solus.agent import _chain_open
 
@@ -284,3 +286,106 @@ def test_a_real_credential_is_still_refused_and_the_refusal_is_spoken(tmp_path):
                     for m in (r.get("messages") or []))
     assert "not stored" in said and "Say so plainly" in said
     srv.stop()
+
+
+def test_a_trickle_faster_than_the_debounce_is_still_answered(tmp_path):
+    """discord.js MessageCollector's `time` option, ported (Apache-2.0):
+    a hard cap on the whole collection, not just on the gap between
+    messages. Someone who types faster than the merge window never
+    leaves a gap for it to expire - every fragment cancelled and re-armed
+    the debounce - so the turn waited until they stopped. The cap starts
+    the answer mid-trickle instead."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "got it"}] * 4,
+                                   "worker": [{"content": "done"}]})
+    app.cfg.burst_debounce = 0.5
+    app.cfg.chain_hold = 0
+    app.cfg.chain_max_hold = 60
+    app.cfg.burst_max_wait = 2.0
+
+    async def go():
+        async def trickle():
+            for i in range(8):
+                await app._route({"text": f"fragment {i} of one thought",
+                                  "message_id": 100 + i})
+                await asyncio.sleep(0.4)
+
+        task = asyncio.create_task(trickle())
+        t0 = time.time()
+        try:
+            while time.time() - t0 < 2.5:
+                if _calls_with(srv, "fragment 0 of one thought"):
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(
+                f"no turn during the trickle: {srv.requests}")
+        finally:
+            task.cancel()
+
+    run(go())
+    srv.stop()
+
+
+def test_one_merged_turn_takes_at_most_max_items(tmp_path):
+    """discord.js MessageCollector's `max`, ported (Apache-2.0): one
+    batch takes at most N messages. A long trickle splits into turns
+    instead of growing into one giant prompt, and nothing is dropped."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "got it"}] * 6,
+                                   "worker": [{"content": "done"}]})
+    app.cfg.burst_debounce = 0.3
+    app.cfg.chain_hold = 0
+    app.cfg.chain_max_hold = 0
+    app.cfg.burst_max_items = 3
+
+    async def go():
+        for i in range(5):
+            await app._route({"text": f"fragment {i} of one thought",
+                              "message_id": 200 + i})
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(2.0)
+
+    run(go())
+    srv.stop()
+    # count only the turn's OWN prompt (the last user message), not the
+    # history that rides with it
+    counts = []
+    for r in srv.requests:
+        users = [str(m.get("content", ""))
+                 for m in (r.get("messages") or [])
+                 if str(m.get("role", "")) == "user"]
+        frag = [u for u in users if "of one thought" in u]
+        if not frag:
+            continue
+        # the turn's own prompt is the last fragment-bearing user message;
+        # the earlier ones are the history that rides with it
+        counts.append(sum(1 for i in range(5)
+                          if f"fragment {i} of one thought" in frag[-1]))
+    assert counts, srv.requests
+    assert max(counts) <= 3, counts      # never more than the cap in one turn
+    assert sum(counts) >= 5, counts      # and none of them is dropped
+
+
+def test_the_overflow_flush_has_its_own_handle(tmp_path):
+    """The capped batch's overflow is a flush of its own, never the
+    pending burst task: overwriting _burst_task with it would put a later
+    cancel on the overflow instead of the flush in flight, and the
+    overflow would be dropped (verifier code read, 12-15)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "got it"}] * 6,
+                                   "worker": [{"content": "done"}]})
+    app.cfg.burst_debounce = 0.3
+    app.cfg.chain_hold = 0
+    app.cfg.chain_max_hold = 0
+    app.cfg.burst_max_items = 2
+
+    async def go():
+        for i in range(4):
+            await app._route({"text": f"fragment {i} of one thought",
+                              "message_id": 300 + i})
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.6)          # the capped flush has run
+
+    run(go())
+    srv.stop()
+    overflow = getattr(app, "_burst_overflow", None)
+    assert overflow is not None, "the overflow never got its own task"
+    assert overflow is not getattr(app, "_burst_task", None), \
+        "the overflow took over the pending burst task"

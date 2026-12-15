@@ -2094,7 +2094,8 @@ def test_steer_llm_judged_related(tmp_path):
     assert (9, "\U0001f44d") in app.tg.reacts
 
 
-def test_steer_restart_when_worker_not_started(tmp_path):
+def test_steer_is_a_note_not_a_restart_when_the_worker_has_not_started(
+        tmp_path):
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("PDF comparing Restic and Borg", "make it")
 
@@ -2121,12 +2122,21 @@ def test_steer_restart_when_worker_not_started(tmp_path):
     srv.stop()
     rows = app.store.tasks()
     old = [r for r in rows if r["id"] == tid][0]
-    new = [r for r in rows if r["id"] != tid][0]
-    assert old["status"] == "cancelled"
-    assert new["status"] in ("running", "done", "failed")  # worker may finish fast
-    full = app.store.task_get(new["id"])
-    assert "Kopia not Borg" in full["brief"] and "make it" in full["brief"]
-    assert app._task_msg.get(new["id"]) == 42   # reaction targets origin
+    # THE CUE PATH IS ADDITIVE NOW (main 12-15): one task running and an
+    # explicit correction cue means the judge is not asked, and the
+    # amendment goes in as a note rather than a rewritten brief - so a cue
+    # misread as a correction costs an extra note, never the work. This
+    # test used to assert the restart; the rule changed, the guarantee
+    # (nothing is lost and the amendment reaches the task) did not.
+    assert len(rows) == 1, rows
+    assert old["status"] == "running"
+    notes = [n["text"] for n in
+             app.store.db.execute("SELECT text FROM task_notes").fetchall()]
+    # both halves of the amendment: the note carries the correction AND the
+    # brief still carries the original ask. Checking only the note would pass
+    # on a note that carried half of it.
+    assert any("Kopia not Borg" in n for n in notes), notes
+    assert app.store.task_get(tid)["brief"] == "make it"
     assert (10, "\U0001f44d") in app.tg.reacts
 
 
@@ -3474,3 +3484,36 @@ def _provider_keys_this_file_needs(monkeypatch):
     unavailable" for a file that leaned on the shell - verifier 12-11.)"""
     for _v in ['K', 'KILO_API_KEY']:
         monkeypatch.setenv(_v, "test-key")
+
+
+def test_steer_judge_empty_content_means_amend(tmp_path):
+    """Empty content must never mean NEW (main 12-15).
+
+    A reasoning model returns empty content at a tiny cap - measured on
+    gpt-oss-120b, which the config keeps as a fallback: amendments came back
+    empty at 60 tokens and AMEND at 400. With max_tokens=3 and
+    startswith("AMEND"), empty parsed as NEW, so the moment a reasoning model
+    served the call every amendment became a duplicate task. The judge now
+    asks again with room, and falls to AMEND if it is still empty: a wrong
+    AMEND costs a note in a running task, a wrong NEW costs a duplicate job.
+    """
+    app, srv = make_app(tmp_path, [{"content": ""}, {"content": ""}])
+    tid = app.store.task_create("PDF comparing Restic and Borg", "brief")
+    task = app.store.task_get(tid)
+    out = run(app._is_steer("put the table before the summary", task))
+    srv.stop()
+    assert out is True
+    # the cap is room for a word, not 3: a reasoning model returns empty at a
+    # tiny cap, and the llm layer raises on empty rather than passing it back
+    assert srv.requests, "no model call was made"
+    assert srv.requests[0]["max_tokens"] >= 8, srv.requests[0]["max_tokens"]
+
+
+def test_steer_judge_answers_amend_or_new(tmp_path):
+    """One word, either way, from a non-reasoning model."""
+    app, srv = make_app(tmp_path, [{"content": "AMEND"}, {"content": "NEW"}])
+    tid = app.store.task_create("PDF comparing Restic and Borg", "brief")
+    task = app.store.task_get(tid)
+    assert run(app._is_steer("put the table before the summary", task)) is True
+    assert run(app._is_steer("put the appendix after the table", task)) is False
+    srv.stop()

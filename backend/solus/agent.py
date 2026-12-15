@@ -186,6 +186,12 @@ SUMMARY_CAP = 2500       # chars of running summary kept in every prompt
 _CORRECTION = re.compile(
     r"^\s*(actually\b|no[,.]?\s+\w|nope[,.]?\s+\w|wait\b|i meant\b|"
     r"i mean\b|instead\b|not that\b|just\s+\w+\s+instead\b)", re.I)
+# A CUE IS NOT AN AMENDMENT (main 12-15). "actually I meant Kopia not Borg"
+# amends what is running; "instead, research the 3 best free hosted llm apis"
+# only opens with a cue and asks for something new. Swallowing the second as a
+# note leaves him with silence and a thumbs up, so the no-judge path needs the
+# message to read as an amendment too: a back-reference to what the task is
+# about, or enough shared words with it to be about the same thing.
 _AMEND = re.compile(
     r"(^\s*(also|add|include|make it|change|can you also|could you also|"
     r"please also|and also|oh and)\b|\bi (meant|said)\b|\binstead of\b|"
@@ -2771,6 +2777,70 @@ class Solus:
         # front door every interface uses
         self._spawn(self.handle(item))
 
+    async def _queued_notice_later(self, item: dict, line: str,
+                                   delay: float) -> None:
+        """The queued/running notice, but only if the wait is real.
+
+        A notice is worth sending when the message will sit behind a long
+        turn; it is noise when the answer is already a breath away, and it
+        was going out unconditionally the moment the lock was found held.
+        Fires once, after `delay`, and is cancelled the instant the turn
+        starts (measured 12-15: the two-messages case got its notice at
+        +22.0s and its answer at +22.1s)."""
+        try:
+            await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            raise
+        # past the sleep the notice is already going out: a cancel landing
+        # inside the send would leave half a line delivered, so the send
+        # itself is shielded and runs to completion either way
+        await asyncio.shield(self._send_queued_notice(item, line))
+
+    async def _send_queued_notice(self, item: dict, line: str) -> None:
+        try:
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self._say(line, reply_to=item.get("message_id"))
+            if item.get("message_id"):
+                self._react_pick(item["message_id"], reacts.QUEUED)
+            self.trace("turn_queued_noted", msg=item.get("message_id"))
+        except Exception:          # noqa: BLE001 - a notice never breaks a turn
+            pass
+
+    def _cancel_pending_flushes(self) -> None:
+        """Drop every scheduled merge flush.
+
+        A capped batch leaves its overflow in a flush of its own, so the
+        pending debounce is not the only task waiting to fire. A cancel
+        aimed at "the" flush must reach both, or the overflow is lost
+        while the batch it belongs to goes out without it (verifier code
+        read, 12-15)."""
+        for attr in ("_burst_task", "_burst_overflow"):
+            task = getattr(self, attr, None)
+            if task is not None and not task.done():
+                task.cancel()
+
+    def _task_just_finished(self, window: float = 120.0) -> bool:
+        """Did a task finish in the last `window` seconds?
+
+        The Signal-with-Start test (Temporal, MIT): a correction is aimed
+        at work that exists. While it runs, the steer path amends it; once
+        it has finished, the correction is still about that work, so it
+        starts a new turn instead of waiting out the merge window.
+        """
+        try:
+            row = self.store.db.execute(
+                "SELECT finished FROM tasks WHERE status IN "
+                "('done','failed') AND finished IS NOT NULL "
+                "ORDER BY finished DESC LIMIT 1").fetchone()
+        except Exception:      # noqa: BLE001 - never break the front door
+            return False
+        if not row:
+            return False
+        try:
+            return (time.time() - float(row["finished"] or 0)) <= window
+        except (TypeError, ValueError):
+            return False
+
     async def _flush_album(self, gid: str) -> None:
         await asyncio.sleep(getattr(self.cfg, "album_debounce", 1.5))
         items = self._albums.pop(gid, [])
@@ -2789,6 +2859,11 @@ class Solus:
             delay = _burst_wait(self._burst, self.cfg)
         if delay > 0:
             await asyncio.sleep(delay)
+        # discord.js `max` (Apache-2.0, MessageCollectorOptions): one
+        # batch takes at most burst_max_items messages. A trickle longer
+        # than that is split into turns - never dropped, and never grown
+        # into one giant prompt that answers everything at once.
+        _cap_items = int(getattr(self.cfg, "burst_max_items", 8) or 0)
         # fragments held until the chain completes: an unfinished thought
         # waits out the typing gap instead of answering half a request
         _in_chain = len(self._burst) >= 2 or \
@@ -2797,7 +2872,9 @@ class Solus:
         if _chain_open(self._burst, _in_chain) and not (
                 _STOP_PLAIN.match(self._burst[-1].get("text") or "")
                 or _STATUS_PLAIN.match(self._burst[-1].get("text") or "")
-                or _ACK_PLAIN.match(self._burst[-1].get("text") or "")):
+                or _ACK_PLAIN.match(self._burst[-1].get("text") or "")) \
+                and not (_cap_items > 0
+                         and len(self._burst) > _cap_items):
             first_ts = self._burst[0].get("_burst_ts") or 0
             held = time.time() - first_ts if first_ts else 0
             tail = (len(self._burst), self._burst[-1].get("message_id"))
@@ -2815,6 +2892,14 @@ class Solus:
         items, self._burst = self._burst, []
         if not items:
             return
+        if _cap_items > 0 and len(items) > _cap_items:
+            # the overflow is not dropped: it starts its own turn, in a
+            # task of its own - overwriting _burst_task here would put a
+            # later cancel on the overflow instead of the flush in flight
+            self._burst = items[_cap_items:]
+            items = items[:_cap_items]
+            self._burst_overflow = asyncio.create_task(
+                self._flush_burst(0))
         for grp in _burst_groups(items):
             if len(grp) == 1:
                 grp[0]["_merged"] = True
@@ -7139,24 +7224,64 @@ class Solus:
             self.trace("steer_skipped_other_subject", task=task["id"])
             return False
         try:
-            out = await self.llm.chat(
-                [{"role": "user", "content":
-                  f'Task in progress: "{task["title"][:120]}".\n'
-                  f'The owner now says: "{text[:300]}".\n'
-                  "Is he correcting, changing, adding to, or asking about "
-                  "the CONTENT of THAT SAME task (same subject)? A "
-                  "question about whether a file exists, what the task has "
-                  "produced, or how long it will take is NOT an amendment: "
-                  "NO. A "
-                  "request about a different topic or a separate "
-                  "deliverable is NO, even if it starts with 'also' or "
-                  "'and'. Pure status pings ('are you done', 'how long'), "
-                  "thanks, and unrelated messages are NO. "
-                  "Answer YES or NO."}],
-                max_tokens=3, light=True, task="steering")
-            return (out.get("content") or "").strip().upper().startswith("YES")
+            # THE QUESTION IS SHARPER THAN IT WAS (main 12-15): it says what
+            # the running task actually is - title AND the ask behind it -
+            # and forces a binary between amending and new work, instead of
+            # asking a vague "is this about that?" that a judge answered
+            # like a coin-flip. The failure mode is safe either way: a wrong
+            # AMEND costs a note in a running task, a wrong NEW costs a
+            # duplicate task, and neither loses work.
+            _ask = [
+                {"role": "user", "content":
+                 f'Task in progress: "{task["title"][:120]}"\n'
+                 f'The ask it is working on: '
+                 f'"{_original_brief(task["brief"] or "")[:200]}"\n'
+                 f'The owner now says: "{text[:300]}"\n'
+                 "Is he AMENDING that task - correcting, changing or adding "
+                 "to the thing it is making - or is this NEW WORK that "
+                 "should be its own task?\n"
+                 "AMEND if it corrects or replaces part of the task in "
+                 "progress, even when the new words name a different subject "
+                 "- a substitution ('compare the 80k MacBook instead', "
+                 "'Kopia not Borg') is an amendment, not a new task.\n"
+                 "NEW if it asks for something the task is not about: a "
+                 "different piece of work, a separate deliverable, a status "
+                 "question ('are you done'), or thanks.\n"
+                 "Answer with one word: AMEND or NEW."}]
+            # THE CAP IS NOT 3 (main 12-15). A reasoning model returns empty
+            # content at a tiny cap - measured on gpt-oss-120b, which his own
+            # config keeps as a fallback: amendments came back empty at 60
+            # tokens and AMEND at 400. Empty parsed as NEW, so the moment a
+            # reasoning model took over, every amendment became a duplicate
+            # task. 16 is room for one word from any model; if the content is
+            # still empty, ask once more with room, and then take AMEND -
+            # the cheap failure is a note in a running task, the expensive one
+            # is a duplicate job.
+            out = await self.llm.chat(_ask, max_tokens=16, light=True,
+                                      task="steering")
+            _v = (out.get("content") or "").strip().upper()
+            if not _v:
+                self.trace("steer_judge_empty", task=task["id"])
+                try:
+                    out = await self.llm.chat(_ask, max_tokens=400, light=True,
+                                              task="steering")
+                    _v = (out.get("content") or "").strip().upper()
+                except Exception:
+                    _v = ""
+            if not _v:
+                self.trace("steer_judge_empty_again", task=task["id"])
+                return True          # AMEND: never the expensive failure
+            return _v.startswith("AMEND") or _v.startswith("YES")
         except Exception:
-            return False
+            # A PROVIDER ERROR IS ALSO "NO ANSWER", AND NO ANSWER MEANS AMEND
+            # (main 12-15). The llm layer raises when a model returns empty
+            # content - it treats that as a failed provider and walks the
+            # ladder - so the empty-content case arrives here, not at the
+            # check above. Returning False here is what turned every
+            # amendment into a duplicate task the moment a reasoning model
+            # took the call.
+            self.trace("steer_judge_error", task=task["id"])
+            return True
 
     async def _retitle(self, task: dict, note: str) -> str:
         """A steer that changes the subject renames the task ("make it
@@ -7239,36 +7364,21 @@ class Solus:
         return True
 
     async def _steer(self, task: dict, text: str) -> None:
-        """Fold an owner amendment into a running task. A worker that has
-        not consumed a model step yet is restarted with the merged brief;
-        a running one gets the note live in its context."""
+        """Fold an owner amendment into a running task: a note in its
+        context, never a rewritten brief.
+
+        The restart-and-replace branch is gone (main 12-15). If the judge
+        was wrong and the message was really new work, an extra note in a
+        running task is harmless, while replacing its brief destroys work
+        that was already done - so the failure mode is chosen to be the
+        cheap one."""
         tid = task["id"]
-        if tid not in self._worker_started and self.workers.get(tid):
-            worker = self.workers.pop(tid)
-            worker.cancel()
-            nudge = self._progress.pop(tid, None)
-            if nudge:
-                nudge.cancel()
-            self._worker_started.discard(tid)
-            full = self.store.task_get(tid)
-            self.store.task_finish(tid, "cancelled",
-                                   "superseded by owner correction", [])
-            brief = ((full["brief"] if full else task["title"])
-                     + "\n\nOwner correction that replaces any conflicting "
-                       "part of the brief: " + text)
-            origin = self._origin(tid)
-            new_id = await self.delegate(task["title"], brief, origin=origin,
-                                         same_origin_ok=True)
-            if origin:
-                self._task_msg[new_id] = origin
-            self.trace("task_restarted", old=tid, new=new_id, note=text[:80])
-        else:
-            self.store.note_add(tid, text)
-            # the title is the record of what is running: a later message
-            # never rewrites it (live 12-10, REG-270 - a question renamed a
-            # running notice to "Check Leaking-Tap-Notice.pdf exists", and
-            # the row no longer said what was being made)
-            self.trace("task_noted", id=tid, note=text[:80])
+        self.store.note_add(tid, text)
+        # the title is the record of what is running: a later message
+        # never rewrites it (live 12-10, REG-270 - a question renamed a
+        # running notice to "Check Leaking-Tap-Notice.pdf exists", and
+        # the row no longer said what was being made)
+        self.trace("task_noted", id=tid, note=text[:80])
 
     async def _maybe_steer(self, text: str, msg_id: int) -> bool:
         """A message that amends a running task steers it, never starts
@@ -7335,7 +7445,17 @@ class Solus:
             return False
         target = None
         if len(running) == 1:
-            # cue words alone never decide; the judge checks relatedness
+            # NO STRING TEST DECIDES THIS (main 12-15, third round). Three
+            # shapes were tried and each was defeated by ordinary English:
+            # shared words swallowed "instead, research the 3 best free
+            # hosted llm apis"; bare pronouns swallowed "compare them" and
+            # "about this"; the substitution shape swallowed "wait, research
+            # the best free llm apis, not the paid ones". "X not Y" is
+            # ordinary English for a fresh constraint, not a marker of a
+            # correction. Every cue goes to the judge, which is asked a
+            # sharper question than before and costs a model call rather
+            # than a delay, because the correction no longer waits out the
+            # merge window.
             if await self._is_steer(text, running[0]):
                 target = running[0]
         else:
@@ -8682,18 +8802,28 @@ class Solus:
                     if not hasattr(self, "_queued_turns"):
                         self._queued_turns = {}
                     self._queued_turns[item.get("message_id")] = _new
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           _qline)
-                    await self._say(
-                        _qline, reply_to=item.get("message_id"))
-                    if item.get("message_id"):
-                        self._react_pick(item["message_id"],
-                                         reacts.QUEUED)
-                    self.trace("turn_queued_noted",
-                               msg=item.get("message_id"))
+                    # the notice is now a timer, not a message: sent only
+                    # if the turn is still waiting when it fires. It used
+                    # to go out the instant the lock was found held, so a
+                    # message answered 0.1s later still got "Queued: ...
+                    # Running: ..." ahead of its answer (measured 12-15,
+                    # case 1: notice at +22.0s, answer at +22.1s).
+                    if not hasattr(self, "_queued_notes"):
+                        self._queued_notes = {}
+                    _prev = self._queued_notes.get(item.get("message_id"))
+                    if _prev is not None:
+                        _prev.cancel()      # never two notices for one id
+                    self._queued_notes[item.get("message_id")] = \
+                        asyncio.create_task(
+                            self._queued_notice_later(item, _qline,
+                                                      _QUEUE_NOTICE_AFTER))
                 await self._handle_lock.acquire()
                 getattr(self, "_queued_turns", {}).pop(
                     item.get("message_id"), None)
+                _note = getattr(self, "_queued_notes", {}).pop(
+                    item.get("message_id"), None)
+                if _note is not None:
+                    _note.cancel()
                 t0 = item.get("text")
                 if isinstance(t0, str) and t0.strip():
                     # name the running turn from the start, so a queued
@@ -8839,9 +8969,7 @@ class Solus:
                 and self._pre_restart_claim(t):
             # replayed from before the restart: its own turn, marked so
             # nobody answers it as if it were just typed
-            if self._burst_task is not None \
-                    and not self._burst_task.done():
-                self._burst_task.cancel()
+            self._cancel_pending_flushes()
             await self._flush_burst(0)
             item["text"] = t + "\n[from before the restart]"
             await self._safe_handle(item)
@@ -8851,22 +8979,44 @@ class Solus:
             if _STOP_PLAIN.match(t) or _AFFIRMATIVE.match(t) \
                     or _NO.match(t) or _STATUS_PLAIN.match(t) \
                     or reacts.is_thanks_only(t) or self._quick_now(t) \
-                    or _clear_work(t):
+                    or _clear_work(t) \
+                    or (_CORRECTION.match(t)
+                        and (self.store.running_tasks()
+                             or self._task_just_finished())):
                 # stop, yes/no, a mid-job quick question and a clear new
                 # work request answer what is live NOW: they never sit in
-                # the debounce window behind other texts
-                if self._burst_task is not None \
-                        and not self._burst_task.done():
-                    self._burst_task.cancel()
+                # the debounce window behind other texts.
+                #
+                # A CORRECTION AIMED AT RUNNING WORK IS ONE OF THOSE (12-15).
+                # The steer path already folds an amendment into a running
+                # task - restarting it with a merged brief if it has not
+                # taken a model step, or handing it the note live if it has.
+                # But the correction had to get to that check first, and it
+                # was sitting in the merge window while the task it was
+                # correcting produced its answer: measured, corrected at
+                # +8s, task finished at +20.1s on the OLD ask, correction's
+                # own turn at +27.0s. Work in flight is what makes a
+                # correction urgent; with nothing running it is an ordinary
+                # message and keeps the window.
+                #
+                # A TASK THAT JUST FINISHED IS THE SAME CASE (12-15, ported
+                # from Temporal's Signal-with-Start: deliver to the running
+                # execution if there is one, otherwise start a new one, but
+                # never leave the caller waiting on the old one). The
+                # correction is about work that is still the subject of the
+                # conversation even though nothing is running, and it used
+                # to sit the whole window: measured, task done at +0.1s,
+                # correction answered at +27.1s. The new turn carries the
+                # finished task's brief and result in history, so nothing is
+                # rebuilt and nothing is lost.
+                self._cancel_pending_flushes()
                 await self._flush_burst(0)
             else:
                 item.setdefault("_burst_ts", time.time())
                 if self._burst and not self._burst[0].get("_burst_ts"):
                     self._burst[0]["_burst_ts"] = item["_burst_ts"]
                 self._burst.append(item)
-                if self._burst_task is not None \
-                        and not self._burst_task.done():
-                    self._burst_task.cancel()
+                self._cancel_pending_flushes()
                 self._burst_task = asyncio.create_task(
                     self._flush_burst(_burst_wait(self._burst, self.cfg)))
                 return
@@ -11381,14 +11531,14 @@ class Solus:
                         # land rather than being allowed to claim it.
                         _pre = {"kind": "correction" if _correcting
                                 else "forget", "changed": False, "ok": False,
-                                "gone": 0}
+                                "gone": 0, "unknown": True}
                         self.trace("memory_prestep_cap_hit",
                                    loud="local half exceeded its cap: the "
                                         "store did not change")
                     except Exception as e:
                         _pre = {"kind": "correction" if _correcting
                                 else "forget", "changed": False, "ok": False,
-                                "gone": 0}
+                                "gone": 0, "unknown": True}
                         self.trace("memory_prestep_failed",
                                    err=str(e)[:200])
                     if _pre.get("kind"):
@@ -13678,6 +13828,16 @@ class Solus:
         except Exception:
             return text
         if not claim:
+            return text
+        if claim.get("unknown") and not _CLAIM_SAID.search(str(text or "")):
+            # THE LOCAL HALF NEVER REACHED A VERDICT (cap or error), so the
+            # store is not evidence either way and the reply is not owed
+            # the failure line: a plain answer keeps its words. REG-632's
+            # line is for a reply that claims a change it cannot back.
+            # Measured live (12-15, real NIM): "actually i meant the rivers
+            # of europe, not india" hit the prestep cap, and the owner's
+            # answer was replaced wholesale by "That change did not save on
+            # my side - memory still holds the old version."
             return text
         if not claim.get("changed"):
             # the prestep may have missed the write while another path in
@@ -23173,14 +23333,31 @@ def _clean_title_raw(title: str) -> str:
     return t[:80]
 
 
+# how long a queued message waits before the owner is told it is queued.
+# Below the burst window on purpose: a notice that fires inside the debounce
+# would be describing a wait that was about to end anyway.
+_QUEUE_NOTICE_AFTER = 4.0
+
+
 def _burst_wait(items: list, cfg) -> float:
     """Merge window for rapid texts, matched to human fragment cadence
     (seconds, not milliseconds); a long paste (4000+ chars) stretches it
-    so the sender finishes before the turn starts."""
+    so the sender finishes before the turn starts.
+
+    The window is capped from the batch's FIRST fragment (discord.js
+    MessageCollector's `time`, Apache-2.0): the debounce restarts on
+    every fragment, so a sender typing faster than the window never
+    leaves a gap for it to expire and the turn never started - measured
+    here as no turn at all across a 2.8s trickle with a 0.5s window."""
     total = sum(len(i.get("text") or "") for i in items)
+    wait = getattr(cfg, "burst_debounce", 5.0)
     if total >= 4000:
-        return max(1.5, getattr(cfg, "burst_debounce", 5.0))
-    return getattr(cfg, "burst_debounce", 5.0)
+        wait = max(1.5, wait)
+    cap = getattr(cfg, "burst_max_wait", 30.0)
+    first = (items[0].get("_burst_ts") if items else None) or 0
+    if cap > 0 and first:
+        wait = max(0.0, min(wait, cap - (time.time() - first)))
+    return wait
 
 
 # a bare ack is a complete message, never a chain fragment
