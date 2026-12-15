@@ -13538,10 +13538,36 @@ class Solus:
                  "at": time.strftime("%Y-%m-%dT%H:%M:%S")}))
         return (body or reply), dropped
 
+    async def _note_rate_limit_wait(self, wait_s: float, provider: str = "",
+                                    model: str = "") -> None:
+        """A turn that sits out a rate-limit retry says so, once for that
+        wait (main 12-16). The park path speaks for a parked turn; a retry
+        that keeps the turn in hand owes him the same sentence rather than
+        the silence it used to give him. The flag clears on the next
+        success, so a later wait in the same turn speaks again."""
+        if getattr(self, "_wait_noted", False):
+            return
+        self._wait_noted = True
+        name = (model or provider or "the model").split("/")[-1]
+        human = (f"about {max(1, round(wait_s / 60))} min" if wait_s >= 90
+                 else f"about {max(1, round(wait_s))}s")
+        self.trace("rate_limit_wait_noted", wait=round(wait_s, 1),
+                   provider=provider)
+        await self._say(f"{name} is still rate-limited, back in {human}. "
+                        "Trying again in a moment.",
+                        reply_to=getattr(self, "_current_msg_id", None))
+
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
         self._front_ctx = types.SimpleNamespace()
         user_content = await self._prefetch_url(user_content)
-        reply = await self._front_loop_raw(user_content, needs_vision)
+        # a rate-limit retry the turn sits out says so (main 12-16): only
+        # the front turn speaks, so the hook is set for its duration
+        self.llm.on_wait = self._note_rate_limit_wait
+        self._wait_noted = False
+        try:
+            reply = await self._front_loop_raw(user_content, needs_vision)
+        finally:
+            self.llm.on_wait = None
         # a reply that answers for a task reads that task's rows: this is the
         # one place the front turn's text is finalised, so no path that
         # composes its own message can answer around the row set
@@ -14124,6 +14150,8 @@ class Solus:
                                           needs_vision=needs_vision,
                                           light=light, _stream_app=True,
                                           hedge=True)
+                # the wait is over: a later one in this turn speaks again
+                self._wait_noted = False
                 self.trace("llm_turn", light=light,
                            provider=self.llm.last_served,
                            account=self.llm.last_account,
@@ -14157,9 +14185,24 @@ class Solus:
                 continue
             except AllProvidersDown as e:
                 # free models rate-limit in bursts: wait and retry quietly
-                # a few times before telling the owner anything is wrong
+                # a few times before telling the owner anything is wrong.
+                # A wait longer than half a minute is not a burst: no retry
+                # inside the turn can outlast it, so the turn parks and
+                # names the wait instead of sitting silent. With one
+                # provider nothing is ever benched, so this is the only way
+                # a long 429 still reaches the park path (SB-4b, 12-16).
+                if e.retry_after > 30:
+                    # the turn parks, so say the wait before it does: the
+                    # park's own retries run for minutes, and the rule is
+                    # that he is never left in silence while the app waits
+                    # on a rate limit (main 12-16)
+                    await self._note_rate_limit_wait(
+                        e.retry_after, e.provider, e.model)
+                    raise
                 msg = None
                 for _attempt in range(3):
+                    self.trace("front_all_down_retry", n=_attempt + 1,
+                               wait=round(e.retry_after, 1))
                     await asyncio.sleep(min(e.retry_after, 20))
                     try:
                         msg = await self.llm.chat(

@@ -496,3 +496,47 @@ def test_dg3_two_job_status_reads_straight(tmp_path):
         "Queued: also check what the weather will be in pune tomorrow"), texts
     assert ". Running: check the current price of bitcoin in usd." \
            in notice, texts
+
+
+def test_a_single_provider_retry_says_it_is_still_rate_limited(tmp_path,
+                                                               monkeypatch):
+    """Main 12-16, after b91fa6f: the only provider is never benched, so a
+    429 retries in place and the turn never parks. That keeps the app able
+    to recover the moment the limit clears, but it must not be silent: a
+    retry that runs past a couple of seconds says the same thing the park
+    path says, once for the wait, and says nothing once it succeeds."""
+    import solus.llm as L
+    import solus.agent as A
+    real_sleep = asyncio.sleep
+
+    async def fast(t, *a, **k):
+        await real_sleep(0)
+    monkeypatch.setattr(A.asyncio, "sleep", fast)
+    # the retry's own wait is a random 2-5s: pin the top of the window so
+    # the note is a fact of this test and not of the draw
+    monkeypatch.setattr(L.random, "random", lambda: 1.0)
+    app, srv = make_app(tmp_path, {"front": [
+        {"status": 429, "headers": {"Retry-After": "3"}},
+        {"content": "The wall came down in 1989."}]})
+    app.cfg.burst_debounce = 1
+    app.cfg.chain_hold = 0
+
+    async def go():
+        await app.handle({"text": "when did the berlin wall fall",
+                          "message_id": 1})
+        for _ in range(300):
+            if any("rate-limited" in b for k, b in app.tg.sent if k == "text"):
+                break
+            await real_sleep(0.05)
+        for _ in range(300):
+            if any("1989" in b for k, b in app.tg.sent if k == "text"):
+                break
+            await real_sleep(0.05)
+        await real_sleep(0.2)
+    run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    notes = [t for t in texts if "rate-limited" in t]
+    assert notes, texts                       # he is told while it retries
+    assert len(notes) == 1, notes             # once for the wait, not per try
+    assert any("1989" in t for t in texts), texts   # and the answer lands

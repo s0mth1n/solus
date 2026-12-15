@@ -559,6 +559,13 @@ the clock or the calendar. It is the same family as an environment leak: a
 test that passes on one box and fails on another, except these pass in the
 morning and fail at night, or pass on a Tuesday and fail on a Sunday.
 
+The gate for any change that touches a clock or a calendar is
+`tests/test_dates.py`, `tests/test_approval_turn.py`,
+`tests/test_reminders_memory.py`, `tests/test_fixes.py -k 'check_back or
+checkback or promise'` and `tests/test_dg3_fixes.py` (added 12-16: its parked
+turn and its retry note both run against a mocked wait, and a clock change is
+what moves those numbers).
+
 Both faces arrived within one hour on 2026-12-12/13. The clock face was four
 hours a night (REG-706). The calendar face was four tests in
 `tests/test_delegate_dedupe.py`: on Sunday 13 December, "the shoot is on

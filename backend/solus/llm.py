@@ -1078,18 +1078,34 @@ class LLM:
                     # next key) and ::test_a_lone_provider_takes_its_bounded_
                     # 429_retry (alone: retry in place). Do not "fix" one
                     # without the other.
-                    if attempt == 0 and ra <= 5 and not LIGHT_TURN.get() \
-                            and len(providers) == 1:
-                        # ...and only when there is no other key to try: in
-                        # a pool the next key answers faster than a 2-5s
-                        # retry, so the 429 goes straight to cooldown
-                        # transient 429: one bounded same-model retry
-                        # (2-5s) before cooling down and advancing. A
-                        # simple-tier turn never waits it out: the next
-                        # provider answers faster than the retry window
-                        # (live 12-09: zai overload 429s on the light
-                        # lane cost a retry + a second 429 every turn)
-                        await asyncio.sleep(2 + random.random() * 3)
+                    # A transient 429 gets one bounded same-model retry
+                    # (2-5s) before cooling down and advancing, and only
+                    # when there is no other key to try: in a pool the next
+                    # key answers faster than a 2-5s retry, so the 429 goes
+                    # straight to cooldown.
+                    #
+                    # A SIMPLE-TIER TURN WAITS IT OUT TOO WHEN IT IS ALONE
+                    # (main 12-16): the light rule rests on "the next
+                    # provider answers faster than the retry window" (live
+                    # 12-09: zai overload 429s on the light lane cost a
+                    # retry plus a second 429 every turn), and with one
+                    # entry there is no next provider. A light turn used to
+                    # park on the all-cooling wait and come back through the
+                    # front's own retry with nothing said, so he sat through
+                    # it in silence. The wait now says so when it runs past
+                    # a couple of seconds, once for the wait.
+                    if attempt == 0 and ra <= 5 and len(providers) == 1:
+                        wait_s = 2 + random.random() * 3
+                        if wait_s >= _WAIT_NOTE_AFTER:
+                            cb = getattr(self, "on_wait", None)
+                            if cb:
+                                try:
+                                    _r = cb(wait_s, p.name, p.model)
+                                    if asyncio.iscoroutine(_r):
+                                        await _r
+                                except Exception:
+                                    pass
+                        await asyncio.sleep(wait_s)
                         continue
                     wait = self._fail(p, "429", server_wait=ra)
                     self._down_reason[p.name] = (
@@ -1249,6 +1265,15 @@ class LLM:
                       default=None)
         wait = max((self._down_until.get(soonest.name, 0) - time.time()),
                    5) if soonest else 30
+        _lw = (self.__dict__.get("_last_wait") or {}).get(
+            soonest.name if soonest else "", 0)
+        if _lw and _lw > wait:
+            # A LONE PROVIDER IS NEVER BENCHED, so its cooldown is empty and
+            # the wait fell back to the 5s floor - a 45s Retry-After was
+            # reported as five seconds, so the turn said nothing and the
+            # park retried far too early (12-16). The wait the server
+            # promised is the honest number to name.
+            wait = _lw
         if needs_vision and last_err is not None and providers \
                 and all(self._sees_images(p) for p in providers):
             # every provider that could have read the image failed at it. A
@@ -2124,6 +2149,11 @@ WORKER_LEVEL: contextvars.ContextVar = contextvars.ContextVar(
     "worker_level", default=None)      # sub-agent reasoning effort
 FRONT_REASONING: contextvars.ContextVar = contextvars.ContextVar(
     "solus_front_reasoning", default=None)
+# A wait this long says so before it is sat out (main 12-16): the park
+# path speaks for a parked turn, and a retry that keeps the turn in hand
+# owes him the same sentence instead of silence.
+_WAIT_NOTE_AFTER = 2.5
+
 LIGHT_TURN: contextvars.ContextVar = contextvars.ContextVar(
     "solus_light_turn", default=False)   # a simple-tier (light) chat call
 
