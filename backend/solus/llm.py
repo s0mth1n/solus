@@ -633,7 +633,11 @@ class LLM:
             call_task = asyncio.create_task(self._call(
                 p, send, tools, max_tokens, on_delta=on_delta,
                 first_byte=fb, activity=activity,
-                no_content_cap=_ncc, light=light, background=background))
+                # the cap and the lane come from the context this call runs
+                # in: _call_timed is only reached on the front lane
+                no_content_cap=float(getattr(
+                    self.cfg, "no_content_cap", 28.0) or 0),
+                light=bool(LIGHT_TURN.get()), background=False))
             wd = asyncio.create_task(_fb_watch(call_task))
             try:
                 return await asyncio.wait_for(
@@ -1651,6 +1655,13 @@ class LLM:
                 if think:
                     if not t_think:
                         t_think.append(time.monotonic())
+                    thoughts.append(think)
+                    cb = FRONT_REASONING.get()
+                    if cb:
+                        try:
+                            cb(think)
+                        except Exception:
+                            pass      # a UI callback never kills a reply
                 piece_now = delta.get("content") or ""
                 if isinstance(piece_now, str) and piece_now:
                     n_content += 1
@@ -1663,13 +1674,6 @@ class LLM:
                     # so the chain can try another key inside the turn
                     raise _NoContent(p.name, time.monotonic() - t_open,
                                      n_chunks)
-                    thoughts.append(think)
-                    cb = FRONT_REASONING.get()
-                    if cb:
-                        try:
-                            cb(think)
-                        except Exception:
-                            pass      # a UI callback never kills a reply
                 piece = delta.get("content")
                 if piece:
                     if len(t_think) == 1:
