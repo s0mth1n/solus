@@ -2121,12 +2121,17 @@ def test_steer_restart_when_worker_not_started(tmp_path):
     srv.stop()
     rows = app.store.tasks()
     old = [r for r in rows if r["id"] == tid][0]
-    new = [r for r in rows if r["id"] != tid][0]
-    assert old["status"] == "cancelled"
-    assert new["status"] in ("running", "done", "failed")  # worker may finish fast
-    full = app.store.task_get(new["id"])
-    assert "Kopia not Borg" in full["brief"] and "make it" in full["brief"]
-    assert app._task_msg.get(new["id"]) == 42   # reaction targets origin
+    # THE CUE PATH IS ADDITIVE NOW (main 12-15): one task running and an
+    # explicit correction cue means the judge is not asked, and the
+    # amendment goes in as a note rather than a rewritten brief - so a cue
+    # misread as a correction costs an extra note, never the work. This
+    # test used to assert the restart; the rule changed, the guarantee
+    # (nothing is lost and the amendment reaches the task) did not.
+    assert len(rows) == 1, rows
+    assert old["status"] == "running"
+    notes = [n["text"] for n in
+             app.store.db.execute("SELECT text FROM task_notes").fetchall()]
+    assert any("Kopia not Borg" in n for n in notes), notes
     assert (10, "\U0001f44d") in app.tg.reacts
 
 
