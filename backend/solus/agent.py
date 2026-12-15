@@ -477,6 +477,40 @@ def _supersede_indices(body: str, n: int) -> tuple:
         return ("parsed", [1])
     return ("unparsed", [])
 
+_JOIN_TAIL = re.compile(
+    r"(?i)\b(?:and|with|for|the|of|to|in|on|at|or|but|plus|from|a|an)$")
+
+
+def _milestone_phrase(raw: str, limit: int = 60) -> str:
+    """One readable phrase from his ask, for a progress line.
+
+    The line carries his words on purpose (main 12-12: show his ask rather
+    than a fragment of our synthesized title), but a merged burst arrives with
+    newlines and often a joining word at the cut, and "I need a plan for / the
+    weekend in pune / with two friends / and, researching" is an echo, not a
+    progress line (live 12-15). One line, clipped on a boundary he wrote, and
+    never left hanging on "and".
+    """
+    name = re.sub(r"\s+", " ", str(raw or "")).strip().rstrip(" .,;:-")
+    if len(name) <= limit:
+        return name
+    head = name[:limit]
+    for sep in (", ", "; ", " and ", " - "):
+        i = head.rfind(sep)
+        if i >= 12:
+            head = head[:i]
+            break
+    else:
+        head = head[:head.rfind(" ")] if " " in head else head
+    head = head.strip().rstrip(" .,;:-")
+    while True:
+        m = _JOIN_TAIL.search(head)
+        if not m or m.start() < 12:
+            break
+        head = head[:m.start()].strip().rstrip(" .,;:-")
+    return head
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -17195,18 +17229,9 @@ class Solus:
                                             row["brief"]) or ""
         except Exception:
             name = ""
-        name = (name or title or "").strip().rstrip(" .")
-        if len(name) <= 60:
-            return name
-        # a progress line carries a phrase, never a fragment cut mid-clause:
-        # prefer a boundary his own sentence has (a comma, "and") inside the
-        # budget, then a word boundary (main 12-12, REG-700)
-        head = name[:60]
-        for sep in (", ", "; ", " and ", " - "):
-            i = head.rfind(sep)
-            if i >= 12:
-                return head[:i].strip().rstrip(",")
-        return head[:head.rfind(" ")] if " " in head else head
+        # a progress line carries a phrase, never a fragment cut mid-clause,
+        # and never his messages echoed back line for line (12-15)
+        return _milestone_phrase(name or title or "")
 
     async def _milestone_close(self, task_id, state: str) -> None:
         """A line that says "researching" must not outlive the run that was
