@@ -632,7 +632,8 @@ class LLM:
         async with self._sem, gate:
             call_task = asyncio.create_task(self._call(
                 p, send, tools, max_tokens, on_delta=on_delta,
-                first_byte=fb, activity=activity))
+                first_byte=fb, activity=activity,
+                no_content_cap=_ncc, light=light, background=background))
             wd = asyncio.create_task(_fb_watch(call_task))
             try:
                 return await asyncio.wait_for(
@@ -793,6 +794,9 @@ class LLM:
         model id for it, that entry is tried first with that model id,
         the rest of the chain follows."""
         aux = (self.__dict__.get("_aux") or {}).get(task) if task else None
+        # a stream that reasons past this without a word or a tool call is
+        # abandoned so the chain can try another key inside the same turn
+        _ncc = float(getattr(self.cfg, "no_content_cap", 28.0) or 0)
         tok = LIGHT_TURN.set(light)
         try:
             if aux and WORKER_PREF.get() is None:
@@ -817,6 +821,9 @@ class LLM:
                     background: bool = False,
                     _on_delta=None,
                     hedge: bool = False) -> dict:
+        # a stream that reasons past this without a word or a tool call is
+        # abandoned so the chain can try another key inside the same turn
+        _ncc = float(getattr(self.cfg, "no_content_cap", 28.0) or 0)
         """Return the assistant message dict {content, tool_calls?}. Raises
         AllProvidersDown when every provider is cooling off or failing.
         A reasoning model can spend a small cap on thinking and return an
@@ -957,7 +964,12 @@ class LLM:
                         else:
                             out = await asyncio.wait_for(
                                 self._call(p, send, tools, max_tokens,
-                                           on_delta=_on_delta),
+                                           on_delta=_on_delta,
+                                           no_content_cap=float(getattr(
+                                               self.cfg, "no_content_cap",
+                                               28.0) or 0),
+                                           light=light,
+                                           background=background),
                                 timeout=p.timeout + _CALL_GRACE)
                     self._record_usage(p, out, send)
                     self._empties_seen = 0
@@ -1042,6 +1054,36 @@ class LLM:
                         f"error {type(e).__name__}"
                     last_err = e
                     break
+                except _NoContent as e:
+                    # a healthy connection with nothing coming out of it: the
+                    # model is reasoning, not answering (live 12-15: 782 and
+                    # 1616 reasoning chunks, zero content, over 60s). Record
+                    # why, then try another key rather than waiting out the
+                    # turn; two of these in one call end it with an honest
+                    # empty so the agent can say so in one sentence.
+                    if background:
+                        self._bg_fail(p)
+                        last_err = e
+                        break
+                    self._down_reason[p.name] = (
+                        f"no answer in {round(e.waited)}s "
+                        f"({e.chunks} reasoning chunks)")
+                    cb = getattr(self, "trace_cb", None)
+                    if cb:
+                        try:
+                            cb("no_content_cut", provider=p.name,
+                               waited=round(e.waited, 1), chunks=e.chunks)
+                        except Exception:
+                            pass
+                    self._nocontent_seen = getattr(
+                        self, "_nocontent_seen", 0) + 1
+                    last_err = e
+                    if self._nocontent_seen >= 2:
+                        self._nocontent_seen = 0
+                        return {"content": "", "tool_calls": [],
+                                "truncated": False, "usage": {},
+                                "empty": True, "no_content": True}
+                    continue
                 except _EmptyCompletion as e:
                     # an empty completion from a capped call is the model
                     # spending the cap on reasoning, not a sick provider:
@@ -1382,11 +1424,17 @@ class LLM:
     async def _call(self, p: Provider, messages: list, tools: list | None,
                     max_tokens: int | None, on_delta=None,
                     first_byte: asyncio.Event | None = None,
-                    activity: list | None = None) -> dict:
+                    activity: list | None = None,
+                    no_content_cap: float | None = None,
+                    light: bool = False,
+                    background: bool = False) -> dict:
         if on_delta is not None:
             return await self._call_stream(p, messages, tools, max_tokens,
                                            on_delta, first_byte=first_byte,
-                                           activity=activity)
+                                           activity=activity,
+                                           no_content_cap=no_content_cap,
+                                           light=light,
+                                           background=background)
         messages = self._egress(messages)
         body = {
             "model": self._model_of(p),
@@ -1463,7 +1511,10 @@ class LLM:
                            tools: list | None, max_tokens: int | None,
                            on_delta,
                            first_byte: asyncio.Event | None = None,
-                           activity: list | None = None) -> dict:
+                           activity: list | None = None,
+                           no_content_cap: float | None = None,
+                           light: bool = False,
+                           background: bool = False) -> dict:
         """SSE chat completions: the same request with stream=true, content
         chunks passed to on_delta as they land, the final message assembled
         and returned exactly as _call does."""
@@ -1569,6 +1620,8 @@ class LLM:
                         pass
                 return res
 
+            t_open = time.monotonic()
+            n_content = 0
             async for line in r.aiter_lines():
                 if activity is not None:
                     activity[0] = time.monotonic()
@@ -1598,6 +1651,18 @@ class LLM:
                 if think:
                     if not t_think:
                         t_think.append(time.monotonic())
+                piece_now = delta.get("content") or ""
+                if isinstance(piece_now, str) and piece_now:
+                    n_content += 1
+                if no_content_cut(light=light, background=background,
+                                  started=t_open, now=time.monotonic(),
+                                  n_content=n_content, n_calls=len(calls),
+                                  cap=no_content_cap):
+                    # reasoning is not an answer: a stream that has produced
+                    # neither a word nor a tool call by the cap is abandoned
+                    # so the chain can try another key inside the turn
+                    raise _NoContent(p.name, time.monotonic() - t_open,
+                                     n_chunks)
                     thoughts.append(think)
                     cb = FRONT_REASONING.get()
                     if cb:
@@ -1882,6 +1947,43 @@ FRONT_REASONING: contextvars.ContextVar = contextvars.ContextVar(
     "solus_front_reasoning", default=None)
 LIGHT_TURN: contextvars.ContextVar = contextvars.ContextVar(
     "solus_light_turn", default=False)   # a simple-tier (light) chat call
+
+
+class _NoContent(Exception):
+    """A stream that reasoned past the cap without producing a word.
+
+    Live 12-15 (twice, real NIM): 782 and 1616 reasoning chunks, zero content
+    deltas, zero tool calls, over 60 seconds, then silence. The connection was
+    healthy and the model was busy thinking; nothing was ever going to arrive
+    inside the turn's budget. This is a reason to move to another key, not a
+    sick provider.
+    """
+
+    def __init__(self, provider: str, waited: float, chunks: int):
+        self.provider = provider
+        self.waited = waited
+        self.chunks = chunks
+        super().__init__(
+            f"{provider}: no content or tool call in {round(waited)}s "
+            f"({chunks} chunks)")
+
+
+def no_content_cut(*, light: bool, background: bool, started: float,
+                   now: float, n_content: int, n_calls: int,
+                   cap: float | None) -> bool:
+    """Whether a stream with no content and no tool call has waited long
+    enough to abandon.
+
+    Counted on what the stream produced, not wall time alone: a model that is
+    emitting content slowly is answering, and cutting it would lose work. Only
+    a stream that has produced neither a content delta nor a tool call is
+    indistinguishable from a hang.
+    """
+    if background or light or not cap or cap <= 0:
+        return False
+    if n_content or n_calls:
+        return False
+    return (now - started) >= cap
 
 
 class _EmptyCompletion(Exception):
