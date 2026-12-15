@@ -477,6 +477,21 @@ class LLM:
             self.pin_fell_back = False
         return out
 
+    def _same_slot(self, p: Provider) -> bool:
+        """Is this entry the same model on the same endpoint as the pinned
+        one? The NIM keys are interchangeable accounts under one model, so a
+        pin on one of them must not strand the other two. Matching is on
+        model and base_url ONLY - never on a key or account name - so a
+        genuinely different model or endpoint is never swapped in, and a
+        pinned chat still runs exactly one model.
+        """
+        pin = next((x for x in self.cfg.providers
+                    if x.name == self._pin), None)
+        if pin is None:
+            return False
+        return (p.model or "") == (pin.model or "") and \
+            (p.base_url or "") == (pin.base_url or "")
+
     def _available_inner(self, light: bool, honor_pin: bool,
                          background: bool = False) -> list[Provider]:
         now = time.time()
@@ -486,7 +501,8 @@ class LLM:
             # a sub-agent's own provider is reachable even when the main
             # chat is pinned to another entry
             if honor_pin and self._pin is not None \
-                    and p.name not in (self._pin, pref):
+                    and p.name not in (self._pin, pref) \
+                    and not self._same_slot(p):
                 continue
             # an entry the owner picked for sub-agents or an auxiliary job
             # runs even when it is off in the failover chain (needs a key)

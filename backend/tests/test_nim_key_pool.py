@@ -67,3 +67,46 @@ def test_a_429_key_goes_quiet_while_the_others_serve(tmp_path, monkeypatch):
     asyncio.run(llm.chat([{"role": "user", "content": "hi"}], light=True))
     assert "k1.local" not in seen, seen       # the cooled key stayed quiet
     assert seen, "nothing served the second call"
+
+
+def _llm_same_slot(tmp_path, monkeypatch):
+    """three keys, one model, one endpoint - the real NIM shape"""
+    provs = [Provider(name=f"k{i}", base_url="http://nim.local/v1",
+                      api_key_env=f"K_{i}", model="m1", rpm=35)
+             for i in range(1, 4)]
+    for i in range(1, 4):
+        monkeypatch.setenv(f"K_{i}", "test-key")
+    return LLM(Config(telegram_token_env="T", allowed_users=[1],
+                      providers=provs, data_dir=str(tmp_path)))
+
+
+def test_a_pin_covers_every_key_under_the_same_model(tmp_path, monkeypatch):
+    """A pin names a MODEL, not an account: the three keys are the same
+    model on the same endpoint, so a pinned chat still uses all three. A
+    different model or endpoint is never pulled in."""
+    llm = _llm_same_slot(tmp_path, monkeypatch)
+    llm._pin = "k1"
+    names = [p.name for p in llm._available()]
+    assert names == ["k1", "k2", "k3"], names
+
+
+def test_a_pin_never_covers_a_different_model_or_endpoint(tmp_path,
+                                                         monkeypatch):
+    from solus.config import Config, Provider
+    provs = [
+        Provider(name="k1", base_url="http://k1.local/v1",
+                 api_key_env="K_1", model="m1"),
+        Provider(name="k2", base_url="http://k1.local/v1",
+                 api_key_env="K_2", model="m1"),
+        Provider(name="other-model", base_url="http://k1.local/v1",
+                 api_key_env="K_3", model="m2"),
+        Provider(name="other-host", base_url="http://elsewhere.local/v1",
+                 api_key_env="K_4", model="m1"),
+    ]
+    for i in range(1, 5):
+        monkeypatch.setenv(f"K_{i}", "test-key")
+    llm = LLM(Config(telegram_token_env="T", allowed_users=[1],
+                     providers=provs, data_dir=str(tmp_path)))
+    llm._pin = "k1"
+    names = [p.name for p in llm._available()]
+    assert names == ["k1", "k2"], names
