@@ -7260,12 +7260,19 @@ class Solus:
         self.trace("task_resumed", title=best["title"][:60])
         return True
 
-    async def _steer(self, task: dict, text: str) -> None:
+    async def _steer(self, task: dict, text: str, additive: bool = False) -> None:
         """Fold an owner amendment into a running task. A worker that has
         not consumed a model step yet is restarted with the merged brief;
-        a running one gets the note live in its context."""
+        a running one gets the note live in its context.
+
+        `additive` forbids the restart-and-replace path: the amendment goes
+        in as a note whatever state the worker is in. That is what an
+        unjudged cue gets (main 12-15) - if the cue was misread and the
+        message was really a new request, an extra note in a running task
+        is harmless, while rewriting its brief destroys work."""
         tid = task["id"]
-        if tid not in self._worker_started and self.workers.get(tid):
+        if not additive and tid not in self._worker_started \
+                and self.workers.get(tid):
             worker = self.workers.pop(tid)
             worker.cancel()
             nudge = self._progress.pop(tid, None)
@@ -7356,9 +7363,22 @@ class Solus:
             self.trace("steer_skipped_question")
             return False
         target = None
+        _additive = False
         if len(running) == 1:
+            if _CORRECTION.match(text) and not _CREATION_ASK.match(text):
+                # ONE TASK RUNNING AND HE OPENED WITH A CORRECTION CUE: the
+                # judge is not asked (main 12-15). With one task there is no
+                # candidate to pick wrong, and he is correcting rather than
+                # starting - so the only risk left is that the cue was
+                # misread, which the additive steer below makes harmless.
+                # Every other case still goes to the judge: two or more
+                # tasks, no explicit cue, or anything that could be a new
+                # ask.
+                target = running[0]
+                _additive = True
+                self.trace("steer_cue_no_judge", id=target["id"])
             # cue words alone never decide; the judge checks relatedness
-            if await self._is_steer(text, running[0]):
+            elif await self._is_steer(text, running[0]):
                 target = running[0]
         else:
             best = self._match_task(text, running)
@@ -7375,7 +7395,7 @@ class Solus:
                 return True
         if target is None:
             return await self._revise_finished(text, msg_id)
-        await self._steer(target, text)
+        await self._steer(target, text, additive=_additive)
         self.store.add_message(CHAT_SESSION, "user", text)
         # owner table: a park request parks (😴); any other same-task
         # amendment is steering absorbed (👍); 🫡 is for accepted orders

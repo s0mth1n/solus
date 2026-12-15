@@ -37,6 +37,11 @@ from test_core import (FakeTG, MockLLMServer, Provider,  # noqa: E402
 PROD = {f.name: f.default for f in dataclasses.fields(Config)
         if f.name in ("burst_debounce", "chain_hold", "chain_max_hold",
                       "album_debounce")}
+# measurement only: override a timing knob from the environment to ask "what
+# would a narrower window cost", never to change the shipped default
+for _k in ("burst_debounce", "chain_hold"):
+    if os.environ.get("HARNESS_" + _k.upper()):
+        PROD[_k] = float(os.environ["HARNESS_" + _k.upper()])
 
 # silence this long after the last event ends the case. It has to exceed
 # chain_hold (14s) plus a turn, or a harness that gives up early reports "no
@@ -112,6 +117,7 @@ CASES = {
                 "memory": [], "supersede": []},
         sends=[(0.0, "research the best budget laptops under 60k"),
                (8.0, "actually make it 80k")],
+        quiet=20.0,
     ),
     4: dict(
         title="a burst of four",
@@ -123,11 +129,53 @@ CASES = {
                (2.0, "back sunday"),
                (3.0, "under 20k")],
     ),
+    5: dict(
+        title="an amendment with no correction cue, judge says YES",
+        script={"front": [{"content": "On it - looking now."}],
+                "worker": [{"delay": 20,
+                            "content": "Laptops under 60k: ...\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "research the best budget laptops under 60k"),
+               (8.0, "make the budget 80k")],
+        judge=True, quiet=20.0,
+    ),
+    6: dict(
+        title="the same amendment, judge says NO",
+        script={"front": [{"content": "On it - looking now."}],
+                "worker": [{"delay": 20,
+                            "content": "Laptops under 60k: ...\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "research the best budget laptops under 60k"),
+               (8.0, "make the budget 80k")],
+        judge=False, quiet=20.0,
+    ),
+    7: dict(
+        title="a chain with real gaps (0, 5, 10, 15s)",
+        script={"front": [{"content": "Goa plan: fly Friday, back Sunday."}],
+                "worker": [{"content": "done.\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "i need to plan the goa trip"),
+               (5.0, "flying out friday"),
+               (10.0, "back sunday"),
+               (15.0, "under 20k")],
+    ),
 }
 
 
 async def run_case(n, spec):
     app, srv, tg, clock = build(spec["script"])
+    # the relatedness judge (`_is_steer`) asks a model whether an amendment
+    # belongs to a running task. A scripted mock cannot answer that, so a
+    # case may pin the verdict and drive the steer path both ways.
+    if "judge" in spec:
+        verdict = spec["judge"]
+        asked = []
+
+        async def _judge(text, task, _v=verdict):
+            asked.append((text, task["title"] if "title" in task.keys() else ""))
+            return _v
+        app._is_steer = _judge
+        app._judge_asked = asked
     t0 = clock[0]
     events = tg.events
     mid = [0]
@@ -141,10 +189,11 @@ async def run_case(n, spec):
 
     try:
         await inject()
+        quiet = spec.get("quiet", QUIET)
         while time.monotonic() - t0 < CAP:
             await asyncio.sleep(0.5)
             last = max((e[0] for e in events), default=0.0)
-            if time.monotonic() - t0 - last > QUIET:
+            if time.monotonic() - t0 - last > quiet:
                 break
     finally:
         srv.stop()
@@ -158,8 +207,13 @@ async def run_case(n, spec):
         body = " ".join(str(text).split())[:150]
         print("  +%6.1fs  %-5s %s" % (t, kind.upper(), body))
     INTERESTING = {"chain_hold", "fast_delegate", "task_start", "task_finish",
+                   "task_noted", "task_restarted", "steer_cue_no_judge",
+                   "steer_skipped_question", "steer_skipped_creation_ask",
                    "handle_start", "turn_start", "turn_end", "results_put",
                    "burst_merge", "inbound"}
+    for t, ev, f in getattr(app, "_traces", []):
+        if "err" in ev or "fail" in ev or "exception" in ev:
+            print("    ! +%6.1fs %s %s" % (t, ev, str(f)[:300]))
     print("  why:")
     for t, ev, f in getattr(app, "_traces", []):
         if ev in INTERESTING:
@@ -169,6 +223,24 @@ async def run_case(n, spec):
             print("    +%6.1fs  %-12s %s" % (t, ev, detail))
     outs = [e for e in events if e[1] == "out"]
     ins = [e for e in events if e[1] == "in"]
+    # what the run did to the task list: one task steered, or a second one
+    try:
+        rows = app.store.db.execute(
+            "SELECT id, title, status FROM tasks ORDER BY id").fetchall()
+        print("  tasks: %s" % [(r["id"], r["title"][:40], r["status"])
+                               for r in rows])
+        try:
+            notes = app.store.db.execute(
+                "SELECT task_id, text FROM task_notes").fetchall()
+            print("  notes: %s" % [(n["task_id"], n["text"][:40])
+                                   for n in notes])
+        except Exception:
+            pass
+    except Exception:
+        pass
+    asked = getattr(app, "_judge_asked", None)
+    if asked is not None:
+        print("  judge: asked %d time(s) %s" % (len(asked), asked[:2]))
     end = time.monotonic() - t0
     if outs:
         print("  -> %d in, %d out; first reply at +%.1fs, last at +%.1fs, "
