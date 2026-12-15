@@ -1362,10 +1362,26 @@ def test_roundup_figures_get_an_unverified_note_and_block_note_is_never_sent():
     assert not _internal_artifact("/data/out/w1/3-best-free-apis.txt", True)
 
 
-def test_research_ask_shows_its_milestone_before_the_first_model_turn(tmp_path):
+def test_research_ask_shows_its_milestone_before_the_first_model_turn(tmp_path,
+                                                                     monkeypatch):
     """Latency: the "researching" line lands in seconds, not after the
-    worker's first model and tool round trip."""
-    app, srv = make_app(tmp_path, {"worker": [{"content": "done"}] * 4})
+    worker's whole run.
+
+    THE LINE COMES FROM THE WORKER'S FIRST SEARCH, NOT FROM delegate() (main
+    12-15). This test used to hand the worker a script with no tool calls
+    and still expect a line, which was true when the front announced the
+    task itself. Since 12-11 the front must not say the worker's line - "the
+    worker owns that line" (agent.py, milestone_echo_dropped) - and the
+    worker says it when it first searches. A worker that never searches has
+    nothing researching, so it gets no line, which is the behaviour this
+    setup now states instead of contradicting.
+    """
+    from search_fake import install_fake_search
+    app, srv = make_app(tmp_path, {"worker": [
+        {"tool_calls": [("web_search", {"query": "free llm apis"})]},
+        {"content": "done"}] * 3})
+    install_fake_search(monkeypatch, app.cfg, results=[
+        "OpenRouter free models - https://openrouter.ai/docs"])
 
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())
