@@ -186,6 +186,32 @@ SUMMARY_CAP = 2500       # chars of running summary kept in every prompt
 _CORRECTION = re.compile(
     r"^\s*(actually\b|no[,.]?\s+\w|nope[,.]?\s+\w|wait\b|i meant\b|"
     r"i mean\b|instead\b|not that\b|just\s+\w+\s+instead\b)", re.I)
+# A CUE IS NOT AN AMENDMENT (main 12-15). "actually I meant Kopia not Borg"
+# amends what is running; "instead, research the 3 best free hosted llm apis"
+# only opens with a cue and asks for something new. Swallowing the second as a
+# note leaves him with silence and a thumbs up, so the no-judge path needs the
+# message to read as an amendment too: a back-reference to what the task is
+# about, or enough shared words with it to be about the same thing.
+_AMEND_BACKREF = re.compile(
+    r"(?i)\b(it|its|that|this|those|these|them|the same|the one|"
+    r"instead of|rather than|not \w+ but|i meant|i said|make it|"
+    r"change it|same again)\b")
+
+
+def _amend_shape(text: str, task) -> bool:
+    """Does the message read as an amendment of THIS task, not just open
+    with a correction cue? A back-reference or a restatement, or it is not
+    an amendment and the judge is asked.
+
+    Shared words were tried first and dropped: "instead, research the 3 best
+    free hosted llm apis" shares "research" with the running brief and slipped
+    through as an amendment, which is the swallow the gate found. A new
+    request and the task it interrupts routinely share the verb. Erring
+    toward the judge costs a duplicate task; erring the other way costs
+    silence, so the test is narrow on purpose."""
+    return bool(_AMEND_BACKREF.search(text or ""))
+
+
 _AMEND = re.compile(
     r"(^\s*(also|add|include|make it|change|can you also|could you also|"
     r"please also|and also|oh and)\b|\bi (meant|said)\b|\binstead of\b|"
@@ -2783,13 +2809,20 @@ class Solus:
         +22.0s and its answer at +22.1s)."""
         try:
             await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            raise
+        # past the sleep the notice is already going out: a cancel landing
+        # inside the send would leave half a line delivered, so the send
+        # itself is shielded and runs to completion either way
+        await asyncio.shield(self._send_queued_notice(item, line))
+
+    async def _send_queued_notice(self, item: dict, line: str) -> None:
+        try:
             self.store.add_message(CHAT_SESSION, "assistant", line)
             await self._say(line, reply_to=item.get("message_id"))
             if item.get("message_id"):
                 self._react_pick(item["message_id"], reacts.QUEUED)
             self.trace("turn_queued_noted", msg=item.get("message_id"))
-        except asyncio.CancelledError:
-            raise
         except Exception:          # noqa: BLE001 - a notice never breaks a turn
             pass
 
@@ -7365,7 +7398,8 @@ class Solus:
         target = None
         _additive = False
         if len(running) == 1:
-            if _CORRECTION.match(text) and not _CREATION_ASK.match(text):
+            if _CORRECTION.match(text) and not _CREATION_ASK.match(text) \
+                    and _amend_shape(text, running[0]):
                 # ONE TASK RUNNING AND HE OPENED WITH A CORRECTION CUE: the
                 # judge is not asked (main 12-15). With one task there is no
                 # candidate to pick wrong, and he is correcting rather than
@@ -8732,7 +8766,11 @@ class Solus:
                     # case 1: notice at +22.0s, answer at +22.1s).
                     if not hasattr(self, "_queued_notes"):
                         self._queued_notes = {}
-                    self._queued_notes[item.get("message_id")] =                         asyncio.create_task(
+                    _prev = self._queued_notes.get(item.get("message_id"))
+                    if _prev is not None:
+                        _prev.cancel()      # never two notices for one id
+                    self._queued_notes[item.get("message_id")] = \
+                        asyncio.create_task(
                             self._queued_notice_later(item, _qline,
                                                       _QUEUE_NOTICE_AFTER))
                 await self._handle_lock.acquire()

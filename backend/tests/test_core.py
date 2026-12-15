@@ -2131,7 +2131,11 @@ def test_steer_restart_when_worker_not_started(tmp_path):
     assert old["status"] == "running"
     notes = [n["text"] for n in
              app.store.db.execute("SELECT text FROM task_notes").fetchall()]
+    # both halves of the amendment: the note carries the correction AND the
+    # brief still carries the original ask. Checking only the note would pass
+    # on a note that carried half of it.
     assert any("Kopia not Borg" in n for n in notes), notes
+    assert app.store.task_get(tid)["brief"] == "make it"
     assert (10, "\U0001f44d") in app.tg.reacts
 
 

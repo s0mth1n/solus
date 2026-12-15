@@ -159,6 +159,36 @@ CASES = {
                (10.0, "back sunday"),
                (15.0, "under 20k")],
     ),
+    8: dict(
+        title="SWALLOW CHECK: 'instead, research the 3 best free hosted llm apis'",
+        script={"front": [{"content": "On it - looking now."}],
+                "worker": [{"delay": 20,
+                            "content": "Laptops: ...\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "research the best budget laptops under 60k"),
+               (8.0, "instead, research the 3 best free hosted llm apis")],
+        judge=False, quiet=12.0,
+    ),
+    9: dict(
+        title="SWALLOW CHECK: 'no, send an email to the landlord'",
+        script={"front": [{"content": "On it - looking now."}],
+                "worker": [{"delay": 20,
+                            "content": "Laptops: ...\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "research the best budget laptops under 60k"),
+               (8.0, "no, send an email to the landlord")],
+        judge=False, quiet=12.0,
+    ),
+    10: dict(
+        title="SWALLOW CHECK: 'wait, i need a pdf of my resume'",
+        script={"front": [{"content": "On it - looking now."}],
+                "worker": [{"delay": 20,
+                            "content": "Laptops: ...\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "research the best budget laptops under 60k"),
+               (8.0, "wait, i need a pdf of my resume")],
+        judge=False, quiet=12.0,
+    ),
 }
 
 
