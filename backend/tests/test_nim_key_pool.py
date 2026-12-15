@@ -183,3 +183,27 @@ def test_an_empty_answer_is_recorded_not_skipped(tmp_path, monkeypatch):
     assert out.get("content") == "ok", out
     assert "k1" in llm._down_reason, llm._down_reason
     assert "empty" in llm._down_reason["k1"], llm._down_reason
+
+
+def test_rotation_over_interchangeable_keys_names_its_own_index(
+        tmp_path, monkeypatch):
+    # 3f069ef rotated the interchangeable keys with a bare `_rr`, a name that
+    # only ever existed as self._rr: every front turn raised NameError before
+    # a single request left the process, and the pool tests above never took
+    # the rotation branch because their keys sit on different endpoints.
+    provs = [Provider(name=f"k{i}", base_url="http://pool.local/v1",
+                      api_key_env=f"K_{i}", model="m1", rpm=35)
+             for i in range(1, 4)]
+    for i in range(1, 4):
+        monkeypatch.setenv(f"K_{i}", "test-key")
+    llm = LLM(Config(telegram_token_env="T", allowed_users=[1],
+                     providers=provs, data_dir=str(tmp_path)))
+    seen = []
+
+    async def handler(request):
+        seen.append(request.headers.get("authorization"))
+        return _ok()
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    for _ in range(3):
+        asyncio.run(llm.chat([{"role": "user", "content": "hi"}], light=True))
+    assert len(seen) == 3, seen

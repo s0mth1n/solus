@@ -536,12 +536,6 @@ class LLM:
             if not p.api_key() and not p.keyless:
                 continue
             out.append(p)
-        if os.environ.get("SOLUS_DEBUG_AVAIL"):
-            print(f"[avail-in] light={light} honor_pin={honor_pin} "
-                  f"aux={list(getattr(self, '_aux', {}) or {})} "
-                  f"entries=" + ", ".join(
-                      f"{p.name}(light={p.light},aux={bool((getattr(self, '_aux', {}) or {}).get(p.name))})"
-                      for p in out), flush=True)
         if light and any(p.light for p in out):
             # A LIGHT CHOICE IS ABOUT THE MODEL, NOT THE ACCOUNT (12-15):
             # one entry being marked light put it ahead of its own
@@ -963,7 +957,8 @@ class LLM:
             _grp = [p for p in free
                     if self._same_slot_pair(p, free[0])]
             self._rr = (getattr(self, "_rr", 0) + 1) % len(_grp)
-            _grp = _grp[self._rr:] + _grp[:_rr]
+            _k = self._rr
+            _grp = _grp[_k:] + _grp[:_k]
             free = _grp + [p for p in free if p not in _grp]
         providers = free + [p for p in providers if p not in free]
 
@@ -1024,11 +1019,6 @@ class LLM:
                                        dropped_turns=dropped)
                                 except Exception:
                                     pass
-                    if os.environ.get("SOLUS_DEBUG_AVAIL"):
-                        print(f"[build] {p.name} lane="
-                              f"{'bg' if background else 'front'} "
-                              f"ctx={p.context} msgs={len(send)} "
-                              f"max_tokens={max_tokens}", flush=True)
                     await self._pace(p, background)
                     async with self._sem, gate:
                         # one wall-clock cap per provider call: a
@@ -1134,8 +1124,6 @@ class LLM:
                     last_err = e
                     break
                 except _EmptyCompletion as e:
-                    if os.environ.get("SOLUS_DEBUG_AVAIL"):
-                        print(f"[empty] {p.name} {e}", flush=True)
                     # an empty completion from a capped call is the model
                     # spending the cap on reasoning, not a sick provider:
                     # it never escalates the ladder or dents health
