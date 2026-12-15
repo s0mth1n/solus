@@ -7181,27 +7181,57 @@ class Solus:
             # like a coin-flip. The failure mode is safe either way: a wrong
             # AMEND costs a note in a running task, a wrong NEW costs a
             # duplicate task, and neither loses work.
-            out = await self.llm.chat(
-                [{"role": "user", "content":
-                  f'Task in progress: "{task["title"][:120]}"\n'
-                  f'The ask it is working on: '
-                  f'"{_original_brief(task["brief"] or "")[:200]}"\n'
-                  f'The owner now says: "{text[:300]}"\n'
-                  "Is he AMENDING that task - correcting, changing or adding "
-                  "to the thing it is making - or is this NEW WORK that "
-                  "should be its own task?\n"
-                  "NEW if it asks for a different subject or a separate "
-                  "deliverable, even when it opens with 'actually', 'no', "
-                  "'wait', 'instead' or 'not'. A status question ('are you "
-                  "done'), thanks, or anything about a different subject is "
-                  "NEW.\n"
-                  "AMEND if it changes the task in progress.\n"
-                  "Answer with one word: AMEND or NEW."}],
-                max_tokens=3, light=True, task="steering")
+            _ask = [
+                {"role": "user", "content":
+                 f'Task in progress: "{task["title"][:120]}"\n'
+                 f'The ask it is working on: '
+                 f'"{_original_brief(task["brief"] or "")[:200]}"\n'
+                 f'The owner now says: "{text[:300]}"\n'
+                 "Is he AMENDING that task - correcting, changing or adding "
+                 "to the thing it is making - or is this NEW WORK that "
+                 "should be its own task?\n"
+                 "AMEND if it corrects or replaces part of the task in "
+                 "progress, even when the new words name a different subject "
+                 "- a substitution ('compare the 80k MacBook instead', "
+                 "'Kopia not Borg') is an amendment, not a new task.\n"
+                 "NEW if it asks for something the task is not about: a "
+                 "different piece of work, a separate deliverable, a status "
+                 "question ('are you done'), or thanks.\n"
+                 "Answer with one word: AMEND or NEW."}]
+            # THE CAP IS NOT 3 (main 12-15). A reasoning model returns empty
+            # content at a tiny cap - measured on gpt-oss-120b, which his own
+            # config keeps as a fallback: amendments came back empty at 60
+            # tokens and AMEND at 400. Empty parsed as NEW, so the moment a
+            # reasoning model took over, every amendment became a duplicate
+            # task. 16 is room for one word from any model; if the content is
+            # still empty, ask once more with room, and then take AMEND -
+            # the cheap failure is a note in a running task, the expensive one
+            # is a duplicate job.
+            out = await self.llm.chat(_ask, max_tokens=16, light=True,
+                                      task="steering")
             _v = (out.get("content") or "").strip().upper()
+            if not _v:
+                self.trace("steer_judge_empty", task=task["id"])
+                try:
+                    out = await self.llm.chat(_ask, max_tokens=400, light=True,
+                                              task="steering")
+                    _v = (out.get("content") or "").strip().upper()
+                except Exception:
+                    _v = ""
+            if not _v:
+                self.trace("steer_judge_empty_again", task=task["id"])
+                return True          # AMEND: never the expensive failure
             return _v.startswith("AMEND") or _v.startswith("YES")
         except Exception:
-            return False
+            # A PROVIDER ERROR IS ALSO "NO ANSWER", AND NO ANSWER MEANS AMEND
+            # (main 12-15). The llm layer raises when a model returns empty
+            # content - it treats that as a failed provider and walks the
+            # ladder - so the empty-content case arrives here, not at the
+            # check above. Returning False here is what turned every
+            # amendment into a duplicate task the moment a reasoning model
+            # took the call.
+            self.trace("steer_judge_error", task=task["id"])
+            return True
 
     async def _retitle(self, task: dict, note: str) -> str:
         """A steer that changes the subject renames the task ("make it

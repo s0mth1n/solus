@@ -239,6 +239,17 @@ CASES = {
                (8.0, "wait, send an email to the landlord about this")],
         judge=False, quiet=12.0,
     ),
+    16: dict(
+        title="FINISHED CHECK: an amendment after the task has completed",
+        script={"front": [{"content": "On it - looking now."},
+                          {"content": "Done - the list is in the reply."},
+                          {"content": "Updated to 80k."}],
+                "worker": [{"content": "Laptops under 60k: ...\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "research the best budget laptops under 60k"),
+               (8.0, "actually make it 80k")],
+        judge=True, quiet=26.0,
+    ),
 }
 
 

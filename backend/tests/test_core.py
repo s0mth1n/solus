@@ -2094,7 +2094,8 @@ def test_steer_llm_judged_related(tmp_path):
     assert (9, "\U0001f44d") in app.tg.reacts
 
 
-def test_steer_restart_when_worker_not_started(tmp_path):
+def test_steer_is_a_note_not_a_restart_when_the_worker_has_not_started(
+        tmp_path):
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("PDF comparing Restic and Borg", "make it")
 
@@ -3483,3 +3484,36 @@ def _provider_keys_this_file_needs(monkeypatch):
     unavailable" for a file that leaned on the shell - verifier 12-11.)"""
     for _v in ['K', 'KILO_API_KEY']:
         monkeypatch.setenv(_v, "test-key")
+
+
+def test_steer_judge_empty_content_means_amend(tmp_path):
+    """Empty content must never mean NEW (main 12-15).
+
+    A reasoning model returns empty content at a tiny cap - measured on
+    gpt-oss-120b, which the config keeps as a fallback: amendments came back
+    empty at 60 tokens and AMEND at 400. With max_tokens=3 and
+    startswith("AMEND"), empty parsed as NEW, so the moment a reasoning model
+    served the call every amendment became a duplicate task. The judge now
+    asks again with room, and falls to AMEND if it is still empty: a wrong
+    AMEND costs a note in a running task, a wrong NEW costs a duplicate job.
+    """
+    app, srv = make_app(tmp_path, [{"content": ""}, {"content": ""}])
+    tid = app.store.task_create("PDF comparing Restic and Borg", "brief")
+    task = app.store.task_get(tid)
+    out = run(app._is_steer("put the table before the summary", task))
+    srv.stop()
+    assert out is True
+    # the cap is room for a word, not 3: a reasoning model returns empty at a
+    # tiny cap, and the llm layer raises on empty rather than passing it back
+    assert srv.requests, "no model call was made"
+    assert srv.requests[0]["max_tokens"] >= 8, srv.requests[0]["max_tokens"]
+
+
+def test_steer_judge_answers_amend_or_new(tmp_path):
+    """One word, either way, from a non-reasoning model."""
+    app, srv = make_app(tmp_path, [{"content": "AMEND"}, {"content": "NEW"}])
+    tid = app.store.task_create("PDF comparing Restic and Borg", "brief")
+    task = app.store.task_get(tid)
+    assert run(app._is_steer("put the table before the summary", task)) is True
+    assert run(app._is_steer("put the appendix after the table", task)) is False
+    srv.stop()
