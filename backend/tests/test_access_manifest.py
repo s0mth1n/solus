@@ -204,7 +204,15 @@ def test_stall_notice_names_the_work(tmp_path):
               and b.startswith("Still on it")]
     assert stalls, [b for k, b in app.tg.sent if k == "text"]
     assert "models are slow" not in stalls[0]
-    assert "explain the budget" in stalls[0], stalls[0]
+    # THE OLD ASSERTION WAS assert "explain the budget" in stalls[0]: the
+    # notice named the work by splicing his own message into the sentence,
+    # which on a merged burst read "Still on it - i need a plan for the
+    # weekend in pune with two friends and... is taking longer than usual"
+    # (live 12-15). Main's rule is that the notice never echoes his text, so
+    # with nothing running it says the plain sentence and names nothing.
+    assert "explain the budget" not in stalls[0], stalls[0]
+    assert stalls[0].strip() == ("Still on it - this is taking longer than "
+                                 "usual."), stalls[0]
     srv.stop()
 
 
