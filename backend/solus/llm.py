@@ -1073,6 +1073,11 @@ class LLM:
                         last_err = rl
                         break
                     ra = getattr(rl, "retry_after", 0)
+                    # pinned by tests/test_llm_stream.py::
+                    # test_stream_failover_after_429 (pool: straight to the
+                    # next key) and ::test_a_lone_provider_takes_its_bounded_
+                    # 429_retry (alone: retry in place). Do not "fix" one
+                    # without the other.
                     if attempt == 0 and ra <= 5 and not LIGHT_TURN.get() \
                             and len(providers) == 1:
                         # ...and only when there is no other key to try: in
