@@ -1,0 +1,191 @@
+"""What does he actually receive when messages arrive seconds apart?
+
+Every fixture in the suite builds the app with burst_debounce and chain_hold
+set to zero, so the behaviour he meets every day - several short messages in a
+row, seconds apart - has never been exercised. This runs the app with the
+PRODUCTION defaults (read from the Config dataclass, not typed here), injects
+messages at controlled intervals, and prints a timeline of what the owner
+would receive: every outbound text and reaction with its time, in order.
+
+It measures; it does not assert. The deliverable is knowing what he sees.
+
+    python3 tools/timing_harness.py            # all cases
+    python3 tools/timing_harness.py 1 3        # just those
+
+Timings are real: the debounce and chain hold are the production seconds, so a
+case takes 20-60s of wall clock. Nothing here runs in the gate.
+"""
+import asyncio
+import dataclasses
+import os
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "backend"))
+sys.path.insert(0, os.path.join(ROOT, "backend", "tests"))
+
+from solus.agent import Solus          # noqa: E402
+from solus.config import Config        # noqa: E402
+from solus.llm import LLM              # noqa: E402
+from solus.store import Store          # noqa: E402
+from test_core import (FakeTG, MockLLMServer, Provider,  # noqa: E402
+                       make_cfg)
+
+# the production defaults, taken from the dataclass rather than retyped
+PROD = {f.name: f.default for f in dataclasses.fields(Config)
+        if f.name in ("burst_debounce", "chain_hold", "chain_max_hold",
+                      "album_debounce")}
+
+# silence this long after the last event ends the case. It has to exceed
+# chain_hold (14s) plus a turn, or a harness that gives up early reports "no
+# reply" about a reply that was still scheduled - which is exactly what the
+# first version of this did to case 1.
+QUIET = 22.0
+CAP = 150.0           # never run a case longer than this
+
+
+class TimedTG(FakeTG):
+    """FakeTG that stamps everything the owner would see."""
+
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+        self.events = []
+
+    def _at(self):
+        return time.monotonic() - self.clock[0]
+
+    async def send(self, text, reply_to=None, buttons=None):
+        self.events.append((self._at(), "out", text))
+        return await super().send(text, reply_to=reply_to, buttons=buttons)
+
+    async def react(self, message_id, emoji="\U0001f440"):
+        self.events.append((self._at(), "react", "to #%s" % message_id))
+        return await super().react(message_id, emoji)
+
+
+def build(script):
+    srv = MockLLMServer(script)
+    provs = [Provider(name="p1", base_url=srv.url, api_key_env="K1",
+                      model="m1")]
+    os.environ["K1"] = "test"
+    cfg = make_cfg(tempfile.mkdtemp(prefix="timing-"), provs, **PROD)
+    cfg.require_search = False
+    clock = [time.monotonic()]
+    tg = TimedTG(clock)
+    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), tg)
+    # the app's own trace goes to stdout as JSON; keep it, but out of the
+    # timeline - only the events that explain a delay are printed
+    traces = []
+    app.trace = lambda event, **f: traces.append(
+        (time.monotonic() - clock[0], event, f))
+    app._traces = traces
+    return app, srv, tg, clock
+
+
+CASES = {
+    1: dict(
+        title="two messages three seconds apart",
+        script={"front": [{"content": "It is 28C and clear in Pune."},
+                          {"content": "Tomorrow: 30C, light cloud."}],
+                "worker": [{"content": "done.\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "what's the weather in pune"),
+               (3.0, "what about tomorrow")],
+    ),
+    2: dict(
+        title="a short follow-up that changes the ask",
+        script={"front": [{"content": "Draft: Ravi, I'll be late tonight."},
+                          {"content": "Draft: Ravi, I'll be there by 7."}],
+                "worker": [{"content": "done.\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "draft a message to ravi saying i'll be late"),
+               (3.0, "no, say i'll be there by 7")],
+    ),
+    3: dict(
+        title="a message arriving while a task is already running",
+        script={"front": [{"content": "On it - looking now."}],
+                "worker": [{"delay": 20,
+                            "content": "Laptops under 60k: ...\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "research the best budget laptops under 60k"),
+               (8.0, "actually make it 80k")],
+    ),
+    4: dict(
+        title="a burst of four",
+        script={"front": [{"content": "Goa plan: fly Friday, back Sunday."}],
+                "worker": [{"content": "done.\nSTATUS: DONE"}],
+                "memory": [], "supersede": []},
+        sends=[(0.0, "i need to plan the goa trip"),
+               (1.0, "flying out friday"),
+               (2.0, "back sunday"),
+               (3.0, "under 20k")],
+    ),
+}
+
+
+async def run_case(n, spec):
+    app, srv, tg, clock = build(spec["script"])
+    t0 = clock[0]
+    events = tg.events
+    mid = [0]
+
+    async def inject():
+        for delay, text in spec["sends"]:
+            await asyncio.sleep(delay)
+            mid[0] += 1
+            events.append((time.monotonic() - t0, "in", text))
+            await app.handle({"text": text, "message_id": mid[0]})
+
+    try:
+        await inject()
+        while time.monotonic() - t0 < CAP:
+            await asyncio.sleep(0.5)
+            last = max((e[0] for e in events), default=0.0)
+            if time.monotonic() - t0 - last > QUIET:
+                break
+    finally:
+        srv.stop()
+
+    print("\n=== CASE %d: %s ===" % (n, spec["title"]))
+    print("timings: burst_debounce=%ss chain_hold=%ss chain_max_hold=%ss"
+          % (PROD["burst_debounce"], PROD["chain_hold"],
+             PROD["chain_max_hold"]))
+    events.sort(key=lambda e: e[0])
+    for t, kind, text in events:
+        body = " ".join(str(text).split())[:150]
+        print("  +%6.1fs  %-5s %s" % (t, kind.upper(), body))
+    INTERESTING = {"chain_hold", "fast_delegate", "task_start", "task_finish",
+                   "handle_start", "turn_start", "turn_end", "results_put",
+                   "burst_merge", "inbound"}
+    print("  why:")
+    for t, ev, f in getattr(app, "_traces", []):
+        if ev in INTERESTING:
+            detail = {k: v for k, v in f.items()
+                      if k in ("n", "text", "mid", "title", "id", "status",
+                               "path", "ok")}
+            print("    +%6.1fs  %-12s %s" % (t, ev, detail))
+    outs = [e for e in events if e[1] == "out"]
+    ins = [e for e in events if e[1] == "in"]
+    end = time.monotonic() - t0
+    if outs:
+        print("  -> %d in, %d out; first reply at +%.1fs, last at +%.1fs, "
+              "case closed at +%.1fs" % (len(ins), len(outs), outs[0][0],
+                                         outs[-1][0], end))
+    else:
+        print("  -> %d in, NOTHING sent back; the app was quiet from +%.1fs "
+              "and the case closed at +%.1fs" % (len(ins),
+                                                 max((e[0] for e in ins),
+                                                     default=0.0), end))
+
+
+async def main(argv):
+    want = [int(a) for a in argv if a.isdigit()] or sorted(CASES)
+    for n in want:
+        await run_case(n, CASES[n])
+
+
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1:]))
