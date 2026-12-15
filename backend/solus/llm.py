@@ -953,14 +953,18 @@ class LLM:
             soonest = min(providers, key=_gap)
             await asyncio.sleep(max(_gap(soonest), 0))
             free = [soonest]
-        if len(free) > 1 and not background:
+        if len(free) > 1 and not background \
+                and self._same_slot_pair(free[0], free[1]):
             # STRICT ROUND-ROBIN OVER THE HEALTHY KEYS (12-15): ordering by
             # headroom alone ping-pongs between two keys, because the one
             # just used is the only one below full. Rotating the head each
             # turn spreads the pool evenly; headroom still decides who is
             # eligible, so a cooling or paced key is never forced in.
-            self._rr = (getattr(self, "_rr", 0) + 1) % len(free)
-            free = free[self._rr:] + free[:self._rr]
+            _grp = [p for p in free
+                    if self._same_slot_pair(p, free[0])]
+            self._rr = (getattr(self, "_rr", 0) + 1) % len(_grp)
+            _grp = _grp[self._rr:] + _grp[:_rr]
+            free = _grp + [p for p in free if p not in _grp]
         providers = free + [p for p in providers if p not in free]
 
         if hedge and not background and len(providers) >= 2 \
