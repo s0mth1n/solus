@@ -136,7 +136,15 @@ def test_all_keys_cooling_fails_fast_with_the_wait_it_knows(tmp_path,
     assert err.value.retry_after >= 5, err.value
     assert took < 2, took                   # fails fast, no silent wait
     assert len(hits) >= 3, hits             # every key was tried
-    assert set(llm._down_until) >= {"k1", "k2", "k3"}, llm._down_until
+    # THE OLD ASSERTION WAS set(llm._down_until) >= {"k1", "k2", "k3"}: every
+    # key went on cooldown, including the last one standing. A bench is only
+    # useful if another healthy entry can take the turn (12-15), so the last
+    # key to fail is recorded but not benched - otherwise a single-provider
+    # setup, or the tail of a cooling pool, waits out a cooldown it caused
+    # itself. The failure is still counted and traced.
+    cooled = set(llm._down_until)
+    assert len(cooled) >= 2, llm._down_until
+    assert "k3" not in cooled, llm._down_until   # the last one is not benched
 
 
 def test_nim_gets_its_own_thinking_switch(tmp_path, monkeypatch):
