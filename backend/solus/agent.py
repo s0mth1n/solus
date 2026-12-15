@@ -11690,14 +11690,13 @@ class Solus:
                         # name what is actually running, never a generic
                         # overload line (dogfood 12-09: the bare "models
                         # are slow" read as a hang in every scenario)
-                        _what = _stall_title(_clip((
-                            getattr(self, "_live_turn_text", "") or "").strip(),
-                            60))
                         _run = [_stall_title(_clip(r["title"], 40))
                                 for r in self.store.running_tasks()]
                         _run = [t for t in _run if t]
                         await self._say(
-                            _stall_line(_run[0] if _run else _what),
+                            _stall_notice_text(
+                                _run,
+                                getattr(self, "_live_turn_text", "") or ""),
                             reply_to=reply_to)
                         continue
                     if loop.time() >= deadline:
@@ -21621,6 +21620,24 @@ def _stall_title(raw: str) -> str:
     t = _STALL_JUNK.sub(" ", t)
     t = re.sub(r"\s+", " ", t).strip(" .;,-:")
     return t if re.search(r"[A-Za-z0-9]{3}", t) else ""
+
+
+def _stall_notice_text(run_titles=(), turn_text: str = "") -> str:
+    """The whole stall notice: a running task's name when there is one, else a
+    plain sentence.
+
+    The user's own turn text is never spliced into the sentence (live 12-15: a
+    merged four-part ask produced "Still on it - i need a plan for the weekend
+    in pune with two friends and... is taking longer than usual", which reads
+    as garbled text and repeats what he just wrote). It is accepted here only
+    so a caller cannot quietly pass it as a name; it is not used.
+    """
+    del turn_text
+    for raw in run_titles or ():
+        name = _stall_title(raw)
+        if name:
+            return _stall_line(name)
+    return _stall_line("")
 
 
 def _stall_line(name: str = "") -> str:
