@@ -160,6 +160,13 @@
       "text": "Asha owns the corner shop and she keeps the keys",
       "age_days": 4,
       "shape": "no shared word"
+    },
+    {
+      "id": "f-shopkeeper-text",
+      "kind": "fact",
+      "text": "Bina is my tailor and she runs the shop on the corner",
+      "age_days": 5,
+      "shape": "no shared word"
     }
   ],
   "people": [
@@ -198,11 +205,11 @@
       "why": "the fact names the person and the area, the question names neither"
     },
     {
-      "id": "shopkeeper-who-semantic-probe",
+      "id": "shopkeeper-relation-only-in-people",
       "shape": "no shared word",
       "query": "who is the shopkeeper",
       "expect": "f-shop",
-      "why": "SEMANTIC PROBE, not an unanswered question: the fact says Asha owns the corner shop and never says shopkeeper, so a word-matching recall cannot reach it and returns nothing. It has no twin in the store on purpose - the Ravi pair below is the same question in the two wordings his store holds, one of which the word index can answer"
+      "why": "THE RELATION IS ONLY IN THE PEOPLE TABLE: the fact says Asha owns the corner shop and never says shopkeeper, and the word is in her people row, which the dream pass writes. Before the relation lane this returned nothing while the store held the answer"
     },
     {
       "id": "water-pump-who",
@@ -335,6 +342,13 @@
       "query": "where did i ate",
       "expect": "f-eat",
       "why": "the question says ate, and porter makes that the same token as at, so without the query-side rule this matches every fact that states a time or a place - the class the bridge fix closed, kept in the set so it cannot come back unseen"
+    },
+    {
+      "id": "tailor-relation-in-text",
+      "shape": "no shared word",
+      "query": "who is my tailor",
+      "expect": "f-shopkeeper-text",
+      "why": "THE RELATION IS IN THE TEXT: a question whose word the fact itself carries, which the word index answers at rank 1. Its pair below keeps the relation in the people table only, so the set measures both states and the silent count stops reading as one kind of gap"
     }
   ],
   "controls": [
