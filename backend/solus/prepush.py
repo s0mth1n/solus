@@ -176,6 +176,24 @@ def added_lines(root: str, commits: list) -> list:
     return out
 
 
+def pushed_refs(stdin_text: str) -> list:
+    """The local refs this push sends, from the lines git hands the hook."""
+    out = []
+    for line in (stdin_text or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[0] not in out:
+            out.append(parts[0])
+    return out
+
+
+def default_branch(root: str) -> str:
+    """The ref the remote calls its default branch, as main is here."""
+    got = _git(root, ["symbolic-ref", "--short",
+                      "refs/remotes/origin/HEAD"]).strip()
+    name = got.split("/", 1)[-1] if got else ""
+    return "refs/heads/" + (name or "main")
+
+
 def _at_ref(root: str, ref: str, path: str) -> bool:
     """Is that path there at the commit being pushed? A doc the push deletes
     is not a doc to check."""
@@ -195,13 +213,15 @@ def changed_paths(root: str, commits: list) -> list:
                        % (base, commits[0])]).split()
 
 
-def docs_step(root: str, commits: list, changed: list) -> dict:
+def docs_step(root: str, commits: list, changed: list,
+              refs: list | None = None) -> dict:
     """Run the docs gate this tree has, when this push gives it work.
 
     Cheap when there is nothing to check, and it says why it did not run: a
     gate that goes quiet without saying so is a gate that has been turned
     off. A tree that does not carry the gate yet says that too, rather than
-    passing the docs unchecked in silence.
+    passing the docs unchecked in silence - and a push to the default
+    branch without the gate is refused, because that branch has to carry it.
     """
     started = time.time()
     got = {"ran": False, "why": "", "ref": commits[0] if commits else "",
@@ -222,6 +242,18 @@ def docs_step(root: str, commits: list, changed: list) -> dict:
         return got
     gate = os.path.join(root, DOC_GATE)
     if not os.path.exists(gate):
+        refs = refs or []
+        main = default_branch(root)
+        if main in refs or "refs/heads/main" in refs \
+                or "refs/heads/master" in refs:
+            # a branch that predates the gate may go up without it; the
+            # default branch may not. There the docs gate is the point, so
+            # its absence is the failure, not a quiet pass.
+            got["ran"] = True
+            got["error"] = ("%s is not in this tree and this push goes to "
+                            "%s, which has to carry it" % (DOC_GATE, main))
+            got["seconds"] = round(time.time() - started, 2)
+            return got
         got["why"] = ("this tree has no docs gate yet (%s is not here), so "
                       "the docs in this push went unchecked" % DOC_GATE)
         return got
@@ -291,7 +323,8 @@ def review(root: str, stdin_text: str = "", now: float | None = None) -> dict:
                              "severity": "high",
                              "cost": "a credential would be pushed to the "
                                      "remote and stay in its history"})
-    docs = docs_step(root, commits, changed_paths(root, commits))
+    docs = docs_step(root, commits, changed_paths(root, commits),
+                     pushed_refs(stdin_text))
     blocking += docs["findings"]
     if docs["error"]:
         blocking.append({"class": "docs check could not run", "path": "docs",

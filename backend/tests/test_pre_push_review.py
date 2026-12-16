@@ -278,11 +278,14 @@ def test_a_gate_that_cannot_run_blocks(tmp_path):
     assert "Docs: could not run -" in pp.render(got)
 
 
-def test_a_tree_without_the_gate_says_so_instead_of_passing_quietly(tmp_path):
+def test_a_branch_without_the_gate_says_so_instead_of_passing_quietly(tmp_path):
     root = _repo(tmp_path)
     _write(root, "docs/DESIGN.md", "# design\n")
     sha = _commit(root)
-    got = pp.review(root, _refs(sha))
+    # a topic branch, not main: a branch that predates the gate can still go
+    # up, and the hook says the docs went unchecked rather than going quiet
+    got = pp.review(root, "refs/heads/topic %s refs/heads/topic %s\n"
+                    % (sha, "0" * 40))
     assert got["docs"]["ran"] is False
     assert "no docs gate yet" in got["docs"]["why"]
     assert "Docs: not checked -" in pp.render(got)
@@ -296,3 +299,22 @@ def test_the_hook_calls_the_tree_gate_and_keeps_no_rules_of_its_own():
     src = inspect.getsource(pp)
     assert "docstruth" not in src          # no second checker, ever
     assert pp.DOC_GATE == os.path.join("backend", "scripts", "docs_truth.py")
+
+
+def test_a_push_to_main_without_the_gate_is_refused(tmp_path):
+    """Absence is allowed on a branch that predates the gate and never on
+    the default branch: main has to carry the thing that checks the docs."""
+    root = _repo(tmp_path)
+    _write(root, "docs/DESIGN.md", "# design\n")
+    sha = _commit(root)
+    got = pp.review(root, _refs(sha))            # refs/heads/main
+    assert [f["class"] for f in got["blocking"]] == ["docs check could not run"]
+    assert "which has to carry it" in got["blocking"][0]["cost"]
+    assert "Docs: could not run -" in pp.render(got)
+
+
+def test_main_is_the_ref_the_remote_calls_its_default(tmp_path):
+    root = _repo(tmp_path)
+    assert pp.default_branch(root) == "refs/heads/main"      # no origin/HEAD
+    assert pp.pushed_refs("refs/heads/topic %s refs/heads/topic %s\n"
+                          % ("a" * 40, "b" * 40)) == ["refs/heads/topic"]
