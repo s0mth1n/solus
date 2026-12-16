@@ -13000,7 +13000,26 @@ class Solus:
                              else f" I keep the {day.title()} one.")
                     self._day_note = (
                         f" That replaces what I had: {_dropped}.{_keep}")
-                self.store.supersede(r["id"], new_id)
+                if self.store.supersede(r["id"], new_id):
+                    # THE DECISION IS WRITTEN DOWN (12-16): the row already
+                    # names its successor and the instant it stopped being
+                    # live, and none of that says WHY it went. A reader could
+                    # not tell the deliberate ambiguous merge from a wrong
+                    # one without re-deriving the rule from the two sentences.
+                    # The action is the rule's name - the same shape as the
+                    # store's own loose_row_dropped_agrees and
+                    # date_conflict_asks - and the texts are scrubbed through
+                    # the same redaction memory text gets, because an audit
+                    # row is a new place a card number could otherwise live.
+                    _rule = ("day_fact_replaced_same" if same else
+                             "day_fact_replaced_subset" if short else
+                             "day_fact_replaced_value_slot")
+                    self.store.audit_add(
+                        "model", _rule,
+                        "old=%d new=%d old_text=%r new_text=%r"
+                        % (int(r["id"]), int(new_id),
+                           self.store.redact_text(str(body))[:120],
+                           self.store.redact_text(str(line))[:120]))
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         if cue and not self._day_note:
             # WHICH OF THE TWO IT USED (12-16): a cue with nothing behind it

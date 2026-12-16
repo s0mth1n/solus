@@ -3095,7 +3095,25 @@ class Store:
         except Exception:
             pass
         if norm and supersede_old:
-            self.supersede(supersede_old, cur.lastrowid)
+            _old_text = ""
+            _r = self.db.execute("SELECT text FROM memory WHERE id=?",
+                                 (int(supersede_old),)).fetchone()
+            if _r:
+                _old_text = str(_r["text"] or "")
+            if self.supersede(supersede_old, cur.lastrowid):
+                # THE OTHER DOOR SAYS WHY TOO (12-16): the day path records
+                # the rule that retired a row, and this write-side dedupe
+                # retired the same rows with nothing written down - "the
+                # dinner with sam and priya" then "the dinner" left the first
+                # row superseded and the audit empty. The texts go through
+                # the redaction memory text gets, because an audit row is a
+                # new place a card number could otherwise live.
+                self.audit_add(
+                    "model", "row_replaced_restatement",
+                    "old=%d new=%d old_text=%r new_text=%r"
+                    % (int(supersede_old), int(cur.lastrowid),
+                       self.redact_text(_old_text)[:120],
+                       self.redact_text(str(text))[:120]))
             try:
                 # a correction is a vault commit point (memory step 4)
                 from . import vault
