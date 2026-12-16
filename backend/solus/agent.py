@@ -342,6 +342,34 @@ class ApprovalSuperseded(Exception):
 # a typed answer to a card: the word, and which card when he names one
 _CARD_YES = frozenset({"yes", "yeah", "yep", "ok", "okay", "sure", "go ahead",
                        "do it", "haan", "ha", "proceed", "approve"})
+# A NUMBERED QUESTION IS ANSWERED WITH A NUMBER (12-16). He answers "1", "the
+# first one", "the card", "the job" - and a question that only accepts
+# "yes 1"/"no 2" is a trap: the answer fell through to the model and the
+# question was dropped. The ask is remembered when it is made, and these are
+# the words that pick from it.
+_PICK_ORDINAL = {"first": 1, "1st": 1, "one": 1, "second": 2, "2nd": 2,
+                 "two": 2, "third": 3, "3rd": 3, "three": 3, "last": -1}
+
+
+def _pick_index(text: str) -> int:
+    """Which option a plain answer picks, or 0 when it picks nothing.
+
+    "1", "the first one", "second", "last" - the shapes a numbered question
+    gets answered with. Anything else is not a pick, and the caller asks
+    again rather than guessing."""
+    t = " ".join((text or "").strip().strip(".!").lower().split())
+    if not t:
+        return 0
+    m = re.fullmatch(r"(\d{1,2})(?:\s*(?:st|nd|rd|th))?", t)
+    if m:
+        return int(m.group(1))
+    words = t.split()
+    for w in words:
+        if w in _PICK_ORDINAL:
+            return _PICK_ORDINAL[w]
+    return 0
+
+
 _CARD_ANSWER = re.compile(
     r"(?i)^(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|ha|proceed|approve|"
     r"no|nope|don'?t|do not|stop|nahi|na|deny)(?:\s+(\d{1,2}))?\s*[.!]*$")
@@ -14126,16 +14154,188 @@ class Solus:
             return True
         return not last.rstrip().endswith("?")
 
+    def _remember_ask(self, kind: str, n: int, cards: int = 0) -> None:
+        """Remember the numbered question, so a plain answer can pick from
+        it. Cleared whenever the answer lands."""
+        self.store.kv_set("waiting_ask", json.dumps(
+            {"kind": kind, "n": n, "cards": cards, "ts": time.time()}))
+
+    def _stored_ask(self) -> dict:
+        """The last numbered question, however old."""
+        try:
+            a = json.loads(self.store.kv_get("waiting_ask", "null"))
+        except (TypeError, ValueError):
+            return {}
+        return a if isinstance(a, dict) else {}
+
+    def _anything_waiting(self) -> bool:
+        for p in self.pending_approvals.values():
+            if not p.get("answered") and not p.get("granted") \
+                    and not self._approval_expired(p):
+                return True
+        return self._pending_offer() in ("rerun", "fresh", "text")
+
+    def _live_ask(self) -> dict:
+        try:
+            a = json.loads(self.store.kv_get("waiting_ask", "null"))
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(a, dict):
+            return {}
+        try:
+            if time.time() - float(a.get("ts") or 0) > 600:
+                return {}
+        except (TypeError, ValueError):
+            return {}
+        return a
+
+    def _offer_phrase(self, kind: str) -> str:
+        """What the pending offer is, in words he can pick between."""
+        try:
+            if kind == "rerun":
+                ids = json.loads(self.store.kv_get("rerun_offer", "[]"))
+                titles = []
+                for tid in ids[:2]:
+                    t = self.store.task_get(tid)
+                    if t is not None:
+                        titles.append(str(t["title"])[:40])
+                if titles:
+                    return "rerunning " + ", ".join(f"\"{x}\"" for x in titles)
+                return "rerunning the cut-off job"
+            if kind == "fresh":
+                f = json.loads(self.store.kv_get("fresh_offer", "null"))
+                title = str((f or {}).get("title") or "")[:40]
+                return f"a fresh run of \"{title}\"" if title else "a fresh run"
+            if kind == "text":
+                t = json.loads(self.store.kv_get("text_offer", "null"))
+                txt = str((t or {}).get("text") or "")[:40]
+                return f"starting what was cut off (\"{txt}\")" if txt \
+                    else "starting what was cut off"
+        except (TypeError, ValueError):
+            pass
+        return "the job waiting"
+
+    def _two_waiting_line(self, live, kind: str) -> str:
+        """One line naming every live card and the offer, so a yes that
+        would otherwise approve the wrong thing is a question instead."""
+        parts = []
+        for i, (_tid, p) in enumerate(live, 1):
+            what = str(p.get("summary") or p.get("label") or "a command")[:50]
+            parts.append(f"{i}) the card to {what}")
+        n = len(live) + 1
+        parts.append(f"{n}) {self._offer_phrase(kind)}")
+        return ("Two things are waiting: " + "; ".join(parts)
+                + f". Say 'yes {n}' for the job, or 'yes 1' for the card.")
+
+    def _take_offer_yes(self) -> bool:
+        """Whether a numbered pick just named the job. One shot."""
+        if getattr(self, "_offer_yes_once", False):
+            self._offer_yes_once = False
+            return True
+        return False
+
+    async def _pick_from_ask(self, text: str, item: dict):
+        """Act on a plain answer to the numbered question, or return None.
+
+        None means "this was not a pick": the turn goes on and the question is
+        left standing, which is the honest outcome for a new instruction. A
+        pick the question did not offer, or a bare "no" that does not say
+        which, gets the question again in a form that says what is missing -
+        never a guess."""
+        ask = self._live_ask()
+        if not ask:
+            # THE QUESTION WENT STALE (12-16): ten minutes is how long the
+            # numbering means anything. A pick that arrives after that is
+            # answered - the question is put again if the things it named are
+            # still waiting, and said to be stale if they are not. Silence
+            # here let "1" reach the model as if he had said nothing.
+            stale = self._stored_ask()
+            if stale and _pick_index(text):
+                if self._anything_waiting():
+                    await self._ask_again(stale, item.get("message_id"))
+                else:
+                    await self._say(
+                        "That question is stale - what it was about is not "
+                        "waiting any more. Nothing was done.",
+                        reply_to=item.get("message_id"))
+                self.store.kv_set("waiting_ask", "null")
+                return True
+            return None
+        mid = item.get("message_id")
+        word = " ".join((text or "").strip().strip(".!").lower().split())
+        idx = _pick_index(text)
+        if not idx:
+            if word in ("the card", "card", "the cards", "cards"):
+                idx = 1
+            elif word in ("the job", "job", "the rerun", "rerun", "the offer",
+                          "offer", "the fresh one", "the run"):
+                idx = int(ask.get("n") or 0)
+            elif word in ("no", "nope", "nah", "don't", "dont", "neither",
+                          "none"):
+                await self._ask_again(ask, mid)
+                return True
+        if not idx:
+            return None
+        n = int(ask.get("n") or 0)
+        if idx < 0:
+            idx = n                 # "last"
+        if not (1 <= idx <= n):
+            await self._ask_again(ask, mid)
+            return True
+        if ask.get("kind") == "card_offer":
+            cards = int(ask.get("cards") or 0)
+            if idx <= cards:
+                live = [(tid, p) for tid, p in self.pending_approvals.items()
+                        if not p.get("answered") and not p.get("granted")
+                        and not self._approval_expired(p)]
+                if idx - 1 < len(live):
+                    tid, _p = live[idx - 1]
+                    self.store.kv_set("waiting_ask", "null")
+                    await self._resolve_card(tid, True, mid, via="typed")
+                    return True
+                await self._ask_again(ask, mid)
+                return True
+            self.store.kv_set("waiting_ask", "null")
+            # the job: the offer branch runs it, on this turn's word
+            self._offer_yes_once = True
+            return False
+        await self._ask_again(ask, mid)
+        return True
+
+    async def _ask_again(self, ask: dict, mid) -> None:
+        """The question again, saying what the answer was missing."""
+        n = int(ask.get("n") or 0)
+        if ask.get("kind") == "card_offer":
+            await self._say(
+                f"Say 'yes {n}' for the job, or 'yes 1' to approve the card.",
+                reply_to=mid)
+        else:
+            await self._say(
+                f"Which one, and yes or no? Say 'yes 1' to approve or "
+                f"'no 1' to decline, up to {n}.", reply_to=mid)
+
     async def _typed_approval(self, text: str, item: dict) -> bool:
         """Answer a card by typing, not only by tapping.
 
         "yes", "go ahead", "no", "don't" in the thread a card was raised in
-        answers that card, once, through the same record a tap makes. With no
-        card open it says so instead of guessing; with two open it asks which
-        one rather than picking.
+        answers that card, once, through the same record a tap makes.
+
+        With nothing open it claims nothing and the turn goes on. With two
+        cards open it asks which. With a card AND an offer open it asks too,
+        naming both, because a yes that quietly approves the card is the one
+        mistake he cannot see: the job he was promised keeps waiting and
+        nothing said so (12-16). A numbered answer picks either - the last
+        number is the job, which hands the turn back to the offer branch.
         """
         m = _CARD_ANSWER.match(" ".join((text or "").split()))
         if not m:
+            # A PLAIN ANSWER TO A NUMBERED QUESTION (12-16): "1", "the first
+            # one", "the card", "the job". The question remembers itself, so
+            # these pick from it instead of falling through to the model with
+            # the question dropped.
+            picked = await self._pick_from_ask(text, item)
+            if picked is not None:
+                return picked
             return False
         # A MEMBER'S "yes" IN A GROUP IS CONVERSATION. Without this, anyone
         # in a group could answer his waiting card by typing, and the card's
@@ -14154,6 +14354,18 @@ class Solus:
                 if not p.get("answered") and not p.get("granted")
                 and not self._approval_expired(p)]
         if not live:
+            # AN EXPIRED CARD IS NOT NOTHING (12-16): a yes that arrives after
+            # the card timed out used to fall through to the model, which
+            # answered as if he had said nothing in particular. It says the
+            # card expired and that nothing ran, so he knows to ask again.
+            if any(not p.get("answered") and not p.get("granted")
+                   and self._approval_expired(p)
+                   for p in self.pending_approvals.values()):
+                self.store.kv_set("waiting_ask", "null")
+                await self._say("That approval expired, so nothing was run. "
+                                "Ask me again and I'll put a fresh card up.",
+                                reply_to=mid)
+                return True
             # WITH NO CARD OPEN THE WORDS ARE NOT AN ANSWER TO ONE. Main
             # already answers a bare yes with "yes to what?", reacts to a
             # bare ok, and sends "do it" to the model as the instruction it
@@ -14161,22 +14373,46 @@ class Solus:
             # delegate tests in test_core and six in test_fixes (12-16).
             # So it claims nothing and the turn goes on as it always did.
             return False
+        # A CARD AND A JOB ARE NOT THE SAME QUESTION (12-16). With an offer
+        # also waiting, a bare yes used to approve the card whichever of the
+        # two was newer, and never mentioned the job still waiting - the one
+        # case he cannot see. It asks instead, names both, and acts on
+        # neither until he picks.
+        _kind = self._pending_offer()
+        _offer_live = _kind in ("rerun", "fresh", "text")
+        if not which and len(live) > 1 and not verdict:
+            # a bare no with two cards open does not say which: ask again in
+            # a form that says what is missing (12-16)
+            self._remember_ask("cards", len(live))
+            await self._ask_again({"kind": "cards", "n": len(live)}, mid)
+            return True
         if which:
             idx = int(which) - 1
+            if _offer_live and idx == len(live):
+                # he picked the job by its number: the turn goes on and the
+                # offer branch runs it
+                return False
             if not (0 <= idx < len(live)):
                 await self._say(f"There are only {len(live)} card"
                                 f"{'' if len(live) == 1 else 's'} open.",
                                 reply_to=mid)
                 return True
             tid, _ = live[idx]
+        elif _offer_live:
+            self._remember_ask("card_offer", len(live) + 1, len(live))
+            await self._say(self._two_waiting_line(live, _kind),
+                            reply_to=mid)
+            return True
         elif len(live) > 1:
             lines = [f"{i}) {str(p.get('summary') or 'card')[:60]}"
                      for i, (_, p) in enumerate(live, 1)]
+            self._remember_ask("cards", len(live))
             await self._say("Which one? " + "; ".join(lines)
                             + ". Say 'yes 1' or 'no 2'.", reply_to=mid)
             return True
         else:
             tid, _ = live[0]
+        self.store.kv_set("waiting_ask", "null")
         await self._resolve_card(tid, verdict, mid, via="typed")
         return True
 
@@ -15369,6 +15605,7 @@ class Solus:
                               f"above: option {_pick}]")
                 self.trace("numbered_pick", option=_pick)
             offer: list = []
+            _expired_ids: list = []
             expired = False
             try:
                 offer = json.loads(self.store.kv_get("rerun_offer", "[]"))
@@ -15381,6 +15618,7 @@ class Solus:
                 except ValueError:
                     age = 1e9
                 if age > _OFFER_TTL:
+                    _expired_ids = list(offer)     # kept to put it back up
                     offer = []
                     expired = True
                     self.store.kv_set("rerun_offer", "[]")
@@ -15432,13 +15670,27 @@ class Solus:
             if expired and not fresh and not offer \
                     and isinstance(text, str) and (
                         self._is_yes(text) or _FRESH_YES.match(text)):
-                await self._say("Yes to what? Tell me the task.",
-                                   reply_to=self._current_msg_id)
+                # THE APP LET IT EXPIRE, SO THE APP SAYS SO (12-16). "Yes to
+                # what?" put it on him: he answered the question that was
+                # asked. The offer goes back on record so the sentence is
+                # true - his next word runs it, and nothing runs before that.
+                if _expired_ids:
+                    self.store.kv_set("rerun_offer",
+                                      json.dumps(_expired_ids))
+                    self.store.kv_set("rerun_offer_ts", str(time.time()))
+                    await self._say(
+                        "That offer expired before you got to it. Say the "
+                        "word and I'll put it up again.",
+                        reply_to=self._current_msg_id)
+                else:
+                    await self._say("Yes to what? Tell me the task.",
+                                    reply_to=self._current_msg_id)
                 self._dup_silence = True
                 self._delegated_this_turn = True
                 return
             if fresh and isinstance(text, str) and (
-                    self._is_yes(text) or _FRESH_YES.match(text)):
+                    self._is_yes(text) or _FRESH_YES.match(text)
+                    or self._take_offer_yes()):
                 self.store.kv_set("fresh_offer", "null")   # once, then gone
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("text_offer", "null")
@@ -15459,14 +15711,24 @@ class Solus:
                                    reply_to=self._current_msg_id)
                 self._dup_silence = True
                 return
-            if offer and isinstance(text, str) and self._is_yes(text):
+            if offer and isinstance(text, str) and (
+                    self._is_yes(text) or self._take_offer_yes()):
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("fresh_offer", "null")
                 self.store.kv_set("text_offer", "null")
                 redone = []
+                already = []
                 for tid in offer:
                     t = self.store.task_get(tid)
                     if t is not None:
+                        if str(t["status"]) in ("done", "completed"):
+                            # A JOB THAT ALREADY FINISHED IS NOT RUN AGAIN
+                            # (12-16): the offer was made when it was cut off,
+                            # and by the time he says yes it may have been
+                            # finished another way. Running it twice is the
+                            # one outcome he cannot undo.
+                            already.append(str(t["title"])[:50])
+                            continue
                         keys = t.keys()
                         await self.delegate(
                             t["title"], t["brief"] or "",
@@ -15475,6 +15737,19 @@ class Solus:
                                     and t["origin_msg"]
                                     else self._current_msg_id))
                         redone.append(t["title"][:50])
+                if already and not redone:
+                    # it is done, so there is nothing to rerun and the offer
+                    # is spent. Asking again for the work is an ordinary
+                    # request, not a second yes.
+                    await self._say(
+                        "That one already finished - \"" + already[0]
+                        + "\". Nothing was run. Ask me for it again if you "
+                        "want it built from scratch.", reply_to=self._current_msg_id)
+                    self._dup_silence = True
+                    self._delegated_this_turn = True
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.trace("rerun_already_done", n=len(already))
+                    return
                 if redone:
                     self._delegated_this_turn = True
                     self.trace("rerun_confirmed", count=len(redone))
