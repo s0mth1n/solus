@@ -5,6 +5,13 @@ sudo bash deploy/install.sh --uninstall           # keeps his data
 sudo bash deploy/install.sh --uninstall --purge   # removes it too
 ```
 
+**Read this before running it on a box that was installed before the
+manifest.** That install did not write one, so the first uninstall cannot know
+about the shell user, its folder, the swapfile or the rotation rule it made,
+and it will leave them behind while removing the code and the unit. Run the
+installer once more first (it upgrades in place and writes the manifest), then
+the uninstall removes all of it.
+
 ## It removes what it made, not a list it hopes is complete
 
 The install writes `/etc/solus/install-manifest.txt` as it goes: one entry per
