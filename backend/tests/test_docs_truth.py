@@ -1,0 +1,118 @@
+"""The docs-truth checker holds itself to the same rule it holds the docs.
+
+A checker that can be satisfied by a typo is worse than none: the marker has
+to fail loudly when its backing is gone, when the behaviour it names is gone,
+and when a row claims a feature the build ships switched off.
+"""
+import importlib.util
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_BACKEND = os.path.dirname(_HERE)
+if _BACKEND not in sys.path:
+    sys.path.insert(0, _BACKEND)
+
+_spec = importlib.util.spec_from_file_location(
+    "docs_truth", os.path.join(_BACKEND, "scripts", "docs_truth.py"))
+DT = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(DT)
+
+
+def _doc(tmp_path, body, name="DOC.md"):
+    p = tmp_path / name
+    p.write_text(body, encoding="utf-8")
+    return str(p)
+
+
+def _statuses(results):
+    return {r["claim"]: r["status"] for r in results}
+
+
+def test_a_claim_with_its_backing_still_there_passes(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: store | "
+                         "code=solus/store.py::superseded_by -->\n")
+    res = list(DT.check([doc]))
+    assert _statuses(res) == {"store": "checked"}
+
+
+def test_a_claim_whose_backing_is_gone_fails_and_says_what_went(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: store | "
+                         "code=solus/store.py::no_such_symbol_anywhere -->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed"
+    assert "no_such_symbol_anywhere" in res[0]["detail"]
+
+
+def test_a_claim_about_a_behaviour_whose_test_is_gone_fails(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: quick | "
+                         "test=tests/test_core.py::test_that_was_deleted -->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed"
+    assert "no longer exists" in res[0]["detail"]
+
+
+def test_a_config_default_that_moved_fails(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: browser | "
+                         "config=browser_enabled=True -->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed"
+    assert "defaults to False" in res[0]["detail"]
+
+
+def test_a_row_built_and_off_without_saying_so_fails(tmp_path):
+    body = ("| 1 | Browser automation | browser.py, 14 tools | other | "
+            "Solus ahead | 3 | none | C |\n"
+            "<!--claim: row_1 | row=1 | config=browser_enabled -->\n")
+    doc = _doc(tmp_path, body, name="COMPARISON.md")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed"
+    assert "off" in res[0]["detail"]
+
+
+def test_a_row_built_and_off_that_says_so_passes(tmp_path):
+    body = ("| 1 | Browser automation | browser.py, 14 tools, off by default "
+            "until the owner turns it on | other | Solus ahead | 3 | none | C |\n"
+            "<!--claim: row_1 | row=1 | config=browser_enabled -->\n")
+    doc = _doc(tmp_path, body, name="COMPARISON.md")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "checked"
+
+
+def test_a_row_that_is_not_built_is_not_asked_to_say_off(tmp_path):
+    body = ("| 1 | Browser automation | None | other | other ahead | 3 | "
+            "build it | C |\n"
+            "<!--claim: row_1 | row=1 | config=browser_enabled -->\n")
+    doc = _doc(tmp_path, body, name="COMPARISON.md")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "checked"
+
+
+def test_unverified_is_counted_and_never_a_pass(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: wa | unverified=no adapter to "
+                         "look for -->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "unverified"
+    assert "could not be backed" in DT.report(res)
+
+
+def test_a_marker_that_names_nothing_checkable_fails(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: vague -->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed"
+    assert "names nothing" in res[0]["detail"]
+
+
+def test_a_made_up_marker_kind_fails(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: x | vibes=good -->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed"
+    assert "unknown marker kind" in res[0]["detail"]
+
+
+def test_the_real_docs_pass_today():
+    res = list(DT.check())
+    bad = [r for r in res if r["status"] == "failed"]
+    assert not bad, bad
+    assert len(res) >= 20
+    assert all(r["doc"] in DT.DOCS for r in res)

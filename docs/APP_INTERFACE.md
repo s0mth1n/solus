@@ -426,6 +426,21 @@ failure that is already on the tree you started from, with the reason.
 `--only NAME`, `--list`, `--json FILE`, `--timeout S`, `--verbose` (the app's
 trace lines).
 
+`scripts/docs-check.sh` (or `python3 scripts/docs_truth.py`, from `backend/`)
+checks the docs against the tree. A claim in README.md, COMPARISON.md,
+DESIGN.md or PROGRESS.md that names a behaviour carries an HTML-comment marker
+on its line tying it to the thing that makes it true:
+`<!--claim: name | code=solus/agent.py::_worker_run -->`,
+`test=tests/test_core.py::test_x`, `file=deploy/install.sh`,
+`config=browser_enabled=False`, or `unverified=<why nothing can check it>`.
+It fails, naming the doc and line, when a marked claim has lost its backing,
+when the behaviour a test marker names is gone, when a marker cannot be
+parsed, and when a COMPARISON.md row says a feature is built while its config
+key defaults to off and the row does not say so. Unbacked claims print as
+UNVERIFIED and are counted, never passed. Add a marker when you write a
+claim, and fix the claim rather than marking it verified when it does not
+hold. No network, under a second.
+
 ## Telegram onboarding
 
 All calls need the app token. A pairing lives ten minutes.
