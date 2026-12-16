@@ -1712,6 +1712,8 @@ class Solus:
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
          "Restore a memory page from history", False),
         ("/audit", "/audit", "Audit log", False),
+        ("/prune-report", "/prune-report",
+         "What the last retention pass kept, and why", False),
         ("/deliveries", "/deliveries", "What was sent, pending or failed",
          True),
         ("/style", "/style", "Reload the voice file", False),
@@ -13658,6 +13660,33 @@ class Solus:
                     mark = "" if r["ok"] else " (failed)"
                     lines.append(f"{t} {r['actor']}: {r['action']}{mark}")
                 await self._say("Recent actions:\n" + "\n".join(lines))
+            return True
+        if cmd == "/prune-report":
+            raw = self.store.kv_get("last_prune_report")
+            if not raw:
+                await self._say("Retention has not run yet, so there is "
+                                "nothing to report.")
+                return True
+            try:
+                rep = json.loads(raw) if isinstance(raw, str) else dict(raw)
+            except (TypeError, ValueError):
+                await self._say("The last retention report could not be read.")
+                return True
+            kept_src = int(rep.get("kept_current_fact_sources") or 0)
+            kept_msg = int(rep.get("kept_uncheckpointed_messages") or 0)
+            gone = int(rep.get("messages") or 0)
+            parts = []
+            if kept_src:
+                parts.append(f"{kept_src} current or pinned fact-source "
+                             f"row{'s' if kept_src != 1 else ''}")
+            if kept_msg:
+                parts.append(f"{kept_msg} live message"
+                             f"{'s' if kept_msg != 1 else ''} with no summary "
+                             f"covering {'them' if kept_msg != 1 else 'it'}")
+            kept = (" and ".join(parts)) if parts else "nothing that was protected"
+            await self._say(f"Last retention pass kept {kept} and removed "
+                            f"{gone} eligible old message"
+                            f"{'s' if gone != 1 else ''}.")
             return True
         if cmd == "/pair":
             code = text[len("/pair"):].strip()

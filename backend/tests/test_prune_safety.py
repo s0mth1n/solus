@@ -105,3 +105,64 @@ def test_prune_keeps_uncheckpointed_messages_but_ages_out_legacy_archives(tmp_pa
                              ).fetchone()[0] == 0
     finally:
         srv.stop()
+
+
+def test_the_report_counts_the_rows_that_actually_survived(tmp_path):
+    """The rule: the retention report names what it kept and why, and its
+    numbers are the rows that are still there - not a constant, and not a
+    count that can disagree with the store. A survivor with no reason in the
+    report would be worse than no report, so both reasons are asserted
+    against the surviving rows themselves."""
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_core import make_app, run
+
+    app, srv = make_app(tmp_path, [])
+    try:
+        st = app.store
+        old = time.time() - 400 * 86400
+
+        st.add_message("chat", "user", "ZXQ_REPORT_FACT_SOURCE_551")
+        src_id = int(st.db.execute(
+            "SELECT MAX(id) FROM messages WHERE session='chat'").fetchone()[0])
+        st.db.execute("UPDATE messages SET ts=? WHERE id=?", (old, src_id))
+        st.remember("fact", "ZXQ_REPORT_FACT_SOURCE_551", trust="owner",
+                    source_message_id=src_id)
+
+        # covered by the summary and no fact needs it: the one row that goes
+        st.add_message("chat", "user", "ZXQ_REPORT_DELETED_662")
+        gone_id = int(st.db.execute(
+            "SELECT MAX(id) FROM messages WHERE session='chat'").fetchone()[0])
+        st.db.execute("UPDATE messages SET ts=? WHERE id=?", (old, gone_id))
+
+        # past the summary's high-water mark, so nothing has summarised it:
+        # kept because it may be the only copy of what was said
+        st.add_message("chat", "user", "ZXQ_REPORT_UNCOVERED_773")
+        uncovered_id = int(st.db.execute(
+            "SELECT MAX(id) FROM messages WHERE session='chat'").fetchone()[0])
+        st.db.execute("UPDATE messages SET ts=? WHERE id=?", (old, uncovered_id))
+        st.db.commit()
+        st.chat_summary_set("Old chat summary.", gone_id)
+
+        result = st.prune(days=365)
+
+        live_ids = {int(r[0]) for r in st.db.execute(
+            "SELECT id FROM messages WHERE session='chat'")}
+        assert src_id in live_ids and uncovered_id in live_ids
+        assert gone_id not in live_ids
+
+        surviving_fact_sources = {int(r[0]) for r in st.db.execute(
+            "SELECT source_message_id FROM memory WHERE source_message_id "
+            "IS NOT NULL AND (superseded_by IS NULL OR pinned=1)")}
+        assert result["kept_current_fact_sources"] == len(
+            surviving_fact_sources & live_ids)
+        assert result["kept_uncheckpointed_messages"] == 1
+        assert result["messages"] == 1
+
+        run(app._command("/prune-report", {}))
+        rendered = repr(app.tg.sent)
+        assert "kept" in rendered.lower()
+        assert "fact-source" in rendered
+        assert "no summary" in rendered
+        assert "removed 1 eligible old message" in rendered
+    finally:
+        srv.stop()
