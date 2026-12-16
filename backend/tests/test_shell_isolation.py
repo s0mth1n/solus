@@ -253,3 +253,30 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
             assert "PermissionError" in st["reason"], st
     finally:
         os.chmod(noperm, 0o600)
+
+
+def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
+                                                                  monkeypatch):
+    """The deployed unit passes the config as argv[0] with the working
+    directory elsewhere, and nothing set SOLUS_CONFIG. So the gate looked for
+    ./config.yaml, found nothing, and read that as "no config": a file saying
+    shell_sandbox_required: true never reached it. Pinned at the seam the app
+    uses, with the file in another directory and SOLUS_CONFIG unset."""
+    import os as _os
+
+    from solus import __main__ as entry
+    monkeypatch.delenv("SOLUS_CONFIG", raising=False)
+    elsewhere = tmp_path / "etc"
+    elsewhere.mkdir()
+    cfg = elsewhere / "config.yaml"
+    cfg.write_text("limits:\n  shell_sandbox_required: true\n")
+    work = tmp_path / "opt" / "solus" / "backend"
+    work.mkdir(parents=True)
+    monkeypatch.chdir(work)
+    assert not _os.path.exists("config.yaml"), "the working dir has no config"
+    assert shellrun.require_sandbox_state()["state"] == "not_required"
+
+    assert entry._pin_config_env(str(cfg)) == str(cfg)
+    assert _os.environ["SOLUS_CONFIG"] == str(cfg)
+    assert shellrun.require_sandbox_state()["state"] == "required"
+    assert shellrun.require_sandbox() is True
