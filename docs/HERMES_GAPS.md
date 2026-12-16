@@ -16,7 +16,7 @@ specs, store tables and command handlers, not a line-by-line audit.
 | Area | Hermes | Solus core | Rating |
 | --- | --- | --- | --- |
 | Skills | Skills hub, agentskills.io format, self-created and self-improved skills | Bundled `skills/*.md`, catalog, `skill_read`, `skill_save` (scrubbed, untrusted on read, 40 cap) | PARTIAL: no edit/improve, no install/import, no enable/disable |
-| Cron | Cron with delivery to any platform, completion notices, blueprints | `cron.py` 5-field matcher, `schedule_task` (in/every/daily), `/schedules`, `/unschedule`, reminders, watches, heartbeat | PARTIAL: no pause/edit, no per-job delivery target, no run history |
+| Cron | Cron with delivery to any platform, completion notices, blueprints | `cron.py` 5-field matcher, `schedule_task` (in/every/daily), `/schedules`, `/unschedule`, reminders, watches, heartbeat | PARTIAL: pause/resume by id and a run history exist (`manage_schedule`, `/runs <id>`); no edit of a job's time or words by id, no per-job delivery target |
 | Memory | Curated memory, nudges, FTS5 recall with summaries, user modeling, providers | `memory` table with kinds and tentative status, FTS recall, `memory_update`, dream pass, daily notes | HAS (no pluggable providers, no user-model layer) |
 | Sessions | Many sessions, branch tree, compress, search | One chat, `/new`, `history_search`, `history_archive`, context compression on a branch (`feat/context-compression`) | PARTIAL: no list/resume/branch |
 | Channels | 20+ platforms from one gateway | Telegram plus the app socket | PARTIAL: one real channel |
@@ -39,8 +39,9 @@ specs, store tables and command handlers, not a line-by-line audit.
 1. **Session list, resume, branch.** (M) Biggest gap for the History screen:
    `docs/APP_INTERFACE.md` has one chat and no list-conversations endpoint.
    Needs `sessions` table, `/v1/sessions` list/get/resume, archive on `/new`.
-2. **Cron management.** (S-M) Pause/resume/edit, per-job delivery target,
-   last-run status and history, expose over the app API. Core matcher exists.
+2. **Cron management.** (S-M) Edit by id, per-job delivery target, and the
+   pause/resume and run history over the app API. Pause/resume by id
+   (`manage_schedule`) and the run history (`/runs <id>`) exist already.
 3. **Skill improvement loop and management.** (M) Patch a skill after use,
    enable/disable, import from a URL (untrusted, scrubbed), list over app API.
 4. **Generic MCP client.** (M) Config-driven servers over HTTP/stdio, tool
