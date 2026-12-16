@@ -931,6 +931,14 @@ VISION_ANSWER_S = 20.0
 # the gap between them.
 
 
+class PollStalled(RuntimeError):
+    """The long poll completed no round-trip for POLL_STALL_S.
+
+    Raised from the poll loop so the supervisor's existing ladder counts it
+    like any other death: backoff, a line to him, and a give-up after
+    POLL_MAX_FAILS rather than an infinite silent retry."""
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -4021,6 +4029,18 @@ class Solus:
     POLL_MAX_FAILS = 5
     #: the wait before each restart, in seconds
     POLL_BACKOFF = (5, 15, 45, 120, 300)
+    #: no completed getUpdates round-trip for this long is a wedged poll.
+    #: Telegram answers a long poll inside ~30s (we ask for timeout=30) and
+    #: the client's read timeout is 45s, so a healthy poller completes a
+    #: round-trip well inside this window; 150s is a little over three times
+    #: the worst case, which leaves room for a slow network without waiting
+    #: minutes to notice a socket that will never answer.
+    #: Ported from hermes-agent, commit a6a2820ad (PR #93185), whose
+    #: _POLLING_STALL_TIMEOUT = 150.0 is justified the same way: their long
+    #: poll can wedge without ever raising, so updater.running stays true and
+    #: getMe stays healthy while nothing completes, and only the stamp of the
+    #: last successful round-trip sees it.
+    POLL_STALL_S = 150.0
 
     async def _poll_loop(self) -> None:
         """One channel's inbound loop. A failure is not swallowed here: it
@@ -4034,10 +4054,18 @@ class Solus:
             except asyncio.CancelledError:
                 self._poll_task.cancel()        # we were cancelled: leave
                 raise
+            if getattr(self, "_poll_stall_fired", False):
+                # the watchdog cancelled this poll because no round-trip had
+                # completed in POLL_STALL_S: hand it to the supervisor's own
+                # ladder instead of re-polling in silence
+                raise PollStalled(
+                    "no getUpdates round-trip for "
+                    f"{time.monotonic() - self._poll_last_ok_mono:.0f}s")
             if self._poll_task.cancelled():
                 continue                # the client was swapped: poll anew
             items = self._poll_task.result()
             self.__dict__["_poll_last_ok"] = time.time()
+            self._poll_last_ok_mono = time.monotonic()   # the stall stamp
             self._beat("poll")
             if self.store.kv_get("poll_down"):
                 # it came back: said once, and the flag cleared so a later
@@ -4057,6 +4085,45 @@ class Solus:
             except AttributeError:          # a client without offsets
                 pass
 
+    def _check_poll_stall(self) -> None:
+        """No completed getUpdates round-trip for POLL_STALL_S: the poll is
+        wedged on a socket that will never answer.
+
+        Pure local state, no Bot API call, so a healthy getMe or an empty
+        server-side queue cannot hide it and it costs nothing on the pulse
+        that calls it. A long poll can die mid-read without raising, which
+        leaves the loop, the heartbeat and the health line all looking fine
+        while nothing arrives. Ported from hermes-agent a6a2820ad.
+        """
+        if self._stopping or getattr(self, "tg", None) is None:
+            return
+        if self.store.kv_get("poll_stopped"):
+            return                      # the ladder gave up: do not loop
+        if getattr(self, "_poll_stall_fired", False):
+            return                      # a recovery is already in flight
+        now = time.monotonic()
+        last = float(self.__dict__.get("_poll_last_ok_mono", 0) or 0)
+        started = float(self.__dict__.get("_poll_gen_started", 0) or 0)
+        if last:
+            stalled = now - last
+        elif started:
+            stalled = now - started     # nothing has completed in this one
+        else:
+            return
+        if stalled <= self.POLL_STALL_S:
+            return
+        self._poll_stall_fired = True
+        self.trace("poll_stall", stalled_s=round(stalled),
+                   limit=self.POLL_STALL_S)
+        self._say_soon("Telegram stopped answering, so I dropped that "
+                       "connection and opened a new one.")
+        task = getattr(self, "_poll_task", None)
+        try:
+            if task is not None and not task.done():
+                task.cancel()           # the wedged socket dies here
+        except Exception:               # noqa: BLE001 - never break the pulse
+            pass
+
     async def _poll_supervisor(self) -> None:
         """A channel poll loop that dies is restarted, with backoff, and he
         is told once that it died and once that it came back.
@@ -4069,6 +4136,10 @@ class Solus:
         fails = 0
         while not self._stopping:
             started = time.time()
+            # a new generation: its stall age is measured from here, so a
+            # fresh attempt is not judged by the last one's silence
+            self._poll_gen_started = time.monotonic()
+            self._poll_stall_fired = False
             try:
                 await self._poll_loop()
                 return                  # a clean stop: we are shutting down
@@ -4634,6 +4705,7 @@ class Solus:
         while not self._stopping:
             self._beat("loop_heartbeat")
             self._loop_hb = time.monotonic()
+            self._check_poll_stall()     # local state only, once a second
             self._loop_waiting("loop_heartbeat", "the next pulse, 1s out",
                                seconds=1)
             await asyncio.sleep(1)
