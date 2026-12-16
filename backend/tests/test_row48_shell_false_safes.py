@@ -124,5 +124,8 @@ def test_killing_every_process_is_carded(command):
     "kill 1234",
     "cd docs && rm -rf build",
 ])
-def test_a_cd_into_a_subfolder_of_his_space_stays_quiet(command):
+def test_work_inside_his_own_space_is_not_carded(command):
+    # the safe table, not only the cd cases: a name that mentions one shape
+    # while the list holds ls, git status and kill 1234 is a trap for the
+    # next reader, and this file is read by whoever edits the classifier
     assert tier(command) in (risk.LOW, risk.MEDIUM), command
