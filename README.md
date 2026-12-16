@@ -10,7 +10,6 @@ Runs always-on on a headless Linux VPS (1 core / 2 GB design envelope).
 Deploy is one command: `deploy/install.sh`, documented in **DEPLOY.md**. <!--claim: one_command_deploy | file=deploy/install.sh | file=DEPLOY.md -->
 Free model providers only (NVIDIA NIM, OpenRouter free tiers), zero cost,
 everything configurable in config.yaml.
->>>>>>> solus/docs-gate
 
 ## What it costs
 
