@@ -36,6 +36,10 @@ net:
 # only on those hosts, and scrubbed from every reply.
 services:
   app_api: true                 # the phone app talks to Solus on loopback
+  # mcp_config: mcp.json        # MCP servers, default <data>/mcp.json.
+  #   Copy mcp.example.json there to get the weather tools (open-meteo).
+  #   Each stdio server is a node process: about 43 MB RSS for one.
+  #   mcp.json has to be approved before its tools appear (see doctor).
 
 # One-time links the owner can open on his phone (approval + secret entry).
 # Empty means in-chat answers only. Set it to the https origin that reaches
