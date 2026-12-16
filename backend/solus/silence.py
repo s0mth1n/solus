@@ -164,11 +164,6 @@ def _o(why: str) -> dict:
 REGISTRY = {
     # ---- the widened walk (main 12-16): bare status writes and the two
     # raises the five-mechanism pass could not judge -----------------------
-    "agent.py:__init__:bare_status:1": _c(
-        "the boot sweep parks rows a crash left running, and _boot_recovery "
-        "is what announces them: it names each interrupted ask to him in one "
-        "line with a retry offer. The sweep deliberately writes 'interrupted' "
-        "rather than 'failed' so that recovery still sees the row (Q-17)"),
     "store.py:tasks_interrupted:bare_status:1": _c(
         "_boot_recovery and _recover_rows call it, and both speak: the ask is "
         "named to him with a retry offer, or the task row is delivered with "

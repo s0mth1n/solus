@@ -6614,7 +6614,14 @@ class Solus:
                 # UPDATE here left a failed row that nothing spoke for, and
                 # the audit could not see it because it walked five
                 # mechanisms and this was none of them.
-                self.store.task_finish(tid, "failed", out, files)
+                # keep_checkpoint: the row ends through the funnel so a
+                # finished task is recorded one way, but this failure is
+                # retryable - the worker's claim was unbacked, not its work -
+                # and task_reopen resumes from the checkpoint. The bare UPDATE
+                # this replaced left the checkpoint in place by accident; now
+                # it is kept on purpose (main 12-16).
+                self.store.task_finish(tid, "failed", out, files,
+                                       keep_checkpoint=True)
             else:
                 self.store.db.execute(
                     "UPDATE tasks SET result=? WHERE id=?", (out, tid))
