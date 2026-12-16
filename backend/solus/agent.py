@@ -26637,7 +26637,7 @@ def _keep_guard_line(text: str, cap: int) -> str:
     if room <= 0:
         # the guard line alone fills the cap: staying under it wins, but it
         # must not end mid-token with no sign that it did
-        mark = GUARD_CUT_MARK
+        mark = " " + GUARD_CUT_MARK
         return g[:max(0, cap - len(mark))] + mark
     return _cap_summary(body, room) + "\n" + g
 
@@ -26646,7 +26646,12 @@ def _digest_rows(prev: str, rows: list, cap: int = SUMMARY_CAP) -> str:
     """Deterministic fallback: the old summary's tail plus short lines
     from the owner's messages. Lines that state a fact or preference
     (remember, my, I am, always...) are kept first, then the newest of the
-    rest, all in order, within the cap."""
+    rest, all in order, within the cap.
+
+    The previous summary's tail opens mid-word when it is a slice of longer
+    text, so the opening is trimmed forward to a word boundary. The opening
+    is what gives way: the tail is the newest part and is never the part
+    trimmed."""
     lines = []
     for r in rows:
         c = r["content"] if isinstance(r["content"], str) else ""
@@ -26655,8 +26660,14 @@ def _digest_rows(prev: str, rows: list, cap: int = SUMMARY_CAP) -> str:
             lines.append((len(lines), line, bool(_KEEP_CUE.search(c))))
     # the head is bounded by the cap too: at cap 600 a fixed 1200-char head
     # made budget negative, so no line was ever chosen and the digest came
-    # back as the previous summary's tail alone (gate, 12-16)
+    # back as the previous summary's tail alone (gate, 12-16). It is a tail
+    # slice, so it opens mid-word unless the opening is moved forward to a
+    # word boundary - the OPENING is trimmed, never the tail.
     head = prev[-min(1200, max(0, cap // 2)):] if prev else ""
+    if head and len(head) < len(prev or ""):
+        cut = head.find(" ")
+        if 0 <= cut < len(head) // 2:
+            head = head[cut + 1:]
     budget = cap - len(head) - 1
     chosen, used = set(), 0
     for idx, line, prio in reversed(lines):
