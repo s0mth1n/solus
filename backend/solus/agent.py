@@ -2365,6 +2365,12 @@ class Solus:
         origin = self.store.task_origin(tid)
         if origin:
             self._task_msg[tid] = origin    # the retry answers the same message
+            # a retry says it is running again before the worker's first
+            # step. Its first start already sent the one ack, so this line
+            # is taken by the worker itself, where the order is by
+            # construction: the app's retry button used to restart a task
+            # in silence and the first thing he heard was the result
+            self.__dict__.setdefault("_retry_ack", {})[tid] = origin
         self._start_worker(tid, r["title"], brief)
         self.trace("subagent_retry", id=tid)
         self._emit_app("task_status", id=tid, status="running")
@@ -4975,7 +4981,10 @@ class Solus:
         if cron:
             kind = f"cron {cron}"
         else:
-            kind = f"every {every // 60} min" if every else "once"
+            # a sub-minute interval is not "every 0 min"
+            kind = ("once" if not every else
+                    f"every {every // 60} min" if every >= 60 else
+                    f"every {int(every)}s")
         moved = ""
         if replaced:
             old_local = _tz_dt(replaced[0]["next_due"],
@@ -18741,6 +18750,19 @@ class Solus:
             briefs.append(gbrief)
         self.store.db.commit()
         self.store.kv_set(f"group:{gid}", json.dumps(ids))
+        # one line for the whole group, before the first sibling starts.
+        # A group delegation used to begin with nothing but a reaction, so
+        # the first thing he saw was a tool step or the result itself, and
+        # it was the one delegate path that never said the work had started
+        if mid:
+            await self._ack_task(ids[0], mid, goal)
+            for tid in ids[1:]:
+                # that one line covers every sibling: the rest are marked
+                # told so no sibling sends a second line of its own
+                try:
+                    self.store.task_mark_acked(tid)
+                except Exception:      # noqa: BLE001 - an ack is best-effort
+                    pass
         for tid, (title, _, _), gbrief in zip(ids, members, briefs):
             self._start_worker(tid, title, gbrief)
         if mid:
@@ -18973,6 +18995,19 @@ class Solus:
                       timeout: float | None = None) -> None:
         cap = self.cfg.worker_timeout if timeout is None else max(
             1.0, min(self.cfg.worker_timeout, float(timeout)))
+        # a retried task is told apart here, at the very top of the worker,
+        # so the line goes out before any model call or tool call of the new
+        # run: nothing else on this path runs earlier
+        _retry = self.__dict__.get("_retry_ack", {}).pop(task_id, None)
+        if _retry is not None:
+            try:
+                line = _retry_line(title, title)
+                await self._say(line, reply_to=_retry)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                self.trace("retry_ack", id=task_id)
+            except Exception as e:     # noqa: BLE001 - the work still runs
+                self.trace("retry_ack_failed", id=task_id,
+                           err=type(e).__name__)
         from . import usage as _usage
         try:
             row = self.store.db.execute(
@@ -19047,9 +19082,10 @@ class Solus:
             for k in [k for k, v in self.pending_approvals.items()
                       if v.get("task") == task_id]:
                 self.pending_approvals.pop(k, None)
+            _how = (f"{cap / 60:.0f}-minute cap" if cap >= 60
+                    else f"{cap:.0f}-second cap")
             _r = {"task_id": task_id, "ok": False,
-                  "text": f"{title} hit the "
-                          f"{cap // 60:.0f}-minute cap and was "
+                  "text": f"{title} hit the {_how} and was "
                           "stopped. Ask me to retry with a narrower scope.",
                   "files": []}
             await self._handoff_result(_r, src="cap")
@@ -22807,6 +22843,10 @@ _SCHED_TASK = re.compile(
 
 
 def _ago(seconds: float) -> str:
+    # under a minute is not "0 min": the same rounding-to-zero that turned a
+    # one-second cap into "0-minute cap" (12-16)
+    if seconds < 60:
+        return f"{max(1, int(seconds))}s"
     m = int(seconds // 60)
     if m < 60:
         return f"{m} min"

@@ -33,6 +33,11 @@ def mk(tmp_path):
     a.started = []
     a._start_worker = lambda tid, title, brief: a.started.append(
         (tid, title, brief))
+    # the worker asks the memory guard before it starts a job and notes when
+    # one finishes; a stand-in without it crashed every worker test with
+    # AttributeError instead of exercising the cap (12-16)
+    a.memguard = SimpleNamespace(allows=lambda what: (True, ""),
+                                 note_finished=lambda what: None)
     return a
 
 
@@ -559,3 +564,14 @@ def test_flush_waits_for_an_in_flight_drain_and_keeps_order(tmp_path):
         await asyncio.sleep(0.1)             # the drain task finds nothing
         assert a.store.task_event_count(tid) == 30
     run(go())
+
+
+def test_a_short_duration_is_not_rounded_down_to_zero():
+    """The same rounding that said "0-minute cap" for a one-second cap: a
+    duration under a minute is named in seconds, never as "0 min"."""
+    from solus.agent import _ago
+    assert _ago(1) == "1s", _ago(1)
+    assert _ago(30) == "30s", _ago(30)
+    assert _ago(90) == "1 min", _ago(90)
+    assert _ago(3700) == "1 h", _ago(3700)
+    assert "0 " not in _ago(59), _ago(59)
