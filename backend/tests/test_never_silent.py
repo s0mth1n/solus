@@ -153,10 +153,17 @@ def test_a_worker_that_dies_still_tells_him(tmp_path):
         _drive(app, ASK)
         texts = _texts(app)
         assert texts[0] == ACK
+        # THE WORKER'S OWN WORDS, NOT THE TYPE (main 12-16, 7f2a4937): the
+        # class name is for the log, and a man reading "an error
+        # (RuntimeError)" is reading a crash. The exception's message is what
+        # the worker actually said, so that is what the line carries; the type
+        # stays in the trace. This test pinned the type name, which is the
+        # shape the change deliberately removed.
         assert texts[-1] == (
             '"Best llm apis and compare them" stopped before it could '
-            'answer: it stopped on an error (RuntimeError). Say retry and '
+            'answer: it stopped on an error (kaboom). Say retry and '
             "I'll run it again.")
+        assert "RuntimeError" not in texts[-1]
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
@@ -363,9 +370,13 @@ def test_a_worker_that_raises_with_no_message_never_invents_a_cause(tmp_path):
         texts = _texts(app)
         assert texts[0] == ACK
         assert "login" not in texts[-1].lower(), texts[-1]
+        # a type with nothing to say behind it gets a plain sentence, never
+        # its own name (7f2a4937): "an error (RuntimeError)" is the crash the
+        # line exists to keep off his screen, and it invents no cause either
         assert texts[-1] == (
             '"Best llm apis and compare them" stopped before it could '
-            "answer: it stopped on an error (RuntimeError). Say retry and "
-            "I'll run it again."), texts[-1]
+            "answer: it stopped on an error (it did not say why). Say retry "
+            "and I'll run it again."), texts[-1]
+        assert "RuntimeError" not in texts[-1]
     finally:
         srv.stop()
