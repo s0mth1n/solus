@@ -16058,6 +16058,32 @@ class Solus:
         return line if line.endswith("?") else line + "?"
 
     @staticmethod
+    def _card_label(label: str) -> str:
+        """The payload's label, escaped like the sentence's copy.
+
+        The head escaped its fields and the dict did not, so the approval event
+        and /v1/approval/pending carried the raw label.
+        """
+        from .carddisplay import escape_unsafe as _shown
+        return _shown(str(label or ""))
+
+    @staticmethod
+    def _card_extra(extra: dict | None) -> dict:
+        """The three fields the app shows from a card, escaped.
+
+        Same rule as the sentence: these are values being shown, not prose he
+        wrote, so they get the path rule (escape_unsafe) rather than the prose
+        one. A named function so the escaping can be driven directly - it was
+        inline in _ask_approval, where a mutation to it left every test green.
+        """
+        from .carddisplay import escape_unsafe as _shown
+        out = {}
+        for k, v in (extra or {}).items():
+            if k in ("path", "access", "host") and v:
+                out[k] = _shown(str(v)[:300])
+        return out
+
+    @staticmethod
     def _card_summary(command: str, limit: int) -> str:
         """The app's and the pending list's copy of the command, made visible
         and honest about its cut.
@@ -16157,16 +16183,17 @@ class Solus:
                                    getattr(self.cfg, "data_dir", ""))
             except Exception:                # noqa: BLE001 - a label, not state
                 label = "Task"
+        # THE PAYLOAD CARRIES THE SAME COPY THE SENTENCE DOES (main 12-16):
+        # the head escaped its fields and the dict did not, so the approval
+        # event and /v1/approval/pending carried the raw label
+        from .carddisplay import escape_unsafe as _shown_card
         card = {"id": f"ap-{task_id}", "summary": self._card_summary(command, limit),
-                "risk": (tier or "high"), "kind": kind, "label": label,
+                "risk": (tier or "high"), "kind": kind,
+                "label": self._card_label(label),
                 "choices": choices, "allow_permanent": bool(action_key),
                 "remember_why": (no_remember or ""),
                 "smart_denied": False}
-        for k, v in (extra or {}).items():
-            if k in ("path", "access", "host") and v:
-                # the app shows these as they are: same rule, same pass
-                from .carddisplay import escape_unsafe as _shown_extra
-                card[k] = _shown_extra(str(v)[:300])
+        card.update(self._card_extra(extra))
         # A one-time link answers this same card from anywhere (see
         # solus/consent.py). The card id and the exact command are bound into
         # the gate, so the link clears this action and nothing else, and it

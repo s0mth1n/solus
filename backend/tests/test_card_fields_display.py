@@ -36,3 +36,24 @@ def test_an_ordinary_field_is_shown_as_it_is():
 
 def test_a_command_card_keeps_its_plain_sentence():
     assert _sentence(label="Task", kind="command") == "Okay to run this?"
+
+
+@pytest.mark.parametrize("field", ["path", "access", "host"])
+def test_each_extra_field_the_app_shows_is_escaped(field):
+    """Driven through the helper, so a mutation that puts the raw value back
+    fails here - the escaping used to be inline in _ask_approval, where
+    nothing could see it."""
+    out = Solus._card_extra({field: "/etc/a\u202eb", "other": "/etc/a\u202eb"})
+    assert field in out, out
+    assert "\u202e" not in out[field], out
+    assert "\\u202e" in out[field], out
+    assert "other" not in out, "a field the app does not show was carried anyway"
+
+
+def test_the_payload_label_is_the_escaped_copy():
+    """The head sentence escaped the label and the payload did not, so the
+    approval event carried the raw one."""
+    out = Solus._card_label("task\u202e name")
+    assert "\u202e" not in out, out
+    assert "\\u202e" in out, out
+    assert Solus._card_label("Write to रिपोर्ट") == "Write to रिपोर्ट"
