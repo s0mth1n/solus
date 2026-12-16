@@ -32,17 +32,106 @@ _VALUE_ONLY_WRAPPERS = (
     r"|ionice(?:\s+-[cn]\s*\d+)*)\s+)*")
 _CONSUMER_PREFIX = (r"^\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*(?:env\s+)?" + _VALUE_ONLY_WRAPPERS
                     + r"(?:[A-Za-z0-9_./-]+/)?")
+# ONE TABLE, AND EVERY PATTERN BELOW IS BUILT FROM IT (main 12-17).
+#
+# This was a single name where it should have been the set of readers: only
+# `cat` counted as a data consumer, so `grep x <<'EOF'` was read as code and a
+# harmless grep with a heredoc body was refused. Every other reader had to be
+# remembered by whoever edited this file, which is the guard shape that fails
+# quietly: a name missing from an enumeration refuses a safe command and
+# nobody notices until it does.
+#
+# So a name is classified ONCE here and the patterns follow. The states are:
+#   data   - reads its stdin as text and has no option that runs a command.
+#            Safe as a heredoc OWNER and downstream of a pipe.
+#   filter - safe downstream of a pipe, NOT as an owner: one of its options
+#            runs a command (sort --compress-program, rg --pre, sed 'e',
+#            awk system()), so a body it owns must stay visible.
+#   code   - the body is code for it (python, osascript); masked only for
+#            UX-grade scanners, never for a security scan.
+#   shell  - executes the body; never a consumer.
+CONSUMER_STATES = {
+    "cat": "data", "grep": "data", "egrep": "data", "fgrep": "data",
+    "head": "data", "tail": "data", "uniq": "data", "wc": "data",
+    "cut": "data", "tr": "data", "column": "data", "jq": "data",
+    "nl": "data", "tac": "data", "rev": "data", "fold": "data",
+    "od": "data", "xxd": "data", "strings": "data", "base64": "data",
+    "sort": "filter", "rg": "filter", "less": "filter", "more": "filter",
+    "sed": "filter", "awk": "filter",
+    "python": "code", "python3": "code", "osascript": "code",
+    "bash": "shell", "sh": "shell", "zsh": "shell", "dash": "shell",
+    "ksh": "shell", "fish": "shell",
+}
+
+# A NAME HERE CANNOT BE "data": one of its own options runs a command, so
+# listing it as a reader is a silent hole in a guard. This fails at import
+# rather than at review.
+_NEVER_DATA = frozenset({
+    "sort", "rg", "less", "more", "sed", "awk", "perl", "find", "xargs",
+    "tee", "env", "python", "python3", "osascript", "bash", "sh", "zsh",
+    "dash", "ksh", "fish", "eval", "exec", "source",
+})
+
+_STATES = ("data", "filter", "code", "shell")
+DATA_READERS = tuple(n for n, st in CONSUMER_STATES.items() if st == "data")
+PIPE_FILTERS = tuple(n for n, st in CONSUMER_STATES.items()
+                     if st in ("data", "filter"))
+
+
+def _alt(names) -> str:
+    """An alternation of bare command names, longest first so a name that is
+    a prefix of another can never win the match."""
+    return "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+
+
 _INERT_HEREDOC_CONSUMER_RE = re.compile(
-    _CONSUMER_PREFIX + r"(?:python(?:3(?:\.\d+)*)?|osascript|cat)(?=\s|$)", re.IGNORECASE)
-_STRICT_INERT_HEREDOC_CONSUMER_RE = re.compile(_CONSUMER_PREFIX + r"cat(?=\s|$)", re.IGNORECASE)
+    _CONSUMER_PREFIX + r"(?:python(?:3(?:\.\d+)*)?|osascript|"
+    + _alt(DATA_READERS) + r")(?=\s|$)", re.IGNORECASE)
+_STRICT_INERT_HEREDOC_CONSUMER_RE = re.compile(
+    _CONSUMER_PREFIX + r"(?:" + _alt(DATA_READERS) + r")(?=\s|$)",
+    re.IGNORECASE)
+
+
+def audit_consumers() -> None:
+    """The table and the patterns must agree, or the module refuses to load.
+
+    It catches the edit this guard is for: a name put into a pattern by hand
+    (the old shape), a state that is not one of the four, and a reader whose
+    own flags run a command. It cannot catch a reader nobody listed at all -
+    nothing can - so the tests carry a reference list of readers instead."""
+    for name, state in CONSUMER_STATES.items():
+        if state not in _STATES:
+            raise RuntimeError(
+                f"shellheredoc: {name!r} has state {state!r}, not one of "
+                f"{_STATES}")
+        if state == "data" and name in _NEVER_DATA:
+            raise RuntimeError(
+                f"shellheredoc: {name!r} is listed as a data consumer, but "
+                "one of its options runs a command")
+        if state == "data" and not _DATA_HEREDOC_CONSUMER_RE.match(name + " x"):
+            raise RuntimeError(
+                f"shellheredoc: {name!r} is a data reader and the pattern "
+                "does not match it")
+        if state in ("data", "filter") and not _PIPE_FILTER_RE.match(name + " x"):
+            raise RuntimeError(
+                f"shellheredoc: {name!r} is a pipe filter and the pattern "
+                "does not match it")
+        if state == "shell" and _DATA_HEREDOC_CONSUMER_RE.match(name + " x"):
+            raise RuntimeError(
+                f"shellheredoc: {name!r} executes its body and the data "
+                "pattern matches it")
 # Commands a heredoc owner's stdout may be piped into without the body reaching a shell: they
 # print or count text and have no option that runs a command. Anything else downstream (``| bash``,
 # ``| xargs sh``, ``| tee run.sh``) keeps the body visible; so do ``sort --compress-program=sh``,
 # ``rg --pre CMD`` and the ``!cmd`` escapes of ``less``/``more``, which is why those are not listed.
 # Bare names only: a path-qualified ``./grep`` is whatever that file is.
-_PIPE_FILTER_RE = re.compile(r"^\s*(?:grep|egrep|fgrep|head|tail|uniq|wc|cut|tr|column|jq|cat)(?=\s|$)")
-# The subset whose body is pure data (written out, never interpreted): `cat` only.
+_PIPE_FILTER_RE = re.compile(r"^\s*(?:" + _alt(PIPE_FILTERS) + r")(?=\s|$)")
+# The subset whose body is pure data (written out, never interpreted): every
+# reader in DATA_READERS.
 _DATA_HEREDOC_CONSUMER_RE = _STRICT_INERT_HEREDOC_CONSUMER_RE
+
+# THE MODULE REFUSES TO LOAD WITH A TABLE THAT DISAGREES WITH ITS PATTERNS.
+audit_consumers()
 
 
 def _span_end(command: str, cursor: int, closer: str) -> int:
