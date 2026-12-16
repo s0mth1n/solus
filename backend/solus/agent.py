@@ -3160,9 +3160,17 @@ class Solus:
 
     def _cron_control(self, action: str) -> dict:
         """Manage scheduled jobs from the app: list, create, pause,
-        resume, delete, mark. Paused jobs never fire; resume pushes an
-        overdue recurring job forward so unpausing never fires a stale
-        run. App calls are the owner, so jobs made here run full tools."""
+        resume, delete, mark. Paused jobs never fire.
+
+        RESUME PUTS BACK THE SAME FIRE (owner call 12-16), here as in chat:
+        next_due is never rewritten, so a job paused across its own fire
+        time comes back with that fire still due and the scheduler treats
+        it like any other passed slot - late inside the catch-up grace,
+        skipped with one line past it. This docstring used to say resume
+        "pushes an overdue recurring job forward", which was never what the
+        store did; the comment sent the next reader to the wrong rule.
+
+        App calls are the owner, so jobs made here run full tools."""
         verb, _, arg = action.partition(":")
         if verb == "cron":
             return {"jobs": [self._cron_row(r)
@@ -6409,6 +6417,12 @@ class Solus:
 
     def _schedule_check(self, text: str, parsed) -> str | None:
         """Creation limits shared by chat and the app API."""
+        if not str(text or "").strip():
+            # a job with nothing to do fires, spends a model call on an
+            # empty brief and answers nothing. The app is a plain JSON
+            # endpoint, so this was one request away (12-17)
+            return ("a job needs something to do: text is empty. Say what "
+                    "it should do when it fires.")
         if len(text) > 300:
             return "schedule text is capped at 300 characters"
         every, due, cron = parsed
