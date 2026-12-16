@@ -8549,13 +8549,13 @@ class Solus:
         # that never happened, and "so it never went through" told him the
         # second when it might be the first.
         if len(fresh) == 1:
-            line = ("One thing did not finish: it was waiting for your tap "
-                    "before the restart and nothing says it went through, so "
-                    "I can't tell whether it did.")
+            line = ("One thing has no ending recorded: it was waiting for "
+                    "your tap before the restart, so I can't tell whether it "
+                    "went through.")
         else:
-            line = (f"{len(fresh)} things did not finish: they were waiting "
-                    "for your tap before the restart and nothing says they "
-                    "went through, so I can't tell whether they did.")
+            line = (f"{len(fresh)} things have no ending recorded: they were "
+                    "waiting for your tap before the restart, so I can't tell "
+                    "whether they went through.")
         # SAY FIRST, THEN MARK (12-17): marking inside the loop meant a death
         # between the mark and the line left the next boot silent about an
         # orphan it had already recorded as said - the same silent loss this
