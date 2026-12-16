@@ -71,3 +71,25 @@ def test_a_numbered_set_is_not_a_replacement():
     assert len(served) == 1, served
     assert "parser" in served[0], served
     assert "this replaced the other value" not in served[0], served
+
+
+# ---- the same rule for a value with no digit in it ----------------------
+
+def test_a_question_that_names_a_replaced_word_value_is_told_so():
+    """The rule is about values, not about numbers: a code he changed to a
+    word is the same case. "alpha" appears in the row he replaced and in no
+    other, so the search reaches the retired row and the pair never meets."""
+    st = _store()
+    _write(st, "the gate code is alpha", "the gate code is beta")
+    served = st.recall("alpha", now=1e9)
+    assert len(served) == 1, served
+    assert "beta" in served[0], served
+    assert "this replaced the other value" in served[0], served
+
+
+def test_the_answer_surface_says_it_for_a_word_value_too():
+    st = _store()
+    _write(st, "the gate code is alpha", "the gate code is beta")
+    said = " ".join(st.recall_answer("alpha", now=1e9))
+    assert "beta" in said, said
+    assert "this replaced the other value" in said, said
