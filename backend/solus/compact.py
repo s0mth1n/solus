@@ -11,7 +11,12 @@ import json
 import re
 
 TRIGGER_FRAC = 0.70      # compact when the transcript passes this share
-TAIL_FRAC = 0.30         # the recent tail keeps up to this share, verbatim
+TAIL_FRAC = 0.20         # the recent tail keeps up to this share, verbatim
+# The tail share is a hard share of the window, not a floor in tokens. A
+# token floor for the tail is what the peer had to unwind: 10k of floor is
+# the whole request on an 8k window, so every pass summarised six rows and
+# reclaimed nothing (hermes context_compressor TAIL_MAX_CONTEXT_FRACTION =
+# 0.20, LEAN_TAIL_FLOOR/CAP 10k/25k clamped by it).
 
 PROMPT = (
     "You are compacting a work log so the worker can continue with a small "
@@ -45,11 +50,17 @@ def needs_compaction(msgs: list, window: int) -> bool:
 
 
 def split(msgs: list, window: int):
-    """(head, middle, tail): head = system + brief; tail = the newest
+    """(head, middle, tail): head = the system prompt AND the task (the
+    first user turn), which a worker must never lose; tail = the newest
     messages within TAIL_FRAC of the window, never starting on a tool
     result (its call stays with it)."""
-    head = msgs[:2]
-    rest = msgs[2:]
+    head_end = 1 if msgs and msgs[0].get("role") == "system" else 0
+    for i in range(head_end, len(msgs)):
+        if msgs[i].get("role") == "user":
+            head_end = i + 1
+            break
+    head = msgs[:head_end]
+    rest = msgs[head_end:]
     budget = int(window * TAIL_FRAC)
     used, cut = 0, len(rest)
     for i in range(len(rest) - 1, -1, -1):
