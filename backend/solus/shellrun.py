@@ -458,6 +458,53 @@ def allow_traverse(path: str) -> None:
         pass
 
 
+def folder_roots() -> tuple:
+    """Every absolute path this app's folder can be at, in one place.
+
+    A guard that carries its own copy of this list is how the storage check
+    missed /storage/emulated/0/Solus on a box that is not his phone (main
+    12-17): the list it had was the host default, so an ask naming his device
+    folder matched nothing and fell through to whatever lane came next. One
+    function, and every guard asks it.
+    """
+    return (workspace_root(), WORKSPACE_DEFAULT_ANDROID,
+            WORKSPACE_DEFAULT_HOST, WORKSPACE_MOUNT)
+
+
+_DEVICE_FAMILY = re.compile(
+    r"(?i)^/(?:sdcard|storage/emulated/\d+|storage/self/primary)(?:/|$)")
+
+
+def is_folder_path(path: str) -> bool:
+    """Whether a path he named is his Solus folder, by shape rather than list.
+
+    The roots are four absolute paths and a platform can add a fifth - which
+    is how the storage guard missed /storage/emulated/0/Solus off the phone
+    (main 12-17). This recognises the family instead: anything under
+    /sdcard, /storage/emulated/<user> or /storage/self/primary that carries
+    the folder's own name is his folder, with no tuple to edit. A path in
+    that family without the name (his camera roll, a download) is not, so the
+    guard does not answer for files that are not the folder.
+    """
+    p = str(path or "")
+    if not _DEVICE_FAMILY.match(p):
+        return False
+    segs = [seg.lower() for seg in p.split("/") if seg]
+    return any(n.lower() in segs for n in folder_names() if n)
+
+
+def folder_names() -> tuple:
+    """The folder's own name, for a path that is under none of the roots.
+
+    The roots are absolute paths and a platform can move the folder (an SD
+    card, a different Android layout) without this code changing. The name
+    does not move: a path that carries the folder's name is treated as his
+    folder and refused rather than touched, which is the safe direction when
+    the question is whether to delete something of his.
+    """
+    return (os.path.basename(WORKSPACE_DEFAULT_ANDROID),)
+
+
 def workspace_root() -> str:
     """Where his folder is. A setting, defaulted by platform."""
     default = (WORKSPACE_DEFAULT_ANDROID if _is_android()
