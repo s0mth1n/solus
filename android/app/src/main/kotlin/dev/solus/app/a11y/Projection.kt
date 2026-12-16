@@ -181,28 +181,15 @@ object Projection {
         val live = state == ProjectionPlan.GRANTED && displayId > 0
         val canInject = c.checkSelfPermission("android.permission.INJECT_EVENTS") ==
             PackageManager.PERMISSION_GRANTED
-        val why = ProjectionPlan.tapRefusal(live, canInject)
-        if (why.isNotEmpty()) return why
-        return try {
-            val im = c.getSystemService(Context.INPUT_SERVICE)
-                as android.hardware.input.InputManager
-            val now = android.os.SystemClock.uptimeMillis()
-            val down = android.view.MotionEvent.obtain(
-                now, now, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
-            val up = android.view.MotionEvent.obtain(
-                now, now + 40, android.view.MotionEvent.ACTION_UP, x, y, 0)
-            down.setDisplayId(displayId)
-            up.setDisplayId(displayId)
-            val ok = im.injectInputEvent(
-                down, android.hardware.input.InputManager.INJECT_INPUT_EVENT_MODE_ASYNC) &&
-                im.injectInputEvent(
-                    up, android.hardware.input.InputManager.INJECT_INPUT_EVENT_MODE_ASYNC)
-            down.recycle()
-            up.recycle()
-            if (ok) "" else "the tap was not accepted by the input system."
-        } catch (t: Throwable) {
-            "the tap could not be injected: ${t.javaClass.simpleName}"
-        }
+        // No injection is attempted. The calls it needs - MotionEvent's
+        // display id and InputManager.injectInputEvent - are not in the public
+        // SDK: they are stripped from android.jar, so this file compiles
+        // against a hidden-API jar and fails the real build. The first real
+        // SDK build of this branch found exactly that, which is the one thing
+        // the Robolectric jar cannot tell you. Since INJECT_EVENTS is
+        // signature-level anyway, an installed app could not inject even if
+        // the calls were reachable, so the honest answer is the refusal.
+        return ProjectionPlan.tapRefusal(live, canInject)
     }
 
     /** Ask him for a session with a notification he taps. Nothing starts without it. */

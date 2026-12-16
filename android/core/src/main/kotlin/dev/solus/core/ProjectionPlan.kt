@@ -114,6 +114,9 @@ object ProjectionPlan {
             "tapping the captured display needs a permission this app cannot " +
                 "hold (INJECT_EVENTS); taps on the phone's own screen still " +
                 "go through the normal tap path."
-        else -> ""
+        else ->
+            "this build cannot inject into a captured display: the calls it " +
+                "needs are not in the public SDK. Taps on the phone's own " +
+                "screen still go through the normal tap path."
     }
 }
