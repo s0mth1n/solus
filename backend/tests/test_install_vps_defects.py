@@ -488,3 +488,38 @@ def test_an_install_over_the_current_code_still_installs_the_rest(tmp_path):
     entries = manifest.read_text().splitlines()
     assert any(e.endswith("solus.service") for e in entries), entries
     assert any(e.endswith("solus-ctl") for e in entries), entries
+
+
+def test_the_sandbox_check_does_not_ask_for_capabilities_it_was_not_given():
+    """The check ran setpriv with +setuid,+setgid on a runuser process that has
+    none, which the kernel refuses: "apply capabilities: Operation not
+    permitted". A box whose sandbox works then read as unusable and, with the
+    sandbox required, the shell was refused with the wrong reason."""
+    text = open(SCRIPT, encoding="utf-8").read()
+    assert "+setuid,+setgid --" not in text, \
+        "the check must not raise capabilities on a process that has none"
+    assert "systemd-run" in text and "AmbientCapabilities" in text
+    assert "without the unit's capabilities" in text
+
+
+def test_a_second_install_cannot_run_while_the_first_is_running(tmp_path):
+    """Two installs on one box fought over the apt and dpkg locks and one died
+    halfway. The second must refuse in words instead."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    env = _env(tmp_path, repo, bin_dir)
+    lock = tmp_path / "root/var/lock/solus-install.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    import fcntl
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1, out
+    assert "another install is running" in out, out
+    assert "Nothing was changed" in out, out
