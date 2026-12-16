@@ -224,7 +224,7 @@ def test_a_topic_watch_names_results_that_were_not_there(tmp_path, monkeypatch):
         "watch", {"mode": "topic", "topic": "solus agent release",
                   "every_minutes": 30},
         tools.ToolContext(app.cfg, app.store), app=app))
-    assert "watch #" in out and "baseline" in out, out
+    assert "watch set (id " in out and "baseline" in out, out
     row = app.store.watch_list()[0]
     assert row["kind"] == "topic" and row["topic"] == "solus agent release"
     assert row["url"] == ""
