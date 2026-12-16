@@ -60,7 +60,8 @@ def in_quiet_window(cfg, hour: int) -> bool:
 def sections(app, now: float | None = None) -> dict:
     """Every line the brief can carry, grouped, each one a real row."""
     store = getattr(app, "store", None)
-    out = {"carrying": [], "today": [], "held": [], "failed": []}
+    out = {"carrying": [], "today": [], "held": [], "failed": [],
+           "waiting": []}
     if store is None:
         return out
     try:
@@ -98,9 +99,33 @@ def sections(app, now: float | None = None) -> dict:
     except Exception:
         pass
     try:
+        import json as _json
+        flushed = _json.loads(store.kv_get("quiet_flush", "null") or "null")
+        if isinstance(flushed, dict) and flushed.get("n") \
+                and flushed.get("date") == _local(app, now).strftime("%Y-%m-%d"):
+            out["held"].append(
+                f"{flushed['n']} held message"
+                f"{'' if flushed['n'] == 1 else 's'} went out at "
+                f"{flushed.get('at') or 'dawn'}")
+    except Exception:
+        pass
+    try:
         for h in store.held_all() or []:
             out["held"].append(
                 f"Held: {str(_get(h, 'text') or '')[:70]}")
+    except Exception:
+        pass
+    try:
+        for tid, pend in (getattr(app, "pending_approvals", {}) or {}).items():
+            if pend.get("answered") or pend.get("granted"):
+                continue
+            key = f"approval_mentioned:{tid}"
+            if store.kv_get(key):
+                continue            # mentioned once, never repeated
+            store.kv_set(key, "1")
+            out["waiting"].append(
+                f"{str(pend.get('summary') or 'a card')[:60]} - approve or "
+                "deny")
     except Exception:
         pass
     try:
@@ -116,7 +141,8 @@ def sections(app, now: float | None = None) -> dict:
 
 
 HEADS = (("carrying", "Carrying"), ("today", "Today"),
-         ("held", "Held overnight"), ("failed", "Needs a decision"))
+         ("held", "Held overnight"), ("waiting", "Waiting on you"),
+         ("failed", "Needs a decision"))
 
 
 def render(groups: dict, cap: int = CAP) -> str:

@@ -336,6 +336,15 @@ class ApprovalTooLong(Exception):
     """The command is too long to show in one approval message."""
 
 
+class ApprovalIncomplete(Exception):
+    """A card that cannot name its amount or its object is not sent: an
+    approval he cannot judge is worse than no approval."""
+
+    def __init__(self, missing: str):
+        super().__init__(missing)
+        self.missing = missing
+
+
 def is_risky_shell(command: str) -> bool:
     return any(p.search(command) for p in RISKY_SHELL)
 
@@ -3627,6 +3636,10 @@ class Solus:
                 except Exception as e:      # noqa: BLE001
                     self.trace("quiet_flush_failed", err=str(e)[:120])
                 try:
+                    await self._expire_cards()
+                except Exception as e:      # noqa: BLE001
+                    self.trace("approval_expire_failed", err=str(e)[:120])
+                try:
                     if self._brief_due():
                         await self._send_brief()
                 except Exception as e:      # noqa: BLE001
@@ -4060,6 +4073,11 @@ class Solus:
         await self._say(line, reply_to=reply_to)
         # only after the send: a failed send leaves them held, never dropped
         self.store.held_drop([h["id"] for h in held])
+        # the count is kept for the morning brief: one line, only when it is
+        # non-zero, so a quiet night is not announced as an event
+        self.store.kv_set("quiet_flush", json.dumps({
+            "n": len(held), "at": self._local_now().strftime("%H:%M"),
+            "date": self._local_now().strftime("%Y-%m-%d")}))
         self.trace("quiet_flushed", n=len(held), reply_to=reply_to)
         return True
 
@@ -11451,6 +11469,14 @@ class Solus:
                 await self.tg.edit_message(item["message_id"],
                                            "No longer waiting for an answer.")
             return
+        exp = self._approval_expired(pend)
+        if exp:
+            # the window is over: the card says so and nothing happens
+            await self.tg.answer_callback(item["callback_id"], "Card expired")
+            if item.get("message_id"):
+                await self.tg.edit_message(item["message_id"], exp)
+            self._approval_close(tid)
+            return
         if pend.get("answered"):
             await self.tg.answer_callback(item["callback_id"],
                                           "Already answered")
@@ -11858,17 +11884,104 @@ class Solus:
                                         label="Request",
                                         park_front=park_front)
 
+    def _approval_expired(self, pend: dict) -> str:
+        """The line a card shows when its window has closed, else ""."""
+        try:
+            exp = float(pend.get("expires") or 0)
+        except Exception:
+            exp = 0
+        if not exp or time.time() < exp:
+            return ""
+        at = self._local_now(exp).strftime("%H:%M")
+        return (f"This card expired at {at}. Nothing happened - ask me again "
+                "if you still want it.")
+
+    def _approval_close(self, tid) -> None:
+        pend = self.pending_approvals.pop(tid, None) or {}
+        try:
+            ev = pend.get("event")
+            if ev is not None and not ev.is_set():
+                ev.set()
+        except Exception:
+            pass
+        try:
+            self.store.approval_close(pend.get("card", {}).get("id", ""),
+                                      "expired")
+        except Exception:
+            pass
+
+    async def _expire_cards(self) -> int:
+        """Close the cards whose window has passed, once each."""
+        closed = 0
+        for tid, pend in list(self.pending_approvals.items()):
+            if pend.get("answered") or pend.get("granted"):
+                continue
+            line = self._approval_expired(pend)
+            if not line:
+                continue
+            mid = pend.get("mid")
+            if mid:
+                try:
+                    await self.tg.edit_message(mid, line)
+                except Exception:
+                    pass
+            self._approval_close(tid)
+            self.trace("approval_expired", card=tid)
+            closed += 1
+        return closed
+
+    @staticmethod
+    def _card_sentence(label: str, kind: str, amount: str = "",
+                       target: str = "", wants: str = "") -> str:
+        """One short sentence: the action, the target and the consequence.
+
+        A worker's own words win when it gave them: a summary that drops the
+        detail it needs is how a card gets approved for the wrong thing.
+        """
+        if str(wants or "").strip():
+            return " ".join(str(wants).split())[:300]
+        what = {"spend": "Spend", "payment": "Pay", "write": "Write to",
+                "send": "Send", "delete": "Delete", "command": "Run",
+                "post": "Post to"}.get((kind or "").lower(), "Do this:")
+        parts = [what]
+        if amount:
+            parts.append(str(amount).strip())
+        if target:
+            if what in ("Spend", "Pay"):
+                parts.append("at " + str(target).strip())
+            elif what.endswith("to"):
+                parts.append(str(target).strip())      # "Write to x"
+            else:
+                parts.append("on " + str(target).strip())
+        if len(parts) == 1:
+            parts.append(str(label or "the action").strip())
+        line = " ".join(parts)
+        return line if line.endswith("?") else line + "?"
+
     async def _ask_approval(self, task_id: int, command: str,
                             action_key: str, limit: int = 3900,
                             label: str = "Task", kind: str = "command",
                             extra: dict | None = None,
                             park_front: bool = False,
-                            tier: str = "") -> bool:
+                            tier: str = "",
+                            wants: str = "", amount: str = "",
+                            target: str = "",
+                            needs: tuple = ()) -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
         quoted = "\n".join("> " + ln for ln in command.split("\n"))
-        text = f"Okay to run this?\nexact command:\n{quoted}"
+        # a card that spends money or writes to something he owns has to name
+        # the amount or the object, or it is not sent at all
+        for need in needs:
+            if need == "amount" and not str(amount).strip():
+                self.trace("approval_refused_no_amount", task=task_id)
+                raise ApprovalIncomplete("amount")
+            if need == "target" and not str(target).strip():
+                self.trace("approval_refused_no_target", task=task_id)
+                raise ApprovalIncomplete("target")
+        head = self._card_sentence(label, kind, amount, target, wants)
+        text = f"{head}\nexact command:\n{quoted}"
         if len(text) > self.APPROVAL_MAX:
             # an approval must fit one message. This is not a denial by
             # the owner (see ApprovalTooLong).
@@ -11920,6 +12033,8 @@ class Solus:
             gate_id = ""
         pend = self.pending_approvals[task_id] = {
             "event": ev, "granted": False, "action_key": action_key,
+            "expires": time.time() + max(1, int(getattr(
+                self.cfg, "approval_ttl_minutes", 30))) * 60,
             "summary": command[:80], "label": label, "gate": gate_id,
             "task": owner, "card": {**card, "text": text}}
         btns = [("\u2705 Approve", f"ap:{task_id}")]
