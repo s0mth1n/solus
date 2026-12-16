@@ -449,6 +449,39 @@ document were mechanisms nothing loads, and porting one of those would port a bu
 A port is not done when the code compiles. It is done when their tests pass against our shape, when we can say what we
 left behind, and when the behaviour it fixes has been shown broken before and working after.
 
+## The build queue, Q1 to Q15 (12-16)
+
+The same 18 rows that are behind on work rather than by decision, ordered by expected points per hour, because the point
+of the list is to pick the next thing to build. Expected points are half the weight: closing a gap from behind lands on a
+tie. A row whose gap is a capability we already have and have not credited is not here, because that is a cell rewrite;
+that list is empty tonight, after rows 18, 5, 39 and 74 came off it.
+
+| Q | Row | Kind | Missing piece | Peer file and commit | W | Points | Hours | Pts/hr | State |
+|---|---|---|---|---|---|---|---|---|---|
+| Q1 | 42 | fix | A watch created through the approval card is not findable by watch_stop | none, it is our bug | 3 | 1.5 | 1 | 1.5 | routed |
+| Q2 | 48 | port P1 | The shell shapes risk.py does not parse: interpreter-launching pipes, ANSI-C quoting, heredocs, expansion variants | Hermes approval/detection/{pipe_launchers,variation_selectors,ansi_c,shell_heredoc}.py at e84079c3, 553 lines, no internal imports | 3 | 1.5 | 2 | 0.75 | open |
+| Q3 | 63 | port P3 | No spawn-shape validation: nothing checks what command a configured MCP server may run | Hermes hermes_cli/mcp_security.py at e84079c3, 379 lines; their OAuth never loads, this half runs | 1 | 0.5 | 1 | 0.5 | gate queue, solus/mcp-shape 3b3e733d |
+| Q4 | 108 | port P2 | Reply in the language he writes | Hermes agent/i18n.py at e84079c3, 278 lines, imported by 249 files | 1 | 0.5 | 1 | 0.5 | gate queue, solus/reply-language d172ec42 |
+| Q5 | 8 | port P6 | /retry and /skills from chat | Hermes hermes_cli/slash_exec.py at e84079c3, 204 lines | 1 | 0.5 | 1 | 0.5 | gate queue, solus/retry-skills 378dfa2e |
+| Q6 | 72 | unsure: port or build | An image_generate tool on a free provider, and inbound photos wired to a vision model | not read; what settles it is whether a peer has an image tool to lift rather than an API call we would write | 2 | 1.0 | 2 | 0.5 | open |
+| Q7 | 95 | port P5 | A per-message delivery ledger with retry and a dead-target mark | Hermes gateway/delivery_ledger.py at e84079c3, 441 lines, imported by gateway/platforms/base.py | 2 | 1.0 | 3 | 0.33 | open |
+| Q8 | 129 | port P4 | Rich Telegram formatting, tables and checklists with a plain-text fallback | Hermes plugins/platforms/telegram/rich_markdown.py, rich_parts.py, rich_code_regions.py, telegram_chunking.py at e84079c3, 1,203 lines | 1 | 0.5 | 2 | 0.25 | open |
+| Q9 | 77 | build | A board view over tasks; the task rows exist, the board does not | none fits our shape well enough to take | 1 | 0.5 | 2 | 0.25 | open |
+| Q10 | 76 | port P8 | A snapshot of out/ before a worker overwrites a file, with rollback | Hermes agent/checkpoints/manager.py at e84079c3, 1,877 lines; the take is its validation, not the manager | 1 | 0.5 | 4 | 0.13 | open |
+| Q11 | 107 | build | The PARITY checks as a replayable scenario set | nothing to port | 2 | 1.0 | 8 | 0.13 | open |
+| Q12 | 62 | build | Calendar, email, Drive and image tools; the MCP client exists, so this is wiring servers | no peer file to take | 3 | 1.5 | 12 | 0.13 | open |
+| Q13 | 2 | adapt P9 | A mid-turn summarise step for worker loops that hit the context cap | Hermes agent/context_compressor.py at e84079c3, 5,098 lines, drags their runtime and model calls | 3 | 1.5 | 16 | 0.09 | open |
+| Q14 | 78 | unsure: port or build | A document index: chunked files, FTS and vectors, a page citation | not read; what settles it is whether AstrBot's RAG is a module to lift or a framework to adopt | 1 | 0.5 | 8 | 0.06 | open |
+| Q15 | 70 | build | The rest of Mika's phone control, a virtual display and the phone-only features | Mika is a whole Android agent, nothing to port into a chat bot | 1 | 0.5 | 40 | 0.01 | open |
+
+No score effect, listed so they are not mistaken for wins: rows 29, 46 and 105 carry weight 0. Row 46 is port P7 and row
+105 is port P10; both are worth building for their own sake and worth nothing to the figure. Row 29's reference is Zig.
+
+What the table argues: the four one-hour ports at Q3 to Q5 plus Q8 are 2 points for five hours, and 1.5 of those points is
+already earned pending merge on three gate branches, which is more than the two weight-3 builds at Q12 and Q13 will
+produce in a week. Row 42 is the cheapest point on the board and it is a fix, not a port, so a lane that only takes ports
+will skip it.
+
 ## Caveats
 
 - Presence counts (G) count files containing a term. They point at where to look and can mislead in both directions; the high-value rows were read in code.
