@@ -8,7 +8,7 @@ holds, and records anything missing.
 
 import tempfile
 
-from solus.store import Store
+from solus.store import Store, gap_note
 
 K2 = "mom's flight lands 6pm sunday"
 
@@ -58,10 +58,19 @@ def test_a_retired_row_does_not_count_as_kept():
 
 
 def test_the_drop_can_be_recorded_where_it_is_seen():
+    """The row says how many, never which.
+
+    This used to pin the values into the audit row ("missing=6pm"), which is
+    the shape that put two four-digit groups of a card number in log.jsonl
+    beside it (main 12-16). The values are in his own message row; the audit
+    row records that the drop happened.
+    """
     st = Store(tempfile.mkdtemp())
     gap = st.stated_not_stored(K2)
-    st.audit_add("model", "stated_not_stored",
-                 f"msg=1 missing={','.join(gap['missing'])}")
+    st.audit_add("model", "stated_not_stored", "msg=1 " + gap_note(gap))
     rows = [r for r in st.db.execute(
         "SELECT detail FROM audit WHERE action='stated_not_stored'").fetchall()]
-    assert rows and "6pm" in rows[0][0], rows
+    assert rows, "the drop was not recorded at all"
+    assert rows[0][0] == f"msg=1 missing={len(gap['missing'])}", rows
+    for value in gap["missing"]:
+        assert value not in rows[0][0], (value, rows)
