@@ -392,3 +392,15 @@ def test_the_install_requires_the_sandbox_even_when_it_cannot_prove_it(tmp_path)
     env_file = tmp_path / "root/etc/solus/solus.env"
     text = env_file.read_text()
     assert "SOLUS_REQUIRE_SANDBOX=1" in text, text
+
+
+def test_the_wait_only_counts_what_this_boot_wrote(tmp_path):
+    """The journal holds every earlier "solus up". Grepping it returned at once
+    on a box that had been installed before, so health ran against a process
+    that had not started and the install reported failure on a working box."""
+    text = open(SCRIPT).read()
+    assert 'journalctl -u solus --since "@$T0"' in text
+    assert "T0=$(date +%s)" in text
+    # and the restart comes after the timestamp, or the window is wrong
+    body = text.split("T0=$(date +%s)", 1)[1]
+    assert body.index("systemctl restart solus") < body.index('--since "@$T0"')

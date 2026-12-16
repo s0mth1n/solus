@@ -329,11 +329,11 @@ if [ -n "$ROOT" ]; then
 elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update -qq
-  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap ca-certificates ffmpeg
+  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg
 elif command -v dnf >/dev/null 2>&1; then
-  run dnf install -y -q python3 python3-pip git bubblewrap ca-certificates ffmpeg
+  run dnf install -y -q python3 python3-pip git bubblewrap util-linux ca-certificates ffmpeg
 elif command -v apk >/dev/null 2>&1; then
-  run apk add --no-cache python3 py3-pip git bubblewrap ca-certificates ffmpeg
+  run apk add --no-cache python3 py3-pip git bubblewrap util-linux ca-certificates ffmpeg
 else
   die "no apt-get, dnf or apk: install python3, python3-venv, git and bubblewrap, then re-run"
 fi
@@ -428,6 +428,14 @@ else
     printf '  could not create the group %s: shell commands will run as %s\n' \
       "$SHELL_USER" "$USER_NAME"
   fi
+fi
+if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ] \
+   && ! command -v setpriv >/dev/null 2>&1 \
+   && ! command -v runuser >/dev/null 2>&1; then
+  printf '  no setpriv and no runuser: a shell command cannot drop to %s, so it\n' \
+    "$SHELL_USER"
+  printf '  runs as %s, the user that holds the keys. Install util-linux.\n' \
+    "$USER_NAME"
 fi
 if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
   # the folder a command may write in: his user owns it, the shell user's
@@ -948,9 +956,13 @@ if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
   exit 1
 fi
 
+# only lines this boot wrote count: the journal still holds every earlier
+# "solus up", and grepping it returned at once on a box that had been installed
+# before, so health ran against a process that had not started yet.
+T0=$(date +%s)
 systemctl restart solus
-printf '  started; waiting for the long poll (up to 3 minutes: a cold boot\n'
-printf '  installs dependencies and can be slow on a thin network)\n'
+printf '  started; waiting for the long poll (it gives up after two minutes of\n'
+printf '  silence; a cold boot on a thin network can take a while)\n'
 # A boot that is working but slow is not a failure; a boot that has said
 # nothing for two minutes is. So the clock is reset by every new line the
 # service writes, and the wait gives up on silence rather than on a total the
@@ -964,7 +976,7 @@ QUIET_MAX=${SOLUS_UP_QUIET:-120}      # seconds of silence before giving up
 HARD_MAX=${SOLUS_UP_MAX:-900}         # a ceiling, for a crash loop that talks
 last=""
 while [ "$elapsed" -lt "$HARD_MAX" ]; do
-  log=$(journalctl -u solus --no-pager -n 200 2>/dev/null || true)
+  log=$(journalctl -u solus --since "@$T0" --no-pager -n 200 2>/dev/null || true)
   if printf '%s' "$log" | grep -q 'solus up'; then up=1; break; fi
   if [ "$log" != "$seen" ]; then
     seen="$log"
