@@ -156,23 +156,22 @@ def test_schedule_task_tool_passes_the_worker_task_id(tmp_path):
     assert calls == [("in 1 hour", "t", 9)]
 
 
-def test_manage_from_a_worker_asks_first(tmp_path):
+def test_a_worker_never_manages_his_schedules(tmp_path):
+    """It used to ask first from a worker, which meant a task could put a
+    schedule change in front of him as a card. It does not ask at all now:
+    managing his jobs is his chat's, and a worker gets a refusal before any
+    card exists (12-16)."""
     st = Store(str(tmp_path))
     sid = st.schedule_add(3600, time.time() + 3600, "owner job")
-    denied = bare_agent(st, granted=False)
+    before = st.schedule_get(sid)["next_due"]
+    a = bare_agent(st, granted=True)
     out = run(run_tool("manage_schedule",
                        {"schedule_id": sid, "action": "delete"},
-                       ctx_for(st, tmp_path, task_id=3), app=denied))
-    assert out.startswith("denied")
-    assert st.schedule_get(sid) is not None
-    granted = bare_agent(st, granted=True)
-    out = run(run_tool("manage_schedule",
-                       {"schedule_id": sid, "action": "delete"},
-                       ctx_for(st, tmp_path, task_id=3), app=granted))
-    assert out.startswith("deleted \"owner job\"")
-    assert st.schedule_get(sid) is None
-    tid, cmd = granted.asked[0]
-    assert "delete" in cmd and "owner job" in cmd
+                       ctx_for(st, tmp_path, task_id=3), app=a))
+    assert out.startswith("error: manage_schedule is not a tool a worker"), out
+    assert a.asked == [], "a worker reached the approval card"
+    row = st.schedule_get(sid)
+    assert row is not None and row["next_due"] == before
 
 
 # ---- creation limits ----
@@ -356,7 +355,7 @@ def test_resume_refuses_past_the_active_cap(tmp_path):
     st.schedule_set_active(sid, False)
     out = run(run_tool("manage_schedule",
                        {"schedule_id": sid, "action": "resume"},
-                       ctx_for(st, tmp_path, task_id=1),
+                       ctx_for(st, tmp_path),      # the front's own call
                        app=bare_agent(st)))
     assert "cap" in out
 
