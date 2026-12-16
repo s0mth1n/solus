@@ -2622,7 +2622,8 @@ async def _start_command(args, ctx, app):
     if hasattr(app, "trace"):
         from .redact import cut as _cut
         app.trace("bg_started", id=rec["id"], cmd=_cut(cmd, 80),
-                  sandboxed=rec["sandboxed"])
+                  sandboxed=rec["sandboxed"],
+                  sandbox_reason=rec.get("sandbox_reason") or "")
     return (f"started #{rec['id']}: {cmd}\n"
             f"Its output goes to {rec['log']}, and it keeps running after "
             "this turn. Ask command_status with that id to see how it is "

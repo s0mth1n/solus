@@ -128,11 +128,27 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     env["SOLUS_BG_ID"] = token
     env["HOME"] = os.path.abspath(cwd)
     rows = _read_registry(data_dir)
+    # WHETHER IT IS CONFINED IS RECORDED, WITH THE REASON IF NOT (main 12-16).
+    # This used to be the presence of bwrap in argv, and nothing was said at
+    # all when it was false, so a job that ran with my own access read exactly
+    # like one that did not. The state is asked once, here, because the box can
+    # change between the job and the question about it.
+    _confined = bool(argv and argv[0].endswith("bwrap"))
+    if not _confined:
+        _why = "off" if not sandbox else (shellrun.sandbox_kind()
+                                          or "could_not_run")
+    elif shellrun.sandbox_state().get("state") != "passed":
+        # the launcher is there and cannot prove it works: bwrap will fail and
+        # the command will not run at all, so this must never read as confined
+        _confined = False
+        _why = shellrun.sandbox_kind() or "could_not_run"
+    else:
+        _why = ""
     rows[jid] = {"id": jid, "command": command, "cwd": os.path.abspath(cwd),
                  "log": log_path, "exit_file": exit_path,
                  "started": time.time(), "status": "starting",
-                 "token": token, "sandboxed": bool(argv and
-                                                  argv[0].endswith("bwrap"))}
+                 "token": token, "sandboxed": _confined,
+                 "sandbox_reason": _why}
     _write_registry(data_dir, rows)          # BEFORE the process exists
     # the limits the turn's commands get, plus the output cap. _limits
     # already starts a new session, so Popen must not also do it.
@@ -238,6 +254,18 @@ def listing(data_dir: str) -> list:
     return [dict(v) for v in _read_registry(data_dir).values()]
 
 
+_UNCONFINED = {
+    "missing": ("Ran without the sandbox: there is no sandbox program on this "
+                "box for it to run in, so the command had my own access."),
+    "could_not_run": ("Ran without the sandbox: the sandbox could not start "
+                      "on this box, so the command had my own access."),
+    "ran": ("Ran without the sandbox: the sandbox started and did not hold "
+            "the command, so it had my own access."),
+    "off": ("Ran without the sandbox: the sandbox is off for this box, so the "
+            "command had my own access."),
+}
+
+
 def render(res: dict) -> str:
     """The plain line a person reads: is it running, what did it say last."""
     if not res.get("found"):
@@ -255,6 +283,13 @@ def render(res: dict) -> str:
         bits.append(f"Exit {res['exit_code']}.")
     if res.get("sandboxed"):
         bits.append("Ran inside the sandbox.")
+    else:
+        # A JOB THAT RAN WITHOUT IT SAYS SO (main 12-16). Silence here read as
+        # confinement, and the reasons are kept apart because they send him to
+        # different places: no sandbox program, one that cannot start, one
+        # that started and did not hold, and a box with the sandbox off.
+        bits.append(_UNCONFINED.get(str(res.get("sandbox_reason") or ""),
+                                    _UNCONFINED["could_not_run"]))
     if res.get("capped"):
         bits.append(f"Its output hit the {OUTPUT_CAP_MB} MB cap, so the log "
                     "stops there.")
