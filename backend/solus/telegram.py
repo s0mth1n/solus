@@ -140,6 +140,10 @@ class Telegram:
         # undelivered message is most likely to be lost.
         self._outbox: list[str] = self._load_outbox()
         self._outbox_note = bool(self._outbox)
+        # why the last send failed, as the transport said it: a flood wait
+        # and a dead target are different failures and a retry policy can
+        # only tell them apart if the real error is kept (12-16)
+        self._last_error = ""
         self._flushing = False
         self.chat_id: int | None = None
         if store:
@@ -641,8 +645,11 @@ class Telegram:
         delay = 1.0
         for attempt in range(3):
             try:
-                return await self._post(method, **kwargs)
+                res = await self._post(method, **kwargs)
+                self._last_error = ""
+                return res
             except Exception as e:
+                self._last_error = f"{type(e).__name__}: {str(e)[:200]}"
                 if "can't parse" in str(e).lower():
                     print(f"[send] {method} markup rejected: {e}", flush=True)
                     return None
@@ -882,8 +889,9 @@ class Telegram:
                          "text": "One message didn't get through earlier. "
                                  "Here it is:"}))
                 if res is None:
-                    await self._after_failure(self._outbox[0],
-                                              "lead-in failed")
+                    await self._after_failure(
+                        self._outbox[0],
+                        self._last_error or "lead-in failed")
                     return
                 self._outbox_note = False
             for item in list(due):
@@ -899,7 +907,8 @@ class Telegram:
                     self._save_outbox()
                     self._settle_sent(item)
                     continue
-                await self._after_failure(item, "send failed")
+                await self._after_failure(
+                    item, self._last_error or "send failed")
                 return                  # one failure stops the pass
         finally:
             self._flushing = False
