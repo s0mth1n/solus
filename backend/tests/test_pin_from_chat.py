@@ -7,6 +7,8 @@ deleted when he forgets the topic.
 """
 import tempfile
 
+import pytest
+
 from solus.store import Store
 
 
@@ -90,7 +92,9 @@ def test_keeping_it_in_chat_pins_the_row(tmp_path):
 def test_never_forget_is_a_keep_and_not_a_delete(tmp_path):
     """'never forget the gate code' must not go down the delete path: the
     forget cue is anchored at the start of the sentence and the pin branch
-    runs first, and this is the test that says so out loud."""
+    runs first. And the sentence itself is NOT stored as a fact - the pin
+    path has read it, so the extractor does not - because that noise row
+    outranked the fact it had just pinned."""
     app, srv = _app(tmp_path)
     app.store.remember("fact", "the gate code is 4418", source="chat",
                        trust="owner", chat_id="tg:111")
@@ -103,15 +107,44 @@ def test_never_forget_is_a_keep_and_not_a_delete(tmp_path):
     run(go())
     srv.stop()
     rows = app.store.db.execute(
+        "SELECT text, pinned FROM memory ORDER BY id").fetchall()
+    assert [r["text"] for r in rows] == ["the gate code is 4418"], \
+        [tuple(r) for r in rows]
+    assert rows[0]["pinned"] == 1, tuple(rows[0])
+    # and the answer he asks for leads with the fact, not with the keep
+    served = app.store.recall("what is the gate code", now=1e9)
+    assert served and "4418" in served[0], served
+
+
+@pytest.mark.parametrize("said", [
+    "never, ever forget the gate code",
+    "don't ever forget the gate code",
+    "do not ever forget the gate code",
+    "always remember the gate code",
+    "pin the gate code",
+])
+def test_the_phrasings_he_actually_uses_all_keep_it(tmp_path, said):
+    """The cue wanted 'never forget' adjacent, so 'never, ever forget' and
+    "don't ever forget" pinned nothing and nothing said so."""
+    app, srv = _app(tmp_path)
+    app.store.remember("fact", "the gate code is 4418", source="chat",
+                       trust="owner", chat_id="tg:111")
+
+    async def go():
+        await app.handle({"text": said, "message_id": 1})
+        await asyncio.sleep(0.2)
+
+    run(go())
+    srv.stop()
+    rows = app.store.db.execute(
         "SELECT text, pinned FROM memory WHERE instr(lower(text), "
         "'gate code') > 0").fetchall()
-    # the row he named is still there, and it is the one that got pinned
-    named = [r for r in rows if r["text"] == "the gate code is 4418"]
-    assert len(named) == 1, [tuple(r) for r in rows]
-    assert named[0]["pinned"] == 1, tuple(named[0])
-    # KNOWN WART, named rather than hidden: the extractor also stores the
-    # sentence itself ("never forget the gate code") as a fact, because a
-    # keep reads like a statement. It is noise, not a wrong answer, and the
-    # next change is to skip extraction for a sentence the pin path has
-    # already handled.
-    assert any("never forget" in r["text"] for r in rows), [tuple(r) for r in rows]
+    assert rows and rows[0]["pinned"] == 1, (said, [tuple(r) for r in rows])
+
+
+def test_keeping_something_it_does_not_have_says_so():
+    """A keep that matched nothing must not pass as a keep: the prestep knows
+    the count, and the reply is owed it."""
+    st = _store()
+    st.pin_subject("the boat licence")     # nothing matches
+    assert st.pin_subject("the boat licence")["count"] == 0

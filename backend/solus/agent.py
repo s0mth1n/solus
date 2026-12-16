@@ -14008,6 +14008,28 @@ class Solus:
         self.trace("workspace_ask", target=target[:120])
         return True
 
+    async def _keep_from_plain_command(self, text: str, item: dict) -> bool:
+        """A keep said as a command: pin the subject and answer honestly,
+        including when there was nothing to pin."""
+        mid = item.get("message_id")
+        try:
+            changed = await self._pin_from_text(text)
+        except Exception as e:  # noqa: BLE001
+            self.trace("pin_from_text_failed", err=str(e)[:120])
+            changed = False
+        lp = getattr(self, "_last_pin", None) or {}
+        if changed:
+            out = "Kept - I will not let that go."
+        elif lp.get("ok"):
+            out = "There was nothing stored about that to keep."
+        else:
+            out = "That did not pin on my side."
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="keep")
+        self.trace("keep_plain", text=text[:40], n=int(lp.get("count") or 0))
+        return True
+
     async def _plain_command_inner(self, text: str, item: dict) -> bool:
         if await self._workspace_ask(text, item):
             return True
@@ -14023,6 +14045,13 @@ class Solus:
             await self._send_and_record(out, reply_to=mid, path="clock")
             self.trace("clock_plain", text=text[:40])
             return True
+        if isinstance(text, str) and _PIN_CUE.search(text):
+            # "don't ever forget the gate code" is a keep, and it was being
+            # read as a standing rule and stored as a preference - a second
+            # row about the same subject, which then competed with the fact
+            # it was meant to protect. The keep path runs here, before the
+            # rule path, and it is the only writer for these sentences.
+            return await self._keep_from_plain_command(text, item)
         if isinstance(text, str) and _STANDING_RULE.match(text):
             # a standing instruction is a write, not a job: it changes how
             # every later answer is given, and dispatching it hands the
@@ -17603,6 +17632,7 @@ class Solus:
                     and (len(text.split()) >= 4 or _correcting
                          or _forgetting or _pinning) \
                     and not text.startswith("/") and not photo_id:
+                _pre = {}
                 if _correcting or _forgetting or _pinning:
                     # REG-630: the guard may only speak for the store, so it
                     # reads the store. The live ids before the local half
@@ -17643,9 +17673,18 @@ class Solus:
                     if _pre.get("kind"):
                         self._claim_by_msg[reply_to] = _pre
                     self._pre_outcome = _pre
-                self._memory_task = self._spawn(
-                    self._memory_extract(text, reply_to,
-                                         bool(_correcting or _forgetting)))
+                if _pinning and (_pre.get("pinned") or 0) > 0:
+                    # THE PIN PATH ALREADY READ THIS SENTENCE. Extracting it
+                    # as well stored the instruction as a fact of its own
+                    # ("never forget the gate code"), and that noise row then
+                    # outranked the fact it had just pinned - the answer to
+                    # "what is the gate code" led with the instruction.
+                    self.trace("memory_extract_skipped", why="pin")
+                else:
+                    self._memory_task = self._spawn(
+                        self._memory_extract(
+                            text, reply_to,
+                            bool(_correcting or _forgetting)))
             elif isinstance(text, str):
                 # a skipped memory step used to leave no trace at all, so a
                 # live turn with no memory event could not be told apart
@@ -21079,7 +21118,11 @@ class Solus:
         if claim.get("changed"):
             return text
         body = str(text or "")
-        if claim.get("kind") == "forget":
+        if claim.get("kind") == "pin":
+            line = ("There was nothing stored about that to keep."
+                    if claim.get("ok") and not claim.get("pinned")
+                    else "That did not pin on my side.")
+        elif claim.get("kind") == "forget":
             line = ("There was nothing in memory on that to delete."
                     if claim.get("ok") and not claim.get("gone")
                     else "That did not delete on my side - it is still in "
@@ -21087,7 +21130,7 @@ class Solus:
         else:
             line = ("That change did not save on my side - memory still "
                     "holds the old version.")
-        if claim.get("kind") not in ("correction", "forget") \
+        if claim.get("kind") not in ("correction", "forget", "pin") \
                 and not _CLAIM_SAID.search(body):
             # nothing was claimed, so there is nothing to take back; the
             # line is only owed to a reply that says it changed something.
@@ -21097,7 +21140,7 @@ class Solus:
             # without using a claim word, and it is owed the disclosure
             # whatever words it chose (live 12-11, REG-628).
             return text
-        if claim.get("kind") in ("correction", "forget") \
+        if claim.get("kind") in ("correction", "forget", "pin") \
                 and not _CLAIM_SAID.search(body):
             # no claim word to strip: the whole sentence was the claim
             keep = []
@@ -34643,8 +34686,8 @@ _FORGET_CUE = re.compile(
 _PIN_CUE = re.compile(
     r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
     r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
-    r"(?:keep|pin|always remember|never forget|don'?t forget|"
-    r"do not forget|remember forever)\b")
+    r"(?:(?:never|don'?t|do\s+not)\s*,?\s*(?:ever\s*,?\s*)?forget"
+    r"|always\s+remember|remember\s+forever|keep|pin)\b")
 
 
 def _pin_topic(text: str) -> str:
@@ -34655,8 +34698,9 @@ def _pin_topic(text: str) -> str:
     q = re.sub(
         r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
         r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
-        r"(?:keep|pin|always remember|never forget|don'?t forget|"
-        r"do not forget|remember forever)\b", "", q, count=1)
+        r"(?:(?:never|don'?t|do\s+not)\s*,?\s*(?:ever\s*,?\s*)?forget"
+        r"|always\s+remember|remember\s+forever|keep|pin)\b", "", q,
+        count=1)
     q = re.sub(r"(?i)^\s*(?:that|about|all (?:about|of)|"
                r"everything (?:about|on))\s+", "", q)
     q = re.sub(r"(?i)\s*\b(?:forever|for good|permanently)\b\s*", " ", q)
