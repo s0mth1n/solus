@@ -15789,7 +15789,14 @@ class Solus:
         # old order fell through to the inventory and told him "I don't have
         # a file called test-note.txt" - blaming him for a file that exists,
         # in the one case where the folder is the whole point.
+        # THE DEVICE FOLDER IS THE SAME FOLDER ON EVERY PLATFORM (main 12-17).
+        # WORKSPACE_DEFAULT is the host path, so on a box that is not his
+        # phone an ask naming /storage/emulated/0/Solus matched no root at
+        # all: the storage guard never fired and the ask fell through to the
+        # inventory, to a chat-line delete, or to a worker. The Android
+        # default is one of the folders he can mean wherever this runs.
         _roots = (shellrun.workspace_root(), shellrun.WORKSPACE_DEFAULT,
+                  shellrun.WORKSPACE_DEFAULT_ANDROID,
                   shellrun.WORKSPACE_MOUNT)
         named = []
         for _p in re.findall(r"(/[^\s'\"|;&<>()]+)", text):
