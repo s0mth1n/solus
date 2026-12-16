@@ -20715,8 +20715,12 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
     With the folder unreachable, every phrasing that names it gets the
     storage sentence, and none of them mentions a missing file.
     """
+    # NO STORAGE ACCESS IS A PLACE IT MAY NOT WRITE INTO (main 12-17): a
+    # file where the folder should be is a different fact - "I couldn't make
+    # it" - and the product tells those apart now.
     blocked = tmp_path / "blocked" / "Solus"
-    (tmp_path / "blocked").write_text("not a directory")
+    (tmp_path / "blocked").mkdir()
+    (tmp_path / "blocked").chmod(0o500)
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
 
     from solus import shellrun
@@ -20750,6 +20754,44 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
     assert not calls, calls
 
 
+_WORKING_LINE = ("Working on that now. I'll send you the result when it's "
+                 "done.")
+
+
+def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
+    """One ask, one answer.
+
+    An ask that names his folder was acknowledged twice: once by the
+    delegation's own working line and once by "On it: <file> in your Solus
+    folder." from the workspace lane. Two acknowledgements for one ask reads
+    as two handlers taking the same work (main 12-17).
+    """
+    ws = tmp_path / "ws" / "Solus"
+    ws.mkdir(parents=True)
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    from solus import shellrun
+    assert shellrun.workspace_ready() is True
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        # the fake sends the line the real delegate sends, so "the lane added
+        # nothing" cannot pass by both lines being silenced (gate 2, 12-17)
+        calls.append((title, brief))
+        await app._say(_WORKING_LINE, reply_to=origin)
+        return 7
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "Delete the file note.txt in my Solus folder",
+                    "message_id": 700}))
+    srv.stop()
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert len(calls) == 1, calls
+    # exactly one acknowledgement: the delegation's, and nothing from the
+    # workspace lane on top of it
+    assert texts == [_WORKING_LINE], texts
+
+
 def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
                                                                 monkeypatch):
     """The guard is a shape, not a list of four constants.
@@ -20761,8 +20803,12 @@ def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
     a path in that family that is NOT the folder (his camera roll) is left to
     the lanes that handle it.
     """
+    # NO STORAGE ACCESS IS A PLACE IT MAY NOT WRITE INTO (main 12-17): a
+    # file where the folder should be is a different fact - "I couldn't make
+    # it" - and the product tells those apart now.
     blocked = tmp_path / "blocked" / "Solus"
-    (tmp_path / "blocked").write_text("not a directory")
+    (tmp_path / "blocked").mkdir()
+    (tmp_path / "blocked").chmod(0o500)
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
     from solus import shellrun
     assert shellrun.workspace_ready() is False
