@@ -10012,6 +10012,18 @@ class Solus:
         except ValueError:
             return {}
 
+    def _mark_inline_id(self, mid: int, kind: str) -> None:
+        """Record what an assistant row is, by id: an inline artefact of
+        that kind, or a card."""
+        try:
+            self._marking_from()
+            marks = self._inline_marks()
+            marks[str(mid)] = kind
+            keep = dict(sorted(marks.items(), key=lambda kv: int(kv[0]))[-60:])
+            self.store.kv_set("inline_marks", json.dumps(keep))
+        except Exception:
+            pass
+
     def _mark_inline(self, ask: str, reply: str) -> None:
         """Mark the reply just written as an inline artefact when the ask
         was to produce one (a letter, a note, a draft, a list)."""
@@ -10026,10 +10038,7 @@ class Solus:
                 (CHAT_SESSION, reply)).fetchone()
             if not r:
                 return
-            marks = self._inline_marks()
-            marks[str(r["id"])] = m.group(2).lower()
-            keep = dict(sorted(marks.items(), key=lambda kv: int(kv[0]))[-60:])
-            self.store.kv_set("inline_marks", json.dumps(keep))
+            self._mark_inline_id(int(r["id"]), m.group(2).lower())
         except Exception:
             pass
 
@@ -10164,6 +10173,11 @@ class Solus:
             if _READBACK_HEAD.match(body):
                 continue
             kind = marks.get(str(r["id"]))
+            if kind == "card":
+                # a card's words are a question with buttons, not text he
+                # asked me to write, so a correction aimed at it is the
+                # card-steer path's and not an edit of this line
+                continue
             if kind:
                 how = "marked at creation: " + kind
             elif int(r["id"]) < since and not (
@@ -18104,10 +18118,10 @@ class Solus:
                 kw["chat_id"] = _g.get("chat_id")
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
         if _went:
-            self._record_said(text)
+            self._record_said(text, card=bool(kw.get("buttons")))
         return _went
 
-    def _record_said(self, text) -> None:
+    def _record_said(self, text, card: bool = False) -> None:
         """EVERY USER-FACING SEND LEAVES A ROW (main 12-16).
 
         On his box a 110-character line went out at 11:43:46 and no table
@@ -18120,7 +18134,12 @@ class Solus:
         identical assistant line written seconds before, so the call sites
         that already record theirs do not write it twice."""
         try:
-            self.store.add_message(CHAT_SESSION, "assistant", text)
+            rid = self.store.add_message(CHAT_SESSION, "assistant", text)
+            if card and rid:
+                # a card is a question with buttons, never a piece of writing
+                # he can ask me to change: marked, so the picker that offers
+                # text to edit does not offer the card's own words back
+                self._mark_inline_id(int(rid), "card")
         except Exception as e:      # noqa: BLE001 - never lose a send to this
             self.trace("send_row_failed", err=type(e).__name__)
 
