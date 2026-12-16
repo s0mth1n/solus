@@ -159,5 +159,13 @@ def test_a_second_image_waits_its_slot(tmp_path, monkeypatch):
     srv.stop()
     assert len(calls) == 2, calls
     assert len([f for f in ctx.files if f.endswith(".jpg")]) == 2, ctx.files
+    # BOTH BOUNDS, and each proves a different thing. >= 1.0 is the slot the
+    # setting asks for: the spacing happened. < 5 is the setting being READ at
+    # all: the code this commit replaces sleeps its hardcoded 46 seconds,
+    # which passes a lower bound on its own - that test proves a sleep exists,
+    # not that it reads cfg.image_slot_s.
     assert elapsed >= 1.0, f"the second call did not wait its slot: {elapsed:.2f}s"
+    assert elapsed < 5.0, (
+        f"it slept {elapsed:.2f}s for a one-second slot, so it did not read "
+        "image_slot_s")
     assert "made " in line and "error" not in line.lower(), line
