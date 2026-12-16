@@ -166,13 +166,23 @@ def test_the_sandbox_tmp_is_private_and_never_his(tmp_path):
     and lands nowhere he can see, which is the one outside path that is not a
     refusal."""
     ws = _ws(tmp_path)
+    # THE PRECONDITION IS A PROVEN SANDBOX, NOT A bwrap BINARY (main 12-16).
+    # bwrap_available() only says the file is there: on a box where bwrap
+    # cannot create a namespace the sandbox does not start, the code runs
+    # unconfined, and this test then fails on a file in the host's /tmp that
+    # it wrote itself. Checked before the run rather than after it, so a
+    # skipping test never executes the snippet on the host on its way to the
+    # skip.
+    state = shellrun.sandbox_state()
+    if state.get("state") != "passed":
+        pytest.skip("no proven sandbox on this box (%s: %s), so /tmp is the "
+                    "host's and this rule cannot be observed"
+                    % (state.get("state"), state.get("reason") or "no reason"))
     code = ("import os\n"
             "p = os.sep.join(['', 'tmp', 'solus-codeexec-tmp-probe.txt'])\n"
             "open(p, 'w').write('inside')\n"
             "print('wrote', p)\n")
     res = _run("python", code, ws)
-    if not shellrun.bwrap_available():
-        pytest.skip("no sandbox on this box: /tmp is the host's")
     assert res["exit_code"] == 0, res["stderr"]
     assert not os.path.exists("/tmp/solus-codeexec-tmp-probe.txt")
 
