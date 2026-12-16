@@ -99,3 +99,46 @@ def test_the_three_refusal_stop_is_spoken(tmp_path):
         assert row["delivered"], row
     finally:
         srv.stop()
+
+def test_a_bare_status_write_is_an_end_signal_even_outside_the_lifecycle():
+    """The blind spot the gate found: the walk only looked at lifecycle
+    functions, so a task ended by writing its row directly - _verified_result
+    marking a worker's unbacked claim failed - was invisible to an audit that
+    claims to judge every end. A bare write of a terminal status is now walked
+    in every function, which is what makes the promise less
+    five-mechanism-shaped (main 12-16)."""
+    found = silence.find_ends(ROOT)
+    kinds = {e["kind"] for e in found}
+    assert "bare_status" in kinds, sorted(kinds)
+    # the gate's own site: it ends through task_finish now, so the walk must
+    # NOT still see a bare status write there
+    assert not [e for e in found
+                if e["func"] == "_verified_result"
+                and e["kind"] == "bare_status"], "the bare UPDATE is back"
+
+
+def test_a_bare_status_write_in_any_function_fails_the_audit(tmp_path,
+                                                             monkeypatch):
+    """The gate has to bite on the mechanism it was blind to: a function the
+    walk has never heard of, ending a task by writing the row."""
+    (tmp_path / "agent.py").write_text(textwrap.dedent("""
+        class A:
+            async def some_helper(self, tid, out):
+                self.store.db.execute(
+                    "UPDATE tasks SET result=?, status='failed' WHERE id=?",
+                    (out, tid))
+                self.store.db.commit()
+    """), encoding="utf-8")
+    monkeypatch.setattr(silence, "REGISTRY", dict(silence.REGISTRY))
+    rep = silence.audit(str(tmp_path))
+    keys = [e["key"] for e in rep["unregistered"]]
+    assert keys == ["agent.py:some_helper:bare_status:1"], keys
+
+
+def test_a_reopen_is_not_an_end():
+    """task_reopen names failed and cancelled in its WHERE clause and writes
+    running. A detector that searched the statement for the word would call a
+    reopen an end; it reads what the statement writes (main 12-16)."""
+    found = silence.find_ends(ROOT)
+    assert not [e for e in found if e["func"] == "task_reopen"], [
+        e["key"] for e in found if e["func"] == "task_reopen"]
