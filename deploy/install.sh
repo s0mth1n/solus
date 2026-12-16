@@ -950,12 +950,32 @@ if [ "$up" != "1" ]; then
   journalctl -u solus --no-pager -n 40 || true
   exit 1
 fi
-record_migration_backup
+record_migration_backup || true
 
-mark_complete
-printf '\n== Solus is running\n'
-( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
-    --health "$ETC/config.yaml" ) || true
+# The install is judged on whether the agent is up with its store open, not on
+# whether a channel can reach it. A bot token Telegram rejects is his to
+# replace, and failing the install for it reported a working box as broken.
+H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+    --health "$ETC/config.yaml" ) 2>&1 || true )
+printf '%s\n' "$H"
+if printf '%s' "$H" | grep -q 'process:   up' \
+   && printf '%s' "$H" | grep -q 'store:     opens'; then
+  mark_complete
+  printf '\n== Solus is running\n'
+  if printf '%s' "$H" | grep -q 'status:    ok'; then
+    printf 'install: done, and a channel can reach it.\n'
+  else
+    printf 'install: done. The agent is up and its store opens, but no channel can\n'
+    printf 'reach it yet:\n'
+    printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p'
+    printf '  A bot token Telegram rejects is the usual cause. Put a working one in\n'
+    printf '  %s and restart it: systemctl restart solus\n' "$ETC/solus.env"
+  fi
+  exit 0
+fi
+printf '\ninstall: the service is running but health cannot see it:\n' >&2
+printf '%s\n' "$H" >&2
+exit 1
 cat <<EOF
 
 Next:

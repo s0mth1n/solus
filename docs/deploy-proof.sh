@@ -100,6 +100,11 @@ env SOLUS_REPO="$SRC" SOLUS_BRANCH="$OLD_BR" \
     bash deploy/install.sh > /root/proof-1-install.log 2>&1
 rc=$?
 echo "install exit: $rc (0 expected)"
+[ "$rc" = "0" ] && ok "the install run finished" \
+  || bad "the install run failed (exit $rc): read proof-1-install.log"
+grep -q "no channel can reach it" /root/proof-1-install.log \
+  && ok "it says the channel is the only thing missing, not the install" \
+  || bad "it did not say the channel is unreachable (a fake token should make it say so)"
 # on a box that already has this revision the installer says so instead of
 # installing again, and that is a finished step, not a failure
 if grep -q "Solus is running" /root/proof-1-install.log; then

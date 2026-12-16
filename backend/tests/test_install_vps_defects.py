@@ -103,6 +103,11 @@ def _repo(tmp_path, with_package=False):
             "import sys\n"
             "if '--check' in sys.argv:\n"
             "    print('config ok')\n"
+            "if '--health' in sys.argv:\n"
+            "    # the three lines the installer reads to decide the exit code\n"
+            "    print('process:   up')\n"
+            "    print('store:     opens')\n"
+            "    print('status:    FAILED')\n"
             "sys.exit(0)\n")
     (src / "deploy" / "solus.service").write_text("UNIT\n")
     (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
@@ -275,3 +280,33 @@ def test_rerunning_on_a_stopped_box_starts_it(tmp_path):
     assert "already current" in out, out
     assert "the service is NOT running" in out, out
     assert "restart solus" in log.read_text(), log.read_text()
+
+
+def test_an_install_with_no_working_channel_still_finishes(tmp_path):
+    """The proof box installed fine and exited 1, because health could not
+    reach Telegram with a fake token. A channel he has to replace is not a
+    failed install: the agent is up, the store opens, and the message says
+    which of the two it is."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "Solus is running" in out, out
+    # the fake health says FAILED, so the install must say why and still finish
+    assert "no channel can" in out, out
+    assert "Put a working one in" in out, out
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    assert manifest.read_text().splitlines()[0].startswith("# complete"), \
+        manifest.read_text()
