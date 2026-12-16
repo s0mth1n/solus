@@ -19936,18 +19936,24 @@ class Solus:
         except Exception:          # noqa: BLE001 - the jobs still answer
             pass
         try:
+            # A PAUSED JOB IS STILL SOMETHING HE SET (gate 12-17): the
+            # natural-language answer showed only active jobs, so "what have
+            # I got set" was silent about one he had paused - and the list
+            # tool showed it, so the two answers disagreed.
             for r in self.store.db.execute(
-                    "SELECT id, text, next_due, every_seconds, cron "
-                    "FROM schedules WHERE active=1").fetchall():
+                    "SELECT id, text, next_due, every_seconds, cron, active "
+                    "FROM schedules").fetchall():
                 every = r["every_seconds"]
                 rep = ""
                 if every:
                     rep = "every " + _dur(every)
                 elif r["cron"]:
                     rep = "repeating"
+                if not r["active"]:
+                    rep = f"{rep}, paused" if rep else "paused"
                 out.append({"kind": "schedule", "id": r["id"],
                             "text": r["text"], "due": r["next_due"],
-                            "repeat": rep})
+                            "repeat": rep, "active": bool(r["active"])})
         except Exception:          # noqa: BLE001 - the reminders still answer
             pass
         return sorted(out, key=lambda x: x["due"] or 0)
@@ -20093,7 +20099,12 @@ class Solus:
         # sixty-minute default quietly made it an hour from now and said it
         # was set - the reminder then arrives hours off the thing it was
         # for. Ask for the clock in one line; never claim it is set.
-        anchor = _EVENT_ANCHOR.search(turn)
+        anchor = None
+        for _m in list(_EVENT_ANCHOR_KNOWN.finditer(turn)) \
+                + list(_EVENT_ANCHOR.finditer(turn)):
+            if _m.group(2).lower() not in _ANCHOR_NOISE:
+                anchor = _m
+                break
         if anchor:
             rel = anchor.group(1).lower()
             thing = anchor.group(2).lower()
@@ -27295,6 +27306,15 @@ def _when_from_turn(turn: str):
                   r"(?:at\s+)?" + _TURN_CLOCK, t)
     if m:
         return f"{m.group(1)} {m.group(2).replace(' ', '')}"
+    # THE DAY WORD AFTER THE CLOCK (live 12-17, 01:45): "remind me at 8:15
+    # PM tomorrow to check the box" read the clock and dropped the day, so
+    # it was set for tonight. A day he named is part of the time wherever he
+    # puts it in the sentence.
+    m = re.search(_TURN_CLOCK + r"\s+(?:on\s+)?"
+                  r"(day after tomorrow|tomorrow|(?:next\s+)?(?:monday|"
+                  r"tuesday|wednesday|thursday|friday|saturday|sunday))\b", t)
+    if m:
+        return f"{m.group(2)} {m.group(1).replace(' ', '')}"
     m = re.search(r"\bat\s+" + _TURN_CLOCK, t)
     if m:
         return "at " + m.group(1).replace(" ", "")
@@ -28994,10 +29014,25 @@ def _bucket_of(hour: int) -> str:
 # "after work", "by the meeting" (main 12-17)
 _EVENT_ANCHOR = re.compile(
     r"(?i)\b(before|after|by|until|ahead of)\s+"
+    r"(?:the\s+|my\s+|your\s+)"
+    r"([a-z][a-z-]{2,})\b")
+
+# words that follow "before the"/"after my" and name no event: without this
+# list the generic anchor would turn "by the way" into a question (12-17)
+# the events people name with no article at all: "after work", "before gym"
+_EVENT_ANCHOR_KNOWN = re.compile(
+    r"(?i)\b(before|after|by|until|ahead of)\s+"
     r"(?:the\s+|my\s+|your\s+)?"
-    r"(flight|train|bus|meeting|call|interview|appointment|class|lecture|"
-    r"exam|work|office|gym|match|game|movie|show|wedding|party|doctor|"
-    r"dentist|pickup|pick-up|drop-off)\b")
+    r"(work|office|gym|school|college|uni|class|lectures?|flight|train|bus|"
+    r"meeting|call|interview|appointment|exam|shift|match|game|movie|show|"
+    r"concert|wedding|party|doctor|dentist|haircut|checkup|delivery|pickup|"
+    r"drop-off)\b")
+
+_ANCHOR_NOISE = frozenset("""
+way time end start moment point day days week weeks month months year years
+hour hours minute minutes same other whole rest meantime meanwhile while
+first last next thing things one ones above below left right back side
+""".split())
 
 _REMIND_CANCEL = re.compile(
     r"(?is)^\s*(?:please\s+|ok(?:ay)?[,\s]+|hey[,\s]+)?"
