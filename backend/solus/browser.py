@@ -74,6 +74,53 @@ def _mem_total_mb() -> int:
     return 2048
 
 
+# ---------- per-site profiles ----------
+# A Chromium profile carries the cookies of everything it has visited, so one
+# shared profile means a login made on one site is present on the next site the
+# agent opens. The jar is keyed by the registrable domain: public suffix plus
+# one label. This list is the two-label suffixes we are likely to meet, not the
+# whole public suffix list; an unlisted suffix costs one shared jar, which is
+# the old behaviour for that pair, never a credential on an unrelated site.
+_TWO_LABEL_SUFFIXES = frozenset({
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "co.in", "net.in", "org.in",
+    "co.jp", "ne.jp", "or.jp", "co.nz", "net.nz", "org.nz", "gov.au",
+    "com.au", "net.au", "org.au", "com.br", "com.mx", "com.ar", "com.tr",
+    "co.za", "co.kr", "com.sg", "com.hk", "com.tw", "com.cn", "com.my",
+    "co.id", "com.ph", "com.vn", "com.pk", "com.ng", "com.eg", "com.sa",
+})
+
+
+def site_key(host: str) -> str:
+    """The registrable part of a host: example.com from www.example.com,
+    example.co.in from shop.example.co.in. Empty when the host names no
+    registrable domain (an IP literal, a bare word)."""
+    h = (host or "").strip().lower().rstrip(".")
+    if not h or ":" in h:            # an IPv6 literal has no registrable part
+        return ""
+    labels = [x for x in h.split(".") if x]
+    if len(labels) < 2:
+        return ""
+    if all(c.isdigit() for c in labels[-1]):   # an IPv4 literal
+        return ""
+    take = 3 if ".".join(labels[-2:]) in _TWO_LABEL_SUFFIXES else 2
+    return ".".join(labels[-take:])
+
+
+def site_profile_dir(profile_root: str, url: str) -> str:
+    """The profile directory that belongs to this URL's site, or "" when
+    there is no site to key it on. Only the registrable host reaches the
+    path: a URL's path and query never do, so a reset token or a session id
+    cannot end up in a filename or a log line."""
+    if not profile_root:
+        return ""
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+    key = site_key(host)
+    return os.path.join(profile_root, key) if key else ""
+
+
 class BrowserError(Exception):
     pass
 
@@ -318,8 +365,10 @@ def _js_str(s: str) -> str:
 class Browser(FormOps):
     def __init__(self, endpoint: str | None = None, chromium: str | None = None,
                  autolaunch: bool = True, profile_dir: str = "",
-                 download_dir: str = "", upload_roots: list | None = None):
+                 download_dir: str = "", upload_roots: list | None = None,
+                 profile_root: str = ""):
         self.profile_dir = profile_dir
+        self._profile_root = profile_root
         self.download_dir = download_dir
         self.upload_roots = list(upload_roots or [])
         self.dialogs: list[str] = []
@@ -484,6 +533,19 @@ class Browser(FormOps):
         if self._ax is None or self._ax._cdp_ref is not self._cdp:
             self._ax = AxPage(self)
         return self._ax
+
+    async def use_site(self, url: str) -> None:
+        """Point the browser at this site's own profile. The profile is read
+        at launch, so a switch while a browser is up has to stop it: otherwise
+        the next site opens inside the previous site's cookie jar."""
+        if not self._profile_root:
+            return
+        want = site_profile_dir(self._profile_root, url)
+        if not want or want == self.profile_dir:
+            return
+        if self._proc is not None or self._cdp is not None:
+            await self.close()
+        self.profile_dir = want
 
     async def reset(self):
         """Drop a wedged session and its process; the next call relaunches.
@@ -1311,6 +1373,9 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
     args = _ids_to_selectors(args)
     try:
         if name == "browser_open":
+            use = getattr(b, "use_site", None)
+            if use is not None:
+                await use(str(args.get("url", "")))
             info = await b.goto(str(args.get("url", "")))
             if ax is not None:
                 try:
@@ -1469,7 +1534,7 @@ def register(app) -> None:
                                 os.path.join(data_dir, "arc_token"))
     app.browser = AutoBrowser(
         AppBrowser(host=host, port=port, token_file=token_file),
-        Browser(profile_dir=os.path.join(data_dir, "browser_profile"),
+        Browser(profile_root=os.path.join(data_dir, "browser_profiles"),
                 download_dir=os.path.join(data_dir, "downloads"),
                 upload_roots=[os.path.join(data_dir, "files"),
                               os.path.join(data_dir, "downloads")]),
