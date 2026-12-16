@@ -162,6 +162,11 @@ FRONT_TOOLS = [
                   "description": "about | owes_me | i_owe | discussed"},
          "want": {"type": "string",
                   "description": "for ask: 'owe', 'last', or empty"},
+         "from": {"type": "string",
+                  "description": "for ask: 'you' (what he told me) or "
+                                 "'group' (what was said in a group)"},
+         "group": {"type": "string",
+                   "description": "for from=group: which group"},
          "to": {"type": "string",
                 "description": "for merge: the second name"}},
         ["op"]),
@@ -6660,7 +6665,33 @@ async def _person(args, ctx, app):
             return f"Corrected: {name} - {text} (from your correction)."
         _ppl.add_fact(store, pid, kind, text, source="his message")
         return f"Noted: {name} - {text}."
-    return _ppl.answer(store, name, str(args.get("want") or ""))
+    # TWO SCOPES, AND THEY STAY APART: what he told me about a person, and
+    # what was said about them in a named group of his. This tool is refused
+    # inside a group entirely, so neither answer can be published to a room.
+    scope = str(args.get("from") or "").strip().lower()
+    want = str(args.get("want") or "")
+    if scope == "group":
+        gname = " ".join(str(args.get("group") or "").split())
+        if not gname:
+            return "error: from=group needs the group's name"
+        rows = [g for g in store.groups_all()
+                if g.get("owner_present")
+                and gname.lower() in str(g.get("title") or "").lower()]
+        if not rows:
+            return f"error: I am not in a group called {gname}."
+        if len(rows) > 1:
+            return ("error: which one: " + ", ".join(
+                str(g.get("title") or g.get("chat_id")) for g in rows)
+                + "? Say the full name.")
+        g = rows[0]
+        return _ppl.render_mentions(
+            name, g.get("title") or gname,
+            _ppl.group_mentions(store, int(g["chat_id"]), name))
+    if scope == "you":
+        return _ppl.answer(store, name, want, only_his=True)
+    if scope:
+        return "error: from is 'you' or 'group'"
+    return _ppl.answer(store, name, want)
 
 
 async def _speak(args, ctx, app):

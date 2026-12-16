@@ -21,6 +21,9 @@ import re
 import time
 
 KINDS = ("about", "owes_me", "i_owe", "discussed", "sent")
+# the sources that mean HE said it himself, in his own chat: the only facts
+# that count as "what I know about X from you"
+HIS_SOURCES = ("his message", "correction")
 KIND_WORDS = {"about": "who they are to you", "owes_me": "owes you",
               "i_owe": "you owe", "discussed": "discussed",
               "sent": "you sent them"}
@@ -192,9 +195,9 @@ def touch(store, person_id: int, ts: float | None = None) -> None:
     store.db.commit()
 
 
-def facts(store, person_id: int) -> list:
+def facts(store, person_id: int, only_his: bool = False) -> list:
     """Their facts, a correction winning over the earlier inferred fact of
-    the same kind."""
+    the same kind. only_his keeps just what he said himself."""
     ids = _ids(store, person_id)
     marks = ",".join("?" for _ in ids)
     rows = [dict(r) for r in store.db.execute(
@@ -203,6 +206,8 @@ def facts(store, person_id: int) -> list:
     seen_corrected = set()
     out = []
     for r in rows:
+        if only_his and r["source"] not in HIS_SOURCES:
+            continue
         if r["source"] == "correction":
             seen_corrected.add(r["kind"])
             out.append(r)
@@ -219,10 +224,10 @@ def _when(ts) -> str:
     return time.strftime("%d %b %H:%M", time.localtime(float(ts)))
 
 
-def summary(store, person: dict) -> str:
+def summary(store, person: dict, only_his: bool = False) -> str:
     """What Solus knows, each line saying where it came from."""
     pid = int(person["id"])
-    rows = facts(store, pid)
+    rows = facts(store, pid, only_his=only_his)
     name = person["name"]
     lines = [f"{name}: spoke last {_when(person.get('last_spoke'))}."]
     if person.get("relation"):
@@ -235,8 +240,46 @@ def summary(store, person: dict) -> str:
     return " ".join(lines)
 
 
-def answer(store, name: str, want: str = "") -> str:
-    """The answer to a question about a person, or the question back."""
+def group_mentions(store, chat_id: int, name: str, limit: int = 6) -> list:
+    """What was said about this person in one group, by whom and when."""
+    q = _name(name)
+    if not q or not chat_id:
+        return []
+    out = []
+    for r in store.group_log_since(int(chat_id), 0):
+        text = str(r.get("text") or "")
+        if q.lower() not in text.lower():
+            continue
+        out.append({"who": str(r.get("from_name") or "someone"),
+                    "text": text[:200], "ts": float(r.get("ts") or 0)})
+    return out[-limit:]
+
+
+def groups_mentioning(store, name: str) -> list:
+    """Which of his own groups have anything about this person."""
+    out = []
+    for g in store.groups_all():
+        if not g.get("owner_present"):
+            continue
+        if group_mentions(store, int(g["chat_id"]), name, limit=1):
+            out.append(g)
+    return out
+
+
+def render_mentions(name: str, title: str, rows: list) -> str:
+    if not rows:
+        return f"Nothing about {name} was said in {title}."
+    bits = [f'"{r["text"]}" - {r["who"]}, {_when(r["ts"])}' for r in rows]
+    return f"What was said about {name} in {title}: " + "; ".join(bits) + "."
+
+
+def answer(store, name: str, want: str = "", only_his: bool = False) -> str:
+    """The answer to a question about a person, or the question back.
+
+    only_his answers from what he said himself and nothing else: that is the
+    "what do I know about them from you" question, and it is the only form
+    that ever leaves his own chat.
+    """
     exact, others = find(store, name)
     if not exact and len(others) > 1:
         return ("Which one: " + ", ".join(r["name"] for r in others)
@@ -244,11 +287,19 @@ def answer(store, name: str, want: str = "") -> str:
     if not exact and len(others) == 1:
         exact = others
     if not exact:
+        # no record of his own: say where the little it has came from
+        mentioned = groups_mentioning(store, name)
+        if mentioned:
+            g = mentioned[0]
+            return (f"I have no record of anyone called {_name(name)} from "
+                    f"you. The only place they come up is the group "
+                    f"{g.get('title') or g.get('chat_id')} - ask about that "
+                    "group if you want what was said there.")
         return (f"I have no record of anyone called {_name(name)}. Nothing "
                 "here invents a person: tell me who they are and I will keep "
                 "it.")
     person = exact[0]
-    rows = facts(store, int(person["id"]))
+    rows = facts(store, int(person["id"]), only_his=only_his)
     low = (want or "").lower()
     if "owe" in low:
         mine = [r for r in rows if r["kind"] == "i_owe"]
@@ -272,7 +323,9 @@ def answer(store, name: str, want: str = "") -> str:
         return (f"You last spoke about {person['name']} on "
                 f"{_when(person.get('last_spoke'))} (from the message that "
                 "mentioned them).")
-    return summary(store, person)
+    if not rows and only_his:
+        return f"You have not told me anything about {person['name']}."
+    return summary(store, person, only_his=only_his)
 
 
 def open_threads(store) -> list:
