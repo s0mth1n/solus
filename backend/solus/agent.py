@@ -15929,16 +15929,11 @@ class Solus:
             d = max(0.0, time.time() - float(ts))
         except (TypeError, ValueError):
             return "just now"
-        # a sub-minute age is seconds, not "just now" standing in for a
-        # number, and one hour is "1 hour", not "1 hours" (main 12-16)
-        if d < 60:
-            _s = max(1, int(d))
-            return "%d second%s ago" % (_s, "" if _s == 1 else "s")
-        if d < 3600:
-            _m = int(d // 60)
-            return "%d minute%s ago" % (_m, "" if _m == 1 else "s")
-        _h = int(d // 3600)
-        return "%d hour%s ago" % (_h, "" if _h == 1 else "s")
+        # THROUGH THE ONE FORMATTER (main 12-16, gate on 9635fc13): this
+        # hand-rolled its own division, so the app said "48 hours ago" where
+        # dates.dur says "2d", and "just now" where it says "45s". Two
+        # formatters that disagree is the defect the helper exists to end.
+        return f"{_dur(d)} ago"
 
     def _undo_action(self, act: dict) -> str:
         """Reverse the newest owner-visible change, whatever it was."""

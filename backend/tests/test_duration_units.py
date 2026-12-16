@@ -40,19 +40,62 @@ def test_a_sub_minute_age_reads_in_seconds_not_a_float():
     assert got != "0s ago", got
 
 
-def test_the_apps_own_ago_uses_the_unit_that_fits():
+def test_the_apps_own_ago_reads_through_the_one_formatter():
+    # THE GATE'S FIRST POINT: this hand-rolled its own division, so the app
+    # said "48 hours ago" where the helper says "2d". One formatter or the
+    # two disagree, and the disagreement is what he reads (main 12-16).
     from solus.agent import Solus
     now = time.time()
-    assert Solus._ago(now - 45) == "45 seconds ago"
-    assert Solus._ago(now - 1800) == "30 minutes ago"
-    assert Solus._ago(now - 5400) == "1 hour ago"      # not "1 hours ago"
-    assert Solus._ago(now - 7200) == "2 hours ago"
+    assert Solus._ago(now - 45) == "45s ago"
+    assert Solus._ago(now - 1800) == "30min ago"
+    assert Solus._ago(now - 5400) == "1h ago"
+    assert Solus._ago(now - 48 * 3600) == "2d ago"     # not "48 hours ago"
 
 
-def test_the_watch_and_schedule_lines_use_the_same_units():
-    # "every 0min" for a 30-second watch was the same division one line
-    # over: the watch, schedule and /schedules lines all read through _dur
-    from solus.agent import _dur
-    assert _dur(30) == "30s"
-    assert _dur(1800) == "30min"
-    assert _dur(7200) == "2h"
+def test_the_rendered_watches_list_never_says_every_0min(tmp_path):
+    # THE GATE'S SECOND POINT: asserting on the helper proves the helper, not
+    # the line he reads. This drives /watches with a 30-second watch and
+    # reads the text that comes back (main 12-16).
+    from test_core import make_app, run
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        app.store.watch_add("https://example.com/x", "change", None, 30,
+                            time.time() + 30)
+        run(app.handle({"text": "/watches", "message_id": 1}))
+        said = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    line = "\n".join(said)
+    assert "every 0min" not in line, line
+    assert "every 30s" in line, line
+
+
+def test_the_rendered_schedule_list_never_says_every_0min(tmp_path):
+    from test_core import make_app, run
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        app.store.schedule_add(30, time.time() + 30, "ping me")
+        run(app.handle({"text": "/schedules", "message_id": 1}))
+        said = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    line = "\n".join(said)
+    assert "every 0min" not in line, line
+    assert "every 30s" in line, line
+
+
+def test_the_rendered_watching_line_never_says_every_0min(tmp_path):
+    # the status reply is where "Watching: ... every 0min" came from
+    from test_core import make_app, run
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        app.store.watch_add("https://example.com/y", "change", None, 45,
+                            time.time() + 45)
+        run(app.handle({"text": "what are you working on?",
+                        "message_id": 1}))
+        said = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    line = "\n".join(said)
+    assert "every 0min" not in line, line
+    assert "every 45s" in line, line
