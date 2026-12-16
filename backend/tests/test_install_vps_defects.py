@@ -374,3 +374,21 @@ def test_the_wait_gives_up_on_silence_not_on_a_total(tmp_path):
     assert r.returncode != 0, out
     assert "still starting after" in out, out
     assert "went quiet" not in out, out
+
+
+def test_the_install_requires_the_sandbox_even_when_it_cannot_prove_it(tmp_path):
+    """A sandbox that cannot be applied is a refusal, not a fallback: a command
+    the model wrote, running unconfined on a box that holds his keys, is worse
+    than a command that will not run. So the env says required, always."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
+                       capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    env_file = tmp_path / "root/etc/solus/solus.env"
+    text = env_file.read_text()
+    assert "SOLUS_REQUIRE_SANDBOX=1" in text, text

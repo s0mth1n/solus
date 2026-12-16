@@ -695,15 +695,18 @@ PY
   # Prove it the way the SERVICE will see it: as that user, with the workspace
   # the unit gets. Probing as root without SOLUS_WORKSPACE_ROOT measured a box
   # the app never runs on, said no, and the install left the sandbox optional.
+  # REQUIRED, ALWAYS (main 12-16): a sandbox that cannot be applied is a
+  # refusal, not a fallback. A command the model wrote, running unconfined on a
+  # box that also holds his keys, is worse than a command that will not run.
+  set_kv SOLUS_REQUIRE_SANDBOX 1
   if runuser -u "$USER_NAME" -- env SOLUS_WORKSPACE_ROOT="$SHELL_WORK" \
        SOLUS_SHELL_USER="$SHELL_USER" \
        "$PREFIX/venv/bin/python" -c 'from solus import shellrun; raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>/dev/null; then
-    set_kv SOLUS_REQUIRE_SANDBOX 1
-    printf '  the sandbox is proven as %s sees it, so it is required\n' "$USER_NAME"
+    printf '  the sandbox is proven as %s sees it, and it is required\n' "$USER_NAME"
   else
-    printf '  the sandbox could NOT be proven the way %s will see it, so it is\n' "$USER_NAME"
-    printf '  not required: a shell command runs with limits only. That is the\n'
-    printf '  first thing to fix on this box.\n'
+    printf '  the sandbox could NOT be proven as %s will see it. It is required\n' "$USER_NAME"
+    printf '  anyway, so a shell command is refused with the reason instead of\n'
+    printf '  running unconfined. Fix the sandbox before trusting the shell.\n'
   fi
   # kept so the box can update itself later, and only ever in a 0600 file the
   # service user owns: shell commands run as another user, so it is not in
