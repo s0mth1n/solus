@@ -18828,6 +18828,13 @@ class Solus:
                 except BaseException:
                     pass
             self._waiting.discard(task_id)
+            # the per-task scratch goes with the task, or the workspace fills
+            # up with w1, w2, w3 (main 12-16)
+            try:
+                from . import shellrun as _srscr
+                _srscr.remove_task_scratch(task_id)
+            except Exception:      # noqa: BLE001 - cleanup never fails a task
+                pass
             for tid in [t for t, w in self.workers.items()
                         if w.done() and t != task_id]:
                 self.workers.pop(tid, None)      # finished tasks hold results
