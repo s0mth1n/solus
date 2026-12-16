@@ -469,6 +469,20 @@ _LAUNCHERS = {
 }
 
 
+def _verb_name(tok: str) -> str:
+    """The name a command token carries: its basename, with a Windows `.exe`
+    spelling folded.
+
+    Hermes' pipe_launchers.py resolves `sudo.exe -u bob bash.exe -c ...` and a
+    bare basename does not, and the miss runs the wrong way: `timeout.exe 60
+    sh.exe -c 'echo hi | sh'` scored MEDIUM, which runs with no card in smart
+    mode, where the same command without the .exe suffix is HIGH. A spelling
+    the classifier does not recognise is not a spelling that is safe.
+    """
+    name = os.path.basename(str(tok or ""))
+    return name[:-4] if name.lower().endswith(".exe") else name
+
+
 def _after_launchers(toks: list) -> list:
     """The tokens after a run of launcher wrappers, so `sudo -u bob bash -c
     '...'` reads like `bash -c '...'`.
@@ -482,7 +496,7 @@ def _after_launchers(toks: list) -> list:
     """
     i, n = 0, len(toks or [])
     while i < n:
-        verb = os.path.basename(toks[i])
+        verb = _verb_name(toks[i])
         if verb not in _LAUNCHERS:
             break
         short, longs = _LAUNCHERS[verb]
@@ -512,7 +526,7 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
     if depth > 3 or not cmd:
         return ""
     segs = _segments(cmd)
-    verbs = [os.path.basename(_after_launchers(s[0])[0]) if _after_launchers(s[0])
+    verbs = [_verb_name(_after_launchers(s[0])[0]) if _after_launchers(s[0])
              else "" for s in segs if s[0]]
     seps = [s[1] for s in segs]
     piped = [i for i, sp in enumerate(seps) if sp == "|"]
@@ -520,9 +534,9 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
     # wget|python, base64 -d | sh
     for i in piped:
         nxt = _after_launchers(segs[i + 1][0]) if i + 1 < len(segs) else []
-        v = os.path.basename(nxt[0]) if nxt else ""
+        v = _verb_name(nxt[0]) if nxt else ""
         if v in ("xargs",) and len(nxt) > 1:
-            v = os.path.basename(nxt[1])
+            v = _verb_name(nxt[1])
         if v in _INTERP and not any(
                 a in ("--version", "-V", "-h", "--help") for a in nxt):
             return HIGH
@@ -546,7 +560,7 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
         toks = _after_launchers(toks)
         if not toks:
             continue
-        verb = os.path.basename(toks[0])
+        verb = _verb_name(toks[0])
         args = toks[1:]
         # eval / source / . of fetched or substituted text
         if verb in ("eval", "source", "."):
@@ -668,6 +682,33 @@ def _unknown_verb(cmd: str, depth: int = 0) -> bool:
     return False
 
 
+_EXE_TOKEN = re.compile(r"[A-Za-z0-9_./\\-]+\.exe", re.IGNORECASE)
+
+
+def _fold_exe(cmd: str) -> str:
+    """Fold a Windows `.exe` spelling of a launcher or interpreter, FIRST.
+
+    FOLD, THEN PROJECT, THEN SCORE (main 12-16). A form that has not been
+    folded is invisible to every pass downstream: `timeout.exe 60 sh.exe -c
+    'echo hi | sh'` scored MEDIUM because `timeout.exe` is not a launcher and
+    the payload behind -c was never unwrapped, and no amount of better
+    projection later can rescue a token nobody recognises. So the fold runs on
+    the text before the projection sees it.
+
+    Only names we already treat as launchers or interpreters are folded: a
+    random `report.exe` is a file name, not a spelling of `report`.
+    """
+    known = set(_LAUNCHERS) | set(_INTERP) | {
+        "sh", "bash", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd"}
+
+    def sub(m: re.Match) -> str:
+        tok = m.group(0)
+        stem = tok[:-4]
+        return stem if os.path.basename(stem).lower() in known else tok
+
+    return _EXE_TOKEN.sub(sub, cmd or "")
+
+
 def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
                    ) -> str:
     # SCORE WHAT THE SHELL SEES, NOT WHAT WAS TYPED (main 12-16). Two shapes
@@ -676,7 +717,7 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
     # `cat` is data and was scored as commands. shellshape projects both, and
     # only where the projection is provable (see its docstring).
     from . import shellshape
-    c = shellshape.project(cmd or "")
+    c = shellshape.project(_fold_exe(cmd or ""))
     # backslash-split words (r\m -rf) are read as the word they spell
     _w = _words(c) if "\\" in c else None
     c_norm = " ".join(_w) if _w else c

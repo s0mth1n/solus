@@ -332,7 +332,6 @@ def test_click_then_type_then_enter_is_gated_on_the_new_page(tmp_path):
                                 app._browser_host, app._browser_rows_fresh)
 
 
-<<<<<<< HEAD
 def test_a_command_whose_quoting_does_not_close_is_asked_not_medium():
     """Cannot-see is its own verdict (main 12-16). shlex raised, _words fell
     back to a whitespace split, and a command whose quoting nobody could parse
@@ -416,7 +415,7 @@ def test_the_projection_decodes_and_masks_where_it_is_provable():
     for keep in ("python3 - <<'EOF'\nrm -rf /x\nEOF",
                  "git commit -F - <<'EOF'\nrm -rf /x\nEOF"):
         assert "rm -rf" in shellshape.mask_heredoc_bodies(keep), keep
-=======
+
 def test_a_launcher_does_not_hide_the_payload_behind_c():
     """The verb of `timeout 60 sh -c '...'` was read as `timeout`, so the
     payload behind -c was never looked at: a pipe-to-shell scored MEDIUM, which
@@ -440,4 +439,28 @@ def test_unwrapping_a_launcher_does_not_change_an_ordinary_command():
     assert tier("env -i ls") == risk.MEDIUM
     # an unfamiliar verb still keeps its card, launcher or not
     assert tier("sudo -u bob ls -la") == risk.CONSENT
->>>>>>> 9461db5c (risk: a launcher's valued option does not hide the payload behind -c)
+
+
+
+
+def test_a_windows_exe_spelling_is_the_same_launcher():
+    """The one case where a peer's normaliser finds a launcher and ours does
+    not (Hermes' pipe_launchers.py resolves the .exe spelling through its path
+    prefix). The miss runs the wrong way: `timeout.exe 60 sh.exe -c 'echo hi |
+    sh'` scored MEDIUM on this branch before the fold, which runs with no card
+    in smart mode, where the same command without the suffix is HIGH."""
+    assert tier("timeout.exe 60 sh.exe -c 'echo hi | sh'") == risk.HIGH
+    assert tier("sudo.exe -u bob bash.exe -c 'echo hi | sh'") == risk.HIGH
+    # and the fold does not turn an ordinary command into a card
+    assert tier("timeout 60 python3 build.py") == risk.MEDIUM
+
+
+def test_the_exe_fold_runs_before_the_projection():
+    """FOLD, THEN PROJECT, THEN SCORE. A spelling that has not been folded is
+    invisible to every pass downstream - a better projection cannot rescue a
+    token nobody recognises - so the fold runs on the text before the
+    projection sees it. Only launcher and interpreter names are folded, and the
+    control is that folding does not turn an ordinary command into a card."""
+    assert risk._fold_exe("timeout.exe 60 sh.exe -c x") == "timeout 60 sh -c x"
+    assert risk._fold_exe("report.exe --help") == "report.exe --help"
+    assert tier("timeout 60 python3 build.py") == risk.MEDIUM
