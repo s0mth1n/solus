@@ -166,15 +166,33 @@ def test_a_corrupt_image_is_refused_with_a_reason_and_no_model_call(tmp_path):
     srv.stop()
 
 
-def test_an_oversize_image_is_refused_with_its_size(tmp_path):
-    app, srv = _wired(tmp_path, [{"content": "should never be asked"}])
+def test_a_13_mb_picture_is_shrunk_not_refused(tmp_path):
+    """THIS ASSERTION USED TO PIN THE DEFECT (12-17). It expected a 13 MB
+    picture to be refused with "the most I can send is 12 MB" - a number of
+    ours, well under the provider's measured 26,214,400 bytes, for a picture
+    _shrink would have brought under a megabyte. The refusal was the bug."""
+    app, srv = _wired(tmp_path, [{"content": "a small picture"}])
     _eyes(app)
     p = tmp_path / "huge.png"
     p.write_bytes(_tiny_png(64, 64) + b"\x00" * (13 * 1024 * 1024))
     _ask_photo(app, p)
     said = _texts(app)[-1]
-    assert "can't read that image" in said and "13.0 MB" in said, said
-    assert "12 MB" in said, said
+    assert "can't read that image" not in said, said
+    assert srv.requests, "the picture never reached the provider"
+    srv.stop()
+
+
+def test_a_picture_over_the_providers_measured_ceiling_is_refused(tmp_path):
+    """The one byte refusal that came from the provider, named in its terms."""
+    app, srv = _wired(tmp_path, [{"content": "should never be asked"}])
+    _eyes(app)
+    p = tmp_path / "enormous.png"
+    p.write_bytes(_tiny_png(64, 64) + b"\x00" * (30 * 1024 * 1024))
+    _ask_photo(app, p)
+    said = _texts(app)[-1]
+    assert "can't read that image" in said and "30.0 MB" in said, said
+    assert "25 MB" in said, said
+    assert "12 MB" not in said, said
     assert srv.requests == []
     srv.stop()
 
@@ -386,7 +404,11 @@ def test_vision_refuses_an_absurd_canvas():
            + chunk(b"IEND", b""))
     with __import__("pytest").raises(vision.ImageRefused) as e:
         vision.read(png)
-    assert "megapixels" in e.value.line()
+    # THE SENTENCE CHANGED ON PURPOSE (12-17): this canvas is not "larger than
+    # the model takes" - the model would have been shown 1600 px of it - it is
+    # a picture _shrink could not make a smaller copy of, and the refusal says
+    # so in our own terms. The behaviour (refused) is unchanged.
+    assert "smaller copy" in e.value.line(), e.value.line()
 
 
 def test_vision_fit_bounds_one_turn(tmp_path):

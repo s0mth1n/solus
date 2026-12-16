@@ -136,13 +136,18 @@ def _random_rgb(w, h, quality=95) -> bytes:
     return buf.getvalue()
 
 
-def test_an_oversized_file_names_the_size_and_the_cap(tmp_path):
+def test_a_23_mb_picture_is_shrunk_and_sent(tmp_path):
+    """THIS ASSERTION USED TO PIN THE DEFECT (12-17). A 23 MB picture was
+    refused with "12 MB" - our own gate, under the provider's measured
+    26,214,400 bytes, for a file _shrink brings under a megabyte. It is sent
+    now, and the refusal that survives is the provider's own ceiling, pinned
+    in tests/test_vision.py and tests/test_vision_big.py."""
     data = _random_rgb(3200, 2400, 100)
     assert len(data) > 12 * 1024 * 1024, len(data)
     got, reply, _app_ = _turn(tmp_path, data)
     assert got, "no reply"
-    assert "MB" in reply and "12 MB" in reply, reply
-    assert "can't read that image" in reply, reply
+    assert "can't read that image" not in reply, reply
+    assert "12 MB" not in reply, reply
 
 
 def test_a_heic_names_the_format_and_the_way_round(tmp_path):
