@@ -793,6 +793,10 @@ class _GuardedDB:
             self._store._write_ok()
         return out
 
+    def rollback(self):
+        with self._lock:
+            return self._raw.rollback()
+
     def __enter__(self):
         # one guarded transaction: the lock is held for the whole block
         # so the raw connection's commit/rollback on exit is atomic
@@ -4269,6 +4273,24 @@ class Store:
             (q, int(limit))).fetchall()
         return [dict(r) for r in rows]
 
+    def _close_fts_check(self) -> None:
+        """An FTS5 integrity-check is an INSERT, so it opens a write
+        transaction. Left open it holds the database's write lock for the
+        life of the connection: the next writer on any other connection - a
+        second Store, a worker subprocess, solus-ctl - waits busy_timeout and
+        then fails "database is locked", and a wal_checkpoint cannot run
+        (main 12-17; measured at cc06d04a, where a boot on a database with
+        memory rows left the connection `in_transaction` and the second app
+        in test_fixes.py could not open). The check writes nothing that
+        should persist, so it is rolled back rather than committed, and it is
+        only ever run at boot or from a test, never inside a caller's
+        transaction."""
+        try:
+            if self.db._raw.in_transaction:
+                self.db.rollback()
+        except sqlite3.Error:
+            pass
+
     def memory_fts_intact(self) -> bool:
         """Does the memory index still agree with the rows it is derived from?
 
@@ -4284,6 +4306,8 @@ class Store:
             return True
         except sqlite3.DatabaseError:
             return False
+        finally:
+            self._close_fts_check()
 
     def vault_fts_intact(self) -> bool:
         """Does the vault index still agree with the rows it indexes?
@@ -4348,6 +4372,8 @@ class Store:
             return True
         except sqlite3.DatabaseError:
             return False
+        finally:
+            self._close_fts_check()
 
     def rebuild_memory_fts(self) -> int:
         """Re-derive the memory index from the memory table, which is the
