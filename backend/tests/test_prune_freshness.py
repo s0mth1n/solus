@@ -66,3 +66,19 @@ def test_an_unreadable_record_is_named_not_guessed(tmp_path):
         assert app.prune_line().startswith("prune: last run unreadable")
     finally:
         srv.stop()
+
+
+def test_a_prune_switched_off_says_off_and_nothing_else(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        app.cfg.nightly_hour = -1
+        app.store.kv_set("last_prune", "2026-12-01")
+        assert app.prune_line() == "prune: off"
+        app.store.kv_set("last_prune", "")
+        assert app.prune_line() == "prune: off"
+        run(app._command("/status", {"message_id": 1}))
+        said = _said(app)
+        assert "prune: off" in said, said
+        assert "has not run" not in said and "no run recorded" not in said, said
+    finally:
+        srv.stop()

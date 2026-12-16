@@ -5088,6 +5088,11 @@ class Solus:
         store - and its failure mode is silent: the store grows and no line
         says why. A date on its own does not answer it either, so the line
         compares it with the schedule."""
+        if int(getattr(self.cfg, "nightly_hour", 3)) < 0:
+            # a job he switched off must not generate a line that reads like a
+            # problem: "has not run since" for a prune that is not scheduled is
+            # the disabled-feature warning arriving through another door
+            return "prune: off"
         last = str(self.store.kv_get("last_prune", "") or "").strip()
         if not last:
             return "prune: no run recorded"
