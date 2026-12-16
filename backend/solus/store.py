@@ -1267,6 +1267,78 @@ class Store:
             return r["name"]
         return None
 
+    def restore_from_point(self, name: str) -> dict:
+        """Put a named copy of the database back over the live one.
+
+        Destructive by nature - everything written since that copy is gone -
+        so the live database is copied first and its name is returned, which
+        makes this restore itself undoable. The copy is integrity-checked
+        before anything is touched, the store is reopened and migrated
+        forward afterwards, so a copy taken before a migration comes back at
+        the current schema rather than refusing to open. Returns
+        {ok, from, safety, error, schema, messages, facts}."""
+        import shutil
+        from . import backupcheck, migrations
+        data = self.data_dir
+        path = os.path.join(data, "solus.db")
+        wanted = (name or "").strip()
+        point = None
+        for r in backupcheck.restore_points(data):
+            if r["name"] == wanted or r["name"].lower() == wanted.lower():
+                point = r
+                break
+        if not point:
+            return {"ok": False, "error": "there is no copy by that name",
+                    "from": "", "safety": ""}
+        try:
+            probe = sqlite3.connect(point["path"])
+            try:
+                ok = probe.execute(
+                    "PRAGMA integrity_check").fetchone()[0] == "ok"
+            finally:
+                probe.close()
+        except sqlite3.Error as e:
+            return {"ok": False, "from": point["name"], "safety": "",
+                    "error": f"it will not open ({type(e).__name__})"}
+        if not ok:
+            return {"ok": False, "from": point["name"], "safety": "",
+                    "error": "its own integrity check fails"}
+        safety = migrations.backup(path, data, "before-restore")
+        if not safety:
+            # no way back: refusing is the only honest answer
+            return {"ok": False, "from": point["name"], "safety": "",
+                    "error": "I could not copy what is here now first, so "
+                             "restoring would not be undoable"}
+        try:
+            self.db.close()
+        except sqlite3.Error:
+            pass
+        for suf in ("-wal", "-shm"):
+            if os.path.exists(path + suf):
+                os.remove(path + suf)
+        shutil.copy2(point["path"], path)
+        if point["kind"] == "snapshot":
+            bdir = os.path.dirname(point["path"])
+            stamp = point["stamp"]
+            for f in os.listdir(bdir):
+                if f.startswith(stamp + "-"):
+                    shutil.copy2(os.path.join(bdir, f),
+                                 os.path.join(data, f[len(stamp) + 1:]))
+        self._open(path)
+        self._migrate()
+        self.restored_backup = point["name"]
+        try:
+            messages = int(self.db.execute(
+                "SELECT count(*) FROM messages").fetchone()[0])
+            facts = int(self.db.execute(
+                "SELECT count(*) FROM memory").fetchone()[0])
+        except sqlite3.Error:
+            messages, facts = 0, 0
+        return {"ok": True, "from": point["name"],
+                "safety": os.path.basename(safety), "error": "",
+                "schema": migrations.version(self.db), "messages": messages,
+                "facts": facts}
+
     def _log_line(self, event: str, **fields) -> None:
         """One JSON line in data/log.jsonl, the same shape the agent writes.
         The store needs this before the agent exists (a migration notice on

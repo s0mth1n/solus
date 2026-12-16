@@ -1640,6 +1640,8 @@ class Solus:
         ("/resume", "/resume", "Resume automatic work", False),
         ("/status", "/status", "Agent status", True),
         ("/tasks", "/tasks [all]", "Running tasks, or recent ones", True),
+        ("/backups", "/backups", "The copies you can go back to", False),
+        ("/restore", "/restore <name>", "Put one of those copies back", False),
         ("/history", "/history", "Recent tasks", True),
         ("/wyd", "/wyd", "What the agent is doing", True),
         ("/model", "/model", "Provider and model status", True),
@@ -13385,6 +13387,16 @@ class Solus:
             await self._say("New topic. It is the same chat, and "
                                "everything before it is still remembered.")
             return True
+        if cmd == "/backups":
+            # WHAT HE CAN ACTUALLY GO BACK TO (12-16). The doctor named the
+            # newest copy and the ctl could check it, but from chat there was
+            # no way to see the list or pick one, so a copy he had was a line
+            # in a report he could not act on.
+            await self._say(self._backups_text())
+            return True
+        if cmd == "/restore":
+            await self._say(self._restore_text(text[len("/restore"):].strip()))
+            return True
         if cmd == "/goal":
             # The goals subsystem already runs - it has its own passes, a
             # heartbeat revisit and an app API - and there was no way to reach
@@ -17290,6 +17302,59 @@ class Solus:
                     "want.")
         return (f"{name} isn't in my folder any more, so I can't read the "
                 "rest of it. Send it again and I'll continue.")
+
+    def _backups_text(self) -> str:
+        """The restore points he has: what each is, when it was taken, what is
+        in it, and whether it opens. A copy that will not open is listed as
+        one that does not restore - not hidden, and never offered."""
+        from . import backupcheck
+        data = str(self.cfg.data_dir)
+        points = backupcheck.restore_points(data)
+        if not points:
+            return ("There is no copy to go back to yet. The weekly job makes "
+                    "the first one, and a data migration takes one before it "
+                    "runs.")
+        rows = []
+        for r in points[:5]:
+            when = _tz_dt(r["at"] or 0, self.cfg.timezone).strftime(
+                "%d %b %H:%M")
+            what = ("a copy taken before a migration" if r["kind"]
+                    == "pre-migration" else "a weekly snapshot")
+            v = backupcheck.verify(data, r["path"])
+            if v["ok"]:
+                rows.append(
+                    f"{r['name']} - {what}, {when}, "
+                    f"{v['size_mb']} MB, schema {v['rows'].get('schema')}, "
+                    f"{v['rows'].get('messages', 0)} messages, "
+                    f"{v['rows'].get('memory', 0)} facts, opens")
+            else:
+                rows.append(f"{r['name']} - {what}, {when}, does not restore "
+                            f"({v.get('error') or 'it did not verify'})")
+        older = ("" if len(points) <= 5
+                 else f"\nAnd {len(points) - 5} older.")
+        return ("Restore points, newest first:\n" + "\n".join(rows) + older
+                + "\n/restore <name> puts one back.")
+
+    def _restore_text(self, arg: str) -> str:
+        """Put a named copy back. Restoring throws away everything written
+        since that copy was taken, so it takes the name and nothing else: no
+        default, no bare yes."""
+        from . import backupcheck
+        data = str(self.cfg.data_dir)
+        points = backupcheck.restore_points(data)
+        if not points:
+            return "There is nothing to restore from yet."
+        if not arg:
+            names = ", ".join(p["name"] for p in points[:5])
+            return (f"Restoring puts a copy back over everything written since "
+                    f"it was taken. Name the one you want: {names}.")
+        got = self.store.restore_from_point(arg)
+        if not got.get("ok"):
+            return (f"I can't restore from {arg}: {got.get('error')}. "
+                    f"/backups lists what is there.")
+        return (f"Restored {got['from']}: schema {got['schema']}, "
+                f"{got['messages']} messages, {got['facts']} facts. What was "
+                f"here before is kept as {got['safety']}.")
 
     async def _read_more_request(self, text: str, item: dict) -> bool:
         """Continue the document he last sent: "pages 31-60", or "the next
