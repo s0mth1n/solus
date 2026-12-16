@@ -181,6 +181,40 @@ def _clip(text: str, n: int) -> str:
     return cut.rstrip(" ,.;:-") + "\u2026"
 
 
+def _vision_failure(exc) -> dict:
+    """Provider, HTTP status and the error text behind a vision failure.
+
+    VisionUnavailable carries only the provider name; the provider's own
+    error is chained as __cause__ (llm raises it `from last_err`). Without
+    this the log said a photo failed and nothing about why, which is how the
+    same failure gets debugged twice."""
+    if exc is None:
+        return {"provider": "", "status": "", "error": "no exception recorded"}
+    cause = getattr(exc, "__cause__", None) or exc
+    provider = str(getattr(exc, "provider", "")
+                   or getattr(cause, "provider", "") or "")
+    status = ""
+    for obj in (cause, exc):
+        for attr in ("status", "status_code", "code"):
+            v = getattr(obj, attr, None)
+            if v not in (None, "", 0):
+                status = str(v)
+                break
+        if status:
+            break
+    if not status:
+        resp = getattr(cause, "response", None)
+        if resp is not None:
+            status = str(getattr(resp, "status_code", "") or "")
+    try:
+        err = str(cause)
+    except Exception:                                      # noqa: BLE001
+        err = ""
+    return {"provider": provider[:60], "status": status[:20],
+            "kind": type(cause).__name__[:40], "error": err[:300],
+            "timed_out": bool(getattr(exc, "timed_out", False))}
+
+
 def _reject_line(model: str, reason: str) -> str:
     """What he is told when the provider rejected the request itself.
 
@@ -20058,6 +20092,8 @@ class Solus:
             # attempts, and it is spent inside the chain, where each provider
             # attempt is actually visible.
             _gave_up = False
+            _ve_last = None
+            _ve_first = None
             try:
                 with (vision_budget(2) if photo_id
                       else contextlib.nullcontext()):
@@ -20067,6 +20103,15 @@ class Solus:
                     except BudgetPaused:
                         raise
                     except VisionUnavailable as _ve:
+                        _ve_last = _ve
+                        if _ve_first is None:
+                            _ve_first = _ve
+                            # the provider's own error, recorded where it
+                            # happens: the second attempt can end on the
+                            # two-call budget instead, which says nothing
+                            # about why the first one failed
+                            self.trace("turn_vision_error", attempt=1,
+                                       **_vision_failure(_ve))
                         # ONE MORE ASK BEFORE HE IS TOLD ANYTHING (12-16).
                         # Fifteen measured runs of one photograph failed on
                         # four of them - spread across every size, on the
@@ -20088,8 +20133,9 @@ class Solus:
                             user_content, needs_vision)
             except BudgetPaused:
                 raise
-            except VisionUnavailable:
+            except VisionUnavailable as _ve2:
                 _gave_up = True
+                _ve_last = _ve2
             except NoVisionProvider:
                 # a photo with nothing that can see: say so, do not park.
                 # Parking would tell him to wait for a rate limit that will
@@ -20137,8 +20183,17 @@ class Solus:
                 # retry did not save it: one sentence he can act on, once,
                 # instead of silence (live 12-11: nim-vision 503, twenty
                 # cooling events, no reply at all)
+                # WHY IT FAILED, not just that it did. Live 12-17: a photo
+                # failed twice on the box and the trace said only
+                # "turn_vision_failed photo=true retried=true", so nobody
+                # could say whether it was a 5xx, a timeout, a 413 or the
+                # provider refusing the image, and the same failure had to
+                # be debugged twice.
                 self.trace("turn_vision_failed", photo=bool(photo_id),
-                           retried=bool(photo_id))
+                           retried=bool(photo_id),
+                           final_error=str(getattr(_ve_last, "provider", "")
+                                           or "")[:60],
+                           **_vision_failure(_ve_first or _ve_last))
                 _vf = self._vision_failed_line()
                 self.store.add_message(CHAT_SESSION, "assistant", _vf)
                 await self._say(_vf, reply_to=reply_to)

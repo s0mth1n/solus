@@ -160,3 +160,22 @@ def test_a_text_turn_is_not_capped(tmp_path):
             assert _VISION_BUDGET.get()[0] == 2, _VISION_BUDGET.get()
     asyncio.run(_go())
     srv.stop()
+
+
+def test_a_vision_failure_records_why_it_failed(tmp_path):
+    """Live 12-17: a real photo failed twice on the box and the trace said
+    "turn_vision_failed photo=true retried=true" and nothing else - no
+    provider, no status, no error text - so the failure had to be debugged
+    twice. The line has to carry all three."""
+    import json
+    app, srv, calls = _wired(
+        tmp_path, lambda n: httpx.Response(500, text="boom"))
+    _photo_turn(app, tmp_path)
+    log = open(app._log_path, encoding="utf-8").read()
+    lines = [ln for ln in log.splitlines() if '"turn_vision_failed"' in ln]
+    assert lines, log[-1200:]
+    rec = json.loads(lines[-1])
+    assert rec.get("provider"), rec
+    assert "500" in str(rec.get("status") or "") + str(rec.get("error") or ""), rec
+    assert rec.get("error"), rec
+    srv.stop()
