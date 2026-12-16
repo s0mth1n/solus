@@ -15688,7 +15688,29 @@ class Solus:
         # must read as it ran (see Telegram.edit_message)
         await self.tg.edit_message(item["message_id"], line,
                                    verbatim=bool(what))
+        # what the card now says, kept so the caller can add the handle its
+        # work creates to the same message (see _card_append)
+        pend["reply_line"] = line
         pend["event"].set()
+
+    async def _card_append(self, card: dict | None, line: str) -> None:
+        """Add one line to the card he already tapped.
+
+        AN APPROVAL REPLY THAT NAMES NO HANDLE IS THE WATCH DEFECT ONE LAYER
+        UP (main 12-17): he was told a watch was running and never saw the id
+        it takes to stop it. The watch does not exist until the tap releases
+        the call, so the id cannot be on the card when it is composed; it is
+        added to the same message the moment the thing it names exists. A
+        failure here costs the extra line, never the watch."""
+        pend = (card or {}).get("pend") or {}
+        mid = pend.get("mid")
+        base = pend.get("reply_line") or ""
+        if not mid or not base or not line:
+            return
+        try:
+            await self.tg.edit_message(mid, f"{base}\n{line}")
+        except Exception as e:          # noqa: BLE001 - a note, not state
+            self.trace("card_append_failed", err=type(e).__name__)
 
     def _save_inbound(self, name: str, data: bytes) -> str:
         import os
@@ -16693,14 +16715,22 @@ class Solus:
         return self._REQ_BASE + seq
 
     async def _ask_request(self, summary: str, action_key: str = "",
-                           park_front: bool = False) -> bool:
+                           park_front: bool = False,
+                           card_out: dict | None = None) -> bool:
         """Ask the owner to approve one request (a model-created
         schedule, watch action or schedule change). Each gets its own id,
-        so two cards in one turn can never answer each other."""
+        so two cards in one turn can never answer each other.
+
+        card_out, when given, is filled with the live card record (its
+        message id among them) so the caller can add the handle it creates
+        to the reply he is reading: a watch does not exist until the tap
+        releases the call, so its id cannot be on the card as composed
+        (main 12-17)."""
         return await self._ask_approval(self._new_request_id(), summary,
                                         action_key, limit=700,
                                         label="Request",
-                                        park_front=park_front)
+                                        park_front=park_front,
+                                        card_out=card_out)
 
     def _record_people(self, text: str, item: dict) -> None:
         """Keep the people record current from his own words.
@@ -17368,7 +17398,8 @@ class Solus:
                             wants: str = "", amount: str = "",
                             target: str = "",
                             needs: tuple = (),
-                            no_remember: str = "") -> bool:
+                            no_remember: str = "",
+                            card_out: dict | None = None) -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
@@ -17509,6 +17540,8 @@ class Solus:
             mid = await self._say(text, buttons=btns, guard_key=owner,
                                   verbatim=(quoted,), owner_only=True)
             pend["mid"] = mid
+            if card_out is not None:
+                card_out["pend"] = pend
             self._emit_app("approval", text=text, approval=card)
             # the card is the live state now: the originating message
             # leaves pending_msgs so a restart never replays it into a
