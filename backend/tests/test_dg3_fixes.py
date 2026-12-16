@@ -285,6 +285,16 @@ def test_work_request_never_waits_behind_a_long_turn(tmp_path):
         t0 = asyncio.get_event_loop().time()
         await app.handle({"text": "download my hdfc bank statement pdf",
                           "message_id": 2})
+        # a fragment-shaped work request probes briefly for the rest of
+        # the thought (12-16), so it is delegated within seconds - never
+        # after the essay, and never held for a full stop
+        for _ in range(160):
+            if any(m == 2 for m, _ in app.tg.reacts) or any(
+                    "hdfc" in (r["title"] or "").lower()
+                    for r in app.store.db.execute(
+                        "SELECT title FROM tasks").fetchall()):
+                break
+            await asyncio.sleep(0.05)
         dt = asyncio.get_event_loop().time() - t0
         assert dt < 8, dt      # delegated in seconds, not after the essay
     run(asyncio.wait_for(go(), timeout=40))

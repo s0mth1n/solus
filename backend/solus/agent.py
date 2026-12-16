@@ -2985,9 +2985,10 @@ class Solus:
         _cap_items = int(getattr(self.cfg, "burst_max_items", 8) or 0)
         # fragments held until the chain completes: an unfinished thought
         # waits out the typing gap instead of answering half a request
-        _in_chain = len(self._burst) >= 2 or \
-            (time.time() - getattr(self, "_last_flush_ts", 0)
-             < getattr(self.cfg, "chain_hold", 14.0))
+        _in_chain = (len(self._burst) >= 2 or
+                     (time.time() - getattr(self, "_last_flush_ts", 0)
+                      < getattr(self.cfg, "chain_hold", 14.0))) \
+            and not all(i.get("_probe") for i in self._burst)
         if _chain_open(self._burst, _in_chain) and not (
                 _STOP_PLAIN.match(self._burst[-1].get("text") or "")
                 or _STATUS_PLAIN.match(self._burst[-1].get("text") or "")
@@ -9119,7 +9120,8 @@ class Solus:
             if _STOP_PLAIN.match(t) or _AFFIRMATIVE.match(t) \
                     or _NO.match(t) or _STATUS_PLAIN.match(t) \
                     or reacts.is_thanks_only(t) or self._quick_now(t) \
-                    or _clear_work(t) \
+                    or (_clear_work(t) and not self._burst
+                        and not _looks_fragment(t)) \
                     or (_CORRECTION.match(t)
                         and (self.store.running_tasks()
                              or self._task_just_finished())):
@@ -9155,10 +9157,20 @@ class Solus:
                 item.setdefault("_burst_ts", time.time())
                 if self._burst and not self._burst[0].get("_burst_ts"):
                     self._burst[0]["_burst_ts"] = item["_burst_ts"]
+                if _clear_work(t) and _looks_fragment(t):
+                    # a clear work request that reads as a fragment: it
+                    # probes for the rest of the thought briefly, but it
+                    # never takes the chain hold - a work request is
+                    # delegated in seconds, not held for a full stop it
+                    # never needed (12-16)
+                    item["_probe"] = True
                 self._burst.append(item)
                 self._cancel_pending_flushes()
+                _d = _burst_wait(self._burst, self.cfg)
+                if all(i.get("_probe") for i in self._burst):
+                    _d = min(_d, _BURST_PROBE)
                 self._burst_task = asyncio.create_task(
-                    self._flush_burst(_burst_wait(self._burst, self.cfg)))
+                    self._flush_burst(_d))
                 return
         await self._safe_handle(item)
 
@@ -23680,6 +23692,25 @@ def _burst_wait(items: list, cfg) -> float:
     if cap > 0 and first:
         wait = max(0.0, min(wait, cap - (time.time() - first)))
     return wait
+
+
+_BURST_PROBE = 1.2      # how long a fragment-shaped work request probes
+                        # for the rest of the thought before it starts
+
+
+def _looks_fragment(text: str) -> bool:
+    """A short statement with no terminal punctuation reads as a fragment
+    of a longer thought by his own measured cadence (4-8 word fragments,
+    no full stops; docs/BEHAVIOUR-FROM-INS-CHATS). Such a message waits
+    the merge window even when it also reads as a clear work request, so
+    the rest of the thought joins it instead of landing in a second reply
+    (12-16: "research laptops under 60k" + "and compare battery life" +
+    "pick one for me" was answered as two turns - the first fragment
+    skipped the window as clear work, the other two merged without it)."""
+    t = (text or "").strip()
+    if not t or re.search(r"[.!?][\"')\]]?$", t):
+        return False
+    return len(t.split()) <= 6
 
 
 # a bare ack is a complete message, never a chain fragment
