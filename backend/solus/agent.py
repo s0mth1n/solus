@@ -21414,12 +21414,53 @@ class Solus:
                       or any(i > wms for i in nows))
         if backed:
             return reply
+        # THE STORE IS THE AUTHORITY, NOT THIS TURN'S DELTA (live 12-17,
+        # ids 130-131 in the same second). The guard judges what changed
+        # since the watermark, so a reply that names a reminder set a moment
+        # before - a retry, or the next turn - reads as a change with nothing
+        # behind it and a true claim is reported as failed. If the store
+        # already holds what the sentence says, the sentence is true.
+        try:
+            if self._claim_backed_by_store(claim):
+                self.trace("reminder_claim_backed_by_store",
+                           claim=claim[:60])
+                return reply
+        except Exception as e:      # noqa: BLE001 - never cost the reply
+            self.trace("reminder_claim_store_check_failed",
+                       err=type(e).__name__)
+        self.trace("reminder_claim_unbacked", claim=claim[:60], wm=wm,
+                   now=sorted(now)[:6], wms=wms, nows=sorted(nows)[:6])
         kept = [s for s in sents if not _is_claim(s)]
         out = " ".join(kept).strip()
         line = ("That reminder change did not go through - your reminders "
                 "are unchanged.")
-        self.trace("reminder_claim_unbacked", claim=claim[:60])
         return (out + " " + line).strip() if out else line
+
+    def _claim_backed_by_store(self, claim: str) -> bool:
+        """Does the store already hold what this sentence says?
+
+        A claim names a reminder either by its words or by its time. If a
+        live reminder or job matches either, the sentence is true whatever
+        this turn did (main 12-17: the guard fired on a reminder that had
+        just been set, because the row was not above this turn's
+        watermark)."""
+        times = re.findall(r"(?i)\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b",
+                           claim or "")
+        stop = {"reminder", "reminders", "changed", "moved", "set", "done",
+                "your", "that", "this", "have", "with", "from", "will",
+                "already", "still", "remind", "reminds"}
+        words = _words(claim or "") - stop
+        for thing in self._set_things():
+            due = thing.get("due")
+            if times and due:
+                when = _tz_dt(due, self.cfg.timezone)
+                for h, mm, ap in times:
+                    hh = int(h) % 12 + (12 if ap.lower() == "pm" else 0)
+                    if hh == when.hour and int(mm or 0) == when.minute:
+                        return True
+            if words and words & (_words(thing.get("text") or "") - stop):
+                return True
+        return False
 
     def _back_check_back_promise(self, reply: str, text: str) -> str:
         """A reply that promises a check-back needs a real reminder
