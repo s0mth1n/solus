@@ -4,7 +4,7 @@ Generated. Do not hand-edit: every figure below is printed by `backend/scripts/s
 
 ## What the number is
 
-**108.0** points over **104** scored rows carrying weight 223, which is **48.4** out of 100 (100 x 108.0 / 223). Solus ahead 9, tie 79, another agent ahead 16.
+**108.0** points over **106** scored rows carrying weight 225, which is **48.0** out of 100 (100 x 108.0 / 225). Solus ahead 9, tie 79, another agent ahead 18.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
@@ -12,16 +12,16 @@ Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **48.4** over 104 rows carrying weight 223.
+That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **48.0** over 106 rows carrying weight 225.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
 ## The arithmetic
 
-- 104 scored rows, total weight 223, points 108.0 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
-- 48.4 = 100 x 108.0 / 223.
+- 106 scored rows, total weight 225, points 108.0 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 48.0 = 100 x 108.0 / 225.
 - The row count moves only when a row's weight or verdict moves. Rows 11, 87, 102 and 112 went to weight 0 in eca2df45: the count is 104 rather than 108 and the figure 45.5 rather than 44.7, with the points unchanged at 101.5. That is a re-score, not this audit's fix: the fix changes no row and no count. Commit 371ab375's message says the old audit produced the 104-row count, and it did not.
-- 12 behind rows carry a `missing=` marker, weight 20. Closing every one of them to a tie would add +4.5 points, from 48.4 to 52.9.
+- 12 behind rows carry a `missing=` marker, weight 20. Closing every one of them to a tie would add +4.4 points, from 48.0 to 52.4.
 
 ## Verdicts that moved, and what each rests on
 
@@ -31,7 +31,7 @@ No row moved on this run.
 
 41 rows carry a claim marker; 14 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 13 of the 14 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. The proofs cost 250.5 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 13 of the 14 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. The proofs cost 254.1 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
@@ -105,7 +105,6 @@ These keep their published verdict. They are not evidence for the number; they a
 | 40 | 2 | Tie | a file, symbol, route or test in the tree that implements "Missed-slot catch-up, skip-if-overlap, one-shot completion" |
 | 42 | 3 | changedetection.io ahead | a file, symbol, route or test in the tree that implements "URL/topic watches with baseline, content hash, backoff" |
 | 43 | 2 | Tie | a file, symbol, route or test in the tree that implements "Heartbeat self-review with quiet hours" |
-| 46 | 0 | Hermes ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 47 | 3 | Tie | a file, symbol, route or test in the tree that implements "Approval cards with standing 'always' rules" |
 | 51 | 3 | Tie | a file, symbol, route or test in the tree that implements "Untrusted-content wrapping and injection neutraliser" |
 | 53 | 2 | Tie | a file, symbol, route or test in the tree that implements "SSRF and network policy" |
@@ -147,4 +146,4 @@ These keep their published verdict. They are not evidence for the number; they a
 | 126 | 0 | Not comparable | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 127 | 0 | Not comparable | a file, symbol, route or test in the tree that implements "Self-update check without model tokens" |
 | 128 | 2 | Tie | a file, symbol, route or test in the tree that implements "Web search provider choice" |
-| 129 | 1 | Not comparable | a file, symbol, route or test in the tree that implements "Rich Telegram formatting (tables, checklists)" |
+| 129 | 1 | Iva ahead | a file, symbol, route or test in the tree that implements "Rich Telegram formatting (tables, checklists)" |
