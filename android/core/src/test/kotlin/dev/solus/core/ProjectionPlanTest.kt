@@ -106,6 +106,10 @@ class ProjectionPlanTest {
         val why = ProjectionPlan.tapRefusal(true, false)
         assertTrue(why.contains("INJECT_EVENTS"), why)
         assertTrue(why.contains("normal tap path"), why)
-        assertEquals("", ProjectionPlan.tapRefusal(true, true))
+        // even with the permission, this build cannot inject: the calls are
+        // not in the public SDK, so it says that rather than reporting a tap
+        // that never happened
+        val withPerm = ProjectionPlan.tapRefusal(true, true)
+        assertTrue(withPerm.contains("not in the public SDK"), withPerm)
     }
 }
