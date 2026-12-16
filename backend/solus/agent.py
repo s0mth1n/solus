@@ -3002,6 +3002,67 @@ class Solus:
         self._import_task = asyncio.ensure_future(waimport.drive(
             self.store, chat, self.cfg, emit=self._emit_app))
 
+    async def _say_why_it_restarted(self, prev_exit: str, last: float) -> None:
+        """One line for a restart the owner did not ask for.
+
+        A quick restart used to say nothing at all: the downtime line needs
+        a five-minute gap, and systemd comes back in five seconds, so a
+        crash loop churned in total silence. A clean stop is a deploy and
+        says nothing; anything else names the reason when the process left
+        one behind, and counts a streak (main 12-16)."""
+        if prev_exit != "killed":
+            return
+        from . import crashnote
+        now = time.time()
+        note = crashnote.read(self.cfg.data_dir)
+        crashnote.clear(self.cfg.data_dir)
+        if not note and last and (now - float(last)) >= 300:
+            # a long outage has its own line, and that line already says the
+            # host killed it: two messages about one restart is the noise
+            # this row exists to remove
+            self.trace("restart_left_to_downtime_line",
+                       down_s=round(now - float(last)))
+            return
+        try:
+            stamps = [float(x) for x in
+                      json.loads(self.store.kv_get("restart_ts", "[]"))]
+        except (TypeError, ValueError):
+            stamps = []
+        stamps = [t for t in stamps if now - t < 86400] + [now]
+        try:
+            self.store.kv_set("restart_ts", json.dumps(stamps[-50:]))
+        except Exception:       # noqa: BLE001
+            pass
+        hour = [t for t in stamps if now - t < 3600]
+        # one line per quarter hour: a crash loop is worth one explanation,
+        # not twelve, and the streak count is inside the line when it is
+        # still climbing
+        try:
+            said_at = float(self.store.kv_get("restart_said_ts", "0") or 0)
+        except (TypeError, ValueError):
+            said_at = 0.0
+        if said_at and now - said_at < 900 and len(hour) < 3:
+            self.trace("restart_silent", in_hour=len(hour))
+            return
+        if note and float(note.get("ts") or 0) >= float(last or 0) - 1:
+            text = crashnote.line(note, len(hour))
+        else:
+            text = ("I restarted because I was stopped without warning - "
+                    "the host took me down, not anything you asked for.")
+            if len(hour) >= 3:
+                text += (f" That is {len(hour)} restarts in the last hour, "
+                         f"so something is wrong with me rather than with "
+                         f"the box.")
+        try:
+            if await self._say(text, proactive=True):
+                self.store.add_message(CHAT_SESSION, "assistant", text)
+                self.store.kv_set("restart_said_ts", str(now))
+                self._restart_explained = True
+                self.trace("restart_explained", in_hour=len(hour),
+                           crashed=bool(note))
+        except Exception as e:  # noqa: BLE001 - boot never dies on a line
+            self.trace("restart_line_failed", err=type(e).__name__)
+
     async def _boot_recovery(self) -> None:
         """Tasks left running by a restart are parked and announced once,
         never silently lost and never auto-revived into the queue. The
@@ -3133,6 +3194,7 @@ class Solus:
         self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
                    prev_exit=prev_exit,
                    down_s=(round(time.time() - last) if last else None))
+        await self._say_why_it_restarted(prev_exit, last)
         for t in lost:
             ck = self.store.kv_get(f"task_ckpt_{t['id']}")
             if ck:
@@ -3228,7 +3290,8 @@ class Solus:
             text += ("" if (dropped and not lost) else ("Say the word and I'll rerun it." if len(lost) == 1
                      else "Say the word and I'll rerun them.") if lost else
                      "Send it again if you still want it.")
-            if prev_exit == "killed":
+            if prev_exit == "killed" and not getattr(
+                    self, "_restart_explained", False):
                 # survey 16: say whose fault the restart was
                 text += ("\nI was killed and restarted by the host, not "
                          "you; anything cut off is listed above.")
