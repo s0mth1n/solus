@@ -150,3 +150,24 @@ def test_the_purge_keeps_the_row_masks_it_and_repairs_the_index(tmp_path):
     inv = audit.secret_inventory(st)
     assert inv["by_kind"].get("card", 0) == 0
     assert inv["by_kind"].get("provider_key", 0) == 0
+
+
+def test_groq_and_nvidia_keys_are_detected(tmp_path):
+    """The two formats most likely on his box: Groq (gsk_) and NVIDIA
+    (nvapi-). Neither carries an sk- or AKIA prefix, so a pattern list
+    without them reports a clean store that is not clean."""
+    groq = "gsk_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"
+    nvidia = "nvapi-" + "Q7w8E9r0T1y2U3i4O5p6A7s8D9f0G1h2J3k4L5z6X7c8V9b0N1m2"
+    assert audit.kinds_in(groq) == {"provider_key": 1}, audit.kinds_in(groq)
+    assert audit.kinds_in(nvidia) == {"provider_key": 1}, \
+        audit.kinds_in(nvidia)
+    st = Store(str(tmp_path))
+    st.db.execute("INSERT INTO kv(k, v) VALUES ('groq', ?)", (groq,))
+    st.db.execute("INSERT INTO kv(k, v) VALUES ('nvidia', ?)", (nvidia,))
+    st.db.commit()
+    inv = audit.secret_inventory(st)
+    assert inv["by_kind"]["provider_key"] == 2, inv
+    assert inv["places"]["kv.v"]["provider_key"] == 2
+    # and the purge takes them out
+    audit.secret_purge(st, dry_run=False)
+    assert audit.secret_inventory(st)["by_kind"] == {}

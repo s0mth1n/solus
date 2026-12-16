@@ -110,7 +110,12 @@ _KIND_PATTERNS = (
         r"|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
         r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}"
         r"|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}"
-        r"|(?:sk|rk)_live_[A-Za-z0-9]{16,})\b")),
+        r"|(?:sk|rk)_live_[A-Za-z0-9]{16,}"
+        # Groq (gsk_) and NVIDIA (nvapi-): the two most likely on his box -
+        # Groq is the provider his VPS can reach, NVIDIA is the one the
+        # deploy docs tell him to paste in - and neither carries an sk- or
+        # AKIA prefix, so they were invisible to this inventory
+        r"|gsk_[A-Za-z0-9]{20,}|nvapi-[A-Za-z0-9_-]{20,})\b")),
     ("connection_string", re.compile(
         r"\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@[^\s/]+", re.I)),
     ("ssn", re.compile(r"(?<!\d)(\d{3})-(\d{2})-(\d{4})(?!\d)")),
