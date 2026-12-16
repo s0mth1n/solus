@@ -102,9 +102,15 @@ def figure(text: str) -> dict:
         per_row[c[0]] = {"weight": w, "verdict": c[VERDICT], "points": w * p}
     if not weight:
         raise ValueError("no row on the board carries a weight this can score")
+    # TWO POPULATIONS, SAID IN THE FIGURE ITSELF (gate 3, 12-17): `count` is
+    # every row on the board, `scored` is the rows that actually pay into the
+    # figure - weight above zero, a comparable verdict, and a competitor
+    # assessed. Printing one and calling it the other made 130 and 105 look
+    # like a disagreement when they are two true numbers about two sets.
     return {"percent": round(100.0 * points / weight, 1),
             "points": round(points, 2), "weight": int(weight),
-            "rows": per_row, "unreadable": bad, "count": len(rows)}
+            "rows": per_row, "unreadable": bad,
+            "count": len(rows), "scored": len(per_row)}
 
 
 def repo_root(data_dir: str | None = None) -> str | None:
@@ -224,7 +230,7 @@ def answer(store, data_dir: str, root: str | None = None,
         return f"The figure is unavailable: {e}."
     line = (f"On the board now: {board['percent']} "
             f"({board['points']} points over {board['weight']} weight, "
-            f"{board['count']} rows).")
+            f"{board['count']} rows, {board['scored']} of them scored).")
     if board["unreadable"]:
         line += (" Rows this could not score: "
                  + ", ".join("#" + r for r in board["unreadable"]) + ".")
