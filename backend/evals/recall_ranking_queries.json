@@ -212,7 +212,7 @@
       "shape": "near miss",
       "query": "when did i buy the laptop",
       "expect": "f-laptop",
-      "why": "the newer row is about the charger, which the question did not ask"
+      "why": "COST, NOT A DEFECT (measured): the answer is the better lexical match - relevance 1.0000 against 0.9294 - and it loses on freshness, recency 0.5612 against 0.9330, so the 0.5/0.3 blend prefers the newer charger row. relevance-first fixes this one and loses four corrections, so it is a decision about the weights and not a bug: do not chase it as a defect"
     },
     {
       "id": "wifi-password",
