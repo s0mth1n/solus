@@ -1572,7 +1572,8 @@ class Store:
             " WHERE session=? AND role='user'", (session,)).fetchone()
         return int(row["n"] or 0)
 
-    def add_message(self, session: str, role: str, content) -> None:
+    def add_message(self, session: str, role: str,
+                    content) -> int | None:
         # A GROUP TURN'S LINES ARE NOT HIS PRIVATE CHAT. They are kept under
         # that group's own session, so a private search or recall cannot
         # quote a group back at him, and forgetting the group takes its
@@ -1635,6 +1636,9 @@ class Store:
         self.vault_fts_add("message", str(cur.lastrowid), content)
         if role == "user":
             self.clear_snooze(session)      # an inbound message wakes it
+        # the id comes back so the funnel can say what kind of line it was:
+        # a card is marked, and the inline-artefact picker skips it (12-16)
+        return int(cur.lastrowid)
 
     def history(self, session: str, limit: int) -> list:
         return self.db.execute(
