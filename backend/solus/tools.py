@@ -9531,13 +9531,17 @@ async def _set_reminder(args, ctx, app):
         if _turn and _ag._TIME_ASK.search(_turn) \
                 and not _ag._TIME_IN_TEXT.search(_turn) \
                 and not _DAY_WORDS.search(_turn) \
-                and not _ag._recurrence_from_turn(_turn) \
-                and (when or minutes is not None):
-            # he asked for a reminder but gave no time: force the short
-            # default, never the model's invention
-            when = None
-            minutes = _NO_TIME_DEFAULT_MIN
-            defaulted = True
+                and not _ag._recurrence_from_turn(_turn):
+            # HE ASKED FOR A REMINDER AND GAVE NO TIME (owner ruling 12-17).
+            # This used to force the sixty-minute default, and the default is
+            # the same fault in the other direction: a reminder at a time
+            # nobody chose fires too early or misses. It was added to stop the
+            # model inventing a cadence, and the cadence guard above plus the
+            # request-shape gate now do that, so there is nothing left for the
+            # default to protect. The answer is a question, and nothing is
+            # written.
+            return ("error: his message gives no time. Ask him what time in "
+                    "one short line, and never say it is set.")
     if not defaulted and app is not None and _gate_id(ctx) is None:
         # REG-610 (owner ruling 12-11): he named a day and gave no clock
         # time. Whatever time the model supplies then is its own choice -
