@@ -310,7 +310,12 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     # "any edit" assertion would pass on the PDF milestone edit alone and
     # pin nothing (checked by mutation: without the close-out it still
     # passed)
-    assert [e for e in edits if e.rstrip().endswith("- done.")], edits
+    # an ANSWERED run leaves its progress line alone: the answer is what
+    # resolves it, and a "- done." edit under the answer was the extra state
+    # word main ruled out on 12-13. This used to require that edit, which is
+    # the older rule; a run that leaves no answer still closes the line, and
+    # test_fixes pins that side (12-16).
+    assert not [e for e in edits if e.rstrip().endswith("- done.")], edits
     assert not any("researching" in e for e in edits), edits
     # task ledger
     rows = app.store.tasks()
@@ -1221,8 +1226,14 @@ def test_front_turn_drip_is_dropped_and_socket_closed(tmp_path):
     note fires, the turn cap drops the turn with the "took too long"
     note, and the cancelled stream actually closes the socket."""
     from test_failure_paths import DripServer
+    # No assertion about where httpx lives on disk: this box installs it under
+    # dist-packages and another under site-packages, so a path check failed on
+    # a machine with nothing wrong with it and would have been excused forever
+    # (main 12-16). What the test proves is what the code does to the socket:
+    # the stall note fires, the turn cap drops the turn, and the stream's
+    # connection is actually closed - all asserted below against a real server.
     import httpx as _hx
-    assert "site-packages" in (_hx.__file__ or ""), _hx.__file__
+    assert hasattr(_hx, "AsyncClient") and hasattr(_hx, "Timeout"), _hx
     drip = DripServer()
     os.environ["K1"] = "test"
     prov = Provider(name="drip", base_url=drip.url, api_key_env="K1",

@@ -75,8 +75,15 @@ def test_a_delegated_ask_that_completes_acks_then_answers(tmp_path):
         # the result is the worker's answer, as it stands
         assert texts[-1] == "Anthropic leads on long context; OpenAI on " \
                             "tooling."
-        # the line he already has is closed out, not left saying "researching"
-        assert _edits(app)[-1] == "Researching that now - done."
+        # and the line he already has is NOT closed with a state word: the
+        # answer below it is what resolves it, and "<line> - done." on top of
+        # the answer is the second state word main ruled out on 12-13. This
+        # assertion used to REQUIRE that edit, which pinned the older rule and
+        # made the gate red against the behaviour that shipped (12-16). A run
+        # that leaves no answer still closes the line, and
+        # test_fixes.test_a_researching_line_does_not_outlive_the_run pins that.
+        assert not [e for e in _edits(app)
+                    if e.rstrip().endswith("- done.")], _edits(app)
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()

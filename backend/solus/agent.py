@@ -18767,9 +18767,12 @@ class Solus:
         """A line that says "researching" must not outlive the run that was
         researching (main 12-12, REG-699).
 
-        Whatever ends the run overwrites it, and a run that ended with no
-        answer leaves the line in that same state. The edit is the last
-        thing that happens to that message, so it is the outcome he reads."""
+        It closes the line only for a run that leaves NO answer, or is
+        stopped: such a run has nothing else to resolve the line with, so the
+        edit is the last thing that happens to that message and the outcome he
+        reads. An answered run is resolved by its answer, and the caller does
+        not call this at all - a "<line> - done." under the answer is the
+        second state word main ruled out on 12-13."""
         if not task_id:
             return
         try:
