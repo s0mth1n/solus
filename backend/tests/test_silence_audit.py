@@ -40,9 +40,33 @@ def test_every_end_signal_is_covered_or_named_open():
     # and the registry does not rot: a judged site that no longer exists is
     # a claim about code that is gone
     assert rep["stale"] == [], rep["stale"]
-    assert rep["covered"] and rep["open"]
+    # every judged signal sits in exactly one of the two lists: covered by
+    # something that speaks for it, or named open with the reason. Zero open
+    # is a pass - an empty open list means every end now speaks, and a test
+    # that needs something to still be broken is a bad assertion, not a
+    # finding (main 12-16).
+    covered = set(rep["covered"])
+    opened = {k for k, _ in rep["open"]}
+    assert not (covered & opened), sorted(covered & opened)
+    assert covered | opened == set(silence.REGISTRY), (
+        "judged neither way: "
+        f"{sorted(set(silence.REGISTRY) - (covered | opened))}")
     for key, why in rep["open"]:
         assert why and len(why.split()) >= 5, key
+
+
+def test_a_signal_judged_neither_way_fails_the_audit(monkeypatch):
+    """The union has to be checked, not just each list on its own: an entry
+    whose state is neither covered nor open falls through both and would
+    otherwise pass."""
+    reg = dict(silence.REGISTRY)
+    key = next(iter(reg))
+    reg[key] = {"state": "maybe", "why": "someone left this half judged"}
+    monkeypatch.setattr(silence, "REGISTRY", reg)
+    rep = silence.audit(ROOT)
+    judged = set(rep["covered"]) | {k for k, _ in rep["open"]}
+    assert key not in judged
+    assert judged != set(silence.REGISTRY)
 
 
 def test_a_new_silent_end_fails_the_audit(tmp_path, monkeypatch):
