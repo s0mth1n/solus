@@ -196,6 +196,22 @@ def load_credentials(cfg) -> Credentials:
         allowed=normalize_allowed(allowed))
 
 
+class Unconfirmed(Exception):
+    """The send left and the server never said it landed: not sent, and not
+    known to have failed either. It is queued with that reason rather than
+    remembered as delivered (12-16)."""
+
+
+def _wamid(res) -> str:
+    """The server's ack for one send, or "" when the response carried none."""
+    if not isinstance(res, dict):
+        return ""
+    msgs = res.get("messages")
+    if isinstance(msgs, list) and msgs and isinstance(msgs[0], dict):
+        return str(msgs[0].get("id") or "")
+    return ""
+
+
 def signature_ok(body: bytes, header: str, app_secret: str) -> bool:
     """Meta signs the raw request body with the app secret. An empty secret
     never verifies: an unsigned request is not a message from Meta."""
@@ -646,7 +662,13 @@ class WhatsApp:
         r = await self._client.post(url, json=payload, headers=self._auth())
         if r.status_code >= 400:
             raise RuntimeError(f"graph {r.status_code}: {_graph_err(r)}")
-        return r.json()
+        body = r.json()
+        # an error body is a failure at any status: a 200 carrying an error
+        # was being recorded as delivered, which is a success check that
+        # never looked (12-16)
+        if isinstance(body, dict) and body.get("error"):
+            raise RuntimeError(f"graph 200: {_graph_err(r)}")
+        return body
 
     async def send(self, text, reply_to=None, buttons=None) -> int | None:
         """One reply, as text or as up to three reply buttons."""
@@ -657,8 +679,15 @@ class WhatsApp:
         # the same words Telegram gets, in this channel's own markup: **bold**
         # becomes *bold*, a heading loses its hashes, a link keeps its label
         from .msgshape import for_whatsapp
-        mid = await self._send_text(
-            for_whatsapp(redact_literals(outgoing_text(text))))
+        try:
+            mid = await self._send_text(
+                for_whatsapp(redact_literals(outgoing_text(text))))
+        except Unconfirmed as e:
+            # it left and nothing said it landed: not sent, not known to
+            # have failed. Queued with that reason, never remembered as
+            # delivered (12-16)
+            print(f"[whatsapp] unconfirmed: {e}", flush=True)
+            mid = None
         if mid is None:
             if str(text or "").strip():
                 self._queue(str(text))
@@ -1033,6 +1062,14 @@ class WhatsApp:
                 return None
         if last is None:
             return None
+        # a send is only sent when the server acked it with a wamid. Baileys'
+        # discipline (packages/baileys/src/Socket/messages-send.ts, 20e78d4:
+        # awaitServerAck / waitForAck): resolve on the server's ack, reject on
+        # an error ack, and time out rather than assume. A 200 with no wamid
+        # is unconfirmed - it may have gone - which is not the same as "it
+        # did not go", and neither may be reported as sent (12-16).
+        if not _wamid(last):
+            raise Unconfirmed("the server answered without an ack")
         return self._remember(text)
 
     async def _send_buttons(self, text: str, buttons) -> int | None:
