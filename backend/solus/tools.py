@@ -212,6 +212,12 @@ FRONT_TOOLS = [
         "people, reminders and schedules. Credential-looking values are "
         "redacted and named as redacted.",
         {"nothing": {"type": "string"}}, []),
+    _fn("memory_timeline", "What I learned in a period: facts, notes and "
+        "commitments from that time, newest first, in his own words. Give the "
+        "period the way he said it ('last month', 'in June', '2026-11'). A "
+        "fact later corrected shows as corrected with what replaced it; an "
+        "empty period says so.",
+        {"period": {"type": "string"}}, ["period"]),
     _fn("forget", "Delete facts about the owner. Use when he says to forget "
         "something or that it is no longer true.",
         {"query": {"type": "string"}}, ["query"]),
@@ -665,7 +671,8 @@ TOOLSETS = {
               "pdf", "file_done"},
     "shell": {"shell", "execute_code"},
     "memory": {"remember", "recall", "recall_why", "memory_age",
-               "memory_refresh", "memory_export", "forget",
+               "memory_refresh", "memory_export", "memory_timeline",
+               "forget",
                "memory_update", "memory_file",
                "commitment", "constraint",
                "history_search"},
@@ -1440,6 +1447,13 @@ def _forget(args, ctx, app):
             "pinned facts are never removed here"
             if n else "nothing matched (pinned facts are never removed "
             "here; use two or more words to scrub history)")
+
+
+def _memory_timeline(args, ctx, app):
+    """What it learned in a period, bounded and honest about the rest."""
+    from . import timeline
+    res = timeline.learned(ctx.store, args.get("period") or "")
+    return timeline.render(res)
 
 
 def _memory_export(args, ctx, app):
@@ -7280,6 +7294,7 @@ _IMPLS = {
     "memory_age": _memory_age,
     "memory_refresh": _memory_refresh,
     "memory_export": _memory_export,
+    "memory_timeline": _memory_timeline,
     "shell": _shell,
     "execute_code": _execute_code,
     "read_file": _read_file,
