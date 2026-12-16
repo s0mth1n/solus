@@ -2,7 +2,8 @@
 
 Also: python -m solus doctor [config] [--fix] [--json] for the self-check
 and its safe repairs, --check for the deploy preflight, --health for the
-deploy health line, --smoke for the end-to-end deploy path."""
+deploy health line, --budget for what the box is using against its bounds,
+--smoke for the end-to-end deploy path."""
 
 from __future__ import annotations
 
@@ -225,6 +226,12 @@ if __name__ == "__main__":
         from . import health as health_mod
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(health_mod.main(_a[0] if _a else "config.yaml",
+                                 as_json="--json" in sys.argv))
+    if "--budget" in sys.argv:
+        # what the box is using and the rule each store obeys, one line each
+        from . import budget as budget_mod
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(budget_mod.main(_a[0] if _a else "config.yaml",
                                  as_json="--json" in sys.argv))
     if "--smoke" in sys.argv:
         # the deploy path end to end with a fake token and a mocked model

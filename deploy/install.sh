@@ -324,7 +324,7 @@ if [ "$DRY" != "1" ]; then
   install -d -m 0755 "$BIN_DIR"
   cat > "$BIN_DIR/solus-ctl" <<'SH'
 #!/bin/sh
-# Solus operator commands: solus-ctl health | check | smoke | logs | restart
+# Solus operator commands: solus-ctl health | check | budget | smoke | logs | restart
 set -e
 cfg=/etc/solus/config.yaml
 as_solus() {
@@ -337,10 +337,11 @@ as_solus() {
 case "${1:-health}" in
   health)  shift 0; as_solus --health ;;
   check)   shift 0; as_solus --check ;;
+  budget)  shift 0; as_solus --budget ;;
   smoke)   shift 0; as_solus --smoke ;;
   logs)    exec journalctl -u solus -f --no-pager ;;
   restart|start|stop|status) exec systemctl "$1" solus ;;
-  *) echo "usage: solus-ctl health|check|smoke|logs|restart|status" >&2; exit 2 ;;
+  *) echo "usage: solus-ctl health|check|budget|smoke|logs|restart|status" >&2; exit 2 ;;
 esac
 SH
   chmod 0755 "$BIN_DIR/solus-ctl"

@@ -935,6 +935,8 @@ class Solus:
             loops.append(self._heartbeat_loop())
         if self.cfg.selfmon_minutes > 0:
             loops.append(self._selfmon_loop())
+        if self.cfg.budget_minutes > 0:
+            loops.append(self._budget_loop())
         if self.appapi is not None:
             loops.append(self.appapi.serve())
         if getattr(self, "gateway", None) is not None:
@@ -3878,6 +3880,27 @@ class Solus:
             except Exception as e:      # noqa: BLE001
                 self.trace("selfmon_error", err=str(e)[:100])
             await asyncio.sleep(self.cfg.selfmon_minutes * 60)
+
+    async def _budget_loop(self) -> None:
+        """Hold every store that grows to its bound (12-16). Counting is
+        cheap and runs off the turn path; a delete only happens when a store
+        is over its rule, and what goes is recorded in kv first."""
+        from . import budget as budget_mod
+        await asyncio.sleep(min(300, self.cfg.budget_minutes * 60))
+        while not self._stopping:
+            try:
+                if not self.paused:
+                    for d in budget_mod.enforce(self.store, self.cfg.data_dir):
+                        if d.get("error"):
+                            self.trace("budget_error", store=d["store"],
+                                       err=str(d["error"])[:80])
+                        else:
+                            self.trace("budget", store=d["store"],
+                                       before=str(d["before"])[:20],
+                                       after=str(d["after"])[:20])
+            except Exception as e:      # noqa: BLE001
+                self.trace("budget_error", err=str(e)[:100])
+            await asyncio.sleep(self.cfg.budget_minutes * 60)
 
     def _quiet_end(self, now: float) -> float:
         """Epoch when quiet hours next end (job starts defer to it)."""
