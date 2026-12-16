@@ -328,6 +328,13 @@
       "query": "who is my landlord",
       "expect": "f-landlord-said",
       "why": "the wording his real store holds, which the word index can answer - the twin of the semantic probe"
+    },
+    {
+      "id": "ate-typo",
+      "shape": "typo",
+      "query": "where did i ate",
+      "expect": "f-eat",
+      "why": "the question says ate, and porter makes that the same token as at, so without the query-side rule this matches every fact that states a time or a place - the class the bridge fix closed, kept in the set so it cannot come back unseen"
     }
   ],
   "controls": [

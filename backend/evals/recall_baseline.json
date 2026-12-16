@@ -1,22 +1,23 @@
 {
-  "at": "2026-12-17T04:33:25",
+  "at": "2026-12-17T04:38:20",
   "metrics": {
-    "answered_without_a_shared_word": 2,
+    "answered_without_a_shared_word": 3,
     "controls": 3,
-    "hit@1": 16,
-    "hit@1_rate": 0.842,
-    "hit@3": 17,
-    "hit@3_rate": 0.895,
-    "hit@5": 17,
-    "hit@5_rate": 0.895,
+    "hit@1": 17,
+    "hit@1_rate": 0.85,
+    "hit@3": 18,
+    "hit@3_rate": 0.9,
+    "hit@5": 18,
+    "hit@5_rate": 0.9,
     "invented": 0,
-    "no_shared_word_questions": 4,
-    "padding_lines": 2,
-    "padding_questions": 1,
-    "questions": 19,
+    "no_shared_word_questions": 5,
+    "padding_lines": 4,
+    "padding_questions": 2,
+    "questions": 20,
     "silent": 2
   },
   "ranks": {
+    "ate-typo": 1,
     "blood-group": null,
     "dentist-where": 1,
     "eat-where": 2,
@@ -41,6 +42,7 @@
     "wifi-password": null
   },
   "returned": {
+    "ate-typo": 3,
     "blood-group": 0,
     "dentist-where": 1,
     "eat-where": 3,
