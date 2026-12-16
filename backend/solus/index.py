@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import array
 import math
+import os
 import re
 import time
 
@@ -33,6 +34,13 @@ TABLE = "document_vectors"
 # with nothing configured the answer is exactly the word index it was before.
 # A configured name is looked up here; an unknown one is said out loud rather
 # than quietly answered with trigrams.
+class EmbedderUnavailable(Exception):
+    """The named embedder cannot run here - no key, no network, a bad
+    response - and the caller answers from the word index instead of failing
+    the question. The seam must never make the product depend on a provider
+    to keep working."""
+
+
 def _registry() -> dict:
     """The embedders this build can use. Provider-backed ones register in
     EMBEDDERS when they exist; until then only the local default is named."""
@@ -55,6 +63,11 @@ def status(cfg) -> str:
         return (f"The vector half is configured as {name!r} and this build has "
                 "no embedder by that name, so answers come from the word "
                 "index.")
+    if name == "gemini-text-embedding-004" \
+            and not str(os.environ.get(EMBED_KEY_ENV) or "").strip():
+        return (f"The vector half is configured as {name!r} and "
+                f"{EMBED_KEY_ENV} is not set here, so answers come from the "
+                "word index until it is.")
     return (f"The vector half is on with {name!r}: answers merge the word "
             "index and the vectors.")
 
@@ -65,7 +78,12 @@ def retrieve(store, cfg, query: str, k: int = 5) -> list[dict]:
     name = configured(cfg)
     if not name or name not in _registry():
         return list(store.search_documents(query, limit=k) or [])
-    return hybrid(store, query, embed=_registry()[name], k=k, model=name)
+    try:
+        return hybrid(store, query, embed=_registry()[name], k=k, model=name)
+    except EmbedderUnavailable:
+        # THE QUESTION STILL GETS AN ANSWER: a configured embedder that
+        # cannot run here is a degraded half, not a broken one
+        return list(store.search_documents(query, limit=k) or [])
 
 
 def _ensure(store) -> None:
@@ -115,7 +133,48 @@ def hashed_embedder(texts: list[str], dim: int = DIM) -> list[list[float]]:
 
 
 # the names a config may use, and the callable behind each
-EMBEDDERS = {"hashed-trigrams": hashed_embedder}
+# ---- a named, free, provider-backed embedder (12-17) -------------------
+#
+# WHAT IT COSTS: nothing. Google's embedding model has a free tier and needs
+# no card.
+# WHAT IT NEEDS: GEMINI_API_KEY, the same key the Gemini chat provider
+# already uses (providerenv.py 22), so a box that can already talk to Gemini
+# can embed without a new account.
+# WHAT IT DOES WITH NO KEY: raises EmbedderUnavailable, and retrieve() answers
+# from the word index exactly as it does today - the seam is a seam, not a
+# dependency.
+EMBED_KEY_ENV = "GEMINI_API_KEY"
+GEMINI_EMBED_MODEL = "text-embedding-004"
+GEMINI_EMBED_URL = ("https://generativelanguage.googleapis.com/v1beta/models/"
+                    + GEMINI_EMBED_MODEL + ":batchEmbedContents")
+
+
+def gemini_embedder(texts: list[str]) -> list[list[float]]:
+    """One HTTP call for the whole batch, vectors in the order asked."""
+    key = str(os.environ.get(EMBED_KEY_ENV) or "").strip()
+    if not key:
+        raise EmbedderUnavailable(f"no {EMBED_KEY_ENV} in the environment")
+    import httpx
+    body = {"requests": [{"model": "models/" + GEMINI_EMBED_MODEL,
+                          "content": {"parts": [{"text": t}]}}
+                         for t in texts]}
+    try:
+        with httpx.Client(timeout=20) as c:
+            r = c.post(GEMINI_EMBED_URL, params={"key": key}, json=body)
+            r.raise_for_status()
+            data = r.json()
+    except Exception as e:                      # noqa: BLE001 - the seam
+        raise EmbedderUnavailable(f"the embedder call failed: "
+                                  f"{type(e).__name__}") from e
+    vecs = [list(e.get("values") or []) for e in (data.get("embeddings") or [])]
+    if len(vecs) != len(texts) or not all(vecs):
+        raise EmbedderUnavailable("the response did not carry one vector per "
+                                  "text")
+    return vecs
+
+
+EMBEDDERS = {"hashed-trigrams": hashed_embedder,
+             "gemini-text-embedding-004": gemini_embedder}
 
 
 def _stable_hash(s: str) -> int:
@@ -469,8 +528,15 @@ def _recall_drift(store, src: str) -> tuple:
     return unindexed, orphaned
 
 
-def status(store) -> dict:
-    """What the index holds, per source, and how far behind it is.
+def recall_status(store) -> dict:
+    """What the RECALL index holds, per source, and how far behind it is.
+
+    Named apart from status(cfg) on 12-17: both were called status, so the
+    later definition shadowed the document index's one-line answer and
+    /docs vectors called the recall view with a cfg it could not read -
+    AttributeError on cfg.db. Two functions with one name is the same defect
+    as two surfaces with one purpose: whichever is defined last wins and the
+    other looks alive.
 
     A SOURCE THAT REBUILDS WHOLE REPORTS ITS LAG (main 12-18): coarse is fine,
     silent is not. lag is a comparison of refs both ways - what is live and
@@ -540,8 +606,8 @@ _SOURCE_PRIORITY = {"memory": 0, "tasks": 1, "todos": 2, "projects": 3,
                     "schedule": 4, "people": 5, "messages": 6}
 
 
-def search(store, query: str, k: int = 8, sources=None,
-           per_source: int = 0) -> list[dict]:
+def search_all(store, query: str, k: int = 8, sources=None,
+               per_source: int = 0) -> list[dict]:
     """One query over everything held, merged by RANK POSITION.
 
     BM25 SCORES ARE NOT COMPARABLE ACROSS TABLES (main 12-18): a three-word

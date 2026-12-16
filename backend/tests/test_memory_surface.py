@@ -222,3 +222,41 @@ def test_the_memory_command_answers_in_chat(tmp_path):
         assert any(name == "/memory" for name, *_ in app.COMMANDS)
     finally:
         srv.stop()
+
+def test_the_command_and_the_tool_render_the_same_bytes(tmp_path):
+    """The shared renderer, held by a test rather than by both callers
+    happening to call the same function.
+
+    Review reaches him two ways: /memory in chat, and the memory_list tool on
+    a turn that switched the group on. If they can drift, he gets two answers
+    to "what do you remember" and neither is the record. Gate 2 proved this by
+    hand on 12-17; this is the same proof where it belongs.
+    """
+    import asyncio
+    from tests.test_core import make_app
+    from tests.test_file_delivery import _capture_text
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+                                   "memory": [{"content": "NOTHING"}] * 2,
+                                   "quick": [{"content": "ok"}] * 2})
+    try:
+        from solus import tools
+        ctx = tools.ToolContext(app.cfg, app.store)
+        app.store.remember(kind="fact", text="mom's flight lands 6pm sunday",
+                           source="owner", trust="owner")
+        app.store.remember(kind="preference", text="he takes his coffee black",
+                           source="owner", trust="owner")
+        tools._IMPLS["memory_pin"]({"query": "flight"}, ctx, app)
+
+        said = _capture_text(app)
+        asyncio.run(app._command("/memory", {"message_id": 1}))
+        command_out = said[0]
+        tool_out = tools._IMPLS["memory_list"]({}, ctx, app)
+        assert command_out == tool_out, (command_out, tool_out)
+
+        # and with a query, which is the other path through both
+        said.clear()
+        asyncio.run(app._command("/memory flight", {"message_id": 2}))
+        assert said[0] == tools._IMPLS["memory_list"]({"query": "flight"},
+                                                     ctx, app), said
+    finally:
+        srv.stop()

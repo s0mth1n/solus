@@ -94,7 +94,12 @@ def passages(store, question: str, limit: int = 6, cfg=None) -> list:
     if not q:
         return []
     try:
-        if cfg is not None and _index.configured(cfg):
+        # ONE SEAM, WHETHER OR NOT A VECTOR HALF IS ON (12-17): this asked
+        # store.search_documents directly when nothing was configured, while
+        # /docs asked index.retrieve - two answers to one question, and the
+        # one that skipped retrieve() would not have picked up a configured
+        # embedder's fallback either.
+        if cfg is not None:
             return list(_index.retrieve(store, cfg, q, k=limit) or [])
         return list(store.search_documents(q, limit=limit) or [])
     except Exception:            # noqa: BLE001 - an index that cannot answer
@@ -180,7 +185,10 @@ def said(result: dict) -> str:
         if not ps:
             return ("Nothing in the files he gave me answers that. /docs lists "
                     "what I can search.")
-        lines = [f"{p.get('document')} page {p.get('page')}: "
-                 f"{' '.join(str(p.get('text') or '').split())[:160]}"
-                 for p in ps[:3]]
+        # ONE RENDERER (12-17): /docs renders a passage with docindex.cite,
+        # which marks a cut with "..."; this path cut at 160 with no mark, so
+        # the same question asked in chat and asked through the documents
+        # tool came back in different bytes. Both cite() now.
+        from . import docindex as _docindex
+        lines = [_docindex.cite(p) for p in ps[:3]]
     return "\n".join(lines)

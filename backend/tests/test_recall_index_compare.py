@@ -86,7 +86,7 @@ def compare(store, query):
     old = [str(x) for x in store.recall(query)]
     matched = [ln for ln in old if _shares_a_word(ln, query)]
     padded = [ln for ln in old if ln not in matched]
-    new = index.search(store, query, k=20)
+    new = index.search_all(store, query, k=20)
     new_texts = [_norm(h["text"]) for h in new]
     missing, positions = [], []
     for line in matched:
@@ -131,7 +131,7 @@ def test_the_queries_recall_cannot_answer(store):
 def test_the_index_reaches_things_recall_cannot_see(store):
     """The point of the row: a fact that lives in a reminder or a person's
     record is not reachable by the old path at all."""
-    new = index.search(store, "water pump")
+    new = index.search_all(store, "water pump")
     assert any("water pump" in _norm(h["text"]) for h in new), new
     old, _new, missing, order_ok, _padded = compare(store, "water pump")
     assert not missing, (old, [h["text"] for h in new])
