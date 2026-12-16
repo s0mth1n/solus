@@ -477,6 +477,17 @@ def read(data: bytes, name: str = "") -> dict:
     img = {"fmt": fmt, "mime": info["mime"], "width": w, "height": h,
            "size": size, "b64": base64.b64encode(data).decode()}
     out = _shrink(img, data)
+    # THE STRIP LANDS ON WHAT IS ACTUALLY SENT, not on what came in: _shrink
+    # may hand back a re-encoded copy (and applies a phone photo's EXIF
+    # rotation while it does), so the metadata is cut from the final bytes,
+    # after that step, and the b64 the caller sends is the stripped one. Both
+    # paths therefore leave with nothing, and a picture with no metadata is
+    # passed through as the same bytes rather than re-encoded.
+    _sent = base64.b64decode(out["b64"])
+    _clean, _removed = strip_metadata(_sent, out["fmt"])
+    if _removed:
+        out = dict(out, b64=base64.b64encode(_clean).decode(),
+                   size=len(_clean), stripped=sorted(set(_removed)))
     # measured on the bytes that will actually be sent, after any shrink:
     # a picture we downscaled ourselves is exactly the case this catches
     out["text"] = text_lines(base64.b64decode(out["b64"]))
@@ -555,6 +566,204 @@ def _shrink(img: dict, data: bytes) -> dict:
             "b64": base64.b64encode(out).decode(), "shrunk": True,
             "original": {"width": img["width"], "height": img["height"],
                          "size": img["size"]}}
+
+
+# NOTHING LEAVES WITH ITS METADATA (12-17). A phone photo carries where it was
+# taken, which device took it, when, and often a thumbnail of the original
+# frame - none of which is part of the picture and none of which he meant to
+# send. The pixels are the message; the rest is a record of him. So every
+# image is stripped of its metadata before it is encoded, and the strip is
+# lossless: the segments are cut out of the container, the picture is not
+# re-encoded, so nothing costs quality. A picture with nothing to remove comes
+# back as the same bytes object, so the common case pays nothing.
+#
+# WHAT IS KEPT, AND WHY IT IS NOT METADATA. A JPEG keeps its JFIF header and
+# its ICC colour profile: one describes the container, the other is what makes
+# the colours right, and neither says anything about him. A PNG keeps its
+# colour and transparency chunks for the same reason, and its animation chunks
+# because dropping them would change the picture.
+#
+# WHAT HAPPENS WHEN IT CANNOT BE DONE. A container that does not parse is
+# refused with a sentence rather than sent with its metadata: a picture that
+# cannot be cleaned is not one to send, and saying so is the honest half of
+# this rule.
+_JPEG_DROP = {0xE1: "exif", 0xED: "iptc", 0xFE: "comment"}
+_PNG_KEEP = {"IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM",
+             "sRGB", "iCCP", "sBIT", "bKGD", "hIST", "pHYs", "sPLT",
+             "acTL", "fcTL", "fdAT"}
+_GIF_DROP = {0xFE: "comment", 0x01: "plain text", 0xFF: "application"}
+
+
+def _strip_jpeg(data: bytes):
+    """Cut the APP1/APP13/COM segments out. The scan data is copied verbatim
+    from the start-of-scan marker, so the picture is never touched."""
+    out = bytearray(data[:2])
+    i, n, removed = 2, len(data), []
+    while i < n:
+        if data[i] != 0xFF:
+            raise ValueError(f"marker expected at {i}")
+        while i < n and data[i] == 0xFF:      # fill bytes
+            i += 1
+        if i >= n:
+            raise ValueError("truncated marker")
+        marker = data[i]
+        i += 1
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            out += bytes((0xFF, marker))
+            continue
+        if marker == 0xD9:                    # end of image, nothing after
+            out += b"\xff\xd9"
+            break
+        if i + 2 > n:
+            raise ValueError("truncated segment length")
+        ln = (data[i] << 8) | data[i + 1]
+        if ln < 2 or i - 2 + ln > n:
+            raise ValueError("segment length out of range")
+        seg = data[i - 2:i + ln]           # from the marker, length included
+        i += ln
+        name = _JPEG_DROP.get(marker)
+        if name is None and marker == 0xE2 and seg[4:8] == b"FPXR":
+            name = "flashpix"
+        if name:
+            removed.append(name)
+            continue
+        out += seg                            # seg starts at its own marker
+        if marker == 0xDA:                    # start of scan: copy the rest
+            out += data[i:]
+            break
+    return bytes(out), removed
+
+
+def _strip_png(data: bytes):
+    out = bytearray(data[:8])
+    i, n, removed = 8, len(data), []
+    while i < n:
+        if i + 8 > n:
+            raise ValueError("truncated chunk header")
+        ln = int.from_bytes(data[i:i + 4], "big")
+        kind = data[i + 4:i + 8].decode("latin-1")
+        end = i + 8 + ln + 4
+        if end > n:
+            raise ValueError(f"truncated {kind} chunk")
+        if kind in _PNG_KEEP:
+            out += data[i:end]
+        else:
+            removed.append(kind)
+        i = end
+        if kind == "IEND":
+            break
+    return bytes(out), removed
+
+
+def _gif_subblocks(data: bytes, i: int):
+    """Walk one sub-block chain and return the index past its terminator."""
+    while True:
+        if i >= len(data):
+            raise ValueError("truncated gif sub-blocks")
+        ln = data[i]
+        i += 1
+        if ln == 0:
+            return i
+        i += ln
+
+
+def _strip_gif(data: bytes):
+    if len(data) < 13:
+        raise ValueError("truncated gif header")
+    packed = data[10]
+    i = 13 + (3 * (2 ** ((packed & 7) + 1)) if packed & 0x80 else 0)
+    if i > len(data):
+        raise ValueError("truncated gif colour table")
+    out = bytearray(data[:i])
+    removed = []
+    while i < len(data):
+        block = data[i]
+        if block == 0x3B:                     # trailer
+            out += data[i:]
+            break
+        if block == 0x21:                     # extension
+            if i + 1 >= len(data):
+                raise ValueError("truncated gif extension")
+            label = data[i + 1]
+            start = i
+            if label == 0xF9:                 # graphic control: part of the frame
+                i = _gif_subblocks(data, i + 2)
+                out += data[start:i]
+                continue
+            name = _GIF_DROP.get(label, "extension")
+            i = _gif_subblocks(data, i + 2)
+            removed.append(name)
+            continue
+        if block == 0x2C:                     # image descriptor
+            if i + 10 > len(data):
+                raise ValueError("truncated gif frame")
+            lpacked = data[i + 9]
+            j = i + 10
+            if lpacked & 0x80:
+                j += 3 * (2 ** ((lpacked & 7) + 1))
+            if j >= len(data):
+                raise ValueError("truncated gif local colour table")
+            j = _gif_subblocks(data, j + 1)   # +1: LZW minimum code size
+            out += data[i:j]
+            i = j
+            continue
+        raise ValueError(f"unknown gif block 0x{block:02x}")
+    return bytes(out), removed
+
+
+def _strip_webp(data: bytes):
+    if len(data) < 12 or data[8:12] != b"WEBP":
+        raise ValueError("not a webp container")
+    i, n, removed = 12, len(data), []
+    body = bytearray()
+    while i + 8 <= n:
+        fourcc = data[i:i + 4]
+        ln = int.from_bytes(data[i + 4:i + 8], "little")
+        end = i + 8 + ln
+        if end > n:
+            raise ValueError("truncated webp chunk")
+        chunk = bytearray(data[i:end])
+        if fourcc in (b"EXIF", b"XMP "):
+            removed.append("exif" if fourcc == b"EXIF" else "xmp")
+        else:
+            if fourcc == b"VP8X" and len(chunk) > 8:
+                # the flags byte says which metadata chunks are present;
+                # leaving it set over a stripped file is a lie the parser
+                # would act on
+                chunk[8] &= ~0x0C
+            body += chunk
+            if ln % 2:
+                body += b"\x00"
+        i = end
+    out = bytearray(b"RIFF") + (len(body) + 4).to_bytes(4, "little") + b"WEBP"
+    out += body
+    return bytes(out), removed
+
+
+_STRIP = {"jpeg": _strip_jpeg, "png": _strip_png, "gif": _strip_gif,
+          "webp": _strip_webp}
+
+
+def strip_metadata(data: bytes, fmt: str) -> tuple:
+    """(bytes, removed): the same picture without its metadata, and the names
+    of what was cut. The input object comes back untouched when there was
+    nothing to remove, so a clean picture is never re-encoded."""
+    fn = _STRIP.get(fmt)
+    if fn is None:
+        raise ImageRefused(
+            f"I can't remove the metadata from a {fmt.upper()} picture",
+            "Send it as a JPEG or PNG and I'll look at it.")
+    try:
+        out, removed = fn(data)
+    except Exception as e:                     # noqa: BLE001
+        raise ImageRefused(
+            f"I couldn't read its {fmt.upper()} structure well enough to "
+            f"remove the metadata ({e}), and I won't send a picture with "
+            f"where you were still in it",
+            "Send it again, or send a screenshot of it and I'll read that.")
+    if not removed:
+        return data, []
+    return out, removed
 
 
 def note(images: list, left_out: int = 0) -> str:
