@@ -119,13 +119,20 @@ DEFAULT_CONTEXT = 32000
 
 
 def _fit_messages(messages: list, tools: list | None, reserve: int,
-                  context: int) -> tuple:
+                  context: int, pin_head: bool = False) -> tuple:
     """Proactive context-budget trim (PicoClaw context_budget.go): if the
     request estimate exceeds the model's window, drop oldest COMPLETE turns
     and recheck after each drop. A turn starts at a user message and runs
     to the next user message, so an assistant message is never split from
     its tool_calls or their tool results. The system prompt and the final
-    (current) turn always stay."""
+    (current) turn always stay.
+
+    pin_head also protects the FIRST user turn. A worker's list is
+    [system, "Task #N: title\\n\\n<brief>", ...], so without it the brief
+    is the oldest turn and the first thing a trim drops: the loop carries
+    on with the task statement replaced by a one-line digest, which is the
+    loss row 2 is about (12-16). A chat keeps the default: there the
+    oldest turn is genuinely old, and recency is the point."""
     fixed = _est_tokens(json.dumps(tools or [])) + max(reserve, 256)
     budget = max(context - fixed, 256)
     total = sum(_msg_tokens(m) for m in messages)
@@ -138,6 +145,14 @@ def _fit_messages(messages: list, tools: list | None, reserve: int,
     messages, total = pruned, ptotal
     msgs = list(messages)
     head = 1 if msgs and msgs[0].get("role") == "system" else 0
+    # the pinned turn is the first user message: nothing before it is a
+    # drop candidate, so the brief survives whole
+    floor = head
+    if pin_head:
+        for i in range(head, len(msgs)):
+            if msgs[i].get("role") == "user":
+                floor = i
+                break
     dropped = 0
     digest_parts: list[str] = []
 
@@ -163,7 +178,7 @@ def _fit_messages(messages: list, tools: list | None, reserve: int,
         if k:
             msgs = msgs[:bounds[0]] + msgs[cut:]
 
-    drop_oldest(head, True)
+    drop_oldest(floor + 1 if pin_head else head, True)
     msgs = _sanitize_tool_pairs(msgs)
     if dropped:
         # summarizing compaction: the dropped turns live on as a one-
@@ -177,11 +192,12 @@ def _fit_messages(messages: list, tools: list | None, reserve: int,
         digest = {"role": "user",
                   "content": "Earlier turns in this chat, condensed for "
                              "space:\n" + joined}
-        msgs.insert(head, digest)
+        insert_at = floor + 1 if pin_head else head
+        msgs.insert(insert_at, digest)
         total += _msg_tokens(digest)
         # a digest that itself overflows keeps dropping complete turns
         # (those are lost outright, same as before)
-        drop_oldest(head + 1, False)
+        drop_oldest(insert_at + 1, False)
     if total > budget:
         # the current turn alone is too big (one huge page or file read):
         # shrink its largest results to head + tail, never the last user ask
@@ -963,6 +979,7 @@ class LLM:
                    background: bool = False,
                    task: str | None = None,
                    hedge: bool = False,
+                   pin_head: bool = False,
                    _on_delta=None) -> dict:
         """task names an auxiliary job (title, compression, memory,
         heartbeat, watch, steering): when the owner set a provider and
@@ -980,12 +997,14 @@ class LLM:
                 try:
                     return await self._chat(messages, tools, max_tokens,
                                             needs_vision, light, background,
-                                            _on_delta, hedge=hedge)
+                                            _on_delta, hedge=hedge,
+                                            pin_head=pin_head)
                 finally:
                     WORKER_PREF.reset(t1); WORKER_MODEL.reset(t2)
             return await self._chat(messages, tools, max_tokens,
                                     needs_vision, light, background,
-                                    _on_delta, hedge=hedge)
+                                    _on_delta, hedge=hedge,
+                                    pin_head=pin_head)
         finally:
             LIGHT_TURN.reset(tok)
 
@@ -995,7 +1014,8 @@ class LLM:
                     light: bool = False,
                     background: bool = False,
                     _on_delta=None,
-                    hedge: bool = False) -> dict:
+                    hedge: bool = False,
+                    pin_head: bool = False) -> dict:
         # a stream that reasons past this without a word or a tool call is
         # abandoned so the chain can try another key inside the same turn
         _ncc = float(getattr(self.cfg, "no_content_cap", 28.0) or 0)
@@ -1160,7 +1180,7 @@ class LLM:
                     if win:
                         send, dropped = _fit_messages(
                             send, tools, max_tokens or p.max_tokens,
-                            win)
+                            win, pin_head=pin_head)
                         if dropped:
                             cb = getattr(self, "on_event", None)
                             if cb:

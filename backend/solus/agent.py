@@ -9291,6 +9291,46 @@ class Solus:
             light=True, task="compression", background=True)
         return (out.get("content") or "").strip()
 
+    async def compact_midturn(self, msgs: list, win: int) -> list:
+        """Row 2: a worker loop that hits the context cap summarises its
+        middle instead of dropping the turn it is working on.
+
+        One light-model summary of the middle, with the facts copied
+        rather than reworded; the system prompt, the brief and the newest
+        tail stay verbatim (hermes context_compressor at e84079c3, whose
+        head and tail are protected the same way). The summary is written
+        from the middle as it stands, before any pruning, or the facts it
+        is meant to keep are already gone: the peer prunes the request
+        copy first and still summarises their original turns.
+
+        A failed or unusable summary falls back to pruning tool output,
+        which is free, and leaves the deterministic trim to the caller -
+        it runs after this either way."""
+        if win <= 0 or _compact.est_tokens(msgs) \
+                <= win * _compact.TRIGGER_FRAC:
+            return msgs          # it fits: nothing to summarise
+        try:
+            out, did = await _compact.compact(msgs, win,
+                                              self._summarize_light)
+            if did:
+                self.trace("worker_compact_midturn", summarised=True,
+                           pruned_only=False, before=len(msgs),
+                           after=len(out))
+                return out
+        except Exception as e:
+            self.trace("worker_compact_midturn_error", error=str(e)[:100])
+        # the summary did not come back usable: prune tool output, which is
+        # free, and let the caller's deterministic trim have what is left
+        try:
+            from .llm import _prune_old_results
+            pruned = _prune_old_results(msgs)
+            self.trace("worker_compact_midturn", summarised=False,
+                       pruned_only=True, before=len(msgs),
+                       after=len(pruned))
+            return pruned
+        except Exception:
+            return msgs
+
     async def _roll_summary(self, session: str = CHAT_SESSION,
                             chunk: int | None = None) -> bool:
         """One chat forever: when more than history+ROLL_EVERY messages
@@ -22145,7 +22185,10 @@ class Solus:
                                         self._extra_tools
                                         + (self.mcp.tools() if getattr(
                                             self, "mcp", None) else [])),
-                                    ctx)),
+                                    ctx),
+                                # the brief is the first user turn: the
+                                # send-path trim must never drop it
+                                pin_head=True),
                                 timeout=self.worker_stall)
                     except asyncio.TimeoutError:
                         # a model call that never answers must end the task
@@ -22156,7 +22199,15 @@ class Solus:
                         break
                     except _ContextTooLong:
                         steps += 1
-                        msgs = _trim_worker(msgs)
+                        # the cap is the moment a loop is closest to
+                        # losing what it is working on: summarise the
+                        # middle first, and trim only if that came back
+                        # unusable (row 2, 12-16)
+                        win = self._context_window()
+                        msgs = await self.compact_midturn(msgs, win)
+                        if not win or _compact.est_tokens(msgs) \
+                                > win * _compact.TRIGGER_FRAC:
+                            msgs = _trim_worker(msgs)
                         continue
                     except BudgetPaused:
                         raise           # no waiting, no retry: see below
@@ -32833,7 +32884,7 @@ _STOP_CUE = re.compile(
 
 def _trim_worker(msgs: list) -> list:
     """Shrink a worker transcript that outgrew the context. Keeps the
-    system prompt, the brief and the newest 20 messages with old tool
+    system prompt, the brief and the newest 18 messages with old tool
     output cut, and replaces what fell off with a deterministic digest of
     the steps already taken (tool, its argument, first words of the
     result), so the worker does not redo fetches or lose the thread
@@ -32845,8 +32896,13 @@ def _trim_worker(msgs: list) -> list:
             m = dict(m)
             m["content"] = m["content"][:1000]
         out.append(m)
-    tail = _sanitize_tool_pairs(out[-20:])
-    dropped = out[2:-20] if len(out) > 22 else []
+    # the head (system prompt + brief) is never inside the window that
+    # gets cut. It used to be: a 21- or 22-message transcript made
+    # out[-20:] drop both, so the loop carried on with no task statement
+    # and no system prompt at all (row 2, 12-16)
+    rest = out[2:]
+    tail = _sanitize_tool_pairs(rest[-18:])
+    dropped = rest[:-18] if len(rest) > 18 else []
     notes, by_id = [], {}
     for m in dropped:
         for c in m.get("tool_calls") or []:
@@ -32856,7 +32912,7 @@ def _trim_worker(msgs: list) -> list:
             res = " ".join(str(m["content"]).split())[:80]
             notes.append(f"- {by_id[m['tool_call_id']]} -> {res}")
     if not notes:
-        return tail
+        return [out[0], out[1]] + tail
     digest = ("Earlier steps in this task (older tool output was cleared "
               "to save space; do not repeat them, re-fetch only what you "
               "still need):\n" + "\n".join(notes)[-2500:])
