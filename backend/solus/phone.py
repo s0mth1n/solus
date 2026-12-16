@@ -36,6 +36,7 @@ import random
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import httpx
 
@@ -711,6 +712,46 @@ def wrap_untrusted(text: str, source: str = "phone screen") -> str:
     return f'<untrusted source="{source}">\n{body}\n</untrusted>'
 
 
+def _wake_note(res) -> str:
+    """What the app's ping says about the last scheduled wake, as a clause.
+
+    An alarm that fires invisibly cannot be told from one that never fired, so
+    the app records the fire itself and answers ping with it: the time it was
+    due for, the time it fired, how that landed, how many wakes since install
+    and what is armed now. An app from before any of this sends none of those
+    keys, and the clause is empty rather than claiming there was no wake.
+    """
+    if not isinstance(res, dict):
+        return ""
+
+    def hhmm(v) -> str:
+        try:
+            return datetime.fromtimestamp(float(v) / 1000.0).strftime("%a %H:%M")
+        except (TypeError, ValueError, OSError, OverflowError):
+            return ""
+
+    due, fired = res.get("alarm_at"), res.get("alarm_fired_at")
+    nxt, count = res.get("alarm_next"), res.get("alarm_count")
+    how = str(res.get("alarm_outcome") or "")
+    bits = []
+    if fired and hhmm(fired):
+        if how == "late" and due:
+            mins = max(1, int(round((float(fired) - float(due)) / 60000.0)))
+            bits.append(f"the last scheduled wake ({hhmm(due)}) fired {mins} "
+                        f"minutes late, at {hhmm(fired)}")
+        elif how == "on_time" and due:
+            bits.append(f"the last scheduled wake ({hhmm(due)}) fired on time")
+        else:
+            bits.append(f"the last scheduled wake fired at {hhmm(fired)}")
+        if isinstance(count, int) and count > 0:
+            bits.append(f"{count} wake{'' if count == 1 else 's'} since install")
+    elif due and hhmm(due):
+        bits.append(f"armed for {hhmm(due)}, has not fired yet")
+    if nxt and hhmm(nxt):
+        bits.append(f"next armed for {hhmm(nxt)}")
+    return "; " + "; ".join(bits) if bits else ""
+
+
 def _bad_result(res) -> str | None:
     """An ok reply can still carry an app-level failure
     ({"success": false} or an "error" field): return its reason."""
@@ -903,8 +944,9 @@ class PhoneTools:
                 return self._hand_over(f"{pkg} is {kind}")
         if name == "phone_ping":
             res = await s.call("ping")
-            return "ok" if res is not None else \
-                "error: the phone bridge gave no reply"
+            if res is None:
+                return "error: the phone bridge gave no reply"
+            return "ok" + _wake_note(res)
         if name == "phone_tree":
             res = await s.call("tree")
             if not _tree_ok(res):

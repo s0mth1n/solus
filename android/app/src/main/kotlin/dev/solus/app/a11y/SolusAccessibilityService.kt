@@ -69,6 +69,26 @@ class SolusAccessibilityService : AccessibilityService() {
     private fun dispatch(method: String, p: JsonObject): JsonObject = when (method) {
         "ping" -> buildJsonObject {
             put("version", JsonPrimitive("0.2.0")); put("sdk", JsonPrimitive(android.os.Build.VERSION.SDK_INT))
+            // THE WAKE IS PART OF THE ANSWER (row 70): the agent can see that
+            // the alarm fired, when it was due and how it landed, without the
+            // app having to reach into it. An alarm that fires invisibly is
+            // one nobody can tell from one that never fired.
+            for ((k, v) in Alarms.report(this)) {
+                when (v) {
+                    is Int -> put(k, JsonPrimitive(v))
+                    is Boolean -> put(k, JsonPrimitive(v))
+                    is Long -> put(k, JsonPrimitive(v))
+                    else -> put(k, JsonPrimitive(v.toString()))
+                }
+            }
+        }
+        "arm" -> buildJsonObject {
+            // the agent says when the next work is due; null or a past time
+            // cancels rather than arming an alarm that fires at once
+            val at = p["at"]?.jsonPrimitive?.longOrNull
+            val got = Alarms.arm(this, at)
+            put("armed", JsonPrimitive(got != null))
+            if (got != null) put("at", JsonPrimitive(got))
         }
         "tree" -> buildJsonObject { put("elements", tree()); put("package", JsonPrimitive(foreground())) }
         "tap" -> done(tap(p.dbl("x"), p.dbl("y"), p.lng("ms", 50)))
