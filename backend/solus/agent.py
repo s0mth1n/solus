@@ -13092,6 +13092,14 @@ class Solus:
                 # preposition on both sides is what tells a changed value from
                 # a changed thing. His sister's flight keys to "sister's
                 # flight delhi", so it fails on the head and stays its row.
+                # THE AMBIGUOUS CASE MERGES ON PURPOSE (main 12-16). "the
+                # parcel is for Ravi" then "no, the parcel is for Meera" is
+                # as likely a correction of the same parcel as a second one,
+                # and a bare "no," is the ordinary way he says which. It
+                # merges, and the reply names the row it replaced, so if he
+                # meant a second parcel he sees the sentence that says what
+                # went and can say so. The alternative - keeping both - is a
+                # wrong date he trusts, which is the worse of the two.
                 _cue_same = (bool(cue) and not same and not short
                              and len(new_key.split()) >= 2
                              and len(old_key.split()) >= 2
@@ -13120,9 +13128,17 @@ class Solus:
                     # he named a different subject: say which row went,
                     # or a silent deletion looks like nothing happened
                     _dropped = body.strip().rstrip(" .")
+                    # "I keep the Friday one" is only true when the days
+                    # differ: on a same-day correction both rows were Friday
+                    # and the clause claimed a choice that was never made
+                    # (gate 7, 12-16)
+                    _od = re.search(
+                        r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
+                        r"saturday|sunday)\b", body)
+                    _keep = ("" if (_od and _od.group(1).lower() == day)
+                             else f" I keep the {day.title()} one.")
                     self._day_note = (
-                        f" That replaces what I had: {_dropped}. I keep the "
-                        f"{day.title()} one.")
+                        f" That replaces what I had: {_dropped}.{_keep}")
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         if cue and not self._day_note:
