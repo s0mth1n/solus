@@ -200,3 +200,19 @@ def test_the_in_page_origin_check_is_what_stops_a_redirect(tmp_path):
         state = await B.run("browser_state", {}, br, str(tmp))
         assert "nothing yet" in state          # the field was never written
     run_sites(tmp_path, go)
+
+def test_a_reset_alone_ends_the_vault_hold(tmp_path):
+    # the hold must not outlive the session that produced it: fill, reset,
+    # screenshot, with no page opened in between. Opening another page clears
+    # it too, which is why the other test cannot see this line go missing.
+    async def go(br, origin_a, origin_b, tmp):
+        await B.run("browser_open", {"url": origin_a + "/"}, br, str(tmp))
+        await B.run("browser_vault",
+                    {"action": "fill", "name": "SITE_PW", "selector": "#pw"},
+                    br, str(tmp))
+        held = await B.run("browser_screenshot", {}, br, str(tmp))
+        assert held.startswith("refusing"), held
+        await B.run("browser_reset", {}, br, str(tmp))
+        shot = await B.run("browser_screenshot", {}, br, str(tmp))
+        assert shot.endswith(".png"), shot
+    run_sites(tmp_path, go)
