@@ -823,6 +823,15 @@ WORKER_TOOLS = [
                    "description": "How many images, 1 to 3. Each one takes a "
                                   "45-second slot on the free tier."}},
         ["prompt"]),
+    _fn("restore_file",
+        "Put a file in out/ back the way it was before a command overwrote "
+        "it. A copy of every file in out/ is kept before the first command "
+        "of a turn runs, so this restores ONE named file from the newest "
+        "copy and says which time that copy is from. If there is no copy it "
+        "says so plainly - never restore a different file and never guess.",
+        {"path": {"type": "string",
+                  "description": "The file inside out/, e.g. shopping.md."}},
+        ["path"]),
 ]
 
 
@@ -1099,7 +1108,8 @@ TOOLSETS = {
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
               "list_files",
-              "pdf", "image_generate", "file_done", "verify_code"},
+              "pdf", "image_generate", "restore_file", "file_done",
+              "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command", "verify"},
     "memory": {"remember", "recall", "people_audit", "recall_why",
@@ -1486,6 +1496,12 @@ GROUP_PRIVATE_READERS = {
 }
 
 
+# tools that can change a file in out/ (row 76): the first one in a turn
+# keeps the copy that restore_file puts back from
+_MUTATING = {"shell", "write_file", "edit_file", "append_file",
+             "execute_code", "apply_patch"}
+
+
 async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
     try:
         from . import groups as _grp
@@ -1570,11 +1586,19 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
             except Exception:
                 pass
             return why
+    # A COPY OF out/ BEFORE THE FIRST MUTATING CALL OF THE TURN (row 76),
+    # at the one point every tool call passes through, so a new file tool
+    # inherits it.
+    _cp_note = ""
+    if ctx is not None and name in _MUTATING:
+        _cp_note = _checkpoint_before_mutation(ctx)
     try:
         out = fn(args, ctx, app)
         if asyncio.iscoroutine(out):
             out = await out
         out = redact_secrets(str(out))
+        if _cp_note:
+            out += _cp_note
         if name in ("web_search", "web_fetch", "web_research") \
                 and ctx is not None and not out.startswith("error"):
             _seen_add(ctx, [u.rstrip(".,;") for u in re.findall(
@@ -6950,6 +6974,110 @@ def _image_refusal(body: bytes) -> str:
             "Ask again in a minute.")
 
 
+# out/ over this is not copied before a command runs, and the tool result
+# SAYS SO (row 76): a snapshot that quietly did not happen is worse than no
+# feature, because he will believe the file can be put back.
+_CHECKPOINT_CAP_BYTES = 20 * 1024 * 1024
+
+
+def _when(ts) -> str:
+    try:
+        return time.strftime("%H:%M on %-d %b", time.localtime(int(ts)))
+    except (TypeError, ValueError, OSError):
+        return str(ts)
+
+
+def _restore_file(args, ctx, app):
+    """Put ONE file in out/ back from the newest copy kept for it (row 76).
+
+    It names the file and the time the copy is from, so he knows what he is
+    getting back; with no copy it refuses plainly instead of restoring
+    something adjacent.
+    """
+    from . import checkpoints as _cp
+    data = ctx.data_path(".")
+    out = ctx.data_path("out")
+    rel = str(args.get("path") or "").strip().replace(os.sep, "/")
+    if rel.startswith("out/"):
+        rel = rel[4:]
+    # out/../ is the data dir, not a file to put back: the key is checked
+    # against out/ first, then kept as "out/<rel>" so an out/ file can never
+    # collide with a repo path codepatch kept under the same index
+    ok, _why = _cp.validate_rel_path(rel, out)
+    if ok:
+        rel = "out/" + rel
+        ok, _why = _cp.validate_rel_path(rel, data)
+    if not ok:
+        return ("error: name the file inside out/ that you want back, for "
+                "example shopping.md.")
+    rows = _cp.versions(data, rel)
+    if not rows:
+        return (f"There is no earlier copy of {rel}, so there is nothing "
+                "to put back. Copies are only kept for files that existed "
+                "when a command started.")
+    last = rows[-1]
+    got = _cp.undo(data, str(last.get("ref") or ""), rel, root=data)
+    if not got.get("ok"):
+        return (f"error: could not put {rel} back "
+                f"({got.get('error') or 'no reason given'}).")
+    path = os.path.join(out, rel[4:])
+    if ctx is not None and os.path.isfile(path) and path not in ctx.files:
+        ctx.files.append(path)
+    return f"put {rel} back from the copy taken at {_when(last.get('at'))}."
+
+
+def _checkpoint_before_mutation(ctx) -> str:
+    """Keep a copy of every file in out/ before the first mutating call of a
+    turn, through the same store codepatch already uses.
+
+    The measured red (row 76): write_file refuses to overwrite a file this run
+    has not read, but the SHELL had no guard - one redirect replaced a file and
+    left exactly one copy on disk. A guard on one door while the other is open
+    is the shape of the funnel bypasses.
+
+    Returns a line to append to the tool's result when the copy was REFUSED.
+    """
+    if ctx is None or getattr(ctx, "_cp_done", False):
+        return ""
+    try:
+        from . import checkpoints as _cp
+        ctx._cp_done = True
+        out = ctx.data_path("out")
+        if not os.path.isdir(out):
+            return ""
+        files, total = [], 0
+        for dp, _dn, fns in os.walk(out):
+            for fn in fns:
+                p = os.path.join(dp, fn)
+                if os.path.isfile(p) and not os.path.islink(p):
+                    try:
+                        total += os.path.getsize(p)
+                    except OSError:
+                        pass
+                    files.append(p)
+        if not files:
+            return ""
+        if total > _CHECKPOINT_CAP_BYTES:
+            why = (f"out/ is {total // (1024 * 1024)} MB, over the "
+                   f"{_CHECKPOINT_CAP_BYTES // (1024 * 1024)} MB limit, so no "
+                   "copy was kept and this cannot be undone")
+            try:
+                ctx.trace("checkpoint_refused", why=why[:120])
+            except Exception:             # noqa: BLE001
+                pass
+            return (" note: no copy of out/ was kept before this command ("
+                    + why + ").")
+        data = ctx.data_path(".")
+        for p in files:
+            try:
+                _cp.snapshot(data, p, root=data)
+            except Exception:             # noqa: BLE001
+                pass
+    except Exception:                     # noqa: BLE001 - never block a command
+        return ""
+    return ""
+
+
 def _pdf(args, ctx, app):
     from . import docgen as _dg
     try:
@@ -9553,6 +9681,7 @@ _IMPLS = {
     "web_research": _web_research,
     "image_generate": _image_generate,
     "pdf": _pdf,
+    "restore_file": _restore_file,
     "file_done": _file_done,
     "set_reminder": _set_reminder,
     "speak": _speak,
