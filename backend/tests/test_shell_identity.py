@@ -179,3 +179,27 @@ def test_the_probe_runs_the_same_argv_a_command_gets(monkeypatch, tmp_path):
                                                use_cache=False, prefix=prefix)
     assert ok is False
     assert seen["argv"][:len(prefix)] == prefix, seen["argv"][:len(prefix)]
+
+
+def test_the_scratch_is_shared_with_the_shell_user(monkeypatch, tmp_path):
+    """After the drop the command is the shell user, so a per-task scratch the
+    app created for itself cannot even be bound by bwrap: every command failed
+    with "Can't find source path .../out/w1: Permission denied" on a box whose
+    sandbox otherwise worked."""
+    import grp
+    # chown to a group needs membership of it, which is exactly the case on a
+    # real box: the installer adds the app user to the shell user's group
+    mine = {g.gr_name for g in grp.getgrall()
+            if g.gr_gid in os.getgroups() and g.gr_gid != os.getgid()}
+    names = sorted(mine)
+    if not names:
+        pytest.skip("this process is in no secondary group to share with")
+    monkeypatch.setenv("SOLUS_SHELL_USER", names[0])
+    d = tmp_path / "out" / "w1"
+    shellrun.make_scratch(str(d))
+    st = os.stat(d)
+    assert st.st_gid == grp.getgrnam(names[0]).gr_gid
+    assert st.st_mode & 0o2070 == 0o2070, oct(st.st_mode)
+    parent = os.stat(tmp_path / "out")
+    assert parent.st_gid == grp.getgrnam(names[0]).gr_gid
+    assert parent.st_mode & 0o2070 == 0o2070, oct(parent.st_mode)

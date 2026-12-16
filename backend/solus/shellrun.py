@@ -304,6 +304,34 @@ def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
     return out
 
 
+def make_scratch(path: str) -> str:
+    """A folder a command may write in, shared with the shell user's group.
+
+    AFTER THE DROP THE COMMAND IS NOT THE APP USER (main 12-16). A per-task
+    scratch created by the app is owned by it alone, so bwrap cannot even bind
+    it once it runs as the shell user: "Can't find source path
+    .../data/out/w1: Permission denied", for every command, on a box whose
+    sandbox otherwise works. The workspace has been setgid and group-shared
+    since it was built; the scratch has to be too, and its parent with it, or
+    the shell user cannot walk down to it.
+    """
+    os.makedirs(path, exist_ok=True)
+    name = shell_user()
+    if name:
+        try:
+            import grp
+            gid = grp.getgrnam(name).gr_gid
+            for p in (os.path.dirname(os.path.abspath(path)),
+                      os.path.abspath(path)):
+                if not p or p == "/":
+                    continue
+                os.chown(p, os.getuid(), gid)
+                os.chmod(p, 0o2770)
+        except (KeyError, OSError):
+            pass
+    return path
+
+
 def workspace_root() -> str:
     """Where his folder is. A setting, defaulted to the folder main named."""
     p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or WORKSPACE_DEFAULT).strip()

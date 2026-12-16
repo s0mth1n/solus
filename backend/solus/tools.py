@@ -2002,7 +2002,9 @@ async def _shell(args, ctx, app):
     # per-worker scratch (S7): the sandbox binds only this folder, so a
     # worker's shell can never reach a sibling worker's files
     cwd = _scratch(ctx) or ctx.data_path("out")
-    os.makedirs(cwd, exist_ok=True)
+    # the shell user has to be able to walk into it and write: the command
+    # runs as that user once the drop happens (main 12-16)
+    shellrun.make_scratch(cwd)
     # THE CHOKEPOINT (main 12-12). This used to sit inside the sandbox
     # branch, so with no bwrap nothing looked at all: a path that started in
     # his folder and resolved outside it ran unrefused, and so did every read
