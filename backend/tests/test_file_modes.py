@@ -78,3 +78,25 @@ def test_private_open_creates_a_private_file_even_with_a_loose_umask(tmp_path):
     finally:
         os.umask(old)
     assert got == 0o600, oct(got)
+
+
+def test_a_private_file_still_reaches_him(tmp_path):
+    """Privacy must not cost delivery: the file a send path picks up has to
+    be readable by it and arrive. A 0600 file that nothing can send would be
+    the worst trade available."""
+    from solus import docgen
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        out = os.path.join(str(app.cfg.data_dir), "out", "report.pdf")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        docgen.build_pdf("Report", "The freight total is 1000 rupees.",
+                         out, data_dir=str(app.cfg.data_dir))
+        sent = run(app._deliver_files([out], reply_to=1, title=""))
+        docs = [p for k, p in app.tg.sent if k == "doc"]
+        body = open(out, "rb").read()          # what the send path reads
+    finally:
+        srv.stop()
+    assert mode_of(out) & 0o077 == 0, oct(mode_of(out))
+    assert docs == [out], app.tg.sent
+    assert sent == [out], sent
+    assert body[:4] == b"%PDF" and len(body) > 500, len(body)
