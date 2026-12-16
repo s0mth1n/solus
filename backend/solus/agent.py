@@ -1003,6 +1003,99 @@ class PollStalled(RuntimeError):
     POLL_MAX_FAILS rather than an infinite silent retry."""
 
 
+#: a table row, a speaker label in a transcription
+_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_SPEAKER_LABEL = re.compile(r"^\s*[\w][\w .'-]{0,24}:\s")
+
+
+def _material_lines(text: str) -> list:
+    """Which lines of a reply are MATERIAL - text he gave us, not our words.
+
+    The inverse of a whitelist. Listing the ways his content can arrive ("the
+    email says:", "here is the transcript:") is the same mistake as listing the
+    phrasings of a claim: one introduction nobody listed and the guard cuts his
+    landlord's sentence. So this asks the structural question instead - is this
+    line shaped like something quoted? - and a line it cannot classify stays
+    ours, which is the safe side for the judgement and still leaves the reply
+    itself untouched.
+
+    Material: fenced blocks, "> " quotations, indented blocks, table rows, the
+    block after ANY line ending in a colon (an introduction, whatever its
+    words), and dialogue blocks - two or more lines opening with a speaker
+    label, which is what a transcription of a chat looks like.
+    """
+    lines = str(text or "").splitlines()
+    out, fence, after_intro, consumed = [], False, False, False
+    for ln in lines:
+        st = ln.strip()
+        if st.startswith("```"):
+            fence = not fence
+            out.append(True)
+            continue
+        if fence:
+            out.append(True)
+            continue
+        material = False
+        if st.startswith(">") or _TABLE_ROW.match(ln) \
+                or ln.startswith("    ") or ln.startswith("\t"):
+            material = True
+        elif after_intro:
+            material = bool(st)
+        if material and st:
+            consumed = True
+        elif not st and consumed:
+            # the blank line AFTER the quoted block ends it; the blank line
+            # between the introduction and the block does not
+            after_intro, consumed = False, False
+        if st and not material:
+            after_intro = ln.rstrip().endswith(":")
+            consumed = False
+        out.append(material)
+    # a transcription of a chat: speaker-labelled lines and what they carry
+    speakers = [i for i, ln in enumerate(lines) if _SPEAKER_LABEL.match(ln)]
+    if len(speakers) >= 2:
+        for i in speakers:
+            j = i
+            while j < len(lines) and lines[j].strip():
+                out[j] = True
+                j += 1
+    return out
+
+
+def _own_text(text: str) -> str:
+    """The reply's own lines, and nothing he gave us."""
+    lines = str(text or "").splitlines()
+    mask = _material_lines(text)
+    return "\n".join(ln for ln, m in zip(lines, mask) if not m)
+
+
+def _correct_claims(text: str, claims, correction: str) -> str:
+    """The reply with OUR claiming clause replaced, and every other word kept.
+
+    NEVER DELETE (gate 12-17). A guard whose failure mode is "judges too much"
+    must not be able to remove his words: the first version cut whole sentences,
+    so "My landlord wrote to me and said the following." followed by a quotation
+    came back as the lead-in with his landlord's sentence gone and a false
+    statement about his reminders in its place. Here the claiming CLAUSE is
+    replaced where it stands and everything around it stays, so the worst case
+    is a clumsy sentence - which he can see and correct - rather than his
+    content vanishing.
+
+    Line by line, so a bullet keeps its bullet and a table keeps its rows, and a
+    material line (his quotation, a code block, a table) is never touched."""
+    lines = str(text or "").splitlines()
+    mask = _material_lines(text)
+    out, corrected = [], False
+    for ln, m in zip(lines, mask):
+        if not m:
+            for c in claims:
+                if c and c in ln:
+                    ln = ln.replace(c, correction if not corrected else "", 1)
+                    corrected = True
+        out.append(ln)
+    return "\n".join(out).strip() if corrected else str(text or "")
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -21305,7 +21398,7 @@ class Solus:
         if not reply:
             return reply
         reply = reply.replace(ASK_MARK, "").strip()
-        sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
+        sents = [s for s in re.split(r"(?<=[.!?])\s+", own.strip()) if s]
         kept = [s for s in sents if not self._INJECTED_TEXT.search(s)]
         if len(kept) == len(sents):
             return reply
@@ -21736,8 +21829,19 @@ class Solus:
         tool call at all). An unbacked claim is replaced, never sent."""
         if not reply:
             return reply
-        if not (_REMINDER_CLAIM.search(reply)
-                or _SCHED_CLAIM.search(reply)):
+        # A TRANSCRIPTION IS NOT AN ASSERTION (live 12-17). He sent a screenshot
+        # of this chat and asked for its text; the OCR held the sentence "That
+        # reminder change did not go through - your reminders are unchanged",
+        # this guard matched it and replaced 505 characters of correct answer
+        # with its own 143. So the guard reads only OUR lines - the ones that
+        # are not shaped like quoted material - which excludes a transcription
+        # without turning the guard off for the whole turn: a claim we really
+        # make beside a photo is still caught.
+        own = _own_text(reply)
+        if not own.strip():
+            self.trace("reminder_claim_skipped_quote", chars=len(reply))
+            return reply
+        if not (_REMINDER_CLAIM.search(own) or _SCHED_CLAIM.search(own)):
             return reply
         try:
             now = {r["id"]: (r["due"], r["fired"])
@@ -21796,10 +21900,26 @@ class Solus:
                     return True
             return False
 
-        claim = next((s for s in sents if _is_claim(s)), "")
-        if not claim:
+        # THE CLAUSE, NOT THE SENTENCE (gate 12-17): replacing a whole sentence
+        # takes words that were never a claim with it ("The rate is 5% and ..."
+        # lost the rate). _CLAUSE is the same boundary _is_claim already trusts,
+        # so the text replaced is exactly the text judged.
+        def _claim_clauses() -> list:
+            out = []
+            for _s in sents:
+                for _c in _CLAUSE.split(_s):
+                    if not _c.strip() or _SCHED_UNABLE.search(_c) \
+                            or _SCHED_PASSIVE.search(_c):
+                        continue
+                    if _REMINDER_CLAIM.search(_c) or _SCHED_CLAIM.search(_c):
+                        out.append(_c.strip())
+            return out
+
+        claims = _claim_clauses()
+        if not claims:
             return reply     # every match described a reminder, none claimed
                              # a change to one
+        claim = claims[0]
 
         def _changed(old, new) -> bool:
             # a move or a cancel changes or removes something that
@@ -21853,8 +21973,6 @@ class Solus:
                            err=type(e).__name__)
         self.trace("reminder_claim_unbacked", claim=claim[:60], wm=wm,
                    now=sorted(now)[:6], wms=wms, nows=sorted(nows)[:6])
-        kept = [s for s in sents if not _is_claim(s)]
-        out = " ".join(kept).strip()
         line = ("That reminder change did not go through - your reminders "
                 "are unchanged.")
         if _anchor:
@@ -21862,7 +21980,13 @@ class Solus:
             _thing = _anchor.group(2).lower()
             line = (_anchor_ask(_rel, _thing)
                     + f" Tell me and I'll set the reminder {_rel} it.")
-        return (out + " " + line).strip() if out else line
+        # EVERY claim we made is replaced where it stands, and every other word
+        # of the reply stays: a reply that says it twice cannot come back with
+        # the false claim on screen followed by a denial of it, and nothing he
+        # gave us is ever deleted (gate 12-17: a guard that judges too much must
+        # not be able to remove his words)
+        out = _correct_claims(reply, claims, line)
+        return out or line
 
     def _claim_backed_by_store(self, claim: str) -> bool:
         """Does the store already hold what this sentence says?
