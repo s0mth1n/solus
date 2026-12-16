@@ -481,27 +481,31 @@ def test_a_plain_reply_is_never_touched_by_the_claim_guard(tmp_path):
     srv.stop()
 
 
-def test_no_time_reminder_is_set_even_when_the_model_asks(tmp_path):
-    """Live 12-10 (441e47e): "remind me to buy milk" came back as a
-    question and no reminder existed. The default has to hold even when
-    the model asks instead of calling the tool, because the model's
-    choice is not the gate."""
+def test_no_time_reminder_writes_no_row_and_asks_when(tmp_path):
+    """REVERSED ON PURPOSE (owner ruling 12-17). This used to assert the
+    opposite - live 12-10 (441e47e): "remind me to buy milk" came back as a
+    question with no row, and the fix then was to force the sixty-minute
+    default whatever the model did. The ruling now is that the default is the
+    same fault in the other direction: a reminder at a time nobody chose fires
+    too early or misses, and asking is one turn. What the default protected
+    against - the model inventing a cadence - is handled now by the request
+    shape and the cadence guard, so the row must not exist.
+
+    The old assertion is not loosened here; it is the opposite assertion, and
+    it is the owner's call that changed."""
     app, srv = make_app(tmp_path, [
         {"content": "When should I remind you - in how many minutes?"}])
-    before = time.time()
     run(app.handle({"text": "remind me to buy milk", "message_id": 1}))
     rows = app.store.reminders_upcoming(5)
-    assert len(rows) == 1, rows
-    assert abs(rows[0]["due"] - before - 3600) < 120
-    assert "milk" in rows[0]["text"].lower()
+    assert rows == [], [dict(r) for r in rows]
+    sent = [str(b) for _k, b in app.tg.sent if _k == "text"]
+    assert sent and "Set for" not in sent[-1], sent
     sent = app.tg.sent[-1][1]
-    # the time and nothing about defaults (main 12-11): "the 60-minute
-    # default" is our framing in his sentence, not something a person says
-    # the time and nothing about defaults (main 12-11): "the 60-minute
-    # default" is our framing in his sentence, not something a person says
+    # it ASKS, and it says nothing was set - the two things the old default
+    # could not do (the old assertions here were the hour-out sentence)
+    assert "?" in sent, sent
+    assert "not set anything" in sent, sent
     assert "default" not in sent.lower(), sent
-    assert "Set for " in sent and "Say the word and I'll move it." in sent, sent
-    assert not sent.strip().endswith("?"), sent
     srv.stop()
 
 
@@ -538,8 +542,8 @@ def test_a_reminder_ask_names_only_the_action_it_stores(tmp_path):
     fires at 23:15 - not a fragment cut from the middle of his sentence, and
     not starting with "again"."""
     app, srv = make_app(tmp_path, [{"content": "Sure."}])
-    run(app.handle({"text": "remind me again to call Deepa about the visa",
-                    "message_id": 1}))
+    run(app.handle({"text": "remind me again at 11:15pm to call Deepa "
+                            "about the visa", "message_id": 1}))
     rows = app.store.reminders_upcoming(5)
     assert len(rows) == 1, [dict(r) for r in rows]
     assert rows[0]["text"] == "call Deepa about the visa", rows[0]["text"]
