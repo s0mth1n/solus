@@ -10081,6 +10081,20 @@ class Solus:
         and two statements that never landed)."""
         q = (text or "").strip()
         self._day_note = ""
+        self._day_decline = ""
+        if tools.looks_secret(q):
+            # A CARD NUMBER IN A DAY STATEMENT WAS STORED WITH THE NUMBER IN
+            # THE ROW (PARITY C6, 12-16): "my card number 4111 1111 1111
+            # 1111 expires on friday" composed a fact and wrote it. The
+            # guard that refuses secrets lives on the extraction path, not
+            # here, so this path never saw it. Nothing is stored, the number
+            # never reaches a trace, and the reply says so instead of
+            # quietly keeping half his sentence.
+            self._day_decline = (
+                "I won't store that - it has a card number in it. Keep it "
+                "out of chat and I'll treat it as unsaid.")
+            self.trace("day_fact_refused", why="secret", text="[redacted]")
+            return None
         if self._day_fact_refuse(q):
             # an ask or an instruction naming a day: the model answers it,
             # nothing is stored as a fact
@@ -10230,6 +10244,13 @@ class Solus:
         is not a fact - and the same store, so a restated time is a
         correction rather than a second row (gap D1)."""
         q = (text or "").strip()
+        self._day_decline = ""
+        if tools.looks_secret(q):
+            self._day_decline = (
+                "I won't store that - it has a card number in it. Keep it "
+                "out of chat and I'll treat it as unsaid.")
+            self.trace("time_fact_refused", why="secret", text="[redacted]")
+            return None
         if self._day_fact_refuse(q):
             self.trace("time_fact_refused", why="ask_or_instruction",
                        text=q[:60])
@@ -11068,6 +11089,13 @@ class Solus:
         if isinstance(text, str) and _MOVE_DAY.search(text):
             mid = item.get("message_id")
             line = self._day_fact(text, mid)
+            _decline = getattr(self, "_day_decline", "") or ""
+            if _decline and not line:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", _decline)
+                await self._send_and_record(_decline, reply_to=mid)
+                self.trace("secret_refused_plain")
+                return True
             _also = re.search(r"(?i)\bremind", text or "")
             if line and not _also:
                 out = ("Noted - " + line + "." + (self._day_note or ""))
@@ -13262,6 +13290,13 @@ class Solus:
                     _day_line = self._day_fact(text, reply_to)
                 except Exception:
                     _day_line = None
+            _decline = getattr(self, "_day_decline", "") or ""
+            if _decline and not _day_line:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", _decline)
+                await self._say(_decline, reply_to=reply_to)
+                self.trace("secret_refused_plain")
+                return
             if _day_line and _pure_day_statement(text):
                 # a day statement is answered with the one line that was
                 # stored, never with the model's account of how many
