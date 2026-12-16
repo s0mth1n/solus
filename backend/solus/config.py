@@ -185,6 +185,10 @@ class Config:
                                        # the host's RAM so one job's shell can
                                        # never OOM the box (Nano 512: 96-128)
     shell_env_pass: tuple = ()         # extra env names a command may see
+    code_exec_network: bool = False    # true = execute_code may reach the
+                                       # network without a web toolset grant
+    code_exec_nproc: int = 64          # RLIMIT_NPROC for one code run: a fork
+                                       # bomb hits this and stops
     browser_contexts_max: int = 0      # 0 = derive from host RAM (measured:
                                        # ~230 MB idle + ~180 MB/context, 700 MB
                                        # reserved); explicit >0 caps it. 0
@@ -534,6 +538,8 @@ def load(path: str) -> Config:
         shell_sandbox_required=bool(limits.get("shell_sandbox_required", False)),
         shell_mem_mb=int(limits.get("shell_mem_mb", 256)),
         shell_env_pass=tuple(limits.get("shell_env_pass") or ()),
+        code_exec_network=bool(limits.get("code_exec_network", False)),
+        code_exec_nproc=int(limits.get("code_exec_nproc", 64)),
         browser_contexts_max=int(limits.get("browser_contexts_max", 0)),
         worker_process_mode=_proc_mode(limits.get("worker_process_mode",
                                                   "auto")),

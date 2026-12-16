@@ -134,6 +134,13 @@ def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
     for p in extra_rw or ():
         if p and os.path.exists(p):
             argv += ["--bind-try", p, p]
+    # THE SANDBOX'S OWN ROOT IS THROWAWAY, AND IT MUST SAY SO (main 12-16).
+    # bwrap builds a fresh tmpfs as "/", so without this a write to any path
+    # nothing bound - `open("/x", "w")`, `touch /note` - SUCCEEDS and lands in
+    # a root that vanishes when the run ends: exit 0 for a write that is not
+    # there afterwards, which is the REG-675 shape in a smaller room. Read
+    # only makes it fail with the reason (EROFS) instead.
+    argv += ["--remount-ro", "/"]
     argv += ["--bind", out, out, "--chdir", out,
              "--setenv", "HOME", out, "--", shell, "-c", command]
     return argv
@@ -144,7 +151,10 @@ def _probe_script(canary: str) -> str:
     the canary that must not reach the host."""
     return ("printf checked > inside && "
             f"! test -r {shlex.quote(canary)} && "
-            f"(printf changed > {shlex.quote(canary)} || true)")
+            f"(printf changed > {shlex.quote(canary)} || true) && "
+            # the root nothing bound must be read-only: a write there would
+            # vanish with the sandbox, and exit 0 for it is a lie
+            "! (printf x > /solus-sandbox-root-probe 2>/dev/null)")
 
 
 _PROBE: dict[tuple, tuple[bool, str]] = {}

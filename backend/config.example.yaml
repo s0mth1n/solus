@@ -245,6 +245,8 @@ limits:
   shell_timeout: 120
   shell_mem_mb: 128                          # per-command RAM ceiling: one job's shell can never OOM the Nano (512 MB)
   shell_sandbox_required: false              # true: a shell command runs ONLY inside a proven bubblewrap sandbox; with no sandbox it is refused instead of run unconfined (SOLUS_REQUIRE_SANDBOX=1 does the same)
+  code_exec_network: false                   # true: execute_code may open sockets without the task being given the web toolset; false keeps every code run's network unshared
+  code_exec_nproc: 64                        # processes one code run may have: a fork bomb hits this limit and stops
   worker_process_mode: auto                  # on: every job is its own process (cwd its scratch, scrubbed env, pgroup kill on timeout); auto: on from ~1.5 GB RAM, off on the Nano
   worker_mem_mb: 384                         # per-job process RAM ceiling in subprocess mode
   reminder_poll: 20
