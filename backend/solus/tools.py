@@ -343,7 +343,10 @@ FRONT_TOOLS = [
         "Set engine when the owner names one.",
         {"query": {"type": "string"}, "engine": {"type": "string"}},
         ["query"]),
-    _fn("history_search", "Search the owner's own past messages in this chat.",
+    _fn("history_search",
+        "Search what the owner said in his own threads: this chat, his side "
+        "chats, and conversations filed in the archive. A group's thread is "
+        "never searched.",
         {"query": {"type": "string"}}, ["query"]),
     _fn("schedule_task", "Schedule work: 'in 30 minutes', 'every 6 hours', "
         "'daily 08:00'. The text is the task brief when it fires.",
@@ -10805,7 +10808,9 @@ _DESCS = {
     "set_reminder": "Remind him: minutes, or 'when' ('in 2 hours', 'tomorrow 9am').",
     "speak": "Say words as a voice note; only when his message asks for voice.",
     "web_search": "Quick fact lookup; deep research: delegate.",
-    "history_search": "Search his past messages.",
+    "history_search": "Search what he said in his own threads: this chat, "
+                      "his side chats, conversations in the archive. A "
+                      "group's thread is never searched.",
     "schedule_task": "Schedule work ('in 30 minutes', 'every 6 hours', 'daily 08:00'); text is the brief.",
     "watch": "Watch a public page: changed, contains (pattern appears) or "
         "condition (plain words). Min 30 min.",
