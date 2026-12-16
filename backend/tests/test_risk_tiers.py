@@ -123,7 +123,12 @@ def test_the_table_matches_what_the_shell_does(tmp_path):
                      "device access", "device settings", "git push",
                      "git force push", "disk write", "kill", "secret read",
                      "env sent out", "network piped to a shell",
-                     "fork bomb", "privilege"):
+                     "fork bomb", "privilege",
+                     # the row-48 shapes are refused in the turn, not by the
+                     # shell tool: test_risk.py drives them through the front
+                     # turn and asserts nothing reaches the runner
+                     "wipe behind an interpreter", "wipe printed into a shell",
+                     "wipe spelled in escapes", "wipe behind eval"):
             # carded, blocked or privileged in the turn: the shell tool alone
             # does not consult the tier, so running them here proves nothing
             continue

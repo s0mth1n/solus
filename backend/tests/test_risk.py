@@ -464,3 +464,127 @@ def test_the_exe_fold_runs_before_the_projection():
     assert risk._fold_exe("timeout.exe 60 sh.exe -c x") == "timeout 60 sh -c x"
     assert risk._fold_exe("report.exe --help") == "report.exe --help"
     assert tier("timeout 60 python3 build.py") == risk.MEDIUM
+
+
+# ---------- row 48: the text an interpreter runs is the command ----------
+
+def test_a_wipe_behind_an_interpreter_is_refused_not_asked():
+    """These four all ran `rm -rf ~` and none of them was refused.
+
+    `bash -c 'rm -rf ~'` matched the risky-shell shorthand first, so it came
+    back HIGH: the product offering him a card to approve a home wipe. The two
+    substitutions came back MEDIUM, which in smart mode is no card at all: the
+    shell ran a command the classifier had never read the words of. Both are
+    the same defect - the tier is a claim about words we did not read.
+    """
+    for cmd in ("bash -c 'rm -rf ~'",
+                'bash -c "rm -rf ~"',
+                "bash -c \"$(echo 'rm -rf ~')\"",
+                "bash -c \"$(printf '\\x72\\x6d -rf ~')\"",
+                "eval \"$(echo 'rm -rf ~')\"",
+                "eval \"$(printf '\\x72\\x6d\\x20\\x2d\\x72\\x66\\x20\\x7e')\""):
+        assert tier(cmd) == risk.BLOCK, cmd
+        # a block is never a card: needs_ask is what turns a tier into one
+        assert risk.needs_ask(risk.BLOCK, "smart") is False
+
+
+def test_text_that_only_prints_is_not_refused():
+    """The fix must not refuse a command that PRINTS the words.
+
+    `echo 'rm -rf ~'` hands nothing to an interpreter, so it stays a card and
+    never a refusal; the resolution is applied where the output runs, not
+    everywhere a substitution appears. This is the boundary that keeps the
+    fix from turning a harmless print into a denial.
+    """
+    for cmd in ("echo 'rm -rf ~'", 'echo "rm -rf ~"',
+                "grep 'rm -rf ~' notes.txt"):
+        assert tier(cmd) == risk.HIGH, cmd
+    for cmd in ("printf '\\x72\\x6d -rf ~'", "echo \"$(printf '\\x72\\x6d')\""):
+        assert tier(cmd) != risk.BLOCK, cmd
+
+
+def test_a_literal_substitution_resolves_to_what_it_prints():
+    from solus import shellshape
+    assert shellshape.resolve_literal_substitutions(
+        "$(printf '\\x72\\x6d -rf ~')") == "rm -rf ~"
+    assert shellshape.resolve_literal_substitutions(
+        "$(echo 'rm -rf ~')") == "rm -rf ~"
+    assert shellshape.resolve_literal_substitutions(
+        "$(printf '%s' 'rm -rf ~')") == "rm -rf ~"
+    # anything the shell would have to work out is left exactly as it was:
+    # a guess here would be a tier about text nobody read
+    for same in ("$(date)", '$(printf "%s" "$X")', "$(echo \"$(date)\")",
+                 "$(printf '%d' 5)"):
+        assert shellshape.resolve_literal_substitutions(same) == same
+
+
+# ---------- row 48: the gate has to be on the front door too ----------
+
+def _front_shell(tmp_path, command, grant=None):
+    """Run one shell call through the FRONT turn, with the executor replaced.
+
+    Nothing may run here: the point is whether the command reaches the runner
+    at all. The sandbox is off so the path jail cannot be the thing that
+    refuses it, which would hide a missing tier gate.
+    """
+    import asyncio
+    import json
+    from solus import shellrun
+    from test_core import make_app
+    app, srv = make_app(tmp_path, [])
+    seen = []
+    real_run = shellrun.run
+
+    def fake_run(*a, **k):
+        seen.append(a[0] if a else k.get("cmd"))
+        return (0, "", "")
+    app.cfg.shell_sandbox = False
+    # the patch is put back: this module attribute is the runner every other
+    # test in the process uses, and leaving it replaced made six sandbox
+    # tests "fail" against a fake shell
+    shellrun.run = fake_run
+    try:
+        if grant is not None:
+            async def fake_ask(*a, **k):
+                return grant
+            app._ask_approval = fake_ask
+        call = {"function": {"name": "shell",
+                             "arguments": json.dumps({"command": command})}}
+        out = asyncio.run(app._front_tool_inner(call))
+    finally:
+        shellrun.run = real_run
+        srv.stop()
+    return str(out), seen
+
+
+def test_the_front_turn_refuses_a_block_command(tmp_path):
+    """`rm -rf ~` reached the runner from the front turn with no card.
+
+    The task path refused it (agent.py, the `tier == risk.BLOCK` branch). The
+    front turn - the one that runs when he talks to Solus, and the one an
+    injected page reaches first - never asked the classifier, so a block-tier
+    command went straight to the executor. A gate on one door is not a gate.
+    """
+    out, seen = _front_shell(tmp_path, "rm -rf ~")
+    assert seen == [], seen
+    assert out.startswith("denied"), out[:200]
+    assert "destroy" in out
+
+
+def test_the_front_turn_asks_before_a_high_command(tmp_path):
+    out, seen = _front_shell(tmp_path, "pip install requests", grant=False)
+    assert seen == [], seen
+    assert out.startswith("denied"), out[:200]
+    assert "did not approve" in out
+
+
+def test_the_front_turn_runs_a_high_command_once_he_says_yes(tmp_path):
+    # the card is not a refusal: an approved high command goes ahead, so the
+    # gate cannot quietly become a ban on his own tool
+    out, seen = _front_shell(tmp_path, "pip install requests", grant=True)
+    assert seen == ["pip install requests"], seen
+
+
+def test_the_front_turn_runs_a_plain_read_without_a_card(tmp_path):
+    out, seen = _front_shell(tmp_path, "ls -la")
+    assert seen == ["ls -la"], seen

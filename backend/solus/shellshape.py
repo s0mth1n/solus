@@ -156,6 +156,104 @@ def project(cmd: str) -> str:
     """What the shell will actually see, as far as we can tell it."""
     return mask_heredoc_bodies(decode_ansi_c(cmd))
 
+
+# ---------- a substitution whose output is a command ----------
+
+# `bash -c "$(...)"` and `eval "$(...)"` RUN what the substitution prints, so
+# the printed text is code. Until this existed the tiers read the substitution
+# as an opaque word: `bash -c "$(echo 'rm -rf ~')"` scored MEDIUM and ran with
+# no card, and `bash -c "$(printf '\x72\x6d -rf ~')"` did the same with the
+# verb spelled in escapes.
+#
+# SHAPE FROM HERMES (NousResearch/hermes-agent at e84079c3,
+# approval/detection/patterns.py::_literal_command_substitution_output): resolve
+# a tiny `echo`/`printf` substitution without running a shell, so the guard
+# reads the words the shell will run. Their version accepts only
+# `[A-Za-z0-9_./:@%+=,-]+`, which excludes backslashes, so a printf format
+# carrying \x escapes is left unresolved there. The decoder below is the one
+# already ported from their approval/detection/ansi_c.py, so escapes are
+# decoded here and that case closes.
+_LITERAL_SUB = re.compile(r"\$\(\s*(echo|printf)\s+([^()]*?)\s*\)", re.DOTALL)
+_PLAIN_WORD = re.compile(r"^[A-Za-z0-9_./:@%+=,-]*$")
+_ECHO_FLAGS = re.compile(r"^-[neE]+$")
+
+
+def _word(text: str) -> str | None:
+    """One shell word's text, if it is a literal: quoted, or bare with no
+    expansion, glob or backslash. None when the shell would have to do work
+    we cannot see."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        body = text[1:-1]
+        if text[0] == "'":
+            return body
+        return body if not re.search(r"[\\`]|\$[({A-Za-z0-9_]", body) else None
+    if "$" in text or "`" in text or "*" in text or "?" in text \
+            or "[" in text or "\\" in text:
+        return None
+    return text
+
+
+def _printf_output(args: str) -> str | None:
+    """What `printf ARGS` prints, when every argument is a literal.
+
+    Only the shapes that cannot fail are read: a format with no conversion
+    specifier beyond %% (so escapes are the whole of it), or `%s` with one
+    literal argument. Anything else - %d, a width, an argument that is not a
+    literal - is left unresolved rather than guessed.
+    """
+    parts = re.findall(r"'[^']*'|\"[^\"]*\"|\S+", args or "")
+    words = [_word(p) for p in parts]
+    if not words or any(w is None for w in words):
+        return None
+    fmt, rest = words[0], words[1:]
+    if not rest:
+        if re.search(r"%(?!%)", fmt):
+            return None
+        return _ANSI_ESC.sub(_ansi_char, fmt).split("\0", 1)[0]
+    if fmt == "%s" and len(rest) == 1:
+        return rest[0]
+    return None
+
+
+def _echo_output(args: str) -> str | None:
+    parts = re.findall(r"'[^']*'|\"[^\"]*\"|\S+", args or "")
+    words = [_word(p) for p in parts]
+    if not words or any(w is None for w in words):
+        return None
+    escapes = False
+    while words and _ECHO_FLAGS.match(words[0] or ""):
+        flag = words.pop(0)
+        if "e" in flag:
+            escapes = True
+        elif "E" in flag:
+            escapes = False
+    if not words:
+        return None
+    out = " ".join(words)
+    return _ANSI_ESC.sub(_ansi_char, out) if escapes else out
+
+
+def resolve_literal_substitutions(text: str) -> str:
+    """Rewrite each `$(echo ...)` / `$(printf ...)` that can only print one
+    literal string with that string, in place.
+
+    THE CALLER DECIDES WHETHER THE RESULT RUNS. This is applied where the
+    substitution's output is handed to an interpreter (`bash -c`, `eval`), not
+    everywhere: `echo "$(printf '\x72\x6d')"` prints a word and must not be
+    refused as a delete. An unresolvable substitution is left exactly as it
+    was, so nothing is invented.
+    """
+    text = text or ""
+
+    def one(m: re.Match) -> str:
+        out = (_echo_output(m.group(2)) if m.group(1) == "echo"
+               else _printf_output(m.group(2)))
+        return m.group(0) if out is None else out
+    return _LITERAL_SUB.sub(one, text)
+
 def _is_shell_comment_start(command: str, index: int) -> bool:
     """Whether the ``#`` at *index* starts a comment: it must begin a word. An escaped separator
     (``echo \\ #``) is part of the previous word, so its ``#`` is literal and what follows runs.
