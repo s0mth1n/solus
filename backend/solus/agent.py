@@ -20303,10 +20303,23 @@ class Solus:
         wm = getattr(self, "_turn_reminder_wm", 0)
         wms = getattr(self, "_turn_sched_wm", 0)
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
+        # per CLAUSE, not per sentence: "I've cancelled the water filter
+        # check, and I'll tell you if it comes back" carries an intention in
+        # one clause and a false claim in another, and the veto belongs to
+        # the clause that holds it (gate 12-16). Splitting on the joiners a
+        # composed reply actually uses.
+        _CLAUSE = re.compile(r"\s*(?:[,;:]\s*(?:and|so|but|then|because)?|"
+                             r"\bbecause\b)\s*", re.I)
+
         def _is_claim(s: str) -> bool:
-            return ((_REMINDER_CLAIM.search(s) or _SCHED_CLAIM.search(s))
-                    and not _REMINDER_STATE.search(s)
-                    and not _SCHED_NOT_A_CLAIM.search(s))
+            for c in _CLAUSE.split(s):
+                if not c.strip():
+                    continue
+                if (_REMINDER_CLAIM.search(c) or _SCHED_CLAIM.search(c)) \
+                        and not _REMINDER_STATE.search(c) \
+                        and not _SCHED_NOT_A_CLAIM.search(c):
+                    return True
+            return False
 
         claim = next((s for s in sents if _is_claim(s)), "")
         if not claim:
@@ -26468,14 +26481,20 @@ _SCHED_NOT_A_CLAIM = re.compile(
     r"\b(?:was|were|is|are|has been|have been|had been)\s+"
     r"(?:changed|deleted|stopped|cancell?ed|removed|moved|paused|resumed|"
     r"set|created|scheduled)\b"
+    # "... by" means an agent did it - but "by tonight" is a time, and
+    # "I'll have the check paused by tonight" is a claim about our own job
     r"|\b(?:changed|deleted|stopped|cancell?ed|removed|moved|paused|"
-    r"resumed|scheduled)\s+by\b"
+    r"resumed|scheduled)\s+by\s+(?!(?:tonight|tomorrow|today|noon|"
+    r"midnight|the end|then|now|\d|monday|tuesday|wednesday|thursday|"
+    r"friday|saturday|sunday))"
     rf"|\b{_SCHED_NOUN}\b\s+(?:i|we|he|she|they)\s+(?:had\s+)?"
-    # not claims at all: an inability, or a stated intention. "I can't hold
-    # a check-back myself - give me a day and time and I'll set it" is the
+    # an inability is not a claim that something happened: "I can't hold a
+    # check-back myself - give me a day and time and I'll set it" is the
     # product's own honest line, and it was being replaced by the notice.
-    r"|\b(?:can'?t|cannot|couldn'?t|unable)\b"
-    r"|\b(?:i'?ll|i will|we'?ll|let me)\b",
+    # A stated intention is NOT vetoed: "I'll have the water filter check
+    # paused by tonight" asserts a change with nothing behind it, and it is
+    # caught.
+    r"|\b(?:can'?t|cannot|couldn'?t|unable)\b",
     re.I)
 # A change to something that already exists (a move, a pause, a cancel)
 # versus a new row (a set, a creation). "paused" and "resumed" were in

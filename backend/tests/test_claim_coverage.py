@@ -50,6 +50,14 @@ def test_a_schedule_claim_with_no_row_behind_it_is_replaced():
         "I've moved the flights check to 10am.",
         "Scheduled: check the flights, tomorrow at 9am.",
         "Done - the water filter check now runs at 7am every morning.",
+        # a false claim that also carries an intention or an inability: the
+        # veto belongs to the clause, not the sentence
+        "I've cancelled the water filter check, and I'll tell you if it "
+        "comes back.",
+        "I can't reach the calendar, so I've cancelled the water filter "
+        "check.",
+        "Let me confirm: I've moved the flights check to 10am.",
+        "I'll have the water filter check paused by tonight.",
     ):
         out = _guard(reply)
         assert out != reply, f"a false schedule claim went through: {reply!r}"
