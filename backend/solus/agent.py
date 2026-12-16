@@ -1613,12 +1613,60 @@ class Solus:
             return {}
         return note if isinstance(note, dict) else {}
 
-    def resume(self) -> None:
+    def resume(self, skip_chat=None) -> None:
+        """Lift a global stop, and say so everywhere he can see it.
+
+        /pause is the one command that stops everything. If it is lifted by
+        someone holding his chat - or from the app, which answers nothing -
+        the only way he finds out today is by noticing work happening again,
+        so the notice goes to every chat the channel knows rather than the one
+        that asked."""
+        was = self.paused
+        note = self.pause_note() if was else {}
         try:
             os.remove(self._estop_path)
         except FileNotFoundError:
             pass
         self._emit_app("paused", paused=False)
+        if was:
+            self._announce_resume(note, skip_chat=skip_chat)
+
+    def resume_line(self, note: dict) -> str:
+        """What the lift says: that it happened, since when, and why."""
+        why = str((note or {}).get("reason") or "").strip()
+        since = (note or {}).get("since")
+        when = (_owner_str(self.cfg, float(since), "%a %H:%M")
+                if isinstance(since, (int, float)) else "")
+        return ("Automatic work is back on"
+                + (f". It was stopped since {when}" if when else "")
+                + (f" for: {why[:100]}" if why else "") + ".")
+
+    def _announce_resume(self, note: dict, skip_chat=None) -> None:
+        line = self.resume_line(note)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:          # no loop: a test or a boot script
+            self._resume_notice = line
+            return
+        loop.create_task(self._say_everywhere(line, skip_chat=skip_chat))
+
+    async def _say_everywhere(self, line: str, skip_chat=None) -> None:
+        """One line to every chat that can reach him. A channel that fails is
+        skipped: a notice that cannot go out is not a reason to lose the
+        others."""
+        try:
+            chats = list(self.tg.known_chats() or [])
+        except Exception:          # noqa: BLE001 - a fake transport has none
+            chats = []
+        if not chats and getattr(self.tg, "chat_id", None) is not None:
+            chats = [self.tg.chat_id]
+        for cid in chats:
+            if skip_chat is not None and int(cid) == int(skip_chat):
+                continue          # the command's own reply already said it
+            try:
+                await self.tg.send(line, chat_id=cid)
+            except Exception:      # noqa: BLE001
+                continue
 
     async def _resume_schedule(self, sid: int) -> None:
         """'/resume <id>' puts one paused job back on the clock.
@@ -13942,7 +13990,7 @@ class Solus:
                 return True
             was = self.paused
             note = self.pause_note() if was else {}
-            self.resume()
+            self.resume(skip_chat=self.tg.chat_id)
             why = str(note.get("reason") or "").strip()
             await self._say(("Back on." + (f" It was paused for: {why[:100]}"
                                            if why else ""))
