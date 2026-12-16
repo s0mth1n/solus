@@ -28,6 +28,17 @@ KV_SAID = "backup_check_said"   # the day a boot line was last sent
 PRE = "pre-migration-"          # what migrations.backup() names its copy
 
 
+def _words(e: BaseException) -> str:
+    """The sentence, not the class name.
+
+    Everything written into out["error"] here is pasted into the one line he
+    reads - at boot, in /status, and in `solus-ctl backups` - so a type name
+    in it is a crash in the middle of a sentence (main 12-16). The class name
+    was never in a trace from here, so nothing is lost by dropping it.
+    """
+    return str(e)[:200] or "it did not say why"
+
+
 def _classify(name: str):
     """What a file in data/backups is: a weekly snapshot, a copy taken before
     a data migration, or neither. Both are copies of the database and both
@@ -133,7 +144,7 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     try:
         st = os.stat(snap)
     except OSError as e:
-        out["error"] = f"{type(e).__name__}: {e}"
+        out["error"] = _words(e)
         return out
     # how old it is, from the date the app wrote into its own name: a copy or
     # a restore rewrites mtime, and a copy whose name and mtime disagree is
@@ -158,10 +169,10 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
             out["error"] = ("it is being written right now, so I cannot "
                             "check it - ask me again in a moment")
         else:
-            out["error"] = f"it will not open: {type(e).__name__}: {e}"
+            out["error"] = "it will not open: " + _words(e)
         return out
     except sqlite3.DatabaseError as e:
-        out["error"] = f"it will not open: {type(e).__name__}: {e}"
+        out["error"] = "it will not open: " + _words(e)
         return out
     if check != "ok":
         out["error"] = f"its own integrity check says {check!r}"
@@ -169,7 +180,7 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     try:
         out["rows"] = _counts(snap)
     except sqlite3.Error as e:
-        out["error"] = f"it opens but will not read: {type(e).__name__}: {e}"
+        out["error"] = "it opens but will not read: " + _words(e)
         return out
     # the memory files that belong to a weekly snapshot; a pre-migration
     # copy is the database alone, so there is nothing to count

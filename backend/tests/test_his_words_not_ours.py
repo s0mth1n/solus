@@ -158,3 +158,79 @@ def test_a_failing_watch_does_not_name_the_exception_to_him(tmp_path):
     text = said[0]
     assert "the page timed out" in text, text
     assert "RuntimeError" not in text, text
+
+
+def test_the_skills_list_does_not_show_him_a_type_name(tmp_path, monkeypatch):
+    """/skills pastes the failure under "Skills I can load:".
+
+    He read "Skills I can load:\\nerror: TypeError: ..." - a crash in the
+    middle of a list of what I can do (main 12-16).
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    said = []
+
+    async def _say(line, *a, **k):
+        said.append(str(line))
+
+    app._say = _say
+
+    async def boom(*a, **k):
+        raise TypeError("'NoneType' object is not subscriptable")
+
+    from solus import tools as tools_mod
+    monkeypatch.setattr(tools_mod, "_skills_admin", boom)
+    try:
+        run(asyncio.wait_for(app.handle({"text": "/skills", "message_id": 1,
+                                         "chat_id": 555}), timeout=20))
+    finally:
+        srv.stop()
+    line = " ".join(said)
+    assert "Skills I can load" in line, line
+    assert "TypeError" not in line, line
+    assert "not subscriptable" in line, line
+
+
+def test_status_does_not_read_a_type_name_back_to_him(tmp_path):
+    """The variable route: the type name is persisted, then spoken elsewhere.
+
+    poll_last_error is not a log field. doctor.poller_line pastes it into
+    /status, so "poller: restarting after 2 deaths in a row, next try in 30s
+    (RuntimeError: ...)" was his line while the trace held the same name
+    (main 12-16). A static check cannot see this: the value crosses the store.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app._poll_say = AsyncMock()
+    app.POLL_BACKOFF = (0.01,)
+
+    async def dies():
+        app._stopping = True    # one death is enough: the stored row is the test
+        raise RuntimeError("the socket went away")
+
+    app.tg.poll = dies
+    app.tg.rollback_offset = lambda: None
+    try:
+        run(asyncio.wait_for(app._poll_supervisor(), timeout=20))
+    finally:
+        srv.stop()
+    stored = str(app.store.kv_get("poll_last_error") or "")
+    assert "the socket went away" in stored, stored
+    assert "RuntimeError" not in stored, stored
+    from solus import doctor as doctor_mod
+    line = doctor_mod.poller_line(doctor_mod.poller_state(app))
+    assert "RuntimeError" not in line, line
+    assert "the socket went away" in line, line
+
+
+def test_a_backup_that_will_not_open_is_not_told_a_type_name(tmp_path):
+    """Same route again, one module over: the error is stored in the verdict
+    dict and pasted into the line he reads at boot and in /status."""
+    from solus import backupcheck
+
+    bdir = tmp_path / "backups"
+    bdir.mkdir()
+    (bdir / "solus-20261216-090000.db").write_bytes(b"this is not a database")
+    verdict = backupcheck.verify(str(tmp_path))
+    assert not verdict["ok"], verdict
+    line = backupcheck.line(verdict)
+    assert "does not restore" in line, line
+    assert "Error" not in line, line
