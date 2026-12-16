@@ -28334,12 +28334,41 @@ class Solus:
             _prot = protect.shell_mentions_protected(_code)
             if _prot:
                 tier = risk.HIGH
-            if _prot or risk.needs_ask(tier, self.cfg.approval_mode):
+            # THE SAME BYTES ARE THE SAME DOOR (row 56). `rm -rf ~/notes` as
+            # a shell command demanded a code; the identical bytes inside
+            # execute_code(language="bash") raised a card a tap cleared, with
+            # the same launcher and the same data dir underneath. A second
+            # spelling of a command is not a second rule.
+            _factor = False
+            _flink = ""
+            if tier != risk.BLOCK:
+                try:
+                    from . import secondfactor as _sf3
+                    _factor = _sf3.gates(_code, self.cfg.data_dir)
+                    if _factor and not _sf3.enrolled():
+                        _flink = _sf3.enrol_link(self)
+                except Exception:      # noqa: BLE001 - no factor, no delete
+                    _factor, _flink = True, ""
+                if _factor and not _sf3.enrolled():
+                    _note_not_run(self, ctx, f"{_lang}:\n{_code}",
+                                  "refused: no second factor")
+                    _line = ("denied: this deletes something that cannot be "
+                             "brought back, and I ask for a code from your "
+                             "authenticator before that. No authenticator is "
+                             "set up yet.")
+                    if _flink:
+                        _line += (" Set one up here, it takes a minute: "
+                                  + _flink)
+                    else:
+                        _line += (" Ask him to set one up, and say plainly "
+                                  "that nothing was deleted.")
+                    return _line
+            if _factor or _prot or risk.needs_ask(tier, self.cfg.approval_mode):
                 _asked = {}
                 try:
                     granted = await self._ask_approval(
                         task_id, f"{_lang}:\n{_code}", "", tier=tier,
-                        kind="code", outcome=_asked)
+                        kind="code", outcome=_asked, needs_factor=_factor)
                 except ApprovalTooLong:
                     return ("error: the code is too long to approve, so it "
                             "was not run. Shorten it or split it into "

@@ -202,3 +202,68 @@ def test_the_enrolment_link_reaches_the_page(tmp_path, monkeypatch):
     head = raw.split(b"\r\n", 1)[0]
     assert b"200" in head, head
     assert b"otpauth://totp/" in raw, raw[:400]
+
+
+# ---------- the same bytes, one tool to the left ----------
+
+def test_a_destructive_snippet_cannot_be_cleared_by_a_tap(tmp_path,
+                                                          monkeypatch):
+    """execute_code is the same door, not a separate one.
+
+    `rm -rf ~/notes` typed as a shell command demanded a code. The identical
+    bytes inside execute_code(language="bash") raised a card that a tap
+    cleared, on the same launcher and the same data dir. The snippet path now
+    asks the same predicate, and this drives both halves: the card it raises
+    needs the factor, and a tap on that card does not grant it.
+    """
+    from solus import tools
+    app, srv = _gated_app(tmp_path, monkeypatch)
+    try:
+        cards = []
+
+        async def fake_ask(*a, **k):
+            cards.append(dict(k))
+            app.pending_approvals[1] = {
+                "event": asyncio.Event(), "granted": False,
+                "needs_factor": bool(k.get("needs_factor")),
+                "action_key": "", "gate": "", "card": {"id": "ap-1"},
+                "answered": False, "expires": time.time() + 600}
+            return False
+        app._ask_approval = fake_ask
+        ctx = tools.ToolContext(app.cfg, app.store)
+        call = {"function": {"name": "execute_code", "arguments": json.dumps(
+            {"language": "bash", "code": "rm -rf /home/sandbox/data/notes"})}}
+        run(app._worker_tool_inner(call, ctx, 1))
+        assert cards, "no card was raised for the snippet"
+        assert cards[0].get("needs_factor") is True, cards[0]
+        pend = app.pending_approvals[1]
+        run(app._callback({"data": "ap:1", "callback_id": "cb1",
+                           "message_id": 5}))
+        assert pend["granted"] is False, "a tap cleared a destructive snippet"
+        assert any("not enough" in s for s in _said(app))
+    finally:
+        srv.stop()
+
+
+def test_a_snippet_with_nothing_enrolled_is_refused_not_carded(tmp_path,
+                                                               monkeypatch):
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    monkeypatch.setattr(sf, "_PATH",
+                        [str(app.cfg.data_dir) + "/second_factor.seed"])
+    try:
+        asked = []
+
+        async def fake_ask(*a, **k):
+            asked.append(k)
+            return True
+        app._ask_approval = fake_ask
+        ctx = tools.ToolContext(app.cfg, app.store)
+        call = {"function": {"name": "execute_code", "arguments": json.dumps(
+            {"language": "bash", "code": "rm -rf /home/sandbox/data/notes"})}}
+        out = run(app._worker_tool_inner(call, ctx, 1))
+        assert out.startswith("denied"), out[:200]
+        assert "authenticator" in out
+        assert asked == [], "a card was offered with no factor enrolled"
+    finally:
+        srv.stop()
