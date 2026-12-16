@@ -4978,6 +4978,14 @@ class Solus:
             if _routed != res["text"]:
                 self.trace("grant_route_named", id=tid)
                 res = dict(res, text=_routed)
+        if tid and isinstance(res.get("text"), str):
+            # the done line cites the check that was run (row 36): what he
+            # reads is "Checked: `pytest -q` passed.", not "Done."
+            _vl = self._verify_line(tid)
+            if _vl and "checked:" not in res["text"].lower():
+                res = dict(res, text=(res["text"].rstrip() + "\n" + _vl
+                                      if res["text"].strip() else _vl))
+                self.trace("delivery_cites_verify", id=tid)
         if tid:
             self.trace("deliver_step", id=tid, step="payload",
                        keys=sorted(str(k) for k in res.keys())[:12],
@@ -14904,6 +14912,26 @@ class Solus:
         return (rest + "\n\n" + " ".join(owed)).strip() if rest \
             else " ".join(owed)
 
+    def _verify_row(self, task_id):
+        """The task's own verify record, or None: the check that was run
+        and what it said."""
+        try:
+            for row in self.store.task_events(task_id, 200):
+                if row["kind"] == "verify":
+                    return row
+        except Exception:
+            return None
+        return None
+
+    def _verify_line(self, task_id) -> str:
+        """The check, in his words: what was run and whether it passed."""
+        row = self._verify_row(task_id)
+        if not row:
+            return ""
+        cmd = str(row["name"] or "").strip()
+        return (f"Checked: `{cmd}` passed." if row["ok"]
+                else f"Checked: `{cmd}` failed.")
+
     def _claim_guard(self, text, reply_to):
         """REG-622: a reply may only claim the store changed if the write
         committed. The claim was true of the model's intention and false of
@@ -19349,6 +19377,32 @@ class Solus:
             self._plan_save(task_id, plan, args.get("done") or [],
                             bool(args.get("steps")))
             return plan.render()
+        if name == "verify":
+            # THE VERIFY STEP (DESIGN section 5, comparison row 36): the
+            # check runs through the same sandbox, risk gate and approval
+            # path as any shell command, and its output is recorded on the
+            # task. A done report can then cite something that happened.
+            _vcmd = str(args.get("command") or "").strip()
+            if not _vcmd:
+                return ("error: verify needs the command that checks the "
+                        "work - the tests, the build, or the command that "
+                        "opens what you produced.")
+            _sub = {"function": {"name": "shell",
+                                 "arguments": json.dumps({"command": _vcmd})}}
+            _out = await self._worker_tool_inner(_sub, ctx, task_id)
+            # the shell reports its exit code in the text, so a check that
+            # exited 3 is a failed check even though nothing in the words
+            # says "error"
+            _vok = not _tool_failed(_out) and not re.search(
+                r"(?i)\bexit [1-9]\d*", str(_out or ""))
+            self.store.task_event_add(task_id, "verify", _vcmd[:60], _vok,
+                                      str(_out)[:300])
+            self.trace("worker_verify", id=task_id, ok=_vok,
+                       cmd=_vcmd[:60])
+            if _vok:
+                return f"verified: the check passed.\n{_out}"
+            return ("the check FAILED. Report STATUS: PARTIAL and say what "
+                    f"failed.\n{_out}")
         if name in ("shell", "execute_code") and not self.cfg.shell_enabled:
             return ("error: the shell service is switched off in settings "
                     "(Services screen). Tell the owner it is off; do not "
@@ -25358,6 +25412,10 @@ def _verify_kind(fname: str, args: str, files: list) -> str:
     """A verification action: running a test/build/check command, or
     re-opening an artifact the worker produced. Reading a brand-new file
     does not count, only one it made."""
+    if fname == "verify":
+        # the dedicated check tool: it runs the command through the shell
+        # path and records the output on the task
+        return "cmd"
     if fname == "shell" and _VERIFY_CMD.search(_cmd_of(args)):
         return "cmd"
     if fname in ("read_file", "read_document"):

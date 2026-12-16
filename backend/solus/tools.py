@@ -308,6 +308,13 @@ WORKER_TOOLS = [
         {"name": {"type": "string"},
          "hosts": {"type": "array", "items": {"type": "string"}},
          "why": {"type": "string"}}, ["name", "hosts"]),
+    _fn("verify",
+        "Run the check that proves the work before you report done: the "
+        "tests, the build, or the command that opens what you produced. It "
+        "runs in the same sandbox as shell, and its output is recorded on "
+        "the task so the owner's done line can cite it. A report that says "
+        "done with no verify behind it goes out as partial.",
+        {"command": {"type": "string"}}, ["command"]),
     _fn("shell", "Run a shell command inside the data directory.",
         {"command": {"type": "string"}, "timeout": {"type": "integer"}},
         ["command"]),
@@ -638,7 +645,7 @@ TOOLSETS = {
     "web": {"web_search", "web_fetch", "web_research"},
     "files": {"read_file", "read_document", "write_file", "list_files",
               "pdf", "file_done"},
-    "shell": {"shell", "execute_code"},
+    "shell": {"shell", "execute_code", "verify"},
     "memory": {"remember", "recall", "forget", "memory_update", "memory_file",
                "commitment", "constraint",
                "history_search"},
