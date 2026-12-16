@@ -8486,7 +8486,11 @@ async def _set_reminder(args, ctx, app):
                         _line += f", and noted that {_noted[:120]}"
             except Exception:
                 pass
-            await app.tg.send(
+            # THE FUNNEL, LIKE EVERY OTHER LINE HE GETS (main 12-16): this
+            # ack called app.tg.send directly, so it skipped every guard and
+            # left no delivery row - a reminder he is waiting for had no
+            # record that he was told it was set.
+            await app._say(
                 _line, reply_to=getattr(app, "_current_msg_id", None))
             app._reminder_acked = True
         except Exception:
