@@ -17195,7 +17195,7 @@ class Solus:
         # partly photographed, and the file must say so rather than read as
         # the whole document
         try:
-            _cut = photo_doc.paper_edges(base64.b64decode(images[0]["b64"]))
+            _cut = photo_doc.cut_off_sides(base64.b64decode(images[0]["b64"]))
         except Exception:                                  # noqa: BLE001
             _cut = ()
         try:

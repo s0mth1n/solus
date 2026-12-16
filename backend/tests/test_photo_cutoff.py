@@ -153,4 +153,52 @@ def test_a_page_filling_the_whole_photo_is_not_called_cut_off():
     that something was cut - so it says nothing."""
     assert photo_doc.paper_edges(_jpeg(_page())) == (
         "top", "right", "bottom", "left")
-    assert photo_doc.cut_off_line(("top", "right", "bottom", "left")) == ""
+    assert photo_doc.cut_off_sides(_jpeg(_page())) == ()
+
+
+def _too_close(text_at="bottom") -> bytes:
+    """A page photographed from too close: paper fills the frame, and a line
+    of text runs off the named edge."""
+    im = _page()
+    d = ImageDraw.Draw(im)
+    if text_at == "bottom":
+        d.text((40, 420 - 8), "Total 1,180", fill="black", font_size=26)
+    else:
+        d.text((-14, 200), "Received by: R. Kulkarni", fill="black",
+               font_size=20)
+    return _jpeg(im)
+
+
+def test_a_page_photographed_too_close_names_the_edge_the_text_runs_off():
+    """The case the paper mask cannot see: paper on every border, ink on one."""
+    bottom = _too_close("bottom")
+    assert photo_doc.paper_edges(bottom) == (
+        "top", "right", "bottom", "left")
+    assert photo_doc.cut_off_sides(bottom) == ("bottom",)
+    left = _too_close("left")
+    assert photo_doc.cut_off_sides(left) == ("left",)
+
+
+def test_a_dark_desk_is_not_ink():
+    """The first version of the ink signal counted any dark border pixel and
+    fired on the desk in this case. Ink has to sit on paper."""
+    whole = _whole_page_in_frame()
+    assert photo_doc.paper_edges(whole) == ()
+    assert photo_doc.ink_edges(whole) == ()
+    assert photo_doc.cut_off_sides(whole) == ()
+
+
+def test_the_turn_names_the_edge_when_the_page_is_too_close(tmp_path):
+    app, srv = _wired(tmp_path, {"front": [{"content": json.dumps(PAGE)}]})
+
+    async def go():
+        await _deliver(app, _too_close("bottom"))
+        return await wait_for_text(app)
+
+    try:
+        assert run(go()), "no reply"
+        reply = _texts(app)[-1]
+        assert "runs past the bottom edge" in reply, reply
+        assert [b for k, b in app.tg.sent if k == "doc"], "no file made"
+    finally:
+        srv.stop()

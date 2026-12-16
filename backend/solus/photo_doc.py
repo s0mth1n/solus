@@ -88,6 +88,80 @@ def paper_edges(data: bytes) -> tuple:
                  if any(paper(x, y) for x, y in strips[side]))
 
 
+INK_LUM_MAX = 110         # dark enough to be ink rather than paper
+INK_PAPER_NEAR = 6        # ink must sit this close to paper to count
+
+
+def ink_edges(data: bytes) -> tuple:
+    """Sides where text ON PAPER reaches the border: content cut by the frame.
+
+    The paper mask alone cannot see a page photographed from too close: the
+    paper fills the frame, so every border is paper, and the text still runs
+    off an edge. This is the second signal, and it has to be dark AND on
+    paper - a dark desk beside a page is not ink. (The first version of this
+    counted any dark border pixel and fired on the desk in the whole-page
+    case; the paper-near test is what fixed it.)
+    """
+    import io
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        lum = im.convert("L").load()
+        hsv = im.convert("HSV").load()
+    except Exception:                                      # noqa: BLE001
+        return ()
+    w, h = im.size
+    if not w or not h:
+        return ()
+    strip = PAPER_EDGE_PX
+    near = range(-INK_PAPER_NEAR, INK_PAPER_NEAR + 1)
+
+    def is_paper(x: int, y: int) -> bool:
+        _, s, v = hsv[x, y]
+        return s < PAPER_S_MAX and v >= PAPER_V_MIN
+
+    def ink(x: int, y: int) -> bool:
+        if lum[x, y] >= INK_LUM_MAX:
+            return False
+        for dy in near:
+            yy = y + dy
+            if yy < 0 or yy >= h:
+                continue
+            for dx in near:
+                xx = x + dx
+                if 0 <= xx < w and is_paper(xx, yy):
+                    return True
+        return False
+
+    strips = {
+        "top": [(x, y) for y in range(min(strip, h)) for x in range(w)],
+        "bottom": [(x, y) for y in range(max(0, h - strip), h)
+                   for x in range(w)],
+        "left": [(x, y) for x in range(min(strip, w)) for y in range(h)],
+        "right": [(x, y) for x in range(max(0, w - strip), w)
+                  for y in range(h)],
+    }
+    return tuple(side for side in ("top", "right", "bottom", "left")
+                 if any(ink(x, y) for x, y in strips[side]))
+
+
+def cut_off_sides(data: bytes) -> tuple:
+    """Which sides prove the page continues past the frame.
+
+    Paper on 1-3 edges is proof on its own: background on one side and paper
+    on another cannot happen on a page that is wholly inside the photo. Paper
+    on all four is not proof either way - a clean capture and a screenshot
+    look the same - so there the ink decides, which is what covers the page
+    photographed from too close.
+    """
+    paper = paper_edges(data)
+    if not paper:
+        return ()
+    if len(paper) < 4:
+        return paper
+    return ink_edges(data)
+
+
 def cut_off_line(sides: tuple) -> str:
     """What he is told when the page ran past the frame.
 
@@ -95,11 +169,7 @@ def cut_off_line(sides: tuple) -> str:
     photo), and gives the fix - the same shape the lanes use for a page they
     could not read: what happened, what it means, what to do.
     """
-    # silent when every side is paper: a page that fills the whole photo is
-    # either a perfect capture or a screenshot, and neither is evidence that
-    # anything was cut. A side that shows background beside one that does not
-    # is what tells us the page continues past the frame.
-    if not sides or len(sides) == 4:
+    if not sides:
         return ""
     where = " and ".join(f"the {s}" for s in sides)
     edge = "edge" if len(sides) == 1 else "edges"
