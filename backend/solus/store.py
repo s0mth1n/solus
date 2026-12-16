@@ -4016,6 +4016,17 @@ class Store:
                 # older code gave it is reachable again - for this lane only,
                 # because a semantic row's cosine is what carries it. Pinned
                 # by test_recall_no_bm25.py.
+                #
+                # WHERE THIS CAME FROM, and the assumption we had dropped
+                # (12-16): the sqlite-vec hybrid example (asg017/sqlite-vec,
+                # examples/nbc-headlines/3_search.ipynb) fuses two lanes with
+                # coalesce(1.0/(60+rank), 0.0) per lane. Its 0.0 is correct
+                # there because a scoreless row cannot exist in that model -
+                # the lane IS the ranking, so a row with no rank is not in the
+                # lane at all. Our lexical lane can produce a row that matched
+                # with no bm25 (the LIKE fallback), so treating it as absent
+                # copied the syntax without the assumption under it. A row
+                # that matched is not a row that is absent.
                 lex = self._MAG_MISSING_REL
             else:
                 lex = 0.0
