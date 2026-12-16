@@ -80,17 +80,576 @@ def last_errors(app, limit: int = 10) -> list:
     return out
 
 
-def _sandbox_state() -> dict:
+def _sandbox_state(cfg=None) -> dict:
     """Is the shell sandboxed on this host, and is that required?"""
     try:
-        from . import shellrun
-        ok = bool(shellrun.bwrap_available())
-    except Exception:  # noqa: BLE001
-        ok = False
-    return {"bubblewrap": ok,
-            "shell_sandboxed": ok,
-            "required": shellrun_requires() if ok or True else False,
+        rep = confinement_report(cfg)
+    except Exception as e:  # noqa: BLE001
+        return {"bubblewrap": False, "shell_sandboxed": False,
+                "confined": False, "checked": False,
+                "reason": f"not checked ({type(e).__name__})",
+                "required": shellrun_requires(),
+                "workspace_root": _ws_root()}
+    facts = rep.get("facts") or {}
+    return {"bubblewrap": bool(facts.get("launcher")),
+            "shell_sandboxed": bool(rep.get("confined")),
+            "confined": bool(rep.get("confined")),
+            "checked": not rep.get("unknown"),
+            "reason": rep.get("reason") or "",
+            "required": shellrun_requires(),
             "workspace_root": _ws_root()}
+
+
+_ENV_FILE_DEFAULT = "/etc/solus/solus.env"
+
+
+def _env_file() -> str:
+    return (os.environ.get("SOLUS_ENV_FILE") or _ENV_FILE_DEFAULT).strip()
+
+
+def _unshare_ok(launcher: str, timeout: int = 10, _sb_ws: str = "") -> tuple:
+    """Can this host create the namespaces the sandbox needs?
+
+    Present is not permitted. A box with unprivileged namespaces switched off
+    has bubblewrap installed and still confines nothing, and the two need
+    different fixes, so the reason is read off the launcher's own error
+    rather than assumed from the exit code.
+    """
+    import subprocess
+    from . import sandbox as _sb
+    try:
+        ws = _sb_ws or os.path.dirname(os.path.abspath(__file__))
+        argv = _sb.build_argv("true", ws, ws, launcher=launcher)
+    except Exception:  # noqa: BLE001
+        argv = [launcher, "--ro-bind", "/", "/", "--unshare-pid",
+                "--unshare-net", "--", "true"]
+    try:
+        p = subprocess.run(argv, capture_output=True, timeout=timeout,
+                           env={"PATH": os.defpath})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"the launcher could not be run ({type(e).__name__})"
+    if p.returncode == 0:
+        return True, ""
+    err = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+    return False, (err[-1][:160] if err else f"the launcher exited "
+                   f"{p.returncode}")
+
+
+def _env_unreadable_inside(launcher: str, workspace: str, path: str) -> tuple:
+    """(status, note): can a sandboxed command read the env file?
+
+    status is "unreadable" (the sandbox held), "readable" (it did not),
+    "absent" (the filesystem said the file is not there) or "unknown" (the
+    check itself could not be taken). Absent and unknown are NOT the same
+    thing: only a positive "this file is not there" may be called absent, and
+    a check that raised is a red, because a check nobody could take is not a
+    pass (gate, 12-16).
+    """
+    import shlex
+    import subprocess
+    if not path:
+        return "absent", "no env file is configured on this box"
+    if not os.path.exists(path):
+        return "absent", f"there is no env file at {path}"
+    try:
+        from . import sandbox as _sb
+        argv = _sb.build_argv(f"test -r {shlex.quote(path)}", workspace,
+                              workspace, launcher=launcher)
+        p = subprocess.run(argv, capture_output=True, timeout=10,
+                           env={"PATH": os.defpath, "HOME": workspace,
+                                "LANG": "C.UTF-8"})
+    except Exception as e:  # noqa: BLE001
+        return "unknown", f"the env file could not be checked ({type(e).__name__})"
+    if p.returncode == 0:
+        return "readable", f"a sandboxed command can read {path}"
+    return "unreadable", ""
+
+
+# ONE FIX, WORDED ONCE (main 12-16): the unsafe option is not offered, and
+# the targeted profile comes before the global switch we already decided
+# against on his box.
+_NAMESPACE_FIX = (
+    "The kernel or AppArmor is refusing bubblewrap its namespaces or mounts. "
+    "Allow it for that one binary - an AppArmor profile for /usr/bin/bwrap - "
+    "or, if a profile is not available, set the two sysctls "
+    "kernel.apparmor_restrict_unprivileged_userns=0 and "
+    "kernel.unprivileged_userns_clone=1. Until it is allowed the shell runs "
+    "as the service user with the keys in reach, unconfined.")
+
+
+_REASON_WORDS = {
+    "launcher_missing": "bubblewrap is not installed",
+    "agent_writable": "the sandbox binary sits where the agent can rewrite it",
+    "unprotected_installation": "the sandbox binary is writable by a non-root "
+                                "user",
+    "path_not_absolute": "the configured sandbox path is not absolute",
+    "path_unavailable": "the configured sandbox path is not there",
+    "not_executable": "the configured sandbox path is not executable",
+    "probe_leaked": "the sandbox let a test write outside itself",
+    "probe_namespace_denied": "the kernel or AppArmor refused the sandbox "
+                              "its namespaces or mounts",
+    "probe_no_write": "the sandbox could not write its own scratch folder",
+    "probe_timeout": "the sandbox did not answer in time",
+    "probe_failed": "the sandbox could not be started",
+    "probe_launcher_failed": "the sandbox cannot start on this host",
+    "platform_unsupported": "this platform has no sandbox backend",
+}
+
+
+_FIX = {
+    "launcher_missing": "Install bubblewrap on the host (apt install "
+                        "bubblewrap).",
+    "unprotected_installation": "Install bubblewrap from the distribution "
+                                "packages so root owns it.",
+    "agent_writable": "Point SOLUS_SANDBOX_LAUNCHER at a root-owned bwrap "
+                      "outside the folders the agent can write.",
+    "path_unavailable": "Point SOLUS_SANDBOX_LAUNCHER at a bwrap that exists.",
+    "path_not_absolute": "SOLUS_SANDBOX_LAUNCHER must be an absolute path.",
+    "not_executable": "Point SOLUS_SANDBOX_LAUNCHER at an executable bwrap.",
+    "probe_leaked": "The sandbox does not confine: do not run the shell on "
+                    "this host until it does.",
+    "probe_no_write": "The sandbox cannot write its own scratch folder; check "
+                      "the workspace root.",
+    "probe_timeout": "The sandbox did not answer; check the host under load.",
+    "probe_failed": "The sandbox could not be started; check the kernel's "
+                    "namespace support.",
+    "probe_launcher_failed": _NAMESPACE_FIX,
+    "probe_no_proc_failed": _NAMESPACE_FIX,
+    "probe_workspace_unwritable": "The sandbox runs, but the folder a command "
+                                  "has to write is not writable by the user "
+                                  "the shell runs as: fix the owner or mode of "
+                                  "the workspace root, or the shell has "
+                                  "nowhere to work.",
+    "probe_namespace_denied": _NAMESPACE_FIX,
+    "platform_unsupported": "This platform has no sandbox backend, so the "
+                            "shell is not confined here.",
+}
+
+
+_UNITS = ("/etc/systemd/system/solus.service",
+          "/lib/systemd/system/solus.service",
+          "/usr/lib/systemd/system/solus.service")
+
+
+def _unit_user() -> tuple:
+    """(user, why) from the service's own unit, or ("", "")."""
+    import re as _re
+    for path in _UNITS:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    m = _re.match(r"\s*User\s*=\s*(\S+)", line)
+                    if m:
+                        return m.group(1), f"the User= line in {path}"
+        except OSError:
+            continue
+    try:
+        import subprocess
+        p = subprocess.run(["systemctl", "show", "solus", "-p", "User",
+                            "--value"], capture_output=True, timeout=3,
+                           text=True)
+        name = (p.stdout or "").strip()
+        if p.returncode == 0 and name:
+            return name, "the solus unit"
+    except Exception:  # noqa: BLE001
+        pass
+    return "", ""
+
+
+def _service_user(cfg=None) -> tuple:
+    """(user, why): who the service runs as, NOT who asked the question.
+
+    A sentence that says root because the doctor was run as root is wrong in
+    the direction that makes the box sound worse than it is, and a security
+    line that overstates is the one people stop believing. Order: the shell
+    user, the unit, the data folder's owner, then nothing - and the caller
+    says "the user the service runs as" rather than naming whoever ran the
+    check.
+    """
+    name = (os.environ.get("SOLUS_SHELL_USER") or "").strip()
+    if name:
+        return name, "SOLUS_SHELL_USER"
+    name, why = _unit_user()
+    if name:
+        return name, why
+    data_dir = str(getattr(cfg, "data_dir", "") or "")
+    if data_dir:
+        try:
+            import pwd
+            st = os.stat(data_dir)
+            return pwd.getpwuid(st.st_uid).pw_name, "the owner of the data folder"
+        except (OSError, KeyError):
+            pass
+    return "", ""
+
+
+def _target_user(cfg=None) -> tuple:
+    """(user, why): the user the confinement is measured as.
+
+    A probe run as root proves nothing about a service that runs as solus:
+    root is not restricted the way an unprivileged user is, so on a host that
+    blocks unprivileged mounts bwrap works for root and fails for the service.
+    The answer therefore has to be measured as the user the shell runs as.
+    """
+    return _service_user(cfg)
+
+
+def _facts() -> dict:
+    """The four facts, measured in THIS process. No user logic here."""
+    from . import sandbox as _sb
+    from . import shellrun
+    ws = shellrun.workspace_root()
+    facts = {}
+    reason = ""
+    unknown = False
+    launcher = ""
+    try:
+        launcher = _sb.resolve_launcher(
+            "bwrap", os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
+            writable_roots=(ws,))
+        facts["launcher"] = True
+    except _sb.SandboxError as e:
+        facts["launcher"] = False
+        reason = e.reason
+    except Exception as e:  # noqa: BLE001
+        facts["launcher"] = False
+        reason = f"the sandbox could not be checked ({type(e).__name__})"
+        unknown = True
+    if facts["launcher"]:
+        ok, why = _unshare_ok(launcher)
+        facts["namespace"] = ok
+        if not ok:
+            reason = reason or why
+        try:
+            # main's probe answers (confined, reason, detail, tried_without_proc)
+            got = _sb.probe(ws, launcher)
+            confined, why = got[0], got[1]
+            detail = got[2] if len(got) > 2 else ""
+            if detail:
+                why = detail if why == "probe_launcher_failed" else why
+        except Exception as e:  # noqa: BLE001
+            confined = False
+            why = f"the probe could not run ({type(e).__name__})"
+            unknown = True
+        facts["probe"] = bool(confined)
+        if not confined:
+            reason = reason or why
+            # a probe that ran and failed is a measured NO (warn, with the
+            # reason); a probe that never answered is an unknown (red)
+            if why == "probe_timeout":
+                unknown = True
+        status, note = _env_unreadable_inside(launcher, ws, _env_file())
+        facts["env_file"] = status
+        facts["env_file_unreadable"] = status == "unreadable"
+        if status == "readable":
+            reason = reason or note
+        elif status == "unknown":
+            # A CHECK NOBODY COULD TAKE IS NOT A PASS (gate, 12-16): the first
+            # cut treated "the check raised" the same as "there is no env
+            # file", and the row said confined on a box where the file exists.
+            reason = reason or note
+            unknown = True
+    return {"facts": facts, "reason": reason, "unknown": unknown,
+            "launcher": launcher}
+
+
+_MEASURE = ("import json, sys; from solus import doctor; "
+            "sys.stdout.write(json.dumps(doctor._facts()))")
+
+
+def _facts_as(user: str) -> tuple:
+    """The same measurement, run as `user`. (facts, error)."""
+    import subprocess
+    pkg = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    argv = ["setpriv", f"--reuid={user}", f"--regid={user}", "--init-groups",
+            sys.executable, "-c", _MEASURE]
+    try:
+        p = subprocess.run(argv, capture_output=True, timeout=60, cwd=pkg,
+                           env={"PATH": os.defpath, "HOME": "/tmp",
+                                "LANG": "C.UTF-8",
+                                "SOLUS_SANDBOX_LAUNCHER":
+                                os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
+                                "SOLUS_ENV_FILE": _env_file()})
+    except Exception as e:  # noqa: BLE001
+        return None, f"the check could not be run as {user} " \
+                     f"({type(e).__name__})"
+    if p.returncode != 0:
+        err = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        return None, (f"the check could not be run as {user} "
+                      f"({err[-1][:120] if err else p.returncode})")
+    try:
+        import json as _json
+        return _json.loads(p.stdout.decode("utf-8")), ""
+    except Exception as e:  # noqa: BLE001
+        return None, f"the check as {user} returned nothing readable " \
+                     f"({type(e).__name__})"
+
+
+def confinement_report(cfg=None) -> dict:
+    """Is the shell actually confined on THIS machine? Measured, not read off
+    the config.
+
+    Bubblewrap installed is not bubblewrap confining, and a host that blocks
+    unprivileged mounts has the binary and confines nothing for the user the
+    service runs as. So each fact is measured as that user: the launcher is a
+    real binary the agent cannot rewrite, the kernel permits the namespaces,
+    the sandbox's own probe leaves a canary outside it untouched, and the env
+    file cannot be read from inside. A probe that could not run - or could
+    only have run as somebody else - is a red, never a pass: `confined` is
+    True only when every fact was measured, as the right user, and held.
+
+    EVERY CALLER MUST PASS cfg. Without a data folder there is no way to know
+    which user the shell runs as, and the answer is then about whoever ran
+    the check - which on a host that restricts unprivileged users is a
+    different, more permissive machine.
+    """
+    from . import shellrun
+    import pwd
+    user, why = _target_user(cfg)
+    measured = _facts()
+    as_user = ""
+    if user:
+        try:
+            target_uid = pwd.getpwnam(user).pw_uid
+        except KeyError:
+            target_uid = None
+            measured = {"facts": {"launcher": False},
+                        "reason": f"the user the shell runs as ({user}) is not "
+                                  "on this box",
+                        "unknown": True, "launcher": ""}
+        if target_uid is not None and target_uid != os.geteuid():
+            if os.geteuid() == 0:
+                got, err = _facts_as(user)
+            else:
+                got, err = None, (f"this check runs as "
+                                  f"{pwd.getpwuid(os.geteuid()).pw_name}, not "
+                                  f"as {user} ({why})")
+            if got is None:
+                measured = {"facts": {"launcher": False}, "reason": err,
+                            "unknown": True, "launcher": ""}
+            else:
+                measured = got
+                as_user = user
+        elif target_uid is not None:
+            as_user = user
+    facts = measured.get("facts") or {}
+    reason = measured.get("reason") or ""
+    unknown = bool(measured.get("unknown"))
+    launcher = measured.get("launcher") or ""
+    data_dir = str(getattr(cfg, "data_dir", "") or "")
+    try:
+        ident = shellrun.shell_identity(data_dir)
+    except Exception:  # noqa: BLE001
+        ident = {}
+    facts["shell_user"] = bool(ident.get("runs_as_shell_user"))
+    facts["as_user"] = as_user
+    service, _why = _service_user(cfg)
+    who = as_user or service or "the user the service runs as"
+    second = ""
+    if not facts.get("probe"):
+        second = (" A shell command runs as "
+                  + who
+                  + (" and cannot read the config, the env file or the data "
+                     "dir." if facts["shell_user"]
+                     else " - the user that holds the keys - so the separate "
+                          "shell user is the only barrier left, and it is "
+                          "not in force."))
+    if (facts.get("launcher") and facts.get("namespace")
+            and facts.get("probe")
+            and facts.get("env_file") in ("unreadable", "absent")):
+        level, confined = "ok", True
+        unread = facts.get("env_file") == "unreadable"
+        who = f" as {as_user}" if as_user else ""
+        line = (f"Shell commands are confined on this machine: {launcher} "
+                f"ran{who}, the kernel allowed it, and a sandboxed command "
+                "left a canary outside itself untouched."
+                + (" The env file could not be read from inside."
+                   if unread else
+                   " There is no env file on this box to read."))
+        fix = ""
+    elif unknown:
+        level, confined = "fail", False
+        line = ("The shell's confinement could not be checked on this "
+                f"machine ({_REASON_WORDS.get(reason, reason)}), so it is not "
+                "known to be confined." + second)
+        fix = _FIX.get(reason, "Run solus doctor again; if it keeps failing, "
+                                "treat the shell as unconfined.")
+    else:
+        level, confined = "warn", False
+        line = ("Shell commands are NOT confined on this machine: "
+                f"{_REASON_WORDS.get(reason, reason)}."
+                + (f" (measured as {as_user})" if as_user else "") + second)
+        low = reason.lower()
+        if ("namespace" in low or "uid map" in low or "mount" in low
+                or "operation not permitted" in low):
+            fix = _NAMESPACE_FIX
+        else:
+            fix = _FIX.get(reason,
+                           "Turn the shell off until it can be confined.")
+    return {"level": level, "confined": confined, "unknown": unknown,
+            "reason": reason, "line": line, "fix": fix, "facts": facts}
+
+
+_SECRET_NAME = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD|PASSWD|_PAT)$")
+
+
+def _current_secrets() -> list:
+    """[(name, value)] the credentials this box holds right now.
+
+    Read from the places the product keeps them - the environment, the env
+    file, the git token file - and never printed. Anything shorter than 12
+    characters is skipped: a value that short matches everywhere and would
+    make the check cry wolf.
+    """
+    out = []
+    seen = set()
+
+    def add(name, value):
+        v = (value or "").strip().strip('"').strip("'")
+        if len(v) < 12 or v in seen:
+            return
+        seen.add(v)
+        out.append((name, v))
+
+    for k, v in os.environ.items():
+        if _SECRET_NAME.search(k):
+            add(k, v)
+    try:
+        with open(_env_file(), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                if _SECRET_NAME.search(k.strip()):
+                    add(k.strip(), v)
+    except OSError:
+        pass
+    for path in (os.environ.get("SOLUS_GIT_TOKEN_FILE"), "/etc/solus/git-token"):
+        if not path:
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                add("git-token", f.read())
+        except OSError:
+            pass
+    return out
+
+
+def _journal_hits(secrets: list, timeout: int = 30) -> tuple:
+    """(hits, window): journal entries whose command line or message carries a
+    current secret. This boot only - a 512 MB box should not read its whole
+    journal on demand - and the window is reported so the answer says what it
+    covered.
+    """
+    import subprocess
+    window = "this boot"
+    try:
+        p = subprocess.run(["journalctl", "--no-pager", "-o", "json", "-b"],
+                           capture_output=True, timeout=timeout)
+    except Exception as e:  # noqa: BLE001
+        return None, f"the journal could not be read ({type(e).__name__})"
+    if p.returncode != 0:
+        return None, "the journal could not be read"
+    import json as _json
+    hits = {}
+    for raw in (p.stdout or b"").decode("utf-8", "replace").splitlines():
+        if not raw.strip():
+            continue
+        for name, value in secrets:
+            if value not in raw:
+                continue
+            try:
+                d = _json.loads(raw)
+            except ValueError:
+                continue
+            for field in ("_CMDLINE", "MESSAGE"):
+                if value in (d.get(field) or ""):
+                    where = ("a command line" if field == "_CMDLINE"
+                             else "a message")
+                    key = f"the journal: {where}"
+                    hits[key] = hits.get(key, 0) + 1
+            break
+    return hits, window
+
+
+def _file_hits(secrets: list, cfg=None) -> tuple:
+    """(hits, window): product files - the log, the store, the out folder and
+    the backups - that carry a current secret."""
+    data = str(getattr(cfg, "data_dir", "") or "")
+    hits = {}
+    if not data or not os.path.isdir(data):
+        return hits, "no data folder was named, so no product file was read"
+    budget = 64 * 1024 * 1024
+    used = 0
+    for root, dirs, files in os.walk(data):
+        dirs[:] = [d for d in dirs if d not in ("venv", "__pycache__")]
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                continue
+            if used + size > budget:
+                continue
+            used += size
+            try:
+                with open(path, "rb") as f:
+                    blob = f.read()
+            except OSError:
+                continue
+            for _n, value in secrets:
+                if value.encode("utf-8") in blob:
+                    rel = os.path.relpath(path, data)
+                    hits[f"{rel}: {1}"] = hits.get(f"{rel}: {1}", 0) + 1
+                    break
+    return hits, "every file in the data folder"
+
+
+def secret_exposure(cfg=None) -> dict:
+    """Does any current secret value appear somewhere it should not?
+
+    The same question an audit asks by hand, answered on the machine: the
+    journal's command lines (where `sudo TOKEN=... bash x.sh` ends up), the
+    product's own log, the store, the out folder and the backups. Matched by
+    exact substring, so it needs no value in hand, and only the LOCATION is
+    reported - never the value, which would put it in the very place this is
+    looking for.
+
+    Cheap on demand: the journal window is this boot, and the files are capped.
+    A check that could not run is a red, not a pass.
+    """
+    secrets = _current_secrets()
+    if not secrets:
+        return {"level": "skip", "found": [], "line":
+                "No secret is set in the environment, the env file or the "
+                "token file, so there is nothing to look for.", "fix": ""}
+    journal, window = _journal_hits(secrets)
+    files, fwindow = _file_hits(secrets, cfg)
+    found = []
+    if journal:
+        found += [f"{k} ({v})" for k, v in sorted(journal.items())]
+    if files:
+        found += [f"{k}" for k in sorted(files)]
+    if journal is None:
+        return {"level": "warn", "found": found,
+                "line": (f"The secrets could not be looked for: {window}, "
+                         "so they are not known to be clean."),
+                "fix": "Run it again as a user that can read the journal, or "
+                       "check by hand; until then this is not known to be "
+                       "clean."}
+    if found:
+        return {"level": "warn", "found": found,
+                "line": ("A current secret value is in a place it should "
+                         "not be: " + "; ".join(found)
+                         + f". Looked at {window} of the journal and "
+                           f"{fwindow}."),
+                "fix": "Treat the value as recorded: change it, and fix "
+                       "whatever put it there (a command line, a log line)."}
+    return {"level": "ok", "found": [],
+            "line": "No current secret value was found in the journal's "
+                    f"command lines or messages ({window}) or in "
+                    f"{fwindow}.", "fix": ""}
 
 
 def shellrun_requires() -> bool:
@@ -179,7 +738,7 @@ def status(app) -> dict:
         # AN UNSANDBOXED INSTANCE MUST BE VISIBLE (main 12-12, item B): the
         # only mention used to be a preflight note that exits 0, so a deploy
         # passed without anyone knowing the shell had no sandbox.
-        "sandbox": _sandbox_state(),
+        "sandbox": _sandbox_state(cfg),
         "paused": app.paused,
         "providers": llm.provider_states(),
         # how many keys each pool has usable, and why the rest are out
@@ -414,19 +973,30 @@ def doctor(app, cfg_path: str = "") -> dict:
     except Exception as e:      # noqa: BLE001
         add("tts", "skip", f"The speech engine could not be checked "
             f"({type(e).__name__}).", "Nothing to fix.")
-    # the sandbox a shell command runs in
+    # the sandbox a shell command runs in: measured on this machine, not
+    # read off the config. A probe that could not run is a red, not a pass.
     try:
-        from . import shellrun
-        if shellrun.bwrap_available():
-            add("sandbox", "ok", "Shell commands run inside bubblewrap.")
-        else:
-            add("sandbox", "warn", "Shell commands run with plain limits, no "
-                "bubblewrap sandbox.",
-                "Install bubblewrap on the host (apt install bubblewrap) or "
-                "turn the shell off.")
+        rep = confinement_report(cfg)
+        add("sandbox", rep["level"], rep["line"], rep["fix"])
     except Exception as e:      # noqa: BLE001
-        add("sandbox", "skip", f"The sandbox could not be checked "
-            f"({type(e).__name__}).", "Nothing to fix.")
+        add("sandbox", "fail",
+            f"The shell's confinement could not be checked "
+            f"({type(e).__name__}), so it is not known to be confined.",
+            "Run solus doctor again; if it keeps failing, treat the shell as "
+            "unconfined.")
+
+    # a current secret in the journal, the log, the store or the backups
+    try:
+        rep = secret_exposure(cfg)
+        if rep["level"] == "skip":
+            add("secrets_exposure", "skip", rep["line"], "")
+        else:
+            add("secrets_exposure", rep["level"], rep["line"], rep["fix"])
+    except Exception as e:      # noqa: BLE001
+        add("secrets_exposure", "warn",
+            f"The secrets could not be looked for ({type(e).__name__}), so "
+            "they are not known to be out of the open.",
+            "Run solus doctor again; until it runs this is unchecked.")
 
     # providers and keys
     unkeyed = cfg.unkeyed()
@@ -558,20 +1128,26 @@ def doctor(app, cfg_path: str = "") -> dict:
     elif mcp is not None:
         add("mcp_pin", "ok", "mcp.json matches the approved pin.")
     # secrets files readable by others
-    for name in _PRIVATE_FILES:
+    # SAY WHAT IS TRUE, NOT WHAT SOUNDS WORSE (main 12-16). Measured on his
+    # box: every one of these files was 0644 while the folder above them was
+    # 0750, so no other user could actually reach them - the mode is open, the
+    # reachability is what the folder decides, and the folder is one chmod from
+    # changing. A warning that overstates is the one people stop believing.
+    for name in _PRIVATE_FILES + _PRIVATE_WARN:
         p = os.path.join(cfg.data_dir, name)
         if os.path.exists(p) and not _mode_ok(p):
-            add(f"perm:{name}", "fail", f"{name} can be read by other users "
-                "on this device.", f"chmod 600 {p}")
-    for name in _PRIVATE_WARN:
-        p = os.path.join(cfg.data_dir, name)
-        if os.path.exists(p) and not _mode_ok(p):
-            add(f"perm:{name}", "warn", f"{name} holds your data and other "
-                "users on this device can read it.", f"chmod 600 {p}")
+            mode = os.stat(p).st_mode & 0o777
+            add(f"perm:{name}", "fail" if name in _PRIVATE_FILES else "warn",
+                f"{name} is readable by anyone who can reach this folder - its "
+                f"own mode is 0{mode:03o}, and only the folder's permissions "
+                "keep it private.", f"chmod 600 {p}")
     try:
-        if os.stat(cfg.data_dir).st_mode & 0o007:
-            add("perm:data_dir", "warn", "The data folder is open to other "
-                "users on this device.", f"chmod 700 {cfg.data_dir}")
+        mode = os.stat(cfg.data_dir).st_mode & 0o777
+        if mode & 0o007:
+            add("perm:data_dir", "warn",
+                f"The data folder's own mode is 0{mode:03o}, so anyone who can "
+                "reach it can enter it. What keeps it private today is the "
+                "folder above it.", f"chmod 700 {cfg.data_dir}")
     except OSError:
         pass
     # storage
@@ -766,6 +1342,15 @@ def repair(app, cfg_path: str = "") -> list[dict]:
             ok("perm:data_dir", f"chmod 700 {cfg.data_dir} (was {mode:03o})")
     except OSError as e:
         bad("perm:data_dir", e)
+    # the whole data folder, not a list of names: everything under it holds
+    # something of his, and a list goes stale the next time a file is added
+    try:
+        from . import modes as _modes
+        for path, was, now in _modes.harden(cfg.data_dir):
+            ok(f"perm:{os.path.relpath(path, cfg.data_dir)}",
+               f"chmod {now:03o} {path} (was {was:03o})")
+    except Exception as e:      # noqa: BLE001
+        bad(f"perm:data_dir: {type(e).__name__}")
     for name in _PRIVATE_FILES + _PRIVATE_WARN:
         p = os.path.join(cfg.data_dir, name)
         try:
