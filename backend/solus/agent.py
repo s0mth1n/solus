@@ -11130,6 +11130,11 @@ class Solus:
         r"should|must|shall|may|have|has|had|do|does|did)\b"
         r"(?!\s+\w+ing\b)|"
         r"\b(?:what|who|when|where|why|how|which)\b")
+    _SUBJECT_NO = re.compile(
+        r"(?i)\b(?:isn'?t|aren'?t|wasn'?t|weren'?t|don'?t|doesn'?t|"
+        r"didn'?t|won'?t|can'?t|couldn'?t|shouldn'?t|wouldn'?t|"
+        r"hasn'?t|haven'?t|not|never|no longer|maybe|perhaps|probably|"
+        r"possibly|unsure|not sure|not going)\b")
     _SUBJECT_TAIL_BAD = re.compile(
         r"(?i)\b(?:to|for|at|on|in|with|about|of|from|by|into|onto|"
         r"the|a|an)\s*$")
@@ -11174,6 +11179,14 @@ class Solus:
         if not sub or len(sub.split()) > 12:
             return True
         if cls._SUBJECT_BAD.search(sub):
+            return True
+        if cls._SUBJECT_NO.search(sub):
+            # A NEGATION OR A HEDGE INSIDE THE SUBJECT IS REFUSED (12-16):
+            # "the Sam isn't coming on friday" was stored as "the Sam isn't
+            # coming is on Friday 18 Dec 2026" and "not sure the shoot is on
+            # friday" as "the not sure the shoot is on Friday". A row that
+            # says the opposite of what he said is worse than no row: it
+            # comes back later as memory.
             return True
         return bool(cls._SUBJECT_TAIL_BAD.search(sub))
 
@@ -11220,6 +11233,16 @@ class Solus:
             return None         # a recurring ask, not a fact about a date
         m = _MOVE_DAY.search(q) or _DAY_STATEMENT.search(q)
         if not m:
+            # A FRONTED DAY IS THE SAME STATEMENT (12-16): "friday I'm at the
+            # dentist" named a day and a thing, and the composer dropped it
+            # without a word. It is re-ordered into the shape the composer
+            # reads and composed by the same code.
+            _fd = _FRONTED_DAY.match(q)
+            if _fd:
+                _rest = _fd.group(2).strip(" .,")
+                if _rest:
+                    return self._day_fact(f"{_rest} on {_fd.group(1)}",
+                                          msg_id)
             # A TIME WITH NO WEEKDAY IS STILL A FACT HE STATED (gap
             # D1): "the flight from pune is at 6pm" used to reach the
             # model and store nothing, so the row he trusts never
@@ -11241,58 +11264,72 @@ class Solus:
             # the reminder itself is a schedule, not a day fact; a move
             # that happens to mention a reminder is still a day fact
             return None
-        if subject.split()[0].lower() in ("he", "she", "i", "they", "we",
-                                          "you", "it", "there"):
+        # A CONTRACTION IS STILL THE PRONOUN (12-16): the first token used to
+        # be compared raw, so "I'm flying to Delhi", "we're meeting the
+        # landlord" and "it's the dentist" were not recognised as first or
+        # third person and were stored as "the I'm flying to Delhi is on
+        # Friday 18 Dec 2026". The token is normalised before the check.
+        _ft = _first_token(subject)
+        _fp = subject if _ft in ("i", "we") else None
+        if _fp is None and _ft in ("he", "she", "they", "you", "it",
+                                   "there"):
             return None     # "he flies to delhi on monday" is not a subject
         when = _next_weekday_on(day, self._local_now().date())
-        # the number belongs to the HEAD of the phrase, not its last word:
-        # "the keys to the flat are on friday" is plural, "the rent for the
-        # flats is on friday" is not, and both used to read "is"
-        _toks = [w for w in subject.split()
-                 if w.lower() not in ("the", "a", "an", "my", "his", "her",
-                                      "their", "our", "your", "its")]
-        _prep = re.search(r"(?i)\b(?:of|to|for|about|with|from|in|at)\b",
-                          subject)
-        _head = (_toks[0] if (_prep and _toks) else
-                 (subject.split() or [""])[-1]).lower()
-        _plural = _head.endswith("s") and not _head.endswith("ss")
-        # a possessive subject already carries its determiner: "my sister's
-        # flight", never "the sister's flight"
-        # keep the determiner he used: "the landlord's email" is not
-        # "landlord's email", and "his sister's flight" is not "the
-        # sister's flight" (main 12-16)
-        _qdet = re.sub(
-            r"(?i)^(?:(?:no|nah|nope|actually|wait|sorry|ok|okay|so|and|but|"
-            r"also|then|now|just)[\s,]+)+", "", q).strip()
-        _dm = re.match(r"(?i)^(the|this|that|my|his|her|their|our|your)\s+",
-                       _qdet)
-        if _dm and not re.match(
-                r"(?i)^(?:my|his|her|their|our|your|the|this|that|a|an)\b",
-                subject):
-            subject = _dm.group(1).lower() + " " + subject
-        _first = (subject.split() or [""])[0].lower()
-        _has_det = bool(re.match(
-            r"(?i)^(?:the|a|an|my|his|her|their|our|your)\b", subject)) \
-            or _first.endswith("'s") or _first.endswith("s'")
-        _art = "" if _has_det else "the "
-        # REG-617: a subject that already carries its verb does not get a
-        # second one - "the plumber is coming is on Friday" and "the
-        # electrician is coming at 4pm is on Saturday" both read as
-        # nonsense and both reached him. His own verb is kept and only the
-        # day is appended.
-        subject = self._repair_day_subject(subject)
-        if self._subject_refuses(subject):
-            # the composer cannot build a proper sentence from this subject
-            self.trace("day_fact_refused", why="subject", text=subject[:60])
-            return None
-        _has_verb = bool(re.search(
-            r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
-            r"leaves?|flies|flying|lands?)\b", subject))
-        if _has_verb:
-            line = f"{_art}{subject} on {day.title()} {when}"
+        if _fp:
+            # FIRST PERSON IS UNAMBIGUOUS: it is him, so his own sentence is
+            # the fact with the day resolved. No invented article and no
+            # second verb - "I'm flying to Delhi on Friday 18 Dec 2026",
+            # never "the I'm flying to Delhi is on Friday" (12-16).
+            line = f"{_fp} on {day.title()} {when}"
         else:
-            line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
-                    f"{day.title()} {when}")
+            # the number belongs to the HEAD of the phrase, not its last word:
+            # "the keys to the flat are on friday" is plural, "the rent for the
+            # flats is on friday" is not, and both used to read "is"
+            _toks = [w for w in subject.split()
+                     if w.lower() not in ("the", "a", "an", "my", "his", "her",
+                                          "their", "our", "your", "its")]
+            _prep = re.search(r"(?i)\b(?:of|to|for|about|with|from|in|at)\b",
+                              subject)
+            _head = (_toks[0] if (_prep and _toks) else
+                     (subject.split() or [""])[-1]).lower()
+            _plural = _head.endswith("s") and not _head.endswith("ss")
+            # a possessive subject already carries its determiner: "my sister's
+            # flight", never "the sister's flight"
+            # keep the determiner he used: "the landlord's email" is not
+            # "landlord's email", and "his sister's flight" is not "the
+            # sister's flight" (main 12-16)
+            _qdet = re.sub(
+                r"(?i)^(?:(?:no|nah|nope|actually|wait|sorry|ok|okay|so|and|but|"
+                r"also|then|now|just)[\s,]+)+", "", q).strip()
+            _dm = re.match(r"(?i)^(the|this|that|my|his|her|their|our|your)\s+",
+                           _qdet)
+            if _dm and not re.match(
+                    r"(?i)^(?:my|his|her|their|our|your|the|this|that|a|an)\b",
+                    subject):
+                subject = _dm.group(1).lower() + " " + subject
+            _first = (subject.split() or [""])[0].lower()
+            _has_det = bool(re.match(
+                r"(?i)^(?:the|a|an|my|his|her|their|our|your)\b", subject)) \
+                or _first.endswith("'s") or _first.endswith("s'")
+            _art = "" if _has_det else "the "
+            # REG-617: a subject that already carries its verb does not get a
+            # second one - "the plumber is coming is on Friday" and "the
+            # electrician is coming at 4pm is on Saturday" both read as
+            # nonsense and both reached him. His own verb is kept and only the
+            # day is appended.
+            subject = self._repair_day_subject(subject)
+            if self._subject_refuses(subject):
+                # the composer cannot build a proper sentence from this subject
+                self.trace("day_fact_refused", why="subject", text=subject[:60])
+                return None
+            _has_verb = bool(re.search(
+                r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
+                r"leaves?|flies|flying|lands?)\b", subject))
+            if _has_verb:
+                line = f"{_art}{subject} on {day.title()} {when}"
+            else:
+                line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
+                        f"{day.title()} {when}")
         new_id = self.store.remember("fact", line, source="chat",
                                      log_action=True,
                                      source_message_id=msg_id)
@@ -29519,6 +29556,12 @@ _DAY_STATEMENT = re.compile(
     r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
     + _DAY_WORDS)
 
+# A DAY IN FRONT: "friday I'm at the dentist" is the same statement as
+# "I'm at the dentist on friday" and used to be dropped without a word
+# (12-16). group 1 is the day, group 2 is the rest of the sentence.
+_FRONTED_DAY = re.compile(
+    r"(?i)^\s*(?:on\s+)?" + _DAY_WORDS + r"\b[\s,]+(.+)$")
+
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
 _TIME_ONLY = re.compile(
@@ -29570,7 +29613,7 @@ def _pure_day_statement(text: str) -> bool:
     if not t or "?" in t or len(t.split()) > 12:
         return False
     return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t)
-                or _TIME_ONLY.match(t))
+                or _FRONTED_DAY.match(t) or _TIME_ONLY.match(t))
 
 
 _INSTRUCTION_START = re.compile(
@@ -30080,6 +30123,20 @@ def _day_only_preference(fact: str) -> bool:
 
 _WD_NUM = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
            "friday": 4, "saturday": 5, "sunday": 6}
+
+
+def _first_token(text: str) -> str:
+    """The first word of a phrase, with a contraction resolved to the word
+    it is short for: "I'm" -> "i", "we're" -> "we", "it's" -> "it",
+    "isn't" -> "is". A pronoun is a pronoun however it is written
+    (12-16)."""
+    words = (text or "").strip().split()
+    if not words:
+        return ""
+    tok = words[0].lower().strip(",.;:!?\"'")
+    tok = re.sub(r"n'?t$", "", tok)
+    tok = re.sub(r"'?(?:s|m|re|ve|ll|d)$", "", tok)
+    return tok
 
 
 def _next_weekday_on(word: str, today) -> str:

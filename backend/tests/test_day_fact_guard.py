@@ -22,6 +22,25 @@ BAD = [
     # answered by the flight-search route, which asks for a city and
     # stores nothing: kept here as a no-store case
     "the flight to delhi is on friday",
+    # A NEGATION OR A HEDGE IS NOT A FACT (12-16): these were stored as
+    # "the Sam isn't coming is on Friday 18 Dec 2026" and "the not sure the
+    # shoot is on Friday", so the row that came back later said the opposite
+    # of what he said.
+    "the Sam isn't coming on friday",
+    "the shoot isn't on friday",
+    "the shoot is not going ahead on friday",
+    "not sure the shoot is on friday",
+    "maybe the shoot is on friday",
+    "the shoot isn't until friday",
+]
+# FIRST PERSON IS UNAMBIGUOUS, so his own sentence is kept with the day
+# resolved - and never re-composed into "the I'm flying to Delhi is on
+# Friday". These were the six sentences a verification pass broke the guard
+# with (12-16).
+FIRST_PERSON = [
+    ("I'm flying to Delhi on friday", "flying to Delhi"),
+    ("I've got the shoot on friday", "shoot"),
+    ("we're meeting the landlord on friday", "landlord"),
 ]
 GOOD = [
     ("the plumber is coming on friday", "plumber"),
@@ -113,3 +132,40 @@ def test_a_copular_place_is_rebuilt_not_dropped(tmp_path, monkeypatch):
     assert any("flight to Mumbai" in f for f in live), live
     assert all(" is to " not in f for f in live), live
     srv.stop()
+
+
+def test_a_first_person_contraction_keeps_his_sentence(tmp_path, monkeypatch):
+    """A contraction is still the pronoun: "I'm flying to Delhi on friday"
+    used to be stored as "the I'm flying to Delhi is on Friday 18 Dec 2026".
+    It is his own sentence with the day resolved, and he is told what was
+    kept."""
+    for i, (text, words) in enumerate(FIRST_PERSON, 1):
+        app, srv = _app(tmp_path / f"case{i}", [{"content": "MODEL ANSWER"}] * 6)
+        _send(app, text, 1)
+        srv.stop()
+        facts = _facts(app)
+        assert len(facts) == 1, (text, facts)
+        row = facts[0]
+        assert "the I'm" not in row and "the I've" not in row \
+            and "the we're" not in row, row
+        assert not row.startswith("the I"), row
+        assert " is on " not in row, row        # no invented verb
+        assert words in row, (text, row)
+        assert row.endswith(_next_weekday_on("friday", date.today())), row
+        said = [b for k, b in app.tg.sent if k == "text"]
+        assert any(b.startswith("Noted - ") for b in said), (text, said)
+
+
+def test_a_negated_or_hedged_subject_stores_nothing(tmp_path, monkeypatch):
+    """A row that says the opposite of what he said is worse than no row."""
+    app, srv = _app(tmp_path, [{"content": "MODEL ANSWER"}] * 20)
+    for i, text in enumerate([t for t in BAD if "n't" in t or "not" in t
+                              or "maybe" in t], 1):
+        _send(app, text, i)
+    srv.stop()
+    assert _facts(app) == [], _facts(app)
+    said = [b for k, b in app.tg.sent if k == "text"]
+    assert not any(b.lower().startswith("noted") for b in said), said
+    for b in said:
+        assert "coming is on" not in b, said
+        assert "not sure the shoot is on" not in b.lower(), said
