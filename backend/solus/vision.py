@@ -318,6 +318,78 @@ def looks_like_image(name: str = "", data: bytes | None = None) -> bool:
     return False
 
 
+LEGIBLE_MIN_PX = 6.0     # a line of text shorter than this cannot be read
+LEGIBLE_MIN_LINES = 3    # ... and a page is only a page with this many lines
+
+
+def text_lines(data: bytes) -> dict:
+    """How tall the lines of text in this picture are, measured from the ink.
+
+    A row that carries ink is darker than the page around it, so a run of
+    ink rows is one line of text and the run's length is that line's height.
+    Only rows that carry ink are measured, which is the point: a photograph
+    of a room with one small sign in it is judged by the sign, not by the
+    empty wall, and a picture with no rows of ink returns {} and is never
+    refused for a text reason.
+
+    Returns {"line_px", "lines", "ink"} or {} when it cannot tell (no
+    Pillow, an undecodable image, no ink at all)."""
+    try:
+        from PIL import Image
+    except Exception:                                      # noqa: BLE001
+        return {}
+    import io
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            g = im.convert("L")
+            w, h = g.size
+            if h < 8 or w < 8:
+                return {}
+            # one pixel per row: PIL averages each row in C
+            vals = list(g.resize((1, h), Image.BOX).tobytes())
+    except Exception:                                      # noqa: BLE001
+        return {}
+    if not vals:
+        return {}
+    bg, lo = max(vals), min(vals)
+    if bg - lo < 8:               # no contrast anywhere: not a page of text
+        return {}
+    cut = bg - max(6, (bg - lo) // 6)
+    runs, cur = [], 0
+    for v in vals:
+        if v < cut:
+            cur += 1
+        elif cur:
+            runs.append(cur)
+            cur = 0
+    if cur:
+        runs.append(cur)
+    # a line of text is at least three rows of ink; one or two rows is the
+    # grain of a photograph, a gradient or noise, and counting those as text
+    # is how a picture of a room gets refused for text it does not have
+    runs = [r for r in runs if r >= 3]
+    if len(runs) < LEGIBLE_MIN_LINES:
+        return {}
+    runs.sort()
+    mid = float(runs[len(runs) // 2])
+    # text repeats: lines of a similar height, one after another. Anything
+    # whose heights are all over the place is texture, not lines of words
+    even = [r for r in runs if 0.5 * mid <= r <= 2.0 * mid]
+    if len(even) < LEGIBLE_MIN_LINES:
+        return {}
+    return {"line_px": mid, "lines": len(runs),
+            "ink": round(sum(1 for v in vals if v < cut) / float(h), 3)}
+
+
+def too_small(img: dict) -> dict | None:
+    """The measurement when this image's text is below the readable floor,
+    else None. A photograph with no rows of ink is not judged at all."""
+    m = img.get("text") or {}
+    if not m or m.get("line_px", 0) >= LEGIBLE_MIN_PX:
+        return None
+    return m
+
+
 def read(data: bytes, name: str = "") -> dict:
     """Validate one image and prepare it for the request, or refuse with a
     reason. Returns {mime, fmt, width, height, b64, size}."""
@@ -361,7 +433,20 @@ def read(data: bytes, name: str = "") -> dict:
             "Send a smaller copy and I'll look at that.")
     img = {"fmt": fmt, "mime": info["mime"], "width": w, "height": h,
            "size": size, "b64": base64.b64encode(data).decode()}
-    return _shrink(img, data)
+    out = _shrink(img, data)
+    # measured on the bytes that will actually be sent, after any shrink:
+    # a picture we downscaled ourselves is exactly the case this catches
+    out["text"] = text_lines(base64.b64decode(out["b64"]))
+    small = too_small(out)
+    if small:
+        raise ImageRefused(
+            f"the text in it is about {int(small['line_px'])} pixels a line "
+            f"({small['lines']} lines on a {out['width']}x{out['height']} "
+            f"picture), which is below what I can read reliably - I would be "
+            f"guessing at the numbers",
+            "Send a bigger copy, or a screenshot of just the part that "
+            "matters, and I'll read it exactly.")
+    return out
 
 
 def _shrink(img: dict, data: bytes) -> dict:
