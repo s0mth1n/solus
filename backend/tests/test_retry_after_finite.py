@@ -70,3 +70,15 @@ def test_a_nan_wait_creates_no_timer_at_all():
         assert not loop._scheduled, "an infinite wait left a timer behind"
 
     asyncio.run(go())
+
+
+def test_a_clamped_wait_is_still_not_a_wait_when_the_clamp_meets_nan():
+    """min and max do not tame a NaN, they pass it: min(nan, 8.0) is nan and
+    max(nan, 1.0) is nan, because both return the first argument when the
+    comparison is false. So a wait that was clamped twice on the way in can
+    still arrive at asyncio.sleep as a NaN - the clamp reads like a guard and
+    is not one (main 12-16)."""
+    from solus.llm import finite_wait
+    clamped = min(max(float("nan"), 1.0), 8.0)
+    assert clamped != clamped, "the clamps were expected to pass the NaN"
+    assert finite_wait(clamped) == 0.0

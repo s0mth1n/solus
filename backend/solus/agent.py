@@ -42,8 +42,8 @@ from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
                rows as rowsmod, summ, tools, vision)
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
-                  VisionUnavailable, _ContextTooLong, finite_wait,
-                  is_void_text, vision_budget)
+                  VisionUnavailable, _ContextTooLong, _finite_secs,
+                  finite_wait, is_void_text, vision_budget)
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
@@ -648,12 +648,9 @@ def _retry_after(resp) -> float | None:
         return None
     if not raw:
         return None
-    try:
-        secs = float(str(raw).strip())
-    except (TypeError, ValueError):
-        return None                               # an HTTP-date: ignore it
-    if secs != secs or secs in (float("inf"), float("-inf")):
-        return None          # a header that is not a wait: nan, inf (12-16)
+    secs = _finite_secs(str(raw).strip())
+    if secs is None:
+        return None          # an HTTP-date, or nan/inf: not a wait (12-16)
     return max(0.0, secs)
 
 
@@ -17534,8 +17531,8 @@ class Solus:
                             # a stall is not a flake: asking again buys the
                             # same twenty seconds, not a second chance
                             raise
-                        _w = min(max(float(getattr(_ve, "wait", 0) or 0),
-                                     1.0), 8.0)
+                        _w = finite_wait(min(max(float(getattr(
+                            _ve, "wait", 0) or 0), 1.0), 8.0))
                         self.trace("turn_vision_retry", wait=round(_w, 1))
                         await asyncio.sleep(_w)
                         reply = direct or await self._vision_answer(
@@ -20211,7 +20208,8 @@ class Solus:
                 for _attempt in range(3):
                     self.trace("front_all_down_retry", n=_attempt + 1,
                                wait=round(e.retry_after, 1))
-                    await asyncio.sleep(min(e.retry_after, 20))
+                    await asyncio.sleep(
+                        finite_wait(min(e.retry_after, 20)))
                     try:
                         msg = await self.llm.chat(
                             msgs,
@@ -22696,7 +22694,8 @@ class Solus:
                                    retry_after=round(e.retry_after))
                         if down_waits > 40:
                             raise
-                        await asyncio.sleep(min(e.retry_after, 90))
+                        await asyncio.sleep(
+                            finite_wait(min(e.retry_after, 90)))
                         continue
                     steps += 1
                     self.trace("worker_step", id=task_id, step=steps,
