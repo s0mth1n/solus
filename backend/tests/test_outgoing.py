@@ -164,5 +164,122 @@ def test_every_send_goes_through_the_funnel():
             offenders.append((fn.name, node.lineno, f.attr))
     assert offenders == [], offenders
     # and every caption funnel goes through the one caption guard
-    assert src.count("self._caption(caption)") == 3, \
-        src.count("self._caption(caption)")
+    assert src.count("self._caption(caption, guard_key)") == 3, \
+        src.count("self._caption(caption, guard_key)")
+
+
+# ---------- the claim guard on a card and a caption ----------
+
+class _Recorder:
+    """A transport that keeps what it was given, buttons included."""
+
+    def __init__(self):
+        self.sent, self.captions = [], []
+
+    async def send(self, text, reply_to=None, buttons=None):
+        self.sent.append((text, buttons))
+        return len(self.sent)
+
+    async def send_document(self, path, caption="", name=None):
+        self.captions.append(caption)
+        return 1
+
+
+def _unbacked(app, key):
+    """The turn claimed a memory change the store never took."""
+    app._claim_by_msg[key] = {"changed": False, "kind": "fact"}
+    app._mem_before = None
+
+
+def _recorded(app):
+    rec = _Recorder()
+    app.tg = rec
+    return rec
+
+
+def test_a_card_saying_what_he_never_said_is_corrected_and_keeps_its_command(
+        tmp_path):
+    app, srv = _app(tmp_path)
+    rec = _recorded(app)
+    cmd = "rm -rf /tmp/build && echo 'saved 12 files'"
+    quoted = "> " + cmd
+    card = "Saved that to memory.\n\nexact command:\n" + quoted
+    try:
+        _unbacked(app, 7)
+        run(app._say(card, buttons=[("Approve", "ap:1")], guard_key=7,
+                     verbatim=(quoted,)))
+    finally:
+        srv.stop()
+    text, buttons = rec.sent[-1]
+    # the claim is gone and the disclosure is there
+    assert "Saved that to memory" not in text, text
+    assert "did not save on my side" in text, text
+    # the command is byte for byte, on its own line
+    assert quoted in text, text
+    assert ("\n" + quoted) in text, text
+    # and the buttons are untouched
+    assert buttons == [("Approve", "ap:1")]
+
+
+def test_a_card_with_a_command_and_nothing_to_change_is_byte_identical(
+        tmp_path):
+    app, srv = _app(tmp_path)
+    rec = _recorded(app)
+    cmd = "rm -rf /tmp/build && echo 'saved 12 files'"
+    quoted = "> " + cmd
+    card = "Okay to run this?\nexact command:\n" + quoted
+    try:
+        _unbacked(app, 7)
+        run(app._say(card, buttons=[("Approve", "ap:1")], guard_key=7,
+                     verbatim=(quoted,)))
+    finally:
+        srv.stop()
+    text, buttons = rec.sent[-1]
+    assert text == card
+    assert buttons == [("Approve", "ap:1")]
+
+
+def test_a_caption_saying_what_he_never_said_is_corrected(tmp_path):
+    app, srv = _app(tmp_path)
+    rec = _recorded(app)
+    f = tmp_path / "r.txt"
+    f.write_text("x")
+    try:
+        _unbacked(app, 7)
+        run(app._say_document(str(f), caption="Saved that to memory.",
+                              guard_key=7))
+    finally:
+        srv.stop()
+    assert "Saved that to memory" not in rec.captions[-1]
+    assert "did not save on my side" in rec.captions[-1]
+
+
+def test_a_caption_with_nothing_to_change_is_byte_identical(tmp_path):
+    app, srv = _app(tmp_path)
+    rec = _recorded(app)
+    f = tmp_path / "r.txt"
+    f.write_text("x")
+    try:
+        run(app._say_document(str(f), caption="Fare chart for Friday."))
+    finally:
+        srv.stop()
+    assert rec.captions[-1] == "Fare chart for Friday."
+
+
+def test_the_claim_guard_runs_exactly_once_per_text(tmp_path):
+    app, srv = _app(tmp_path)
+    _recorded(app)
+    calls = []
+    real = app._claim_guard
+
+    def counted(text, reply_to=None):
+        calls.append(text)
+        return real(text, reply_to)
+
+    app._claim_guard = counted
+    try:
+        run(app._say("A plain line with nothing to change."))
+        run(app._say("Project score: 52 out of 100.", buttons=[("Ok", "a")]))
+    finally:
+        srv.stop()
+    assert len(calls) == 2, calls      # one per text, card included

@@ -47,14 +47,17 @@ GUARDS: list = []
 
 
 class Ctx:
-    """What a guard may need: the app, who it is for, and the envelope."""
+    """What a guard may need: the app, who it is for, the envelope, and any
+    span that must reach him byte for byte (a card's command)."""
 
-    __slots__ = ("app", "reply_to", "kind")
+    __slots__ = ("app", "reply_to", "kind", "verbatim")
 
-    def __init__(self, app=None, reply_to=None, kind: str = "text"):
+    def __init__(self, app=None, reply_to=None, kind: str = "text",
+                 verbatim=()):
         self.app = app
         self.reply_to = reply_to
         self.kind = kind
+        self.verbatim = tuple(v for v in (verbatim or ()) if v)
 
 
 def register(name: str, fn, kinds=("text",), before: str | None = None) -> None:
@@ -120,10 +123,50 @@ def _date_conflict(text: str, ctx) -> str:
 
 
 def _claim(text: str, ctx) -> str:
+    """A number or a fact he never said is not put in his mouth - on a card
+    or a caption any more than in a reply.
+
+    A card quotes a command, and a command's arguments are not claims: the
+    spans in `ctx.verbatim` are cut out, the prose around them is guarded, and
+    the spans go back in byte for byte. If the prose does not change, the
+    original string is returned, so the funnel reports nothing."""
     app = getattr(ctx, "app", None)
     if app is None:
         return text
-    return app._claim_guard(text, getattr(ctx, "reply_to", None))
+    key = getattr(ctx, "reply_to", None)
+    spans = getattr(ctx, "verbatim", ()) or ()
+    if not spans:
+        return app._claim_guard(text, key)
+    pieces = [text]
+    for span in spans:
+        nxt = []
+        for piece in pieces:
+            if piece == span:
+                nxt.append(piece)
+                continue
+            chunks = piece.split(span)
+            for i, chunk in enumerate(chunks):
+                if i:
+                    nxt.append(span)
+                nxt.append(chunk)
+        pieces = nxt
+    out = []
+    for piece in pieces:
+        if piece in spans or not piece.strip():
+            out.append(piece)
+            continue
+        guarded = app._claim_guard(piece, key)
+        if guarded == piece:
+            out.append(piece)
+            continue
+        # the guard rebuilds a sentence from its kept parts, so it drops the
+        # whitespace that separated the prose from the command: put it back,
+        # or the command lands on the end of the guard's line
+        lead = piece[:len(piece) - len(piece.lstrip())]
+        trail = piece[len(piece.rstrip()):]
+        out.append(lead + guarded.strip() + trail)
+    new = "".join(out)
+    return text if new == text else new
 
 
 def _score(text: str, ctx) -> str:
@@ -134,5 +177,5 @@ def _score(text: str, ctx) -> str:
 
 register("ids", _ids, kinds=("text", "caption"))
 register("date_conflict", _date_conflict, kinds=("text",))
-register("claim", _claim, kinds=("text",))
+register("claim", _claim, kinds=("text", "card", "caption"))
 register("score", _score, kinds=("text", "card", "caption"))

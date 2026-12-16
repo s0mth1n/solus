@@ -6359,7 +6359,7 @@ class Solus:
                 # reached the owner as the text "null" on every delivered
                 # file (live 12-09), and the name he reads is the readable
                 # one, not the worker's scratch name (12-16)
-                await self._send_document(path, name)
+                await self._send_document(path, name, guard_key=reply_to)
                 sent.append(path)
                 self.trace("deliver_step", step="attached", name=name[:40])
             except FileNotFoundError:
@@ -6377,11 +6377,12 @@ class Solus:
         await flush()
         return sent
 
-    async def _send_document(self, path, name: str) -> None:
+    async def _send_document(self, path, name: str, guard_key=None) -> None:
         """One document, under the name he reads. A client that takes no
         filename (the app mirror, a test double) gets the file as it is on
         disk rather than an exception."""
-        caption = name or os.path.basename(str(path))
+        caption = self._caption(name or os.path.basename(str(path)),
+                                guard_key)
         fn = self.tg.send_document
         try:
             takes_name = "name" in inspect.signature(fn).parameters
@@ -11825,7 +11826,8 @@ class Solus:
         try:
             # inside the try: a cancel while the card is still being sent
             # must free the slot and close whatever reached the owner
-            mid = await self._say(text, buttons=btns)
+            mid = await self._say(text, buttons=btns, guard_key=owner,
+                                  verbatim=(quoted,))
             pend["mid"] = mid
             self._emit_app("approval", text=text, approval=card)
             # the card is the live state now: the originating message
@@ -14736,7 +14738,8 @@ class Solus:
             pass
         return await self._say(text, reply_to=reply_to, **kw)
 
-    async def _say(self, text, reply_to=None, **kw):
+    async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
+                   **kw):
         """Every reply leaves through here, so the claim guard is one place
         rather than a check at each branch that answers him (REG-622)."""
         try:
@@ -14759,8 +14762,14 @@ class Solus:
             # last one produced
             from . import outgoing as _out
             kind = "card" if kw.get("buttons") else "text"
+            # a card is not a reply in the chat, but its words are about the
+            # turn that asked for it, so the guard reads that turn's record;
+            # `verbatim` is the command a card quotes, which is not a claim
             text, changed = _out.apply(
-                text, _out.Ctx(app=self, reply_to=reply_to, kind=kind))
+                text, _out.Ctx(app=self,
+                               reply_to=(reply_to if guard_key is None
+                                         else guard_key),
+                               kind=kind, verbatim=verbatim))
             if changed:
                 self.trace("outgoing_guards", guards=",".join(changed),
                            chars=len(str(text or "")))
@@ -14768,12 +14777,14 @@ class Solus:
             self.trace("outgoing_guards_failed", err=str(e)[:200])
         return await self.tg.send(text, reply_to=reply_to, **kw)
 
-    def _caption(self, caption: str) -> str:
-        """The words on a file go through the same funnel a reply does."""
+    def _caption(self, caption: str, guard_key=None) -> str:
+        """The words on a file go through the same funnel a reply does, and
+        are read against the turn that produced the file when one is known."""
         try:
             from . import outgoing as _out
             caption, changed = _out.apply(
-                caption, _out.Ctx(app=self, kind="caption"))
+                caption, _out.Ctx(app=self, reply_to=guard_key,
+                                  kind="caption"))
             if changed:
                 self.trace("outgoing_guards", guards=",".join(changed),
                            where="caption")
@@ -14781,17 +14792,17 @@ class Solus:
             self.trace("outgoing_guards_failed", err=str(e)[:200])
         return caption
 
-    async def _say_document(self, path, caption="", **kw):
-        return await self.tg.send_document(path, caption=self._caption(caption),
-                                           **kw)
+    async def _say_document(self, path, caption="", guard_key=None, **kw):
+        return await self.tg.send_document(
+            path, caption=self._caption(caption, guard_key), **kw)
 
-    async def _say_photo(self, path, caption="", **kw):
-        return await self.tg.send_photo(path, caption=self._caption(caption),
-                                        **kw)
+    async def _say_photo(self, path, caption="", guard_key=None, **kw):
+        return await self.tg.send_photo(
+            path, caption=self._caption(caption, guard_key), **kw)
 
-    async def _say_voice(self, audio, ext, caption="", **kw):
-        return await self.tg.send_voice(audio, ext,
-                                        caption=self._caption(caption), **kw)
+    async def _say_voice(self, audio, ext, caption="", guard_key=None, **kw):
+        return await self.tg.send_voice(
+            audio, ext, caption=self._caption(caption, guard_key), **kw)
 
     @staticmethod
     def _date_conflict_line(dc: dict) -> str:
