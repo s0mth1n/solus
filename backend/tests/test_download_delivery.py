@@ -84,3 +84,26 @@ def test_a_name_that_is_not_a_download_is_refused(tmp_path, monkeypatch):
     # file
     ok = _tool("send_download", {"name": "passwd"}, ctx)
     assert "passwd" in ok and len(ctx.files) == 1, ok
+
+def test_a_link_out_of_the_downloads_folder_is_refused(tmp_path, monkeypatch):
+    """A name with no separator can still name a different file: a symlink
+    planted in the downloads folder delivers its target's bytes. The folder
+    being 0700 and daemon-owned is the same argument as "the name has no
+    separator", and it fails the same way the day the assumption changes, so
+    the containment is checked rather than assumed."""
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    ctx = _ctx(tmp_path)
+    d = _downloads(ctx)
+    secret = tmp_path / "outside.txt"
+    secret.write_bytes(b"not for him")
+    os.symlink(str(secret), os.path.join(d, "innocent.pdf"))
+
+    out = _tool("send_download", {"name": "innocent.pdf"}, ctx)
+
+    assert "error" in out.lower(), out
+    assert "outside" in out.lower(), out
+    assert not ctx.files, ctx.files
+    with open(os.path.join(d, "real.pdf"), "wb") as f:
+        f.write(b"%PDF-1.4 real\n")
+    ok = _tool("send_download", {"name": "real.pdf"}, ctx)
+    assert "real.pdf" in ok and len(ctx.files) == 1, ok
