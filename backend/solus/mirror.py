@@ -70,7 +70,11 @@ class MirrorTG:
         self._emit("file", text=caption or None, file=_file(path))
         if _APP_ORIGIN.get():
             return None
-        return await self._real.send_document(path, caption, name=name)
+        if name:
+            # the readable name is file-delivery's (12-16); a channel that
+            # predates it takes the path alone rather than a TypeError
+            return await self._real.send_document(path, caption, name=name)
+        return await self._real.send_document(path, caption)
 
     async def send_photo(self, path, caption="", *a, **k):
         if not path or not os.path.basename(str(path)):

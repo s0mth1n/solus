@@ -8601,8 +8601,9 @@ def test_mirror_origin_is_per_task_not_shared(tmp_path):
             sent.append(("t", text))
             return 1
 
-        async def send_document(self, path, caption=""):
-            sent.append(("d", path))
+        async def send_document(self, path, caption="", name=None):
+            # file-delivery (12-16) hands the channel a readable name
+            sent.append(("d", path, name))
 
     class Api:
         def emit(self, *a, **k):
@@ -8623,7 +8624,7 @@ def test_mirror_origin_is_per_task_not_shared(tmp_path):
     async def go():
         await aio.gather(aio.ensure_future(app_turn()), aio.ensure_future(tg_turn()))
     run(go())
-    assert ("d", "tg.pdf") in sent and ("d", "app.pdf") not in sent
+    assert ("d", "tg.pdf", None) in sent and ("d", "app.pdf", None) not in sent
 
 def test_repeated_failing_click_is_still_caught(tmp_path):
     front = [
