@@ -484,6 +484,37 @@ def _supersede_indices(body: str, n: int) -> tuple:
 _JOIN_TAIL = re.compile(
     r"(?i)\b(?:and|with|for|the|of|to|in|on|at|or|but|plus|from|a|an)$")
 
+_ACK_ACTION = (
+    (re.compile(r"(?i)\b(research|look(?:ing)? up|look into|find out|"
+                r"investigate|study)\b"), "Researching"),
+    (re.compile(r"(?i)\b(find|search|look for|source)\b"), "Finding"),
+    (re.compile(r"(?i)\b(compare|comparison)\b"), "Comparing"),
+    (re.compile(r"(?i)\b(write|draft|compose)\b"), "Writing"),
+    (re.compile(r"(?i)\b(build|make|create|generate|design)\b"),
+     "Building"),
+    (re.compile(r"(?i)\b(plan|organi[sz]e|itinerary)\b"), "Planning"),
+    (re.compile(r"(?i)\b(summari[sz]e|summary)\b"), "Summarising"),
+    (re.compile(r"(?i)\b(list|inventory)\b"), "Listing"),
+    (re.compile(r"(?i)\b(check|review|audit)\b"), "Checking"),
+)
+
+
+def _ack_line(ask: str) -> str:
+    """The one line he gets when a task starts: what is being done, in
+    our own words.
+
+    Never his sentence handed back to him, and never a bare "on it"
+    (main 12-16: the first thing he saw for an ask he had just typed
+    was "compare obsidian and notion, pdf please, writing the PDF").
+    The verb is read off his ask, so the line names the work instead
+    of repeating it."""
+    t = _ask_text(str(ask or ""))
+    for rx, verb in _ACK_ACTION:
+        if rx.search(t):
+            return (f"{verb} that now. I'll send you the result when "
+                    "it's done.")
+    return "Working on that now. I'll send you the result when it's done."
+
 
 def _milestone_phrase(raw: str, limit: int = 60) -> str:
     """One readable phrase from his ask, for a progress line.
@@ -993,12 +1024,69 @@ class Solus:
                            err=type(e).__name__)
         return spoke
 
+    async def _delivery_sweep(self) -> int:
+        """Finished work that never reached him, told from the row.
+
+        The queue lives in memory: a restart, a loop that died or a
+        caller driving the app without its loops would leave the answer
+        sitting in the task row with no message. Every undelivered row
+        older than the grace below is delivered here, and a task he was
+        never told about is acked. Both are idempotent against the row.
+        """
+        spoke = 0
+        now = time.time()
+        try:
+            rows = self.store.tasks_undelivered(now)
+        except Exception:  # noqa: BLE001
+            rows = []
+        for row in rows:
+            if not row["finished"] or now - float(row["finished"]) < 60:
+                continue        # the loop gets first crack at it
+            try:
+                files = json.loads(row["files"] or "[]")
+            except (ValueError, TypeError):
+                files = []
+            text = str(row["result"] or "")
+            if not text.strip() and not files:
+                continue        # the silence sweep speaks for an empty row
+            _r = {"task_id": row["id"],
+                  "ok": row["status"] == "done", "text": text,
+                  "files": files, "caveat": "", "verbatim": False}
+            self.trace("delivery_sweep", id=row["id"],
+                       status=row["status"])
+            try:
+                await self._deliver(_r)
+                spoke += 1
+            except Exception as e:  # noqa: BLE001
+                self.trace("delivery_sweep_error", id=row["id"],
+                           err=type(e).__name__)
+        try:
+            unacked = self.store.tasks_unacked(now)
+        except Exception:  # noqa: BLE001
+            unacked = []
+        for row in unacked:
+            if now - float(row["created"] or 0) < 30:
+                continue        # delegate is about to ack it itself
+            try:
+                if await self._ack_task(row["id"], row["origin_msg"],
+                                        row["title"] or ""):
+                    spoke += 1
+            except Exception as e:  # noqa: BLE001
+                self.trace("ack_sweep_error", id=row["id"],
+                           err=type(e).__name__)
+        return spoke
+
     async def _silence_loop(self) -> None:
         """The sweep's clock: a task can be parked by a process that never
         delivers (a boot sweep, a dead worker), and the app is the only
         thing that can still answer for it."""
         while not self._stopping:
             await asyncio.sleep(20)
+            try:
+                await self._delivery_sweep()
+            except Exception as e:
+                self.trace("delivery_sweep_loop_error",
+                           err=type(e).__name__)
             try:
                 await self._silence_sweep()
             except Exception as e:
@@ -2644,8 +2732,7 @@ class Solus:
                 _r = {"task_id": row["id"], "ok": row["status"] == "done",
                       "text": row["result"] or "", "files": files,
                       "caveat": "", "verbatim": False}
-                self._trace_queue("results_put", _r, src="redeliver")
-                await self.results.put(_r)
+                await self._handoff_result(_r, src="redeliver")
             self.trace("redeliver_sweep", **_sweep)
         except Exception as e:
             self.trace("redeliver_sweep_error", error=str(e)[:120])
@@ -4148,6 +4235,16 @@ class Solus:
         return "timeout"
 
     async def _delivery_loop(self) -> None:
+        # the flag a finishing worker reads before deciding whether to
+        # hand its result to the queue or deliver it itself: with no
+        # loop running, a queued result is a result nobody reads
+        self._delivery_live = True
+        try:
+            await self._delivery_loop_inner()
+        finally:
+            self._delivery_live = False
+
+    async def _delivery_loop_inner(self) -> None:
         while not self._stopping:
             res = await self.results.get()
             # the get side is traced as well as the put: a put with no get
@@ -4187,7 +4284,46 @@ class Solus:
         except Exception:
             pass
 
+    async def _handoff_result(self, res: dict, src: str = "worker"):
+        """A finished task's result reaches him by one route or the
+        other.
+
+        The queue is the fast path when the delivery loop is draining
+        it. When no loop is running - a boot sweep before the loops
+        start, a harness driving the app through its front door, a
+        process whose loop died - this call delivers the result
+        itself. A stored result is never a state he can be left in
+        (main 12-16: the worker ran, the result was stored, and he
+        received nothing at all).
+        """
+        self._trace_queue("results_put", res, src=src)
+        try:
+            await self.results.put(res)
+        except Exception as e:  # noqa: BLE001 - the row is the truth
+            self.trace("results_put_failed", id=(res or {}).get("task_id"),
+                       err=type(e).__name__)
+        if getattr(self, "_delivery_live", False):
+            return
+        try:
+            await self._deliver(res)
+        except Exception as e:  # noqa: BLE001 - the sweep retries it
+            self.trace("direct_deliver_failed",
+                       id=(res or {}).get("task_id"),
+                       err=type(e).__name__)
+
     async def _deliver(self, res: dict) -> None:
+        # the row is the record of what he has been told: a second
+        # route to the same finished task (the queue after a direct
+        # delivery, a sweep after a redelivery) says nothing
+        _tid_done = res.get("task_id") if isinstance(res, dict) else None
+        if _tid_done:
+            try:
+                _row_done = self.store.task_get(_tid_done)
+            except Exception:
+                _row_done = None
+            if _row_done is not None and _row_done["delivered"]:
+                self.trace("deliver_already_done", id=_tid_done)
+                return
         # a progress line that says "researching" is closed out here, before
         # any branch below can return early: whatever ends the run overwrites
         # it (main 12-12, REG-699)
@@ -4202,7 +4338,10 @@ class Solus:
                 except Exception:
                     pass
                 _txt = str(res.get("text") or "")
-                _state = ("no answer" if _no_answer_line(_txt)
+                _state = ("no answer"
+                          if (_no_answer_line(_txt)
+                              or (not _txt.strip()
+                                  and not (res.get("files") or [])))
                           else "done" if res.get("ok") else "stopped")
                 # A run that delivers an answer does NOT close the receipt:
                 # the answer is what resolves it, and editing it to
@@ -4211,8 +4350,7 @@ class Solus:
                 # 9ca5e55 (main 12-13). A run that leaves no answer still
                 # closes it, so "researching" never outlives the work
                 # (REG-699).
-                if _state != "done":
-                    await self._milestone_close(_tid, _state)
+                await self._milestone_close(_tid, _state)
         except Exception as e:  # noqa: BLE001
             self.trace("milestone_close_error", err=str(e)[:120])
         try:
@@ -15884,6 +16022,12 @@ class Solus:
             # the ack for this task belongs to the turn that asked for it
             self.__dict__.setdefault("_ack_gate", {})[task_id] = \
                 asyncio.Event()
+        if origin is not None:
+            # one short line, in our words, before the worker's first
+            # step (main 12-16: a delegated ask used to open with his own
+            # sentence handed back to him, or with nothing at all)
+            await self._ack_task(task_id, origin,
+                                 _turn or brief or title)
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
         return task_id
@@ -16553,8 +16697,7 @@ class Solus:
                           f"{cap // 60:.0f}-minute cap and was "
                           "stopped. Ask me to retry with a narrower scope.",
                   "files": []}
-            self._trace_queue("results_put", _r, src="cap")
-            await self.results.put(_r)
+            await self._handoff_result(_r, src="cap")
         except asyncio.CancelledError:
             # a cancel is the owner stopping, the app shutting down, or the
             # loop tearing down: never a reason to write a row here. A
@@ -16624,8 +16767,7 @@ class Solus:
         self.trace("stopped_worker_spoke", id=task_id, why=why[:80])
         _r = {"task_id": task_id, "ok": False, "text": line, "files": [],
               "say_as_is": True}
-        self._trace_queue("results_put", _r, src="stopped_worker")
-        await self.results.put(_r)
+        await self._handoff_result(_r, src="stopped_worker")
         return True
 
     def _worker_proc_on(self) -> bool:
@@ -16775,7 +16917,7 @@ class Solus:
             elif kind == "result":
                 res = evt.get("res")
                 if isinstance(res, dict) and res.get("task_id") is not None:
-                    await self.results.put(res)
+                    await self._handoff_result(res, src="worker")
             elif kind in ("crash", "exit"):
                 self.trace("worker_proc_" + kind, id=task_id,
                            **{k: v for k, v in evt.items() if k != "kind"})
@@ -17048,8 +17190,7 @@ class Solus:
                 self._emit_app("task_status", id=task_id, status="failed")
                 _r = {"task_id": task_id, "ok": False, "text": _q,
                       "files": [], "say_as_is": True}
-                self._trace_queue("results_put", _r, src="referent")
-                await self.results.put(_r)
+                await self._handoff_result(_r, src="referent")
                 return
             _own = _owner_ask(self.store, task_id, title, brief)
             ctx.txt_only = bool(_text_answer_ask(_own)
@@ -17162,6 +17303,14 @@ class Solus:
             first_report: str | None = None
             phone_failed = 0
             progress_id: int | None = None   # Q: one edited progress msg
+            try:
+                # an owner task was acked when it started: that message
+                # is the progress line, so milestones edit it
+                _mid0 = (self.store.kv_get(f"milestone_mid:{task_id}")
+                         if task_id else None)
+                progress_id = int(_mid0) if _mid0 else None
+            except (TypeError, ValueError):
+                progress_id = None
             # EVERY delegated task announces itself once it has run long
             # enough that silence would read as a stall - not at the start,
             # and not only the research-shaped ones. Three asks sent in
@@ -18095,9 +18244,30 @@ class Solus:
                   "verbatim": bool(getattr(ctx, "list_verbatim", False))}
             # the child process hands the result over on stdout instead:
             # the tag says which process put it
-            self._trace_queue("results_put", _r, src="worker",
-                              in_parent=type(self.tg).__name__ != "LineTG")
-            await self.results.put(_r)
+            await self._handoff_result(_r, src="worker")
+
+    def _milestone_line(self, task_id, title: str, kind: str) -> str:
+        """The progress line for a task, in our own words.
+
+        An owner task was acked in real words when it started, and that
+        ack is its progress message: later states are edits of the line
+        he already has ("Writing the PDF now"), never a second message
+        carrying his ask back to him (main 12-16). A task with no owner
+        message - a schedule, a watch - has no ack to carry the state,
+        so it still names itself from its row.
+        """
+        _acked = False
+        if task_id:
+            try:
+                _acked = bool(self.store.kv_get(f"ack_line:{task_id}"))
+            except Exception:  # noqa: BLE001
+                _acked = False
+        if _acked:
+            return ("Writing the PDF now" if kind == "pdf"
+                    else "Researching that now")
+        base = self._milestone_name(task_id, title)
+        return (f"{base}, writing the PDF" if kind == "pdf"
+                else f"{base}, researching")
 
     def _milestone_name(self, task_id, title: str) -> str:
         """The name a progress line carries.
@@ -18119,6 +18289,53 @@ class Solus:
         # and never his messages echoed back line for line (12-15)
         return _milestone_phrase(name or title or "")
 
+    async def _ack_task(self, task_id: int, origin, ask: str = "") -> bool:
+        """He is told the work started, in one short line of our own
+        words, before the worker's first step.
+
+        The row records that he was told, written after the line went
+        out, so a restart between the ack and the result neither repeats
+        the ack nor loses it. The line becomes the task's progress
+        message: a later milestone edits the message he already has
+        instead of sending a second one (main 12-16).
+        """
+        if not task_id or origin is None:
+            return False
+        try:
+            if self.store.task_acked(task_id):
+                return False
+        except Exception:  # noqa: BLE001 - an ack is best-effort
+            return False
+        line = _ack_line(ask or self._owner_ask_text(task_id, "", ""))
+        try:
+            mid = await self._say(line, reply_to=origin)
+        except Exception as e:  # noqa: BLE001 - the work still runs
+            self.trace("task_ack_failed", id=task_id,
+                       err=type(e).__name__)
+            return False
+        try:
+            self.store.task_mark_acked(task_id)
+        except Exception as e:  # noqa: BLE001
+            self.trace("task_ack_not_recorded", id=task_id,
+                       err=type(e).__name__)
+        try:
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+        except Exception:  # noqa: BLE001
+            pass
+        # the ack is this task's progress line: its name is the line
+        # without the promise that follows it
+        name = re.sub(r"\.\s.*$", "", line).strip()
+        try:
+            if mid:
+                self.store.kv_set(f"milestone_mid:{task_id}", str(mid))
+            self.store.kv_set(f"milestone:{task_id}", name)
+            self.store.kv_set(f"milestone_name:{task_id}", name)
+            self.store.kv_set(f"ack_line:{task_id}", line)
+        except Exception:  # noqa: BLE001
+            pass
+        self.trace("task_acked", id=task_id, mid=mid, chars=len(line))
+        return True
+
     async def _milestone_close(self, task_id, state: str) -> None:
         """A line that says "researching" must not outlive the run that was
         researching (main 12-12, REG-699).
@@ -18133,9 +18350,21 @@ class Solus:
             last = self.store.kv_get(f"milestone:{task_id}") or ""
         except Exception:
             return
-        if not mid or not last or not _MILESTONE_LINE.match(last):
+        if not mid or not last:
             return
-        name = re.sub(r",\s*(?:researching|writing the PDF)\s*$", "", last)
+        name = ""
+        try:
+            name = str(self.store.kv_get(f"milestone_name:{task_id}")
+                       or "")
+        except Exception:  # noqa: BLE001
+            name = ""
+        # only a line of ours is closed: one we recorded by name (the
+        # ack, "Researching that now") or the older "<name>, researching"
+        if not _MILESTONE_LINE.match(last) and not (name and last == name):
+            return
+        if not name:
+            name = re.sub(r",\s*(?:researching|writing the PDF)\s*$",
+                          "", last)
         try:
             await self.tg.edit_message(int(mid), f"{name} - {state}.")
         except Exception as e:  # noqa: BLE001 - a stale line is not a crash
@@ -18175,11 +18404,15 @@ class Solus:
             sent[key] = line
             try:
                 self.store.kv_set(kv_key, line)
+                if key != -1:
+                    # the line as it stands, so the close can say
+                    # "<line> - done." without re-deriving it
+                    self.store.kv_set(f"milestone_name:{key}", line)
             except Exception:
                 pass
 
         if fname == "pdf":
-            line = f"{self._milestone_name(task_id, title)}, writing the PDF"
+            line = self._milestone_line(task_id, title, "pdf")
             if progress_id is not None:
                 try:
                     await self.tg.edit_message(progress_id, line)
@@ -18212,7 +18445,7 @@ class Solus:
                 raise
             return mid
         if fname in ("web_search", "web_fetch"):
-            line = f"{self._milestone_name(task_id, title)}, researching"
+            line = self._milestone_line(task_id, title, "research")
             # the same line is announced once, even when two workers carry
             # the same ask: two identical "researching" lines for one
             # message is the noise this rule exists to remove, not add

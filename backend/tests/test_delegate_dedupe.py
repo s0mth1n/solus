@@ -798,8 +798,11 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     srv.stop()
     out = app.tg.sent[-1][1]
     # he handed over the decision: the obvious action is taken, and the
-    # reply reports it instead of asking him what he wants
-    assert "gist" in out.lower()
+    # reply reports it instead of asking him what he wants. The line is
+    # the app's ack for the task it started (main 12-16: one short line
+    # in our words, never his sentence handed back to him)
+    assert out == ("Working on that now. I'll send you the result "
+                   "when it's done.")
     assert "?" not in out
     rows = app.store.db.execute("SELECT title FROM tasks").fetchall()
     assert any("gist" in (r["title"] or "").lower() for r in rows)
@@ -900,9 +903,11 @@ def test_a_which_is_best_ask_goes_to_a_pick_shaped_task(tmp_path):
                            {"message_id": 1}))
     srv.stop()
     out = app.tg.sent[-1][1]
-    # the ack promises attention, not a result (main 12-12, REG-701); what
-    # this test pins is unchanged: an ack, no question, no menu
-    assert "Checking which one is best." in out and "?" not in out
+    # the ack promises attention, not a result (main 12-12, REG-701), in
+    # the app's own words for the work (main 12-16); what this test pins
+    # is unchanged: an ack, no question, no menu
+    assert out == ("Checking that now. I'll send you the result when "
+                   "it's done.") and "?" not in out
     assert "coming up" not in out
     rows = app.store.db.execute("SELECT brief FROM tasks").fetchall()
     assert rows
@@ -1364,17 +1369,14 @@ def test_roundup_figures_get_an_unverified_note_and_block_note_is_never_sent():
 
 def test_research_ask_shows_its_milestone_before_the_first_model_turn(tmp_path,
                                                                      monkeypatch):
-    """Latency: the "researching" line lands in seconds, not after the
-    worker's whole run.
+    """Latency: the line that says the work started lands in seconds.
 
-    THE LINE COMES FROM THE WORKER'S FIRST SEARCH, NOT FROM delegate() (main
-    12-15). This test used to hand the worker a script with no tool calls
-    and still expect a line, which was true when the front announced the
-    task itself. Since 12-11 the front must not say the worker's line - "the
-    worker owns that line" (agent.py, milestone_echo_dropped) - and the
-    worker says it when it first searches. A worker that never searches has
-    nothing researching, so it gets no line, which is the behaviour this
-    setup now states instead of contradicting.
+    SINCE 12-16 THAT LINE IS delegate()'S ACK, in the app's own words for
+    the work, and it is the task's one progress message: the worker's first
+    search edits the line he already has instead of sending a second one.
+    Before this, a delegated ask that never searched produced no line at
+    all, and the first text he got for a research ask was his own sentence
+    with ", writing the PDF" stuck on the end.
     """
     from search_fake import install_fake_search
     app, srv = make_app(tmp_path, {"worker": [
@@ -1390,18 +1392,18 @@ def test_research_ask_shows_its_milestone_before_the_first_model_turn(tmp_path,
                                "research the 3 best free hosted llm apis",
                                origin=5)
             for _ in range(400):
-                if any("researching" in t for t in _texts(app)):
+                if _texts(app):
                     return
                 await asyncio.sleep(0.05)
-            raise AssertionError(f"no milestone: {app.tg.sent}")
+            raise AssertionError(f"no ack: {app.tg.sent}")
         finally:
             delivery.cancel()
 
     run(asyncio.wait_for(go(), timeout=60))
     srv.stop()
-    lines = [t for t in _texts(app) if t.endswith("researching")]
-    assert len(lines) == 1, app.tg.sent
-    assert _texts(app)[0].endswith("researching"), app.tg.sent
+    assert _texts(app)[0] == ("Researching that now. I'll send you the "
+                              "result when it's done."), app.tg.sent
+    assert len(_texts(app)) == 1, app.tg.sent
 
 
 def test_a_login_gated_ask_is_a_job_not_a_refusal(tmp_path):
