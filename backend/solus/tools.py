@@ -739,6 +739,19 @@ WORKER_TOOLS = [
                   "description": "Optional: a name to look up instead of the "
                                  "summary."}},
         []),
+    _fn("search_files",
+        "Find a phrase inside the files in a folder: every matching line, "
+        "with its file and line number, in one call. Case does not matter. "
+        "The answer says how many matches there were and how many it is not "
+        "showing, so a capped answer is never mistaken for the whole of it.",
+        {"query": {"type": "string",
+                   "description": "The words to look for."},
+         "path": {"type": "string",
+                  "description": "The folder, e.g. out or /sdcard/Documents."},
+         "limit": {"type": "integer",
+                   "description": "How many matching lines to show (default "
+                                  "40). The count is always of all of them."}},
+        ["query"]),
     _fn("list_files", "List files in the data directory, or a /sdcard "
         "folder (e.g. /sdcard/Download) when all-files access is on: each "
         "line has size and modified time, so oldest/newest/largest can be "
@@ -1143,7 +1156,7 @@ TOOLSETS = {
     "files": {"read_file", "read_document", "read_receipt",
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
-              "list_files", "project_map",
+              "list_files", "search_files", "project_map",
               "pdf", "image_generate", "restore_file", "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
@@ -3865,6 +3878,34 @@ def _list_shared(base: str) -> str:
         rows.append(f"{e.name} ({kind}, modified {when})")
     head = f"{len(rows)} entries in {base}"
     return head + "\n" + "\n".join(rows[:300]) if rows else "empty"
+
+
+def _search_files(args, ctx, app):
+    """Find a phrase inside the files in a folder, in one call (12-16).
+
+    The reply carries the file, the line number and the matching line, plus
+    the count of what it is not showing. A list of paths would only make him
+    ask again.
+    """
+    from . import filefind as _ff
+    q = str(args.get("query") or "").strip()
+    if not q:
+        return "error: say what to look for"
+    want = str(args.get("path") or "").strip()
+    base = read_path(ctx, want or "out")
+    deny = _scratch_guard(ctx, base)
+    if deny:
+        return deny
+    if not os.path.isdir(base):
+        return "no such directory"
+    try:
+        limit = int(args.get("limit") or 40)
+    except (TypeError, ValueError):
+        limit = 40
+    got = _ff.search(base, q, limit=max(1, min(limit, 200)),
+                     show_path=ctx.data_path("."))
+    where = want or "out"
+    return _ff.render(got, where)
 
 
 def _project_map(args, ctx, app):
@@ -10139,6 +10180,7 @@ _IMPLS = {
     "receipt_currency": _receipt_currency,
     "write_file": _write_file,
     "list_files": _list_files,
+    "search_files": _search_files,
     "project_map": _project_map,
     "web_search": _web_search,
     "web_fetch": _web_fetch,
