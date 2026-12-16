@@ -3266,6 +3266,18 @@ class Store:
                     "ORDER BY id DESC LIMIT ?",
                     [f"%{w}%" for w in words] + [limit],
                 ).fetchall()
+            if explain is not None and rows:
+                # HOW MANY THERE ARE, not just how many fit: the answer says
+                # what it left out, and a number it cannot stand behind is
+                # worse than no number
+                try:
+                    explain["total_matched"] = self.db.execute(
+                        "SELECT count(*) FROM vault_fts f JOIN memory m ON "
+                        "m.id=CAST(f.ref AS INTEGER) WHERE "
+                        "vault_fts MATCH ? AND f.source='memory' AND "
+                        "m.superseded_by IS NULL", (fts_q,)).fetchone()[0]
+                except sqlite3.OperationalError:
+                    pass
         if not rows and words:
             # lexical bridge (parity K1): retry over the words facts are
             # usually told in - 'eat' also queries dinner/restaurant/...
@@ -3438,17 +3450,33 @@ class Store:
                     out.append(h)
         return out
 
+    # A BOUNDED ANSWER: eight lines, then one that says what is left and how
+    # to get it. An unbounded recall is how a context window gets eaten, and
+    # a silently shortened one leaves him unable to tell what he is missing.
+    RECALL_LINES = 8
+
     def recall_answer(self, query: str, limit: int | None = None,
                       now: float | None = None) -> list:
         """What the answer is given for this question: the facts, or one
         plain line when there are none, or the nearest fact as a question
         when that is all there is. This is the surface the reply reads from;
         recall() stays the rows for everything that wants rows."""
+        cap = limit or self.RECALL_LINES
         ex: dict = {}
-        lines = self.recall(query, limit=limit, now=now, explain=ex)
+        # one more than the cap, so "there is more" is a fact and not a guess
+        lines = self.recall(query, limit=cap + 1, now=now, explain=ex)
         if ex.get("question"):
             return [ex["question"]]
-        return lines or [self.NOTHING]
+        if not lines:
+            return [self.NOTHING]
+        if len(lines) <= cap:
+            return lines
+        total = ex.get("total_matched")
+        left = (int(total) - cap) if isinstance(total, int) and total > cap \
+            else len(lines) - cap
+        return lines[:cap] + [
+            f"and {left} more about this - ask me to show the rest and I "
+            f"will list them"]
 
     def recall_why(self, query: str, limit: int | None = None,
                    now: float | None = None) -> dict:
