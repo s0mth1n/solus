@@ -169,6 +169,19 @@ def test_every_send_goes_through_the_funnel():
                 continue
             offenders.append((fn.name, node.lineno, f.attr))
     assert offenders == [], offenders
+    # and the three that used to skip it call the funnel by name, so a revert
+    # to a bare self.tg.send is caught here as well as by the scan above
+    # (main 12-16)
+    per_fn = {}
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Call) and isinstance(
+                        node.func, ast.Attribute) and \
+                        node.func.attr == "_say":
+                    per_fn.setdefault(fn.name, True)
+    for name in ("_say_boot_backup", "_say_boot_disk", "_worker"):
+        assert per_fn.get(name), name
     # and every caption funnel goes through the one caption guard
     assert src.count("self._caption(caption, guard_key)") == 3, \
         src.count("self._caption(caption, guard_key)")
