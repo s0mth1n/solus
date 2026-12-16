@@ -303,6 +303,20 @@ class _ReasoningBatch:
 REPEAT_HARD_BREAK = 3     # identical tool call count that forces a final report
 _TIMEOUT_GRACE = 120   # seconds past the time cap for the forced final report
 CHAT_SESSION = "chat"
+
+
+def _ledger_chat(item: dict) -> str:
+    """Which chat a message came from, for the turn ledger: the Telegram
+    chat it was sent in, the app, or the one continuous chat."""
+    try:
+        if item.get("source") == "app":
+            return "app"
+        cid = item.get("chat_id")
+        if cid not in (None, ""):
+            return f"tg:{cid}"
+    except Exception:       # noqa: BLE001 - a ledger key never blocks a turn
+        pass
+    return CHAT_SESSION
 ROLL_EVERY = 30          # new messages past the window before a re-summary
 SUMMARY_CAP = 2500       # chars of running summary kept in every prompt
 
@@ -3847,6 +3861,41 @@ class Solus:
                 self.store.kv_set(f"loop_stuck:{_name}", "")
         except Exception:       # noqa: BLE001
             pass
+        # TURNS A RESTART CUT IN HALF (main 12-16). An answered one is closed
+        # and never answered again; an unfinished one is named to him in one
+        # line, so he is never left believing it is still being handled.
+        cut = []
+        try:
+            for row in self.store.turns_open():
+                if row["stage"] == "sending":
+                    # caught mid-send: the reply may well have arrived, so it
+                    # is closed quietly rather than reported as unfinished
+                    self.store.turn_close(row["id"], "answered")
+                    self.trace("turn_closed_sending", id=row["id"])
+                    continue
+                cut.append((row["text"] or "").strip())
+                self.store.turn_close(row["id"], "interrupted")
+                self.trace("turn_interrupted", id=row["id"],
+                           text=(row["text"] or "")[:60])
+        except Exception as e:          # noqa: BLE001 - never block boot
+            self.trace("turn_recovery_failed", err=str(e)[:120])
+        if cut:
+            try:
+                self.store.kv_set("boot_pending_texts", json.dumps({
+                    "ts": time.time(),
+                    "texts": [re.sub(r"\s+", " ", t.lower())
+                              for t in cut if len(t) >= 12]}))
+            except Exception:           # noqa: BLE001
+                pass
+            for m in cut[:3]:
+                line = (f'I restarted while I was working on "{_clip(m, 80)}".'
+                        " It did not finish. Say retry and I'll run it again.")
+                try:
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                except Exception:       # noqa: BLE001
+                    pass
+                await self._say(line)
+            self.trace("turn_interrupted_notice", n=len(cut))
         # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
         # registry says "running" and the process is gone, so it is marked
         # rather than claimed - nothing is left unaccounted for, and no row
@@ -12456,6 +12505,23 @@ class Solus:
             await self._callback(item)
             return
         text = (item.get("text") or "").strip()
+        self._turn_row = None
+        if text:
+            # HIS ASK IS WRITTEN DOWN BEFORE ANY WORK ON IT (main 12-16): a
+            # restart mid-turn then has a row to finish or to report, instead
+            # of a message that vanished while he thought it was handled.
+            try:
+                if self.store.turn_seen_answered(
+                        _ledger_chat(item), item.get("message_id")):
+                    # a replayed message that was already answered is never
+                    # answered twice
+                    self.trace("turn_replay_skipped",
+                               mid=item.get("message_id"))
+                    return
+                self._turn_row = self.store.turn_begin(
+                    _ledger_chat(item), text, item.get("message_id"))
+            except Exception as e:      # noqa: BLE001 - never block the turn
+                self.trace("turn_ledger_failed", err=str(e)[:120])
         atts = item.get("app_attachments") or []
         if (text and item.get("source") != "app" and not item.get("edited")
                 and getattr(self, "appapi", None) is not None):
@@ -20260,9 +20326,31 @@ class Solus:
             if _g:
                 # the group this turn came from, never his DM
                 kw["chat_id"] = _g.get("chat_id")
+        # A SEND IS A WINDOW, NOT AN INSTANT (main 12-16). The row is marked
+        # 'sending' before the transport is called and put back to 'running'
+        # if it refuses, so the two failures stay distinct: a reply that did
+        # not go out leaves an open turn the boot sweep reports, and a process
+        # that dies mid-send leaves a row the sweep closes quietly rather than
+        # telling him a turn did not finish when its reply may well have
+        # arrived. Inferring it from the messages table could not tell a
+        # reply from an acknowledgement written in the same turn.
+        _row = getattr(self, "_turn_row", None)
+        if _row:
+            try:
+                self.store.turn_close(_row, "sending")
+            except Exception as e:      # noqa: BLE001 - never lose the reply
+                self.trace("turn_sending_mark_failed", err=str(e)[:120])
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
         if _went and _record:
             self._record_said(text, card=bool(kw.get("buttons")))
+        try:
+            if _row:
+                self.store.turn_close(
+                    _row, "answered" if _went else "running")
+                if _went:
+                    self._turn_row = None
+        except Exception as e:          # noqa: BLE001 - never lose the reply
+            self.trace("turn_close_failed", err=str(e)[:120])
         return _went
 
     def _record_said(self, text, card: bool = False) -> None:
