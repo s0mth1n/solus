@@ -29,6 +29,7 @@ from . import (docread, lookup, memfiles, prompts, reacts, risk,
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
                   VisionUnavailable, _ContextTooLong, is_void_text)
+from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
 from .store import strip_imperative as _store_strip_imperative
@@ -911,13 +912,24 @@ class Solus:
         self._loop = asyncio.get_running_loop()
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
-        loops = [self._alive_loop(), self._poll_supervisor(),
-                 self._delivery_loop(), self._schedule_loop(),
-                 self._watch_loop(), self._jobs_loop(),
-                 self._loop_heartbeat_loop(), self._turn_reaper_loop(),
-                 self._silence_loop()]
-        if self.cfg.heartbeat_minutes > 0:
-            loops.append(self._heartbeat_loop())
+        # EVERY LOOP COMES FROM THE REGISTRY (main 12-16): one list, one
+        # supervisor, one place that knows what each loop does and how long
+        # it may be quiet. A loop nobody registered fails the build.
+        _fns = {"alive": self._alive_loop,
+                "delivery": self._delivery_loop,
+                "schedule": self._schedule_loop,
+                "watch": self._watch_loop,
+                "jobs": self._jobs_loop,
+                "loop_heartbeat": self._loop_heartbeat_loop,
+                "turn_reaper": self._turn_reaper_loop,
+                "silence": self._silence_loop,
+                "heartbeat": self._heartbeat_loop}
+        loops = [self._loop_supervisor(name, _fns[name])
+                 for name, spec in loopsmod.LOOPS.items()
+                 if spec.get("wrapped") and name in _fns
+                 and (name != "heartbeat" or self.cfg.heartbeat_minutes > 0)]
+        loops.append(self._poll_supervisor())
+        loops.append(self._loop_stall_watch())
         if self.appapi is not None:
             loops.append(self.appapi.serve())
         if getattr(self, "gateway", None) is not None:
@@ -1129,6 +1141,7 @@ class Solus:
         delivers (a boot sweep, a dead worker), and the app is the only
         thing that can still answer for it."""
         while not self._stopping:
+            self._beat("silence")
             await asyncio.sleep(20)
             try:
                 await self._delivery_sweep()
@@ -1144,6 +1157,7 @@ class Solus:
         """A cheap pulse so the next boot can tell a kill from a clean
         stop and say how long the gap was."""
         while not self._stopping:
+            self._beat("alive")
             try:
                 self.store.kv_set("alive_ts", str(time.time()))
             except Exception:
@@ -2576,6 +2590,7 @@ class Solus:
         for job in self.store.jobs_all():   # a crash leaves no live runner
             self.store.kv_set(f"job_inflight:{job['name']}", "")
         while True:
+            self._beat("jobs")
             await asyncio.sleep(max(5, getattr(self.cfg, "jobs_poll_s", 60)))
             try:        # a start that raced the loop's exit is picked up here
                 if self.store.db.execute(
@@ -3034,6 +3049,7 @@ class Solus:
                 continue                # the client was swapped: poll anew
             items = self._poll_task.result()
             self.__dict__["_poll_last_ok"] = time.time()
+            self._beat("poll")
             if self.store.kv_get("poll_down"):
                 # it came back: said once, and the flag cleared so a later
                 # death is news again
@@ -3107,6 +3123,112 @@ class Solus:
                         "restarting it; everything else keeps running.")
                 self.trace("poll_retry_in", n=fails, seconds=int(wait))
                 await asyncio.sleep(wait)
+
+    #: how many deaths in a row before a loop is left down
+    LOOP_MAX_FAILS = 5
+    #: the wait before each restart, in seconds
+    LOOP_BACKOFF = (5, 15, 45, 120, 300)
+
+    def _beat(self, name: str) -> None:
+        """This loop is still turning, and if it was reported down or
+        stuck, say once that it is back (main 12-16)."""
+        loopsmod.beat(self, name)
+        try:
+            if self.store.kv_get(f"loop_down:{name}"):
+                self.store.kv_set(f"loop_down:{name}", "")
+                label = loopsmod.LOOPS.get(name, {}).get("label", name)
+                self.trace("loop_back", loop=name)
+                self._say_soon(label[0].upper() + label[1:] + " is back.")
+            if self.store.kv_get(f"loop_stuck:{name}"):
+                self.store.kv_set(f"loop_stuck:{name}", "")
+                label = loopsmod.LOOPS.get(name, {}).get("label", name)
+                self.trace("loop_unstuck", loop=name)
+                self._say_soon(label[0].upper() + label[1:]
+                               + " is moving again.")
+        except Exception as e:  # noqa: BLE001 - a notice never breaks a loop
+            self.trace("loop_beat_notice_failed", loop=name,
+                       err=type(e).__name__)
+
+    def _say_soon(self, line: str) -> None:
+        """Say a line from a place that cannot await (a heartbeat)."""
+        try:
+            asyncio.get_running_loop().create_task(self._poll_say(line))
+        except RuntimeError:            # no loop running: nothing to say to
+            self.trace("loop_notice_no_loop")
+
+    async def _loop_supervisor(self, name: str, fn) -> None:
+        """One background loop, restarted when it dies, with the same plain
+        line the poller gets and the same give-up.
+
+        A stop he asked for (the app is shutting down) is not a failure and
+        says nothing (main 12-16)."""
+        spec = loopsmod.LOOPS.get(name, {})
+        label = spec.get("label", name)
+        fails = 0
+        while not self._stopping:
+            started = time.time()
+            try:
+                await fn()
+                if self._stopping:
+                    return              # a stop he asked for: not a failure
+                # it returned on its own while the app is still running
+                await self._poll_say(
+                    (label[0].upper() + label[1:]) + " stopped on its own "
+                    "(" + (spec.get("does") or "that loop") + "). I am "
+                    "restarting it; everything else keeps running.")
+                self.trace("loop_returned", loop=name)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:      # noqa: BLE001 - a death is a result
+                healthy = (loopsmod.beats(self).get(name, 0) - started) > 60
+                fails = 1 if healthy else fails + 1
+                err = f"{type(e).__name__}: {e}"[:160]
+                self.trace("loop_died", loop=name, n=fails, err=err)
+                self.store.kv_set(f"loop_fails:{name}", str(fails))
+                if fails >= self.LOOP_MAX_FAILS:
+                    self.store.kv_set(f"loop_down:{name}", err)
+                    await self._poll_say(
+                        (label[0].upper() + label[1:]) + " has died " +
+                        str(fails) + " times in a row (" + err + "), so I "
+                        "have stopped restarting it. It " +
+                        (spec.get("does") or "that work") + "; check the "
+                        "log for " + name + " and restart me.")
+                    return
+                if fails == 1:
+                    self.store.kv_set(f"loop_down:{name}", err)
+                    await self._poll_say(
+                        (label[0].upper() + label[1:]) + " stopped (" + err +
+                        "). I am restarting it; everything else keeps "
+                        "running.")
+                wait = self.LOOP_BACKOFF[min(fails,
+                                             len(self.LOOP_BACKOFF)) - 1]
+                await asyncio.sleep(wait)
+                continue
+            await asyncio.sleep(1)
+            fails = 0
+
+    async def _loop_stall_watch(self) -> None:
+        """A loop that is alive but doing nothing is as bad as a dead one:
+        it says the same kind of line, once, and says it is moving again
+        when it does (main 12-16)."""
+        while not self._stopping:
+            await asyncio.sleep(30)
+            try:
+                for row in loopsmod.stuck(self):
+                    key = f"loop_stuck:{row['name']}"
+                    if self.store.kv_get(key):
+                        continue
+                    self.store.kv_set(key, "1")
+                    self.trace("loop_stuck", loop=row["name"],
+                               age=row["age_s"])
+                    await self._poll_say(
+                        (row["label"][0].upper() + row["label"][1:]) +
+                        " is still running but has done nothing for " +
+                        str(row["age_s"] // 60 or 1) + " minutes (it " +
+                        row["does"] + "). Everything else keeps running; "
+                        "if it stays quiet, restart me.")
+            except Exception as e:  # noqa: BLE001
+                self.trace("loop_stall_watch_error", err=type(e).__name__)
 
     async def _poll_say(self, line: str) -> None:
         """One line about the poller itself, said once and recorded."""
@@ -3380,6 +3502,7 @@ class Solus:
         watchdog thread. Its only job is to prove the loop is still
         scheduling."""
         while not self._stopping:
+            self._beat("loop_heartbeat")
             self._loop_hb = time.monotonic()
             await asyncio.sleep(1)
 
@@ -3475,6 +3598,7 @@ class Solus:
         progress past cap + grace is dropped here, with a trace, and the
         lock is freed so later turns are not stuck behind a corpse."""
         while not self._stopping:
+            self._beat("turn_reaper")
             await asyncio.sleep(15)
             try:
                 started = getattr(self, "_turn_started", None)
@@ -3516,6 +3640,7 @@ class Solus:
         due, then sleeps until the nearest next_run_at (30s cap so a job
         added mid-sleep is still noticed quickly)."""
         while not self._stopping:
+            self._beat("schedule")
             wait = 30.0
             try:
                 now = time.time()
@@ -3706,6 +3831,7 @@ class Solus:
         """URL watches (idea: OpenFuse Goals & Tracking): rule-based checks,
         no model calls; dedup alerts, failure backoff, one-shot contains."""
         while not self._stopping:
+            self._beat("watch")
             if not self.paused:
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
@@ -3886,6 +4012,7 @@ class Solus:
         when there is something worth saying."""
         await asyncio.sleep(self.cfg.heartbeat_minutes * 60)
         while not self._stopping:
+            self._beat("heartbeat")
             try:
                 if not self.paused:
                     await self.heartbeat.tick()
@@ -4381,6 +4508,7 @@ class Solus:
 
     async def _delivery_loop_inner(self) -> None:
         while not self._stopping:
+            self._beat("delivery")
             res = await self.results.get()
             # the get side is traced as well as the put: a put with no get
             # and a get with no put look the same in a log that has only
