@@ -8983,19 +8983,31 @@ class Solus:
                         "a smaller version.", reply_to=reply_to)
                     continue
                 _all_sent = True
+                _went = 0
                 for part, part_name in parts:
                     try:
                         await self._send_document(part, part_name)
                         sent.append(part)
+                        _went += 1
                     except Exception as e:  # noqa: BLE001
                         _all_sent = False
                         self.trace("attach_error", error=str(e)[:200])
                         await self._say(_attach_failed_line(part_name, e),
                                         reply_to=reply_to)
-                await self._say(
-                    f"Sent in {len(parts)} parts: join them with "
-                    f"`cat {name}.part* > {name}` (in order).",
-                    reply_to=reply_to)
+                if _all_sent:
+                    await self._say(
+                        f"Sent in {len(parts)} parts: join them with "
+                        f"`cat {name}.part* > {name}` (in order).",
+                        reply_to=reply_to)
+                else:
+                    # ONLY WHAT WENT OUT IS COUNTED (main 12-17). The sentence
+                    # said "Sent in 2 parts" after one part had failed: the
+                    # number was parts made, not parts sent, and the join line
+                    # it handed him would have built a truncated file.
+                    await self._say(
+                        f"{_went} of {len(parts)} parts went out, so {name} "
+                        "is not on your side yet. Ask me again and I'll send "
+                        "the missing part.", reply_to=reply_to)
                 if _all_sent:
                     # THE PARTS ARE SCRATCH, NOT A SECOND COPY (12-16). They
                     # exist to get the file through the channel and the
