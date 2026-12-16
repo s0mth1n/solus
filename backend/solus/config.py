@@ -188,6 +188,9 @@ class Config:
     net_deny: list = None        # domain deny list (wins over allow)
     app_port: int = 8787
     approval_mode: str = "smart"   # smart | manual | off (solus/risk.py)
+    public_base_url: str = ""     # https origin a one-time consent link is
+                                  # built on; empty = in-chat answers only
+    consent_ttl_minutes: int = 15  # how long an unanswered gate stays open
     browser_enabled: bool = False
     browser_backend: str = "auto"      # auto | app | cdp
     browser_bridge: str = ""           # host:port of the app WebView
@@ -464,6 +467,8 @@ def load(path: str) -> Config:
         app_port=int(raw.get("services", {}).get("app_port", 8787)),
         approval_mode=(raw.get("approval_mode") if raw.get("approval_mode")
                        in ("smart", "manual", "off") else "smart"),
+        public_base_url=str(raw.get("public_base_url", "") or "").rstrip("/"),
+        consent_ttl_minutes=int(raw.get("consent_ttl_minutes", 15) or 15),
         mcp_config=str(raw.get("services", {}).get("mcp_config", "")),
         browser_enabled=bool(raw.get("services", {}).get("browser", False)),
         browser_bridge=str(raw.get("services", {}).get(

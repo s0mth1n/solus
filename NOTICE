@@ -37,3 +37,10 @@ nanobot/agent/tools/sandbox_check.py), MIT License, Copyright (c) 2025-present
 Xubin Ren and the nanobot contributors. The macOS seatbelt backend is not
 ported; the bind layout, config and reasons are Solus's own.
 
+
+One-time approval and secret-entry links (solus/consent.py): the design of
+the out-of-band approval plane follows zeroclaw (zeroclaw-labs/zeroclaw),
+Apache-2.0: one gate-clearing entry point, a principal derived from the
+transport that carried the answer, an append-only ledger, typed outcomes
+and a timeout that fails closed. The code is our own implementation in
+Python for SQLite and asyncio; no source is vendored.

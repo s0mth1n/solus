@@ -154,6 +154,29 @@ def forget_secret(value: str) -> None:
     _LITERALS.discard(value)
 
 
+# A model-blind secret is written as {{secret:NAME}}. It holds no value, and
+# the model has to be able to write it, so the patterns below must not eat it
+# ("secret:SHOP_PW" looks like a labelled secret to every one of them). Hold
+# placeholders aside, scrub, put them back.
+_PLACEHOLDER = re.compile(r"\{\{\s*secret:[A-Za-z0-9_.-]{1,40}\s*\}\}")
+
+
+def hold_placeholders(text: str) -> tuple:
+    held = []
+
+    def keep(m):
+        held.append(m.group(0))
+        return "\x00ph%d\x00" % (len(held) - 1)
+
+    return _PLACEHOLDER.sub(keep, text), held
+
+
+def release_placeholders(text: str, held: list) -> str:
+    for i, p in enumerate(held or []):
+        text = text.replace("\x00ph%d\x00" % i, p)
+    return text
+
+
 def redact_literals(text: str) -> str:
     """Egress scrub for owner-facing chat (S8): exact registered secrets
     and private-key blocks only. The prose patterns stay off this path so
@@ -169,6 +192,7 @@ def redact_literals(text: str) -> str:
 def redact(text: str) -> str:
     if not text:
         return text
+    text, _held = hold_placeholders(text)
     for lit in sorted(_LITERALS, key=len, reverse=True):
         if lit in text:
             text = text.replace(lit, "[redacted]")
@@ -181,7 +205,7 @@ def redact(text: str) -> str:
         return "[redacted]"
     for p in _PATTERNS:
         text = p.sub(_sub, text)
-    return text
+    return release_placeholders(text, _held)
 
 
 # key-shaped credentials only: what a paste of a real key looks like.

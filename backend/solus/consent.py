@@ -1,0 +1,597 @@
+"""Out-of-band consent: one-time approval and secret-entry links.
+
+Ported from the SOP approval plane of zeroclaw (zeroclaw-labs/zeroclaw,
+Apache-2.0), read at module level and rewritten for Solus's SQLite and
+asyncio world; no source vendored. The four parts taken from it:
+
+  * ONE gate-clearing entry point. A decision reaches a gate through
+    `resolve` and nowhere else, whatever channel carried it (a Telegram
+    button, a command, the app, a link page).
+  * A PRINCIPAL DERIVED FROM THE TRANSPORT, never from the request body,
+    recorded with every decision. The agent that asked is one principal,
+    and it cannot clear its own gate: a risky action is never approved by
+    the thing that wants to run it.
+  * AN APPEND-ONLY LEDGER: requested, approved, denied, timed_out, used,
+    refused. What the owner decided, who they were, and when.
+  * A FAIL-CLOSED TIMEOUT. An unanswered gate expires and the action does
+    not run; there is no path where silence becomes a yes.
+
+On top of that sits the piece Solus was missing for the owner's 8 Dec
+direction ("secret storage and vault-style links"): a gate whose answer is
+a VALUE rather than a yes. The model can only ask for a secret by name;
+the owner types it on a one-time page; the value goes straight into
+solus/secrets.py and never touches a prompt, a tool result, a log or an
+error body.
+
+data/consent.db (mode 0600) holds gates and the ledger. Only the sha256 of
+a link token is stored, so a copy of the database cannot be turned back
+into working links. Values are never stored here at all: a secret gate
+keeps the NAME and the hosts, nothing else.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import time
+import secrets as _rand
+
+from . import secrets as _vault
+
+SOURCES = ("agent", "telegram_button", "telegram_command", "app", "link",
+           "system")
+KINDS = ("approve", "secret")
+
+OPEN = "open"
+APPROVED = "approved"
+DENIED = "denied"
+EXPIRED = "expired"
+USED = "used"
+
+DEFAULT_TTL = 900          # 15 minutes: long enough to answer, short
+MAX_TTL = 86400            # enough that a forgotten link stops working
+MAX_SUMMARY = 700
+
+_NAME_OK = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS gates (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    card TEXT NOT NULL DEFAULT '',
+    digest TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    risk TEXT NOT NULL DEFAULT 'high',
+    secret_name TEXT NOT NULL DEFAULT '',
+    hosts TEXT NOT NULL DEFAULT '[]',
+    state TEXT NOT NULL,
+    choice TEXT NOT NULL DEFAULT '',
+    principal TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    decided_at REAL
+);
+CREATE TABLE IF NOT EXISTS ledger (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    gate_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    principal TEXT NOT NULL DEFAULT '',
+    decision TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gates_state ON gates(state, expires_at);
+CREATE INDEX IF NOT EXISTS ledger_gate ON ledger(gate_id);
+"""
+
+_path = ""
+_base = ""
+_ttl = DEFAULT_TTL
+_ready = False
+
+
+class ConsentError(ValueError):
+    """A refused consent operation, with a plain reason safe to show."""
+
+
+class Principal:
+    """Who answered, and through which transport.
+
+    Built only by the code that terminates that transport: a Telegram
+    button handler constructs `telegram_button`, the link page constructs
+    `link`, the timeout tick constructs `system`. Nothing reads a principal
+    out of a request body, so a caller cannot claim to be the owner."""
+
+    __slots__ = ("source", "identity", "channel")
+
+    def __init__(self, source: str, identity: str = "", channel: str = ""):
+        if source not in SOURCES:
+            raise ConsentError(f"unknown principal source {source!r}")
+        self.source = source
+        self.identity = str(identity or "")[:120]
+        self.channel = str(channel or "")[:60]
+
+    # -- the transports Solus actually has -------------------------------
+    @classmethod
+    def agent(cls, name: str = "") -> "Principal":
+        return cls("agent", name, name or "agent")
+
+    @classmethod
+    def telegram_button(cls, user: str = "") -> "Principal":
+        return cls("telegram_button", user, "telegram")
+
+    @classmethod
+    def telegram_command(cls, user: str = "") -> "Principal":
+        return cls("telegram_command", user, "telegram")
+
+    @classmethod
+    def app(cls, client: str = "") -> "Principal":
+        return cls("app", client, "app")
+
+    @classmethod
+    def link(cls) -> "Principal":
+        # the token IS the credential: the page holds no user identity and
+        # must not pretend to one
+        return cls("link", "", "link")
+
+    @classmethod
+    def system(cls) -> "Principal":
+        return cls("system", "", "system")
+
+    def label(self) -> str:
+        return self.identity or self.source
+
+    def is_out_of_band(self) -> bool:
+        """True when the answer came from something other than the agent
+        that asked. Only these principals can clear a gate."""
+        return self.source != "agent"
+
+    def as_dict(self) -> dict:
+        return {"source": self.source, "identity": self.identity,
+                "channel": self.channel}
+
+    def __repr__(self) -> str:                    # pragma: no cover - debug
+        return f"Principal({self.source}:{self.label()})"
+
+
+def configure(data_dir: str, base_url: str = "", ttl: int = DEFAULT_TTL
+              ) -> None:
+    """Point the store at a data dir. base_url is the public origin a link
+    is built on ("" means no link is offered, only in-chat answers)."""
+    global _path, _base, _ttl, _ready
+    _path = os.path.join(data_dir, "consent.db")
+    _base = str(base_url or "").rstrip("/")
+    try:
+        _ttl = max(60, min(MAX_TTL, int(ttl or DEFAULT_TTL)))
+    except (TypeError, ValueError):
+        _ttl = DEFAULT_TTL
+    _ready = False
+
+
+def configured() -> bool:
+    return bool(_path)
+
+
+def base_url() -> str:
+    return _base
+
+
+# ---- storage ----------------------------------------------------------
+
+def _connect() -> sqlite3.Connection:
+    global _ready
+    if not _path:
+        raise ConsentError("consent is not configured")
+    fresh = not os.path.exists(_path)
+    conn = sqlite3.connect(_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    if fresh:
+        try:
+            os.chmod(_path, 0o600)
+        except OSError:
+            pass
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=FULL")
+    if not _ready:
+        conn.executescript(_SCHEMA)
+        _ready = True
+    return conn
+
+
+@contextlib.contextmanager
+def _db():
+    conn = _connect()
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(str(token or "").encode()).hexdigest()
+
+
+def _clean(text) -> str:
+    """Text that goes into the database: never a stored secret value."""
+    t = " ".join(str(text or "").split())
+    try:
+        from .redact import redact
+        t = redact(t)
+    except Exception:                      # noqa: BLE001 - never lose a gate
+        pass
+    try:
+        t = _vault.scrub(t)
+    except Exception:                      # noqa: BLE001
+        pass
+    return t
+
+
+def action_digest(*parts) -> str:
+    """A stable digest of exactly what is being approved. An approval for
+    one action can never clear another."""
+    raw = json.dumps([str(p) for p in parts], ensure_ascii=False,
+                     sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _ledger(gate_id: str, kind: str, principal: Principal,
+            decision: str = "", reason: str = "", ts: float | None = None
+            ) -> None:
+    try:
+        with _db() as conn:
+            conn.execute(
+                "INSERT INTO ledger (gate_id, kind, principal, decision, "
+                "reason, ts) VALUES (?,?,?,?,?,?)",
+                (str(gate_id), str(kind),
+                 json.dumps(principal.as_dict()) if principal else "",
+                 str(decision or ""), _clean(reason)[:300],
+                 float(ts if ts is not None else time.time())))
+    except sqlite3.Error:                  # noqa: BLE001 - the gate matters
+        pass                               # more than its history row
+
+
+def _pub(row) -> dict | None:
+    """A gate as callers see it: never the token, never a token hash."""
+    if row is None:
+        return None
+    d = dict(row)
+    d.pop("token_hash", None)
+    try:
+        d["hosts"] = json.loads(d.get("hosts") or "[]")
+    except ValueError:
+        d["hosts"] = []
+    try:
+        d["principal"] = json.loads(d.get("principal") or "{}")
+    except ValueError:
+        d["principal"] = {}
+    return d
+
+
+# ---- gates ------------------------------------------------------------
+
+def link(token: str, kind: str = "approve") -> str:
+    """The one-time link for this token, or "" when no public origin is
+    configured (the card then carries only in-chat answers)."""
+    base = _base
+    if not base or not token:
+        return ""
+    return f"{base}{page_path(kind)}{token}"
+
+
+def page_path(kind: str = "approve") -> str:
+    return "/c/" if kind == "approve" else "/s/"
+
+
+def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
+              risk: str = "high", secret_name: str = "",
+              hosts: list | None = None, ttl: int | None = None) -> dict:
+    """Open a gate and return it WITH its token. The token is returned once
+    and only its hash is stored; `link()` turns it into a URL."""
+    if kind not in KINDS:
+        raise ConsentError("kind is one of " + ", ".join(KINDS))
+    try:
+        sweep()                 # tidy the ones nobody answered, cheaply
+    except sqlite3.Error:       # noqa: BLE001 - never block a new request
+        pass
+    token = _rand.token_urlsafe(32)
+    gate_id = "cg-" + _rand.token_hex(8)
+    now = time.time()
+    life = max(60, min(MAX_TTL, int(ttl or _ttl or DEFAULT_TTL)))
+    name = str(secret_name or "").strip()
+    if kind == "secret":
+        if not _NAME_OK.fullmatch(name):
+            raise ConsentError("secret names are 1-40 chars of letters, "
+                               "digits, dot, dash or underscore")
+        if not [h for h in (hosts or []) if str(h).strip()]:
+            raise ConsentError("list at least one host the secret is for")
+    hlist = [str(h).strip().lower().lstrip("*.") for h in (hosts or [])
+             if str(h).strip()]
+    with _db() as conn:
+        conn.execute(
+            "INSERT INTO gates (id, token_hash, kind, card, digest, summary,"
+            " risk, secret_name, hosts, state, created_at, expires_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (gate_id, _hash(token), kind, str(card or ""), str(digest or ""),
+             _clean(summary)[:MAX_SUMMARY], str(risk or "high"), name,
+             json.dumps(hlist), OPEN, now, now + life))
+    _ledger(gate_id, "requested", Principal.system())
+    return {"id": gate_id, "token": token, "kind": kind,
+            "summary": _clean(summary)[:MAX_SUMMARY], "card": str(card or ""),
+            "digest": str(digest or ""), "secret_name": name, "hosts": hlist,
+            "created_at": now, "expires_at": now + life,
+            "link": link(token, kind)}
+
+
+def _by_id(gate_id: str):
+    if not gate_id:
+        return None
+    with _db() as conn:
+        return conn.execute("SELECT * FROM gates WHERE id=?",
+                            (str(gate_id),)).fetchone()
+
+
+def _by_token(token: str):
+    if not token or not isinstance(token, str) or len(token) > 200:
+        return None
+    with _db() as conn:
+        return conn.execute("SELECT * FROM gates WHERE token_hash=?",
+                            (_hash(token),)).fetchone()
+
+
+def state(gate_id: str) -> str:
+    row = _by_id(gate_id)
+    return str(row["state"]) if row else ""
+
+
+def get(gate_id: str) -> dict | None:
+    return _pub(_by_id(gate_id))
+
+
+def by_token(token: str) -> dict | None:
+    """The gate a link token names, for the page that renders it."""
+    row = _by_token(token)
+    if row is None:
+        return None
+    if row["state"] == OPEN and float(row["expires_at"]) <= time.time():
+        _expire(row)
+        row = _by_id(str(row["id"]))
+    return _pub(row)
+
+
+def _expire(row, now: float | None = None) -> bool:
+    """Fail closed: an unanswered gate becomes expired, never approved."""
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE gates SET state=?, decided_at=? WHERE id=? AND state=?",
+            (EXPIRED, float(now if now is not None else time.time()),
+             str(row["id"]), OPEN))
+        done = cur.rowcount == 1
+    if done:
+        _ledger(str(row["id"]), "timed_out", Principal.system())
+    return done
+
+
+def sweep(now: float | None = None) -> int:
+    """Expire every gate whose time ran out. The timeout tick calls this;
+    a gate nobody answered is a gate nobody approved."""
+    now = float(now if now is not None else time.time())
+    try:
+        with _db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM gates WHERE state=? AND expires_at<=?",
+                (OPEN, now)).fetchall()
+    except sqlite3.Error:                  # noqa: BLE001
+        return 0
+    return sum(1 for r in rows if _expire(r, now))
+
+
+def resolve(token: str, decision, principal: Principal, *,
+            reason: str = "", choice: str = "once") -> dict:
+    """THE one gate-clearing entry point.
+
+    Returns {"outcome", "gate"}: approved | denied | already_answered |
+    expired | unknown | wrong_kind | self_approval_refused."""
+    if not isinstance(principal, Principal):
+        raise ConsentError("a principal is required")
+    row = _by_token(token)
+    if row is None:
+        return {"outcome": "unknown", "gate": None}
+    if principal.source == "agent":
+        # the thing that wants to act cannot approve itself
+        _ledger(str(row["id"]), "refused", principal, "self_approval")
+        return {"outcome": "self_approval_refused", "gate": _pub(row)}
+    if row["kind"] != "approve":
+        return {"outcome": "wrong_kind", "gate": _pub(row)}
+    now = time.time()
+    yes = decision is True or str(decision).lower() in ("approve", "yes",
+                                                        "true", "1")
+    want = APPROVED if yes else DENIED
+    if choice not in ("once", "session", "always"):
+        choice = "once" if yes else "deny"
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE gates SET state=?, choice=?, principal=?, reason=?, "
+            "decided_at=? WHERE id=? AND state=? AND expires_at>?",
+            (want, choice if yes else "deny",
+             json.dumps(principal.as_dict()), _clean(reason)[:300], now,
+             str(row["id"]), OPEN, now))
+        changed = cur.rowcount == 1
+    if changed:
+        _ledger(str(row["id"]), want, principal,
+                "approve" if yes else "deny", reason)
+        return {"outcome": want, "gate": get(str(row["id"]))}
+    cur = _by_id(str(row["id"]))
+    st = str(cur["state"]) if cur is not None else ""
+    if cur is not None and st == OPEN:
+        _expire(cur, now)
+        st = EXPIRED
+    return {"outcome": "expired" if st == EXPIRED else "already_answered",
+            "gate": _pub(cur)}
+
+
+def record_channel_decision(card_id: str, granted: bool, choice: str = "",
+                            principal: Principal | None = None,
+                            reason: str = "") -> str:
+    """Note a decision the owner already made through a channel that has
+    its own answer path (a Telegram button, /approve, the app), so the
+    ledger holds every gate answer in one place.
+
+    Idempotent: a gate that was already decided - by the link page, or by
+    another channel a moment earlier - is left alone and no second ledger
+    row is written. That is what keeps one tap from being counted twice
+    when a button and a link race."""
+    if not card_id:
+        return ""
+    try:
+        with _db() as conn:
+            row = conn.execute("SELECT * FROM gates WHERE card=? "
+                               "ORDER BY created_at DESC LIMIT 1",
+                               (str(card_id),)).fetchone()
+    except sqlite3.Error:                  # noqa: BLE001
+        return ""
+    if row is None:
+        return ""
+    if row["state"] != OPEN:
+        return str(row["state"])
+    principal = principal or Principal.system()
+    now = time.time()
+    want = APPROVED if granted else DENIED
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE gates SET state=?, choice=?, principal=?, reason=?, "
+            "decided_at=? WHERE id=? AND state=?",
+            (want, str(choice or ("once" if granted else "deny")),
+             json.dumps(principal.as_dict()), _clean(reason)[:300], now,
+             str(row["id"]), OPEN))
+        changed = cur.rowcount == 1
+    if changed:
+        _ledger(str(row["id"]), want, principal,
+                "approve" if granted else "deny", reason)
+        return want
+    return str(state(str(row["id"])))
+
+
+def consume(gate_id: str, digest: str = "") -> bool:
+    """True only when this gate was approved, for exactly this action, and
+    is used now for the first time. Single use: a second call is False."""
+    row = _by_id(gate_id)
+    if row is None or row["state"] != APPROVED:
+        return False
+    if digest and row["digest"] and not hmac.compare_digest(
+            str(row["digest"]), str(digest)):
+        _ledger(str(gate_id), "refused", Principal.system(), "wrong_action")
+        return False
+    if float(row["expires_at"] or 0) <= time.time():
+        _expire(row)
+        return False
+    with _db() as conn:
+        cur = conn.execute("UPDATE gates SET state=? WHERE id=? AND state=?",
+                           (USED, str(gate_id), APPROVED))
+        ok = cur.rowcount == 1
+    if ok:
+        _ledger(str(gate_id), "used", Principal.system())
+    return ok
+
+
+def approved(gate_id: str, digest: str = "") -> bool:
+    """Read-only check: was this exact action approved and not yet used."""
+    row = _by_id(gate_id)
+    if row is None or row["state"] != APPROVED:
+        return False
+    if digest and row["digest"] and not hmac.compare_digest(
+            str(row["digest"]), str(digest)):
+        return False
+    return float(row["expires_at"] or 0) > time.time()
+
+
+# ---- secret entry -----------------------------------------------------
+
+def open_secret_request(name: str, hosts: list, why: str = "",
+                        ttl: int | None = None) -> dict:
+    """Ask the owner for a secret by NAME. The model never sees the value:
+    the link page takes it and writes it straight into solus/secrets.py."""
+    name = str(name or "").strip()
+    if name in _vault.names():
+        raise ConsentError(f"a secret named {name} already exists")
+    for g in open_gates():
+        if g.get("kind") == "secret" and g.get("secret_name") == name:
+            raise ConsentError(
+                f"the owner already has an open link for {name}")
+    summary = f"Save the secret {name}" + (f" ({_clean(why)[:120]})"
+                                           if why else "")
+    return open_gate("secret", summary, digest=action_digest("secret", name),
+                     secret_name=name, hosts=list(hosts or []), ttl=ttl)
+
+
+def submit_secret(token: str, value, hosts: list | None = None,
+                  principal: Principal | None = None) -> dict:
+    """The page's submit. Stores the value and answers with a name only;
+    the value is never returned, logged or echoed anywhere."""
+    principal = principal or Principal.link()
+    row = _by_token(token)
+    if row is None or row["kind"] != "secret":
+        return {"outcome": "unknown"}
+    now = time.time()
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE gates SET state=?, principal=?, decided_at=? "
+            "WHERE id=? AND state=? AND expires_at>?",
+            (USED, json.dumps(principal.as_dict()), now, str(row["id"]),
+             OPEN, now))
+        ok = cur.rowcount == 1
+    if not ok:
+        cur = _by_id(str(row["id"]))
+        st = str(cur["state"]) if cur is not None else ""
+        if cur is not None and st == OPEN:
+            _expire(cur, now)
+            st = EXPIRED
+        return {"outcome": "expired" if st == EXPIRED else "already_answered",
+                "gate": _pub(cur)}
+    try:
+        hosts_list = [h for h in (hosts or [])
+                      if str(h).strip()] or json.loads(row["hosts"] or "[]")
+        _vault.save(str(row["secret_name"]), value, hosts_list)
+    except _vault.SecretError as e:
+        # the gate stays spent: a refused save must be asked for again, and
+        # the reason never carries the value
+        _ledger(str(row["id"]), "refused", principal, "bad_secret", str(e))
+        return {"outcome": "refused", "why": str(e),
+                "gate": get(str(row["id"]))}
+    except Exception:                      # noqa: BLE001 - never echo a value
+        _ledger(str(row["id"]), "refused", principal, "bad_secret")
+        return {"outcome": "refused", "why": "the value could not be saved",
+                "gate": get(str(row["id"]))}
+    _ledger(str(row["id"]), "secret_saved", principal, "saved")
+    return {"outcome": "saved", "name": str(row["secret_name"]),
+            "gate": get(str(row["id"]))}
+
+
+# ---- reading the record -----------------------------------------------
+
+def ledger(gate_id: str) -> list:
+    with _db() as conn:
+        rows = conn.execute("SELECT * FROM ledger WHERE gate_id=? "
+                            "ORDER BY seq", (str(gate_id),)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def recent(limit: int = 20) -> list:
+    with _db() as conn:
+        rows = conn.execute("SELECT * FROM ledger ORDER BY seq DESC "
+                            "LIMIT ?", (int(limit),)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def open_gates() -> list:
+    with _db() as conn:
+        rows = conn.execute("SELECT * FROM gates WHERE state=? "
+                            "ORDER BY created_at DESC LIMIT 50",
+                            (OPEN,)).fetchall()
+    return [_pub(r) for r in rows]

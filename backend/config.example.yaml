@@ -25,6 +25,12 @@ net:
 services:
   app_api: true                 # the phone app talks to Solus on loopback
 
+# One-time links the owner can open on his phone (approval + secret entry).
+# Empty means in-chat answers only. Set it to the https origin that reaches
+# this box (a reverse proxy in front of app_port).
+public_base_url: ""
+consent_ttl_minutes: 15         # how long an unanswered link stays open
+
 # Provider chain, tried in order. On 429 a provider cools down and the next
 # one takes the turn. Any OpenAI-compatible /chat/completions endpoint works.
 # rpm/tpm/rpd/tpd enforce a budget YOU set locally. rpm 0 means unknown: the

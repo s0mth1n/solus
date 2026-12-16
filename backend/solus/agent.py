@@ -531,6 +531,11 @@ class Solus:
         netpolicy.configure(getattr(cfg, "net_allow", None),
                             getattr(cfg, "net_deny", None))
         _secrets.configure(cfg.data_dir)
+        from . import consent as _consent
+        _consent.configure(cfg.data_dir,
+                           getattr(cfg, "public_base_url", "") or "",
+                           int(getattr(cfg, "consent_ttl_minutes", 15)
+                               or 15) * 60)
         from . import visible as _vis
         _vis.set_data_dir(cfg.data_dir)
         self.store = store
@@ -2133,6 +2138,7 @@ class Solus:
                 self.store.approval_answer(f"ap-{tid}", True, "once")
             self.trace("approval", task=tid, granted=yes, via="app-store",
                        choice=choice)
+            self._consent_note(f"ap-{tid}", yes, choice, "app")
             return {"choice": choice}
         if pend.get("answered"):
             return "answered"       # first answer is final (API: 409)
@@ -2164,6 +2170,7 @@ class Solus:
             pass
         self.trace("approval", task=tid, granted=yes, via="app",
                    choice=choice)
+        self._consent_note(f"ap-{tid}", yes, choice, "app")
         pend["event"].set()
         return {"choice": choice}
 
@@ -2172,6 +2179,51 @@ class Solus:
         if getattr(self, "_session_keys", None) is None:
             self._session_keys = set()
         return self._session_keys
+
+    def _consent_note(self, card_id: str, granted: bool, choice: str,
+                      source: str, user: str = "") -> None:
+        """Record an answer that came through a channel with its own path (a
+        Telegram button, /approve, the app), so the consent ledger holds
+        every gate answer in one place and a link tap racing a button tap
+        cannot both count. Idempotent by design: the first answer wins."""
+        try:
+            from . import consent as _cns
+            if not _cns.configured():
+                return
+            who = (_cns.Principal.telegram_button(user) if source == "telegram"
+                   else _cns.Principal.app(user))
+            _cns.record_channel_decision(card_id, granted, choice, who)
+        except Exception:              # noqa: BLE001 - never lose the answer
+            pass
+
+    async def request_secret_link(self, name: str, hosts: list,
+                                  why: str = "") -> str:
+        """Ask the owner for a secret by name with a one-time link, and send
+        that link into the chat. Returns the link. The value comes back
+        through the page, never through the chat or the model."""
+        from . import consent as _cns
+        g = _cns.open_secret_request(name, hosts, why)
+        link = g.get("link") or ""
+        if not link:
+            raise _cns.ConsentError(
+                "no public link is configured on this box, so there is no "
+                "page for the owner to type the secret into")
+        mins = max(1, int((float(g.get("expires_at") or 0) - time.time())
+                          // 60))
+        await self.tg.send(
+            f"One-time link to save {name} for {', '.join(g['hosts'])}:"
+            f"\n{link}\nIt works once, and expires in {mins} min. Type it "
+            "there rather than here and I will never see the value.")
+        self.trace("secret_link_sent", name=name, gate=g.get("id"))
+        return link
+
+    async def app_secret_saved(self, name: str) -> None:
+        """The owner filled a secret link: say so, without the value."""
+        try:
+            await self.tg.send(f"Saved {name}. I can use it where you allowed, "
+                               "and I never see the value.")
+        except Exception:              # noqa: BLE001
+            pass
 
     def approvals_pending(self) -> list:
         """The open approval cards, for an app that reconnects or restarts
@@ -10601,6 +10653,8 @@ class Solus:
         elif approve:
             label = "Approved"
         self.trace("approval", task=tid, granted=approve)
+        self._consent_note(f"ap-{tid}", approve, pend.get("choice") or
+                           ("once" if approve else "deny"), "telegram")
         await self.tg.answer_callback(item["callback_id"], label)
         what = pend.get("summary") if pend.get("label") == "Request" \
             else None
@@ -10923,6 +10977,9 @@ class Solus:
         else:
             await self._say("Approved." if approve else "Denied.")
         self.trace("approval", task=tid, granted=approve)
+        self._consent_note(f"ap-{tid}", approve,
+                           pend.get("choice") or
+                           ("once" if approve else "deny"), "telegram")
         pend["event"].set()
 
     _REQ_BASE = 1_000_000_000
@@ -11003,9 +11060,28 @@ class Solus:
         for k, v in (extra or {}).items():
             if k in ("path", "access", "host") and v:
                 card[k] = str(v)[:300]
+        # A one-time link answers this same card from anywhere (see
+        # solus/consent.py). The card id and the exact command are bound into
+        # the gate, so the link clears this action and nothing else, and it
+        # is spent by the first answer whatever channel that came from.
+        gate_id = ""
+        try:
+            from . import consent as _cns
+            if _cns.configured() and _cns.base_url() \
+                    and len(text) + 140 <= self.APPROVAL_MAX:
+                _g = _cns.open_gate(
+                    "approve", text,
+                    digest=_cns.action_digest(label, command, action_key),
+                    card=card["id"], risk=card["risk"])
+                if _g.get("link"):
+                    text += "\n\nOr answer once from this link:\n" \
+                        + _g["link"]
+                    gate_id = _g["id"]
+        except Exception:              # noqa: BLE001 - the card still works
+            gate_id = ""
         pend = self.pending_approvals[task_id] = {
             "event": ev, "granted": False, "action_key": action_key,
-            "summary": command[:80], "label": label,
+            "summary": command[:80], "label": label, "gate": gate_id,
             "task": owner, "card": {**card, "text": text}}
         btns = [("\u2705 Approve", f"ap:{task_id}")]
         _awaiter = asyncio.current_task()

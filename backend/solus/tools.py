@@ -85,10 +85,14 @@ def looks_secret(text: str) -> bool:
 
 def redact_secrets(text: str) -> str:
     """Mask likely secrets in tool output before it reaches the model or logs
-    (idea: picoclaw's sensitive-data filtering)."""
+    (idea: picoclaw's sensitive-data filtering). A {{secret:NAME}}
+    placeholder is not a secret: it is the only way the model can name one,
+    so it is held aside and put back unchanged."""
+    from .redact import hold_placeholders, release_placeholders
+    text, held = hold_placeholders(text)
     for pat in SECRET_PATTERNS:
         text = pat.sub(lambda m: m.group(0)[:12] + "[redacted]", text)
-    return text
+    return release_placeholders(text, held)
 
 
 # ---------- schemas ----------
@@ -140,6 +144,14 @@ FRONT_TOOLS = [
                            "permission"]},
          "label": {"type": "string"}, "scope": {"type": "string"},
          "why": {"type": "string"}}, ["kind", "label"]),
+    _fn("request_secret", "Ask the owner for a login, key or password with a "
+        "one-time link instead of asking him to paste it in chat. Give the "
+        "secret a short NAME and the hosts it is for. You never see the "
+        "value: once he saves it, write {{secret:NAME}} where it belongs and "
+        "the code fills it in on those hosts only.",
+        {"name": {"type": "string"},
+         "hosts": {"type": "array", "items": {"type": "string"}},
+         "why": {"type": "string"}}, ["name", "hosts"]),
     _fn("note_task", "Pass an owner update into a running task.",
         {"task_id": {"type": "integer"}, "note": {"type": "string"},
          "retry": {"type": "boolean"}},
@@ -278,6 +290,14 @@ WORKER_TOOLS = [
         "with an IANA name (America/New_York, Asia/Kolkata) for the time "
         "somewhere else: it comes back already converted, so never convert "
         "a time yourself.", {"zone": {"type": "string"}}, []),
+    _fn("request_secret", "Ask the owner for a login, key or password with a "
+        "one-time link instead of asking him to paste it in chat. Give the "
+        "secret a short NAME and the hosts it is for. You never see the "
+        "value: once he saves it, write {{secret:NAME}} where it belongs and "
+        "the code fills it in on those hosts only.",
+        {"name": {"type": "string"},
+         "hosts": {"type": "array", "items": {"type": "string"}},
+         "why": {"type": "string"}}, ["name", "hosts"]),
     _fn("shell", "Run a shell command inside the data directory.",
         {"command": {"type": "string"}, "timeout": {"type": "integer"}},
         ["command"]),
@@ -5937,6 +5957,32 @@ async def _set_reminder(args, ctx, app):
     return out
 
 
+async def _request_secret(args, ctx, app):
+    """The model names a secret; the owner types it on a one-time page.
+
+    Nothing here carries a value in either direction: the reply is about the
+    request, and the value goes straight from the page into solus/secrets.py.
+    """
+    name = " ".join(str(args.get("name") or "").split())
+    hosts = args.get("hosts") or []
+    if isinstance(hosts, str):
+        hosts = [h for h in re.split(r"[,\s]+", hosts) if h]
+    why = " ".join(str(args.get("why") or "").split())[:160]
+    if app is None:
+        return "error: no agent to ask"
+    from . import consent as _cns
+    try:
+        await app.request_secret_link(name, list(hosts), why)
+    except _cns.ConsentError as e:
+        return f"error: {e}"
+    except Exception as e:                 # noqa: BLE001 - say it plainly
+        return f"error: could not send the link ({str(e)[:120]})"
+    return (f"asked the owner for {name} with a one-time link (sent to him). "
+            f"You never see the value. When he saves it, write "
+            f"{{{{secret:{name}}}}} where the value belongs; it is filled in "
+            "only on the hosts he approved. Never ask him to paste it here.")
+
+
 def _history_search(args, ctx, app):
     hits = ctx.store.history_search(args["query"])
     return "\n".join(hits) if hits else "no matching messages"
@@ -6679,6 +6725,7 @@ def _briefcase(args, ctx, app):
 
 
 _IMPLS = {
+    "request_secret": _request_secret,
     "briefcase": _briefcase,
     "remember": _remember,
     "memory_file": _memory_file,

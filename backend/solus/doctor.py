@@ -173,7 +173,7 @@ def _port_open(host: str, port: int) -> bool:
 
 # secrets: readable by others is a failure
 _PRIVATE_FILES = ("app_token", "arc_token", ".env", "secrets.json",
-                  "telegram_pairing.json")
+                  "secrets.key", "telegram_pairing.json")
 # private data that nothing creates 0600 by default: a warning only
 _PRIVATE_WARN = ("solus.db", "log.jsonl")
 
