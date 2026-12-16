@@ -9,6 +9,8 @@ confirmation: he stops looking for the thing that is still running.
 Two witnesses found this independently, the command audit and the gate.
 """
 import os
+
+import pytest
 import sys
 import time
 
@@ -17,6 +19,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from solus.store import Store
 from test_core import make_app, run
 
+
+pytestmark = pytest.mark.greencheck_targets('solus/agent.py', 'solus/store.py')
 
 def _app(tmp_path):
     return make_app(tmp_path, {"front": [], "worker": []})

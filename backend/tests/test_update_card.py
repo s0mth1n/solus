@@ -14,6 +14,8 @@ import pytest
 from tests.test_core import make_app, run
 
 
+pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
+
 def _app(tmp_path, monkeypatch, prefix, token=True, sudo=True):
     """An app whose /update looks at a fake install rather than this checkout."""
     import solus.update as update_mod
