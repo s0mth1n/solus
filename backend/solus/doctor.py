@@ -856,12 +856,15 @@ def doctor(app, cfg_path: str = "") -> dict:
         checks.append({"id": cid, "level": level, "message": msg,
                        "fix": fix})
 
-    # SECRETS SHORTER THAN THE RELIABLE THRESHOLD (main 12-16). The store
-    # accepts them and the docs promise stored secrets are scrubbed, but
-    # protection is not uniform: SCRUB_MIN (4) is what scrub() replaces when
-    # the process has opened the store, and REDACT_MIN (8) is the length at
-    # which protection holds on every path, so a value below 8 is masked by
-    # some processes and printed in the clear by others. The 6 in redact.py's
+    # EXISTING SECRETS SHORTER THAN THE RELIABLE THRESHOLD (main 12-16).
+    # This reports on entries that are ALREADY STORED; it does not judge new
+    # ones. The store refuses a value under REDACT_MIN (8) now, so nothing new
+    # can arrive here - but anything saved before that floor landed can still
+    # be in the file, and protection is not uniform for it: SCRUB_MIN (4) is
+    # what scrub() replaces in a process that has opened the store, while
+    # REDACT_MIN (8) is the length at which protection holds on every path.
+    # A value in between is masked by some processes and printed in the clear
+    # by others, which is why the line says replace it. The 6 in redact.py's
     # labelled-key pattern is a different thing again - the minimum length of
     # a value after "api_key:" - and it is not either floor. A COUNT, never a name: this is normal
     # doctor output, the CLI does not check operator identity, and stdout can
