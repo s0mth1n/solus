@@ -247,6 +247,16 @@ def run(language: str, code: str, cwd: str, *,
     scratch = os.path.join(os.path.abspath(cwd), SCRATCH_DIR)
     os.makedirs(scratch, exist_ok=True)
     os.makedirs(cwd, exist_ok=True)
+    # a snippet is a command line in another form: the deny rules read it the
+    # same way, before anything is written or run. `open("~/.ssh/id_rsa")` in
+    # a snippet named nothing when only the wrapper command was checked.
+    try:
+        from . import deny as _deny
+        _why = _deny.refuse_command(code, None)
+    except Exception:          # noqa: BLE001 - a broken rule must not run it
+        _why = "denied: the deny rules could not be read, so nothing was run."
+    if _why:
+        raise CodeError(_why, "denied")
     fd, script = tempfile.mkstemp(prefix="run-", suffix=suffix, dir=scratch)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:

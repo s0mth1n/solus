@@ -555,6 +555,9 @@ PY
       printf '%s=%s\n' "$name" "$value" >> "$envfile"
     fi
   }
+  # where the key files are, so the deny rules can refuse a command that
+  # names them without guessing at a path
+  set_kv SOLUS_ENV_FILE "$envfile"
   set_kv SOLUS_TG_TOKEN "${SOLUS_TG_TOKEN:-}"
   set_kv SOLUS_TG_ENABLED 1
   set_kv SOLUS_TG_ALLOWED_USERS "${SOLUS_TG_USER_ID:-}"

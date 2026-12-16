@@ -1,0 +1,74 @@
+"""The deny rules reach the app's own key files, and the snippet path (12-16).
+
+The rules named ~/.ssh and the data dir and nothing else, so a command could
+read the env file with every provider key in it, the config the app was started
+with, or the git token /update fetches with, and the rules said nothing. And
+they were only ever applied to the command line: a code snippet that opened the
+same file named nothing at all.
+
+Both are refused now, by the one check every tool call passes through plus the
+snippet path, and the refusals say which file and why.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest
+
+from solus import codeexec, deny
+
+
+@pytest.fixture()
+def key_files(tmp_path, monkeypatch):
+    env_file = tmp_path / "etc" / "solus.env"
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text("OPENROUTER_API_KEY=sk-not-a-real-key\n")
+    token = tmp_path / "etc" / "git-token"
+    token.write_text("ghp_not-a-real-token\n")
+    cfg_file = tmp_path / "etc" / "config.yaml"
+    cfg_file.write_text("deployment: x\n")
+    monkeypatch.setenv("SOLUS_ENV_FILE", str(env_file))
+    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+
+    class Cfg:
+        data_dir = str(tmp_path / "data")
+        config_path = str(cfg_file)
+
+    (tmp_path / "data").mkdir()
+    return Cfg, env_file, token, cfg_file
+
+
+def test_the_env_file_with_the_keys_is_refused(key_files):
+    Cfg, env_file, token, cfg_file = key_files
+    for path in (env_file, token, cfg_file):
+        why = deny.refuse_command(f"cat {path}", Cfg())
+        assert why, f"not refused: {path}"
+        assert "holds the app's keys" in why
+        assert str(path) in why
+
+
+def test_a_normal_command_is_still_allowed(key_files):
+    Cfg = key_files[0]
+    assert deny.refuse_command("echo hi", Cfg()) is None
+    assert deny.refuse_command("ls /tmp", Cfg()) is None
+
+
+def test_the_data_dir_and_ssh_are_still_refused(key_files):
+    Cfg, _env, _tok, _cfg = key_files
+    assert deny.refuse_command("cat ~/.ssh/id_rsa", Cfg())
+    assert deny.refuse_command(f"cat {Cfg.data_dir}/solus.db", Cfg())
+
+
+def test_a_snippet_that_opens_a_key_file_is_refused(key_files):
+    Cfg, env_file, _token, _cfg = key_files
+    with pytest.raises(codeexec.CodeError) as e:
+        codeexec.run("python", f'print(open("{env_file}").read())', "/tmp")
+    assert "holds the app's keys" in str(e.value)
+
+
+def test_a_normal_snippet_still_runs(key_files):
+    Cfg = key_files[0]
+    result = codeexec.run("python", "print('hello')", "/tmp")
+    assert result["exit_code"] == 0
+    assert "hello" in result["stdout"]

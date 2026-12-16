@@ -44,6 +44,28 @@ the command never holds the app's identity at all. The note on the result says
 `setpriv`, the user missing), the command still runs and the note says what
 did not happen: `(NOT the shell user solus-shell is not on this box)`.
 
+## What a command may not read, whatever user it runs as
+
+A second user is one wall. The other is the deny rules, which every tool call
+passes through and which now reach the app's own key files wherever the deploy
+put them:
+
+- the env file with every provider key (`/etc/solus/solus.env`)
+- the config the app was started with
+- the git token `/update` fetches with (`/etc/solus/git-token`)
+- the data dir, its databases, the secrets store and the key that opens it
+- `~/.ssh`
+
+The installer names the first three in the environment (`SOLUS_ENV_FILE`,
+`SOLUS_GIT_TOKEN_FILE`) so the rules read a path rather than guess at one. A
+refusal says which file and why: `denied: /etc/solus/solus.env holds the app's
+keys, not a task's data. No tool touches it, so nothing was read, run or
+changed.`
+
+The same rules read a code snippet before it runs, because a snippet is a
+command line in another form: `open("/etc/solus/solus.env").read()` named
+nothing when only the wrapper command was checked.
+
 ## What the box report says
 
 `solus-ctl report` has a `shell` line:
