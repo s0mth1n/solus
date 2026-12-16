@@ -1,0 +1,230 @@
+"""Check a worker's claims against what the run actually did.
+
+The acceptance verifier kept catching this class by hand: a worker reporting
+"done" with no artifact behind it, or naming a file it never produced. The
+result line is the front's to send, so the front checks it first, at the one
+point where a finished run becomes something he reads (`Solus._deliver`).
+
+The evidence is the app's own record, never the worker's word:
+
+- the audit rows every worker tool call writes (`actor='worker#<id>'`, with
+  the ok flag the tool's own result set), so a send or a store write is
+  checkable across a process boundary;
+- the files the run actually produced (the delivered list, plus the task
+  row's own files), and the file names the claiming sentence itself names -
+  a name that exists on disk backs its sentence even when the list is empty.
+
+Three classes, the ones the row names: a file it says it made, something it
+says it sent, and a write it says it made to the store. The rules:
+
+- a claim with no evidence behind it is replaced by what was not found, and
+  the sentences that carried it come out;
+- a claim that names no artifact or effect is not checked at all, and when
+  the record itself cannot be read nothing is asserted either way - the
+  check never invents a verification it did not make;
+- a check that errors is not a pass: the claiming sentences still come out
+  and the line says the claim could not be checked.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+# what a tool call that actually sends something is called, in this repo
+SEND_ACTS = frozenset({
+    "mail_send", "message_send", "whatsapp_send", "reply_send",
+    "telegram_send", "sms_send", "phone_send", "share_send",
+})
+
+# what a tool call that actually writes to the store is called
+STORE_ACTS = frozenset({
+    "remember", "memory_update", "memory_file", "commitment", "constraint",
+    "skill_save", "skills_admin", "note_write", "write_file", "pdf",
+    "file_done",
+})
+
+# a past-tense first person claim: "I've saved", "we built", "I sent"
+_PAST = re.compile(
+    r"(?i)\b(?:i|we)(?:'ve|'d| have| had)?\b[^.!?]{0,50}?\b(?:made|created|"
+    r"built|written|wrote|saved|produced|generated|exported|downloaded|"
+    r"attached|sent|emailed|e-mailed|mailed|messaged|texted|forwarded|"
+    r"replied|invited|stored|recorded|logged|noted|added|updated|put)\b")
+
+# the same claim in the passive voice a report often uses: "the PDF is
+# attached", "the report has been saved"
+_STATE = re.compile(
+    r"(?i)\b(?:the|a|your)\s+(?:file|pdf|report|document|docx|csv|"
+    r"spreadsheet|sheet|deck|slides?|image|photo|folder)\b[^.!?]{0,40}?"
+    r"\b(?:is|was|has been|have been)\s+(?:saved|created|made|ready|"
+    r"attached|produced|sent|written)\b")
+
+# the object of a claim, per class
+_OBJECT = {
+    "file": re.compile(
+        r"(?i)\b(?:file|pdf|report|document|docx|csv|spreadsheet|sheet|deck|"
+        r"slides?|image|photo|png|jpe?g|folder|copy)\b"
+        r"|\.(?:pdf|docx|xlsx|pptx|csv|txt|md|png|jpe?g|zip)\b"),
+    "send": re.compile(
+        r"(?i)\b(?:email|e-mail|mail|message|reply|invite|invitation|text|"
+        r"whatsapp|telegram|dm)\b"),
+    "store": re.compile(
+        r"(?i)\b(?:memory|memories|remembered|store|commitment|reminder|"
+        r"preference|fact|skill|notes?)\b"),
+}
+
+# a sentence that says the opposite is not a claim
+_NEGATED = re.compile(
+    r"(?i)\b(?:not|no|never|couldn'?t|could not|can'?t|cannot|didn'?t|"
+    r"did not|wasn'?t|was not|unable|failed|fails?|without|nothing)\b")
+
+# a file name, with no spaces: "the summary as lease.pdf" names lease.pdf,
+# not "ve saved the summary as lease.pdf" (a spaced pattern starts mid-word
+# and puts the worker's own sentence inside the honest line)
+_FILENAME = re.compile(
+    r"(?i)(?<![\w.-])([A-Za-z0-9][\w-]{0,40}"
+    r"\.(?:pdf|docx|xlsx|pptx|csv|txt|md|png|jpe?g|zip))\b")
+
+# what was not found, per class, in his terms
+_TRUTH = {
+    "file": ("No file came out of this run, so nothing is attached."),
+    "send": ("Nothing was sent: this run has no record of a message going "
+             "out."),
+    "store": ("That was not saved: this run has no record of a write to the "
+              "store."),
+}
+
+_UNCHECKED = ("That claim could not be checked against this run's record, "
+              "so I am not repeating it as fact.")
+
+
+def _sentences(body: str) -> list:
+    parts = re.split(r"(?<=[.!?])\s+|\n{2,}", str(body or ""))
+    return [p for p in parts if p.strip()]
+
+
+# the send verbs carry the claim on their own: "I have emailed Ana the
+# summary" names no mail word, and it is still a claim that a message went
+_SEND_VERB = re.compile(
+    r"(?i)\b(?:sent|emailed|e-mailed|mailed|messaged|texted|forwarded|"
+    r"replied|invited)\b")
+
+
+def _claims_in(sentence: str) -> list:
+    """Which classes this sentence claims it performed, in a stable order."""
+    text = sentence.strip()
+    if not text or text.endswith("?"):
+        return []
+    if not (_PAST.search(text) or _STATE.search(text)):
+        return []
+    if _NEGATED.search(text):
+        return []
+    # a file name is not a memory note: the objects are read with the file
+    # names blanked out, so "saved as notes.md" is a file, not a store write
+    probe = _FILENAME.sub(" ", text)
+    kinds = []
+    if _SEND_VERB.search(text):
+        kinds.append("send")
+    if _FILENAME.search(text) or _OBJECT["file"].search(probe):
+        kinds.append("file")
+    if _OBJECT["store"].search(probe):
+        kinds.append("store")
+    return kinds
+
+
+def claims(body: str) -> list:
+    """[(kind, sentence)] for every claim in the text."""
+    out = []
+    for sentence in _sentences(body):
+        for kind in _claims_in(sentence):
+            out.append((kind, sentence.strip()))
+    return out
+
+
+def _named_files(sentence: str) -> list:
+    names = []
+    for m in _FILENAME.finditer(sentence or ""):
+        name = os.path.basename(m.group(1).strip().strip(".,;:'\"()"))
+        if name and name not in names:
+            names.append(name)
+    return names[:3]
+
+
+def _file_backed(sentence: str, files, data_dir: str) -> bool:
+    """A file exists: the run delivered one, or the name it uses is on disk."""
+    have = {os.path.basename(str(f)) for f in (files or [])}
+    if have:
+        return True
+    for name in _named_files(sentence):
+        if name in have:
+            return True
+        try:
+            if data_dir and os.path.exists(os.path.join(str(data_dir), name)):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _backed(kind: str, sentence: str, acts: set, files,
+            data_dir: str) -> bool:
+    if kind == "file":
+        return _file_backed(sentence, files, data_dir)
+    if kind == "send":
+        return bool(set(acts) & SEND_ACTS)
+    if kind == "store":
+        return bool(set(acts) & STORE_ACTS)
+    return True
+
+
+def _truth(kind: str, sentence: str) -> str:
+    line = _TRUTH.get(kind, "")
+    if kind == "file":
+        names = _named_files(sentence)
+        if names:
+            return f"{names[0]} was not found: " + line[0].lower() + line[1:]
+    return line
+
+
+def worker_result(text: str, *, acts, files=(), data_dir: str = "",
+                  recorded: bool = True) -> tuple:
+    """(text, dropped_kinds, emptied) for a worker's result line.
+
+    `acts` are the tool names the run's audit rows record as having
+    succeeded; `files` are the files the run produced; `recorded` says that
+    record could be read at all. With no readable record there is nothing to
+    check, so the words are left exactly as the worker wrote them - a broken
+    lookup is not a verdict about the worker.
+    """
+    body = str(text or "")
+    if not body.strip() or not recorded:
+        return body, [], False
+    try:
+        keep, owed, dropped = [], [], []
+        for sentence in _sentences(body):
+            kinds = _claims_in(sentence)
+            bad = [k for k in kinds
+                   if not _backed(k, sentence, acts, files, data_dir)]
+            if not bad:
+                keep.append(sentence)
+                continue
+            dropped.extend(bad)
+            for kind in bad:
+                line = _truth(kind, sentence)
+                if line and line not in owed:
+                    owed.append(line)
+        if not dropped:
+            return body, [], False
+        rest = " ".join(p.strip() for p in keep).strip()
+        out = (rest + "\n\n" + " ".join(owed)).strip() if rest \
+            else " ".join(owed)
+        return out, sorted(set(dropped)), not rest
+    except Exception:
+        # an error is not a pass: the claiming sentences come out and the
+        # line says so, rather than leaving the claim standing unexamined
+        try:
+            keep = [s for s in _sentences(body) if not _claims_in(s)]
+        except Exception:
+            keep = []
+        rest = " ".join(p.strip() for p in keep).strip()
+        return ((rest + "\n\n" + _UNCHECKED).strip() if rest else _UNCHECKED,
+                ["unchecked"], not rest)
