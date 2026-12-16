@@ -1238,7 +1238,15 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         argv = [shell, "-c", cmd]
         kw = {"cwd": cwd}
         if sandbox:
-            note = " (no sandbox: " + sandbox_reason() + ")"
+            # AND THE NETWORK IS NOT WITHHELD THERE (main 12-16): the netns
+            # is what withholds it, so on a box that cannot prove a sandbox
+            # the command has the host's own network. Saying "no network" here
+            # was a claim the product cannot make, and a command the
+            # classifier calls quiet - a python3 one-liner - reached the
+            # network while the note talked about the sandbox.
+            note = (" (no sandbox: " + sandbox_reason() +
+                    "; no network is withheld and nothing confines this "
+                    "command, so its network is the host's own)")
         # no proven sandbox: do not run the command as the user that holds the
         # keys. setpriv drops to the shell user before the shell starts, so
         # nothing of the app's identity is left to inherit.
