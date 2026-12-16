@@ -376,6 +376,11 @@ def test_a_store_that_opens_with_a_broken_index_rebuilds_it(tmp_path):
     from solus.store import Store
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
+        # a message as well, so the vault index is not empty: otherwise boot
+        # runs rebuild_vault_fts for its own emptiness reason and repairs the
+        # documents on the way through, and this test would pass without the
+        # document clause at all - which is every real box but not this one
+        app.store.add_message("main", "user", "a message that fills the vault")
         path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
         docindex.index_document(app.store, path, "invoice.pdf")
         app.store.db.execute(
@@ -395,3 +400,48 @@ def test_a_store_that_opens_with_a_broken_index_rebuilds_it(tmp_path):
     assert intact is True, "the boot did not repair the index"
     assert hits and hits[0]["document"] == "invoice.pdf", hits
     assert ghost == [], ghost
+
+
+def test_the_vault_index_is_checked_for_drift_too(tmp_path):
+    """The hole the document row closed was open for the vault as well: a row
+    whose index entry goes missing while the index is still non-empty was
+    never noticed, because the boot only asked whether the index was empty."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.remember("fact", "the invoice was paid on the 14th")
+        assert app.store.vault_fts_intact() is True
+        row = app.store.db.execute(
+            "SELECT id FROM memory ORDER BY id DESC LIMIT 1").fetchone()
+        app.store.db.execute(
+            "DELETE FROM vault_fts WHERE source='memory' AND "
+            "CAST(ref AS INTEGER) = ?", (row["id"],))
+        app.store.db.commit()
+        assert app.store.vault_fts_intact() is False
+        app.store.close()
+    finally:
+        srv.stop()
+    st = Store(str(tmp_path))
+    try:
+        intact = st.vault_fts_intact()
+        hits = st.db.execute(
+            "SELECT count(*) c FROM vault_fts WHERE vault_fts MATCH ?",
+            ("invoice",)).fetchone()["c"]
+    finally:
+        st.close()
+    assert intact is True, "boot did not repair the vault index"
+    assert hits >= 1, hits
+
+
+def test_an_index_entry_with_no_row_is_drift_as_well(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.remember("fact", "the invoice was paid on the 14th")
+        app.store.db.execute(
+            "INSERT INTO vault_fts(source, ref, text) "
+            "VALUES ('memory', '99999', 'a fact that does not exist')")
+        app.store.db.commit()
+        got = app.store.vault_fts_intact()
+    finally:
+        srv.stop()
+    assert got is False

@@ -1473,9 +1473,17 @@ class Store:
         self.db.commit()
         # the search index is derived: an empty one (fresh install, an
         # upgrade, a deleted db) re-derives from its sources once here
-        if not self.db.execute("SELECT 1 FROM vault_fts LIMIT 1"
-                               ).fetchone():
-            self.rebuild_vault_fts()
+        try:
+            has_vault = self.db.execute(
+                "SELECT 1 FROM vault_fts LIMIT 1").fetchone()
+            if not has_vault or not self.vault_fts_intact():
+                # a non-empty index that has drifted is the case the empty
+                # check never saw (12-16)
+                self.rebuild_vault_fts()
+                if has_vault:
+                    self._log_line("vault_index_rebuilt")
+        except sqlite3.Error as e:
+            self._log_line("vault_index_skipped", err=str(e)[:160])
         # THE MEMORY INDEX HAS ITS OWN SOURCES AND ITS OWN FAILURE (12-16):
         # memory_fts is external-content, so it is derived from memory and
         # has to be re-derived when the two disagree. A row whose index entry
@@ -3516,6 +3524,34 @@ class Store:
             return True
         except sqlite3.DatabaseError:
             return False
+
+    def vault_fts_intact(self) -> bool:
+        """Does the vault index still agree with the rows it indexes?
+
+        vault_fts is not an external-content table, so FTS5's own
+        integrity-check cannot compare it to its sources - it only checks the
+        index's internal structure. What can go wrong here is the pair that
+        matters: a row with no index entry (invisible to search while it
+        exists) and an index entry with no row (a hit that leads nowhere).
+        Both are asked with a LIMIT 1, so this is cheap enough for boot."""
+        pairs = (("memory", "memory", "superseded_by IS NULL"),
+                 ("message", "messages", "1=1"))
+        for source, table, extra in pairs:
+            try:
+                missing = self.db.execute(
+                    f"SELECT 1 FROM {table} t WHERE {extra} AND NOT EXISTS ("
+                    f"SELECT 1 FROM vault_fts f WHERE f.source = ? AND "
+                    f"CAST(f.ref AS INTEGER) = t.id) LIMIT 1",
+                    (source,)).fetchone()
+                orphan = self.db.execute(
+                    f"SELECT 1 FROM vault_fts f WHERE f.source = ? AND NOT "
+                    f"EXISTS (SELECT 1 FROM {table} t WHERE t.id = "
+                    f"CAST(f.ref AS INTEGER)) LIMIT 1", (source,)).fetchone()
+            except sqlite3.Error:
+                return False
+            if missing or orphan:
+                return False
+        return True
 
     def document_fts_intact(self) -> bool:
         """Does the document index still agree with the chunks it is derived
