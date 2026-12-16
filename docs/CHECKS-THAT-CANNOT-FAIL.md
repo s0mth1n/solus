@@ -192,3 +192,25 @@ under a different name; a limit that cannot fire because the producer already
 caps below it; a count capped by a display fetch; a guard that raises and then
 permits. Those need the reader, which is why the checklist above is the
 deliverable and the scanner was thrown away.
+
+## A mutation that proves nothing, and a drive that proves the wrong tree
+
+Two process lessons, both paid for on 12-17 by different lanes, and both the
+same shape as the rows above: **a claim that something was checked, when what
+was checked was not the thing that ships.**
+
+**1. A mutation that lands on an earlier matching line proves nothing.** A
+mutation is a text replacement, so `return reply` replaced the first `return
+reply` in a 30,000-line file rather than the one under test. The test stayed
+green, the mutation was worthless, and the green was read as "the fix is not
+load-bearing". It was: the same mutation on a unique target redded the test
+immediately. So every mutation needs a target that occurs once, and the habit of
+checking that the line mutated is the line meant - `git diff` right after the
+mutation costs one second.
+
+**2. Drive from a worktree at the pushed SHA, not from your working tree.** A
+lane reported a fix its commit did not carry: the change was in the tree and
+unstaged, so the drive was real and the commit was not, and a gate caught it
+twice. So: check out the pushed commit in a clean worktree, drive from there, and
+quote `git show --stat <sha>` for the files the commit actually carries. A tree
+that is green and a commit that is not are indistinguishable from a test run.
