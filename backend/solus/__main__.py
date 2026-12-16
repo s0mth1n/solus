@@ -154,13 +154,30 @@ def check(cfg_path: str) -> int:
     return 1 if problems else 0
 
 
+def _pin_config_env(cfg_path: str) -> str:
+    """The config the app was given, in the environment, for every reader.
+
+    THE CONFIG A READER LOOKS FOR IS THE ONE THE APP WAS GIVEN (main 12-16).
+    deploy/solus.service runs `python -m solus /etc/solus/config.yaml` with
+    WorkingDirectory=/opt/solus/backend, so the path arrives as argv[0] and
+    nothing in the tree sets SOLUS_CONFIG. A reader that fell back to
+    ./config.yaml therefore looked for /opt/solus/backend/config.yaml, which is
+    not there, and read that as "no config" - which is how a config saying
+    shell_sandbox_required: true never reached the shell gate at all. Pinning
+    it here fixes every future reader of the config, not only that one.
+    """
+    path = os.path.abspath(cfg_path)
+    os.environ["SOLUS_CONFIG"] = path
+    return path
+
+
 async def amain() -> None:
     # A boot that writes nothing for three minutes cannot be told apart from a
     # hang, and one did exactly that on a cold box. Every step says it is
     # starting, before the work, so the last line names what was in progress.
     print("[boot] starting", flush=True)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    cfg_path = args[0] if args else "config.yaml"
+    cfg_path = _pin_config_env(args[0] if args else "config.yaml")
     setup_mode = False
     if not os.path.exists(cfg_path):
         # a fresh box: boot into setup with what can be inferred, and let

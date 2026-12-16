@@ -51,8 +51,15 @@ def collect(cfg_path: str) -> dict:
                     "line": "sandbox: shell commands are confined ("
                             + str(st.get("launcher") or "bubblewrap") + ")"}
         why = shellrun.sandbox_reason()
-        if shellrun.require_sandbox():
-            tail = ("and SOLUS_REQUIRE_SANDBOX is set, so a shell command is "
+        req = shellrun.require_sandbox_state()
+        if req.get("state") == "cannot_tell":
+            # the box cannot say no in a file nobody can read, so this is the
+            # strict answer - and the line says which file and why, rather
+            # than naming a variable that was never set (main 12-16)
+            tail = (str(req.get("reason") or "") + ", so a shell command is "
+                    "refused rather than run unconfined")
+        elif req.get("state") == "required":
+            tail = ("and this box requires confinement, so a shell command is "
                     "refused rather than run unconfined")
         else:
             tail = ("so a shell command runs with limits only, not confined: "

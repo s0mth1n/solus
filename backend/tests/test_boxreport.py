@@ -100,7 +100,8 @@ def test_the_sandbox_state_is_on_the_screen(tmp_path, monkeypatch):
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed", "reason":
                                  "launcher_missing"})
-    monkeypatch.setattr(shellrun, "require_sandbox", lambda: False)
+    monkeypatch.setattr(shellrun, "require_sandbox_state",
+                        lambda: {"state": "not_required", "reason": ""})
     r = boxreport.collect(cfg)
     sec = [s for s in r["sections"] if s["name"] == "sandbox"][0]
     assert sec["ok"] is False
@@ -115,3 +116,24 @@ def test_the_sandbox_state_is_on_the_screen(tmp_path, monkeypatch):
     sec = [s for s in r["sections"] if s["name"] == "sandbox"][0]
     assert sec["ok"] is True
     assert "confined" in sec["line"]
+
+
+def test_the_screen_says_which_file_it_could_not_read(tmp_path, monkeypatch):
+    """A config that exists and cannot be read is not a config that says no,
+    and the one line the operator reads must name it instead of naming a
+    variable that was never set (main 12-16)."""
+    from solus import shellrun
+    cfg = _box(tmp_path)
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "failed", "reason":
+                                 "launcher_missing"})
+    monkeypatch.setattr(shellrun, "require_sandbox_state", lambda: {
+        "state": "cannot_tell",
+        "reason": "the config at /etc/solus/config.yaml could not be read "
+                  "(PermissionError), so this box cannot tell whether shell "
+                  "commands must be confined"})
+    r = boxreport.collect(cfg)
+    sec = [s for s in r["sections"] if s["name"] == "sandbox"][0]
+    assert "could not be read" in sec["line"]
+    assert "refused rather than run unconfined" in sec["line"]
+    assert "SOLUS_REQUIRE_SANDBOX is set" not in sec["line"]

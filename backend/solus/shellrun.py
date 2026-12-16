@@ -10,6 +10,7 @@ local.py).
   system, a writable out dir and a private /tmp, and no network unless the
   command is a known network verb. Detected once, never required.
 """
+import json
 import os
 import re
 import shlex
@@ -997,21 +998,72 @@ def network_when_unsandboxed() -> bool:
     return env in ("1", "true", "yes", "on")
 
 
+def require_sandbox_state() -> dict:
+    """{"state": ..., "reason": ...} for the "must this box be confined" switch.
+
+    Three states, not two (main 12-16), because a box that said no and a box
+    that could not be asked want different answers:
+
+      "required"      SOLUS_REQUIRE_SANDBOX is set, or the config says
+                      limits.shell_sandbox_required
+      "not_required"  nothing says so: no variable, no config file, or a
+                      config that loads and says false. A Fresh box is here.
+      "cannot_tell"   a config file IS there and cannot be read or parsed, so
+                      the promise inside it cannot be seen. Reading that as
+                      "not_required" is how an unreadable config quietly
+                      becomes a config that says no, so it is the strict
+                      answer: the shell is refused and the reason is said.
+
+    The state/reason pair follows nanobot's sandbox_check (HKUDS/nanobot,
+    agent/tools/sandbox_check.py), which keeps "disabled" and "unavailable"
+    apart for the same reason and lands a ConfigLoadError in "unavailable"
+    rather than in "off"; the sandbox probe in solus/sandbox.py came from
+    there too. This reads the file itself and does not go through
+    config.load(): that loader writes the config's env map into this process,
+    which a check run on every shell command must not do.
+    """
+    env = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower()
+    if env:
+        return {"state": "required" if env in ("1", "true", "yes", "on")
+                else "not_required", "reason": ""}
+    path = str(os.environ.get("SOLUS_CONFIG", "") or "").strip() \
+        or "config.yaml"
+    if not os.path.exists(path):
+        # no config at all is a Fresh box: it says nothing, so nothing is
+        # required. Only a file that exists and cannot be read is strict.
+        return {"state": "not_required", "reason": ""}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+        if path.endswith(".json") or text.lstrip().startswith("{"):
+            raw = json.loads(text)
+        else:
+            import yaml
+            raw = yaml.safe_load(text)
+        if not isinstance(raw, dict):
+            raise ValueError("the file is not a mapping")
+        limits = raw.get("limits") or {}
+        if not isinstance(limits, dict):
+            raise ValueError("limits is not a mapping")
+    except Exception as e:                # noqa: BLE001
+        return {"state": "cannot_tell",
+                "reason": (f"the config at {path} could not be read "
+                           f"({type(e).__name__}), so this box cannot tell "
+                           "whether shell commands must be confined")}
+    req = bool(limits.get("shell_sandbox_required", False))
+    return {"state": "required" if req else "not_required", "reason": ""}
+
+
 def require_sandbox() -> bool:
     """Is this box set to run shell commands only inside a proven sandbox?
 
     SOLUS_REQUIRE_SANDBOX=1 (the deploy check reads the same variable) or
     limits.shell_sandbox_required in the config. Off by default: the device
-    profile has no bwrap, and a box that says nothing keeps working.
+    profile has no bwrap, and a box that says nothing keeps working. A config
+    that exists and cannot be read counts as required: a box cannot say no in
+    a file nobody can read.
     """
-    env = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower()
-    if env in ("1", "true", "yes", "on"):
-        return True
-    try:
-        from .config import load_config  # noqa: F401  (imported lazily)
-    except Exception:                     # noqa: BLE001
-        pass
-    return False
+    return require_sandbox_state()["state"] in ("required", "cannot_tell")
 
 
 def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
@@ -1096,8 +1148,12 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         kw = {}
     elif sandbox and must:
         # the box promised confinement and cannot prove it: refuse, do not
-        # run the command unconfined and call it a day
-        return 126, (" (refused: " + sandbox_reason() + "; this box runs "
+        # run the command unconfined and call it a day. When the reason is a
+        # config nobody could read, that is the sentence to say: the probe's
+        # own reason would name the wrong thing (main 12-16).
+        _why = str(require_sandbox_state().get("reason") or "") \
+            or sandbox_reason()
+        return 126, (" (refused: " + _why + "; this box runs "
                      "shell commands only inside the sandbox, so nothing "
                      "was run)")
     else:

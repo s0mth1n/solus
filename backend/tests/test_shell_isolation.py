@@ -202,3 +202,81 @@ def test_rerouted_write_actually_lands(tmp_path):
     assert rc == 0
     assert (scr / "rootfs" / "data" / "todo.txt").read_text().strip() == "hi"
     assert "rootfs" in note and "/data/todo.txt" in note
+
+
+def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
+                                                           monkeypatch):
+    """Three states, not two (main 12-16). No config at all is a Fresh box and
+    stays permissive. A config that loads is read for its limits. A config that
+    EXISTS and cannot be read is neither: the box cannot say no in a file
+    nobody can read, so the shell is refused and the reason says which file.
+    The shape is nanobot's sandbox_check (state + reason, "disabled" kept apart
+    from "unavailable")."""
+    monkeypatch.delenv("SOLUS_REQUIRE_SANDBOX", raising=False)
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "failed",
+                                 "reason": "launcher_missing", "detail": ""})
+    good = tmp_path / "c.yaml"
+    good.write_text("limits:\n  shell_sandbox_required: true\n")
+    monkeypatch.setenv("SOLUS_CONFIG", str(good))
+    assert shellrun.require_sandbox() is True
+    good.write_text("limits:\n  shell_sandbox_required: false\n")
+    assert shellrun.require_sandbox() is False
+
+    # no config at all: a Fresh box, nothing required, and the command runs
+    monkeypatch.setenv("SOLUS_CONFIG", str(tmp_path / "missing.yaml"))
+    assert shellrun.require_sandbox_state()["state"] == "not_required"
+    rc, note, out = _go("echo hi")
+    assert rc == 0 and "hi" in out, (rc, note, out)
+
+    # there, and unparseable: strict, refused, and the note says why
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("limits: [\n")
+    monkeypatch.setenv("SOLUS_CONFIG", str(bad))
+    assert shellrun.require_sandbox_state()["state"] == "cannot_tell"
+    assert shellrun.require_sandbox() is True
+    rc, note, out = _go("echo hi")
+    assert rc == 126, (rc, note, out)
+    assert "could not be read" in note and str(bad) in note, note
+    assert "nothing was run" in note, note
+    assert "hi" not in out
+
+    # there, and unreadable for want of permission: same state
+    noperm = tmp_path / "noperm.yaml"
+    noperm.write_text("limits:\n  shell_sandbox_required: false\n")
+    os.chmod(noperm, 0o000)
+    monkeypatch.setenv("SOLUS_CONFIG", str(noperm))
+    try:
+        st = shellrun.require_sandbox_state()
+        if os.geteuid() != 0:
+            assert st["state"] == "cannot_tell", st
+            assert "PermissionError" in st["reason"], st
+    finally:
+        os.chmod(noperm, 0o600)
+
+
+def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
+                                                                  monkeypatch):
+    """The deployed unit passes the config as argv[0] with the working
+    directory elsewhere, and nothing set SOLUS_CONFIG. So the gate looked for
+    ./config.yaml, found nothing, and read that as "no config": a file saying
+    shell_sandbox_required: true never reached it. Pinned at the seam the app
+    uses, with the file in another directory and SOLUS_CONFIG unset."""
+    import os as _os
+
+    from solus import __main__ as entry
+    monkeypatch.delenv("SOLUS_CONFIG", raising=False)
+    elsewhere = tmp_path / "etc"
+    elsewhere.mkdir()
+    cfg = elsewhere / "config.yaml"
+    cfg.write_text("limits:\n  shell_sandbox_required: true\n")
+    work = tmp_path / "opt" / "solus" / "backend"
+    work.mkdir(parents=True)
+    monkeypatch.chdir(work)
+    assert not _os.path.exists("config.yaml"), "the working dir has no config"
+    assert shellrun.require_sandbox_state()["state"] == "not_required"
+
+    assert entry._pin_config_env(str(cfg)) == str(cfg)
+    assert _os.environ["SOLUS_CONFIG"] == str(cfg)
+    assert shellrun.require_sandbox_state()["state"] == "required"
+    assert shellrun.require_sandbox() is True
