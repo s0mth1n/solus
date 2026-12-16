@@ -180,3 +180,27 @@ def test_the_inline_edit_prompt_carries_his_date(tmp_path):
     assert f"Today is {app._today_str()}" in prompt, prompt[:400]
     assert "Today is " + __import__("time").strftime("%A %d %B %Y") not in prompt, \
         prompt[:400]
+
+
+def test_the_clock_line_and_the_day_fact_agree_on_the_date(tmp_path):
+    """The property, not the helper.
+
+    The clock line once took its date from one clock and its time from
+    another. Which helper is wrong is not something a test should have to
+    know: what has to hold is that the date the clock line shows is the date
+    the day fact counts from, in the same turn. If those two ever drift apart
+    again, this is the test that says so, whatever caused it.
+    """
+    app, srv = _app(tmp_path)
+    when, sat = _three_am()          # 03:00 IST, the box still on the day before
+    _pin_his_clock(app, when)
+    with _process_zone("UTC"):
+        line = app._clock_line()
+        fact = app._day_fact("the visa appointment is on saturday")
+    srv.stop()
+    # his date, on a Saturday
+    assert f"{sat.day} {sat.strftime('%B')}" in line, line
+    # the fact counted from that same date: "saturday" said on a Saturday is
+    # the Saturday a week out, never the box's next Saturday
+    week = sat + _dt.timedelta(days=7)
+    assert f"{week.day} {week.strftime('%b')}" in fact, fact
