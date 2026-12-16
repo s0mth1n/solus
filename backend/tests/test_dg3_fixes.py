@@ -80,19 +80,22 @@ def test_dg3_status_lists_running_and_queued_cleanly(tmp_path):
         await asyncio.sleep(3)          # weather is queued behind it
         await app.handle({"text": "status", "message_id": 4})
         for _ in range(100):
-            if any(t.startswith("Running:") for t in _texts(app)):
+            if any(t.startswith("Here is what") for t in _texts(app)):
                 break
             await asyncio.sleep(0.05)
         else:
             raise AssertionError(f"no status reply: {_texts(app)}")
     run(asyncio.wait_for(go(), timeout=30))
     srv.stop()
-    reply = next(t for t in _texts(app) if t.startswith("Running:"))
+    # the shape changed on purpose (row: what are you working on, as a
+    # tree): what this test protects is unchanged - the running task, the
+    # live turn, and the queued work all named, one per line
+    reply = next(t for t in _texts(app) if t.startswith("Here is what"))
     assert "Queued behind" not in reply, reply
     assert "bitcoin price" in reply, reply          # the running task
     assert "history of rivers" in reply, reply        # the live turn
     assert "Queued: check the weather in pune tomorrow" in reply, reply
-    assert re.match(r"^Running: .+\. Queued: .+\.$", reply), reply
+    assert re.match(r"^Here is what I am on:\n(- .+\n)+", reply), reply
 
 
 def test_queued_notice_and_labels_clip_at_a_word_edge(tmp_path):
@@ -471,7 +474,7 @@ def test_dg3_two_job_status_reads_straight(tmp_path):
         await app.handle({"text": "what are you working on right now",
                           "message_id": 3})
         for _ in range(100):
-            if any(t.startswith("Running:") for t in _texts(app)):
+            if any(t.startswith("Here is what") for t in _texts(app)):
                 break
             await asyncio.sleep(0.05)
         else:
@@ -493,7 +496,10 @@ def test_dg3_two_job_status_reads_straight(tmp_path):
     run(asyncio.wait_for(go(), timeout=40))
     srv.stop()
     texts = _texts(app)
-    reply = next(t for t in texts if t.startswith("Running:"))
+    # the shape changed on purpose (row: what are you working on, as a
+    # tree); what it protects - the running job and the queued one, both
+    # named, no "nothing" line - is unchanged
+    reply = next(t for t in texts if t.startswith("Here is what"))
     assert "bitcoin" in reply, reply
     assert "Queued: also check what the weather will be in pune " \
            "tomorrow" in reply, reply

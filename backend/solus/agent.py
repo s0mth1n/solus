@@ -14879,8 +14879,7 @@ class Solus:
                                          _queue=False))
             return True
         if _STATUS_PLAIN.match(text):
-            running = self.store.running_tasks()
-            titles = [_clip(t["title"], 50) for t in running]
+            lines = self._working_lines()
             live = (getattr(self, "_live_turn_text", "") or "").strip()
             if live and self._handle_lock.locked():
                 cur = getattr(self, "_current_msg_id", None)
@@ -14889,10 +14888,15 @@ class Solus:
                 except Exception:
                     covered = False
                 if not covered:
-                    titles.append(_clip(live, 50))
+                    # the turn being worked on right now is something it is
+                    # doing, and it is not a task row yet
+                    lines.append("- " + _clip(_flip_pronouns(live), 60)
+                                 + " (running)")
             bits = []
-            if titles:
-                bits.append("Running: " + "; ".join(titles))
+            if lines:
+                bits.append("Here is what I am on:\n" + "\n".join(lines))
+            if getattr(self, "_awaiters", None) and self._awaiters():
+                bits.append("One of them is waiting on your go-ahead.")
             queued = [q for q in
                       getattr(self, "_queued_turns", {}).values() if q]
             if queued:
@@ -14906,8 +14910,11 @@ class Solus:
                 bits.append("Watching: " + "; ".join(
                     f"{w['url']} every {_dur(w['every_seconds'])}"
                     for w in watches))
-            await self._send_and_record(". ".join(bits) + "." if bits
-                               else "Nothing is running.")
+            # one line per thing: the tree reads down the page, and the
+            # queued turn and the watch are their own lines rather than
+            # trailing off the end of a task's
+            await self._send_and_record("\n".join(bits) if bits
+                                        else "Nothing is running.")
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
         if _STOP_PLAIN.match(text):
@@ -19564,6 +19571,53 @@ class Solus:
                 "in the last hour" if age < 3600 else
                 "in the last few hours")
         return f"Here is what I did {when}:\n- " + "\n- ".join(lines)
+
+    def _working_lines(self, limit: int = 8) -> list:
+        """What he is asking about, in his words.
+
+        He has never heard the words this box uses for itself - parent,
+        child, depth, task id - and this is not the place to introduce them.
+        What he wants from "what are you working on?" is what is running,
+        what is waiting, and what is waiting on him, in one glance: a name
+        and a state per line, a piece of work indented under the thing that
+        started it."""
+        try:
+            rows = self.store.db.execute(
+                "SELECT id, title, status, parent_id, created FROM tasks "
+                "WHERE status IN ('running','queued') ORDER BY id").fetchall()
+        except Exception:       # noqa: BLE001 - an answer, never an error
+            return []
+        live = {int(r["id"]): r for r in rows}
+        tops = [r for r in rows
+                if r["parent_id"] in (None, 0)
+                or int(r["parent_id"]) not in live]
+        tops.sort(key=lambda r: int(r["id"]))
+        out, shown = [], 0
+        now = time.time()
+        for r in tops:
+            if shown >= limit:
+                break
+            out.append("- " + self._working_line(r, now))
+            shown += 1
+            for c in rows:
+                if c["parent_id"] is not None \
+                        and int(c["parent_id"]) == int(r["id"]) \
+                        and shown < limit:
+                    out.append("  - " + self._working_line(c, now))
+                    shown += 1
+        return out
+
+    @staticmethod
+    def _working_line(row, now: float) -> str:
+        """One task, one line: its name, then what it is doing."""
+        title = _flip_pronouns(_clip(str(row["title"] or ""), 60))
+        if row["status"] == "queued":
+            return f"{title} (waiting for a slot)"
+        try:
+            age = _dur(max(0, now - float(row["created"] or now)))
+        except Exception:       # noqa: BLE001
+            age = ""
+        return f"{title} (running{', ' + age if age else ''})"
 
     def _brief_profile(self, limit: int = 6) -> str:
         """What he has said about himself, for the one-line "why it fits
