@@ -1983,6 +1983,7 @@ class Solus:
         ("/archives", "/archives [page|restore <id>|search <words>]",
          "View, search or restore archived conversations", True),
         ("/tasks", "/tasks [all]", "Running tasks, or recent ones", True),
+        ("/board", "/board", "Task board: running, queued, done, stopped", True),
         ("/backups", "/backups", "The copies you can go back to", False),
         ("/restore", "/restore <name>", "Put one of those copies back", False),
         ("/history", "/history", "Recent tasks", True),
@@ -14370,6 +14371,15 @@ class Solus:
             await self._say(
                 "Stopped: " + "; ".join(names) + "." if n and names
                 else f"Stopped {n} task(s)." if n else "Nothing is running.")
+            return True
+        if cmd == "/board":
+            # a view over the task rows and nothing else: no writes, no new
+            # state (solus/kanban.py says why a board that changed what it
+            # shows would be a second scheduler)
+            from . import kanban as _kanban
+            view = _kanban.board(self.store)
+            await self._say(_kanban.render(
+                view, clock=lambda ts: _owner_str(self.cfg, ts, "%a %H:%M")))
             return True
         if cmd in ("/tasks", "/history"):
             show_all = cmd == "/history" or "all" in text.split()
