@@ -328,6 +328,11 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
 fi
 
 mark_incomplete
+# WHAT WAS THERE BEFORE (main 12-16): a re-run over a box that is already right
+# must not restart a healthy service. These two checksums are how the last step
+# knows whether anything it wrote actually differs.
+UNIT_BEFORE=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
+ENV_BEFORE=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
 say "Solus install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
 
@@ -1034,7 +1039,16 @@ fi
 if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
   # a test root: no systemd, no real service, so only the unit install and
   # the enable/restart calls are exercised (the fake systemctl records them)
-  run systemctl restart solus
+  UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
+  ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
+  if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
+     && [ "$ENV_BEFORE" = "$ENV_AFTER" ]; then
+    # the same rule the real path uses: nothing written differs, so a re-run
+    # is a no-op rather than a restart of a working agent
+    printf '  nothing changed: not restarting it\n'
+  else
+    run systemctl restart solus
+  fi
   record_migration_backup
   mark_complete
   printf '\ninstall: test run finished (unit installed, enable + restart called)\n'
@@ -1057,7 +1071,19 @@ fi
 # "solus up", and grepping it returned at once on a box that had been installed
 # before, so health ran against a process that had not started yet.
 T0=$(date +%s)
+UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
+ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
+if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
+   && [ "$ENV_BEFORE" = "$ENV_AFTER" ] \
+   && systemctl is-active --quiet solus 2>/dev/null; then
+  # NOTHING CHANGED AND IT IS RUNNING: the install is a no-op, and a restart
+  # would be a real interruption to a working agent for no gain. The box was
+  # still checked - preflight above, health below - so "no-op" means proven,
+  # not skipped.
+  printf '  nothing changed and the service is running: not restarting it\n'
+else
 systemctl restart solus
+fi
 printf '  started; waiting for the long poll (it gives up after two minutes of\n'
 printf '  silence; a cold boot on a thin network can take a while)\n'
 # A boot that is working but slow is not a failure; a boot that has said
