@@ -111,6 +111,10 @@ def check(cfg_path: str) -> int:
 
 
 async def amain() -> None:
+    # A boot that writes nothing for three minutes cannot be told apart from a
+    # hang, and one did exactly that on a cold box. Every step says it is
+    # starting, before the work, so the last line names what was in progress.
+    print("[boot] starting", flush=True)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     cfg_path = args[0] if args else "config.yaml"
     setup_mode = False
@@ -151,6 +155,8 @@ async def amain() -> None:
     # IS THE SHELL SANDBOXED? (main 12-12, item B) An unsandboxed instance
     # used to be invisible: the only mention was the preflight note, and it
     # exits 0, so a deploy passed without anyone knowing.
+    print(f"[boot] config read from {cfg_path}", flush=True)
+    print("[boot] checking the sandbox", flush=True)
     try:
         from . import shellrun as _srs
         _bwrap = bool(_srs.bwrap_available())
@@ -177,6 +183,7 @@ async def amain() -> None:
     except OSError:
         pass
 
+    print(f"[boot] opening the store in {cfg.data_dir}", flush=True)
     store = Store(cfg.data_dir)
     llm = LLM(cfg)
     if cfg.telegram_enabled:
@@ -189,8 +196,17 @@ async def amain() -> None:
     app = Solus(cfg, store, llm, tg)
     if setup_mode:
         app._setup_mode = True
-    await tg.setup()
+    # The long poll is what answers him; the channel's identity and its
+    # command menu are nice to have and must never hold the poll back. Say we
+    # are up, then give setup a bound: a network that black-holes a request
+    # used to delay "solus up" by the client's full timeout, twice.
+    print("[boot] starting the long poll", flush=True)
     print("solus up", flush=True)
+    try:
+        await asyncio.wait_for(tg.setup(), timeout=20)
+    except asyncio.TimeoutError:
+        print("[boot] the channel did not answer in 20s; the poll carries on "
+              "without its menu", flush=True)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

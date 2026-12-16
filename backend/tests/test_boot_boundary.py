@@ -1,8 +1,11 @@
 """Restart boundary: recovered pre-boot messages get their own unit,
 approval card ids survive restarts, orphaned cards close at boot."""
 import json
+import os
 import time
 from test_core import make_app, run
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def test_recovered_pending_text_gets_own_unit(tmp_path):
@@ -79,3 +82,18 @@ def test_boot_closes_orphaned_approval_cards(tmp_path):
     assert statuses["ap-1000000007"] == "interrupted"
     assert statuses["ap-1000000008"] == "approved"
     srv.stop()
+
+
+def test_the_boot_says_what_it_is_doing_before_it_does_it():
+    """A boot that wrote nothing for three minutes could not be told apart
+    from a hang. Every step announces itself before the work, and the poll is
+    announced before the channel's optional setup."""
+    src = open(os.path.join(HERE, "..", "solus", "__main__.py")).read()
+    boot = [ln for ln in src.splitlines() if '"[boot]' in ln]
+    assert len(boot) >= 4, boot
+    body = src.split("async def amain", 1)[1]
+    assert body.index('"[boot] starting"') < body.index("config_mod.load")
+    assert body.index('"[boot] starting the long poll"') < body.index(
+        "tg.setup()")
+    # and setup cannot hold the poll: it is bounded
+    assert "asyncio.wait_for(tg.setup()" in body

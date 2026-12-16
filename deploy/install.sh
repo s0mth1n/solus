@@ -955,10 +955,17 @@ if [ "$up" != "1" ]; then
   printf '\nthe unit, as systemd sees it:\n'
   systemctl status solus --no-pager -l 2>&1 | tail -12 || true
   _log=$(journalctl -u solus --no-pager -n 60 2>&1 || true)
-  printf '\nthe last lines the service wrote:\n'
+  if [ -z "$_log" ] && [ -f "$DATADIR/log.jsonl" ]; then
+    _log=$(tail -n 40 "$DATADIR/log.jsonl" 2>&1 || true)
+    _src="the app's own $DATADIR/log.jsonl"
+  else
+    _src="journalctl -u solus"
+  fi
+  printf '\nthe last lines the service wrote (read from %s):\n' "$_src"
   if [ -z "$_log" ]; then
-    printf '  (the journal has nothing for solus at all: it never started, or it\n'
-    printf '  exited before it wrote anything)\n'
+    printf '  (nothing: the journal has no lines for solus and the app wrote no\n'
+    printf '  log.jsonl, so it either never started or it stopped before its\n'
+    printf '  first line. systemctl status above is all there is.)\n'
   else
     printf '%s\n' "$_log"
   fi

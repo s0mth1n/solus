@@ -335,5 +335,5 @@ def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode != 0, out
     assert "did not reach" in out, out
-    assert "the journal has nothing for solus" in out, out
+    assert "the journal has no lines for solus" in out, out
     assert "run this command again" in out, out
