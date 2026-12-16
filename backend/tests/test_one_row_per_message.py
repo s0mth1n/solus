@@ -35,8 +35,11 @@ def _assistant_rows(app):
 
 async def _drain(app, cap=20.0):
     """Let the parked retries finish: they are tasks of their own."""
-    end = asyncio.get_event_loop().time() + cap
-    while app._queued and asyncio.get_event_loop().time() < end:
+    # get_running_loop, not get_event_loop: this runs inside a coroutine, and
+    # the ambient getter is the one that raises once an earlier asyncio.run()
+    # in the same process has cleared the policy's loop (main 12-16).
+    end = asyncio.get_running_loop().time() + cap
+    while app._queued and asyncio.get_running_loop().time() < end:
         await asyncio.sleep(0.02)
 
 
