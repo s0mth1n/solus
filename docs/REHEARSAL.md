@@ -31,7 +31,7 @@ each with a test that fails without its fix
    starts fine, because the unit sets `WorkingDirectory=/opt/solus/backend`.
    The preflight and the health line now run from `$PREFIX/backend`.
 3. **A broken pip download was fatal.** Every `pip install` now carries
-   `--retries 10 --timeout 60`.
+   `--retries 10 --timeout 120`.
 
 The first two tests run the real script: one fakes a 512 MB host and a swapon
 that refuses, the other runs the whole of step 9 with a fake `runuser`,
