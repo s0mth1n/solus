@@ -696,8 +696,13 @@ class Telegram:
         did the work (a false 'something broke' is worse than silence).
         A markup parse rejection is final: retrying the same text can never
         succeed, so fail fast and let the caller fall back to plain."""
+        # a target already known dead gets exactly one attempt: spending the
+        # full retry budget to learn what the mark already says is the defect
+        # the mark exists to prevent (measured: nine calls to settle, six
+        # more to ignore the answer) (12-16)
+        tries = 1 if self.target_dead() else 3
         delay = 1.0
-        for attempt in range(3):
+        for attempt in range(tries):
             try:
                 res = await self._post(method, **kwargs)
                 self._last_error = ""
@@ -707,7 +712,7 @@ class Telegram:
                 if "can't parse" in str(e).lower():
                     print(f"[send] {method} markup rejected: {e}", flush=True)
                     return None
-                if attempt == 2:
+                if attempt == tries - 1:
                     print(f"[send] {method} failed after retries: {e}",
                           flush=True)
                     return None
@@ -810,11 +815,18 @@ class Telegram:
             # they go out with a line saying so as soon as a send works
             if text.strip():
                 self._queue(text)
+            # a permanent failure marks the target here, at the send he
+            # asked for, so the next attempt is one call and not a budget
+            self._maybe_mark_dead(self._last_error)
             self._outbox_note = True
             print(f"[send] kept for a later retry: {len(text)} chars",
                   flush=True)
         else:
             await self._flush_outbox()
+        if last_id:
+            # a send that works proves the target is reachable again, so the
+            # mark goes: one block must never make him unreachable (12-16)
+            self._clear_dead_target()
         return last_id
 
     async def leave_chat(self, chat_id: int) -> bool:
@@ -978,6 +990,19 @@ class Telegram:
         a loop (12-16)."""
         if self._flushing or self.chat_id is None:
             return
+        if self.target_dead():
+            # an automatic flush never retries a marked target; what is
+            # queued is recorded as dead with the reason, because it will
+            # never go out and a pending row would be a lie (12-16)
+            for item in list(self._outbox):
+                if item.get("notice"):
+                    continue
+                self._outbox.remove(item)
+                await self._mark_dead(
+                    item, why="dead target: the address does not accept "
+                              "messages")
+            self._save_outbox()
+            return
         # said once when the channel is back, even with an empty outbox: a
         # gap is exactly when there is nothing left to send (12-16)
         if time.time() - getattr(self, "_gap_checked", 0.0) > 60:
@@ -1126,7 +1151,7 @@ class Telegram:
             if item in self._outbox:
                 self._outbox.remove(item)
             self._save_outbox()
-            self._note_dead_target()
+            self._maybe_mark_dead(error)
             await self._mark_dead(item, why=f"dead target: {error}"[:200])
             return
         if not item.get("notice"):
@@ -1186,6 +1211,15 @@ class Telegram:
                     item["next_at"])
             except Exception:      # noqa: BLE001
                 pass
+
+    def _maybe_mark_dead(self, error: str) -> bool:
+        """Mark the target when the failure says it will never accept, and
+        only then: a flood or an outage is not a dead address (12-16)."""
+        kind, _wait = classify_send_error(error)
+        if kind != "dead":
+            return False
+        self._note_dead_target()
+        return True
 
     def _note_dead_target(self) -> None:
         """The target does not accept messages; a record so the next attempt
