@@ -102,12 +102,39 @@ def test_a_truthful_schedule_claim_is_kept():
     a._turn_sched_snap = {sid: (st.schedule_get(sid)["next_due"], 1)}
     a._turn_reminder_snap = {}
     a._turn_reminder_wm = 0
-    assert a._back_reminder_claim(
-        "I've scheduled the water filter check.") != \
-        "I've scheduled the water filter check."     # no new row: replaced
     st.schedule_set_active(sid, False)                # this turn paused it
     out = a._back_reminder_claim("I paused the water filter check.")
     assert out == "I paused the water filter check.", out
+
+
+def test_a_claim_the_store_already_holds_is_true():
+    """2c33f3ea: the store decides whether the claim is true, not this turn's
+    delta. This file used to assert the opposite in the test above - that a
+    claim with no new row is replaced even when the store holds the row the
+    sentence names - and that assertion predates 2c33f3ea and contradicts it.
+    Denying a true sentence is the bug that rule exists to stop, so the test
+    moved to the rule."""
+    a, st = _agent()
+    sid = st.schedule_add(3600, 1_800_000_000, "check the water filter")
+    a._turn_sched_wm = sid
+    a._turn_sched_snap = {sid: (st.schedule_get(sid)["next_due"], 1)}
+    a._turn_reminder_snap = {}
+    a._turn_reminder_wm = 0
+    s = "I've scheduled the water filter check."
+    assert a._back_reminder_claim(s) == s, "a true claim was denied"
+
+
+def test_a_claim_with_nothing_in_the_store_behind_it_is_replaced():
+    """The delta half, kept: nothing changed this turn and the store does not
+    hold the thing the sentence names, so the sentence is unbacked."""
+    a, st = _agent()
+    sid = st.schedule_add(3600, 1_800_000_000, "call the plumber")
+    a._turn_sched_wm = sid
+    a._turn_sched_snap = {sid: (st.schedule_get(sid)["next_due"], 1)}
+    a._turn_reminder_snap = {}
+    a._turn_reminder_wm = 0
+    s = "I've scheduled the water filter check."
+    assert a._back_reminder_claim(s) != s, "an unbacked claim went through"
 
 
 def test_sentences_that_are_not_schedule_claims_are_left_alone():

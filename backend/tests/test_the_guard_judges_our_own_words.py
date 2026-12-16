@@ -247,3 +247,169 @@ def test_strip_injected_is_reached_without_the_reply_path(tmp_path):
         assert "5%" in out, out
     finally:
         srv.stop()
+
+
+# ---- the gate's four follow-ups (main 12-17) ----
+
+def test_a_claim_split_across_two_sentences_is_caught(tmp_path):
+    """The shape a real model most plausibly produces: the first sentence says
+    where the reminder sits, the second says what was done to it, and neither
+    alone carries both. Both halves are the assertion, so both go: correcting
+    only the action would leave "Your reminder is now at 8:15 PM." standing
+    beside a line saying nothing changed."""
+    app, srv = _app(tmp_path)
+    try:
+        reply = "Your reminder is now at 8:15 PM. I moved it this morning."
+        out = app._back_reminder_claim(reply)
+        assert CLAIM not in out, out
+        assert "Your reminder is now at 8:15 PM." not in out, (
+            "the state sentence survived the correction: " + out)
+        assert "I moved it this morning" not in out, out
+        assert CLAIM not in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_inside_quotes_in_our_own_prose_is_corrected(tmp_path):
+    """A quotation mark in our own prose is our prose (gate 12-17). Leaving the
+    copy alone was worse than the mangling it replaced: a false claim on his
+    screen. The words around the claim still have to survive."""
+    app, srv = _app(tmp_path)
+    try:
+        q = '"' + CLAIM + '"'
+        reply = CLAIM + " You said " + q + " and then " + q + " again."
+        out = app._back_reminder_claim(reply)
+        assert "moved your reminder" not in out, out
+        assert CLAIM not in out, out
+        assert "and then" in out and out.rstrip().endswith("again."), out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_that_is_only_quoted_is_still_corrected(tmp_path):
+    """The bare-quote case: the line is ours - the mask says so - and the claim
+    inside the quotes is ours too."""
+    app, srv = _app(tmp_path)
+    try:
+        out = app._back_reminder_claim('"' + CLAIM + '"')
+        assert "moved your reminder" not in out, out
+        assert CLAIM not in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_material_block_keeps_its_copy_of_the_words(tmp_path):
+    """The other half of the same distinction: the mask still protects what he
+    gave us. Our own sentence is corrected and the quoted block beside it is
+    untouched."""
+    app, srv = _app(tmp_path)
+    try:
+        quoted = "> " + CLAIM
+        out = app._back_reminder_claim(CLAIM + "\n\n" + quoted)
+        assert out != CLAIM + "\n\n" + quoted, "our own claim survived"
+        assert quoted in out, "his quoted block was edited: " + out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_in_brackets_keeps_its_bracket(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        for reply in ("The reminder stands as it was (" + CLAIM + ")",
+                      "Noted (" + CLAIM + ")"):
+            out = app._back_reminder_claim(reply)
+            assert CLAIM not in out, out
+            assert out.rstrip().endswith(")"), (
+                "the closing bracket went: " + out)
+    finally:
+        srv.stop()
+
+
+def test_a_semicolon_ends_the_claim_and_the_tail_survives(tmp_path):
+    """The tail is the rest of the same sentence, so the correction loses its
+    own full stop: "unchanged.; the 8:15 PM one is gone" is a machine's
+    punctuation (gate 12-17)."""
+    app, srv = _app(tmp_path)
+    try:
+        out = app._back_reminder_claim(CLAIM + "; the 8:15 PM one is gone.")
+        assert CLAIM not in out, out
+        assert ".;" not in out, out
+        # the tail is joined to the correction with one semicolon, whatever
+        # the correction says (gate 2: do not pin its words)
+        assert "; the 8:15 PM one is gone." in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_quoted_twice_leaves_no_empty_quote_pair(tmp_path):
+    """Gate 6: the second copy is removed while the rule keeps the punctuation,
+    so the reply came back with `""` in the middle of it - a visible artefact on
+    his screen. Both copies are our own restatement, so both go, marks and all."""
+    app, srv = _app(tmp_path)
+    try:
+        q = '"' + CLAIM + '"'
+        reply = ("You said " + q + " and then " + q + " again.")
+        out = app._back_reminder_claim(reply)
+        assert "moved your reminder" not in out, out
+        assert '""' not in out, "an empty quote pair was left standing: " + out
+        assert "and then" in out and out.rstrip().endswith("again."), out
+    finally:
+        srv.stop()
+
+
+def test_the_guard_is_on_in_every_negative_fixture(tmp_path):
+    """A test that only asserts nothing happened cannot tell "the mask kept his
+    words" from "the guard is off" (gate 6 turned the guard into a no-op and
+    three of these stayed green). Each negative is paired with the positive on
+    the same input."""
+    app, srv = _app(tmp_path)
+    try:
+        assert app._back_reminder_claim(CLAIM) != CLAIM, "the guard is off"
+        for reply in (
+                OCR,
+                "The email says:\n\n" + CLAIM + "\n\nNothing in it needs "
+                "you to do anything.",
+                "The forwarded note from my landlord is below:\n\n" + CLAIM
+                + "\n\nNothing there needs you to do anything."):
+            assert app._back_reminder_claim(reply) == reply, reply[:60]
+        assert app._back_reminder_claim(CLAIM) != CLAIM, "the guard is off"
+    finally:
+        srv.stop()
+
+
+def test_a_photo_turns_transcription_is_not_our_claim(tmp_path):
+    """Live 12-17, on the deployed box: vision transcribed his screenshot (677
+    characters), the guard read a sentence inside the transcription as a claim
+    we made, and he received 193 characters with the denial spliced in twice.
+    A transcription is somebody else's words, exactly like a quotation, and the
+    turn's own record is what says so."""
+    app, srv = _app(tmp_path)
+    try:
+        transcription = ("Set Profile Photo. The panel on the left lists the "
+                         "accounts you can sign in with. I've moved your "
+                         "reminder to 8:15 PM. Tap the button at the bottom "
+                         "to continue.")
+        app._turn_saw_photo = True
+        assert app._back_reminder_claim(transcription) == transcription
+        # and the guard is still on for the same words on a turn with no image
+        app._turn_saw_photo = False
+        assert app._back_reminder_claim(transcription) != transcription
+    finally:
+        srv.stop()
+
+
+def test_the_photo_hole_is_documented_not_hidden(tmp_path):
+    """THE HOLE, WRITTEN DOWN (main 12-17). The whole-turn skip means a real
+    claim the model composes on a photo turn is NOT judged: this test asserts
+    the hole so it cannot be mistaken for the fix, and so removing the skip
+    reds it rather than passing quietly. The fix is a mask around the
+    transcribed block; until then a false claim on a photo turn can reach him."""
+    app, srv = _app(tmp_path)
+    try:
+        app._turn_saw_photo = True
+        out = app._back_reminder_claim(CLAIM)
+        assert out == CLAIM, (
+            "the photo skip is gone: if a mask now judges this sentence, this "
+            "test should be deleted with the skip, not repaired")
+    finally:
+        srv.stop()

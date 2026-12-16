@@ -1069,7 +1069,122 @@ def _own_text(text: str) -> str:
     return "\n".join(ln for ln, m in zip(lines, mask) if not m)
 
 
-def _correct_claims(text: str, claims, correction: str) -> str:
+#: a sentence that names a reminder, or a time a reminder could be about
+_REMINDER_MENTION = re.compile(
+    r"(?i)\breminder\b|\b(?:tomorrow|tonight|today|this (?:morning|evening|"
+    r"afternoon))\b|\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b")
+
+#: "I moved it", "I've changed it" - the second half of a claim split across two
+#: sentences, where the thing is a pronoun and only the first sentence says what
+#: it is
+_PRONOUN_CHANGE = re.compile(
+    r"(?i)^\s*(?:i|we)\b[^.;]{0,20}?\b(?:moved|changed|shifted|updated|"
+    r"rescheduled|pushed|set|cancell?ed|deleted|removed)\s+"
+    r"(?:it|that|this|those|them)\b")
+
+#: where a new subject starts inside a sentence - the boundary _is_claim has
+#: always trusted, so the text replaced is exactly the text judged
+_CLAUSE = re.compile(r"(?=\b(?:i|we|he|she|they)\b(?:\s|'))", re.I)
+
+#: the closing punctuation of the sentence a claim sits in. A claim never
+#: contains it, and replacing the punctuation along with the claim took the
+#: closing quote and everything after it with them (gate 12-17).
+_CLAIM_STOP = "\"\u201d)]}"
+
+#: the characters that open or close a quotation in our own prose
+_QUOTE_CHARS = "\"'\u201c\u201d\u2018\u2019"
+
+
+def _trim_claim(c: str) -> str:
+    """The claim itself, without the sentence furniture around it.
+
+    A QUOTATION MARK IN OUR OWN PROSE IS OUR PROSE (gate 12-17). That is the
+    distinction the material mask already draws: a "> " line, a fenced block, a
+    table row and the block after an introduction are his, and everything else
+    on the line is ours. So a claim inside quotes on our own line is a claim we
+    made, and it is corrected - leaving it is a false claim on his screen, which
+    is worse than a clumsy correction.
+
+    What must not happen is the correction eating the quote and the sentence
+    after it, which is what happened while the claim ran to the end of its
+    clause ("You said "<claim>" and then "<claim>" again." came back as
+    'You said " "'). So a claim stops at the first closing quote or bracket,
+    and the punctuation around it stays.
+    """
+    c = (c or "").strip()
+    cut = len(c)
+    for ch in _CLAIM_STOP:
+        i = c.find(ch)
+        if 0 <= i < cut:
+            cut = i
+    c = c[:cut].strip()
+    while c and c[-1] in _CLAIM_STOP:
+        c = c[:-1].strip()
+    return c
+
+
+def _sentence_clauses(s: str) -> list:
+    """The clauses of one sentence, minus the noun's own relative clause.
+
+    "I deleted the check I had saved in the shopping list" is one thing, not a
+    claim plus a new subject. The sentence-level veto (_SCHED_RELATIVE, in
+    _is_claim) caught that until the guard moved from sentences to clauses
+    (203751c7): splitting at "I" put the noun in one clause and its relative
+    clause in the next, so the veto was lost and the guard denied a sentence
+    that is not about a schedule at all (test_claim_coverage, 12-17).
+
+    THE VETO LIVES HERE, not in either caller, and the reason is a fact about
+    English rather than about this code: a relative clause can start with the
+    same word a new clause does ("the check I had saved" against "the check. I
+    had saved it"), so a split at every subject pronoun separates a noun from
+    its own clause. This function is load-bearing for both the judgement
+    (_is_claim) and the split (_claim_clauses), so an edit here moves both at
+    once. That is the point: the two drifted apart once already.
+    """
+    parts, start = [], 0
+    for m in _CLAUSE.finditer(s):
+        parts.append((start, s[start:m.start()]))
+        start = m.start()
+    parts.append((start, s[start:]))
+    rel = [m.start() for m in _SCHED_RELATIVE.finditer(s)]
+    out = []
+    for i, (off, c) in enumerate(parts):
+        end = parts[i + 1][0] if i + 1 < len(parts) else len(s)
+        if any(off <= r < end for r in rel):
+            continue
+        out.append(c)
+    return out
+
+
+def _split_claim_pairs(sents) -> list:
+    """CLAIMS SPLIT ACROSS TWO SENTENCES (gate 12-17): (state, action) pairs.
+
+    "Your reminder is now at 8:15 PM. I moved it this morning." Neither
+    sentence carries the reminder and the action together, so neither was
+    judged - and that is the shape a real model most plausibly produces. The
+    first sentence says where the reminder sits, the second says what was done
+    to it, and the pronoun is what ties them together.
+
+    BOTH HALVES ARE THE ASSERTION. Correcting only the action left "Your
+    reminder is now at 8:15 PM." standing next to a line saying nothing had
+    changed, which is not a correction of the claim but half of one. So the
+    state sentence is replaced by the correction and the action clause is
+    removed: the pair is one false statement about his reminders, and neither
+    part of it survives."""
+    out = []
+    sents = list(sents)
+    for i, s0 in enumerate(sents[:-1]):
+        if not _REMINDER_MENTION.search(s0):
+            continue
+        for c in _sentence_clauses(sents[i + 1]):
+            act = _trim_claim(c.split(";")[0])
+            if _PRONOUN_CHANGE.match(act):
+                out.append((_trim_claim(s0), act))
+    return out
+
+
+def _correct_claims(text: str, claims, correction: str,
+                    echoes=()) -> str:
     """The reply with OUR claiming clause replaced, and every other word kept.
 
     NEVER DELETE (gate 12-17). A guard whose failure mode is "judges too much"
@@ -1089,9 +1204,42 @@ def _correct_claims(text: str, claims, correction: str) -> str:
     for ln, m in zip(lines, mask):
         if not m:
             for c in claims:
-                if c and c in ln:
-                    ln = ln.replace(c, correction if not corrected else "", 1)
-                    corrected = True
+                if not c or c not in ln:
+                    continue
+                pos = ln.find(c)
+                end = pos + len(c)
+                ins = correction if not corrected else ""
+                # NO STRAY FULL STOP: when the claim ends at a semicolon the
+                # tail is the rest of the same sentence, so "unchanged.; the
+                # 8:15 PM one is gone" becomes "unchanged; the 8:15 PM one is
+                # gone" - the correction loses its own stop instead of
+                # doubling up.
+                if ins and ln[end:end + 1] == ";" and ins.endswith("."):
+                    ins = ins[:-1]
+                # THE BRACKETS AND QUOTES STAY: only the claim goes, because
+                # the punctuation belongs to the sentence (a claim in brackets
+                # came back without its closing one when the whole
+                # parenthetical was cut).
+                # A REMOVED COPY TAKES ITS EMPTY QUOTE PAIR WITH IT (gate 6,
+                # 12-17): "You said "<claim>" and then "<claim>" again" came
+                # back with the second quote emptied and its marks left
+                # standing - `""` in the middle of a reply he reads. The pair
+                # is ours, so the pair goes with the words.
+                if not ins and pos > 0 and end < len(ln) \
+                        and ln[pos - 1] in _QUOTE_CHARS \
+                        and ln[end] in _QUOTE_CHARS:
+                    pos, end = pos - 1, end + 1
+                ln = ln[:pos] + ins + ln[end:]
+                corrected = True
+            # THE OTHER HALF OF A SPLIT CLAIM: with the state sentence
+            # replaced by the correction, the action clause it was tied to is
+            # removed, so the reply does not say "nothing changed" and "I moved
+            # it" in the same breath. Nothing is removed until a claim in the
+            # reply has actually been corrected.
+            if corrected:
+                for e in echoes:
+                    if e and e in ln:
+                        ln = ln.replace(e, "", 1)
         out.append(ln)
     return "\n".join(out).strip() if corrected else str(text or "")
 
@@ -19215,6 +19363,7 @@ class Solus:
             self._dup_silence = False
             self._reminder_acked = False
             self._reminder_defer_used = False
+            self._turn_saw_photo = False
             self._seen_this_turn = False
             keep_typing = asyncio.create_task(self._typing_loop())
             inner = asyncio.create_task(
@@ -20029,6 +20178,12 @@ class Solus:
                     _imgs, _left = vision.fit(_got)
                     user_content = vision.parts(_imgs, text, _left)
                     needs_vision = True
+                    # a photo turn's answer is a transcription of HIS image
+                    # (live 12-17): the reminder guard read the OCR as our own
+                    # claim, cut a 673-character transcription to 193 and
+                    # spliced its denial in twice. The flag is what lets the
+                    # guard tell those words from ours.
+                    self._turn_saw_photo = True
                     # one line if this turn runs long (see _photo_wait_note)
                     self._photo_wait_task = asyncio.create_task(
                         self._photo_wait_note())
@@ -22078,11 +22233,25 @@ class Solus:
         # are not shaped like quoted material - which excludes a transcription
         # without turning the guard off for the whole turn: a claim we really
         # make beside a photo is still caught.
+        # A PHOTO TURN'S TRANSCRIPTION IS NOT OUR CLAIM (live 12-17). Vision
+        # transcribed his screenshot - 677 characters - and this guard read a
+        # sentence inside the transcription as a claim we made, cut the answer
+        # to 193 characters and spliced its denial in twice. A transcription is
+        # somebody else's words, exactly like a quotation, and nothing marks it
+        # as one; the turn's own record does, so the turn's record decides.
+        # The trade is stated: a real claim the model adds on a photo turn is
+        # not judged here either, because cutting his transcription is the
+        # worse failure of the two and it happened on his screen.
+        if getattr(self, "_turn_saw_photo", False):
+            self.trace("reminder_claim_skipped_photo", chars=len(reply))
+            return reply
         own = _own_text(reply)
         if not own.strip():
             self.trace("reminder_claim_skipped_quote", chars=len(reply))
             return reply
-        if not (_REMINDER_CLAIM.search(own) or _SCHED_CLAIM.search(own)):
+        own_sents = [x for x in re.split(r"(?<=[.!?])\s+", own.strip()) if x]
+        if not (_REMINDER_CLAIM.search(own) or _SCHED_CLAIM.search(own)
+                or _split_claim_pairs(own_sents)):
             return reply
         try:
             now = {r["id"]: (r["due"], r["fired"])
@@ -22129,12 +22298,10 @@ class Solus:
         # dash, a bare "and", a newline, a parenthesis - and every miss left
         # the inability in the same clause as the claim, so the veto killed
         # the sentence and the false claim went out (gate 12-16).
-        _CLAUSE = re.compile(r"(?=\b(?:i|we|he|she|they)\b(?:\s|'))", re.I)
-
         def _is_claim(s: str) -> bool:
-            if _REMINDER_STATE.search(s) or _SCHED_RELATIVE.search(s):
+            if _REMINDER_STATE.search(s):
                 return False
-            for c in _CLAUSE.split(s):
+            for c in _sentence_clauses(s):
                 if not c.strip() or _SCHED_UNABLE.search(c) \
                         or _SCHED_PASSIVE.search(c):
                     continue
@@ -22147,21 +22314,33 @@ class Solus:
         # lost the rate). _CLAUSE is the same boundary _is_claim already trusts,
         # so the text replaced is exactly the text judged.
         def _claim_clauses() -> list:
+            """(clause, echo) pairs: an echo is the action half of a claim
+            split across two sentences, and it is removed rather than
+            replaced, because its state sentence carries the correction."""
             out = []
             for _s in sents:
-                for _c in _CLAUSE.split(_s):
+                for _c in _sentence_clauses(_s):
                     if not _c.strip() or _SCHED_UNABLE.search(_c) \
                             or _SCHED_PASSIVE.search(_c):
                         continue
                     if _REMINDER_CLAIM.search(_c) or _SCHED_CLAIM.search(_c):
-                        out.append(_c.strip())
+                        # A SEMICOLON ENDS THE CLAIM: "I moved it; the rest of
+                        # the list is unchanged" took the tail with it.
+                        out.append((_trim_claim(_c.split(";")[0]), False))
+            for _state, _act in _split_claim_pairs(sents):
+                out.append((_state, False))
+                out.append((_act, True))
             return out
 
-        claims = _claim_clauses()
+        _found = _claim_clauses()
+        claims = [c for c, _echo in _found if not _echo]
+        echoes = [c for c, _echo in _found if _echo]
         if not claims:
             return reply     # every match described a reminder, none claimed
                              # a change to one
-        claim = claims[0]
+        # the judgement reads the action, not the state sentence it sits
+        # beside: "I moved it this morning" is the claim about a change
+        claim = echoes[0] if echoes else claims[0]
 
         def _changed(old, new) -> bool:
             # a move or a cancel changes or removes something that
@@ -22242,7 +22421,7 @@ class Solus:
         # the false claim on screen followed by a denial of it, and nothing he
         # gave us is ever deleted (gate 12-17: a guard that judges too much must
         # not be able to remove his words)
-        out = _correct_claims(reply, claims, line)
+        out = _correct_claims(reply, claims, line, echoes)
         return out or line
 
     def _claim_backed_by_store(self, claim: str) -> bool:
