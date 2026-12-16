@@ -95,6 +95,8 @@ class ServerCfg:
     deny: list = field(default_factory=list)
     safe_tools: list = field(default_factory=list)
     allow_local: bool = False   # may reach loopback / private addresses
+    oauth: bool = False         # OAuth-protected: the SDK does the protocol
+    elicitation: bool = False   # the server may ask him something mid-call
 
 
 def read_config(path: str):
@@ -148,7 +150,9 @@ def parse_config(data):
             allow=[str(x) for x in (s.get("allow") or [])],
             deny=[str(x) for x in (s.get("deny") or [])],
             safe_tools=[str(x) for x in (s.get("safe_tools") or [])],
-            allow_local=s.get("allow_local") is True)
+            allow_local=s.get("allow_local") is True,
+            oauth=s.get("oauth") is True,
+            elicitation=s.get("elicitation") is True)
         for ref in sorted({m for v in ([c.url] + c.args + list(c.env.values())
                                        + list(c.headers.values()))
                            for m in _ENVREF.findall(v)}):
@@ -474,7 +478,18 @@ def _result(data: dict):
     return data.get("result")
 
 
-def make_client(cfg: ServerCfg) -> _Client:
+def make_client(cfg: ServerCfg, ask=None) -> _Client:
+    """The client for one server.
+
+    A server that needs OAuth or may elicit goes through the official SDK
+    (solus/mcp_sdk.py): those two are protocol work, and a hand-rolled
+    implementation would be a second one. Everything else keeps the clients
+    below, so a box that never installs the SDK behaves exactly as it does
+    today.
+    """
+    if getattr(cfg, "oauth", False) or getattr(cfg, "elicitation", False):
+        from . import mcp_sdk
+        return mcp_sdk.make(cfg, ask=ask)
     return StdioClient(cfg) if cfg.transport == "stdio" else HttpClient(cfg)
 
 
