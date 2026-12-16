@@ -70,5 +70,9 @@ def test_a_long_answer_does_not_add_a_third_message(tmp_path):
     send on top of the ack, so one ask landed as three. The ack rides with the
     answer, and no line denies the reminder."""
     sent = _drive(tmp_path, "x" * 9000)
+    # THE NAME HAS TO BE TRUE (gate 6, 12-17): without this, a second or third
+    # message that repeats the answer and denies nothing passed the test.
+    assert len(sent) == 1, ("one ask produced %d messages: %r"
+                            % (len(sent), sent))
     assert "Reminder set for" in sent[0], sent[0][:80]
     assert not any("wasn't able" in m for m in sent), sent[:2]
