@@ -8711,28 +8711,40 @@ class Solus:
             rows = self.store.db.execute(
                 "SELECT document, count(*) AS chunks, max(page) AS pages "
                 "FROM document_chunks GROUP BY document "
-                "ORDER BY max(ts) DESC LIMIT 10").fetchall()
+                "ORDER BY max(ts) DESC LIMIT 11").fetchall()
         except Exception:      # noqa: BLE001
             rows = []
         if query.lower() in ("backfill", "index all", "index everything"):
             got = docindex.backfill(self.store, str(self.cfg.data_dir))
             lines = [docindex.backfill_summary(got)]
-            for r in (got.get("refused") or [])[:3]:
+            refused = got.get("refused") or []
+            for r in refused[:3]:
                 lines.append(f"{os.path.basename(r['path'])}: {r['why']}")
+            if len(refused) > 3:
+                lines.append(f"and {len(refused) - 3} more left alone.")
             return "\n".join(lines)
         if not query:
             if not rows:
                 return ("I have not indexed anything yet. Send me a document "
                         "and ask me about it.")
+            more = len(rows) > 10
             lines = [f"{r['document']} - {r['chunks']} passages, "
-                     f"{r['pages']} pages" for r in rows]
-            return ("Files I can search:\n" + "\n".join(lines)
+                     f"{r['pages']} pages" for r in rows[:10]]
+            total = self.store.db.execute(
+                "SELECT count(DISTINCT document) c FROM document_chunks"
+            ).fetchone()["c"]
+            tail = ("" if not more
+                    else f"\nAnd {total - 10} more.")   # said, not silently cut
+            return ("Files I can search:\n" + "\n".join(lines) + tail
                     + "\n/docs <words> finds a passage in them.")
-        hits = self.store.search_documents(query, limit=3)
+        hits = self.store.search_documents(query, limit=4)
         if not hits:
             return (f"Nothing in the files I have mentions {query!r}. "
                     "/docs lists what I can search.")
-        return "\n".join(docindex.cite(h) for h in hits)
+        out = "\n".join(docindex.cite(h) for h in hits[:3])
+        if len(hits) > 3:
+            out += "\n(more match; say more of the words to narrow it)"
+        return out
 
     def _file_limit(self) -> int:
         """The biggest file this channel takes, asked of the channel itself.

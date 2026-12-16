@@ -21,6 +21,7 @@ import os
 import re
 import time
 
+VERSIONS_KEPT = 50        # how many versions of one file are kept
 # a reference is 4-64 hex characters and never a flag (Hermes: _MIN_HASH=4)
 _REF_RE = re.compile(r"^[0-9a-fA-F]{4,64}$")
 
@@ -253,7 +254,10 @@ def snapshot(data_dir: str, path: str, root: str = "") -> str:
     index = _read_index(data_dir)
     rows = index.get(rel) or []
     rows.append({"ref": ref, "at": int(time.time())})
-    index[rel] = rows[-50:]
+    # the last fifty versions of a file are kept, and that number is said here
+    # rather than only enforced: a list that stops without saying so is the
+    # same defect as a listing that truncates (12-16)
+    index[rel] = rows[-VERSIONS_KEPT:]
     _write_index(data_dir, index)
     got = prune(data_dir)
     if not got["ok"]:
@@ -262,7 +266,8 @@ def snapshot(data_dir: str, path: str, root: str = "") -> str:
 
 
 def versions(data_dir: str, rel: str) -> list:
-    """The kept versions of one file, newest last."""
+    """The kept versions of one file, newest last. At most VERSIONS_KEPT of
+    them: older ones are dropped, and that is the number, not a surprise."""
     return list((_read_index(data_dir).get(rel) or []))
 
 

@@ -254,3 +254,243 @@ def test_docs_backfill_walks_his_existing_folder(tmp_path):
     assert "indexed 1 files" in said, said
     assert "MB" in said, said
     assert "old-invoice.pdf page 1" in found, found
+
+
+def test_a_rebuild_does_not_lose_the_documents(tmp_path):
+    """The chunks are the record and the index is derived from them: a rebuild
+    that drops the index has to put the documents back, or a document that was
+    indexed reads as one that was never seen."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
+        docindex.index_document(app.store, path, "invoice.pdf")
+        app.store.db.execute("DROP TABLE document_fts")
+        app.store.db.execute(
+            "CREATE VIRTUAL TABLE document_fts USING fts5(text, "
+            "content='document_chunks', content_rowid='id', "
+            "tokenize='porter')")
+        app.store.db.commit()
+        assert app.store.search_documents("freight") == []
+        n = app.store.rebuild_vault_fts()
+        hits = app.store.search_documents("freight")
+    finally:
+        srv.stop()
+    assert n >= 1, n
+    assert hits and hits[0]["document"] == "invoice.pdf", hits
+
+
+def test_a_store_that_opens_with_chunks_and_no_index_rebuilds_it(tmp_path):
+    """The boot path: chunks present, index gone - which is what an upgrade or
+    a deleted index looks like - and search works after the open."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
+        docindex.index_document(app.store, path, "invoice.pdf")
+        app.store.db.execute("DROP TABLE document_fts")
+        app.store.db.execute(
+            "CREATE VIRTUAL TABLE document_fts USING fts5(text, "
+            "content='document_chunks', content_rowid='id', "
+            "tokenize='porter')")
+        app.store.db.commit()
+        app.store.close()
+    finally:
+        srv.stop()
+    st = Store(str(tmp_path))
+    try:
+        hits = st.search_documents("freight")
+    finally:
+        st.close()
+    assert hits and hits[0]["document"] == "invoice.pdf", hits
+
+
+def test_a_listing_that_is_cut_says_how_many_it_left_out(tmp_path):
+    """list_files was silently capped at 100 once; the same defect with a
+    different name is a /docs listing that stops at ten and says nothing."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        for i in range(12):
+            app.store.index_chunks(f"doc{i}.txt", f"/doc{i}.txt",
+                                   [{"text": f"note {i} about freight",
+                                     "page": 1, "idx": 0}])
+        run(app.handle({"text": "/docs", "message_id": 1}))
+        listed = [b for k, b in app.tg.sent if k == "text"][-1]
+        run(app.handle({"text": "/docs freight", "message_id": 2}))
+        found = [b for k, b in app.tg.sent if k == "text"][-1]
+    finally:
+        srv.stop()
+    assert "And 2 more" in listed, listed
+    assert "more match" in found, found
+
+
+def test_re_indexing_leaves_no_stale_terms_in_the_index(tmp_path):
+    """The index is the thing searched, so the assertion is on the index
+    itself: a raw MATCH for a term that only the old version had must find
+    nothing. A hit count through search_documents cannot see this, because it
+    joins the index to the chunks and an orphan row is filtered out."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.index_chunks("a.txt", "/a.txt", [
+            {"text": "uniqueterm1 about freight", "page": 1, "idx": 0}])
+        app.store.index_chunks("a.txt", "/a.txt", [
+            {"text": "something else entirely", "page": 1, "idx": 0}])
+        stale = app.store.db.execute(
+            "SELECT rowid FROM document_fts WHERE document_fts MATCH ?",
+            ("uniqueterm1",)).fetchall()
+        live = app.store.db.execute(
+            "SELECT rowid FROM document_fts WHERE document_fts MATCH ?",
+            ("entirely",)).fetchall()
+        chunks = app.store.db.execute(
+            "SELECT count(*) c FROM document_chunks").fetchone()["c"]
+    finally:
+        srv.stop()
+    assert stale == [], [dict(r) for r in stale]
+    assert live, "the new text is not in the index"
+    assert chunks == 1, chunks
+
+
+def test_the_integrity_check_notices_an_index_row_with_no_chunk(tmp_path):
+    """FTS5's own check, with the argument that compares an external content
+    index against its table: an orphan index row is a document that reads as
+    seen and cannot be found."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.index_chunks("a.txt", "/a.txt", [
+            {"text": "alpha beta", "page": 1, "idx": 0}])
+        clean = app.store.document_fts_intact()
+        app.store.db.execute(
+            "INSERT INTO document_fts(rowid, text) VALUES (999, 'ghost term')")
+        app.store.db.commit()
+        broken = app.store.document_fts_intact()
+        found = app.store.search_documents("ghost")
+    finally:
+        srv.stop()
+    assert clean is True
+    assert broken is False, "the check did not notice the orphan"
+    assert found == [] or found[0]["chunk_id"] != 999, found
+
+
+def test_a_store_that_opens_with_a_broken_index_rebuilds_it(tmp_path):
+    """The boot path uses that check rather than only asking whether the index
+    is empty: an index that is present but wrong is the case that matters."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        # a message as well, so the vault index is not empty: otherwise boot
+        # runs rebuild_vault_fts for its own emptiness reason and repairs the
+        # documents on the way through, and this test would pass without the
+        # document clause at all - which is every real box but not this one
+        app.store.add_message("main", "user", "a message that fills the vault")
+        path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
+        docindex.index_document(app.store, path, "invoice.pdf")
+        app.store.db.execute(
+            "INSERT INTO document_fts(rowid, text) VALUES (999, 'ghost term')")
+        app.store.db.commit()
+        assert app.store.document_fts_intact() is False
+        app.store.close()
+    finally:
+        srv.stop()
+    st = Store(str(tmp_path))
+    try:
+        intact = st.document_fts_intact()
+        hits = st.search_documents("freight")
+        ghost = st.search_documents("ghost")
+    finally:
+        st.close()
+    assert intact is True, "the boot did not repair the index"
+    assert hits and hits[0]["document"] == "invoice.pdf", hits
+    assert ghost == [], ghost
+
+
+def test_the_vault_index_is_checked_for_drift_too(tmp_path):
+    """The hole the document row closed was open for the vault as well: a row
+    whose index entry goes missing while the index is still non-empty was
+    never noticed, because the boot only asked whether the index was empty."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.remember("fact", "the invoice was paid on the 14th")
+        assert app.store.vault_fts_intact() is True
+        row = app.store.db.execute(
+            "SELECT id FROM memory ORDER BY id DESC LIMIT 1").fetchone()
+        app.store.db.execute(
+            "DELETE FROM vault_fts WHERE source='memory' AND "
+            "CAST(ref AS INTEGER) = ?", (row["id"],))
+        app.store.db.commit()
+        assert app.store.vault_fts_intact() is False
+        app.store.close()
+    finally:
+        srv.stop()
+    st = Store(str(tmp_path))
+    try:
+        intact = st.vault_fts_intact()
+        hits = st.db.execute(
+            "SELECT count(*) c FROM vault_fts WHERE vault_fts MATCH ?",
+            ("invoice",)).fetchone()["c"]
+    finally:
+        st.close()
+    assert intact is True, "boot did not repair the vault index"
+    assert hits >= 1, hits
+
+
+def test_an_index_entry_with_no_row_is_drift_as_well(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.remember("fact", "the invoice was paid on the 14th")
+        app.store.db.execute(
+            "INSERT INTO vault_fts(source, ref, text) "
+            "VALUES ('memory', '99999', 'a fact that does not exist')")
+        app.store.db.commit()
+        got = app.store.vault_fts_intact()
+    finally:
+        srv.stop()
+    assert got is False
+
+
+def test_the_vault_check_is_cheap_on_a_real_history(tmp_path):
+    """The check runs on every boot, so it is a count per source rather than a
+    per-row NOT EXISTS: on 8,000 messages the old form took 7.95 s and the
+    count form takes milliseconds."""
+    import time
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.db.executemany(
+            "INSERT INTO messages (session, role, content, ts) "
+            "VALUES ('main', 'user', ?, 0)",
+            [(f"message {i} about the freight total",) for i in range(8000)])
+        app.store.db.commit()
+        app.store.rebuild_vault_fts()
+        t0 = time.time()
+        got = app.store.vault_fts_intact()
+        took = time.time() - t0
+    finally:
+        srv.stop()
+    assert got is True
+    assert took < 0.5, f"the check took {took:.2f}s on 8,000 messages"
+
+
+def test_a_message_with_no_text_does_not_make_the_index_unfixable(tmp_path):
+    """The write path skips a message whose text is empty, so a check that
+    counted every row would call the index broken right after an empty line -
+    and a rebuild re-derives the same rows, skips them again, and leaves the
+    count disagreeing, so every boot would rebuild and still be told it is
+    broken. The count asks what the indexer asks: of the rows with text, is
+    one missing its entry? Asked here with no rebuild in between, which is the
+    state right after the write."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.add_message("main", "user", "a real message")
+        app.store.add_message("main", "user", "")
+        app.store.add_message("main", "user", "   \n\t ")
+        intact = app.store.vault_fts_intact()
+        app.store.close()
+    finally:
+        srv.stop()
+    st = Store(str(tmp_path))
+    try:
+        again = st.vault_fts_intact()
+    finally:
+        st.close()
+    assert intact is True, "an empty message made the index look broken"
+    assert again is True

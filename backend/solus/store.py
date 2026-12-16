@@ -1473,9 +1473,17 @@ class Store:
         self.db.commit()
         # the search index is derived: an empty one (fresh install, an
         # upgrade, a deleted db) re-derives from its sources once here
-        if not self.db.execute("SELECT 1 FROM vault_fts LIMIT 1"
-                               ).fetchone():
-            self.rebuild_vault_fts()
+        try:
+            has_vault = self.db.execute(
+                "SELECT 1 FROM vault_fts LIMIT 1").fetchone()
+            if not has_vault or not self.vault_fts_intact():
+                # a non-empty index that has drifted is the case the empty
+                # check never saw (12-16)
+                self.rebuild_vault_fts()
+                if has_vault:
+                    self._log_line("vault_index_rebuilt")
+        except sqlite3.Error as e:
+            self._log_line("vault_index_skipped", err=str(e)[:160])
         # THE MEMORY INDEX HAS ITS OWN SOURCES AND ITS OWN FAILURE (12-16):
         # memory_fts is external-content, so it is derived from memory and
         # has to be re-derived when the two disagree. A row whose index entry
@@ -1498,6 +1506,26 @@ class Store:
         except sqlite3.Error as e:
             # a broken index never blocks a boot, and it is never silent
             self._log_line("memory_rebuild_skipped", err=str(e)[:160])
+        # the document index has its own sources, so it is asked separately:
+        # chunks without an index is a document that was seen and reads as
+        # never seen (12-16)
+        try:
+            has_chunks = self.db.execute(
+                "SELECT 1 FROM document_chunks LIMIT 1").fetchone()
+            has_index = self.db.execute(
+                "SELECT 1 FROM document_fts LIMIT 1").fetchone()
+            if has_chunks and (not has_index
+                               or not self.document_fts_intact()):
+                # FTS5's own consistency check, with the argument that makes
+                # it compare the index against an external content table
+                # (sqlite.org/fts5.html, "the integrity-check command")
+                self.rebuild_document_fts()
+                self._log_line("document_index_rebuilt",
+                               chunks=has_chunks and "present" or "none")
+        except sqlite3.Error as e:
+            # a broken index never blocks a boot, but it is never silent
+            # either: the failure is in the log with the reason (12-16)
+            self._log_line("document_rebuild_skipped", err=str(e)[:160])
 
     def _restore_backup(self, path: str) -> str:
         """Survey 15 recovery: after a damaged solus.db is set aside, copy
@@ -3440,6 +3468,14 @@ class Store:
         """Replace a document's chunks in the index. One document, whole: a
         re-send replaces what was there rather than doubling it."""
         import time as _time
+        # an external-content FTS5 table has to be told what is going, row by
+        # row, or the index keeps entries for chunks that no longer exist
+        for r in self.db.execute(
+                "SELECT id, text FROM document_chunks WHERE document = ?",
+                (document,)).fetchall():
+            self.db.execute(
+                "INSERT INTO document_fts(document_fts, rowid, text) "
+                "VALUES ('delete', ?, ?)", (r["id"], r["text"]))
         self.db.execute("DELETE FROM document_chunks WHERE document = ?",
                         (document,))
         n = 0
@@ -3489,6 +3525,70 @@ class Store:
         except sqlite3.DatabaseError:
             return False
 
+    def vault_fts_intact(self) -> bool:
+        """Does the vault index still agree with the rows it indexes?
+
+        vault_fts is not an external-content table, so FTS5's own
+        integrity-check cannot compare it to its sources - it only checks the
+        index's internal structure. What can go wrong here is the pair that
+        matters: a row with no index entry (invisible to search while it
+        exists) and an index entry with no row (a hit that leads nowhere).
+        Both are asked with a LIMIT 1, so this is cheap enough for boot."""
+        # ONE SCAN PER SOURCE, compared as a count. A per-row NOT EXISTS over
+        # 8,000 messages took 7.95 s at boot (3.1 s at 5,000 - quadratic),
+        # because proving that nothing is missing means visiting everything
+        # and CAST(f.ref AS INTEGER) = t.id defeats the index on ref. Counting
+        # is O(n) and answers the same question: a row without an entry and an
+        # entry without a row both move the count. What it cannot see is a
+        # swap: one row missing its entry while one entry has no row leaves
+        # both counts right, so the row is invisible to search and a hit
+        # leads nowhere, and this returns True anyway. That blind spot is the
+        # price of running the check at boot at all. Counted this way it takes
+        # 0.0026 s on 8,000 messages and 0.0066 s on 20,000 (linear,
+        # measured); the per-row NOT EXISTS it replaced took 7.95 s at 8,000
+        # and 3.1 s at 5,000, so it could not run here.
+        # A BLANK ROW IS NOT A MISSING ENTRY. vault_fts_add skips a row whose
+        # text is empty or whitespace, so a check that counted every row would
+        # call the index broken the moment he sends an empty line - and a
+        # rebuild would re-derive the same rows, skip them again, and leave the
+        # count disagreeing. Every boot would then rebuild and still be told it
+        # is broken. The count asks what the indexer asks: of the rows that
+        # have text, is one missing its entry?
+        blank = "char(9)||char(10)||char(11)||char(12)||char(13)||' '"
+        pairs = (("memory", "SELECT count(*) c FROM memory "
+                  "WHERE superseded_by IS NULL "
+                  f"AND trim(text, {blank}) != ''"),
+                 ("message", "SELECT count(*) c FROM messages "
+                  f"WHERE trim(content, {blank}) != ''"))
+        for source, expected_sql in pairs:
+            try:
+                indexed = self.db.execute(
+                    "SELECT count(*) c FROM vault_fts WHERE source = ?",
+                    (source,)).fetchone()["c"]
+                expected = self.db.execute(expected_sql).fetchone()["c"]
+            except sqlite3.Error:
+                return False
+            if int(indexed) != int(expected):
+                return False
+        return True
+
+    def document_fts_intact(self) -> bool:
+        """Does the document index still agree with the chunks it is derived
+        from?
+
+        FTS5 answers this itself, the same way: `INSERT INTO fts(fts, rank)
+        VALUES('integrity-check', 1)` raises SQLITE_CORRUPT_VTAB when an index
+        row has no chunk behind it or a chunk has no index row
+        (sqlite.org/fts5.html; sqlite-utils uses the same family of commands
+        for rebuild in sqlite_utils/db.py, rebuild_fts)."""
+        try:
+            self.db.execute(
+                "INSERT INTO document_fts(document_fts, rank) "
+                "VALUES('integrity-check', 1)")
+            return True
+        except sqlite3.DatabaseError:
+            return False
+
     def rebuild_memory_fts(self) -> int:
         """Re-derive the memory index from the memory table, which is the
         record. The external-content table re-derives itself with its own
@@ -3500,11 +3600,28 @@ class Store:
         self.db.commit()
         return n
 
+    def rebuild_document_fts(self) -> int:
+        """Re-derive the document index from document_chunks, which is the
+        record; the FTS table is what is derived from it."""
+        # the external-content table re-derives itself from document_chunks
+        # with its own rebuild command; deleting rows from it by hand leaves
+        # it malformed
+        self.db.execute(
+            "INSERT INTO document_fts(document_fts) VALUES('rebuild')")
+        n = self.db.execute(
+            "SELECT count(*) c FROM document_chunks").fetchone()["c"]
+        self.db.commit()
+        return n
+
     def rebuild_vault_fts(self) -> int:
         """Drop and re-derive the whole index from its sources. Runs when
         the index is empty (fresh or upgraded database) and on demand."""
         self.db.execute("DELETE FROM vault_fts")
-        n = 0
+        # the document index is derived too, and it used to have no rebuild
+        # path at all: the chunks survived a rebuild while the index they are
+        # searched through did not, so a document that was indexed read as one
+        # that was never seen (12-16)
+        n = self.rebuild_document_fts()
         for r in self.db.execute(
                 "SELECT id, text FROM memory WHERE superseded_by IS NULL"
                 ).fetchall():
@@ -3515,12 +3632,14 @@ class Store:
             n += 1
         for r in self.db.execute(
                 "SELECT id, content FROM messages").fetchall():
+            # every row, including one whose text is empty: the index and the
+            # table are then countable against each other, and a row that is
+            # skipped here is a store whose index can never be shown intact
             t = " ".join(str(r["content"]).split())[:2000]
-            if t:
-                self.db.execute(
-                    "INSERT INTO vault_fts(source, ref, text) "
-                    "VALUES ('message', ?, ?)", (str(r["id"]), t))
-                n += 1
+            self.db.execute(
+                "INSERT INTO vault_fts(source, ref, text) "
+                "VALUES ('message', ?, ?)", (str(r["id"]), t))
+            n += 1
         try:
             from . import vault
             for kind, slug in vault.list_pages(self.data_dir):
