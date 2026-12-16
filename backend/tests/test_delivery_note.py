@@ -48,20 +48,31 @@ def test_a_report_with_nothing_to_attach_says_so_in_its_own_words(tmp_path):
     assert not [b for k, b in app.tg.sent if k == "doc"], app.tg.sent
 
 
-def test_a_delivered_document_never_carries_that_sentence(tmp_path):
-    """The other direction, and the one the original defect was about: when a
-    document goes, the sentence must not be anywhere in what he reads."""
+def test_a_file_the_scan_found_never_carries_that_sentence(tmp_path):
+    """THE ONE PLACE THE TWO RECORDS CAN DISAGREE (gate 2, 12-17).
+
+    The sentence is about what came out of the run. The record it reads is
+    res["files"], which the assembly point fills: the registered names plus
+    the disk scan. The worker registered nothing here and the pdf is only on
+    disk, so the scan is the sole reason anything goes out - and the sentence
+    must not be said.
+
+    The identity assertion is the whole test. Without it this passed with the
+    scan switched off, because the product then builds a document from the
+    answer ("flight-pdf.pdf") and any doc at all satisfies "a document went".
+    What is pinned is that the file he got is the one the scan found."""
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("flight PDF", "flights, send me a PDF",
                                 origin_msg=3)
-    _pdf(app, tid, "flight_list.pdf")
+    path = _pdf(app, tid, "flight_list.pdf")
     run(app._deliver({"task_id": tid, "ok": True,
                       "text": "I read three airline pages and compared four "
                               "fares. The cheapest was 8,400 rupees on "
                               "Indigo.",
                       "files": []}))
     srv.stop()
-    said = " ".join(_texts(app))
     docs = [b for k, b in app.tg.sent if k == "doc"]
-    assert docs, app.tg.sent
+    said = " ".join(_texts(app))
+    assert [os.path.basename(str(d)) for d in docs] == ["flight_list.pdf"], \
+        app.tg.sent
     assert NOTE not in said, said
