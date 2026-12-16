@@ -2,11 +2,11 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `50d603fd42be672664f52d1532865bd9f27f658e`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+Computed at `1a24b5d14d2a12f289a40a8b36a01ec9a56d6206`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
 
 ## What the number is
 
-**109.0** points over **106** scored rows carrying weight 225, which is **48.4** out of 100 (100 x 109.0 / 225). Solus ahead 11, tie 76, another agent ahead 19.
+**109.5** points over **106** scored rows carrying weight 225, which is **48.7** out of 100 (100 x 109.5 / 225). Solus ahead 11, tie 77, another agent ahead 18.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
@@ -20,20 +20,22 @@ When the audited number and the published number disagree, that is a finding and
 
 ## The arithmetic
 
-- 106 scored rows, total weight 225, points 109.0 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
-- 48.4 = 100 x 109.0 / 225.
+- 106 scored rows, total weight 225, points 109.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 48.7 = 100 x 109.5 / 225.
 - The row count moves only when a row's weight or verdict moves. Rows 11, 87, 102 and 112 went to weight 0 in eca2df45: the count is 104 rather than 108 and the figure 45.5 rather than 44.7, with the points unchanged at 101.5. That is a re-score, not this audit's fix: the fix changes no row and no count. Commit 371ab375's message says the old audit produced the 104-row count, and it did not.
-- 11 behind rows carry a `missing=` marker, weight 18. Closing every one of them to a tie would add +4.0 points, from 48.4 to 52.4.
+- 10 behind rows carry a `missing=` marker, weight 17. Closing every one of them to a tie would add +3.8 points, from 48.7 to 52.5.
 
 ## Verdicts that moved, and what each rests on
 
-No row moved on this run.
+| Row | Feature | W | Was | Is | Why |
+|---|---|---|---|---|---|
+| 108 | Internationalisation | 1 | Tie | not in integ | test_reply_language.py is not in the tree; tests/test_reply_language.py does not exist |
 
 ## What each row's named test actually proves
 
 40 rows carry a claim marker; 15 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 0 of the 15 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. The proofs cost 0 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+This pass did not run the proofs (`--no-prove`). The arithmetic above was computed from the table; no row's test was broken to see whether it goes red, so nothing here is evidence that any row's test can fail. The table below says so row by row rather than leaving it to this paragraph.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
@@ -41,7 +43,7 @@ A named test is evidence only if it fails when the code it covers is broken. Eac
 
 ## The rows still behind, with a machine-checked gap
 
-11 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
+10 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
 
 | Row | W | Gap, as a checkable token |
 |---|---|---|
@@ -55,7 +57,6 @@ A named test is evidence only if it fails when the code it covers is broken. Eac
 | 78 | 1 | `solus/index.py::` - Document RAG / knowledge base |
 | 95 | 2 | `solus/delivery.py::` - Durable outbound delivery |
 | 107 | 2 | `backend/evals/scenarios.py::PARITY` - Test suite and evals |
-| 108 | 1 | `solus/agent.py::reply_language` - Internationalisation |
 
 ## Rows whose gap has closed and needs a re-score
 
