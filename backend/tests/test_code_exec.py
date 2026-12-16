@@ -263,8 +263,10 @@ def _ctx(tmp_path, worker=True, toolsets=None, **cfgkw):
 
 def _tool(args, ctx):
     import asyncio
-    return asyncio.get_event_loop().run_until_complete(
-        tools.run_tool("execute_code", args, ctx))
+    # asyncio.run, not get_event_loop: a loop another test in the same
+    # process already closed made this helper raise "There is no current
+    # event loop", so two of these tests failed only in a full run.
+    return asyncio.run(tools.run_tool("execute_code", args, ctx))
 
 
 def test_the_tool_returns_the_result(tmp_path):

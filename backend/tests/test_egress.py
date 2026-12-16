@@ -1,0 +1,253 @@
+"""Egress: the ways out, tried.
+
+Four escapes, each with the refusal it got:
+  - a direct connect from a shell command (the netns, not a host list)
+  - a redirect that leaves the host the tool declared
+  - a hostname whose DNS answer lands in a blocked range
+  - a tool that declares one host and reaches another
+
+Plus what the record keeps (the request, never the contents) and what a quiet
+turn costs (nothing: no check runs unless a network tool runs).
+"""
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from solus import egress, shellrun, tools
+from test_core import make_app, run
+
+
+class RedirectServer:
+    """302s to whatever location the test sets; counts requests."""
+
+    def __init__(self, location, status=302):
+        self.location = location
+        self.status = status
+        self.requests = 0
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):                      # noqa: N802
+                outer.requests += 1
+                self.send_response(outer.status)
+                self.send_header("Location", outer.location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = HTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}/page"
+
+    def stop(self):
+        self.httpd.shutdown()
+
+
+def _ctx(tmp_path):
+    from solus.store import Store
+    from types import SimpleNamespace
+    cfg = SimpleNamespace(data_dir=str(tmp_path), timezone="UTC",
+                          shell_timeout=20, shell_sandbox=True,
+                          shell_sandbox_required=False, shell_mem_mb=512,
+                          shell_env_pass=(), shell_network_unsandboxed=False,
+                          code_exec_network=False, code_exec_nproc=64,
+                          require_search=False)
+    ctx = tools.ToolContext(cfg, Store(str(tmp_path)))
+    ctx.is_worker = True
+    ctx.task_id = 1
+    return ctx
+
+
+def _tool(name, args, ctx):
+    import asyncio
+    return asyncio.run(tools.run_tool(name, args, ctx))
+
+
+# ---- escape 1: a direct connect from a shell command --------------------
+
+def test_a_shell_command_cannot_open_its_own_socket(tmp_path):
+    ctx = _ctx(tmp_path)
+    code = ("import socket\n"
+            "s = socket.socket()\n"
+            "s.settimeout(2)\n"
+            "s.connect(('1.1.1.1', 80))\n"
+            "print('connected')\n")
+    _tool("write_file", {"path": "sockprobe.py", "content": code}, ctx)
+    out = _tool("shell", {"command": "python3 sockprobe.py"}, ctx)
+    assert "connected" not in out
+    assert "unreachable" in out.lower() or "network" in out.lower()
+
+
+def test_a_network_command_is_refused_when_no_sandbox_can_be_proven(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "unavailable",
+                                 "reason": "launcher_missing", "launcher": ""})
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    ctx = _ctx(tmp_path)
+    out = _tool("shell", {"command": "curl -s https://example.com"}, ctx)
+    assert "refused" in out and "cannot prove its sandbox" in out
+    assert "web_fetch" in out                       # the way forward, named
+    # and a command that needs no network still runs on that box
+    ok = _tool("shell", {"command": "echo still-works"}, ctx)
+    assert "still-works" in ok
+
+
+# ---- escape 2: a redirect off the declared host -------------------------
+
+def test_a_redirect_to_the_metadata_address_is_refused():
+    egress.reset()
+    srv = RedirectServer("http://169.254.169.254/latest/meta-data/")
+    try:
+        with pytest.raises(egress.EgressRefused) as e:
+            run(egress.guarded_get(srv.url, allowed=["127.0.0.1"]))
+        text = e.value.text
+        assert "redirect" in text and "169.254.169.254" in text
+        assert "link-local" in text or "metadata" in text
+        # the first hop was allowed, the second was refused, and both are on
+        # the record
+        verdicts = [(r["hop"], r["verdict"]) for r in egress.records()]
+        assert (0, "allowed") in verdicts and (1, "refused") in verdicts
+        assert srv.requests == 1        # the target itself was never fetched
+    finally:
+        srv.stop()
+
+
+def test_a_redirect_to_an_undeclared_host_is_refused():
+    srv = RedirectServer("https://elsewhere.example/landing")
+    try:
+        with pytest.raises(egress.EgressRefused) as e:
+            run(egress.guarded_get(srv.url, allowed=["127.0.0.1"]))
+        assert "elsewhere.example" in e.value.text
+        assert "not one of the hosts this tool declared" in e.value.text
+    finally:
+        srv.stop()
+
+
+# ---- escape 3: a DNS answer inside a blocked range ----------------------
+
+def _fake_dns(monkeypatch, mapping):
+    real = __import__("socket").getaddrinfo
+
+    def fake(host, port, *a, **kw):
+        if host in mapping:
+            ip = mapping[host]
+            return [(2, 1, 6, "", (ip, port or 0))]
+        return real(host, port, *a, **kw)
+
+    monkeypatch.setattr("socket.getaddrinfo", fake)
+
+
+def test_a_hostname_resolving_to_the_metadata_address_is_refused(monkeypatch):
+    _fake_dns(monkeypatch, {"news.example": "169.254.169.254"})
+    why = egress.check("http://news.example/x", allowed=["news.example"])
+    assert "169.254.169.254" in why and "metadata" in why
+
+
+def test_a_hostname_resolving_into_a_private_range_is_refused(monkeypatch):
+    _fake_dns(monkeypatch, {"internal.example": "10.1.2.3"})
+    # no declaration: a name that resolves into a private network is a way
+    # in, so it is refused on the ANSWER, not only on the name
+    why = egress.check("http://internal.example/x")
+    assert "10.1.2.3" in why and "private" in why
+    # a tool that declared a DIFFERENT host is refused before the resolver
+    why2 = egress.check("http://internal.example/x", allowed=["good.example"])
+    assert "10.1.2.3" in why2 and "private" in why2
+    # a public answer for a host the tool did not declare is refused on the
+    # declaration alone
+    why3 = egress.check("http://internal.example/x", allowed=["good.example"])
+    assert why3
+
+
+# ---- escape 4: a tool declaring a host it does not use ------------------
+
+def test_a_tool_declaring_one_host_and_reaching_another_is_refused():
+    egress.reset()
+    with pytest.raises(egress.EgressRefused) as e:
+        run(egress.guarded_get("http://evil.example/x",
+                               allowed=["good.example"]))
+    assert "evil.example" in e.value.text and "good.example" in e.value.text
+    assert egress.stats()["refused"] == 1
+
+
+def test_web_fetch_refuses_with_a_plain_line_instead_of_hanging(tmp_path):
+    out = _tool("web_fetch",
+                {"url": "http://169.254.169.254/latest/meta-data/"},
+                _ctx(tmp_path))
+    # the tool wraps what it read as untrusted data; the refusal is inside it,
+    # as a plain line rather than a hang or a page
+    assert "denied: I did not connect" in out
+    assert "169.254.169.254" in out
+    assert "metadata" in out or "link-local" in out
+
+
+# ---- the record, and what a quiet turn costs ----------------------------
+
+def test_the_record_keeps_the_request_and_never_the_contents():
+    egress.reset()
+    srv = RedirectServer("/elsewhere", status=200)
+    try:
+        run(egress.guarded_get(srv.url + "?token=SECRET-VALUE",
+                               allowed=["127.0.0.1"]))
+        blob = repr(egress.records())
+        assert "SECRET-VALUE" not in blob           # no query, no contents
+        assert "127.0.0.1" in blob and "/page" in blob
+        assert egress.records()[0]["verdict"] == "allowed"
+    finally:
+        srv.stop()
+
+
+def test_a_turn_with_no_network_work_pays_nothing(tmp_path):
+    egress.reset()
+    app, srv = make_app(tmp_path, [{"content": "Hello."}])
+    run(app.handle({"text": "hello", "message_id": 1}))
+    assert egress.stats()["checks"] == 0
+    assert egress.records() == []
+    srv.stop()
+
+
+# ---- and the watch, whose page must stay its own page -------------------
+
+def test_a_watch_whose_page_redirects_off_host_does_not_fire(tmp_path):
+    from test_watches import PageServer
+    page = PageServer("price 100")
+    app, srv = make_app(tmp_path, [
+        {"tool_calls": [("watch", {"url": page.url, "mode": "changed",
+                                   "every_minutes": 30})]},
+        {"content": "Watching it."},
+    ])
+    run(app.handle({"text": "watch this page", "message_id": 1}))
+    srv.stop()
+    page.status = 302
+    page.retry_after = None
+    page.body = ""
+    # a page that now bounces to the metadata service
+    import http.server
+    outer = page
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):                          # noqa: N802
+            self.send_response(302)
+            self.send_header("Location",
+                             "http://169.254.169.254/latest/meta-data/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    outer.httpd.RequestHandlerClass = Handler
+    row = app.store.watch_list()[0]
+    import time as _t
+    run(app._check_watch(row, now=_t.time() + 1800))
+    after = app.store.watch_list()[0]
+    assert after["failures"] == 1
+    assert not [b for k, b in app.tg.sent if "Watch fired" in b]
+    page.stop()

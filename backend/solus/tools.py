@@ -253,23 +253,28 @@ FRONT_TOOLS = [
          "action": {"type": "string",
                     "enum": ["pause", "resume", "delete"]}},
         ["schedule_id", "action"]),
-    _fn("watch", "Watch a public web page: mode 'changed' fires when the page "
-        "content changes, mode 'contains' fires once when the pattern text "
-        "appears (e.g. 'back in stock'); mode 'condition' takes a condition in "
-    "plain words in 'pattern' (e.g. 'price is below 5000') and fires when "
-    "it turns true (fire_each: every true check; cooldown_minutes: minimum "
-    "gap between fires). Minimum interval 30 minutes. Default "
-        "on fire: alert the owner. If 'action' is given, also start that task "
-        "automatically (e.g. 'compare the new price against other shops').",
+    _fn("watch", "Watch a public web page or a topic: mode 'changed' fires "
+        "when the page content changes, mode 'contains' fires once when the "
+        "pattern text appears (e.g. 'back in stock'); mode 'condition' takes "
+        "a condition in plain words in 'pattern' (e.g. 'price is below 5000') "
+        "and fires when it turns true (fire_each: every true check; "
+        "cooldown_minutes: minimum gap between fires); mode 'topic' watches a "
+        "search topic given in 'topic' (no url) and fires when results appear "
+        "that were not there before. The first check stores the baseline and "
+        "says nothing, and the same page again says nothing. Minimum interval "
+        "30 minutes. Default on fire: alert the owner. If 'action' is given, "
+        "also start that task automatically (e.g. 'compare the new price "
+        "against other shops').",
         {"url": {"type": "string"},
+         "topic": {"type": "string"},
          "mode": {"type": "string",
-                  "enum": ["changed", "contains", "condition"]},
+                  "enum": ["changed", "contains", "condition", "topic"]},
          "pattern": {"type": "string"},
          "every_minutes": {"type": "integer"},
          "action": {"type": "string"},
          "cooldown_minutes": {"type": "integer"},
          "fire_each": {"type": "boolean"}},
-        ["url", "mode"]),
+        ["mode"]),
     _fn("watch_stop", "Stop a watch by id or words from it.",
         {"watch_id": {"type": "integer"}, "query": {"type": "string"}}, []),
     _fn("memory_update", "Edit the always-on owner profile block (aim "
@@ -323,6 +328,51 @@ WORKER_TOOLS = [
          "code": {"type": "string"},
          "timeout": {"type": "integer"}},
         ["language", "code"]),
+    _fn("verify_code",
+        "Prove a script runs before you deliver it. It is run in the sandbox "
+        "against a TEMPORARY COPY of the working folder (never his real "
+        "files) and you get the exit code, stdout, stderr and the exact "
+        "command he would type. If it fails, fix it and call this again - up "
+        "to 3 attempts. If it still fails, deliver it anyway and say plainly "
+        "that it was not verified and what failed.",
+        {"path": {"type": "string"}, "timeout": {"type": "integer"}},
+        ["path"]),
+    _fn("explain_command",
+        "Say what a command would do, before anything runs it. Use this when "
+        "he pastes something he found online and asks what it does: you get "
+        "the steps in order, what it touches, what it reaches on the network, "
+        "what it would change, and any part it cannot read - with a warning "
+        "first if it pipes a download into a shell, escalates, writes outside "
+        "his folder or deletes. It does NOT run the command and says so. If "
+        "he then wants it run, offer it and use the shell tool, which cards "
+        "it as usual.",
+        {"command": {"type": "string"}}, ["command"]),
+    _fn("command_history",
+        "What commands have been run for him lately, in his words, with what "
+        "each did and whether it ran - including the ones he refused or that "
+        "were blocked, marked as not run, so the list is complete. Use this "
+        "for 'what have you run' or before offering to repeat something.",
+        {"limit": {"type": "integer"}}, []),
+    _fn("repeat_command",
+        "Run one command from that record again, exactly as it was, through "
+        "his normal approval card. Say which one by its number in the list "
+        "(1 is the newest) or leave it empty for the most recent. It will "
+        "refuse rather than repeat a command that had a secret in it, because "
+        "what was kept is redacted and repeating that would run something he "
+        "never approved.",
+        {"which": {"type": "string"}}, []),
+    _fn("start_command",
+        "Start a command that takes minutes in the background: it keeps "
+        "running after this turn, its output goes to a log file, and it is "
+        "sandboxed exactly like a command run in the turn. Use "
+        "command_status to check it and stop_command to stop it.",
+        {"command": {"type": "string"}}, ["command"]),
+    _fn("command_status",
+        "How is a background command going: running or finished, exit status, "
+        "last lines of output.", {"id": {"type": "string"}}, ["id"]),
+    _fn("stop_command",
+        "Stop a background command and its children, and say how it ended.",
+        {"id": {"type": "string"}}, ["id"]),
     _fn("read_file", "Read a text file in the data directory, or under "
         "/sdcard when all-files access is on.",
         {"path": {"type": "string"}}, ["path"]),
@@ -637,8 +687,9 @@ def google_tools() -> list:
 TOOLSETS = {
     "web": {"web_search", "web_fetch", "web_research"},
     "files": {"read_file", "read_document", "write_file", "list_files",
-              "pdf", "file_done"},
-    "shell": {"shell", "execute_code"},
+              "pdf", "file_done", "verify_code"},
+    "shell": {"shell", "execute_code", "start_command",
+              "command_status", "stop_command"},
     "memory": {"remember", "recall", "forget", "memory_update", "memory_file",
                "commitment", "constraint",
                "history_search"},
@@ -1635,7 +1686,9 @@ async def _shell(args, ctx, app):
             env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
             mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
             sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)),
-            require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)))
+            require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
+            network_unsandboxed=bool(
+                getattr(ctx.cfg, "shell_network_unsandboxed", False)))
         tf.seek(0, os.SEEK_END)
         size = tf.tell()
         tf.seek(0)
@@ -1686,7 +1739,235 @@ async def _shell(args, ctx, app):
     except AttributeError:
         pass
     head = f"exit {rc}{note}"
+    # THE RECORD (main 12-16): a command that ran is kept in his words, so
+    # "what have you run" has an answer and "that again" can repeat the
+    # exact text. cmdhist redacts a secret on the way in.
+    try:
+        from . import cmdhist as _ch
+        _ch.record(ctx.store, cmd, _bg_data_dir(ctx),
+                   outcome=_ch.RAN if rc == 0 else _ch.FAILED,
+                   detail=f"exit {rc}", source="shell")
+    except Exception:                   # noqa: BLE001 - a record, not state
+        pass
     return f"{head}\n{out}" if out else head
+
+
+def _bg_data_dir(ctx) -> str:
+    return str(getattr(ctx.cfg, "data_dir", ".") or ".")
+
+
+async def _start_command(args, ctx, app):
+    """Start a long command detached, under the turn's own rules.
+
+    The same checks the in-turn shell runs happen BEFORE anything is started:
+    the deny list, the path chokepoint, the install ban, and the network rule
+    for a box with no provable sandbox. A command that would need an approval
+    card is refused here instead of carded: a background job cannot be shown
+    on a card, so it is run in the turn where it can.
+    """
+    from . import bgjob, protect, risk, shellrun
+    cmd = str(args.get("command") or "").strip()
+    if not cmd:
+        return "error: there is no command to start"
+    cwd = _scratch(ctx) or ctx.data_path("out")
+    os.makedirs(cwd, exist_ok=True)
+    shellrun.ensure_workspace()
+    shellrun.set_mount_real(bool(shellrun.bwrap_available()))
+    confined = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    data_dir = _bg_data_dir(ctx)
+    from .agent import RISKY_SHELL
+    tier = risk.classify_shell(cmd, RISKY_SHELL, data_dir)
+    if tier == risk.BLOCK:
+        return ("denied: this command could destroy the device or its data "
+                "and is never run. Use a narrower command.")
+    # A CARD CANNOT EXIST FOR A DETACHED JOB, so the two cases where the
+    # card is the whole protection are refused here instead of run: a
+    # destructive command (block), and one that names a protected file
+    # (config, tokens, databases), which is carded every time in the turn.
+    # Everything else runs under the same sandbox, limits and network rule as
+    # a command in the turn, which is what the row asks for.
+    if protect.shell_mentions_protected(cmd):
+        return ("error: that command names a file he is asked about first, "
+                "and a background job cannot be shown on a card. Run it in "
+                "the turn instead, where he can approve it.")
+    bad = shellrun.confine_cmd(cmd, cwd, confined=confined)
+    if bad:
+        _written, _real, _why = bad[0]
+        return ("I can only work inside my own space, so I can't start "
+                f"that: {_real} is outside it. Nothing was started.")
+    wants_net = shellrun.wants_network(cmd)
+    if wants_net and not shellrun.bwrap_available() and not bool(
+            getattr(ctx.cfg, "shell_network_unsandboxed", False)):
+        return ("I didn't start that: it needs the network and this box "
+                "cannot prove its sandbox, so it would reach the network "
+                "directly. Nothing was started.")
+    rec = bgjob.start(
+        cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=wants_net,
+        require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
+        mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
+        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4)
+    if hasattr(app, "trace"):
+        app.trace("bg_started", id=rec["id"], cmd=cmd[:80],
+                  sandboxed=rec["sandboxed"])
+    return (f"started #{rec['id']}: {cmd}\n"
+            f"Its output goes to {rec['log']}, and it keeps running after "
+            "this turn. Ask command_status with that id to see how it is "
+            "going, or stop_command to stop it.")
+
+
+async def _command_status(args, ctx, app):
+    from . import bgjob
+    jid = str(args.get("id") or "").strip()
+    if not bgjob.is_id(jid):
+        return "error: give the id of a background command (the number I gave you when it started)"
+    return bgjob.render(bgjob.status(jid, data_dir=_bg_data_dir(ctx)))
+
+
+async def _stop_command(args, ctx, app):
+    from . import bgjob
+    jid = str(args.get("id") or "").strip()
+    if not bgjob.is_id(jid):
+        return "error: give the id of a background command"
+    res = bgjob.stop(jid, data_dir=_bg_data_dir(ctx))
+    if hasattr(app, "trace"):
+        app.trace("bg_stopped", id=jid, status=res.get("status"))
+    return bgjob.render(res)
+
+
+def _script_path(ctx, raw: str) -> str:
+    """Where a script the worker names really is: its scratch first, then the
+    data dir, then a file this task already made with that name."""
+    raw = str(raw or "")
+    scr = _scratch(ctx)
+    cands = []
+    if scr and not os.path.isabs(raw):
+        cands.append(os.path.join(scr, raw))
+    cands.append(ctx.data_path(raw))
+    base = os.path.basename(raw)
+    cands += [f for f in getattr(ctx, "files", []) or []
+              if os.path.basename(f) == base]
+    for c in cands:
+        if c and os.path.isfile(c):
+            return os.path.abspath(c)
+    return os.path.abspath(cands[0]) if cands else os.path.abspath(raw)
+
+
+def _script_note_key(path: str) -> str:
+    return "script_note:" + os.path.abspath(str(path or ""))
+
+
+async def _command_history(args, ctx, app):
+    from . import cmdhist as _ch
+    try:
+        n = int(args.get("limit") or 10)
+    except (TypeError, ValueError):
+        n = 10
+    return _ch.render(ctx.store, max(1, min(n, cmdhist_max())))
+
+
+def cmdhist_max() -> int:
+    from . import cmdhist as _ch
+    return _ch.KEEP
+
+
+async def _repeat_command(args, ctx, app):
+    """Repeat one command from the record, through the normal card.
+
+    The text comes from the record and is used verbatim: there is no path
+    here that edits it. A row whose secret was redacted is refused outright,
+    because the redacted text is not the command he approved.
+    """
+    from . import cmdhist as _ch
+    ref = str(args.get("which") or "")
+    exact, err = _ch.replay(ctx.store, ref, _bg_data_dir(ctx))
+    if err:
+        return "error: " + err
+    row = _ch.find(ctx.store, ref) or {}
+    said = row.get("said") or ""
+    card = "Run this again?\n" + exact + ("\n\n" + said if said else "")
+    if app is not None and hasattr(app, "_ask_request"):
+        from .agent import ApprovalTooLong
+        try:
+            granted = await app._ask_request(card)
+        except ApprovalTooLong:
+            return ("error: that command is too long to approve in one "
+                    "message, so I have not run it")
+        if not granted:
+            _ch.record(ctx.store, exact, _bg_data_dir(ctx),
+                       outcome=_ch.REFUSED, detail="you said no",
+                       source="repeat", said=said)
+            return "denied: he did not approve repeating that command."
+    return await _shell({"command": exact}, ctx, app)
+
+
+async def _explain_command(args, ctx, app):
+    """Read a pasted command back to him. Never runs it: the only thing this
+    touches is the text he pasted."""
+    from . import explain as _explain
+    command = str(args.get("command") or "")
+    data_dir = str(getattr(getattr(ctx, "cfg", None), "data_dir", "") or "")
+    got = _explain.explain(command, data_dir)
+    if hasattr(app, "trace"):
+        app.trace("command_explained", chars=len(command),
+                  steps=len(got.get("steps") or []),
+                  callouts=len(got.get("callouts") or []))
+    return got["text"]
+
+
+async def _verify_code(args, ctx, app):
+    """Run the script in a temp copy, and say what happened in plain words.
+
+    The attempt count lives on the run, so "fixed it and re-ran" is a fact
+    about this task rather than a number the model can forget.
+    """
+    from . import codecheck
+    path = _script_path(ctx, args.get("path"))
+    if not codecheck.is_script(path):
+        return ("error: that is not a script I can run - python, bash or "
+                "node, please")
+    if not os.path.isfile(path):
+        return "error: no such file"
+    # THE COUNT BELONGS TO THE RUN, not to one turn's context: a worker's
+    # context is per turn, so a counter on it started at 1 on every call and
+    # "failed after 1 attempt" was the only number it could ever say.
+    from . import runstate as _rs
+    _run = _rs.for_ctx(ctx)
+    tries = dict(_run.get("script_attempts", {}) or {})
+    tries[path] = int(tries.get(path, 0)) + 1
+    _run.set("script_attempts", tries)
+    n = tries[path]
+    if n > codecheck.ATTEMPT_CAP:
+        return (f"That is attempt {n}; the cap is {codecheck.ATTEMPT_CAP}. "
+                "Deliver it with file_done and say plainly that it was not "
+                "verified and what failed.")
+    sandbox = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    res = codecheck.run_check(
+        path,
+        timeout=int(args.get("timeout")
+                    or getattr(ctx.cfg, "shell_timeout", 60) or 20),
+        sandbox=sandbox,
+        require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
+        mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
+        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64))
+    line = codecheck.verdict(res, attempts=n)
+    try:
+        ctx.store.kv_set(_script_note_key(path), line)
+    except Exception:                        # noqa: BLE001 - a note, not state
+        pass
+    if hasattr(app, "trace"):
+        app.trace("code_verified", ok=res["ok"], attempt=n,
+                  path=os.path.basename(path)[:60])
+    body = line
+    if res.get("stdout", "").strip():
+        body += "\nstdout:\n" + res["stdout"].strip()[:2000]
+    if res.get("stderr", "").strip():
+        body += "\nstderr:\n" + res["stderr"].strip()[:2000]
+    if not res["ok"]:
+        body += ("\nFix it and call verify_code again"
+                 if n < codecheck.ATTEMPT_CAP else
+                 "\nThe attempts are used up: deliver it and say plainly "
+                 "that it was not verified and what failed.")
+    return body
 
 
 def _network_granted(ctx) -> bool:
@@ -2127,14 +2408,22 @@ _RETRY_DELAYS = (0.5, 1.5)          # backoff between attempts (module-level so 
 
 
 async def _get_with_retry(url: str, timeout: float = 15):
-    """GET with backoff on transient network errors; raises the last one."""
+    """GET with backoff on transient network errors; raises the last one.
+
+    Through the egress guard: the URL and every redirect hop are checked
+    (solus/egress.py), so a page that bounces to a link-local address or to a
+    host the caller did not name is refused instead of fetched. The tool
+    declares the host it was asked for, which is what makes a redirect
+    anywhere else a refusal rather than a new fetch.
+    """
+    from . import egress
+    from .netpolicy import host_of
     last = None
+    allowed = [h for h in (host_of(url),) if h]
     for attempt in range(len(_RETRY_DELAYS) + 1):
         try:
-            async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(timeout, connect=10),
-                    follow_redirects=True, headers=_UA) as c:
-                r = await c.get(url)
+            r = await egress.guarded_get(
+                url, allowed=allowed, timeout=timeout, headers=_UA)
             if r.status_code in (429, 500, 502, 503, 504) \
                     and attempt < len(_RETRY_DELAYS):
                 await asyncio.sleep(_RETRY_DELAYS[attempt])
@@ -3844,6 +4133,7 @@ def _next_source_advice(url: str) -> str:
 
 async def _web_fetch(args, ctx, app):
     from . import netpolicy
+    from .egress import EgressRefused
     why = netpolicy.blocked(args.get("url", ""))
     if why:
         return f"error: blocked by the domain policy: {why}."
@@ -3858,6 +4148,11 @@ async def _web_fetch(args, ctx, app):
         r = await asyncio.wait_for(
             _get_with_retry(args["url"], timeout=20),
             timeout=_FETCH_DEADLINE)
+    except EgressRefused as e:
+        # A REFUSAL IS A PLAIN LINE, not a hang and not a success: the tool
+        # result is what he reads, so it is the sentence, prefixed so nothing
+        # downstream counts a refusal as a page it read.
+        return "denied: " + e.text
     except (asyncio.TimeoutError, TimeoutError):
         return (f"error: that page did not answer within "
                 f"{int(_FETCH_DEADLINE)}s - the host is unreachable or too "
@@ -6113,6 +6408,39 @@ def _file_done(args, ctx, app):
         return "error: no such file"
     if path not in ctx.files:
         ctx.files.append(path)
+    # A SCRIPT IS PROVEN BEFORE IT IS HANDED OVER (solus/codecheck.py). The
+    # check runs here when verify_code was never called, so a delivery can
+    # never claim more than was measured; the line is stored for the message
+    # that carries the file.
+    from . import codecheck
+    _verdict = ""
+    if codecheck.is_script(path):
+        # the note is looked up under BOTH paths: verify_code resolved the
+        # script through the worker's scratch and file_done resolves it
+        # through the data dir, and the two are not always the same string
+        _keys = [_script_note_key(path),
+                 _script_note_key(_script_path(ctx, _raw))]
+        _key = _keys[0]
+        for _k in _keys:
+            try:
+                _verdict = str(ctx.store.kv_get(_k, "") or "")
+            except Exception:                # noqa: BLE001
+                _verdict = ""
+            if _verdict:
+                _key = _k
+                break
+        if not _verdict:
+            _res = codecheck.run_check(
+                path,
+                sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)),
+                require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
+                mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
+                nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64))
+            _verdict = codecheck.verdict(_res, attempts=1)
+            try:
+                ctx.store.kv_set(_key, _verdict)
+            except Exception:                # noqa: BLE001
+                pass
     d = getattr(ctx, "delivered", None)   # an explicit mark beats the
     if d is None:                         # artifact filter
         d = ctx.delivered = set()
@@ -6128,9 +6456,12 @@ def _file_done(args, ctx, app):
         _shown = os.path.join("out",
                               os.path.relpath(os.path.abspath(path),
                                               os.path.abspath(_scr)))
-    return (f"will deliver {_shown}. "
-            "If the brief is now fulfilled, STOP calling tools and write "
-            "your final report.")
+    _tail = ("If the brief is now fulfilled, STOP calling tools and write "
+             "your final report.")
+    if _verdict:
+        return (f"will deliver {_shown}. {_verdict} "
+                "Use that line for the script in your final report. " + _tail)
+    return f"will deliver {_shown}. " + _tail
 
 
 def _gate_id(ctx):
@@ -7028,11 +7359,25 @@ async def _watch_add(args, ctx, app):
     if mode in ("contains", "condition") and not pattern:
         return f"error: mode '{mode}' needs a pattern (for condition: the condition in words)"
     every = max(int(args.get("every_minutes") or 60), 30) * 60
-    url = args["url"].strip()
-    if not url.startswith(("http://", "https://")):
+    topic = str(args.get("topic") or "").strip()
+    url = str(args.get("url") or "").strip()
+    if mode == "topic":
+        # A TOPIC WATCH IS NOT A PAGE: it searches, and speaks when results
+        # appear that were not there before. A url as well would be two
+        # watches in one row.
+        if not topic:
+            return ("error: a topic watch needs the words to search in "
+                    "'topic' (e.g. 'Solus agent release')")
+        if url:
+            return ("error: a topic watch takes a topic, not a url - set "
+                    "one or the other")
+        url = ""
+    elif not url:
+        return "error: a page watch needs 'url'"
+    elif not url.startswith(("http://", "https://")):
         return "error: url must start with http(s)://"
     from urllib.parse import urlparse
-    if not urlparse(url).netloc:
+    if url and not urlparse(url).netloc:
         # captest12 M8: a watch got stored as "https:/prices" - scheme
         # present, host lost. Reject hostless urls at the gate.
         return ("error: that url has no host - use the full address, "
@@ -7057,7 +7402,15 @@ async def _watch_add(args, ctx, app):
     wid = ctx.store.watch_add(
         url, mode, pattern or None, every, time.time() + 60, action=action,
         cooldown_seconds=max(int(args.get("cooldown_minutes") or 0), 0) * 60,
-        fire_each=bool(args.get("fire_each")))
+        fire_each=bool(args.get("fire_each")),
+        kind="topic" if mode == "topic" else "url",
+        topic=topic or None)
+    if mode == "topic":
+        # the first check IS the baseline: nothing to say about a search he
+        # has not seen yet
+        return (f"watch #{wid} set: topic '{topic}' (every {every // 60}min)"
+                + (f"; on fire: {action}" if action else "")
+                + "; the first check stores the baseline and says nothing")
     # one immediate baseline fetch: the owner hears what the page has NOW,
     # a contains watch doesn't fire its first check just because the
     # pattern was already there, and a changed watch hashes visible text
@@ -7081,8 +7434,10 @@ async def _watch_add(args, ctx, app):
                                        next_due=time.time() + 60)
         elif mode == "changed":
             from .agent import _page_text
-            h = hashlib.sha256(_page_text(body).encode()).hexdigest()[:16]
-            ctx.store.watch_update(wid, state=h, next_due=time.time() + 60)
+            text = _page_text(body)
+            h = hashlib.sha256(text.encode()).hexdigest()[:16]
+            ctx.store.watch_update(wid, state=h, next_due=time.time() + 60,
+                                   last_text=text[:20000], last_status=200)
             note = "; current page captured as the baseline"
     except Exception:
         pass                  # a failed baseline: the first tick sets it
@@ -7102,9 +7457,12 @@ def _watch_stop(args, ctx, app):
                           "tracking", "for", "that", "and")]
     if not words:
         return "error: give a watch_id or words from the watch"
+    # the topic counts too: "stop the solus topic watch" has to find a watch
+    # whose url is empty
     hit = [w for w in ctx.store.watch_list()
            if any(x in f"{w['url']} {w['pattern'] or ''} "
-                         f"{w['action'] or ''}".lower() for x in words)]
+                         f"{w['action'] or ''} {w.get('topic') or ''}".lower()
+                  for x in words)]
     if not hit:
         return "no active watch matches that"
     for w in hit:
@@ -7208,6 +7566,13 @@ _IMPLS = {
     "recall": _recall,
     "shell": _shell,
     "execute_code": _execute_code,
+    "start_command": _start_command,
+    "command_status": _command_status,
+    "stop_command": _stop_command,
+    "verify_code": _verify_code,
+    "explain_command": _explain_command,
+    "command_history": _command_history,
+    "repeat_command": _repeat_command,
     "read_file": _read_file,
     "read_document": _read_document,
     "write_file": _write_file,

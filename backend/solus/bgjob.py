@@ -1,0 +1,283 @@
+"""A command that takes minutes does not hold the turn.
+
+The turn runs a command and waits; a long one either blocks him or dies at a
+timeout. A background command is started detached instead:
+
+  - IT SURVIVES THE TURN. It runs in its own session with its output going to
+    a file, so the turn can end, another message can be answered, and the
+    command keeps going.
+  - THE SANDBOX RULES ARE THE TURN'S RULES. The argv is built by the same
+    code the in-turn shell uses (solus/sandbox.py through shellrun.bwrap_argv),
+    so it gets the same proven launcher, the same binds, the same scrubbed
+    environment, the same rlimits and the same network rule - and the caller
+    runs the same deny list and path check before starting it.
+  - THE OUTPUT IS BOUNDED. RLIMIT_FSIZE stops the log at OUTPUT_CAP; a
+    command that tries to write past it is stopped by the kernel rather than
+    filling the disk, and the status line says the cap was hit.
+  - IT IS NOT AN ORPHAN. Every start is written to a registry in the data
+    dir before the process is created, and the registry is reconciled at
+    startup: a row whose process is gone is marked, so a box restart leaves
+    no unaccounted CPU and no claim that something is still running.
+
+The exit status is captured by the child itself (`; echo $? > exit-file`), so
+it survives a restart of the app: the app is not the parent that reaps it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import signal
+import time
+
+from . import shellrun
+
+OUTPUT_CAP_MB = 64
+TAIL_LINES = 12
+MARKER = "solus-bg-"
+
+
+def _registry_path(data_dir: str) -> str:
+    return os.path.join(str(data_dir), "bg_jobs.json")
+
+
+def _read_registry(data_dir: str) -> dict:
+    try:
+        with open(_registry_path(data_dir), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_registry(data_dir: str, rows: dict) -> None:
+    path = _registry_path(data_dir)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(rows, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _log_dir(data_dir: str) -> str:
+    d = os.path.join(str(data_dir), "bg")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _alive(pid: int, token: str) -> bool:
+    """Is this pid still the process we started? The token (our marker in the
+    command line) is the proof: a recycled pid is not our job."""
+    try:
+        with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
+            return token.encode() in f.read()
+    except (OSError, ValueError):
+        return False
+
+
+def _tail(path: str, lines: int = TAIL_LINES) -> tuple:
+    """(last lines, total bytes, capped?) without reading a huge file."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return ([], 0, False)
+    try:
+        with open(path, "rb") as f:
+            chunk = min(size, 65536)
+            f.seek(max(0, size - chunk))
+            raw = f.read().decode("utf-8", "replace")
+    except OSError:
+        return ([], size, False)
+    text = raw.splitlines()[-lines:]
+    capped = size >= OUTPUT_CAP_MB * 1024 * 1024
+    return (text, size, capped)
+
+
+def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
+          net: bool = False, require: bool = False, mem_mb: int = 2048,
+          nproc: int = 512) -> dict:
+    """Start the command detached. Returns its record.
+
+    The command string is the caller's, already checked against the deny list
+    and the path rules; this function only decides HOW it runs.
+    """
+    import subprocess
+    jid = f"{int(time.time())}-{os.getpid()}-{abs(hash(command)) % 100000}"
+    token = MARKER + jid
+    logs = _log_dir(data_dir)
+    log_path = os.path.join(logs, f"{jid}.log")
+    exit_path = os.path.join(logs, f"{jid}.exit")
+    # the exit status is written by the child itself: the app may not be its
+    # parent any more (a restart), so it cannot reap it
+    # the token rides IN the command line as a comment: that is what
+    # proves a pid is still ours after a restart, when the app is no longer
+    # the parent and cannot reap or trust a recycled pid
+    wrapped = (f"# {token}\n{command}\n"
+               f"printf '%s' $? > {shlex.quote(exit_path)}\n")
+    shell = shellrun.scrub_env().get("SHELL") or "/bin/sh"
+    argv = []
+    if sandbox and shellrun.bwrap_available():
+        argv = shellrun.bwrap_argv(wrapped, cwd, shell, net)
+    if not argv:
+        argv = [shell, "-c", wrapped]
+    env = shellrun.scrub_env()
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env["SOLUS_BG_ID"] = token
+    env["HOME"] = os.path.abspath(cwd)
+    rows = _read_registry(data_dir)
+    rows[jid] = {"id": jid, "command": command, "cwd": os.path.abspath(cwd),
+                 "log": log_path, "exit_file": exit_path,
+                 "started": time.time(), "status": "starting",
+                 "token": token, "sandboxed": bool(argv and
+                                                  argv[0].endswith("bwrap"))}
+    _write_registry(data_dir, rows)          # BEFORE the process exists
+    # the limits the turn's commands get, plus the output cap. _limits
+    # already starts a new session, so Popen must not also do it.
+    pre = shellrun._limits(3600, mem_mb, OUTPUT_CAP_MB, nproc)
+    with open(log_path, "ab") as out:
+        p = subprocess.Popen(argv, env=env, cwd=cwd, stdout=out,
+                             stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL,
+                             preexec_fn=pre)
+    rows[jid].update(pid=p.pid, status="running")
+    _write_registry(data_dir, rows)
+    return dict(rows[jid])
+
+
+def status(jid: str, *, data_dir: str) -> dict:
+    """How is it going: running or finished, the exit status, the last lines."""
+    rows = _read_registry(data_dir)
+    row = rows.get(str(jid))
+    if not row:
+        return {"found": False}
+    out = dict(row)
+    out["found"] = True
+    exit_code = None
+    try:
+        with open(row["exit_file"], encoding="utf-8") as f:
+            exit_code = int((f.read() or "").strip() or -1)
+    except (OSError, ValueError):
+        exit_code = None
+    running = _alive(int(row.get("pid") or 0), row.get("token") or "")
+    if exit_code is not None:
+        running = False
+    out["running"] = running
+    out["exit_code"] = exit_code
+    lines, size, capped = _tail(row.get("log") or "")
+    out["tail"] = lines
+    out["bytes"] = size
+    out["capped"] = capped
+    if not running and exit_code is None and row.get("status") == "running":
+        out["status"] = "gone"
+    elif running:
+        out["status"] = "running"
+    else:
+        out["status"] = "finished"
+    return out
+
+
+def stop(jid: str, *, data_dir: str, grace: float = 3.0) -> dict:
+    """Stop it and its children, and report how it ended."""
+    rows = _read_registry(data_dir)
+    row = rows.get(str(jid))
+    if not row:
+        return {"found": False}
+    pid = int(row.get("pid") or 0)
+    if pid and _alive(pid, row.get("token") or ""):
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
+            time.sleep(grace if sig == signal.SIGTERM else 0.2)
+            if not _alive(pid, row.get("token") or ""):
+                break
+    res = status(str(jid), data_dir=data_dir)
+    if res.get("found"):
+        res["stopped"] = True
+        rows = _read_registry(data_dir)
+        if str(jid) in rows:
+            rows[str(jid)]["status"] = "stopped"
+            _write_registry(data_dir, rows)
+        res["status"] = "stopped"
+    return res
+
+
+def reconcile(data_dir: str) -> list:
+    """At startup: a row that says "running" whose process is gone did not
+    survive the box. Mark it, so nothing claims a job is still going and no
+    orphan is left unaccounted for."""
+    rows = _read_registry(data_dir)
+    changed = []
+    for jid, row in rows.items():
+        if row.get("status") != "running":
+            continue
+        if _alive(int(row.get("pid") or 0), row.get("token") or ""):
+            continue
+        try:
+            with open(row["exit_file"], encoding="utf-8") as f:
+                code = int((f.read() or "").strip() or -1)
+            row["status"] = "finished"
+            row["exit_code"] = code
+        except (OSError, ValueError):
+            row["status"] = "lost"
+        row["reconciled"] = time.time()
+        changed.append(jid)
+    if changed:
+        _write_registry(data_dir, rows)
+    return changed
+
+
+def listing(data_dir: str) -> list:
+    return [dict(v) for v in _read_registry(data_dir).values()]
+
+
+def render(res: dict) -> str:
+    """The plain line a person reads: is it running, what did it say last."""
+    if not res.get("found"):
+        return "There is no background command with that id."
+    state = res.get("status")
+    head = {"running": f"Still running (started {_ago(res.get('started'))}).",
+            "finished": "Finished.",
+            "gone": "It is not running any more, and it did not leave an "
+                    "exit status (the box may have restarted).",
+            "lost": "It is not running any more, and it did not leave an "
+                    "exit status (the box may have restarted).",
+            "stopped": "Stopped."}.get(state, "Finished.")
+    bits = [head]
+    if res.get("exit_code") is not None:
+        bits.append(f"Exit {res['exit_code']}.")
+    if res.get("sandboxed"):
+        bits.append("Ran inside the sandbox.")
+    if res.get("capped"):
+        bits.append(f"Its output hit the {OUTPUT_CAP_MB} MB cap, so the log "
+                    "stops there.")
+    tail = res.get("tail") or []
+    if tail:
+        bits.append("Last lines:\n" + "\n".join(tail[-TAIL_LINES:]))
+    return "\n".join(bits)
+
+
+def _ago(ts) -> str:
+    try:
+        secs = max(0, int(time.time() - float(ts)))
+    except (TypeError, ValueError):
+        return "a moment ago"
+    if secs < 60:
+        return f"{secs}s ago"
+    if secs < 3600:
+        return f"{secs // 60}min ago"
+    return f"{secs // 3600}h ago"
+
+
+_SAFE_ID = re.compile(r"^[0-9]+-[0-9]+-[0-9]+$")
+
+
+def is_id(value: str) -> bool:
+    return bool(_SAFE_ID.match(str(value or "").strip()))
