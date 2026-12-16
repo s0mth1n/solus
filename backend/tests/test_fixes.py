@@ -20769,6 +20769,10 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
     assert not calls, calls
 
 
+_WORKING_LINE = ("Working on that now. I'll send you the result when it's "
+                 "done.")
+
+
 def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     """One ask, one answer.
 
@@ -20786,7 +20790,10 @@ def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     calls = []
 
     async def fake_delegate(title, brief, origin=None, **kw):
+        # the fake sends the line the real delegate sends, so "the lane added
+        # nothing" cannot pass by both lines being silenced (gate 2, 12-17)
         calls.append((title, brief))
+        await app._say(_WORKING_LINE, reply_to=origin)
         return 7
 
     app.delegate = fake_delegate
@@ -20795,8 +20802,9 @@ def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     srv.stop()
     texts = [str(b) for k, b in app.tg.sent if k == "text"]
     assert len(calls) == 1, calls
-    # the delegation answers; the workspace lane adds nothing of its own
-    assert texts == [], texts
+    # exactly one acknowledgement: the delegation's, and nothing from the
+    # workspace lane on top of it
+    assert texts == [_WORKING_LINE], texts
 
 
 def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
