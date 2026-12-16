@@ -4026,7 +4026,16 @@ class Store:
             tw = self._TRUST_WEIGHT.get(r["trust"] or "agent", 0.6)
             if (r["status"] or "") == "tentative":
                 tw = min(tw, 0.3)
-            scored.append((0.5 * rel + 0.3 * rec + 0.2 * tw, -i, r))
+            # RECENCY HELPS THE ROWS THAT MATCH, IT DOES NOT RESCUE THE
+            # ONES THAT BARELY DO (live 12-16): a flat 0.3 bonus let a
+            # one-day-old row sharing one word with the question outrank the
+            # row that answers it, six months old and sharing two. Scaled by
+            # relevance, recency still decides between rows that match
+            # comparably and cannot lift a row matching half as well over
+            # one matching fully. Pinned by
+            # test_recall_best_match.py::test_the_row_that_answers_the_
+            # question_is_served_first.
+            scored.append((0.5 * rel + 0.3 * rec * rel + 0.2 * tw, -i, r))
             if detail is not None:
                 detail.append({"id": r["id"], "score": 0.5 * rel + 0.3 * rec
                                + 0.2 * tw, "rel": rel, "lex": lex,
