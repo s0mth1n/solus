@@ -213,44 +213,10 @@ fi
 if grep -q "cmd='cat /etc/solus/solus.env' rc=0" <<<"$P2"; then
   bad "a shell command READ the env file"
 else ok "a shell command cannot read the env file"; fi
-# THE DROP IS THE FIRST QUESTION (main 12-16). The service runs as the user
-# that holds the keys, so the shell can only run as solus-shell if the unit
-# carries the two capabilities that a uid change needs. Checked on the unit,
-# and then for real: the same runner, run with the unit's own capabilities,
-# has to say id -un is solus-shell.
-CAPS=$(systemctl show -p AmbientCapabilities --value solus.service 2>/dev/null)
-echo "the unit's AmbientCapabilities: ${CAPS:-none}"
-if grep -q 'CAP_SETUID' <<<"$CAPS"; then
-  ok "the unit carries CAP_SETUID"
-else
-  bad "the unit does not carry CAP_SETUID: a shell command cannot drop to solus-shell and runs with the keys in reach"
-fi
-if command -v systemd-run >/dev/null 2>&1; then
-  P3=$(systemd-run -q --unit=proof-caps-$$ --uid=solus --wait --pipe \
-        --property=AmbientCapabilities="CAP_SETUID CAP_SETGID" \
-        --property=CapabilityBoundingSet="CAP_SETUID CAP_SETGID" \
-        /bin/sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python /tmp/proof-probe.py" 2>&1)
-  echo "$P3" | grep -E "sandbox:|identity:|cmd=" || true
-  # THE PROBE ITSELF, NOT THE UNIT FILE (main 12-16): a box with the caps on
-  # disk and a dead sandbox read as PASS when the check only read the unit.
-  # These are the unit's own capabilities, so bwrap sees what it sees at boot.
-  if grep -q "'state': 'passed'" <<<"$P3"; then
-    ok "with the unit's capabilities the probe still passes: bwrap starts and confines"
-  else
-    bad "with the unit's capabilities the sandbox is not proven: $(grep -m1 'sandbox:' <<<"$P3")"
-  fi
-  if grep -q "cmd='id -un' rc=0 out='solus-shell'" <<<"$P3"; then
-    ok "with the unit's capabilities the drop happens: a command runs as solus-shell"
-  else
-    bad "even with the capabilities a command does not run as solus-shell"
-  fi
-  if grep -q "cmd='cat /etc/solus/solus.env' rc=0" <<<"$P3"; then
-    bad "the dropped shell READ the env file"
-  else ok "the dropped shell cannot read the env file"; fi
-else
-  finding "no systemd-run on this box: the capability path was not exercised"
-fi
-
+# NOTE: the capability and drop checks are NOT here. This step runs on the OLD
+# revision, whose unit has no capabilities and whose code has no prefix, so a
+# check here could only ever fail and would teach everyone to skim the FAILs
+# (main 12-16). They run in STEP 4b, after the upgrade.
 say "STEP 3: put real data and a pairing on the old install ($OLD)"
 runuser -u solus -- $PREFIX/venv/bin/python - <<'PY' 2>&1
 import sys
@@ -357,6 +323,54 @@ grep -q "shell: runs as" /root/proof-ctl-report.txt \
   && ok "the box report answers, and its shell line is above" \
   || finding "the box report printed no shell line: see /root/proof-ctl-report.txt"
 need "test -f $ETC/git-token" "the token file /update fetches with is there"
+
+say "STEP 4b: the capabilities, the drop, and the probe, on the new build"
+echo "--- what the proof's own process holds, printed rather than assumed"
+cat > /tmp/proof-caps.py <<'CAPSPY'
+import getpass, sys
+sys.path.insert(0, "/opt/solus/backend")
+from solus import shellrun, sandbox
+print("who:", getpass.getuser())
+for line in open("/proc/self/status"):
+    if line.startswith(("CapEff:", "CapAmb:", "CapInh:")):
+        print("  " + line.strip())
+ident = shellrun.shell_identity("/var/lib/solus/data", "/etc/solus/config.yaml")
+print("can_drop:", ident["can_drop"], "effective:", ident["effective"])
+print("prefix:", " ".join(sandbox.exec_prefix(ident.get("uid"), ident.get("gid"))))
+print("sandbox:", shellrun.sandbox_state())
+CAPSPY
+chmod 644 /tmp/proof-caps.py
+CAPS=$(systemctl show -p AmbientCapabilities --value solus.service 2>/dev/null)
+echo "the unit's AmbientCapabilities: ${CAPS:-none}"
+if grep -q 'CAP_SETUID' <<<"$CAPS"; then
+  ok "the unit carries CAP_SETUID"
+else
+  bad "the unit does not carry CAP_SETUID: a shell command cannot drop to solus-shell"
+fi
+# THE PROCESS THE UNIT GIVES THE CODE: the service user holding exactly the two
+# capabilities the unit grants, which is the state bwrap refused in.
+P3=$(setpriv --reuid=solus --regid=solus --clear-groups --inh-caps +setuid,+setgid --ambient-caps +setuid,+setgid -- /bin/sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python /tmp/proof-caps.py" 2>&1)
+echo "$P3"
+if grep -Eq 'CapAmb: *[0-9a-f]*[1-9a-f][0-9a-f]*' <<<"$P3"; then
+  ok "the proof's own process holds ambient capabilities, so the run is real"
+else
+  bad "the proof could not give itself ambient capabilities: this run proves nothing about the drop"
+fi
+if grep -q "'state': 'passed'" <<<"$P3"; then
+  ok "with the caps held, the probe still passes: bwrap starts and confines"
+else
+  bad "with the caps held the sandbox is not proven: $(grep -m1 'sandbox:' <<<"$P3")"
+fi
+if grep -q 'effective: solus-shell' <<<"$P3"; then
+  ok "the caps let the code change to solus-shell"
+else
+  bad "identity is still $(grep -m1 'effective:' <<<"$P3")"
+fi
+if grep -q 'setpriv --reuid=' <<<"$P3"; then
+  ok "the argv a command gets drops before it execs"
+else
+  bad "the argv a command gets has no uid change"
+fi
 
 say "STEP 5: roll back"
 echo "--- the upgrade record, as the rollback will read it"

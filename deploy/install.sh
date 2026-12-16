@@ -286,6 +286,15 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
   else
     run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 120 -r "$PREFIX/backend/requirements.txt"
   fi
+  # THE UNIT IS PART OF THE INSTALL (main 12-16). The code went back but the
+  # unit on disk stayed the new one, which carried CAP_SETUID and CAP_SETGID
+  # for a prefix the old code does not build: bwrap then refused to start and
+  # the service died on a box that had just been rolled back. A rollback that
+  # leaves the box unable to start is worse than no rollback.
+  if [ -f "$PREFIX/deploy/solus.service" ] && [ -d "$UNIT_DIR" ]; then
+    run install -m 0644 "$PREFIX/deploy/solus.service" "$UNIT_DIR/solus.service"
+    printf '  the unit file went back with the code\n'
+  fi
   rm -f "$DATADIR/.previous-version"
   if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
     # a rehearsal box has no systemd: stop the running instance and start the
