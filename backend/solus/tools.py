@@ -10348,9 +10348,19 @@ def _sched_matches(row, query: str) -> int:
     return score
 
 
-def _quiet_note(cfg, due: float) -> str:
+def _quiet_note(cfg, due: float, text: str = "") -> str:
     """A job moved into his quiet hours starts when they end, and the reply
-    says so rather than naming a time the job will not keep (12-17)."""
+    says so rather than naming a time the job will not keep (12-17).
+
+    The same predicate the fire loop uses decides whether the note belongs:
+    a reminder-shaped row fires at the time he asked for, so a deferral note
+    on it would promise something that will not happen (12-17)."""
+    try:
+        from .agent import _is_reminder_text
+        if _is_reminder_text(text):
+            return ""
+    except Exception:              # noqa: BLE001 - a note is not the reply
+        pass
     try:
         from datetime import datetime
         from zoneinfo import ZoneInfo
@@ -10512,7 +10522,7 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     ctx.store.schedule_defer(row["id"], due)
     after = ctx.store.schedule_get(row["id"])
     clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
-    clock += _quiet_note(ctx.cfg, after["next_due"])
+    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"])
     if not after["active"]:
         return (f"moved {job} to {clock}; it is paused, so that is the "
                 "time it fires when you resume it.")
