@@ -1166,13 +1166,25 @@ _PREFIX_GROUPS = (("browser_", "browser"), ("phone_", "phone"),
 
 
 def front_default_toolsets() -> set:
-    """The front's default enabled groups: everything except settings
-    (survey #5): the admin tools stay out of the schema until a turn
-    asks for them, which keeps ~355 tokens out of every front call.
-    people is off by default for the same reason as admin: those five
-    tools are used a few times a day, and one use_toolsets call is
-    cheaper than their bytes on every turn."""
-    return set(TOOLSETS) - {"settings", "admin", "people"}
+    """The front's default enabled groups: everything except settings and
+    admin (survey #5), whose tools stay out of the schema until a turn asks
+    for them, which keeps ~355 tokens out of every front call.
+
+    people is ON, and the reason it was off does not survive measurement
+    (main 12-16). The old note said those five tools are used a few times a
+    day and "one use_toolsets call is cheaper than their bytes on every turn".
+    The second half is not available: filter_tools drops a group's tools from
+    the schema entirely, so a front turn never sees send_person and no model
+    can ask for a group whose tools it has never seen. The capability was
+    invisible to the only turn that can use it - a worker is refused outright
+    ("sending to another person is his call and his tap"), so "tell Priya X"
+    had no path at all.
+
+    The price, measured rather than estimated: the five people tools are 2782
+    bytes of a 17221-byte front schema, 16% more on every front call. That is
+    the cost of the only send path that exists, and it is smaller than the
+    cost of a turn that answers "I told Priya" having never been able to."""
+    return set(TOOLSETS) - {"settings", "admin"}
 
 
 # rarely used front tools kept out of the schema until use_toolsets enables
