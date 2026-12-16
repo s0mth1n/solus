@@ -87,18 +87,58 @@ def escape_bidi(text: str | None) -> str:
         ch.encode("unicode_escape").decode("ascii") if ch in _PROSE_BIDI_CONTROLS else ch
         for ch in text)
 
-# A PATH IN A SENTENCE IS DISPLAY TEXT (main 12-16). These are the code points
-# that cannot appear in a path a person should read, and that can disguise one:
-#   Cc  control characters (, , ...)
-#   Cf  format characters - the bidi embeddings, overrides and isolates
-#       (U+202A-U+202E, U+2066-U+2069), the zero-width joiners and marks
-#       (U+200B-U+200F), the BOM (U+FEFF), and the rest of the class
-#   Zl  LINE SEPARATOR (U+2028)
-#   Zp  PARAGRAPH SEPARATOR (U+2029)
-# They are escaped, not removed: the sentence still says which bytes were
-# refused, and nothing can reorder the sentence around them. The sandbox keeps
-# working on the real path; this is the copy a person reads.
-_UNSAFE_IN_A_SENTENCE = ("Cc", "Cf", "Zl", "Zp")
+# A PATH IN A SENTENCE IS DISPLAY TEXT (main 12-16).
+#
+# THE CLASS LIST IS PYLINT'S, NOT OURS: pylint-dev/pylint,
+# pylint/checkers/unicode.py, at c98853a5e62870641906636e5de7ea58a3727c02
+# (2026-11-18). They implement PEP 672 for source code, and the two lists below
+# are copied from it with their reasons kept:
+#
+#   BIDI_UNICODE  the embeddings, overrides and isolates, plus RIGHT-TO-LEFT
+#                 MARK. They deliberately leave out LEFT-TO-RIGHT MARK (U+200E)
+#                 because it is the default direction for latin text and cannot
+#                 be used to hide anything - that exclusion is theirs and it is
+#                 the kind of judgement a copied list buys.
+#   BAD_CHARS     backspace, carriage return, SUB, ESC, NUL and ZERO WIDTH
+#                 SPACE: the characters that overwrite or hide text in a
+#                 terminal, each with the escape they use.
+#
+# WHAT WE ADD, and why each one is not covered by theirs: LINE SEPARATOR
+# (U+2028) and PARAGRAPH SEPARATOR (U+2029), which end a line in a sentence
+# rather than hiding text inside it; and the BYTE ORDER MARK (U+FEFF), which
+# travels invisibly in copied text. Everything else that is Cc is added for the
+# same reason the bell is: a path in a sentence carries no control character at
+# all, and an escaped one is still readable.
+_PYLINT_BIDI = (
+    "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+    "\u2066", "\u2067", "\u2068", "\u2069",
+    "\u200f",
+)
+_PYLINT_BAD = ("\b", "\r", "\x1a", "\x1b", "\x00", "\u200b")
+_OURS = ("\u2028", "\u2029", "\ufeff")
+# THE CF RULE, MINUS THE TWO JOINERS THAT ARE LEGITIMATE IN A NAME. Cf is
+# invisible by definition and most of it has no business in a path - SOFT
+# HYPHEN and WORD JOINER hide text exactly as the bidi controls do, and pylint's
+# list does not name them because it checks source code. The joiners are the
+# exception the Devanagari argument actually justifies: ZWNJ and ZWJ change how
+# a word renders in Persian, Devanagari and Indic scripts, so a path with one
+# is a real path and escaping it would mangle the name.
+_CF_JOINERS = ("\u200c", "\u200d")
+
+
+def _unsafe_set() -> frozenset:
+    out = set(_PYLINT_BIDI) | set(_PYLINT_BAD) | set(_OURS)
+    out |= {chr(c) for c in range(0x20) if chr(c) not in "\t\n"}
+    out |= {chr(c) for c in range(0x7f, 0xa0)}
+    # the whole Cf class, less the two joiners a real filename may carry
+    out |= {chr(c) for c in range(0x110000)
+            if unicodedata.category(chr(c)) == "Cf"}
+    # LRM stays out too: pylint's exclusion, kept - it is the default
+    # direction for latin text and cannot hide anything
+    return frozenset(out - set(_CF_JOINERS) - {"\u200e"})
+
+
+_UNSAFE_IN_A_SENTENCE = _unsafe_set()
 
 
 def escape_unsafe(text: str | None) -> str:
@@ -108,5 +148,5 @@ def escape_unsafe(text: str | None) -> str:
         return ""
     return "".join(
         ch.encode("unicode_escape").decode("ascii")
-        if unicodedata.category(ch) in _UNSAFE_IN_A_SENTENCE else ch
+        if ch in _UNSAFE_IN_A_SENTENCE else ch
         for ch in text)
