@@ -22073,6 +22073,22 @@ class Solus:
             if _g:
                 base_front_tools = list(base_front_tools) + _g
                 self.trace("google_turn_in_front", tools=len(_g))
+        if isinstance(user_content, str) and not page_turn \
+                and getattr(self, "mcp", None):
+            # A CONFIGURED SERVER'S TOOLS ARE OFFERED ON THE TURN THAT NAMES
+            # IT (row 62, 12-17). The worker has carried mcp tools for a
+            # while; the front - the turn a person actually talks to - never
+            # saw one, so "what is on my calendar" had no tool even with the
+            # server running and configured. Offered by server name, in the
+            # same shape as the phone and google turns above, because the
+            # front schema has a byte budget and every tool costs it.
+            _low = user_content.lower()
+            _mcp = [t for t in self.mcp.tools()
+                    if str(t["function"]["name"]).split("__")[1:2]
+                    and str(t["function"]["name"]).split("__")[1] in _low]
+            if _mcp:
+                base_front_tools = list(base_front_tools) + _mcp
+                self.trace("mcp_turn_in_front", tools=len(_mcp))
         for _ in range(steps):
             try:
                 msg = await self._chat(msgs, tools=tools.filter_tools(
