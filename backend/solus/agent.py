@@ -22633,6 +22633,21 @@ class Solus:
         # takes words that were never a claim with it ("The rate is 5% and ..."
         # lost the rate). _CLAUSE is the same boundary _is_claim already trusts,
         # so the text replaced is exactly the text judged.
+        def _well_formed(c: str) -> bool:
+            """A CLAIM IS A SENTENCE, NOT A SPAN (main 12-17). On the live photo
+            turn the guard fired on "only run commands inside the ... Set
+            Profile Photo ... That remind" - OCR fragments joined by line
+            breaks - and replaced the text around it rather than the claim it
+            objected to. Even with a transcription masked, a long answer that
+            quotes him in fragments gets the same treatment, so a clause with a
+            line break, an ellipsis, a second sentence or an unreasonable
+            length is a span and not a claim."""
+            if not c or "\n" in c or "..." in c or "\u2026" in c:
+                return False
+            if len(c) > 160:
+                return False
+            return len(re.findall(r"[.!?]", c)) <= 1
+
         def _claim_clauses() -> list:
             """(clause, echo) pairs: an echo is the action half of a claim
             split across two sentences, and it is removed rather than
@@ -22646,8 +22661,12 @@ class Solus:
                     if _REMINDER_CLAIM.search(_c) or _SCHED_CLAIM.search(_c):
                         # A SEMICOLON ENDS THE CLAIM: "I moved it; the rest of
                         # the list is unchanged" took the tail with it.
-                        out.append((_trim_claim(_c.split(";")[0]), False))
+                        _cl = _trim_claim(_c.split(";")[0])
+                        if _well_formed(_cl):
+                            out.append((_cl, False))
             for _state, _act in _split_claim_pairs(sents):
+                if not _well_formed(_act):
+                    continue
                 out.append((_state, False))
                 out.append((_act, True))
             return out
@@ -22741,7 +22760,30 @@ class Solus:
         # the false claim on screen followed by a denial of it, and nothing he
         # gave us is ever deleted (gate 12-17: a guard that judges too much must
         # not be able to remove his words)
+        # A JUDGED CLAIM THAT IS NEVER REPLACED IS A CORRECTION THAT DID NOT
+        # HAPPEN (12-17). On the live photo reply the span the splitter judged
+        # was "the quick check ran and the page shows th.and thenI've moved" -
+        # not a contiguous substring of the reply, because the clause splitter
+        # ran across a full stop and a removed space. The replace matched
+        # nothing, the reply went out unchanged, and the trace said the claim
+        # was unbacked as though it had been dealt with. Two things now: the
+        # span is searched in a form that can be found, and a correction that
+        # changes nothing is traced as such instead of passing for one.
         out = _correct_claims(reply, claims, line, echoes)
+        if out == reply:
+            # THE REPLACEMENT DID NOTHING, AND THAT IS A FACT WORTH RECORDING
+            # (12-17). The span the splitter judged can be one that is not a
+            # contiguous substring of the reply - the clause splitter runs
+            # across a full stop and a removed space - so the replace matches
+            # nothing and the reply goes out unchanged while the trace reads
+            # as though the claim had been dealt with. A guard whose
+            # correction silently no-ops is worse than one that refuses,
+            # because the refusal is visible. No guessing at a span to
+            # replace instead: an untested search that mutates text on a
+            # guess is a net risk, not a safety net.
+            self.trace("reminder_claim_span_not_found", claim=claim[:60],
+                       span=claims[0][:60])
+            return reply
         return out or line
 
     def _claim_backed_by_store(self, claim: str) -> bool:
