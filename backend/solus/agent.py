@@ -14076,12 +14076,8 @@ class Solus:
             await self._say("\n".join(lines))
             return True
         if cmd == "/help":
-            await self._say(
-                "/new /stop /pause /resume /status "
-                "/archives [page|restore <id>|search <words>] "
-                "/tasks /wyd /model /schedules /watches /rules "
-                "/memory /goal /compress /audit /style "
-                "/approve <id> [always] /deny <id>")
+            # the catalog the app reads, so the two cannot disagree (12-16)
+            await self._say(" ".join(u for _n, u, _d, _m in self.COMMANDS))
             return True
         return False
 
