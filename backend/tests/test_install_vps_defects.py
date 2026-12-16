@@ -404,3 +404,38 @@ def test_the_wait_only_counts_what_this_boot_wrote(tmp_path):
     # and the restart comes after the timestamp, or the window is wrong
     body = text.split("T0=$(date +%s)", 1)[1]
     assert body.index("systemctl restart solus") < body.index('--since "@$T0"')
+
+
+def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
+    """A key already in the file is his. An install run without the provider
+    keys in its environment must leave them alone, and say by name that it
+    did: a file emptied by an upgrade is invisible until the bot stops
+    answering (main 12-16)."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    envfile = tmp_path / "root/etc/solus/solus.env"
+    envfile.parent.mkdir(parents=True, exist_ok=True)
+    envfile.write_text("SOLUS_TG_TOKEN=999:his\nGROQ_API_KEY=sk-his-real-key\n")
+    env = _env(tmp_path, repo, bin_dir)
+    # the upgrade runs with no provider key in its environment at all
+    for k in ("OPENROUTER_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY_2",
+              "GROQ_API_KEY", "ZAI_API_KEY"):
+        env.pop(k, None)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    text = envfile.read_text()
+    # the provider key that was in the file and not in the environment is
+    # still there, and the value it was given for the token replaced the old
+    # one, which is what "only writes what it was given" means
+    assert "GROQ_API_KEY=sk-his-real-key" in text, text
+    assert "SOLUS_TG_TOKEN=123:fake" in text, text
+    assert "kept the keys already in the file" in out, out
+    assert "GROQ_API_KEY" in out, out
+    # and never the value, only the name
+    assert "sk-his-real-key" not in out, out

@@ -719,9 +719,34 @@ PY
   set_kv SOLUS_TG_TOKEN "${SOLUS_TG_TOKEN:-}"
   set_kv SOLUS_TG_ENABLED 1
   set_kv SOLUS_TG_ALLOWED_USERS "${SOLUS_TG_USER_ID:-}"
-  for k in OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY ZAI_API_KEY; do
-    set_kv "$k" "${!k:-}"
+  # A KEY ALREADY IN THE FILE IS HIS (main 12-16). set_kv writes nothing when
+  # it was given nothing, so an upgrade run without the keys in its
+  # environment leaves the file's keys alone rather than blanking them - a
+  # data-loss bug that would hit every existing install and stay invisible
+  # until his bot stopped answering. The line below says which keys were kept,
+  # by NAME only, so an operator can see the file was not emptied without any
+  # value being printed.
+  env_given=""
+  for k in OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY \
+           ZAI_API_KEY AMD_API_KEY KILO_API_KEY; do
+    if [ -n "${!k:-}" ]; then
+      set_kv "$k" "${!k:-}"
+      env_given="$env_given $k"
+    fi
   done
+  kept=$(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.\(.*\)$/\1/p' "$envfile" 2>/dev/null \
+    | grep -vxF -f <(printf '%s\n' SOLUS_ENV_FILE SOLUS_TG_TOKEN \
+        SOLUS_TG_ENABLED SOLUS_TG_ALLOWED_USERS SOLUS_SHELL_USER \
+        SOLUS_WORKSPACE_ROOT SOLUS_REQUIRE_SANDBOX SOLUS_GIT_TOKEN_FILE) \
+    | tr '\n' ' ')
+  if [ -n "${kept// /}" ]; then
+    printf '  kept the keys already in the file (names only):%s\n' \
+      "$(printf ' %s' $kept)"
+  fi
+  if [ -z "${env_given// /}" ]; then
+    printf '  no provider key was given in the environment: nothing was\n'
+    printf '  overwritten, and any key already in the file is still there\n'
+  fi
   # Prove it the way the SERVICE will see it: as that user, with the workspace
   # the unit gets. Probing as root without SOLUS_WORKSPACE_ROOT measured a box
   # the app never runs on, said no, and the install left the sandbox optional.
