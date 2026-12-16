@@ -10160,7 +10160,17 @@ class Solus:
             # a short answer one time in three, fares the other two)
             day = _pm.group("day").lower()
             place = (_pm.group("place") or "").strip()
-            subj = f"{place} flight" if place else "flight"
+            # the mode of travel is only named when he names it: "we leave
+            # on friday" was recorded as "the flight is on friday", which
+            # invents a plane he never mentioned and then answers his later
+            # questions with it (main 12-16)
+            flying = bool(re.search(
+                r"(?i)\b(?:fly|flies|flying|flight|air|airline|plane)\b",
+                text))
+            if place:
+                subj = f"{place} flight" if flying else f"{place} trip"
+            else:
+                subj = "flight" if flying else "departure"
             line = self._day_fact(f"the {subj} is on {day}",
                                   item.get("message_id"))
             if line:
