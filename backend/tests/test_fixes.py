@@ -19,6 +19,29 @@ from solus.visible import scrub_ids
 from test_core import FakeTG, MockLLMServer, make_app, make_cfg, run
 
 
+@pytest.fixture(autouse=True)
+def _quiet_hours_off(monkeypatch):
+    """Delivery tests run with quiet hours off, unless a test asks for the
+    real clock.
+
+    The config default holds proactive messages between 23:00 and 07:00, so
+    a test that expects a delivery was green by day and red at night: the
+    line was held, not wrong, and the failure looked like a broken guard
+    (three params of test_out_empty_claim_needs_a_listing_from_this_run were
+    red at 03:00 and green at noon for exactly this). A test that is about
+    the quiet window sets quiet_start/quiet_end itself and keeps its own
+    values; this only changes the default the file's tests inherit."""
+    import test_core as _tc
+    real = _tc.make_cfg
+
+    def make_cfg(tmp_path, providers, **kw):
+        kw.setdefault("quiet_start", 0)
+        kw.setdefault("quiet_end", 0)
+        return real(tmp_path, providers, **kw)
+
+    monkeypatch.setattr(_tc, "make_cfg", make_cfg)
+
+
 # ---------- 1. internal ids never reach the owner ----------
 
 @pytest.mark.parametrize("raw,want", [
