@@ -1246,6 +1246,17 @@ class Telegram:
         off - each class exists because a different thing is true about it
         (12-16)."""
         kind, wait = classify_send_error(error)
+        if kind == "flood" and wait >= OUTBOX_STALE:
+            # the platform refused us for longer than we hold a message:
+            # parking it at the cap and coming back inside the stated window
+            # is the same defect with a smaller number (12-17)
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            await self._mark_dead(
+                item, why=f"refused for {int(wait)}s: longer than we hold "
+                          "a message")
+            return
         self._failed_attempt(item, error, kind=kind, wait=wait)
         if kind == "dead" and not item.get("notice"):
             # a dead target never succeeds: record it, spend no more budget
@@ -1405,7 +1416,11 @@ class Telegram:
         summary = (str(item.get("text") or "")
                    or str(item.get("name") or "a file")).strip()
         summary = summary.split("\n")[0][:80]
-        if why == "too old":
+        if why.startswith("refused for"):
+            line = ("The platform refused that message for longer than I "
+                    "hold one, so it is not going out. Ask me again and "
+                    "I'll send it fresh.")
+        elif why == "too old":
             mins = int(age // 60)
             when = (f"{mins} minutes" if mins < 90
                     else f"{round(mins / 60)} hours")

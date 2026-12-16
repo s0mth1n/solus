@@ -100,3 +100,26 @@ def test_a_stated_window_is_never_undercut(monkeypatch):
     wait = ch._outbox[0]["next_at"] - T0
     assert wait >= 120, ("came back before the window it was given", wait)
     assert wait <= 120 + W.FLOOD_SLACK + 1, wait
+
+
+def test_telegram_drops_a_window_longer_than_it_holds(monkeypatch):
+    """Same rule on the door he actually uses: a refusal of an hour against a
+    one-hour deadline is a drop, not a wait at the cap."""
+    from solus import telegram as T
+    from solus.store import Store
+    clock = Clock()
+    monkeypatch.setattr(T.time, "time", clock)
+    tg = T.Telegram(token="t", allowed_users=[1],
+                    store=Store(str(tempfile.mkdtemp())))
+
+    async def post(method, **kw):
+        raise RuntimeError("429 Too Many Requests: retry after 3600")
+    monkeypatch.setattr(tg, "_post", post)
+    asyncio.run(tg.send("the answer"))
+    asyncio.run(tg._flush_outbox(force=True))
+    owed = [it for it in tg._outbox if not it.get("notice")]
+    assert not owed, ("a message we can never send is still queued", owed)
+    rows = tg.deliveries()
+    assert [r for r in rows if r["state"] in ("dead", "stale")], rows
+    notice = [it for it in tg._outbox if it.get("notice")]
+    assert notice and "longer than I hold" in notice[0]["text"], notice
