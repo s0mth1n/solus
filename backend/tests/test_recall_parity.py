@@ -105,3 +105,33 @@ def test_a_thing_he_never_mentioned_says_so():
                 ts=time.time() - HOUR, chat_id="tg:1")
     answer = st.recall_answer("what is my passport number")
     assert answer == [Store.NOTHING], answer
+
+
+def test_an_archived_group_row_is_never_his_private_record():
+    # the archive was unfiltered, so a group thread filed there came back
+    # through history_search as his private record (measured on main 12-17:
+    # "my locker code archived was 9981" was returned). The live exclusion
+    # was pinned; this one was not, and removing the archive filter left
+    # every other test green.
+    st = _store()
+    st.db.execute(
+        "INSERT INTO history_archive(session, role, content, ts) "
+        "VALUES (?,?,?,?)",
+        ("group:12345", "user", "my locker code archived was 9981",
+         time.time() - HOUR))
+    st.db.commit()
+    assert st.history_search("locker code") == []
+
+
+def test_an_archived_chat_row_is_still_found():
+    # the exclusion is a group's thread, not the archive: a batch he filed
+    # under his own chat is still his record
+    st = _store()
+    st.db.execute(
+        "INSERT INTO history_archive(session, role, content, ts) "
+        "VALUES (?,?,?,?)",
+        ("chat-lease", "user", "the lease renewal is signed",
+         time.time() - HOUR))
+    st.db.commit()
+    hits = st.history_search("lease renewal")
+    assert hits and "lease renewal is signed" in hits[0], hits
