@@ -823,6 +823,10 @@ class Solus:
         from . import visible as _vis
         _vis.set_data_dir(cfg.data_dir)
         self.store = store
+        # one ownership check for every scrub site: the funnel, the transport
+        # and the summaries all ask this box whether a "#n" is a row it owns
+        from . import outgoing as _out
+        _vis.set_owner(lambda n: _out._owns_number(store, n))
         self.llm = llm
         try:
             cfg.apply_tuning()

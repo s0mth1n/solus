@@ -22,21 +22,39 @@ from test_core import FakeTG, MockLLMServer, make_app, make_cfg, run
 # ---------- 1. internal ids never reach the owner ----------
 
 @pytest.mark.parametrize("raw,want", [
-    ("Got it - your 3-Day Goa Trip PDF task (#34) is now running.",
-     "Got it - your 3-Day Goa Trip PDF task is now running."),
+    # the task and watch words are this layer's own vocabulary: they replace
+    # rather than delete, and they read correctly
     ("Task #12 finished.", "your task finished."),
-    ("Still on it: #34 Goa trip.", "Still on it: Goa trip."),
     ("watch #7 fired", "your watch fired"),
-    ("running: #5", "running:"),
     ("colour #1565c0 stays", "colour #1565c0 stays"),
+    # a number the box cannot attribute is LEFT ALONE. The scrub fails open
+    # for cosmetic ids: "Ref #4471-A" -> "Ref -A" and "Page 12 of #100" ->
+    # "Page 12 of." are sentences he cannot act on that still read as if they
+    # were complete (12-16)
+    ("Still on it: #34 Goa trip.", "Still on it: #34 Goa trip."),
+    ("running: #5", "running: #5"),
+    ("Booking (#8891) confirmed.", "Booking (#8891) confirmed."),
 ])
 def test_scrub_ids(raw, want):
     assert scrub_ids(raw) == want
 
 
+def test_scrub_ids_hides_the_numbers_the_box_owns():
+    owns = lambda n: n in (34, 8891)          # noqa: E731
+    assert scrub_ids("Still on it: #34 Goa trip.", owns) == \
+        "Still on it: Goa trip."
+    assert scrub_ids("Booking (#8891) confirmed.", owns) == \
+        "Booking confirmed."
+    # and one it does not own beside one it does
+    assert scrub_ids("Order #4471, task #34.", owns) == \
+        "Order #4471, your task."
+
+
 def test_send_layer_scrubs_ids():
-    assert "#34" not in _plain("Got it - your Goa PDF task (#34) is now running.")
-    assert "#" not in _plain("#34 running: Goa trip")
+    # the word form still scrubs without a store to ask
+    assert "#" not in _plain("Task #12 finished.")
+    # a bare id it cannot attribute survives: fail open for cosmetic ids
+    assert "#34" in _plain("#34 running: Goa trip")
 
 
 def test_delegation_ack_scrubbed_in_front_path(tmp_path):
@@ -51,7 +69,10 @@ def test_delegation_ack_scrubbed_in_front_path(tmp_path):
     app, srv = make_app(tmp_path, script)
     run(asyncio.wait_for(app.handle({"text": "goa pdf", "message_id": 1}), 30))
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert texts and not any("#" in t for t in texts)
+    assert texts and "3-Day Goa Trip PDF" in texts[-1]
+    # the model's "(#34)" is not a row this box owns, so the scrub leaves it
+    # (fail open for cosmetic ids); what still scrubs is the word form
+    assert "Task #" not in texts[-1] and "task #" not in texts[-1]
     srv.stop()
 
 
@@ -420,11 +441,24 @@ def test_telegram_send_real_path_with_retry(tmp_path):
     import solus.telegram as T
     real_sleep = T.asyncio.sleep
     T.asyncio.sleep = lambda *_a, **_k: real_sleep(0)
+    from solus import outgoing as _out
+    from solus import visible as _vis
+    keep = _vis._OWNED
+    _vis.set_owner(lambda n: _out._owns_number(tg._store, n))
     try:
         mid = run(tg.send("I restarted and cut off: \"Goa PDF\" (#34)"))
+        # a number this box owns is still removed at the last mile
+        tid = tg._store.task_create("Goa PDF", "b")
+        run(tg.send(f"I restarted and cut off: \"Goa PDF\" (#{tid})"))
     finally:
         T.asyncio.sleep = real_sleep
-    assert mid == 9 and "#34" not in calls[-1][1]
+        _vis.set_owner(keep)
+    assert mid == 9
+    # an id this box cannot attribute is left alone (fail open, 12-16): the
+    # old assertion here expected "#34" to vanish, which is what made
+    # "Ref #4471-A" into "Ref -A" for a reference number he needed
+    assert "#34" in calls[2][1], calls[2][1]
+    assert f"#{tid}" not in calls[-1][1], calls[-1][1]
 
 
 def test_boot_notice_retries_until_delivered(tmp_path):
