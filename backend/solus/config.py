@@ -281,6 +281,9 @@ class Config:
     # providers that bill prompt caching. Off means no cache_control field
     # is sent anywhere, which is what a provider that rejects the field wants
     prompt_cache: bool = True
+    # OTLP collector base URL for traces (telemetry.otlp_endpoint). Empty =
+    # off: no span is built, nothing is buffered, nothing is posted
+    telemetry_otlp_endpoint: str = ""
 
     def validate(self) -> None:
         """Fail fast on config that would break at runtime."""
@@ -581,6 +584,8 @@ def load(path: str) -> Config:
         llm_max_concurrent=int(limits.get("llm_max_concurrent", 0)),
         auto_memory=bool(raw.get("auto_memory", True)),
         prompt_cache=bool(raw.get("prompt_cache", True)),
+        telemetry_otlp_endpoint=str(
+            (raw.get("telemetry") or {}).get("otlp_endpoint", "") or ""),
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         deny_paths=list((raw.get("paths") or {}).get("deny") or []),

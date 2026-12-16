@@ -822,6 +822,14 @@ class Solus:
             _rollup.note(self.store, event, fields)
         except Exception:
             pass    # the rollup is a convenience, never a turn blocker
+        try:
+            # the same redacted fields, as an OTLP span, when he has pointed
+            # Solus at a collector (solus/telemetry.py). Off by default, and
+            # a collector that is down never reaches this turn.
+            from . import telemetry as _tel
+            _tel.note(self.cfg, event, safe, time.time())
+        except Exception:
+            pass    # a trace never breaks what it traces
 
     # ---------- main loops ----------
 
