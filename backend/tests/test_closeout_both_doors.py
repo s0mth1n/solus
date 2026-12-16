@@ -7,6 +7,7 @@ again (12-16).
 """
 
 import asyncio
+import json
 
 from test_core import make_app
 from test_whatsapp import creds
@@ -88,9 +89,11 @@ def test_the_closeout_end_to_end_edits_on_telegram_and_says_done_on_whatsapp(
         tg = RecordingTG()
         app.tg = tg
         for tid in (7,):
-            app.store.kv_set(f"milestone_mid:{tid}", "41")
-            app.store.kv_set(f"milestone:{tid}", ACK)
-            app.store.kv_set(f"milestone_name:{tid}", ACK)
+            # the progress line is one record now (main 12-17): the line, the
+            # message it lives in and its name, written together
+            app.store.kv_set(f"milestone_rec:{tid}",
+                             json.dumps({"line": ACK, "name": ACK,
+                                         "mid": "41"}))
         asyncio.run(app._milestone_close(7, "done"))
         methods = [m for m, _ in tg.calls]
         assert methods == ["editMessageText"], methods
@@ -103,9 +106,10 @@ def test_the_closeout_end_to_end_edits_on_telegram_and_says_done_on_whatsapp(
         # the closeout is editing
         ack_mid = asyncio.run(ch.send(ACK))
         bodies.clear()
-        app.store.kv_set("milestone_mid:8", str(ack_mid))
-        app.store.kv_set("milestone:8", ACK)
-        app.store.kv_set("milestone_name:8", ACK)
+        # one record now (main 12-17): line, name and the message it lives in
+        app.store.kv_set("milestone_rec:8",
+                         json.dumps({"line": ACK, "name": ACK,
+                                     "mid": str(ack_mid)}))
         asyncio.run(app._milestone_close(8, "done"))
         assert bodies == ["Done."], bodies
         assert [m for m, _ in tg.calls] == ["editMessageText"], (
