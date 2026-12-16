@@ -263,9 +263,11 @@ def _ctx(tmp_path, worker=True, toolsets=None, **cfgkw):
 
 def _tool(args, ctx):
     import asyncio
-    # asyncio.run, not get_event_loop: a loop another test in the same
-    # process already closed made this helper raise "There is no current
-    # event loop", so two of these tests failed only in a full run.
+    # its own loop. asyncio.run() in any earlier test file leaves the policy
+    # with no current loop (3.10 sets it to None on exit), and
+    # get_event_loop() then raises "There is no current event loop" instead
+    # of making one - so these two tests failed or passed depending on which
+    # file the gate ran before them.
     return asyncio.run(tools.run_tool("execute_code", args, ctx))
 
 
