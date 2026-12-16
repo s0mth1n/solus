@@ -55,7 +55,8 @@ def test_a_hinglish_note_is_answered_by_an_indian_english_voice(tmp_path,
     _go(app, {"voice_file_id": "v1", "message_id": 51, "text": ""})
     assert calls and calls[0]["language"] == "hinglish"
     assert calls[0]["voice"] == "en-IN-NeerjaNeural"
-    assert voices and voices[0][2] == "Theek hai, Suresh ko paanch baje call karunga."
+    assert voices and voices[0][2] == ""      # spoken, nothing written
+    assert calls[0]["text"].startswith("Theek hai, Suresh ko paanch baje")
     srv.stop()
 
 

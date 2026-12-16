@@ -24,13 +24,18 @@ def test_policy_matrix():
     assert tts.policy(None, True, short) == "voice"
     assert tts.policy("on", True, short) == "voice"
     assert tts.policy("on", False, short) == "text"          # typed in
+    assert tts.policy("on", False, long_) == "text"          # still typed in
     assert tts.policy("off", True, short) == "text"
-    assert tts.policy("always", False, short) == "voice"
-    assert tts.policy("always", True, long_) == "voice+text"
-    assert tts.policy("on", True, long_) == "voice+text"
+    assert tts.policy("always", False, short) == "voice"     # he asked for it
+    assert tts.policy("always", True, long_) == "voice"
+    assert tts.policy("on", True, long_) == "voice"
     assert tts.policy("on", True, "") == "text"
     assert tts.policy("always", True, "```\ncode\n```") == "text"
     assert tts.policy("always", True, "a | b | c\n" * 5) == "text"
+    # the words go beside the note only when a listener would lose something
+    assert tts.policy("on", True, "Booked for 7:40 pm.") == "voice+text"
+    assert tts.policy("on", True, "Here: https://x.example/a") == "voice+text"
+    assert tts.policy("on", True, "Done, booked.", has_file=True) == "voice+text"
 
 
 def test_one_liner_is_short_and_ends_clean():
@@ -124,7 +129,7 @@ def test_voice_note_in_gets_voice_out(tmp_path, monkeypatch):
     app, srv, voices, synth = _voice_app(
         tmp_path, "Your flight is at six.", monkeypatch)
     _go(app, {"voice_file_id": "v1", "message_id": 11, "text": ""})
-    assert len(voices) == 1 and voices[0][2] == "Your flight is at six."
+    assert len(voices) == 1 and voices[0][2] == ""     # spoken, nothing written
     assert voices[0][3] == 11 and synth == ["Your flight is at six."]
     assert not [1 for k, t in app.tg.sent if k == "text"
                 and "flight is at six" in t]       # no duplicate text
@@ -144,13 +149,14 @@ def test_typed_message_stays_text(tmp_path, monkeypatch):
     srv.stop()
 
 
-def test_long_reply_is_one_liner_plus_full_text(tmp_path, monkeypatch):
+def test_a_long_voice_reply_is_spoken_whole(tmp_path, monkeypatch):
     long_ = "Your flight is at six. " + "Gate details and a long list. " * 30
     app, srv, voices, synth = _voice_app(tmp_path, long_, monkeypatch)
     _go(app, {"voice_file_id": "v1", "message_id": 13, "text": ""})
-    assert synth == ["Your flight is at six."]
-    texts = [t for k, t in app.tg.sent if k == "text"]
-    assert any(t.strip() == long_.strip() for t in texts)
+    # spoken whole, never a gist: the note says what the text would have said
+    assert synth == [long_.strip()[:len(synth[0])]]
+    assert synth[0].startswith("Your flight is at six.")
+    assert len(synth[0]) > 200
     srv.stop()
 
 
@@ -189,15 +195,14 @@ def test_speech_text_keeps_numbers_and_drops_markup():
     assert "*" not in t and "\U0001F44D" not in t
 
 
-def test_a_long_typed_reply_gets_a_spoken_gist():
+def test_a_typed_reply_never_gets_a_voice_note():
     long_ = "Your flight is at six. " + "Gate details and a long list. " * 30
     short = "Done, it is booked."
-    assert tts.policy("on", False, short) == "text"        # still text
+    assert tts.policy("on", False, short) == "text"
     assert tts.policy(None, False, short) == "text"
-    assert tts.policy("on", False, long_) == "voice+text"  # long gets a note
+    assert tts.policy("on", False, long_) == "text"    # length is not an ask
     assert tts.policy("off", False, long_) == "text"
-    assert tts.policy("always", False, short) == "voice"
-    assert len(long_.strip()) >= tts.LONG
+    assert tts.policy("always", False, short) == "voice"   # this one he asked for
 
 
 def _fake_voice_dir(tmp_path):

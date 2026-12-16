@@ -38,8 +38,8 @@ import wave
 DEFAULT_VOICE = "en-IN-NeerjaNeural"   # the edge-tts voice, kept as before
 CHUNK = 2000
 SHORT = 300          # at or under this a reply is spoken whole
-ONE_LINER = 220      # the spoken part of a long reply
-LONG = 700           # a typed reply at least this long also gets a voice note
+ONE_LINER = 220      # a short spoken gist, kept for callers that want one
+SPOKEN_MAX = 1200    # a spoken reply is cut here, at a sentence end
 THREADS = 1          # onnxruntime threads: one core on a small host
 ENCODE_TIMEOUT = 30  # seconds for the wav -> opus step
 
@@ -366,19 +366,38 @@ def speech_text(text: str) -> str:
     return t
 
 
-def policy(mode: str | None, voice_in: bool, text: str) -> str:
-    """What goes out for a reply. mode: None/'on' (a voice note in gets a
-    voice note out, and a long reply gets a spoken gist), 'off', 'always'.
-    Returns 'text', 'voice' (spoken whole, text as caption) or 'voice+text'
-    (spoken one-liner, then the full text). A short typed reply stays text:
-    a voice note per one-line answer would be noise."""
+_URL_RX = re.compile(r"https?://|www\.", re.I)
+
+
+def needs_text(text: str, has_file: bool = False) -> bool:
+    """True when the reply carries something a listener would lose.
+
+    A link cannot be heard, and a number or an amount read out is not
+    something he can copy or check, so those keep the written text beside the
+    voice note. A file arrives as itself, so it does not need the text too.
+    """
+    t = text or ""
+    return bool(has_file or _URL_RX.search(t) or has_words_that_matter(t))
+
+
+def policy(mode: str | None, voice_in: bool, text: str,
+           has_file: bool = False) -> str:
+    """What goes out for a reply. mode: None/'on' (the way he spoke),
+    'off', 'always'. Returns 'text', 'voice' (spoken, nothing written) or
+    'voice+text' (spoken, and the words beside it because they carry a link,
+    a number or a file).
+
+    A typed message never gets a voice note on its own: a spoken answer he
+    did not ask for is noise. /voice always is him asking for it, so that
+    still speaks.
+    """
     mode = (mode or "on").lower()
     t = (text or "").strip()
     if mode == "off" or not t or not speakable(t) or not speech_text(t):
         return "text"
-    if mode != "always" and not voice_in and len(t) < LONG:
+    if not voice_in and mode != "always":
         return "text"
-    return "voice" if len(t) <= SHORT else "voice+text"
+    return "voice+text" if needs_text(t, has_file) else "voice"
 
 
 # -------------------------------------------------------------- remote voices

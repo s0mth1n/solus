@@ -641,6 +641,7 @@ class Solus:
             pass
         self._acted: set = set()     # messages that got a reply or reaction
         self._voice_in: set = set()  # message ids that arrived as voice notes
+        self._voice_done: set = set()  # ids whose spoken reply went out
         self._asr_reason: str | None = None   # why the last transcript was empty
         self._voice_seconds: int = 0          # length of the note being read
         self._voice_mime: str = ""            # its mime type, for the upload
@@ -5500,7 +5501,13 @@ class Solus:
             except Exception:
                 pass
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            _mid = await self._say(line, reply_to=origin)
+            # reply in the way he spoke: a result for a voice note is spoken
+            # when it lands, once, with the text beside it only when the words
+            # carry a link, a number or a file
+            if not await self._speak_reply(line, origin, files=files):
+                _mid = await self._say(line, reply_to=origin)
+            else:
+                _mid = None
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
             try:
@@ -11260,19 +11267,26 @@ class Solus:
             self._voice_lang, self._voice_want = "", {}
         await self._front_turn(text, reply_to=item["message_id"])
 
-    async def _speak_reply(self, reply: str, reply_to) -> bool:
-        """Survey 8: a voice note in gets a voice note out. True when the
-        whole reply went out (voice with the words as caption, or a spoken
-        one-liner followed by the full text); False means send the text as
-        usual, including on any TTS failure."""
+    async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
+        """Reply in the way he spoke. True when the voice note carried the
+        reply (alone, or with the words beside it because they carry a link,
+        a number or a file); False means send the text as usual, including on
+        any failure of the voice path - he is never left with nothing.
+
+        Spoken whole, never a gist: the note he listens to has to say what
+        the text would have said.
+        """
         try:
             if not reply_to or reply_to < 0 \
                     or not hasattr(self.tg, "send_voice"):
                 return False
+            if reply_to in getattr(self, "_voice_done", set()):
+                return False        # already spoken for this message, once
             if getattr(self, "_voice_turn", None) == reply_to:
-                return False    # the speak tool already sent the note
+                return False        # the speak tool already sent the note
             mode = self.store.kv_get("voice_out")
-            how = _tts.policy(mode, reply_to in self._voice_in, reply)
+            how = _tts.policy(mode, reply_to in self._voice_in, reply,
+                              has_file=bool(files))
             if how == "text":
                 return False
             # the language he used, not a setting: a Hinglish note is answered
@@ -11289,27 +11303,25 @@ class Solus:
                 self.trace("tts_no_voice", language=lang)
                 await self._say(plan["why"])
                 return False
-            spoken = reply.strip() if how == "voice" else _tts.one_liner(reply)
-            if how == "voice+text":
-                # a spoken summary must not leave out a number or a name
-                if _tts.has_words_that_matter(reply):
-                    spoken = reply.strip()
+            parts = _tts.chunks(reply.strip(), _tts.SPOKEN_MAX)
+            spoken = parts[0] if parts else reply.strip()
             got = await _tts.synthesize(spoken, self.cfg, trace=self.trace,
                                         voice=plan.get("voice") or "",
                                         language=lang, want=want)
             if not got:
                 return False
             audio, ext = got
-            first = reply.strip().split("\n", 1)[0]
-            ok = await self.tg.send_voice(
-                audio, ext, caption=first if how == "voice+text" else
-                reply.strip(), reply_to=reply_to)
+            ok = await self.tg.send_voice(audio, ext, caption="",
+                                          reply_to=reply_to)
             if not ok:
                 self.trace("tts_send_failed")
                 return False
+            self._voice_done.add(reply_to)
             if how == "voice+text":
+                # a link, a number or a file: the words go beside the note
                 await self._say(reply, reply_to=None)
-            self.trace("voice_reply", mode=how, chars=len(reply))
+            self.trace("voice_reply", mode=how, language=lang,
+                       chars=len(spoken))
             return True
         except Exception as e:
             self.trace("tts_failed", error=f"{type(e).__name__}: {e}"[:160])
