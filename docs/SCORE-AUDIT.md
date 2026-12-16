@@ -4,21 +4,24 @@ Generated. Do not hand-edit: every figure below is printed by `backend/scripts/s
 
 ## What the number is
 
-**46.9** out of 100 over 104 scored rows carrying weight 223: Solus ahead 9, tie 76, another agent ahead 19.
+**101.5** points over **104** scored rows carrying weight 223, which is **45.5** out of 100 (100 x 101.5 / 223). Solus ahead 9, tie 74, another agent ahead 21.
+
+The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
 Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **46.9** over 104 rows carrying weight 223.
+That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **45.5** over 104 rows carrying weight 223.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
 ## The arithmetic
 
-- 104 scored rows, total weight 223, points 104.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
-- 46.9 = 100 x 104.5 / 223.
-- 14 behind rows carry a `missing=` marker, weight 26. Closing every one of them to a tie would add +5.8 points, from 46.9 to 52.7.
+- 104 scored rows, total weight 223, points 101.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 45.5 = 100 x 101.5 / 223.
+- The row count moves only when a row's weight or verdict moves. Rows 11, 87, 102 and 112 went to weight 0 in eca2df45: the count is 104 rather than 108 and the figure 45.5 rather than 44.7, with the points unchanged at 101.5. That is a re-score, not this audit's fix: the fix changes no row and no count. Commit 371ab375's message says the old audit produced the 104-row count, and it did not.
+- 16 behind rows carry a `missing=` marker, weight 32. Closing every one of them to a tie would add +7.2 points, from 45.5 to 52.7.
 
 ## Verdicts that moved, and what each rests on
 
@@ -26,9 +29,9 @@ No row moved on this run.
 
 ## What each row's named test actually proves
 
-40 rows carry a claim marker; 11 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
+41 rows carry a claim marker; 13 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 10 of the 11 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 12 of the 13 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. The proofs cost 146.6 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
@@ -38,15 +41,17 @@ A named test is evidence only if it fails when the code it covers is broken. Eac
 | 59 | tests/test_tool_egress.py | proven - breaking 'def inspect' in solus/egress.py turned tests/test_tool_egress.py red |
 | 71 | tests/test_code_exec.py | proven - breaking 'def language_of' in solus/codeexec.py turned tests/test_code_exec.py red; breaking '"execute_code"' in solus/tools.py turned tests/test_code_exec.py red |
 | 74 | tests/test_drive_docs_wiring.py | proven - breaking '"mail_search"' in solus/tools.py turned tests/test_drive_docs_wiring.py red; breaking '"drive_read"' in solus/tools.py turned tests/test_drive_docs_wiring.py red; breaking '"docs_read"' in solus/tools.py turned tests/test_drive_docs_wiring.py red |
-| 92 | tests/test_whatsapp.py | proven - breaking 'def signature_ok' in solus/whatsapp.py turned tests/test_whatsapp.py red |
+| 83 | tests/test_learned_pace.py | proven - breaking '_learn_429' in solus/llm.py turned tests/test_learned_pace.py red |
+| 84 | tests/test_llm_provider.py | proven - breaking 'async def _hedged' in solus/llm.py turned tests/test_llm_provider.py red |
 | 99 | tests/test_ops_doctor.py | proven - breaking 'repairs = repair(probe, cfg_path) if fix else []' in solus/doctor.py turned tests/test_ops_doctor.py red |
 | 101 | tests/test_update_card.py | proven - breaking 'def state' in backend/solus/update.py turned tests/test_update_card.py red; breaking 'cmd == "/update"' in backend/solus/agent.py turned tests/test_update_card.py red |
 | 115 | tests/test_vision.py, tests/test_modelcaps.py | proven - breaking 'def _png' in solus/vision.py turned tests/test_vision.py red; breaking 'def vision' in solus/modelcaps.py turned tests/test_modelcaps.py red |
 | 120 | tests/test_mail_calendar_wiring.py | unproven - the row names no code literal, so there is nothing to break |
+| 122 | tests/test_learned_pace.py, tests/test_llm_provider.py | proven - breaking '_learn_429' in solus/llm.py turned tests/test_learned_pace.py red; breaking '_hedged' in solus/llm.py turned tests/test_llm_provider.py red |
 
 ## The rows still behind, with a machine-checked gap
 
-14 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
+16 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
 
 | Row | W | Gap, as a checkable token |
 |---|---|---|
@@ -61,17 +66,11 @@ A named test is evidence only if it fails when the code it covers is broken. Eac
 | 72 | 2 | `solus/tools.py::"image_generate"` - Image generation and vision input |
 | 77 | 1 | `solus/kanban.py::` - Kanban / projects / todo |
 | 78 | 1 | `solus/index.py::` - Document RAG / knowledge base |
+| 92 | 3 | `solus/whatsapp.py::` - WhatsApp |
 | 95 | 2 | `solus/delivery.py::` - Durable outbound delivery |
 | 107 | 2 | `backend/evals/scenarios.py::PARITY` - Test suite and evals |
 | 108 | 1 | `solus/agent.py::reply_language` - Internationalisation |
-
-## Rows whose gap has closed and needs a re-score
-
-0 rows carry a `missing=` marker naming a token that is now in the tree. They are not counted as gaps: the capability arrived. Until each is re-scored it keeps the verdict it was published with, which understates it.
-
-| Row | W | Feature | The token that is now there |
-|---|---|---|---|
-| - | - | nothing behind has closed its gap | - |
+| 125 | 3 | `solus/whatsapp.py::` - Telegram and WhatsApp in one chat agent |
 
 ## Rows that claim nothing checkable
 

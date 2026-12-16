@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
@@ -177,7 +178,11 @@ def run_test_file(rel: str, cache: dict, root: str | None = None):
         cache[key] = (False, f"{rel} does not exist")
         return cache[key]
     env = dict(os.environ)
-    env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    if not root or root == REPO:
+        # the working tree is left exactly as it was found; the throwaway
+        # copy may keep its bytecode, and without it every proof run pays to
+        # recompile the package, which is most of a proof's cost
+        env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     # the suite's conftest and its `solus` imports resolve from backend/,
     # so the test runs from there with a path relative to it
     base = root or REPO
@@ -336,8 +341,8 @@ def proof_root() -> str:
         dst = tempfile.mkdtemp(prefix="solus-proof-")
         shutil.copytree(REPO, os.path.join(dst, "tree"),
                         ignore=shutil.ignore_patterns(
-                            ".git", "__pycache__", "*.pyc", "node_modules",
-                            ".pytest_cache", "*.egg-info"))
+                            ".git", "node_modules", ".pytest_cache",
+                            "*.egg-info"))
         _PROOF_ROOT = os.path.join(dst, "tree")
     return _PROOF_ROOT
 
@@ -348,6 +353,31 @@ def drop_proof_root() -> None:
     if _PROOF_ROOT:
         shutil.rmtree(os.path.dirname(_PROOF_ROOT), ignore_errors=True)
         _PROOF_ROOT = None
+
+
+def _inside_copy(path: str, root: str) -> bool:
+    """Is this path inside the throwaway copy, and nowhere else?"""
+    full = os.path.abspath(path)
+    base = os.path.abspath(root or "")
+    return bool(base) and full.startswith(base + os.sep)
+
+
+def tree_dirty() -> list:
+    """The paths git reports as changed in the working tree.
+
+    Used as a before/after check around a run: a run that changes the tree
+    has mutated source, and says so rather than leaving it for the next
+    commit to sweep up.
+    """
+    try:
+        got = subprocess.run(["git", "-C", REPO, "status", "--porcelain"],
+                             capture_output=True, text=True, timeout=60)
+    except Exception:                      # noqa: BLE001 - no git, no check
+        return []
+    if got.returncode != 0:
+        return []
+    return [line[3:].strip() for line in got.stdout.splitlines()
+            if line.strip()]
 
 
 _MUT = "AUDITMUT"
@@ -415,6 +445,12 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             continue
         if literal not in orig:
             continue
+        if not _inside_copy(full, root):
+            # the copy is the only thing between a mutation and the working
+            # tree; a path that resolves outside it is a bug, and a bug here
+            # ships mutated source
+            raise RuntimeError(f"refusing to mutate {full}: outside the "
+                               f"proof copy {root}")
         broken = orig.replace(literal, _mutate(literal), 1)
         got = []
         # the file lives in the copy, so an interrupted run leaves the
@@ -1216,6 +1252,7 @@ def main() -> int:
                     help="do not break each claimed row's code to check that "
                          "its named test can fail")
     a = ap.parse_args()
+    dirty_before = tree_dirty()
     text = open(DOC, encoding="utf-8").read()
     rows = rows_of(text)
     cache: dict = {}
@@ -1241,8 +1278,10 @@ def main() -> int:
         if any(m.get("test") for m in marks):
             named += 1
         if not a.no_prove:
+            t0 = time.time()
             got = prove_row(marks, cache)
             if got:
+                got["seconds"] = round(time.time() - t0, 1)
                 proofs[r[0]] = got
     published = compute(rows, audited, downgrade=False)
     audited_score = compute(rows, audited, downgrade=True)
@@ -1300,10 +1339,18 @@ def main() -> int:
         for d in out["doubts"]:
             print(f"  doubt row {d['row']} ({d['verdict']}): its cell says "
                   f"{d['said']!r}")
+        for k in sorted(proofs, key=int):
+            v = proofs[k]
+            print(f"  proof row {k}: {v['result']} in {v['seconds']}s")
         for m in moved:
             print(f"  row {m['row']} ({m['w']}): {m['published']} -> "
                   f"{m['audited']} - {m['why']}")
     drop_proof_root()
+    new_dirty = [f for f in tree_dirty() if f not in dirty_before]
+    if new_dirty:
+        print("FAILED: this run changed the working tree, which a proof must "
+              "never do: " + ", ".join(new_dirty))
+        return 3
     if a.write:
         problems = write_markdown(a.write, out, rows, lines_by_row)
         if problems:
@@ -1364,7 +1411,9 @@ def _numbers(out: dict, behind: list) -> dict:
             "delta": round(hyp - p["score"], 1),
             "claimed": out.get("claimed", 0), "named": out.get("named", 0),
             "proven": by["proven"], "vacuous": by["vacuous"],
-            "unproven": by["unproven"], "red_base": by["red-baseline"]}
+            "unproven": by["unproven"], "red_base": by["red-baseline"],
+            "proof_seconds": round(sum(v.get("seconds", 0)
+                                       for v in proofs.values()), 1)}
 
 
 def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
@@ -1375,9 +1424,14 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
          "`backend/scripts/score_audit.py`, which refuses to write this file "
          "if the numbers in it do not close.", "",
          "## What the number is", "",
-         f"**{n['score']}** out of 100 over {n['scored']} scored rows "
-         f"carrying weight {n['weight']}: Solus ahead {n['ahead']}, tie "
+         f"**{n['got']}** points over **{n['scored']}** scored rows carrying "
+         f"weight {n['weight']}, which is **{n['score']}** out of 100 "
+         f"(100 x {n['got']} / {n['weight']}). Solus ahead {n['ahead']}, tie "
          f"{n['tie']}, another agent ahead {n['other']}.", "",
+         "The points are the count that matters: a tie is half its weight, a "
+         "row Solus leads is all of it, a row another agent leads is none. "
+         "The percentage is derived from them, and it moves when the rows "
+         "being counted move even if no point does.", "",
          "Reproduce it with:", "",
          "    cd backend && python3 scripts/score_audit.py", "",
          "That run resolves every row's claim against the tree, checks every "
@@ -1397,6 +1451,13 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
          f"{n['got']} (a tie is half its weight, a row Solus leads is all of "
          f"it, a row another agent leads is none).",
          f"- {n['score']} = 100 x {n['got']} / {n['weight']}.",
+         "- The row count moves only when a row's weight or verdict "
+         "moves. Rows 11, 87, 102 and 112 went to weight 0 in eca2df45: "
+         "the count is 104 rather than 108 and the figure 45.5 rather than "
+         "44.7, with the points unchanged at 101.5. That is a re-score, "
+         "not this audit's fix: the fix changes no row and no count. "
+         "Commit 371ab375's message says the old audit produced the "
+         "104-row count, and it did not.",
          f"- {n['behind']} behind rows carry a `missing=` marker, weight "
          f"{n['behind_w']}. Closing every one of them to a tie would add "
          f"+{n['delta']} points, from {n['score']} to {n['hyp']}.", "",
@@ -1418,7 +1479,9 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
           f"{n['proven']} of the {n['named']} go red. {n['vacuous']} stay "
           f"green with their own code broken and are not evidence for their "
           f"row. {n['unproven']} name no code literal to break, and "
-          f"{n['red_base']} name a test that already fails here.", "",
+          f"{n['red_base']} name a test that already fails here. The proofs "
+          f"cost {n['proof_seconds']} seconds of test time in total, which is "
+          "why this command is slow and why the proof is not skipped.", "",
           "| Row | Test the row names | What breaking its code did |",
           "|---|---|---|"]
     if out.get("proofs"):
@@ -1489,16 +1552,20 @@ def _verify(text: str, nums: dict) -> list:
             bad.append(f"the document's {what} is not a number")
             return None
 
-    score = one(r"\*\*(\d+(?:\.\d+)?)\*\* out of 100 over", "the score")
-    scored = one(r"over (\d+) scored rows", "the scored row count", int)
-    weight = one(r"carrying weight (\d+)", "the total weight", int)
+    points = one(r"\*\*(\d+(?:\.\d+)?)\*\* points over", "the points")
+    score = one(r"which is \*\*(\d+(?:\.\d+)?)\*\* out of 100",
+                "the score")
+    scored = one(r"over \*\*(\d+)\*\* scored rows",
+                 "the scored row count", int)
+    weight = one(r"carrying weight (\d+), which is", "the total weight", int)
     ahead = one(r"Solus ahead (\d+)", "the rows Solus leads", int)
     tie = one(r"tie (\d+)", "the tied rows", int)
     other = one(r"another agent ahead (\d+)", "the rows behind", int)
     behind_n = one(r"(\d+) behind rows carry a `missing=` marker",
                    "the behind row count", int)
     behind_w = one(r"marker, weight (\d+)", "the behind weight", int)
-    hyp = one(r"from [\d.]+ to (\d+(?:\.\d+)?)", "the closing figure")
+    hyp = one(r"add \+[\d.]+ points, from [\d.]+ to (\d+(?:\.\d+)?)",
+              "the closing figure")
     delta = one(r"add \+(\d+(?:\.\d+)?) points", "the closing delta")
 
     claim_m = re.search(r"(\d+) rows carry a claim marker; (\d+) of them "
@@ -1544,6 +1611,14 @@ def _verify(text: str, nums: dict) -> list:
                    f"sums to {w_in_table}")
     if None not in (ahead, tie, other, scored) and ahead + tie + other != scored:
         bad.append(f"{ahead} + {tie} + {other} is not the {scored} scored rows")
+    if None not in (points, score, weight) and weight:
+        derived = round(100.0 * points / weight, 1)
+        if abs(derived - score) > 0.05:
+            bad.append(f"100 x {points} / {weight} is {derived}, the document "
+                       f"says {score}")
+        if nums.get("got") is not None and abs(points - nums["got"]) > 0.001:
+            bad.append(f"the document says {points} points, the run computed "
+                       f"{nums['got']}")
     if None not in (score, weight, hyp, delta, behind_w):
         want = round(score + 0.5 * behind_w / weight * 100.0, 1)
         if abs(want - hyp) > 0.05:

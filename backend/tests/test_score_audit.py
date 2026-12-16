@@ -105,6 +105,9 @@ def test_a_claim_marker_is_the_rows_own_evidence():
     assert a["state"] == "backed", a
 
 
+# a proof copies the tree and runs a test file twice, which is
+# slow on purpose: the budget here is headroom, not a cap
+@pytest.mark.timeout(300)
 def test_every_artefact_a_marker_names_is_kept_and_checked():
     """A row may name three files and two tests. Keeping only the last one
     checked one of them and quietly dropped the rest, which is how a row
@@ -124,6 +127,9 @@ def test_every_artefact_a_marker_names_is_kept_and_checked():
     assert any("test_nothing_xyz.py" in m for m in a["missing"]), a["missing"]
 
 
+# a proof copies the tree and runs a test file twice, which is
+# slow on purpose: the budget here is headroom, not a cap
+@pytest.mark.timeout(300)
 def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
     """The proof is a mutation: break the literal the row names and the
     named test has to go red. A test that stays green with its own subject
@@ -136,6 +142,9 @@ def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
     assert "test_risk.py" in got["detail"]
 
 
+# a proof copies the tree and runs a test file twice, which is
+# slow on purpose: the budget here is headroom, not a cap
+@pytest.mark.timeout(300)
 def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
     line = ('| 48 | x | y | peers | Unknown | Tie | 2 useful. | n | D '
             '<!--claim: row_48 | code=solus/risk.py::_INTERP | '
@@ -163,6 +172,9 @@ def test_a_closed_gap_is_out_of_date_and_not_missing():
     assert b["closed"] == []
 
 
+# a proof copies the tree and runs a test file twice, which is
+# slow on purpose: the budget here is headroom, not a cap
+@pytest.mark.timeout(300)
 def test_a_killed_proof_leaves_the_working_tree_byte_identical():
     """A proof mutates source. If the run is killed mid-mutation, the working
     tree must be exactly what it was: the mutation is made in a copy, so the
