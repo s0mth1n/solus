@@ -261,7 +261,11 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
     return cache[key]
 
 
-_MARK = re.compile(r"<!--\s*claim:\s*([^>]*?)-->", re.S)
+# NO MARKER MAY BE DROPPED BY A CHARACTER CLASS (gate 3, 12-17): the
+# body used to stop at the first ">", so a marker naming a Python
+# signature with a return annotation - code=solus/agent.py::def f() -> str
+# - parsed as no marker at all and the row reported "names no mechanism".
+_MARK = re.compile(r"<!--\s*claim:\s*([^\n]*?)-->", re.S)
 _KV = re.compile(r"([a-z_]+)\s*=\s*([^|]+)")
 
 
