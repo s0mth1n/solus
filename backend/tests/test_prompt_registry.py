@@ -176,12 +176,17 @@ def test_the_prompt_stays_within_its_budget():
     # 17108 this string now measures. A recipe is a named list of steps that
     # RUNS, which no existing group held (a schedule freezes a prompt, a skill
     # is text to read), so it earns its own line rather than riding on tasks.
-    assert len(common) < 17128      # 858fc8da: +71 for the front's people group
+    # +51 for the world group, measured rather than assumed: the line
+    # "- world: convert, date_math, weather" is 37 bytes plus its newline, and
+    # it earns its own line the way recipes did. Three facts a model answers
+    # from its head and gets wrong (row 62 breadth; row 10 is the weekday it
+    # got wrong), so each is a tool with a handler rather than prompt text.
+    assert len(common) < 17179      # 858fc8da: +71 for the front's people group
     inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
                                     _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
-    assert len(inferred) < 17220    # 17200 measured; it moves with common
+    assert len(inferred) < 17271    # 17200 measured; it moves with common
     # and the language clause has its own ceiling, the same way: it appears
     # only when he wrote in Hindi or Hinglish
     hinglish = prompts.front_system(
@@ -190,7 +195,7 @@ def test_the_prompt_stays_within_its_budget():
                     "Hindi-English mix in Roman script he uses, never a "
                     "formal Hindi translation.")
     assert "He wrote in Hinglish" in hinglish, hinglish[-400:]
-    assert len(hinglish) < 17250
+    assert len(hinglish) < 17301
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 
