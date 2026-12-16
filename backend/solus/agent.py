@@ -3626,6 +3626,11 @@ class Solus:
                     await self._flush_held()
                 except Exception as e:      # noqa: BLE001
                     self.trace("quiet_flush_failed", err=str(e)[:120])
+                try:
+                    if self._brief_due():
+                        await self._send_brief()
+                except Exception as e:      # noqa: BLE001
+                    self.trace("brief_failed", err=str(e)[:120])
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
             await asyncio.sleep(20)
@@ -3979,6 +3984,42 @@ class Solus:
         return datetime.fromtimestamp(ts if ts is not None else time.time(),
                                       tz).astimezone(tz) if tz else \
             datetime.fromtimestamp(ts if ts is not None else time.time())
+
+    def _brief_due(self, now: float | None = None) -> bool:
+        """Is the daily brief due now? Once a day, past its hour, never
+        inside quiet hours, and off when he switched it off."""
+        try:
+            from . import brief as _brief
+            if not getattr(self.cfg, "brief_enabled", True):
+                return False
+            if str(self.store.kv_get("brief_on", "1")) == "0":
+                return False
+            hour, minute = _brief.when(self.cfg)
+            from . import quiet as _quiet
+            win = _quiet.window(self.cfg)
+            if _quiet.in_window(hour, win):
+                # a brief that would land in his night waits for morning
+                hour, minute = (win or (hour, 0))[1], 0
+            lt = self._local_now(now)
+            if (lt.hour, lt.minute) < (hour, minute):
+                return False
+            return str(self.store.kv_get("brief_last", "")) != lt.strftime(
+                "%Y-%m-%d")
+        except Exception:
+            return False
+
+    async def _send_brief(self, now: float | None = None) -> bool:
+        """Send the brief once, or nothing at all when there is nothing in it."""
+        from . import brief as _brief
+        lt = self._local_now(now)
+        self.store.kv_set("brief_last", lt.strftime("%Y-%m-%d"))
+        text = _brief.build(self, now)
+        if not text:
+            self.trace("brief_empty")
+            return False        # nothing to say: say nothing
+        await self._say(text)
+        self.trace("brief_sent", chars=len(text))
+        return True
 
     async def _autonomous_say(self, text: str, reply_to=None,
                              kind: str = "") -> None:
@@ -11586,6 +11627,29 @@ class Solus:
                         line += f" (took {mins}m)" if mins else " (took <1m)"
                     lines.append(line)
                 await self._say("\n".join(lines))
+            return True
+        if cmd == "/brief":
+            parts = text.split()
+            arg = parts[1].lower() if len(parts) > 1 else ""
+            if arg in ("off", "on"):
+                self.store.kv_set("brief_on", "0" if arg == "off" else "1")
+                self.store.kv_set("brief_last", "")
+                await self._say(f"Daily brief: {arg}.")
+                return True
+            if re.match(r"^\d{1,2}(:\d{2})?$", arg or ""):
+                hh, _, mm = arg.partition(":")
+                hour = int(hh)
+                minute = int(mm or 0)
+                if 0 <= hour <= 23 and 0 <= minute <= 59:
+                    self.cfg.brief_hour, self.cfg.brief_minute = hour, minute
+                    self.store.kv_set("brief_at", f"{hour:02d}:{minute:02d}")
+                    self.store.kv_set("brief_last", "")
+                    await self._say(f"Daily brief at {hour:02d}:{minute:02d}.")
+                    return True
+            on = str(self.store.kv_get("brief_on", "1")) != "0"
+            hour, minute = self.cfg.brief_hour, self.cfg.brief_minute
+            await self._say(f"Daily brief: {'on' if on else 'off'} at "
+                            f"{hour:02d}:{minute:02d}. /brief on|off|7:30")
             return True
         if cmd == "/voice":
             parts = text.split()

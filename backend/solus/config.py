@@ -235,6 +235,9 @@ class Config:
     # stopped. 0 disables the cap.
     front_timeout: int = 240     # hard cap on one chat turn, seconds
     loop_lag_seconds: float = 10  # heartbeat staleness that dumps stacks
+    brief_enabled: bool = True   # one short daily brief from real rows
+    brief_hour: int = 8          # local hour it goes out (quiet hours win)
+    brief_minute: int = 0
     quiet_start: int = 23        # local hour; proactive messages hold until
     quiet_end: int = 7           # quiet_end (heartbeat only, never reminders)
     worker_timeout: int = 1800   # hard cap on one task, seconds
@@ -565,6 +568,9 @@ def load(path: str) -> Config:
         burst_max_items=int(raw.get("burst_max_items", 8)),
         front_timeout=int(raw.get("front_timeout", 240)),
         loop_lag_seconds=float(raw.get("loop_lag_seconds", 10)),
+        brief_enabled=bool(raw.get("brief_enabled", True)),
+        brief_hour=int(raw.get("brief_hour", 8)),
+        brief_minute=int(raw.get("brief_minute", 0)),
         quiet_start=int(raw.get("quiet_start", 23)),
         quiet_end=int(raw.get("quiet_end", 7)),
         worker_timeout=int(limits.get("worker_timeout", 1800)),
