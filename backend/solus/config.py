@@ -199,6 +199,9 @@ class Config:
     timezone: str = "Asia/Calcutta"
     asr: Provider | None = None
     tts: Provider | None = None    # optional keyed /audio/speech (survey 8)
+    voice_local_dir: str = ""      # local voice model folder; "" = <data>/tts
+    voice_style: int = 0           # which of the model's speakers to use
+    voice_speed: float = 1.0       # 1.0 is the model's own pace
     asr_language: str = ""         # BCP-47 hint sent with a voice note
     voice_max_mb: int = 25         # a bigger voice note is refused before upload
     voice_max_seconds: int = 900   # and one longer than this
@@ -536,6 +539,9 @@ def load(path: str) -> Config:
         timezone=raw.get("timezone", "Asia/Calcutta"),
         asr=(Provider(**raw["asr"]) if raw.get("asr") else None),
         tts=(Provider(**raw["tts"]) if raw.get("tts") else None),
+        voice_local_dir=str(raw.get("voice_local_dir") or ""),
+        voice_style=int(raw.get("voice_style", 0) or 0),
+        voice_speed=float(raw.get("voice_speed", 1.0) or 1.0),
         asr_language=str(raw.get("asr_language") or ""),
         voice_max_mb=int(raw.get("voice_max_mb", 25)),
         voice_max_seconds=int(raw.get("voice_max_seconds", 900)),

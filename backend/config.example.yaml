@@ -218,6 +218,14 @@ providers:
 # voice_max_mb: 25        # a bigger voice note is refused before it is uploaded
 # voice_max_seconds: 900  # and one longer than this
 
+# Voice notes out (solus/tts.py). The local voice needs no key and no account:
+# backend/scripts/get_voice.py fetches it into <data>/tts, and the host needs
+# the optional sherpa-onnx package plus ffmpeg for the ogg/opus encoder (see
+# docs/HOSTING.md). With no voice model the reply is text, as before.
+# voice_local_dir: /var/lib/solus/data/tts   # default <paths.data>/tts
+# voice_style: 0      # which of the model's speakers (0-9)
+# voice_speed: 1.0    # 1.0 is the model's own pace
+
 limits:
   workers: 4            # default cap of 4 background tasks; 0 = no fixed cap. Set 1 or more to cap;
                         # extras queue behind the cap, never fail. If the phone gets hot or

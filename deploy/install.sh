@@ -66,11 +66,11 @@ step 1/9 "host packages"
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update -qq
-  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap ca-certificates
+  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap ca-certificates ffmpeg
 elif command -v dnf >/dev/null 2>&1; then
-  run dnf install -y -q python3 python3-pip git bubblewrap ca-certificates
+  run dnf install -y -q python3 python3-pip git bubblewrap ca-certificates ffmpeg
 elif command -v apk >/dev/null 2>&1; then
-  run apk add --no-cache python3 py3-pip git bubblewrap ca-certificates
+  run apk add --no-cache python3 py3-pip git bubblewrap ca-certificates ffmpeg
 else
   die "no apt-get, dnf or apk: install python3, python3-venv, git and bubblewrap, then re-run"
 fi

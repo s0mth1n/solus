@@ -268,6 +268,23 @@ def doctor(app) -> dict:
     if cfg.telegram_on and not cfg.telegram_token:
         add("telegram_token", "warn", "Telegram is enabled but no bot token "
             "is set.", f"Set {cfg.telegram_token_env}.")
+    # voice replies (survey 8): a local voice is the one that needs no key
+    try:
+        from . import tts as _tts
+        have = _tts.engines(cfg)
+        if "local" in have:
+            add("voice", "ok", "Voice replies speak locally from "
+                f"{_tts.local_dir(cfg)}.")
+        elif have:
+            add("voice", "warn", f"Voice replies use {have[0]}, which needs "
+                "the network.", "Install the local voice: "
+                "backend/scripts/get_voice.py, plus ffmpeg for the encoder.")
+        else:
+            add("voice", "warn", "No speech engine, so replies stay text.",
+                "Run backend/scripts/get_voice.py and pip install sherpa-onnx, "
+                "and install ffmpeg for the ogg/opus encoder.")
+    except Exception:
+        pass
     # phone accessibility bridge
     if cfg.phone_enabled:
         from . import phone

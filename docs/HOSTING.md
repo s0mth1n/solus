@@ -67,13 +67,33 @@ non-Latin-1 characters are mapped or dropped, with one log line.
 
 ## Voice replies (optional)
 
-A voice note you send gets a voice note back (a long answer is a spoken
-one-liner plus the full text). `/voice on|off|always` changes it. Speech
-needs one of:
+A voice note you send gets a voice note back, a long answer gets a spoken
+gist plus the full text, and "say that out loud" gets the words as a voice
+note. `/voice on|off|always` changes it; a short typed reply stays text.
 
-- `pip install edge-tts` on the host (free, no account; Solus never
-  installs or downloads it), or
+The local voice needs no key, no account and no network:
+
+    pip install sherpa-onnx            # Apache-2.0, ~40 MB wheel
+    apt-get install -y ffmpeg          # the ogg/opus encoder (or opus-tools)
+    python3 backend/scripts/get_voice.py --dir <paths.data>/tts
+
+That fetches the Supertonic voice (MIT, Supertone Inc., int8, ~80 MB) into
+the voice folder. `voice_local_dir`, `voice_style` (0-9) and `voice_speed`
+in config pick the folder and the voice. `solus doctor` says which engine a
+reply would use.
+
+Two other engines, tried in this order before and after the local one:
+
 - a `"tts": {...}` provider block in config (OpenAI-compatible
-  `/audio/speech`), only if you already hold a key.
+  `/audio/speech`), only if you already hold a key - explicit config wins,
+  because it is the voice you chose;
+- `pip install edge-tts` on the host (free, no account, but a network
+  service; Solus never installs or downloads it).
 
-With neither, replies stay text and `/voice` says so.
+Any engine's failure falls through to the next, and to text when none
+answers: a reply is never silence. Without ffmpeg or opusenc the note cannot
+be encoded as ogg/opus, so it goes out as text and one trace line says why.
+
+The piper voices are not the default because a lexicon frontend silently
+skips every word it does not know (a name, or "7:40"), and sherpa-onnx 2.x
+dropped espeak-ng - which is GPL - for exactly that reason.

@@ -5,6 +5,9 @@ pypdf>=4.0   # optional: PDF text extraction for read_document / attachments
 ddgs>=9.0    # keyless search (primary provider)
 duckduckgo-search>=6.0   # fallback keyless search (imported lazily in search.py)
 edge-tts>=6.1            # spoken replies (imported lazily in tts.py)
+# optional: the local voice (no key, no network) - scripts/get_voice.py
+# fetches the model, and ffmpeg or opusenc encodes the ogg/opus note.
+# sherpa-onnx>=2.0
 trafilatura>=2.0         # main-content extraction for web reading
                          # (webread.py; the stdlib Readability port
                          # covers a box without it)

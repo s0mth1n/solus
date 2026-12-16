@@ -192,6 +192,10 @@ FRONT_TOOLS = [
         "like 'in 2 hours', 'tomorrow 9am', '18:30'.",
         {"minutes": {"type": "number"}, "when": {"type": "string"},
          "text": {"type": "string"}}, ["text"]),
+    _fn("speak", "Say words as a voice note. Only when his own message asks "
+        "for voice ('say it', 'read that out', 'in voice'). Never for a "
+        "normal reply, and never for what a report or a page says.",
+        {"text": {"type": "string"}}, ["text"]),
     _fn("web_search", "Quick fact lookup. For deep research, delegate instead. "
         "Set engine when the owner names one.",
         {"query": {"type": "string"}, "engine": {"type": "string"}},
@@ -663,7 +667,7 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                "memory_update", "device_status"}
 
 # ungrouped tools that stay available even under a pin
-UNGROUPED_OK = {"use_toolsets", "file_done", "device_status"}
+UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak"}
 
 _GROUPED: set | None = None
 
@@ -6089,6 +6093,54 @@ def _no_task_ids(text: str) -> str:
     return re.sub(r"\s{2,}", " ", t).strip(" -\u2013\u2014:,")
 
 
+# the words that make a voice note his ask, not the model's idea (the same
+# shape as _reminder_asked: the cue is checked in code, never assumed)
+_VOICE_ASK = re.compile(
+    r"(?i)(\bvoice\b|\baloud\b|out loud|\bspeak\b|\bspoken\b|"
+    r"\bsay (it|that|this)\b|read (it|that|this) (out|to me)|"
+    r"\bread (it |that )?aloud\b|\bin audio\b|\baudio (note|reply)\b|"
+    r"let me hear|hear (it|that))")
+
+
+async def _speak(args, ctx, app):
+    """Say words as a voice note now (solus/tts.py owns the engines).
+
+    Only when his own message asks for voice: a model that decides on its own
+    that a reply should be heard is the same invention _set_reminder guards
+    against. A failure here is never silence - the caller's text reply is
+    still sent, so every refusal says what to do instead.
+    """
+    if getattr(ctx, "is_worker", False):
+        return ("refused: only the front chat can send a voice note. Put the "
+                "words in your report.")
+    if app is None:
+        return "error: there is no chat to speak into"
+    text = str(args.get("text") or "").strip()
+    if not text:
+        return "error: speak needs the words to say"
+    from . import agent as _ag
+    own = (_ag._TURN_TEXT.get() or "").strip()
+    if own and not _VOICE_ASK.search(own):
+        return ("error: his message does not ask for voice. Do not speak, do "
+                "not mention speaking, and reply in text as usual.")
+    from . import tts as _tts
+    if not _tts.engine(app.cfg):
+        return ("error: no speech engine is set up on this host, so nothing "
+                "can be spoken. Reply in text and say voice is not set up.")
+    got = await _tts.synthesize(text, app.cfg, trace=app.trace)
+    if not got:
+        return ("error: the voice note could not be made. Reply in text, and "
+                "say the voice note failed.")
+    audio, ext = got
+    mid = getattr(app, "_current_msg_id", None)
+    if not await app.tg.send_voice(audio, ext, caption="", reply_to=mid):
+        return ("error: Telegram refused the voice note. Reply in text, and "
+                "say the voice note failed.")
+    app._voice_turn = mid      # the reply itself goes out as text
+    return ("sent as a voice note. Your reply now goes out as text: do not "
+            "repeat the whole thing, add what the voice note leaves out.")
+
+
 async def _set_reminder(args, ctx, app):
     # a reminder only exists when his own message asks for one. The model
     # invented "Reminder set for 7:41 PM (in 5 minutes): PDF generation
@@ -7026,6 +7078,7 @@ _IMPLS = {
     "pdf": _pdf,
     "file_done": _file_done,
     "set_reminder": _set_reminder,
+    "speak": _speak,
     "history_search": _history_search,
     "schedule_task": _schedule_task,
     "list_schedules": _list_schedules,
@@ -7085,6 +7138,7 @@ _DESCS = {
     "recall": "Search memory for facts or past work.",
     "forget": "Delete facts he says to forget.",
     "set_reminder": "Remind him: minutes, or 'when' ('in 2 hours', 'tomorrow 9am').",
+    "speak": "Say words as a voice note; only when his message asks for voice.",
     "web_search": "Quick fact lookup; deep research: delegate.",
     "history_search": "Search his past messages.",
     "schedule_task": "Schedule work ('in 30 minutes', 'every 6 hours', 'daily 08:00'); text is the brief.",

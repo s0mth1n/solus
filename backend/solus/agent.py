@@ -598,6 +598,7 @@ class Solus:
         self._asr_reason: str | None = None   # why the last transcript was empty
         self._voice_seconds: int = 0          # length of the note being read
         self._voice_mime: str = ""            # its mime type, for the upload
+        self._voice_turn = None               # msg id the speak tool spoke
         self._turn_text: dict = {}
         _lmc = getattr(cfg, "llm_max_concurrent", 0)
         # workers leave one model slot for the front chat; 0 = no cap
@@ -10898,6 +10899,8 @@ class Solus:
             if not reply_to or reply_to < 0 \
                     or not hasattr(self.tg, "send_voice"):
                 return False
+            if getattr(self, "_voice_turn", None) == reply_to:
+                return False    # the speak tool already sent the note
             mode = self.store.kv_get("voice_out")
             how = _tts.policy(mode, reply_to in self._voice_in, reply)
             if how == "text":

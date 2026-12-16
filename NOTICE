@@ -74,3 +74,15 @@ Web reading (solus/webread.py, solus/research.py, 2026-12-16):
   Assaf Elovic): query fan-out, URL dedupe, concurrent page reads, a
   minimum readable length, per-source citations. Its retrieval stack
   (LangChain, paid search APIs, embeddings) is not used or ported.
+
+Voice replies (solus/tts.py, backend/scripts/get_voice.py, 2026-12-16):
+
+- The local voice runs on sherpa-onnx (k2-fsa/sherpa-onnx, Apache-2.0,
+  Copyright (c) 2022-2026 The sherpa-onnx development team), installed as the
+  optional `sherpa-onnx` package. No source is vendored.
+- The voice model is Supertonic (Supertone Inc.), MIT License, Copyright
+  (c) 2025 Supertone Inc., as packaged for sherpa-onnx in the `tts-models`
+  release (sherpa-onnx-supertonic-tts-int8-2026-03-06). Its LICENSE and
+  README travel with the model into the voice folder.
+- The ogg/opus encoding of a voice note uses ffmpeg (or opus-tools), invoked
+  as a separate program; no source is vendored and neither is linked in.
