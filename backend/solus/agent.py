@@ -10795,6 +10795,10 @@ class Solus:
         if not topic:
             return False
         try:
+            # A KEPT FACT STAYS ON A TOPIC SWEEP (test_keep_forget): "forget
+            # everything about the flat" removes the unkept facts and tells
+            # him the kept one stayed. Releasing a pin is the forget TOOL's
+            # job, where his words can be checked against the fact itself.
             out = self.store.forget_now(topic)
         except Exception as e:
             self.trace("forget_from_text_failed", err=str(e)[:200])
@@ -23726,6 +23730,7 @@ class Solus:
         return bool(reacted)
 
     async def _front_loop_raw(self, user_content, needs_vision: bool) -> str:
+        self._front_ask = str(user_content or "")
         msgs = self._front_messages(user_content)
         # J: only a trivial turn goes to the fast model; AA's rule stands
         # for everything else (user-facing turns keep the main model)
@@ -24788,6 +24793,10 @@ class Solus:
             return f"task {tid} not running"
 
         ctx = tools.ToolContext(self.cfg, self.store)
+        # HIS OWN WORDS FOR THE FRONT LANE (main 12-17): owner_ask was only
+        # set on the worker path, so on a front turn every evidence check
+        # read "" - which is the lane where he actually types "forget that".
+        ctx.owner_ask = str(getattr(self, "_front_ask", "") or "")
         fc = getattr(self, "_front_ctx", None)
         en = getattr(fc, "enabled_toolsets", None)
         ctx.enabled_toolsets = en if en is not None \
