@@ -16692,7 +16692,20 @@ def test_plain_question_delivery_keeps_the_whole_finding(tmp_path):
         srv.stop()
 
 
-def test_failed_document_delivery_keeps_reason_and_separates_outcome(tmp_path):
+def test_failed_document_delivery_keeps_reason_and_no_findings_note(tmp_path):
+    """A failed run keeps its reason whole and is not told about findings it
+    never had.
+
+    This test used to require the "No document came out of that run" sentence
+    on the failure line. That sentence is a claim about what the run found,
+    and 7f2a4937 (main 12-16) made it fire only beside a report that ran: on a
+    failure line it reached him as "AllProvidersDown: ... No document came out
+    of that run; what it found is above." for findings that never existed -
+    the same defect as a false claim, quieter. The reason below reads as a
+    failure ("stopped", "rejected"), so the sentence must not follow it, and
+    the reason itself must arrive whole rather than be filtered by the words
+    it uses.
+    """
     text = ("The conversion stopped after the source rejected the export. "
             "The original notes are still available in the account settings, "
             "but a fresh export needs to be approved by the workspace owner "
@@ -16704,7 +16717,9 @@ def test_failed_document_delivery_keeps_reason_and_separates_outcome(tmp_path):
         app.store.task_finish(tid, "failed", text, [])
         sent = _capture(app)
         run(app._deliver({"task_id": tid, "ok": False, "text": text, "files": []}))
-        assert any(t.startswith(f"{text}. No document") for t, _ in sent), sent
+        said = " ".join(t for t, _ in sent)
+        assert text in said, said
+        assert "No document came out of that run" not in said, said
     finally:
         srv.stop()
 
