@@ -133,6 +133,11 @@ class Telegram:
         self._store = store
         self._offset = int(store.kv_get("tg_offset", "0")) if store else 0
         self._fails = 0
+        # words a failed send kept: they go out again as soon as the
+        # channel answers, with a line that says what happened (12-16)
+        self._outbox: list[str] = []
+        self._outbox_note = False
+        self._flushing = False
         self.chat_id: int | None = None
         if store:
             saved = store.kv_get("tg_chat_id")
@@ -690,7 +695,7 @@ class Telegram:
                 for label, data in buttons]]}
             # raw: no markdown stripping either, so backticks, __x__, ** and
             # a leading # reach the owner exactly as they will run
-            chunks = _cap_chunks(_split(text))
+            chunks = _split(text)
             for k, chunk in enumerate(chunks):
                 payload = self._threaded(
                     {"chat_id": target, "text": chunk})
@@ -706,7 +711,8 @@ class Telegram:
         # Split the scrubbed source once (fence-aware, length-capped), then
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
-        for chunk, plain_text in _rendered(text):
+        pairs, overflow = _rendered_split(text)
+        for chunk, plain_text in pairs:
             payload = self._threaded({"chat_id": target, "text": chunk,
                        "parse_mode": "HTML"})
             if reply_to:
@@ -725,6 +731,20 @@ class Telegram:
             # the next backwards-pointing message is appended to this one
             self._last_mid = last_id
             self._last_text = text[:4000]
+        if overflow:
+            # past the burst cap the answer is not truncated: the rest is
+            # sent as the follow-up it is (12-16)
+            self._outbox.extend(overflow)
+        if last_id is None:
+            # every attempt failed: the words are kept, not swallowed, and
+            # they go out with a line saying so as soon as a send works
+            if text.strip():
+                self._outbox.append(text)
+            self._outbox_note = True
+            print(f"[send] kept for a later retry: {len(text)} chars",
+                  flush=True)
+        else:
+            await self._flush_outbox()
         return last_id
 
     async def leave_chat(self, chat_id: int) -> bool:
@@ -743,12 +763,54 @@ class Telegram:
         if not str(text or "").strip():
             raise RuntimeError("nothing to send")
         last = None
-        for chunk in _cap_chunks(_split(str(text))):
+        for chunk in _cap_chunks(_split(str(text)))[0]:
             res = await self._post("sendMessage",
                                    json={"chat_id": int(chat_id),
                                          "text": chunk})
             last = res.get("message_id") if res else None
         return last
+    def undelivered(self) -> int:
+        """How many messages are waiting to be sent again."""
+        return len(self._outbox)
+
+    async def _flush_outbox(self) -> None:
+        """Send what a failed attempt kept, with one line that says so."""
+        if self._flushing or not self._outbox or self.chat_id is None:
+            return
+        self._flushing = True
+        try:
+            if self._outbox_note:
+                res = await self._post_quiet(
+                    "sendMessage", json=self._threaded(
+                        {"chat_id": self.chat_id,
+                         "text": "One message didn't get through earlier. "
+                                 "Here it is:"}))
+                if res is None:
+                    return
+                self._outbox_note = False
+            while self._outbox:
+                pairs, overflow = _rendered_split(self._outbox[0])
+                sent = False
+                for chunk, plain_text in pairs:
+                    res = await self._post_quiet(
+                        "sendMessage", json=self._threaded(
+                            {"chat_id": self.chat_id, "text": chunk,
+                             "parse_mode": "HTML"}))
+                    if res is None:
+                        res = await self._post_quiet(
+                            "sendMessage", json=self._threaded(
+                                {"chat_id": self.chat_id,
+                                 "text": plain_text[:4000]}))
+                    if res is None:
+                        return          # still down: it stays queued
+                    sent = True
+                self._outbox.pop(0)
+                if overflow:
+                    self._outbox[0:0] = overflow
+                if not sent:
+                    return
+        finally:
+            self._flushing = False
 
     async def send_document(self, path: str, caption: str = "",
                             name: str | None = None) -> bool:
@@ -1124,18 +1186,16 @@ def _md_to_html(text: str) -> str:
 
 
 TG_LIMIT = 4096   # Telegram's hard per-message character cap
-MAX_CHUNKS = 10    # past this, end with a truncation note instead of flooding
+MAX_CHUNKS = 10    # past this, the rest follows as its own delivery
 
 
-def _cap_chunks(sources: list[str]) -> list[str]:
-    """Cap the message count: a longer reply keeps its head and ends with
-    a note that the rest was dropped."""
+def _cap_chunks(sources: list[str]) -> tuple[list[str], list[str]]:
+    """(this burst, the rest). A reply longer than the cap is not
+    truncated and nothing is dropped: the tail is handed back so the caller
+    can deliver it after the burst (12-16)."""
     if len(sources) <= MAX_CHUNKS:
-        return sources
-    dropped = len(sources) - MAX_CHUNKS + 1
-    note = (f"[truncated: reply too long, {dropped} more part(s) "
-            "not sent]")
-    return sources[:MAX_CHUNKS - 1] + [note]
+        return sources, []
+    return sources[:MAX_CHUNKS], sources[MAX_CHUNKS:]
 
 
 def _cap_sources(source: str) -> list[str]:
@@ -1157,17 +1217,24 @@ def _cap_sources(source: str) -> list[str]:
     return out
 
 
-def _rendered(text: str) -> list:
-    """(html, plain) pairs per message: the rich chunk and the same words
-    stripped, so a parse rejection can fall back without losing anything."""
+def _rendered_split(text: str) -> tuple[list, list[str]]:
+    """(pairs for this burst, source parts that did not fit it).
+
+    Each pair is the rich chunk and the same words stripped, so a parse
+    rejection can fall back without losing anything. The parts past
+    MAX_CHUNKS are returned rather than dropped, so a long answer is split
+    and delivered, never truncated (12-16)."""
     text = text.replace("\x00", "")   # NUL breaks the API and the stash
-    out = []
     sources = []
     for source in _split(scrub_ids(text)):
         sources.extend(_cap_sources(source))
-    for src in _cap_chunks(sources):
-        out.append((_md_to_html(src), _plain(src)))
-    return out
+    head, rest = _cap_chunks(sources)
+    return [(_md_to_html(src), _plain(src)) for src in head], rest
+
+
+def _rendered(text: str) -> list:
+    """(html, plain) pairs per message, for callers that send one burst."""
+    return _rendered_split(text)[0]
 
 
 def _rich(text: str) -> list[str]:

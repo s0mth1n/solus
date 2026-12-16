@@ -236,6 +236,10 @@ class WhatsApp:
             timeout=httpx.Timeout(30.0, connect=15.0))
         self._server = None
         self._stopping = False
+        # a send that failed after its retries is kept here and goes
+        # out with a line saying so as soon as the channel answers
+        self._outbox: list[str] = []
+        self._flushing = False
         self._tasks: set = set()
         self._seq = 0
         self._seen: dict = {}
@@ -614,8 +618,41 @@ class WhatsApp:
         # the same words Telegram gets, in this channel's own markup: **bold**
         # becomes *bold*, a heading loses its hashes, a link keeps its label
         from .msgshape import for_whatsapp
-        return await self._send_text(
+        mid = await self._send_text(
             for_whatsapp(redact_literals(outgoing_text(text))))
+        if mid is None:
+            if str(text or "").strip():
+                self._outbox.append(str(text))
+            print(f"[whatsapp] kept for a later retry: {len(text)} chars",
+                  flush=True)
+        else:
+            await self._flush_outbox()
+        return mid
+
+    def undelivered(self) -> int:
+        """How many messages are waiting to be sent again."""
+        return len(self._outbox)
+
+    async def _flush_outbox(self) -> None:
+        """Send what a failed attempt kept, with one line that says so."""
+        if self._flushing or not self._outbox:
+            return
+        from .msgshape import for_whatsapp
+        from .telegram import outgoing_text
+        self._flushing = True
+        try:
+            mid = await self._send_text(
+                "One message didn't get through earlier. Here it is:")
+            if mid is None:
+                return
+            while self._outbox:
+                mid = await self._send_text(for_whatsapp(
+                    redact_literals(outgoing_text(self._outbox[0]))))
+                if mid is None:
+                    return          # still down: it stays queued
+                self._outbox.pop(0)
+        finally:
+            self._flushing = False
 
     async def _send_text(self, text: str) -> int | None:
         to = self._recipient()
