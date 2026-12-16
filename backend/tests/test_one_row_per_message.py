@@ -174,3 +174,28 @@ def test_a_dropped_turn_that_is_retried_is_still_one_row(tmp_path):
     rows = [r for r in _user_rows(app) if r[1] == "book the flight to goa"]
     assert len(rows) == 1, rows
     assert rows[0][2] == 401, rows
+
+
+def test_every_user_row_write_in_the_front_turn_passes_the_id():
+    """The static half, because no driven test can reach all eight writes.
+
+    Removing msg_id from the first of the eight user-row writes in
+    _front_turn_inner leaves every other test green - the driven ones each
+    exercise one path - so a regression at any single site would be invisible
+    until it duplicated a row in his history. This walks the writes in that
+    function and fails by name on any that does not pass reply_to.
+    """
+    import pathlib
+    import re
+
+    src = pathlib.Path("solus/agent.py").read_text(encoding="utf-8")
+    start = src.index("async def _front_turn_inner")
+    end = src.index("\n    async def ", start + 10)
+    body = src[start:end]
+    writes = re.findall(
+        r'add_message\(CHAT_SESSION, "user",[^)]*\)', body, re.S)
+    assert writes, "no user-row writes found: the function moved"
+    bad = [w.replace("\n", " ")[:90] for w in writes
+           if "msg_id=reply_to" not in w]
+    assert not bad, (f"{len(bad)} of {len(writes)} user-row writes in "
+                     f"_front_turn_inner do not pass the message id: {bad}")
