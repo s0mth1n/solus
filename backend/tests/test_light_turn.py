@@ -342,3 +342,55 @@ def test_the_subjectless_claims_are_caught():
 def test_the_subjectless_arm_does_not_fire_on_chat():
     for t in CHAT_REPLIES:
         assert not _light_claim(t), t
+def _whiteboard_png(tmp_path, w=60, h=40):
+    """A real PNG. zlib+struct only, so the test needs no imaging library."""
+    import struct
+    import zlib
+    raw = b""
+    for y in range(h):
+        raw += b"\x00" + bytes([255 if (x // 20 + y // 15) % 2 else 40
+                                 for x in range(w)])
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, 6))
+           + chunk(b"IEND", b""))
+    p = tmp_path / "whiteboard.png"
+    p.write_bytes(png)
+    return p
+
+
+def test_a_photo_turn_reaches_the_model(tmp_path):
+    """A PHOTO TURN'S user_content IS A LIST OF PARTS, NOT A STRING (live
+    12-17). The ask-side predicate called .lower() on it and raised
+    AttributeError before the model was called, so every photo got
+    "something broke on my side". The neighbour rule - the reminder filter -
+    is guarded with isinstance at its call site; this one was not.
+
+    Every probe and every other test in this file passed a string, which is
+    why nothing caught it: the predicate runs on EVERY front turn, so the
+    test has to drive the shape a photo turn actually has, through the front
+    door."""
+    app, srv = _app(tmp_path, [{"content": "It says GATE 4."}])
+    app.cfg.providers[0].vision = True
+    app.llm._eyes = {pr.name: True for pr in app.cfg.providers}
+    p = _whiteboard_png(tmp_path)
+
+    async def go():
+        await app.handle({"text": "what does the note in this photo say?",
+                          "message_id": -11, "source": "app",
+                          "app_attachments": [{"name": "whiteboard.png",
+                                               "mime": "image/png",
+                                               "path": str(p)}]})
+        for _ in range(60):
+            await asyncio.sleep(0.02)
+    try:
+        asyncio.run(go())
+    finally:
+        srv.stop()
+    assert srv.requests, "the photo turn never reached the model"
+    seen = " ".join(str(b) for _k, b in app.tg.sent)
+    assert "broke on my side" not in seen, seen[-300:]
