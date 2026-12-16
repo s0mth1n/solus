@@ -325,6 +325,21 @@ FRONT_TOOLS = [
         "'daily 08:00'. The text is the task brief when it fires.",
         {"when": {"type": "string"}, "text": {"type": "string"}},
         ["when", "text"]),
+    _fn("recipe_save", "Save a job he just watched as a recipe he can run by "
+        "name. Omit steps to save THIS turn's tool calls as they ran.",
+        {"name": {"type": "string"},
+         "argument": {"type": "string",
+                      "description": "what the recipe takes, e.g. 'a city'"},
+         "steps": {"type": "array",
+                   "description": "tool steps, in order; omit to capture "
+                                  "this turn",
+                   "items": {"type": "object"}}}, ["name"]),
+    _fn("recipe_run", "Run a saved recipe by name, with its argument. Give "
+        "the name he used; the record says what ran and where it stopped.",
+        {"name": {"type": "string"}, "argument": {"type": "string"}},
+        ["name"]),
+    _fn("recipe_list", "The recipes he has, with how many steps each and how "
+        "the last run went.", {}, []),
     _fn("skills_admin", "Manage the owner's skills from chat: list, read, "
         "enable, disable, approve (a draft), update (re-fetch an imported "
         "skill into a draft he must approve) or delete (asks him first).",
@@ -1158,6 +1173,10 @@ TOOLSETS = {
     "schedule": {"set_reminder", "schedule_task", "list_schedules",
                  "manage_schedule", "watch", "watch_stop"},
     "skills": {"skill_read", "skill_save", "skill_manage", "skills_admin"},
+    # A RECIPE IS HIS OWN STEP LIST (solus/recipes.py): saving one, running
+    # one by name, and listing them. Its own group so a pinned toolset that
+    # does not carry recipes cannot run one by accident.
+    "recipes": {"recipe_save", "recipe_run", "recipe_list"},
     # his people and his groups (solus/people.py, groups.py): the record, the
     # words to one person, and what a group said. A group of their own, so a
     # pinned toolset does not carry them on the front block by default.
@@ -1699,6 +1718,24 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         if asyncio.iscoroutine(out):
             out = await out
         out = redact_secrets(str(out))
+        if ctx is not None and not name.startswith("recipe_"):
+            # THE TURN'S OWN STEPS, kept for "save that as <name>". Captured
+            # here because this is the one point every tool call passes
+            # through, so a new tool is savable without remembering to be.
+            try:
+                from . import runstate as _rs
+                from . import agent as _ag
+                _tag = (_ag._TURN_TEXT.get() or "").strip()[:200]
+                _box = _rs.for_ctx(ctx).get("turn_calls") or {}
+                if not isinstance(_box, dict) or _box.get("tag") != _tag:
+                    _box = {"tag": _tag, "calls": []}
+                if len(_box["calls"]) < 40:
+                    _box["calls"].append({"tool": name,
+                                          "args": dict(args),
+                                          "output": out[:300]})
+                    _rs.for_ctx(ctx).set("turn_calls", _box)
+            except Exception:                # noqa: BLE001 - never a turn
+                pass
         if _cp_note:
             out += _cp_note
         if name in ("web_search", "web_fetch", "web_research") \
@@ -8907,6 +8944,102 @@ async def _speak(args, ctx, app):
             "repeat the whole thing, add what the voice note leaves out.")
 
 
+def _turn_calls(ctx) -> list:
+    """This turn's tool calls, as they actually ran.
+
+    "Save that as morning" is about the turn he just watched, so the steps
+    come from what ran, not from the model's account of it. The list is
+    tagged with the turn's own words: a new turn starts an empty list, so
+    yesterday's calls cannot be saved under today's name.
+    """
+    from . import runstate as _rs
+    from . import agent as _ag
+    try:
+        tag = (_ag._TURN_TEXT.get() or "").strip()[:200]
+    except Exception:                       # noqa: BLE001 - no turn text
+        tag = ""
+    box = _rs.for_ctx(ctx).get("turn_calls") or {}
+    if not isinstance(box, dict) or box.get("tag") != tag:
+        return []
+    return list(box.get("calls") or [])
+
+
+def _recipe_app(ctx, app):
+    """The app a recipe writes and runs against.
+
+    A recipe is stored on the same store its steps run against, so the two
+    must be one app: taking the context's when the caller passed none keeps a
+    direct run_tool call from saving into one store and running on another.
+    """
+    return app if app is not None else getattr(ctx, "app", None)
+
+
+async def _recipe_save(args, ctx, app):
+    from . import recipes as _recipes
+    app = _recipe_app(ctx, app)
+    if app is None:
+        return "error: no store to save a recipe in. Nothing was saved."
+    name = str(args.get("name") or "").strip()
+    steps = args.get("steps")
+    if isinstance(steps, str):
+        try:
+            import json as _json
+            steps = _json.loads(steps)
+        except ValueError:
+            return ("error: steps has to be a list of {tool, args} objects. "
+                    "Nothing was saved.")
+    if not steps:
+        steps = [{"tool": c.get("tool"), "args": c.get("args") or {}}
+                 for c in _turn_calls(ctx)]
+        if not steps:
+            return ("error: nothing ran this turn, so there is no job to "
+                    "save. Run the steps first, then save them by name. "
+                    "Nothing was saved.")
+    try:
+        saved = _recipes.save(app.store, name, steps,
+                              str(args.get("argument") or ""))
+    except _recipes.RecipeError as e:
+        return f"error: {e}. Nothing was saved."
+    names = ", ".join(str((s or {}).get("tool")) for s in steps)
+    return (f"saved '{saved['name']}' with {saved['steps']} step(s): {names}. "
+            f"He runs it with: run {saved['name']}")
+
+
+async def _recipe_run(args, ctx, app):
+    from . import recipes as _recipes
+    app = _recipe_app(ctx, app)
+    if app is None:
+        return "error: no store to read a recipe from. Nothing ran."
+    name = str(args.get("name") or "").strip()
+    argument = str(args.get("argument") or "").strip()
+    try:
+        res = await _recipes.run(app, name, argument)
+    except _recipes.RecipeError as e:
+        have = ", ".join(r["name"] for r in _recipes.listing(app.store)) \
+            or "none yet"
+        return f"error: {e}. Recipes he has: {have}"
+    rec = _recipes.record(app.store, res["run_id"])
+    return _recipes.record_text(rec)
+
+
+async def _recipe_list(args, ctx, app):
+    from . import recipes as _recipes
+    app = _recipe_app(ctx, app)
+    if app is None:
+        return "error: no store to read recipes from."
+    rows = _recipes.listing(app.store)
+    if not rows:
+        return ("no recipes yet. He makes one by doing the job and saying "
+                "'save that as <name>'.")
+    out = [f"{len(rows)} recipe(s):"]
+    for r in rows:
+        arg = f" (takes {r['argument']})" if r["argument"] else ""
+        last = f", last run {r['last_status']}" if r["last_status"] else ""
+        out.append(f"- {r['name']}{arg}: {r['steps']} step(s), "
+                   f"used {r['uses']}x{last}")
+    return "\n".join(out)
+
+
 async def _set_reminder(args, ctx, app):
     # a reminder only exists when his own message asks for one. The model
     # invented "Reminder set for 7:41 PM (in 5 minutes): PDF generation
@@ -10094,6 +10227,9 @@ _IMPLS = {
     "restore_file": _restore_file,
     "file_done": _file_done,
     "send_download": _send_download,
+    "recipe_save": _recipe_save,
+    "recipe_run": _recipe_run,
+    "recipe_list": _recipe_list,
     "set_reminder": _set_reminder,
     "speak": _speak,
     "history_search": _history_search,
@@ -10190,6 +10326,9 @@ _DESCS = {
     "recall": "Search memory for facts or past work.",
     "people_audit": "Check the people table against his chat.",
     "forget": "Delete facts he says to forget.",
+    "recipe_save": "Save the job he just watched as a recipe he runs by name.",
+    "recipe_run": "Run a saved recipe by name, with its argument.",
+    "recipe_list": "The recipes he has and how their last run went.",
     "set_reminder": "Remind him: minutes, or 'when' ('in 2 hours', 'tomorrow 9am').",
     "speak": "Say words as a voice note; only when his message asks for voice.",
     "web_search": "Quick fact lookup; deep research: delegate.",
