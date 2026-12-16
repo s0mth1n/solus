@@ -17,10 +17,17 @@ Declaring an entry point means saying how it fails:
               decision someone makes here, not a thing that ships.
 
 Found 12-16 while auditing the surface after the same sentence was fixed three
-times on three paths: the receipt lane is the one entry point that composes its
-own failure text, and it prints a Python exception name at him ("I could not
-read this as a receipt: the image could not be read (VisionUnavailable)"). It
-is recorded here rather than fixed, because the wording lane owns phrasing.
+times on three paths: the receipt lane was the one entry point composing its own
+failure text, and it printed a Python exception name at him. It is routed now -
+a vision failure goes to the shared line, "this box has no reader" asks for the
+text, and the receipt verdict stays the lane's own.
+
+SCOPE OF THE PATH TESTS, so nobody reads more into them than they say: they
+drive receipt.read_bytes with a hand-built app stub and a fake llm that raises
+the exception directly. They prove the routing inside receipt.py - which branch
+answers which failure - and they do not exercise a real VisionUnavailable
+coming out of the provider chain. A real-provider test belongs with the lanes
+that own the chain, not here.
 """
 
 import ast
@@ -194,3 +201,27 @@ def test_the_receipt_lane_can_actually_build_a_vision_request():
     assert params == ["images", "text", "left_out"], params
     body = _function_body("_see")
     assert "vision.parts(kept, _ASK, 0)" in body, body[-400:]
+
+
+def test_a_receipt_with_no_reader_asks_for_the_text_not_a_retry():
+    """The third route, and it must not collapse into the shared line: "the
+    reader failed on a good photo" and "this box has no reader" are different
+    events, and the second is not something to try again."""
+    from solus import receipt
+    from solus.llm import NoVisionProvider
+
+    class _App:
+        def _vision_failed_line(self):
+            return "SHARED LINE"
+
+        class llm:
+            @staticmethod
+            async def chat(*a, **k):
+                raise NoVisionProvider()
+
+    rec = run(receipt.read_bytes(_App(), _png_bytes()))
+    said = receipt.report(rec)
+    assert "can't read images on this setup" in said, said
+    assert "paste the text" in said.lower(), said
+    assert said != "SHARED LINE", said
+    assert "VisionUnavailable" not in said, said
