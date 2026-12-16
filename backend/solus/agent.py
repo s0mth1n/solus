@@ -27668,12 +27668,18 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             raise _WhenError(
                 f"{clock} {m.group(1)} has passed - did you mean tomorrow?")
         return None, due, None
-    m = re.match(r"tomorrow\s+(\d{1,2})[:.h]?(\d{2})?\s*(am|pm)?", w)
+    # a bare hour here is a fire time the parser invents: "tomorrow 12" is
+    # midnight or noon, and guessing one is twelve hours out. Anything with
+    # am/pm or minutes is read by _clock_to_hm, which knows both edges -
+    # this branch read the digits itself with only the pm rule (12-17).
+    m = re.match(r"tomorrow\s+(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?$", w)
     if m:
-        hh = int(m.group(1)) % 24
-        if m.group(3) == "pm" and hh < 12:
-            hh += 12
-        mm = int(m.group(2) or 0)
+        if not m.group(2) and not m.group(3) and int(m.group(1)) == 12:
+            raise _WhenError(
+                "tomorrow 12 is midnight or noon - say 'tomorrow 12am' or "
+                "'tomorrow 12pm'")
+        hh, mm = _clock_to_hm(m.group(1) + (":" + m.group(2) if m.group(2)
+                                            else "") + (m.group(3) or ""))
         return None, _mk(1, hh, mm), None
     m = re.match(r"day after tomorrow\s*(?:at\s+)?(.+?)$", w)
     if m:
