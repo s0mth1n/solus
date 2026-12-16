@@ -253,6 +253,46 @@ def render(d: dict, local=None) -> str:
     return "\n".join(lines)
 
 
+# ---- who may change state in a group ------------------------------------
+#
+# Being allowed to talk to it in a group (the trigger list) grants nothing
+# here. This is a separate, named list, and it is empty unless he put someone
+# on it himself: with no grant, nobody but him changes anything on his
+# account from a group. Nothing in the product creates a grant yet; the guard
+# reads the list so that if one ever exists it is a grant and not a guess.
+
+
+def grant_act(store, chat_id: int, user_ids=()) -> dict:
+    """He names the members allowed to change state in this group."""
+    who = ",".join(str(int(x)) for x in user_ids or [] if str(x).strip())
+    store.group_set_act(int(chat_id), who)
+    return store.group_get(int(chat_id)) or {}
+
+
+def act_granted(row: dict, sender_id) -> bool:
+    try:
+        who = {int(x) for x in str(row.get("act_granted") or "").split(",")
+               if str(x).strip()}
+    except (TypeError, ValueError):
+        who = set()
+    try:
+        return int(sender_id) in who
+    except (TypeError, ValueError):
+        return False
+
+
+def may_change_state(store, chat_id, sender_id, owner_id=None) -> bool:
+    """Only he may act, unless a grant names this sender."""
+    try:
+        owner = owner_id is not None and int(sender_id) == int(owner_id)
+    except (TypeError, ValueError):
+        owner = False
+    if owner:
+        return True
+    row = store.group_get(int(chat_id)) if chat_id else None
+    return bool(row and act_granted(row, sender_id))
+
+
 def in_group() -> bool:
     """Is this turn happening inside a group?"""
     return current() is not None

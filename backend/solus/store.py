@@ -297,6 +297,7 @@ CREATE TABLE IF NOT EXISTS groups (
   title TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 0,
   triggers TEXT NOT NULL DEFAULT '',   -- user ids he let trigger it
+  act_granted TEXT NOT NULL DEFAULT '',  -- user ids he let change state here
   first_seen REAL,                     -- the first message it saw here
   last_seen REAL,                      -- the last one
   created REAL NOT NULL,
@@ -4931,6 +4932,13 @@ class Store:
         r = self.db.execute("SELECT * FROM groups WHERE chat_id = ?",
                             (int(chat_id),)).fetchone()
         return dict(r) if r else None
+
+    def group_set_act(self, chat_id: int, granted: str) -> None:
+        """The named list of members he has allowed to change state here."""
+        self.db.execute(
+            "UPDATE groups SET act_granted = ?, updated = ? WHERE chat_id = ?",
+            (str(granted or ""), time.time(), int(chat_id)))
+        self.db.commit()
 
     def group_upsert(self, chat_id: int, title: str | None = None,
                      enabled=None, triggers: str | None = None) -> None:

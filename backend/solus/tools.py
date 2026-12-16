@@ -1065,8 +1065,22 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         return ("refused: that is his private record and this is a group. "
                 "Nothing was read. Ask him in his own chat.")
     if _g and not _g.get("owner") and name in GROUP_GUEST_BLOCKED:
-        return ("refused: in a group only my owner can have me run, fetch, "
-                "write, schedule or send anything. Nothing was done.")
+        # A MEMBER'S REQUEST IS CONVERSATION, NOT AN ACTION. Being allowed to
+        # trigger it in a group grants nothing that changes state on his
+        # account: only he acts, unless a named act grant says otherwise
+        # (solus/group-authority).
+        try:
+            _store = getattr(ctx, "store", None)
+            _owner_id = getattr(getattr(app, "tg", None), "owner_id", None)
+            _allowed = bool(_store) and _grp.may_change_state(
+                _store, _g.get("chat_id"), _g.get("from_id"), _owner_id)
+        except Exception:
+            _allowed = False
+        if not _allowed:
+            return ("refused: I won't do that from here. Only my owner can "
+                    "have me send, run, write, schedule or change anything, "
+                    "and nothing was changed. I can answer questions in this "
+                    "group; I don't act in it.")
     if name in READ_ONLY_OFF and getattr(ctx, "read_only_task", False):
         return ("error: this ask only reads something. No plan, PDF or file "
                 "is needed: answer in your final report.")

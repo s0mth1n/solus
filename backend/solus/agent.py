@@ -12043,6 +12043,16 @@ class Solus:
         m = _CARD_ANSWER.match(" ".join((text or "").split()))
         if not m:
             return False
+        # A MEMBER'S "yes" IN A GROUP IS CONVERSATION. Without this, anyone
+        # in a group could answer his waiting card by typing, and the card's
+        # own text would leak to them on the way (solus/group-authority).
+        try:
+            from . import groups as _grp
+            _g = _grp.current()
+        except Exception:
+            _g = None
+        if _g and not _g.get("owner"):
+            return False
         verdict = m.group(1).lower() in _CARD_YES
         which = m.group(2)
         mid = item.get("message_id")
