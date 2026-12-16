@@ -211,7 +211,9 @@ def test_list_schedules_shows_the_last_runs_so_the_question_has_an_answer(
                           cron="0 8 * * *", creator="owner")
     ctx = ctx_for(st, tmp_path)
     out = tools._list_schedules({}, ctx, None)
-    assert f"#{sid}" in out and "never run yet" in out
+    # named in its own words, never by id
+    assert '"morning check"' in out and "#" not in out
+    assert "never run yet" in out
     st.schedule_run_add(sid, "ok", "the site had nothing new", 4200)
     st.schedule_run_add(sid, "missed 08:00 (down)")
     out = tools._list_schedules({}, ctx, None)

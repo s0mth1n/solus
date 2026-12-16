@@ -6383,29 +6383,34 @@ class Store:
             " precheck, deliver FROM schedules ORDER BY next_due").fetchall()
 
     def schedule_set_active(self, sid: int, active: bool, tz=None) -> bool:
-        """Pause or resume a job. Resuming an already-active job is a
-        no-op that never moves next_due. Resuming a paused job recomputes:
-        cron re-evaluates its expression, an overdue interval slides from
-        now, so unpausing never fires a stale run. Overdue one-shots are
+        """Pause or resume a job. next_due is NEVER rewritten: a pause and
+        its resume put back the same fire, not one shifted by how long it
+        was paused (owner 12-16: "resume puts back the same next fire").
+        A fire whose time passed while paused is the scheduler's business,
+        exactly as after downtime: it runs late inside the catch-up grace
+        and is skipped with one line past it. Overdue one-shots are
         refused by the callers (tool and API) before this."""
         row = self.db.execute(
-            "SELECT every_seconds, cron, next_due, active FROM schedules"
-            " WHERE id=?", (sid,)).fetchone()
+            "SELECT next_due, active FROM schedules WHERE id=?",
+            (sid,)).fetchone()
         if row is None:
             return False
         if active == bool(row["active"]):
             return True             # no state change, next_due untouched
-        next_due = row["next_due"]
-        if active:
-            from .cron import cron_next
-            now = time.time()
-            if row["cron"]:
-                next_due = cron_next(row["cron"], now, tz=tz)
-            elif row["every_seconds"] and next_due <= now:
-                next_due = now + row["every_seconds"]
         cur = self.db.execute(
-            "UPDATE schedules SET active=?, next_due=? WHERE id=?",
-            (1 if active else 0, next_due, sid))
+            "UPDATE schedules SET active=? WHERE id=?",
+            (1 if active else 0, sid))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    def schedule_mark_done(self, sid: int) -> bool:
+        """He handled it: the job ends where it stands, without being
+        deleted. It stays in the list (so he can still see it, resume it
+        or delete it), which is what "mark it done" means for a reminder
+        he has already acted on."""
+        cur = self.db.execute(
+            "UPDATE schedules SET active=0, last_status=? WHERE id=?",
+            ("done (marked by you)", sid))
         self.db.commit()
         return cur.rowcount > 0
 

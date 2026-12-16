@@ -125,9 +125,12 @@ def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
     v = _front_schema()
     names = {t["function"]["name"] for t in v}
     assert len(json.dumps(v)) < 11000
+    # manage_schedule is front-visible since 12-16: managing his own jobs
+    # is an ordinary chat request, not an admin action
+    assert "manage_schedule" in names
     assert not names & {"commitment", "constraint", "memory_file",
                         "memory_update", "skills_admin", "list_schedules",
-                        "manage_schedule", "device_status",
+                        "device_status",
                         "agent_settings", "messaging_admin", "service_set"}
     assert {"delegate_task", "set_reminder", "watch", "remember"} <= names
 
@@ -136,7 +139,7 @@ def test_admin_group_reveals_admin_tools():
     from solus import tools
     en = tools.front_default_toolsets() | {"admin", "settings"}
     names = {t["function"]["name"] for t in _front_schema(en)}
-    assert {"commitment", "manage_schedule", "agent_settings"} <= names
+    assert {"commitment", "list_schedules", "agent_settings"} <= names
 
 
 def test_every_front_property_has_a_description_or_is_plain():

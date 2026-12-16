@@ -48,15 +48,19 @@ def ctx_for(store, tmp_path, task_id=None):
 
 # ---- store semantics ----
 
-def test_pause_excludes_job_from_due_and_resume_recomputes(tmp_path):
+def test_pause_excludes_job_from_due_and_resume_keeps_the_same_fire(tmp_path):
+    """Resume puts back the fire it had (12-16): a pause of ten minutes
+    must not move an hourly job ten minutes later. A slot that passed
+    while paused is the scheduler's business, not a rewrite here."""
     st = Store(str(tmp_path))
-    sid = st.schedule_add(3600, time.time() - 50, "stale job")
+    due = time.time() - 50
+    sid = st.schedule_add(3600, due, "stale job")
     assert [r["id"] for r in st.schedules_due(time.time())] == [sid]
     assert st.schedule_set_active(sid, False)
     assert st.schedules_due(time.time()) == []
     assert st.schedule_set_active(sid, True)
     row = st.schedule_get(sid)
-    assert row["active"] and row["next_due"] > time.time() + 3500
+    assert row["active"] and row["next_due"] == due
 
 
 def test_resuming_an_active_job_never_moves_next_due(tmp_path):
@@ -67,14 +71,13 @@ def test_resuming_an_active_job_never_moves_next_due(tmp_path):
     assert st.schedule_get(sid)["next_due"] == due
 
 
-def test_cron_resume_recomputes_from_expression(tmp_path):
+def test_cron_resume_keeps_the_slot_it_had(tmp_path):
     st = Store(str(tmp_path))
-    sid = st.schedule_add(None, time.time() - 50, "daily job",
-                          cron="0 9 * * *")
+    due = cron_next("0 9 * * *", tz="UTC")
+    sid = st.schedule_add(None, due, "daily job", cron="0 9 * * *")
     st.schedule_set_active(sid, False)
     st.schedule_set_active(sid, True, tz="UTC")
-    assert st.schedule_get(sid)["next_due"] == cron_next("0 9 * * *",
-                                                         tz="UTC")
+    assert st.schedule_get(sid)["next_due"] == due
 
 
 def test_delete_removes_and_state_survives_reopen(tmp_path):
@@ -166,7 +169,7 @@ def test_manage_from_a_worker_asks_first(tmp_path):
     out = run(run_tool("manage_schedule",
                        {"schedule_id": sid, "action": "delete"},
                        ctx_for(st, tmp_path, task_id=3), app=granted))
-    assert out == f"schedule {sid} deleted"
+    assert out.startswith("deleted \"owner job\"")
     assert st.schedule_get(sid) is None
     tid, cmd = granted.asked[0]
     assert "delete" in cmd and "owner job" in cmd
@@ -223,7 +226,7 @@ def test_strict_ids(tmp_path):
     sid = st.schedule_add(3600, time.time() + 3600, "job")
     out = run(run_tool("manage_schedule",
                        {"schedule_id": str(sid), "action": "pause"}, ctx))
-    assert out == f"schedule {sid} paused"      # digit strings are fine
+    assert out.startswith('paused "job"')       # digit strings are fine
 
 
 # ---- cron_next: timezone and far dates ----
@@ -378,7 +381,7 @@ def test_front_manage_asks_for_delete_but_not_pause(tmp_path):
     out = run(run_tool("manage_schedule",
                        {"schedule_id": sid, "action": "pause"},
                        ctx_for(st, tmp_path), app=granted))
-    assert out == f"schedule {sid} paused"
+    assert out.startswith('paused "owner job"')
     assert granted.asked == []
 
 
