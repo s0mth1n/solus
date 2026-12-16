@@ -22,6 +22,22 @@ structure cannot be read is refused rather than allowed with a note: every
 false safe closed in this tree came from a command that looked understood and
 was not, and an unreadable command on an unconfined box is the worst version
 of that.
+
+IT IS A CONJUNCTION, NOT A PROPERTY. The box measured on 12-17 holds because
+three separate things hold at once: bubblewrap is present at /usr/bin/bwrap,
+the drop to the shell user works in-process at command launch, and
+SOLUS_REQUIRE_SANDBOX=1 makes a failed probe refuse instead of run. None of
+the three is a property of the deployment; any one of them going missing is
+exactly the case this predicate covers. A reader who takes "the sandbox works"
+as a fact will not look again, which is how the stale note about that box
+survived eight days.
+
+MEASURE THE PREFIXED ARGV. A bare bubblewrap run as the shell user with the
+ambient CAP_SETUID/CAP_SETGID still held exits 1 with "Unexpected capabilities
+but not setuid". That reads as a broken sandbox and is not one: the launch goes
+through a setpriv prefix that drops the ids and clears the caps before exec, so
+anything checking confinement has to run the prefixed argv, not a bare bwrap,
+or it will misread a working box.
 """
 from __future__ import annotations
 
