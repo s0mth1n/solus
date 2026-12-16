@@ -22940,6 +22940,21 @@ class Solus:
                                      f"Update from the owner [{steer_mark}] "
                                      "while you work: "
                                      + " | ".join(notes)})
+                    ended = self.store.notes_take(task_id, "child")
+                    if ended:
+                        # a task this one started has ended. It is worded as
+                        # its own event, never as an owner update, and it says
+                        # which way it ended: a dead child read as a finished
+                        # one is the defect this notice exists to stop
+                        # (row 37, 12-16)
+                        msgs.append({"role": "user", "content":
+                                     "A task you started has ended. This is "
+                                     "not an update from the owner:\n"
+                                     + "\n".join(ended)
+                                     + "\nIf one of them failed or was "
+                                     "killed, that piece is not done: do it "
+                                     "yourself or say plainly in your report "
+                                     "that it is missing."})
                     if steps and steps % 4 == 0:
                         # U: periodic re-planning in long tasks - a short
                         # checkpoint keeps a long run aimed (facts so far,
