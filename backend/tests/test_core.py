@@ -1604,12 +1604,25 @@ def test_session_archive_survives_new(tmp_path):
 
 
 def test_new_is_a_boundary_marker_not_a_reset(tmp_path):
-    """/new keeps the whole thread; it only drops a divider row."""
+    """/new keeps the whole thread; it only drops a divider row.
+
+    IT DOES NOT PIN THE ROW COUNT (12-16). Every user-facing send leaves a row
+    since f7c29335 ("Every user-facing send leaves a row"), so the line /new
+    itself sends him is stored too - which is the point of that commit: his box
+    had sent a line that no table held. A count pins the send path's length
+    instead of the intent, and it went red the moment a line was added. What
+    the name promises is asserted instead: nothing before the boundary is
+    cleared, in order, and the divider and its line are recorded.
+    """
     app, srv = make_app(tmp_path, [])
     app.store.add_message("chat", "user", "compare bitwarden and vaultwarden")
     app.store.add_message("chat", "assistant", "vaultwarden")
     run(app._command("/new", {"message_id": 1}))
-    assert len(app.store.history("chat", 10)) == 2
+    contents = [r["content"] for r in app.store.history("chat", 10)]
+    # not a reset: the whole thread is still there, in order
+    assert contents[:2] == ["compare bitwarden and vaultwarden", "vaultwarden"]
+    # the boundary line he was told is on the record as well
+    assert any("same chat" in c for c in contents), contents
     assert any("same chat" in b for k, b in app.tg.sent if k == "text")
     srv.stop()
 
