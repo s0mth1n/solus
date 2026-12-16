@@ -15846,9 +15846,11 @@ class Solus:
                                         path="workspace_ask_failed")
             return True
         self.store.add_message(CHAT_SESSION, "user", text)
-        await self._send_and_record(
-            "On it: " + os.path.basename(target) + " in your Solus folder.",
-            reply_to=mid, path="workspace_ask_started")
+        # ONE ASK, ONE REPLY (main 12-17): delegate() already answered with
+        # its own working line, which names the same file. This used to add a
+        # second line - "On it: <file> in your Solus folder." - so a single
+        # ask got two acknowledgements, and the second read as though another
+        # handler had taken the ask.
         self.trace("workspace_ask", target=target[:120])
         return True
 
