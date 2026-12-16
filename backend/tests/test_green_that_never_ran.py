@@ -30,7 +30,7 @@ SKIPPED = f"{CASES}/case_skip.py::test_it_is_skipped"
 UNDECLARED = f"{CASES}/case_undeclared.py::test_it_declares_nothing"
 
 
-def _run(tmp_path, armed, cache):
+def _run(tmp_path, armed, cache, strict=None):
     """One run of the check over the cases, in its own process."""
     report = tmp_path / "report.json"
     env = dict(os.environ)
@@ -41,6 +41,8 @@ def _run(tmp_path, armed, cache):
             "-o", "python_files=case_*.py", "-p", "no:cacheprovider", "-q"]
     if armed:
         args += ["-o", "enable_assertion_pass_hook=true"]
+    if strict is not None:
+        args.append(f"--greencheck-strict={strict}")
     args.append(CASES)
     r = subprocess.run(args, cwd=str(BACKEND), env=env, capture_output=True,
                        text=True, timeout=180)
@@ -58,10 +60,11 @@ def test_the_check_fires_and_names_every_shape(tmp_path):
     assert sorted(rep["nothing_asserted"]) == sorted([NOTHING_ASSERTED,
                                                       SWALLOWED]), rep
     assert rep["did_not_run"] == [SKIPPED], rep
-    assert rep["declared_nothing"] == [UNDECLARED], rep
+    assert sorted(rep["declared_nothing"]) == sorted([
+        UNDECLARED, f"{CASES}/case_mixed.py::test_it_does_not_declare"]), rep
     # a skip is never folded into a pass, and the count of tests that
     # declared nothing is stated rather than swallowed
-    assert "declared nothing: 1 test(s)" in r.stdout, r.stdout[-2000:]
+    assert "declared nothing: 2 test(s)" in r.stdout, r.stdout[-2000:]
     assert r.returncode == 1, "violations found, so the run must not exit 0"
 
 
@@ -84,6 +87,39 @@ def test_an_unarmed_instrument_fails_instead_of_reporting_clean(tmp_path):
     assert rep.get("armed") is False, rep
     assert "THE INSTRUMENT DID NOT FIRE" in r.stdout, r.stdout[-2000:]
     assert r.returncode == 1, "an unarmed check must never exit 0"
+
+
+def test_a_path_with_dotdot_is_the_same_file(tmp_path):
+    # /backend/tests/../solus/x.py is the same file as /backend/solus/x.py.
+    # Comparing raw filenames made the check report that the code under test
+    # never ran, which is this row's own defect, so it is pinned.
+    r, rep = _run(tmp_path, armed=True, cache=tmp_path / "cache")
+    assert f"{CASES}/case_dotdot.py::test_it_runs_the_code_imported_through_a_dotdot_path" \
+        not in rep["no_code_under_test_ran"], rep
+    assert rep["asserts"].get(
+        f"{CASES}/case_dotdot.py::test_it_runs_the_code_imported_through_a_dotdot_path") == 1, rep
+
+
+def test_strict_accuses_only_the_file_that_opted_in(tmp_path):
+    # file-by-file adoption: the mixed file has opted in by declaring one
+    # target, so its undeclared test is a violation; a file that declares
+    # nothing at all is never accused, however many tests it has
+    r, rep = _run(tmp_path, armed=True, cache=tmp_path / "cache",
+                  strict=f"{CASES}/case_mixed.py")
+    assert rep.get("armed") is True, (r.stdout[-1500:], r.stderr[-1500:])
+    assert rep["strict"] == [f"{CASES}/case_mixed.py::test_it_does_not_declare"], rep
+    assert f"{CASES}/case_undeclared.py::test_it_declares_nothing" \
+        not in rep["strict"], rep
+    assert r.returncode == 1, r.stdout[-1500:]
+
+
+def test_strict_can_name_a_file_that_must_declare(tmp_path):
+    # the other half: a file that was supposed to opt in and did not
+    r, rep = _run(tmp_path, armed=True, cache=tmp_path / "cache",
+                  strict=f"{CASES}/case_undeclared.py")
+    assert f"{CASES}/case_undeclared.py" in rep["strict"], rep
+    assert "declared nothing while named" in r.stdout, r.stdout[-1500:]
+    assert r.returncode == 1
 
 
 def test_a_cache_from_an_unarmed_run_disarms_the_next_one(tmp_path):

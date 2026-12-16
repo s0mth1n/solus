@@ -8,6 +8,8 @@ A date alone does not answer it either, so /status compares it with the
 schedule and says when it is late.
 """
 import os
+
+import pytest
 import sys
 import time
 
@@ -15,6 +17,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from test_core import make_app, run
 
+
+pytestmark = pytest.mark.greencheck_targets('solus/agent.py')
 
 def _app(tmp_path):
     return make_app(tmp_path, {"front": [], "worker": []})

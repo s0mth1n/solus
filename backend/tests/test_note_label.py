@@ -1,3 +1,4 @@
+import pytest
 """A note called "a" and a note called "b" are two notes.
 
 "note a is filed" then "note b is filed" is one live row on main, and the
@@ -26,6 +27,8 @@ from solus.store import Store, _fact_key
 NOW = 1_800_000_000.0
 DAY = 86400.0
 
+
+pytestmark = pytest.mark.greencheck_targets('solus/store.py')
 
 def _add(st, text, days):
     rid = st.remember("fact", text, source="chat", trust="owner")

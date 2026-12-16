@@ -30,6 +30,19 @@ report a clean run unless it saw at least one assertion pass, and the row
 that uses it runs with a fresh cache directory every time
 (pytest -p no:cacheprovider with PYTHONPYCACHEPREFIX pointed at a temp dir).
 
+WHAT IT COSTS, MEASURED (main 12-16): the whole suite is 5965 tests and the
+declared-nothing count on it is 5965 - every one of them. That is by
+construction, not a rounding error: the check only judges tests that declare
+a target, nothing declared, so nothing was judged and the violation counts
+were zero because nothing was looked at. Do not read 5965 as a backlog to
+sweep; it is the reason not to sweep. Adoption is file by file, and the
+files that adopt are the ones whose greens have already lied.
+
+Runtime is unchanged while nothing declares, because the tracer is never
+installed: ten files of the real suite, 222 tests, took 46 seconds without
+this plugin loaded and 44 seconds with it. That is what makes it safe to
+turn on now rather than after a cleanup nobody has time for.
+
 Usage:
     python3 -m pytest -p greencheck -o enable_assertion_pass_hook=true \\
         -p no:cacheprovider ...
@@ -60,9 +73,24 @@ def _state(config):
 _CONFIG = None
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--greencheck-strict", action="store", nargs="?", const="",
+        default=None, dest="greencheck_strict",
+        help="Enforce file-by-file adoption. With no value: a file that "
+             "declares a target must declare for every test in it. With a "
+             "comma-separated list of paths: those files must declare too. "
+             "A file that has not opted in is never accused.")
+
+
 def pytest_configure(config):
     global _GC, _CONFIG
     _CONFIG = config
+    raw = config.getoption("greencheck_strict", None)
+    config._greencheck_required = [
+        (x.strip(), os.path.abspath(x.strip()))
+        for x in (raw or "").split(",") if x.strip()]
+    config._greencheck_strict = raw is not None
     config.addinivalue_line(
         "markers",
         "greencheck_targets(path): the file this test must exercise, "
@@ -71,6 +99,7 @@ def pytest_configure(config):
         "asserts": collections.Counter(),
         "touched": {},
         "targets": {},
+        "declared": set(),
         "armed": False,
     }
     config._greencheck_report = {}
@@ -83,13 +112,18 @@ def pytest_collection_modifyitems(config, items):
         return
     for item in items:
         mark = item.get_closest_marker("greencheck_targets")
-        if not mark or not mark.args:
+        if mark is None:
             st["targets"][item.nodeid] = []
             continue
-        want = []
-        for rel in mark.args:
-            want.append(os.path.abspath(str(rel)))
-        st["targets"][item.nodeid] = want
+        # a marker with the single argument "none" is a test that says it
+        # exercises no code on purpose - a source-text pin, a fixture guard.
+        # It is declared, so it is never accused, and it is never traced.
+        st["declared"].add(item.nodeid)
+        if not mark.args or tuple(mark.args) == ("none",):
+            st["targets"][item.nodeid] = []
+            continue
+        st["targets"][item.nodeid] = [os.path.abspath(str(rel))
+                                      for rel in mark.args]
 
 
 def pytest_assertion_pass(item, lineno, orig, expl):
@@ -100,19 +134,40 @@ def pytest_assertion_pass(item, lineno, orig, expl):
 
 
 def _tracer(files, sink):
-    files = tuple(files)
+    """Record which of `files` this test executed.
+
+    Filenames are compared after realpath: a test module that puts ".." on
+    sys.path imports the same file under a path that is not string-equal to
+    the declared one ("/x/tests/../solus/agent.py"), and comparing raw
+    strings silently reported that the code under test never ran. That is
+    the same failure this whole row is about, so it is fixed rather than
+    documented away.
+    """
+    want = {os.path.realpath(f) for f in files}
+    seen = set()
+    real = {}
+
+    def _real(path):
+        got = real.get(path)
+        if got is None:
+            got = real[path] = os.path.realpath(path)
+        return got
 
     def local(frame, event, arg):
-        if event == "line" and frame.f_code.co_filename in files:
-            sink.add(frame.f_code.co_filename)
+        if event == "line" and _real(frame.f_code.co_filename) in want:
+            sink.add(_real(frame.f_code.co_filename))
         return local
 
     def glob(frame, event, arg):
-        if event == "call" and frame.f_code.co_filename in files:
-            sink.add(frame.f_code.co_filename)
-            return local
+        if event == "call":
+            path = _real(frame.f_code.co_filename)
+            seen.add(path)
+            if path in want:
+                sink.add(path)
+                return local
         return None
 
+    glob.seen = seen
     return glob
 
 
@@ -123,17 +178,53 @@ def pytest_runtest_call(item):
         yield
         return
     want = st["targets"].get(item.nodeid) or []
+    if os.environ.get("GREENCHECK_DEBUG"):
+        print("GC-CALL", item.nodeid, "want", want, file=sys.stderr)
     if not want:
         yield
         return
     sink = set()
     old = sys.gettrace()
-    sys.settrace(_tracer(want, sink))
+    tr = _tracer(want, sink)
+    sys.settrace(tr)
     try:
         yield
     finally:
         sys.settrace(old)
     st["touched"][item.nodeid] = sink
+    if os.environ.get("GREENCHECK_DEBUG"):
+        print("GC-DEBUG", item.nodeid, "want", want, "touched", sorted(sink),
+              file=sys.stderr)
+        print("GC-SEEN", [f for f in sorted(tr.seen) if "solus" in f][:8],
+              file=sys.stderr)
+
+
+def _strict_violations(config, targets):
+    """File-by-file adoption: only files that opted in can be accused."""
+    if not getattr(config, "_greencheck_strict", False):
+        return []
+    out = []
+    required = getattr(config, "_greencheck_required", [])
+    declaring = set()
+    by_file = collections.defaultdict(list)
+    declared = getattr(config, "_greencheck", {}).get("declared", set())
+    for nodeid, want in targets.items():
+        path = nodeid.split("::", 1)[0]
+        by_file[path].append((nodeid, want))
+        if nodeid in declared:
+            declaring.add(os.path.abspath(path))
+    for as_given, path in required:
+        if path not in declaring:
+            out.append((as_given, "declared nothing while named in "
+                                  "--greencheck-strict"))
+    for path, rows in by_file.items():
+        if os.path.abspath(path) not in declaring:
+            continue        # this file has not opted in: silent
+        for nodeid, want in rows:
+            if nodeid not in declared:
+                out.append((nodeid, "declared nothing in a file that "
+                                    "opted in"))
+    return out
 
 
 def _findings(config):
@@ -146,9 +237,11 @@ def _findings(config):
             continue
         if outcome != "passed":
             continue
-        if not st["targets"].get(nodeid):
+        if nodeid not in st["declared"]:
             undeclared.append(nodeid)
             continue
+        if not st["targets"].get(nodeid):
+            continue        # declared as exercising no code, on purpose
         asserts = st["asserts"].get(nodeid, 0)
         touched = st["touched"].get(nodeid) or set()
         if not touched:
@@ -186,6 +279,8 @@ def _write_report(config):
             "nothing_asserted": empty,
             "did_not_run": [n for n, _ in notrun],
             "declared_nothing": undeclared,
+            "strict": [n for n, _ in _strict_violations(config,
+                                                        st["targets"])],
             "asserts": dict(st["asserts"]),
         }, f, indent=1)
 
@@ -205,6 +300,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             "nothing.")
         return
     empty, unexercised, undeclared, notrun = _findings(config)
+    strict = _strict_violations(config, st["targets"])
+    for nodeid, why in strict:
+        tr.write_line(f"  STRICT                   {nodeid} ({why})")
     for nodeid, asserts in unexercised:
         tr.write_line(f"  NO CODE UNDER TEST RAN   {nodeid} "
                       f"({asserts} assertion(s) passed anyway)")
@@ -228,7 +326,7 @@ def pytest_sessionfinish(session, exitstatus):
     if not st["armed"]:
         session.exitstatus = 1
         return 1
-    if empty or unexercised:
+    if empty or unexercised or _strict_violations(config, st["targets"]):
         session.exitstatus = 1
         return 1
     return None
