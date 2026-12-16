@@ -458,3 +458,112 @@ def test_the_bwrap_profile_is_installed_and_grants_only_what_bwrap_needs():
     # process to fix one binary is the thing main ruled out
     assert "apparmor_restrict_unprivileged_userns=0" not in install
     assert "sysctl -w" not in install
+
+
+def test_an_install_over_the_current_code_still_installs_the_rest(tmp_path):
+    """The code being current is not the box being installed. The install used
+    to exit there with "nothing changed", so the unit, the env file, the
+    sudoers rule and the manifest were never written on a box whose code was
+    already right, and an uninstall from that manifest left the code and the
+    unit behind (main 12-16)."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    env = _env(tmp_path, repo, bin_dir)
+    first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=180)
+    assert first.returncode == 0, first.stdout + first.stderr
+    # the same install again: the code is already there
+    second = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                            text=True, timeout=180)
+    out = second.stdout + second.stderr
+    assert second.returncode == 0, out
+    assert "already current" in out, out
+    # and it carried on: the run reached its last step rather than exiting
+    assert "install: test run finished" in out, out
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    entries = manifest.read_text().splitlines()
+    assert any(e.endswith("solus.service") for e in entries), entries
+    assert any(e.endswith("solus-ctl") for e in entries), entries
+
+
+def test_the_sandbox_check_does_not_ask_for_capabilities_it_was_not_given():
+    """The check ran setpriv with +setuid,+setgid on a runuser process that has
+    none, which the kernel refuses: "apply capabilities: Operation not
+    permitted". A box whose sandbox works then read as unusable and, with the
+    sandbox required, the shell was refused with the wrong reason."""
+    text = open(SCRIPT, encoding="utf-8").read()
+    assert "+setuid,+setgid --" not in text, \
+        "the check must not raise capabilities on a process that has none"
+    assert "systemd-run" in text and "AmbientCapabilities" in text
+    assert "without the unit's capabilities" in text
+
+
+def test_a_second_install_cannot_run_while_the_first_is_running(tmp_path):
+    """Two installs on one box fought over the apt and dpkg locks and one died
+    halfway. The second must refuse in words instead."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    env = _env(tmp_path, repo, bin_dir)
+    lock = tmp_path / "root/var/lock/solus-install.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    import fcntl
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert r.returncode == 1, out
+    assert "another install is running" in out, out
+    assert "Nothing was changed" in out, out
+
+
+def test_a_box_whose_shell_works_never_says_the_shell_is_unusable(tmp_path):
+    """THE LIE, NOT THE IMPLEMENTATION (main 12-16). The install printed "the
+    agent shell cannot be sandboxed ... the shell is unusable until this is
+    fixed" on a box whose shell was measured working through the product, in
+    the one line of the output most likely to be read. So: a box whose sandbox
+    check answers "proven" must not contain that sentence at all."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    # a working box: the check runs and the sandbox is proven
+    _shim(bin_dir, "systemd-run",
+          "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *sandbox_reason*)"
+          " echo proven; exit 0;; esac; done\necho proven\nexit 0\n")
+    r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
+                       capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "the sandbox is proven" in out, out
+    assert "cannot be sandboxed" not in out, out
+    assert "unusable" not in out, out
+
+
+def test_a_box_whose_shell_really_fails_still_says_so(tmp_path):
+    """The other half: the sentence has to appear when the check really does
+    find no sandbox, or the fix would have removed the alarm rather than the
+    false one."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "systemd-run",
+          "#!/bin/sh\necho 'the sandbox could not start'\nexit 1\n")
+    r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
+                       capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert "cannot be sandboxed" in out, out
+    assert "the sandbox could not start" in out, out

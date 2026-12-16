@@ -304,6 +304,34 @@ def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
     return out
 
 
+def scratch_root() -> str:
+    """Where a worker's per-task scratch lives: inside the workspace.
+
+    NOT under the app's data dir (main 12-16). The sandbox runs a command as
+    the shell user, and the data dir sits under the app user's home, which is
+    0750: the shell user cannot walk in at all, so bwrap cannot stat a path
+    beneath it - "Can't find source path .../data/out/w1: Permission denied"
+    for every granted command. The workspace is the one folder both users can
+    reach by design, so the scratch goes there and needs no permission change
+    above it.
+    """
+    return os.path.join(workspace_root(), ".solus-out")
+
+
+def task_scratch(task_id) -> str:
+    return os.path.join(scratch_root(), f"w{task_id}")
+
+
+def remove_task_scratch(task_id) -> None:
+    """The scratch goes when the task does, so the workspace does not fill up
+    with w1, w2, w3."""
+    import shutil as _sh
+    try:
+        _sh.rmtree(task_scratch(task_id), ignore_errors=True)
+    except OSError:
+        pass
+
+
 def make_scratch(path: str) -> str:
     """A folder a command may write in, shared with the shell user's group.
 

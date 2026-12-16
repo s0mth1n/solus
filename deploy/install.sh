@@ -370,7 +370,27 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
   exit 0
 fi
 
+# ONE INSTALL AT A TIME (main 12-16): two runs on one box fought over the apt
+# and dpkg locks and one died halfway. A lock of our own says which it is, in
+# words, instead of letting the package manager's error be the explanation.
+if [ "$DRY" != "1" ]; then
+  LOCKFILE="${ROOT}/var/lock/solus-install.lock"
+  mkdir -p "$(dirname "$LOCKFILE")" 2>/dev/null || true
+  exec 9>"$LOCKFILE" || true
+  if ! flock -n 9; then
+    printf 'install: another install is running on this box (%s is held).\n' \
+      "$LOCKFILE" >&2
+    printf '  Nothing was changed. Wait for it to finish, then run this again.\n' >&2
+    exit 1
+  fi
+fi
+
 mark_incomplete
+# WHAT WAS THERE BEFORE (main 12-16): a re-run over a box that is already right
+# must not restart a healthy service. These two checksums are how the last step
+# knows whether anything it wrote actually differs.
+UNIT_BEFORE=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
+ENV_BEFORE=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
 say "Solus install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
 
@@ -381,11 +401,11 @@ if [ -n "$ROOT" ]; then
 elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update -qq
-  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg apparmor
+  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg apparmor sudo
 elif command -v dnf >/dev/null 2>&1; then
-  run dnf install -y -q python3 python3-pip git bubblewrap util-linux ca-certificates ffmpeg
+  run dnf install -y -q python3 python3-pip git bubblewrap util-linux ca-certificates ffmpeg sudo
 elif command -v apk >/dev/null 2>&1; then
-  run apk add --no-cache python3 py3-pip git bubblewrap util-linux ca-certificates ffmpeg
+  run apk add --no-cache python3 py3-pip git bubblewrap util-linux ca-certificates ffmpeg sudo
 else
   die "no apt-get, dnf or apk: install python3, python3-venv, git and bubblewrap, then re-run"
 fi
@@ -607,10 +627,16 @@ if [ "$DRY" != "1" ]; then
         systemctl restart solus || die "the service did not start; see: journalctl -u solus -n 40"
         printf '  started; it was already on %s\n' "$was"
       fi
-      printf '\ninstall: already current, nothing changed\n'
-      mark_complete
-      exit 0
+      # THE CODE IS ONLY PART OF THE BOX (main 12-16). This used to exit here
+      # with "nothing changed", so an install over a box that already had the
+      # right code never installed the unit, the env file, the sudoers rule or
+      # the AppArmor profile - and then marked itself complete. The manifest
+      # ended up describing the run instead of the box, and an uninstall from
+      # it left the code, the unit and solus-ctl behind. The code needs
+      # nothing, so skip the update-only work below and carry on.
+      CODE_CURRENT=1
     fi
+    if [ "${CODE_CURRENT:-0}" != "1" ]; then
     printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
 
     # BEFORE anything changes: would the new build's migrations run on his
@@ -665,6 +691,7 @@ PYEOF
           "$(solus_py)" -m solus --migrate "$ETC/config.yaml" ); then
         die "the migration failed (above). The code is the new revision but the data is not migrated; run --rollback to go back"
       fi
+    fi
     fi
   else
     printf '  cloning %s (%s)\n' "$REPO" "$BRANCH"
@@ -832,16 +859,34 @@ PY
   # the cd it died on "No module named solus" and reported that as the
   # sandbox's fault. And with the same ambient capabilities the unit has, so
   # bwrap sees what it will see at boot instead of a friendlier process.
-  sb_prefix=""
-  if command -v setpriv >/dev/null 2>&1; then
-    sb_prefix="setpriv --inh-caps +setuid,+setgid --ambient-caps +setuid,+setgid --"
+  # THE CHECK RUNS THE WAY THE SERVICE WILL, OR IT SAYS IT DID NOT (main 12-16).
+  # It used to ask setpriv to RAISE the caps on a runuser process that has none,
+  # which the kernel refuses ("apply capabilities: Operation not permitted"), so
+  # a box whose sandbox works read as unusable. The caps come from the unit, so
+  # the check runs in a transient unit carrying them when systemd is there, and
+  # without them (saying so) when it is not.
+  sb_probe='from solus import shellrun; print(shellrun.sandbox_reason() or "proven"); raise SystemExit(0 if shellrun.bwrap_available() else 1)'
+  sandbox_how="without the unit's capabilities: no systemd here to grant them"
+  if command -v systemd-run >/dev/null 2>&1 \
+     && systemctl is-system-running >/dev/null 2>&1; then
+    sandbox_why=$(systemd-run -q --unit="solus-probe-$$" --uid="$USER_NAME" --wait --pipe \
+        --property=AmbientCapabilities="CAP_SETUID CAP_SETGID" \
+        --property=CapabilityBoundingSet="CAP_SETUID CAP_SETGID" \
+        --property=Environment=SOLUS_WORKSPACE_ROOT="$SHELL_WORK" \
+        --property=Environment=SOLUS_SHELL_USER="$SHELL_USER" \
+        --property=Environment=PYTHONPATH="$PREFIX/backend" \
+        --property=WorkingDirectory="$PREFIX/backend" \
+        "$PREFIX/venv/bin/python" -c "$sb_probe" 2>&1) || true
+    sandbox_how="in a transient unit carrying the unit's capabilities"
+  else
+    sandbox_why=$(runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
+         set -a; [ -f $envfile ] && . $envfile; set +a; \
+         SOLUS_WORKSPACE_ROOT=$SHELL_WORK SOLUS_SHELL_USER=$SHELL_USER \
+         PYTHONPATH=$PREFIX/backend exec $PREFIX/venv/bin/python -c '$sb_probe'" 2>&1) || true
   fi
-  sandbox_why=$(runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
-       set -a; [ -f $envfile ] && . $envfile; set +a; \
-       SOLUS_WORKSPACE_ROOT=$SHELL_WORK SOLUS_SHELL_USER=$SHELL_USER \
-       PYTHONPATH=$PREFIX/backend exec $sb_prefix $PREFIX/venv/bin/python -c 'from solus import shellrun; print(shellrun.sandbox_reason() or "proven"); raise SystemExit(0 if shellrun.bwrap_available() else 1)'" 2>&1) || true
   if [ "$sandbox_why" = "proven" ]; then
-    printf '  the sandbox is proven as %s sees it, and it is required\n' "$USER_NAME"
+    printf '  the sandbox is proven as %s sees it (%s), and it is required\n' \
+      "$USER_NAME" "$sandbox_how"
   else
     printf '  the agent shell cannot be sandboxed as %s will see it: %s\n' \
       "$USER_NAME" "$sandbox_why"
@@ -1070,7 +1115,16 @@ fi
 if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
   # a test root: no systemd, no real service, so only the unit install and
   # the enable/restart calls are exercised (the fake systemctl records them)
-  run systemctl restart solus
+  UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
+  ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
+  if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
+     && [ "$ENV_BEFORE" = "$ENV_AFTER" ]; then
+    # the same rule the real path uses: nothing written differs, so a re-run
+    # is a no-op rather than a restart of a working agent
+    printf '  nothing changed: not restarting it\n'
+  else
+    run systemctl restart solus
+  fi
   record_migration_backup
   mark_complete
   printf '\ninstall: test run finished (unit installed, enable + restart called)\n'
@@ -1093,7 +1147,19 @@ fi
 # "solus up", and grepping it returned at once on a box that had been installed
 # before, so health ran against a process that had not started yet.
 T0=$(date +%s)
+UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
+ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
+if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
+   && [ "$ENV_BEFORE" = "$ENV_AFTER" ] \
+   && systemctl is-active --quiet solus 2>/dev/null; then
+  # NOTHING CHANGED AND IT IS RUNNING: the install is a no-op, and a restart
+  # would be a real interruption to a working agent for no gain. The box was
+  # still checked - preflight above, health below - so "no-op" means proven,
+  # not skipped.
+  printf '  nothing changed and the service is running: not restarting it\n'
+else
 systemctl restart solus
+fi
 printf '  started; waiting for the long poll (it gives up after two minutes of\n'
 printf '  silence; a cold boot on a thin network can take a while)\n'
 # A boot that is working but slow is not a failure; a boot that has said

@@ -2115,7 +2115,17 @@ def _scratch(ctx) -> str | None:
     front: the owner's own chat keeps the shared out/."""
     tid = getattr(ctx, "task_id", None)
     if getattr(ctx, "is_worker", False) and tid:
-        return ctx.data_path(os.path.join("out", f"w{tid}"))
+        # under the workspace, where the shell user can reach it (main 12-16).
+        # A box with no usable workspace falls back to the data dir: the
+        # scratch still exists there, and that is the only place a command
+        # could write at all on such a box.
+        from . import shellrun as _sr
+        try:
+            root = _sr.scratch_root()
+            os.makedirs(root, exist_ok=True)
+            return _sr.task_scratch(tid)
+        except OSError:
+            return ctx.data_path(os.path.join("out", f"w{tid}"))
     return None
 
 
@@ -2177,10 +2187,13 @@ def _scratch_guard(ctx, path: str) -> str | None:
     scr = _scratch(ctx)
     if scr is None:
         return None
-    out_root = ctx.data_path("out")
+    # the scratch root is the folder holding every worker's scratch, wherever
+    # that is: it moved under the workspace (main 12-16), so comparing against
+    # the data dir would have let one worker name another's folder directly
+    out_root = os.path.dirname(os.path.abspath(scr))
     try:
-        if os.path.commonpath([out_root, path]) != out_root or \
-                os.path.commonpath([scr, path]) == scr:
+        if os.path.commonpath([out_root, os.path.abspath(path)]) != out_root \
+                or os.path.commonpath([scr, path]) == scr:
             return None
     except ValueError:
         return None
