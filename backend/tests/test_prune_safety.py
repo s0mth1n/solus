@@ -74,7 +74,7 @@ def test_prune_preserves_pinned_and_current_fact_sources(tmp_path):
         srv.stop()
 
 
-def test_prune_keeps_uncheckpointed_old_messages_and_legacy_archives(tmp_path):
+def test_prune_keeps_uncheckpointed_messages_but_ages_out_legacy_archives(tmp_path):
     sys.path.insert(0, os.path.dirname(__file__))
     from test_core import make_app
 
@@ -96,12 +96,12 @@ def test_prune_keeps_uncheckpointed_old_messages_and_legacy_archives(tmp_path):
         result = st.prune(days=365)
 
         assert result["messages"] == 0
-        assert result["archive"] == 0
+        assert result["archive"] == 1
         assert st.db.execute("SELECT COUNT(*) FROM messages WHERE "
                              "instr(content, 'ZXQ_UNCHECKPOINTED_FACT_174') > 0"
                              ).fetchone()[0] == 1
         assert st.db.execute("SELECT COUNT(*) FROM history_archive WHERE "
                              "instr(content, 'ZXQ_LEGACY_ARCHIVE_285') > 0"
-                             ).fetchone()[0] == 1
+                             ).fetchone()[0] == 0
     finally:
         srv.stop()

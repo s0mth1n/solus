@@ -13783,8 +13783,14 @@ class Solus:
                 await self._say(msg)
                 return True
 
+            policy = (
+                f"Archive policy: keep {self.store.ARCHIVE_RETENTION_DAYS} "
+                f"days of raw history, up to "
+                f"{self.store.ARCHIVE_MAX_UNPROTECTED_ROWS:,} unprotected "
+                "messages; oldest are removed first, newest kept. Current "
+                "and pinned fact sources stay.")
             if not sessions:
-                await self._say("There are no archived conversations.")
+                await self._say("There are no archived conversations. " + policy)
                 return True
             page = 1
             if len(parts) > 1:
@@ -13806,7 +13812,8 @@ class Solus:
             shown = sessions[start:start + per_page]
             lines = [
                 f"Archived conversations ({len(sessions)}), "
-                f"page {page}/{page_count}. Each line includes a restore command."]
+                f"page {page}/{page_count}. Each line includes a restore command.",
+                policy]
             for entry in shown:
                 sid = str(entry.get("id") or "")
                 title = display(entry.get("title") or "Archived conversation", 100)

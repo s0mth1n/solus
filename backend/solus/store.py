@@ -1688,6 +1688,8 @@ class Store:
         return {"ok": True, "id": key, "title": title}
 
     TRASH_DAYS = 7
+    ARCHIVE_RETENTION_DAYS = 365
+    ARCHIVE_MAX_UNPROTECTED_ROWS = 10000
 
     def _purge_trash(self, now: float | None = None) -> int:
         """Expired trash goes for good: session_trash holds whole chats
@@ -5441,40 +5443,43 @@ class Store:
         # A live, non-superseded fact keeps its source line, as does a fact
         # the owner pinned. The archive records the pre-archive message id,
         # so the same protection follows it through /new and later pruning.
-        protected_sources = {int(r[0]) for r in self.db.execute(
-            "SELECT source_message_id FROM memory WHERE source_message_id "
-            "IS NOT NULL AND (superseded_by IS NULL OR pinned=1)")}
         n_msg = 0
         for offset in range(0, len(eligible_messages), 500):
             batch = eligible_messages[offset:offset + 500]
             marks = ",".join("?" for _ in batch)
-            params = list(batch)
-            if protected_sources:
-                protected = sorted(protected_sources)
-                marks_keep = ",".join("?" for _ in protected)
-                n_msg += self.db.execute(
-                    f"DELETE FROM messages WHERE id IN ({marks}) "
-                    f"AND id NOT IN ({marks_keep})",
-                    params + protected).rowcount
-            else:
-                n_msg += self.db.execute(
-                    f"DELETE FROM messages WHERE id IN ({marks})", params
-                ).rowcount
+            n_msg += self.db.execute(
+                f"DELETE FROM messages WHERE id IN ({marks}) AND NOT EXISTS "
+                "(SELECT 1 FROM memory m WHERE "
+                "m.source_message_id=messages.id AND "
+                "(m.superseded_by IS NULL OR m.pinned=1))",
+                batch).rowcount
 
-        # Old archive rows from before origin ids were recorded are kept:
-        # their provenance cannot be checked safely. New rows can age out,
-        # except when a current or pinned memory fact still cites them.
-        protected = sorted(protected_sources)
-        if protected:
-            marks_keep = ",".join("?" for _ in protected)
-            n_arc = self.db.execute(
-                "DELETE FROM history_archive WHERE ts < ? AND origin_id IS "
-                f"NOT NULL AND origin_id NOT IN ({marks_keep})",
-                [cutoff] + protected).rowcount
-        else:
-            n_arc = self.db.execute(
-                "DELETE FROM history_archive WHERE ts < ? AND origin_id IS "
-                "NOT NULL", (cutoff,)).rowcount
+        # Raw archives have a stated age limit and row cap. Current/pinned
+        # fact sources are outside that quota. Everything else, including
+        # legacy rows without origin ids, is eligible; pruning is oldest-first
+        # and the newest unprotected rows are always retained.
+        archive_filter = (
+            "NOT EXISTS (SELECT 1 FROM memory m WHERE "
+            "m.source_message_id=history_archive.origin_id AND "
+            "(m.superseded_by IS NULL OR m.pinned=1))")
+        archive_params = []
+        archive_cutoff = time.time() - self.ARCHIVE_RETENTION_DAYS * 86400
+        n_arc_age = self.db.execute(
+            "DELETE FROM history_archive WHERE ts < ? AND " + archive_filter,
+            [archive_cutoff] + archive_params).rowcount
+        max_rows = max(1, int(self.ARCHIVE_MAX_UNPROTECTED_ROWS))
+        overflow_ids = [int(r[0]) for r in self.db.execute(
+            "SELECT id FROM history_archive WHERE " + archive_filter +
+            " ORDER BY ts DESC, id DESC LIMIT -1 OFFSET ?",
+            archive_params + [max_rows]).fetchall()]
+        n_arc_cap = 0
+        for offset in range(0, len(overflow_ids), 500):
+            batch = overflow_ids[offset:offset + 500]
+            marks = ",".join("?" for _ in batch)
+            n_arc_cap += self.db.execute(
+                f"DELETE FROM history_archive WHERE id IN ({marks})", batch
+            ).rowcount
+        n_arc = n_arc_age + n_arc_cap
         n_seen = self.db.execute(
             "DELETE FROM seen_messages WHERE ts < ?", (cutoff,)).rowcount
         n_audit = self.db.execute(
