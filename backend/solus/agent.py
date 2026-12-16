@@ -1336,11 +1336,41 @@ class Solus:
                 rows.append(f"{state} {name} @ {where}")
             except Exception:   # noqa: BLE001
                 rows.append("unknown task")
+        # THE FOUR NUMBERS THAT SAY WHY A TIMER DID NOT FIRE (main 12-16):
+        # a loop that runs callbacks and refuses to fire due timers looks
+        # exactly like a healthy idle one from outside. These say whether the
+        # clock the loop reads is sane, whether it has work queued, and what
+        # the two soonest timers are and when they think they are due.
         try:
-            timers = len(getattr(loop, "_scheduled", []) or [])
+            loop_time = round(loop.time(), 3)
         except Exception:       # noqa: BLE001
-            timers = -1
-        self.trace("task_dump", n=len(tasks), timers=timers,
+            loop_time = None
+        try:
+            running = loop.is_running()
+            closed = loop.is_closed()
+        except Exception:       # noqa: BLE001
+            running = closed = None
+        try:
+            ready = len(getattr(loop, "_ready", []) or [])
+        except Exception:       # noqa: BLE001
+            ready = -1
+        soon = []
+        try:
+            heap = sorted(getattr(loop, "_scheduled", []) or [],
+                          key=lambda h: getattr(h, "when", lambda: 0.0)())
+            for handle in heap[:2]:
+                when = float(handle.when())
+                soon.append({
+                    "when": round(when, 3),
+                    "in_s": round(when - float(loop_time or 0), 3),
+                    "cb": repr(getattr(handle, "_callback", handle))[:120],
+                })
+        except Exception:       # noqa: BLE001
+            pass
+        self.trace("task_dump", n=len(tasks),
+                   timers=len(getattr(loop, "_scheduled", []) or []),
+                   loop_time=loop_time, running=running, closed=closed,
+                   ready=ready, soon=soon,
                    stopping=bool(getattr(self, "_stopping", False)),
                    tasks=rows[:80])
 
