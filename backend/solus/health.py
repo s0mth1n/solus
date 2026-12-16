@@ -136,7 +136,8 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
                         "ignored, so nobody can reach the bot")
     return {"ok": not problems, "problems": problems,
             "process": {"state": "up" if lock == "held" else "down",
-                        "pid": _pid(cfg.data_dir), "lock": lock,
+                        "pid": (_pid(cfg.data_dir) if lock == "held" else None),
+                        "lock": lock,
                         "data_dir": cfg.data_dir},
             "providers": {"count": len(providers), "with_key": len(with_key),
                           "items": providers},
