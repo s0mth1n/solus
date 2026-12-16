@@ -6269,6 +6269,31 @@ class Solus:
         threads = {h.get("reply_to") for h in held}
         reply_to = threads.pop() if len(threads) == 1 else None
         await self._say(line, reply_to=reply_to)
+        # A FILE HELD WITH ITS LINE GOES WITH ITS LINE (12-17): the line the
+        # window held took its attachment with it, so the morning has to hand
+        # both back - a held file the flush never sends is a file he never
+        # gets. Oldest first, the order they were held.
+        for h in held:
+            try:
+                _raw = self.store.kv_get(f"held_files:{h['id']}")
+            except Exception:                          # noqa: BLE001
+                _raw = None
+            if not _raw:
+                continue
+            try:
+                _paths = [str(x) for x in json.loads(_raw)]
+            except Exception:                          # noqa: BLE001
+                _paths = []
+            _paths = [x for x in _paths if os.path.exists(x)]
+            if _paths:
+                try:
+                    await self._deliver_files(_paths, h.get("reply_to"))
+                    self.trace("held_files_sent", n=len(_paths),
+                               held=h["id"])
+                except Exception as e:                 # noqa: BLE001
+                    self.trace("held_files_failed", err=str(e)[:160])
+                    continue      # leave it held: a failed send drops nothing
+            self.store.kv_set(f"held_files:{h['id']}", "")
         # only after the send: a failed send leaves them held, never dropped
         self.store.held_drop([h["id"] for h in held])
         # the count is kept for the morning brief: one line, only when it is
@@ -8064,6 +8089,13 @@ class Solus:
             # filename is a notification he cannot read. The pair waits for
             # the morning together.
             try:
+                # recorded against the held row itself, so the morning flush
+                # can send each file with the line it belongs to, in order
+                _hrows = self.store.held_all()
+                _hid = _hrows[-1]["id"] if _hrows else None
+                if _hid:
+                    self.store.kv_set(f"held_files:{_hid}",
+                                      json.dumps([str(f) for f in files]))
                 self.store.kv_set(f"files_held:{tid}",
                                   json.dumps([str(f) for f in files]))
             except Exception:                          # noqa: BLE001

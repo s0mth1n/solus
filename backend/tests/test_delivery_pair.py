@@ -77,3 +77,27 @@ def test_a_held_line_does_not_send_its_file_alone(tmp_path):
     # it is held rather than dropped: the morning flush is what sends it
     held = app.store.kv_get(f"files_held:{tid}")
     assert held and "watch.pdf" in held, held
+
+
+def test_the_morning_flush_sends_the_held_file_with_its_line(tmp_path):
+    """A held file the flush never sends is a file he never gets: the pair
+    was held together, so the morning hands back both, in the order held."""
+    app, srv = _app(tmp_path, 0)
+    tid = app.store.task_create("nightly watch", "check the page and save a "
+                                "PDF of it", origin_msg=None)
+    path = _pdf(app, tid, "watch.pdf")
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "The page changed and I saved a copy.",
+                      "files": [path]}))
+    assert not [b for k, b in app.tg.sent if k == "doc"], app.tg.sent
+    # morning: the flush runs outside the window
+    tz = ZoneInfo(app.cfg.timezone)
+    fixed = datetime(2026, 12, 17, 8, 0, tzinfo=tz)
+    real = app._local_now
+    app._local_now = lambda ts=None: (real(ts) if ts is not None else fixed)
+    run(app._flush_held())
+    srv.stop()
+    docs = [b for k, b in app.tg.sent if k == "doc"]
+    assert docs and "watch.pdf" in docs[-1], app.tg.sent
+    texts = _texts(app)
+    assert any("saved a copy" in t for t in texts), texts
