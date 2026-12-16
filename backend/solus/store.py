@@ -401,6 +401,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(text, content='memory',
 -- the derived search index (memory rebuild step 5): pages, facts and
 -- raw messages, porter-stemmed; rebuilt from source any time
 CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(source, ref, text, tokenize='porter');
+-- the document index (row 78): every chunk of every file he sent, with the
+-- page it came from, in the same store and the same rebuild path as the rest
+-- of the search index rather than a second index that can drift (12-16)
+CREATE TABLE IF NOT EXISTS document_chunks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  document TEXT NOT NULL,    -- the name he knows it by
+  path TEXT NOT NULL,        -- where it was read from
+  page INTEGER NOT NULL,     -- 1-based; 1 for anything with no pages
+  idx INTEGER NOT NULL,      -- chunk number within the document
+  text TEXT NOT NULL,
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_doc_chunks ON document_chunks(document, idx);
+CREATE VIRTUAL TABLE IF NOT EXISTS document_fts USING fts5(
+  text, content='document_chunks', content_rowid='id', tokenize='porter');
 
 CREATE TABLE IF NOT EXISTS task_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3393,6 +3408,43 @@ class Store:
                 (fts_q, int(limit)))]
         except sqlite3.OperationalError:
             return []
+
+    def index_chunks(self, document: str, path: str, chunks: list) -> int:
+        """Replace a document's chunks in the index. One document, whole: a
+        re-send replaces what was there rather than doubling it."""
+        import time as _time
+        self.db.execute("DELETE FROM document_chunks WHERE document = ?",
+                        (document,))
+        n = 0
+        for row in chunks:
+            cur = self.db.execute(
+                "INSERT INTO document_chunks(document, path, page, idx, text, "
+                "ts) VALUES (?,?,?,?,?,?)",
+                (document, str(path), int(row.get("page") or 1),
+                 int(row.get("idx") or n), str(row.get("text") or ""),
+                 _time.time()))
+            self.db.execute(
+                "INSERT INTO document_fts(rowid, text) VALUES (?,?)",
+                (cur.lastrowid, str(row.get("text") or "")))
+            n += 1
+        self.db.commit()
+        return n
+
+    def search_documents(self, query: str, limit: int = 5) -> list:
+        """Chunks that match, best first, each with the document and page it
+        came from. The tiebreak is the chunk id, which is stable: two chunks
+        with the same score must not swap places between two identical
+        questions (ported from AstrBot's rank_fusion)."""
+        q = " ".join(str(query or "").split())
+        if not q:
+            return []
+        rows = self.db.execute(
+            "SELECT c.id AS chunk_id, c.document, c.path, c.page, c.idx, "
+            "c.text, bm25(document_fts) AS score FROM document_fts f "
+            "JOIN document_chunks c ON c.id = f.rowid "
+            "WHERE document_fts MATCH ? ORDER BY score, c.id LIMIT ?",
+            (q, int(limit))).fetchall()
+        return [dict(r) for r in rows]
 
     def rebuild_vault_fts(self) -> int:
         """Drop and re-derive the whole index from its sources. Runs when

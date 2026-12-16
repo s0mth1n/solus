@@ -1992,6 +1992,7 @@ class Solus:
         ("/board", "/board", "Task board: running, queued, done, stopped", True),
         ("/todo", "/todo [text|done <id>|do <id>]",
          "List, add, check off or start a todo", True),
+        ("/docs", "/docs [words]", "Files he sent, and what they say", False),
         ("/backups", "/backups", "The copies you can go back to", False),
         ("/restore", "/restore <name>", "Put one of those copies back", False),
         ("/history", "/history", "Recent tasks", True),
@@ -8214,6 +8215,32 @@ class Solus:
         await flush()
         return sent
 
+    def _docs_text(self, query: str) -> str:
+        """What is indexed, or the passages that answer a question about it.
+        Every line names the file and the page: a passage without its page is
+        a quote he cannot check."""
+        from . import docindex
+        try:
+            rows = self.store.db.execute(
+                "SELECT document, count(*) AS chunks, max(page) AS pages "
+                "FROM document_chunks GROUP BY document "
+                "ORDER BY max(ts) DESC LIMIT 10").fetchall()
+        except Exception:      # noqa: BLE001
+            rows = []
+        if not query:
+            if not rows:
+                return ("I have not indexed anything yet. Send me a document "
+                        "and ask me about it.")
+            lines = [f"{r['document']} - {r['chunks']} passages, "
+                     f"{r['pages']} pages" for r in rows]
+            return ("Files I can search:\n" + "\n".join(lines)
+                    + "\n/docs <words> finds a passage in them.")
+        hits = self.store.search_documents(query, limit=3)
+        if not hits:
+            return (f"Nothing in the files I have mentions {query!r}. "
+                    "/docs lists what I can search.")
+        return "\n".join(docindex.cite(h) for h in hits)
+
     def _file_limit(self) -> int:
         """The biggest file this channel takes, asked of the channel itself.
 
@@ -12024,6 +12051,18 @@ class Solus:
                 self.trace("inbound_unreadable", name=name[:60],
                            why=_why[:60])
                 return
+            # EVERY FILE HE SENDS IS SEARCHABLE AFTERWARDS (row 78). Indexing
+            # happens once, here, where the file is already open; a question
+            # later gets the passage and the page it came from.
+            try:
+                from . import docindex as _docindex
+                _idx = _docindex.index_document(self.store, path, name)
+                self.trace("doc_indexed", name=name[:60],
+                           chunks=_idx.get("chunks"),
+                           pages=_idx.get("pages"))
+            except Exception as _e:      # noqa: BLE001 - never blocks a turn
+                self.trace("doc_index_error", name=name[:60],
+                           err=str(_e)[:120])
             _howmuch = _read_scope_line(_read_meta)
             if _read_meta.get("more"):
                 # WHERE THIS ENDS IS PART OF WHAT HE IS TOLD (12-16). A
@@ -14220,6 +14259,9 @@ class Solus:
             self._boundary()
             await self._say("New topic. It is the same chat, and "
                                "everything before it is still remembered.")
+            return True
+        if cmd == "/docs":
+            await self._say(self._docs_text(text[len("/docs"):].strip()))
             return True
         if cmd == "/backups":
             # WHAT HE CAN ACTUALLY GO BACK TO (12-16). The doctor named the
