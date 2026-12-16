@@ -1577,6 +1577,22 @@ class Solus:
             json.dump({"reason": reason[:200], "since": time.time()}, f)
         self._emit_app("paused", paused=True)
 
+    def pause_note(self) -> dict:
+        """What the pause flag itself says: when it was set and why.
+
+        /pause has stored a reason since it existed and nothing read it back,
+        so he could say why he stopped automatic work and then never see it
+        again - a field that accepts input and hides it. Reading it is the
+        fix; deleting the field would throw away the one thing that explains
+        a box that has gone quiet. A corrupt or empty flag is still a pause,
+        so an unreadable note is {} rather than an error."""
+        try:
+            with open(self._estop_path, encoding="utf-8") as f:
+                note = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        return note if isinstance(note, dict) else {}
+
     def resume(self) -> None:
         try:
             os.remove(self._estop_path)
@@ -13821,8 +13837,12 @@ class Solus:
                 await self._resume_schedule(sid)
                 return True
             was = self.paused
+            note = self.pause_note() if was else {}
             self.resume()
-            await self._say("Back on." if was else "It was not paused.")
+            why = str(note.get("reason") or "").strip()
+            await self._say(("Back on." + (f" It was paused for: {why[:100]}"
+                                           if why else ""))
+                            if was else "It was not paused.")
             return True
         if cmd == "/stop":
             names = [_clip(t["title"], 50)
@@ -14166,6 +14186,15 @@ class Solus:
                 lines.append(_doc.poller_line(_doc.poller_state(self)))
             except Exception:  # noqa: BLE001
                 pass
+            if self.paused:
+                note = self.pause_note()
+                since = note.get("since")
+                why = str(note.get("reason") or "").strip()
+                when = (_owner_str(self.cfg, float(since), "%a %H:%M")
+                        if isinstance(since, (int, float)) else "")
+                lines.append("paused" + (f" since {when}" if when else "")
+                             + (f": {why[:80]}" if why else "")
+                             + " (/resume turns automatic work back on)")
             lines += self.llm.status_lines()
             running = self.store.running_tasks()
             lines.append("running: " + (", ".join(
