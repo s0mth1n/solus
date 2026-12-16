@@ -19410,6 +19410,15 @@ class Solus:
             _te.timed_out = True
             raise _te from None
 
+    def _vision_busy_line(self, wait: int = 0) -> str:
+        """The reader is busy, not broken, and asked for longer than this turn
+        will hold. Saying "I could not read that image" here is the same lie in
+        a different place: the photo was fine and the reader needed longer."""
+        secs = f"about {int(wait)} seconds " if wait else "longer "
+        return ("The image reader is busy right now - it asked for " + secs +
+                "and I won't hold you that long. Send that photo again in a "
+                "minute and I'll read it.")
+
     def _vision_refused_line(self) -> str:
         """He gets this when the model refused the file itself, not when the
         reader broke: a different fact, and only one of them is worth acting
@@ -20164,10 +20173,17 @@ class Solus:
                             raise
                         _wait = float(getattr(_ve, "wait", 0) or 0)
                         if _wait > 8.0:
-                            # the server asked for longer than a photo turn
-                            # should spend waiting: say so now rather than
-                            # retry early into the same wall
-                            raise
+                            # The server asked for longer than a photo turn
+                            # should sit still. Failing the photo here reads
+                            # to him as "the product cannot read my picture"
+                            # when the truth is that the reader needed longer,
+                            # so he is told that instead of being failed.
+                            self.trace("turn_vision_wait", wait=round(_wait, 1))
+                            _busy = self._vision_busy_line(round(_wait))
+                            self.store.add_message(CHAT_SESSION, "assistant",
+                                                   _busy)
+                            await self._say(_busy, reply_to=reply_to)
+                            return
                         _w = finite_wait(min(max(_wait, 1.0), 8.0))
                         self.trace("turn_vision_retry", wait=round(_w, 1))
                         await asyncio.sleep(_w)

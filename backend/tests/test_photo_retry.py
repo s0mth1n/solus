@@ -240,9 +240,13 @@ def test_a_long_retry_after_is_not_waited_inside_the_turn(tmp_path):
                                            headers={"Retry-After": "30"}))
     _photo_turn(app, tmp_path)
     elapsed = _t.time() - t0
+    said = " ".join(_texts(app)).lower()
     assert elapsed < 12, elapsed                  # not a 30s wait
     assert len(calls) <= 2, calls                 # the chain's own round only
-    assert "couldn't read that image this time" in " ".join(_texts(app)).lower()
+    # a server that asked for 30s is busy, not a broken reader, and failing
+    # the photo here would tell him the product cannot read his picture
+    assert "image reader is busy" in said, said
+    assert "couldn't read that image this time" not in said, said
     srv.stop()
 
 
@@ -305,4 +309,37 @@ def test_the_first_provider_failure_is_recorded_on_its_own(tmp_path):
     assert first[0].get("provider"), first[0]
     assert "500" in str(first[0].get("error") or "") + \
         str(first[0].get("status") or ""), first[0]
+    srv.stop()
+
+
+def test_a_429_with_a_long_retry_after_says_the_reader_is_busy(tmp_path):
+    """A provider that asks for thirty seconds is busy, not broken. He must
+    not hear "I couldn't read that image": the photo was fine and waiting
+    would have helped."""
+    app, srv, calls = _wired(
+        tmp_path, lambda n: httpx.Response(429, text="slow down",
+                                           headers={"Retry-After": "30"}))
+    _photo_turn(app, tmp_path)
+    said = " ".join(_texts(app)).lower()
+    assert "image reader is busy" in said, said
+    assert "couldn't read that image this time" not in said, said
+    assert len(calls) <= 2, calls
+    srv.stop()
+
+
+def test_a_429_with_a_short_retry_after_is_waited_then_answered(tmp_path):
+    import time as _t
+    stamps = []
+
+    def h(request):
+        stamps.append(_t.time())
+        return (httpx.Response(429, text="slow down", headers={"Retry-After": "3"})
+                if len(stamps) == 1 else _ok("The page says 4471."))
+
+    app, srv, calls = _wired(tmp_path, h)
+    _photo_turn(app, tmp_path)
+    said = " ".join(_texts(app)).lower()
+    assert "4471" in said, said
+    assert len(calls) == 2, calls
+    assert stamps[1] - stamps[0] >= 2.0, stamps[1] - stamps[0]
     srv.stop()
