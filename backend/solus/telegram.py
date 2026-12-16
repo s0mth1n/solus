@@ -815,6 +815,48 @@ class Telegram:
             except Exception:      # noqa: BLE001
                 pass
 
+    def _gap_ids(self) -> list:
+        if not self._store:
+            return []
+        try:
+            return [int(x) for x in json.loads(
+                self._store.kv_get("tg_gap", "[]") or "[]")]
+        except Exception:          # noqa: BLE001
+            return []
+
+    async def _announce_gap(self) -> bool:
+        """One line on recovery, not one per message.
+
+        After an outage he needs to know there is a gap and how big it is:
+        silence is what makes him stop trusting the box, and a per-message
+        notice cannot survive the outage that caused it (12-16)."""
+        if not self._store:
+            return True
+        try:
+            rows = self._store.delivery_rows("stale", limit=200)
+        except Exception:          # noqa: BLE001
+            return True
+        said = self._gap_ids()
+        fresh = [r for r in rows if r["id"] not in said]
+        if not fresh:
+            return True
+        heads = [str(r.get("summary") or "(a file)").split("\n")[0][:40]
+                 for r in fresh[:3]]
+        line = (f"While the channel was down, {len(fresh)} answer(s) went "
+                "stale and were not sent: " + "; ".join(heads)
+                + ". Ask me again and I'll do them fresh.")
+        res = await self._post_quiet(
+            "sendMessage", json=self._threaded(
+                {"chat_id": self.chat_id, "text": line}))
+        if res is None:
+            return False           # said when the channel is really back
+        try:
+            self._store.kv_set("tg_gap", json.dumps(
+                said + [r["id"] for r in fresh]))
+        except Exception:          # noqa: BLE001
+            pass
+        return True
+
     def _load_outbox(self) -> list:
         if not self._store:
             return []
@@ -883,7 +925,14 @@ class Telegram:
         Each item retries with backoff and is marked dead after
         OUTBOX_TRIES: a target that never answers gets one plain line, not
         a loop (12-16)."""
-        if self._flushing or not self._outbox or self.chat_id is None:
+        if self._flushing or self.chat_id is None:
+            return
+        # said once when the channel is back, even with an empty outbox: a
+        # gap is exactly when there is nothing left to send (12-16)
+        if time.time() - getattr(self, "_gap_checked", 0.0) > 60:
+            if await self._announce_gap():
+                self._gap_checked = time.time()
+        if not self._outbox:
             return
         self._flushing = True
         try:
@@ -1098,6 +1147,12 @@ class Telegram:
             except Exception:      # noqa: BLE001
                 pass
         if item.get("notice"):
+            return
+        if recoverable:
+            # no per-message line: the notice would be another send on the
+            # same dead channel, and in a long outage it dies too, which is
+            # how a three-hour gap ended with nothing said at all (12-16).
+            # The recovery line counts these instead.
             return
         summary = (str(item.get("text") or "")
                    or str(item.get("name") or "a file")).strip()
