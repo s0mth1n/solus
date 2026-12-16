@@ -13733,6 +13733,13 @@ class Solus:
         note = act.get("note") or ""
         line = "I could not undo that one."
         try:
+            if kind == "setting":
+                # a setting changed from chat: settings.py knows its home
+                # and puts the old value back in the same file
+                from . import settings as _settings
+                res = _settings.undo_action(self.cfg, self.store, act)
+                return res.get("line") or ("I could not undo that one: "
+                                           + str(res.get("error", "")))
             if kind == "constraint":
                 row = self.store.constraint_get(ref) or {}
                 self.store.constraint_remove(ref, owner=True)
