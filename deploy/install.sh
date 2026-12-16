@@ -93,12 +93,18 @@ soak_check() {
   fi
   # THE SECOND READ HAS ITS OWN DEADLINE (main 12-16): a wedged service is
   # exactly one whose health call does not come back, and an installer that
-  # waits forever has not caught it, it has joined it.
+  # waits forever has not caught it, it has joined it. The bound is this
+  # shell's own, not timeout(1): a deadline that only works when coreutils
+  # happens to be on PATH is not a deadline.
   _ht="${SOLUS_SOAK_HEALTH_TIMEOUT:-60}"
-  _to=""
-  command -v timeout >/dev/null 2>&1 && _to="timeout $_ht"
-  if ! ( cd "$PREFIX/backend" && $_to "$PREFIX/venv/bin/python" -m solus \
-        --health "$ETC/config.yaml" ); then
+  _rc=0
+  ( cd "$PREFIX/backend" && exec "$PREFIX/venv/bin/python" -m solus \
+      --health "$ETC/config.yaml" ) &
+  _hp=$!
+  ( sleep "$_ht" 2>/dev/null; kill -9 "$_hp" 2>/dev/null ) & _killer=$!
+  wait "$_hp" 2>/dev/null || _rc=$?
+  kill "$_killer" 2>/dev/null || true
+  if [ "$_rc" != "0" ]; then
     printf '\ninstall: it answered at boot and not %ss later (health deadline %ss), so it has wedged.\n' \
       "$soak" "$_ht"
     if [ -n "$startlog" ]; then
