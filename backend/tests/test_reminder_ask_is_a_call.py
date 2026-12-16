@@ -74,8 +74,15 @@ def _sent(app, srv, events):
 
 def test_the_sent_schema_says_a_repeating_reminder_is_this_tool(tmp_path):
     """In the REQUEST, not in the source: the first version of this changed a
-    description the model never received."""
-    app, srv, events = _drive(tmp_path, ASK, [{"content": "ok"}])
+    description the model never received.
+
+    THE ASK HAS NO TIME ON PURPOSE (12-17). A cadence with a resolved time is
+    set by the product now, without a model call, so a test that reads the
+    REQUEST must use an ask the model still gets: "remind me to check the box"
+    resolves to no time, so the turn reaches the model and its tools array.
+    """
+    app, srv, events = _drive(tmp_path, "remind me to check the box",
+                              [{"content": "ok"}])
     tools, system = _sent(app, srv, events)
     desc = (tools.get("set_reminder") or "").lower()
     assert "repeating" in desc, desc
@@ -85,7 +92,8 @@ def test_the_sent_schema_says_a_repeating_reminder_is_this_tool(tmp_path):
 
 
 def test_the_sent_prompt_names_the_word_that_decides(tmp_path):
-    app, srv, events = _drive(tmp_path, ASK, [{"content": "ok"}])
+    app, srv, events = _drive(tmp_path, "remind me to check the box",
+                              [{"content": "ok"}])
     tools, system = _sent(app, srv, events)
     assert "never a description" in system, system[-400:]
     assert "nothing was set" in system, system[-400:]

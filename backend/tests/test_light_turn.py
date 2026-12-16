@@ -98,8 +98,12 @@ def _drive(app, srv, text):
 def test_a_short_reminder_ask_is_not_a_light_turn(tmp_path):
     """The live failure: 49 bytes, tier simple, and the light model answered
     with no tool call. The turn carries a schedule tool, so it is not light."""
+    # A TIME AND NO CADENCE (12-17): a cadence with a resolved time is set by
+    # the product itself now, before the model turn, so a test of what the
+    # MODEL is given has to use a reminder ask the model still gets. The rule
+    # under test - a reminder ask is never a light turn - is unchanged.
     app, srv = _app(tmp_path, [{"content": "Set for 12:30 am."}])
-    events = _drive(app, srv, "set a daily reminder at 12:30 am to check the box")
+    events = _drive(app, srv, "set a reminder at 12:30 am to check the box")
     names = [e for e, _f in events]
     assert "light_turn_needs_tools" in names, names
     turns = [f for e, f in events if e == "llm_turn"]
