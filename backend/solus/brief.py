@@ -60,8 +60,8 @@ def in_quiet_window(cfg, hour: int) -> bool:
 def sections(app, now: float | None = None) -> dict:
     """Every line the brief can carry, grouped, each one a real row."""
     store = getattr(app, "store", None)
-    out = {"carrying": [], "today": [], "held": [], "failed": [],
-           "waiting": []}
+    out = {"carrying": [], "today": [], "people": [], "held": [],
+           "failed": [], "waiting": []}
     if store is None:
         return out
     try:
@@ -96,6 +96,14 @@ def sections(app, now: float | None = None) -> dict:
                 out["today"].append(
                     f"Reminder {d.strftime('%H:%M')}: "
                     f"{str(_get(r, 'text') or '')[:60]}")
+    except Exception:
+        pass
+    try:
+        from . import people as _ppl
+        for t in _ppl.open_threads(store)[:6]:
+            out["people"].append(
+                f"{str(t.get('person') or 'someone')[:40]}: "
+                f"{str(t.get('text') or '')[:60]}")
     except Exception:
         pass
     try:
@@ -141,8 +149,8 @@ def sections(app, now: float | None = None) -> dict:
 
 
 HEADS = (("carrying", "Carrying"), ("today", "Today"),
-         ("held", "Held overnight"), ("waiting", "Waiting on you"),
-         ("failed", "Needs a decision"))
+         ("people", "Owed to people"), ("held", "Held overnight"),
+         ("waiting", "Waiting on you"), ("failed", "Needs a decision"))
 
 
 def render(groups: dict, cap: int = CAP) -> str:

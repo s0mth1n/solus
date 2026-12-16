@@ -111,13 +111,16 @@ FRONT_TOOLS = [
         "a correction, or the open threads. A person is recorded only because "
         "he named them; an ambiguous name asks instead of guessing.",
         {"op": {"type": "string",
-                "description": "ask | remember | correct | threads"},
+                "description": "ask | remember | correct | threads | merge | "
+                               "split"},
          "name": {"type": "string"},
          "text": {"type": "string"},
          "kind": {"type": "string",
                   "description": "about | owes_me | i_owe | discussed"},
          "want": {"type": "string",
-                  "description": "for ask: 'owe', 'last', or empty"}},
+                  "description": "for ask: 'owe', 'last', or empty"},
+         "to": {"type": "string",
+                "description": "for merge: the second name"}},
         ["op"]),
     _fn("delegate_task",
         "Start a background task for anything needing research, comparison, "
@@ -6255,6 +6258,26 @@ async def _person(args, ctx, app):
             for r in rows)
     if not name:
         return f"error: {op} needs the person's name"
+    if op in ("merge", "split"):
+        other = " ".join(str(args.get("to") or "").split())
+        if op == "merge" and not other:
+            return ("error: merge needs both names: name and to")
+        said = (_ag._TURN_TEXT.get() or "")
+        for n in ([name, other] if other else [name]):
+            if n.lower() not in said.lower():
+                return ("error: he did not name that person in this message, "
+                        f"so nothing was changed. {n} is unchanged.")
+        if op == "merge":
+            got = _ppl.merge(store, name, other)
+            if got.get("error"):
+                return "error: " + got["error"]
+            return (f"Merged: {got['merged']} is now part of {got['kept']}, "
+                    f"{got['facts']} fact(s) kept with their sources.")
+        got = _ppl.split(store, name)
+        if got.get("error"):
+            return "error: " + got["error"]
+        return (f"Split: {got['kept']} and " + ", ".join(got["split"])
+                + " are separate records again.")
     if op in ("remember", "correct"):
         said = (_ag._TURN_TEXT.get() or "")
         if name.lower() not in said.lower():

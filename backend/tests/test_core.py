@@ -478,7 +478,13 @@ def test_approval_flow(tmp_path):
         await app.handle({"text": "ship it", "message_id": 1})
         # wait until the approval question is out (inline buttons)
         for _ in range(400):
-            if any("Okay to run this" in b for k, b in app.tg.sent if k == "text"):
+            # the card's sentence has been built from the label since
+            # approval-flow (72eb649): "Run a background task?" for a worker
+            # command. The old "Okay to run this" phrase was a lie on cards
+            # that are not commands, so this waits on what the card must
+            # carry: the exact command, quoted.
+            if any("exact command:" in b and "git push origin main" in b
+                   for k, b in app.tg.sent if k == "text"):
                 break
             await asyncio.sleep(0.05)
         else:

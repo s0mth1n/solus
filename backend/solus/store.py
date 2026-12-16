@@ -268,6 +268,8 @@ CREATE TABLE IF NOT EXISTS people (
   trust TEXT,                -- owner | agent | peer (who vouched for it)
   source TEXT,               -- dream | chat | import
   last_spoke REAL,           -- last time he spoke to or about them
+  merged_into INTEGER,       -- the record this one was folded into
+  merged_at REAL,            -- when that merge happened
   created REAL NOT NULL,
   updated REAL NOT NULL
 );

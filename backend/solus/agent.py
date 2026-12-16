@@ -12176,8 +12176,12 @@ class Solus:
             gate_id = ""
         pend = self.pending_approvals[task_id] = {
             "event": ev, "granted": False, "action_key": action_key,
+            # the card renders even on an instance with no config attached:
+            # a missing attribute here raised inside _ask_approval and the
+            # card was never sent at all (approval-hardening 12-16)
             "expires": time.time() + max(1, int(getattr(
-                self.cfg, "approval_ttl_minutes", 30))) * 60,
+                getattr(self, "cfg", None), "approval_ttl_minutes", 30)
+                or 30)) * 60,
             "summary": command[:80], "label": label, "gate": gate_id,
             "task": owner, "card": {**card, "text": text}}
         btns = [("\u2705 Approve", f"ap:{task_id}")]

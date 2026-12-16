@@ -26,8 +26,8 @@ KIND_WORDS = {"about": "who they are to you", "owes_me": "owes you",
 
 # "I'll send Suresh the invoice", "I will pay Rahul 500", "I promised Suresh"
 _PROMISE = re.compile(
-    r"(?i)\b(?:i'?ll|i will|i promised|i owe|i have to|i need to)\s+"
-    r"([a-z]+)\s+(?:to\s+)?([A-Z][a-zA-Z]{2,})\b([^.!?\n]{0,80})")
+    r"(?i:\b(?:i'?ll|i will|i promised|i owe|i have to|i need to))\s+"
+    r"([a-zA-Z]+)\s+(?:to\s+)?([A-Z][a-zA-Z]{2,})\b([^.!?\n]{0,80})")
 
 
 def _name(text: str) -> str:
@@ -53,19 +53,118 @@ def ensure(store, name: str) -> int | None:
     return int(cur.lastrowid)
 
 
+def _rows(store) -> list:
+    return [dict(r) for r in store.db.execute(
+        "SELECT id, name, relation, last_spoke, merged_into FROM people"
+        " ORDER BY name").fetchall()]
+
+
+def _keeper(store, row: dict) -> dict:
+    """The record a merged name answers from (chains followed)."""
+    for _ in range(8):
+        if not row or not row.get("merged_into"):
+            break
+        nxt = store.db.execute(
+            "SELECT id, name, relation, last_spoke, merged_into FROM people"
+            " WHERE id = ?", (int(row["merged_into"]),)).fetchone()
+        if not nxt:
+            break
+        row = dict(nxt)
+    return row
+
+
+def _uniq(store, rows) -> list:
+    out, seen = [], set()
+    for r in rows:
+        k = _keeper(store, r)
+        if k["id"] in seen:
+            continue
+        seen.add(k["id"])
+        out.append(k)
+    return out
+
+
 def find(store, name: str) -> tuple[list, list]:
     """(exact matches, other matches). A partial name that hits two people
-    comes back as two, so the caller asks instead of guessing."""
+    comes back as two, so the caller asks instead of guessing. A merged
+    name resolves to the record it was folded into."""
     q = _name(name).lower()
     if not q:
         return [], []
-    rows = [dict(r) for r in store.db.execute(
-        "SELECT id, name, relation, last_spoke FROM people"
-        " ORDER BY name").fetchall()]
-    exact = [r for r in rows if r["name"].lower() == q]
+    rows = _rows(store)
+    exact = _uniq(store, [r for r in rows if r["name"].lower() == q])
     if exact:
         return exact, []
-    return [], [r for r in rows if q in r["name"].lower()]
+    return [], _uniq(store, [r for r in rows if q in r["name"].lower()])
+
+
+def _ids(store, person_id: int) -> list:
+    """This record and every record merged into it."""
+    out, frontier = [int(person_id)], [int(person_id)]
+    for _ in range(8):
+        nxt = []
+        for pid in frontier:
+            for r in store.db.execute(
+                    "SELECT id FROM people WHERE merged_into = ?", (pid,)):
+                i = int(r["id"])
+                if i not in out:
+                    out.append(i)
+                    nxt.append(i)
+        if not nxt:
+            break
+        frontier = nxt
+    return out
+
+
+def merge(store, keep_name: str, other_name: str) -> dict:
+    """Two names, one person. Nothing is moved or deleted: the folded record
+    points at the keeper, so every fact keeps its own source, its own time
+    and its own row, and a split puts them back exactly as they were."""
+    keep, _ = find(store, keep_name)
+    other, _ = find(store, other_name)
+    if not keep:
+        return {"error": f"I have no record of anyone called {keep_name}."}
+    if not other:
+        return {"error": f"I have no record of anyone called {other_name}."}
+    k, o = keep[0], other[0]
+    if int(k["id"]) == int(o["id"]):
+        return {"error": f"{keep_name} and {other_name} are already one "
+                         "record.", "same": True}
+    now = time.time()
+    store.db.execute(
+        "UPDATE people SET merged_into = ?, merged_at = ?, updated = ?"
+        " WHERE id = ?", (int(k["id"]), now, now, int(o["id"])))
+    # anything already folded into the dropped record follows it
+    store.db.execute(
+        "UPDATE people SET merged_into = ? WHERE merged_into = ?",
+        (int(k["id"]), int(o["id"])))
+    if (o.get("last_spoke") or 0) > (k.get("last_spoke") or 0):
+        store.db.execute("UPDATE people SET last_spoke = ? WHERE id = ?",
+                         (o["last_spoke"], int(k["id"])))
+    store.db.commit()
+    return {"kept": k["name"], "merged": o["name"],
+            "facts": len(facts(store, int(k["id"])))}
+
+
+def split(store, name: str) -> dict:
+    """Undo a merge: every record folded into this one becomes its own again,
+    with exactly the facts it had."""
+    keep, _ = find(store, name)
+    if not keep:
+        return {"error": f"I have no record of anyone called {name}."}
+    k = keep[0]
+    rows = [dict(r) for r in store.db.execute(
+        "SELECT id, name FROM people WHERE merged_into = ? ORDER BY name",
+        (int(k["id"]),)).fetchall()]
+    if not rows:
+        return {"error": f"Nothing was merged into {k['name']}, so there is "
+                         "nothing to split."}
+    for r in rows:
+        store.db.execute(
+            "UPDATE people SET merged_into = NULL, merged_at = NULL,"
+            " updated = ? WHERE id = ?", (time.time(), int(r["id"])))
+    store.db.commit()
+    return {"kept": k["name"], "split": [r["name"] for r in rows]}
 
 
 def add_fact(store, person_id: int, kind: str, text: str,
@@ -95,9 +194,11 @@ def touch(store, person_id: int, ts: float | None = None) -> None:
 def facts(store, person_id: int) -> list:
     """Their facts, a correction winning over the earlier inferred fact of
     the same kind."""
+    ids = _ids(store, person_id)
+    marks = ",".join("?" for _ in ids)
     rows = [dict(r) for r in store.db.execute(
-        "SELECT kind, text, source, ts FROM person_facts"
-        " WHERE person_id = ? ORDER BY ts DESC", (person_id,)).fetchall()]
+        f"SELECT kind, text, source, ts FROM person_facts"
+        f" WHERE person_id IN ({marks}) ORDER BY ts DESC", tuple(ids)).fetchall()]
     seen_corrected = set()
     out = []
     for r in rows:
@@ -127,7 +228,7 @@ def summary(store, person: dict) -> str:
         lines.append(f"Who they are: {person['relation']}.")
     for r in rows:
         lines.append(f"{KIND_WORDS.get(r['kind'], r['kind'])}: {r['text']}"
-                     f" (from {r['source']}, {_when(r['ts'])})")
+                     f" (from {r['source']}, {_when(r['ts'])}).")
     if len(lines) == 1:
         lines.append("Nothing else recorded about them yet.")
     return " ".join(lines)
@@ -170,11 +271,20 @@ def answer(store, name: str, want: str = "") -> str:
 def open_threads(store) -> list:
     """Open promises per person: the open-threads view."""
     rows = store.db.execute(
-        "SELECT p.name AS name, f.text AS text, f.source AS source,"
-        " f.ts AS ts FROM person_facts f JOIN people p ON p.id = f.person_id"
-        " WHERE f.kind = 'i_owe' ORDER BY f.ts DESC").fetchall()
-    return [{"person": r["name"], "text": r["text"], "source": r["source"],
-             "ts": r["ts"]} for r in rows]
+        "SELECT f.person_id AS pid, f.text AS text, f.source AS source,"
+        " f.ts AS ts FROM person_facts f WHERE f.kind = 'i_owe'"
+        " ORDER BY f.ts DESC").fetchall()
+    out = []
+    for r in rows:
+        row = store.db.execute(
+            "SELECT id, name, relation, last_spoke, merged_into FROM people"
+            " WHERE id = ?", (int(r["pid"]),)).fetchone()
+        if not row:
+            continue
+        keeper = _keeper(store, dict(row))
+        out.append({"person": keeper["name"], "text": r["text"],
+                    "source": r["source"], "ts": r["ts"]})
+    return out
 
 
 def record_promise(store, text: str, name: str, said_at: float | None = None,
@@ -191,8 +301,9 @@ def record_promise(store, text: str, name: str, said_at: float | None = None,
 # in touch with, so they get a record and their clock moves. Only these
 # verbs, so no capitalised word becomes a person.
 _MENTION = re.compile(
-    r"(?i)\b(?:talked to|talked with|spoke to|spoke with|met|met up with|"
-    r"called|texted|messaged|saw|visited)\s+([A-Z][a-zA-Z]{2,})\b")
+    r"(?i:\b(?:talked to|talked with|spoke to|spoke with|met|met up with|"
+    r"called|texted|messaged|saw|visited))\s+"
+    r"([A-Z][a-zA-Z]{2,}(?:\s+[A-Z][a-zA-Z]{2,})?)\b")
 
 
 def mentions_in(text: str) -> list:
