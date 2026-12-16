@@ -449,6 +449,13 @@ class LLM:
         # from imagination. Only a proven verdict lives here; no verdict
         # means the entry is asked as before.
         self._eyes: dict[str, bool] = {}
+        # providers that answered 400 to a request carrying a cache
+        # breakpoint: never marked again, so one bad shape costs one call
+        # rather than every call after it
+        self._no_cache: set[str] = set()
+        # providers whose native API answered badly: the compatible route is
+        # used from then on, in this process
+        self._no_native: set[str] = set()
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -1866,6 +1873,198 @@ class LLM:
 
     egress_redacted = 0          # strings scrubbed on their way to a model
 
+    # Providers that bill prompt caching and take an explicit cache_control
+    # breakpoint. Every other route here caches on its own (OpenAI, DeepSeek)
+    # or does not cache at all, and a stray cache_control field is a 400 on
+    # those, so the field is only ever sent to these hosts.
+    CACHE_HOSTS = ("api.anthropic.com",)
+
+    @staticmethod
+    def _host(p: Provider) -> str:
+        from urllib.parse import urlsplit
+        try:
+            return (urlsplit(p.base_url).hostname or "").lower()
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _on_host(p: Provider, hosts) -> bool:
+        host = LLM._host(p)
+        return any(host == h or host.endswith("." + h) for h in hosts)
+
+    @staticmethod
+    def _prices_cache(p: Provider) -> bool:
+        """Does this endpoint price a prompt-cache breakpoint?"""
+        return LLM._on_host(p, LLM.CACHE_HOSTS)
+
+    def _native_wanted(self, p: Provider) -> bool:
+        """Should this turn go to Anthropic's own Messages API?"""
+        return (bool(getattr(self.cfg, "anthropic_native", False))
+                and p.name not in self._no_native
+                and LLM._on_host(p, LLM.CACHE_HOSTS))
+
+    @staticmethod
+    def _cache_breakpoints(messages: list,
+                           tools: list | None) -> tuple[list, list | None]:
+        """The same request with the stable prefix marked cacheable.
+
+        The system prompt and the tool list are the part of a turn that
+        repeats word for word, so they are the part worth caching: the
+        breakpoint goes on the last system message and on the last tool.
+        The text is untouched, only its shape - a string becomes one text
+        block, which is the shape the field is allowed on. Nothing is
+        invented: with no system message there is no breakpoint."""
+        out = [dict(m) for m in messages]
+        for m in reversed(out):
+            if m.get("role") != "system":
+                continue
+            content = m.get("content")
+            if isinstance(content, str) and content.strip():
+                m["content"] = [{"type": "text", "text": content,
+                                 "cache_control": {"type": "ephemeral"}}]
+            elif isinstance(content, list) and content:
+                last = dict(content[-1])
+                if isinstance(last, dict):
+                    last["cache_control"] = {"type": "ephemeral"}
+                    m["content"] = list(content[:-1]) + [last]
+            break
+        if not tools:
+            return out, tools
+        marked = [dict(t) for t in tools]
+        marked[-1] = dict(marked[-1], cache_control={"type": "ephemeral"})
+        return out, marked
+
+    def _wants_cache(self, p: Provider) -> bool:
+        """Should this call carry cache breakpoints at all: the owner has not
+        turned it off, the provider prices them, and it has not already
+        refused the field."""
+        return (bool(getattr(self.cfg, "prompt_cache", True))
+                and p.name not in self._no_cache
+                and self._prices_cache(p))
+
+    def _cacheable(self, p: Provider, messages: list,
+                   tools: list | None) -> tuple[list, list | None]:
+        """The messages and tools to send: marked when this provider prices
+        the breakpoint and the owner has not turned it off."""
+        if not self._wants_cache(p):
+            return messages, tools
+        return self._cache_breakpoints(messages, tools)
+
+    # ---- Anthropic's own Messages API (anthropic_native) ----
+
+    ANTHROPIC_VERSION = "2023-06-01"
+
+    @staticmethod
+    def _anthropic_body(p: Provider, messages: list, tools: list | None,
+                        max_tokens: int | None, model: str) -> dict:
+        """Our OpenAI-shaped turns, in the Messages API's shape.
+
+        The system prompt is a field of its own there, a tool result is a user
+        message carrying a tool_result block, and an assistant's tool call is
+        a tool_use block. Nothing is invented: a message that maps to no block
+        is dropped rather than sent as empty content, which the API rejects."""
+        system = []
+        out = []
+        for m in messages:
+            role = m.get("role")
+            content = m.get("content")
+            if role == "system":
+                if isinstance(content, str) and content.strip():
+                    system.append(content)
+                elif isinstance(content, list):
+                    for b in content:
+                        if isinstance(b, dict) and b.get("type") == "text" \
+                                and b.get("text"):
+                            system.append(str(b["text"]))
+                continue
+            if role == "tool":
+                out.append({"role": "user", "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": str(m.get("tool_call_id") or ""),
+                    "content": str(content or "")}]})
+                continue
+            blocks = []
+            if isinstance(content, str):
+                if content:
+                    blocks.append({"type": "text", "text": content})
+            elif isinstance(content, list):
+                for b in content:
+                    if isinstance(b, dict) and b.get("type") == "text" \
+                            and b.get("text"):
+                        blocks.append({"type": "text", "text": str(b["text"])})
+            for c in m.get("tool_calls") or []:
+                fn = (c or {}).get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    args = {}
+                blocks.append({"type": "tool_use",
+                               "id": str((c or {}).get("id") or ""),
+                               "name": str(fn.get("name") or ""),
+                               "input": args if isinstance(args, dict) else {}})
+            if not blocks:
+                continue
+            out.append({"role": "assistant" if role == "assistant"
+                        else "user", "content": blocks})
+        body = {"model": model, "max_tokens": max_tokens or p.max_tokens,
+                "messages": out}
+        if system:
+            body["system"] = "\n\n".join(system)
+        if tools:
+            body["tools"] = [
+                {"name": str((t.get("function") or {}).get("name") or ""),
+                 "description": str(
+                     (t.get("function") or {}).get("description") or ""),
+                 "input_schema": (t.get("function") or {}).get("parameters")
+                 or {"type": "object", "properties": {}}}
+                for t in tools]
+            body["tool_choice"] = {"type": "auto"}
+        return body
+
+    @staticmethod
+    def _anthropic_result(data: dict) -> dict:
+        """Their reply, in the shape the rest of the code already reads."""
+        texts, calls = [], []
+        for b in data.get("content") or []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "text":
+                texts.append(str(b.get("text") or ""))
+            elif b.get("type") == "tool_use":
+                calls.append({"id": str(b.get("id") or ""),
+                              "type": "function",
+                              "function": {
+                                  "name": str(b.get("name") or ""),
+                                  "arguments": json.dumps(
+                                      b.get("input") or {})}})
+        usage = data.get("usage") or {}
+        return {"content": "".join(texts), "tool_calls": calls,
+                "truncated": data.get("stop_reason") == "max_tokens",
+                "usage": {"prompt_tokens": usage.get("input_tokens", 0),
+                          "completion_tokens": usage.get("output_tokens", 0)}}
+
+    async def _call_anthropic(self, p: Provider, messages: list,
+                              tools: list | None, max_tokens: int | None,
+                              light: bool = False,
+                              background: bool = False) -> dict:
+        body = self._anthropic_body(p, messages, tools, max_tokens,
+                                    self._model_of(p))
+        r = await self._client.post(
+            p.base_url.rstrip("/") + "/messages",
+            headers={"x-api-key": p.api_key(),
+                     "anthropic-version": self.ANTHROPIC_VERSION,
+                     "Content-Type": "application/json"},
+            json=body, timeout=p.timeout)
+        if r.status_code == 429:
+            raise _RateLimited(p.name, retry_after=_retry_after_secs(r))
+        if r.status_code != 200:
+            raise _BadResponse(
+                f"{p.name} native {r.status_code}: {_err_body(p, r.text)}")
+        out = self._anthropic_result(r.json())
+        if not out["content"] and not out["tool_calls"]:
+            raise _EmptyCompletion(f"{p.name} returned an empty completion")
+        return out
+
     def _egress(self, messages: list) -> list:
         """Nothing secret goes to a provider: scrub the payload last."""
         from .redact import scrub_messages
@@ -1888,7 +2087,20 @@ class LLM:
                                            no_content_cap=no_content_cap,
                                            light=light,
                                            background=background)
+        marked = self._wants_cache(p)
         messages = self._egress(messages)
+        if self._native_wanted(p):
+            try:
+                return await self._call_anthropic(p, messages, tools,
+                                                  max_tokens, light=light,
+                                                  background=background)
+            except Exception:
+                # a native shape that does not work must never cost him the
+                # turn: send the same turn the compatible way, and do not try
+                # this provider natively again in this process
+                self._no_native.add(p.name)
+        plain_messages, plain_tools = messages, tools
+        messages, tools = self._cacheable(p, messages, tools)
         body = {
             "model": self._model_of(p),
             "messages": messages,
@@ -1922,6 +2134,16 @@ class LLM:
             raise _AuthError(f"{p.name} {r.status_code}: bad API key")
         if r.status_code in (500, 502, 503, 504):
             raise _ServerError(f"{p.name} {r.status_code}")
+        if r.status_code == 400 and marked:
+            # the endpoint may not take a cache breakpoint at all: remember
+            # that, and send the same turn once more without one. This is a
+            # rejected shape, not a failed call, so it is not his turn lost.
+            self._no_cache.add(p.name)
+            return await self._call(p, plain_messages, plain_tools, max_tokens,
+                                    on_delta=None, first_byte=first_byte,
+                                    activity=activity,
+                                    no_content_cap=no_content_cap,
+                                    light=light, background=background)
         if r.status_code == 400:
             raise _classify_400(p.name, _err_body(p, r.text))
         if r.status_code in (404, 409, 413, 422):
@@ -1971,6 +2193,7 @@ class LLM:
         chunks passed to on_delta as they land, the final message assembled
         and returned exactly as _call does."""
         messages = self._egress(messages)
+        messages, tools = self._cacheable(p, messages, tools)
         body = {
             "model": self._model_of(p),
             "messages": messages,

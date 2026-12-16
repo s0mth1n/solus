@@ -1,0 +1,118 @@
+"""Quiet hours through the real app: what is held, what is not, and what he
+reads in the morning. The clock is fake, so a night fits in a test.
+"""
+import asyncio
+from datetime import datetime
+
+from test_core import make_app
+
+TZ = None
+
+
+def _app(tmp_path, monkeypatch, hour=3):
+    global TZ
+    app, srv = make_app(tmp_path, {"front": [{"content": "Noted."}]})
+    TZ = app._local_now().tzinfo
+
+    def clock(ts=None):
+        return datetime(2026, 12, 16, hour, 0, tzinfo=TZ)
+    monkeypatch.setattr(app, "_local_now", clock, raising=False)
+    return app, srv
+
+
+def _set_hour(app, monkeypatch, hour):
+    def clock(ts=None):
+        return datetime(2026, 12, 16, hour, 0, tzinfo=TZ)
+    monkeypatch.setattr(app, "_local_now", clock, raising=False)
+
+
+def _run(coro):
+    return asyncio.run(asyncio.wait_for(coro, timeout=30))
+
+
+def _texts(app):
+    return [t for k, t in app.tg.sent if k == "text"]
+
+
+def test_a_watch_fire_at_three_am_is_held_then_batched_at_seven(
+        tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, monkeypatch, hour=3)
+    _run(app._autonomous_say("Watch fired: price changed on example.com",
+                             kind="watch"))
+    _run(app._autonomous_say("Watch fired: the page came back", kind="watch"))
+    assert _texts(app) == []                    # nothing at 3am
+    held = app.store.held_all()
+    assert [h["kind"] for h in held] == ["watch", "watch"]
+    assert held[0]["text"].startswith("Watch fired: price changed")
+
+    _set_hour(app, monkeypatch, 7)
+    assert _run(app._flush_held()) is True
+    said = _texts(app)
+    assert len(said) == 1                       # one batched message, once
+    assert "Held while you were asleep (2):" in said[0]
+    assert said[0].index("price changed") < said[0].index("came back")
+    assert app.store.held_all() == []            # and nothing left behind
+    srv.stop()
+
+
+def test_a_reminder_he_set_is_never_held(tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, monkeypatch, hour=3)
+    _run(app._autonomous_say("Reminder: call Suresh at 3am", kind="reminder"))
+    assert len(_texts(app)) == 1                # he asked for that time
+    assert app.store.held_all() == []
+    srv.stop()
+
+
+def test_something_urgent_goes_out_and_says_why(tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, monkeypatch, hour=3)
+    _run(app._autonomous_say("The fare check failed: no answer from the site",
+                             kind="failure"))
+    said = _texts(app)
+    assert len(said) == 1
+    assert "failed" in said[0]
+    assert "Sent during your quiet hours because" in said[0]
+    assert app.store.held_all() == []
+    srv.stop()
+
+
+def test_the_window_is_config_and_his_own_message_does_not_change_it(
+        tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, monkeypatch, hour=3)
+    assert (app.cfg.quiet_start, app.cfg.quiet_end) == (23, 7)
+
+    async def go():
+        await app.handle({"text": "are you there", "message_id": 81})
+        await asyncio.sleep(0.3)
+    _run(go())
+    assert (app.cfg.quiet_start, app.cfg.quiet_end) == (23, 7)
+    # and the next thing Solus starts is still held
+    _run(app._autonomous_say("Watch fired: changed", kind="watch"))
+    assert app.store.held_all(), "his own message must not open the window"
+    srv.stop()
+
+
+def test_held_messages_keep_their_thread(tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, monkeypatch, hour=2)
+    _run(app._autonomous_say("first", reply_to=11, kind="task"))
+    _run(app._autonomous_say("second", reply_to=11, kind="task"))
+    _set_hour(app, monkeypatch, 8)
+    _run(app._flush_held())
+    assert app.tg.sent[-1][0] == "text"
+    assert "first" in _texts(app)[-1] and "second" in _texts(app)[-1]
+    srv.stop()
+
+
+def test_a_failed_morning_send_never_drops_them(tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, monkeypatch, hour=2)
+    _run(app._autonomous_say("held one", kind="task"))
+    _set_hour(app, monkeypatch, 8)
+
+    async def boom(text, reply_to=None, buttons=None):
+        raise RuntimeError("telegram down")
+    monkeypatch.setattr(app, "_say", boom, raising=False)
+    try:
+        _run(app._flush_held())
+    except Exception:
+        pass
+    assert [h["text"] for h in app.store.held_all()] == ["held one"]
+    srv.stop()

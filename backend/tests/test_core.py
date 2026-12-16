@@ -114,13 +114,28 @@ TINY_PNG = _tiny_png()
 class FakeTG:
     def __init__(self):
         self.sent = []          # ("text", body) / ("doc", path) / ("photo", path)
+        self.outbound = []      # (chat_id, text): a send to another person
         self.reacts = []        # (message_id, emoji)
         self.chat_id = 1
+        self.chat_targets = []  # where each text went (None: his own chat)
 
-    async def send(self, text, reply_to=None, buttons=None):
+    async def send(self, text, reply_to=None, buttons=None, chat_id=None):
+        """The real send grew a chat target for a group reply."""
         from solus.redact import redact_literals   # mirror Telegram.send
         self.sent.append(("text", redact_literals(text)))
+        self.chat_targets.append(chat_id)
         return len(self.sent)
+
+    async def send_to(self, chat_id, text):
+        """The real send_to grew a chat id; this fake follows it."""
+        self.outbound.append((int(chat_id), text))
+        return 9000 + len(self.outbound)
+
+    async def leave_chat(self, chat_id):
+        """The real leave_chat is one API call; this fake records it."""
+        self.left = getattr(self, "left", [])
+        self.left.append(int(chat_id))
+        return True
 
     async def send_document(self, path, caption="", name=None):
         # the channel contract gained the readable filename (file-delivery,
@@ -488,7 +503,13 @@ def test_approval_flow(tmp_path):
         await app.handle({"text": "ship it", "message_id": 1})
         # wait until the approval question is out (inline buttons)
         for _ in range(400):
-            if any("Okay to run this" in b for k, b in app.tg.sent if k == "text"):
+            # the card's sentence has been built from the label since
+            # approval-flow (72eb649): "Run a background task?" for a worker
+            # command. The old "Okay to run this" phrase was a lie on cards
+            # that are not commands, so this waits on what the card must
+            # carry: the exact command, quoted.
+            if any("exact command:" in b and "git push origin main" in b
+                   for k, b in app.tg.sent if k == "text"):
                 break
             await asyncio.sleep(0.05)
         else:

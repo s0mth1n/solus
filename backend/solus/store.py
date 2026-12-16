@@ -182,6 +182,33 @@ CREATE TABLE IF NOT EXISTS seen_messages (
   ts REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS person_facts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'about',
+  text TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  ts REAL NOT NULL,
+  due REAL NOT NULL DEFAULT 0,   -- a follow-up's date; 0 = not a follow-up
+  done REAL NOT NULL DEFAULT 0   -- when it was closed; 0 = still open
+);
+
+CREATE TABLE IF NOT EXISTS held_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  text TEXT NOT NULL,
+  reply_to INTEGER,
+  kind TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS skill_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,              -- the skill's name, as it is saved
+  source TEXT NOT NULL DEFAULT 'read',  -- read | offered
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_skill_usage_name ON skill_usage(name);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
@@ -250,11 +277,75 @@ CREATE TABLE IF NOT EXISTS people (
   notes TEXT,                -- merged short notes, newest appended
   trust TEXT,                -- owner | agent | peer (who vouched for it)
   source TEXT,               -- dream | chat | import
+  last_spoke REAL,           -- last time he spoke to or about them
+  merged_into INTEGER,       -- the record this one was folded into
+  merged_at REAL,            -- when that merge happened
+  tg_chat_id INTEGER,        -- how to reach them on Telegram, when known
   created REAL NOT NULL,
   updated REAL NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_people_name
   ON people(name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS outbound (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER,
+  name TEXT NOT NULL DEFAULT '',
+  channel TEXT NOT NULL DEFAULT '',
+  address TEXT,                        -- where it went (chat id, address)
+  words TEXT NOT NULL,                 -- the exact words he approved
+  added TEXT,                          -- what Solus had to add, verbatim
+  status TEXT NOT NULL,                -- sent | denied | failed
+  error TEXT,                          -- why a failed send failed
+  card_id TEXT,
+  message_id TEXT,
+  ts REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS groups (
+  chat_id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  triggers TEXT NOT NULL DEFAULT '',   -- user ids he let trigger it
+  act_granted TEXT NOT NULL DEFAULT '',  -- user ids he let change state here
+  invited_by INTEGER,                  -- who added the bot to this group
+  invited_by_name TEXT NOT NULL DEFAULT '',
+  owner_present INTEGER NOT NULL DEFAULT 0,  -- he added it, or he spoke here
+  told_at REAL,                        -- when he was told about it
+  voice_replies INTEGER NOT NULL DEFAULT 0,  -- answer a group in voice
+  left_at REAL,                        -- when it was removed
+  first_seen REAL,                     -- the first message it saw here
+  last_seen REAL,                      -- the last one
+  created REAL NOT NULL,
+  updated REAL
+);
+
+CREATE TABLE IF NOT EXISTS group_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id INTEGER NOT NULL,
+  message_id INTEGER,
+  from_id INTEGER,
+  from_name TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_group_log_chat ON group_log(chat_id, ts);
+
+CREATE TABLE IF NOT EXISTS presence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS group_memory (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  from_id INTEGER,                     -- who said it
+  from_name TEXT NOT NULL DEFAULT '',
+  message_id INTEGER,                  -- the message it came from
+  ts REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS vault_pages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1070,6 +1161,17 @@ class Store:
         return int(row["n"] or 0)
 
     def add_message(self, session: str, role: str, content) -> None:
+        # A GROUP TURN'S LINES ARE NOT HIS PRIVATE CHAT. They are kept under
+        # that group's own session, so a private search or recall cannot
+        # quote a group back at him, and forgetting the group takes its
+        # conversation with it (solus/groups).
+        try:
+            from . import groups as _grp
+            _g = _grp.current()
+            if _g and session == "chat":     # agent.CHAT_SESSION
+                session = f"group:{int(_g['chat_id'])}"
+        except Exception:
+            pass
         g = TURN_GEN.get()
         if g is not None and g != self.session_gen:
             return                  # straggler from before /new
@@ -1597,6 +1699,50 @@ class Store:
                 out.append((r, man))
         return out
 
+    # The board's columns: which stored status lands in which column. A
+    # status in none of them is left off the board rather than filed under
+    # the nearest one.
+    BOARD_COLUMNS = (
+        ("doing", "Doing", ("running",)),
+        ("needs_you", "Needs you",
+         ("failed", "cancelled", "interrupted", "blocked")),
+        ("done", "Done", ("done",)),
+    )
+
+    def board(self, limit: int = 100) -> dict:
+        """The task rows as a board: what is running, what is waiting on
+        him, and what is finished, newest first in each column.
+
+        One card per task row, nothing invented: every field comes from the
+        row, and a task whose status is in no column is not on the board."""
+        limit = max(1, min(int(limit), 400))
+        rows = self.db.execute(
+            "SELECT id, title, status, result, files, created, finished,"
+            " delivered FROM tasks ORDER BY id DESC LIMIT ?",
+            (limit,)).fetchall()
+        columns = []
+        for key, title, states in self.BOARD_COLUMNS:
+            cards = []
+            for r in rows:
+                if str(r["status"]) not in states:
+                    continue
+                try:
+                    n_files = len(json.loads(r["files"] or "[]"))
+                except ValueError:
+                    n_files = 0
+                cards.append({"id": int(r["id"]), "title": str(r["title"]),
+                              "status": str(r["status"]),
+                              "created": float(r["created"] or 0),
+                              "finished": float(r["finished"] or 0),
+                              "files": n_files,
+                              "delivered": bool(r["delivered"]),
+                              "has_result": bool(r["result"])})
+            columns.append({"key": key, "title": title, "cards": cards,
+                            "count": len(cards)})
+        return {"columns": columns,
+                "total": sum(c["count"] for c in columns),
+                "shown": len(rows)}
+
     def task_finish(self, task_id: int, status: str, result: str,
                     files: list, result_kind: str = "result") -> None:
         """Finish a task. `result_kind` says what the result text is: the
@@ -1800,6 +1946,22 @@ class Store:
         """Check-then-insert is one critical section: under load the chat
         extractor, the remember tool and a worker wrote the same fact in
         parallel and each saw no duplicate (dogfood K3 under a long chat)."""
+        # A GROUP TURN NEVER WRITES HIS PRIVATE MEMORY. Every path that
+        # stores a fact comes through here, so this is the one place that has
+        # to hold: what is learned in a group is kept for that group
+        # (solus/groups) and nothing else. Returns 0 so callers read it as
+        # "not stored privately" rather than as a failure.
+        try:
+            from . import groups as _grp
+            _g = _grp.current()
+            if _g:
+                # nothing is stored here: the note itself was written by
+                # the remember tool, and what reaches this point in a group
+                # turn is a derived line (a date claim, a rewrite) - exactly
+                # the copy this row keeps out of both memories
+                return 0
+        except Exception:
+            pass
         log = kw.pop("log_action", True)
         with getattr(self.db, "_lock", threading.RLock()):
             before = self.db.execute(
@@ -4291,6 +4453,66 @@ class Store:
         r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
         return r[0] if r else default
 
+    def held_add(self, text: str, reply_to=None, kind: str = "") -> int:
+        """Hold a message for the start of his day (quiet hours)."""
+        cur = self.db.execute(
+            "INSERT INTO held_messages(ts, text, reply_to, kind)"
+            " VALUES (?,?,?,?)", (time.time(), text, reply_to, kind or ""))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def held_all(self) -> list:
+        """Everything held, oldest first: the order he would have got it."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT id, ts, text, reply_to, kind FROM held_messages"
+            " ORDER BY id").fetchall()]
+
+    def held_drop(self, ids) -> None:
+        ids = [int(i) for i in (ids or ())]
+        if not ids:
+            return
+        self.db.execute(
+            "DELETE FROM held_messages WHERE id IN (%s)"
+            % ",".join("?" * len(ids)), ids)
+        self.db.commit()
+
+    # ---- skills: one row per run, so a skill's use is durable ----
+
+    def skill_used(self, name: str, source: str = "read",
+                   ts: float | None = None) -> int:
+        """One use of a skill. The curator's meta file counts uses too, but a
+        file rewrite loses them and nothing else can query them; this row is
+        the record that survives."""
+        name = " ".join(str(name or "").split())[:80]
+        if not name:
+            return 0
+        cur = self.db.execute(
+            "INSERT INTO skill_usage(name, source, ts) VALUES (?,?,?)",
+            (name, str(source or "read")[:20], ts or time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def skill_usage_rows(self, name: str = "", limit: int = 50) -> list:
+        """Newest first: every use, or the uses of one skill."""
+        limit = max(1, min(int(limit), 500))
+        if name:
+            rows = self.db.execute(
+                "SELECT id, name, source, ts FROM skill_usage WHERE name=?"
+                " ORDER BY id DESC LIMIT ?", (str(name), limit)).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT id, name, source, ts FROM skill_usage"
+                " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def skill_usage_summary(self, limit: int = 20) -> list:
+        """Which skills actually get used, most used first."""
+        rows = self.db.execute(
+            "SELECT name, COUNT(*) AS uses, MAX(ts) AS last_used"
+            " FROM skill_usage GROUP BY name ORDER BY uses DESC, last_used DESC"
+            " LIMIT ?", (max(1, min(int(limit), 200)),)).fetchall()
+        return [dict(r) for r in rows]
+
     def kv_set(self, k: str, v: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)", (k, v))
         self.db.commit()
@@ -4836,6 +5058,226 @@ class Store:
                             (str(aid),)).fetchone()
         return dict(r) if r else None
 
+    def outbound_add(self, person_id: int, name: str, channel: str,
+                     address: str, words: str, added: str, status: str,
+                     error: str = "", card_id: str = "",
+                     message_id: str = "") -> int:
+        """One attempt at reaching another person, whatever came of it."""
+        cur = self.db.execute(
+            "INSERT INTO outbound(person_id, name, channel, address, words,"
+            " added, status, error, card_id, message_id, ts)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (int(person_id or 0), str(name or ""), str(channel or ""),
+             str(address or ""), str(words or ""), str(added or ""),
+             str(status or ""), str(error or ""), str(card_id or ""),
+             str(message_id or ""), time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def outbound_last(self, person_id: int):
+        r = self.db.execute(
+            "SELECT * FROM outbound WHERE person_id = ?"
+            " ORDER BY ts DESC LIMIT 1", (int(person_id or 0),)).fetchone()
+        return dict(r) if r else None
+
+    def outbound_for(self, person_id: int, limit: int = 20) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM outbound WHERE person_id = ? ORDER BY ts DESC"
+            " LIMIT ?", (int(person_id or 0), int(limit))).fetchall()]
+
+    def group_get(self, chat_id: int):
+        r = self.db.execute("SELECT * FROM groups WHERE chat_id = ?",
+                            (int(chat_id),)).fetchone()
+        return dict(r) if r else None
+
+    def group_invited(self, chat_id: int, by_id=None, by_name: str = "",
+                      owner_present: bool = False) -> None:
+        """The bot was added to a group: who added it, and whether that was
+        him (which is the only proof it has that he is in it)."""
+        self.db.execute(
+            "UPDATE groups SET invited_by = ?, invited_by_name = ?,"
+            " owner_present = MAX(owner_present, ?), updated = ?"
+            " WHERE chat_id = ?",
+            (int(by_id or 0), str(by_name or ""), 1 if owner_present else 0,
+             time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_owner_here(self, chat_id: int) -> None:
+        """He spoke here: the group is his, whatever it was before."""
+        self.db.execute(
+            "UPDATE groups SET owner_present = 1, updated = ?"
+            " WHERE chat_id = ?", (time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_set_voice(self, chat_id: int, on: bool) -> None:
+        self.db.execute(
+            "UPDATE groups SET voice_replies = ?, updated = ?"
+            " WHERE chat_id = ?", (1 if on else 0, time.time(),
+                                   int(chat_id)))
+        self.db.commit()
+
+    def group_mark_left(self, chat_id: int) -> None:
+        self.db.execute(
+            "UPDATE groups SET left_at = ?, enabled = 0, updated = ?"
+            " WHERE chat_id = ?", (time.time(), time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_told(self, chat_id: int) -> None:
+        self.db.execute("UPDATE groups SET told_at = ? WHERE chat_id = ?",
+                        (time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_set_act(self, chat_id: int, granted: str) -> None:
+        """The named list of members he has allowed to change state here."""
+        self.db.execute(
+            "UPDATE groups SET act_granted = ?, updated = ? WHERE chat_id = ?",
+            (str(granted or ""), time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_upsert(self, chat_id: int, title: str | None = None,
+                     enabled=None, triggers: str | None = None) -> None:
+        now = time.time()
+        row = self.group_get(int(chat_id))
+        if row is None:
+            self.db.execute(
+                "INSERT INTO groups(chat_id, title, enabled, triggers,"
+                " created, updated) VALUES(?,?,?,?,?,?)",
+                (int(chat_id), str(title or ""),
+                 1 if enabled else 0, str(triggers or ""), now, now))
+        else:
+            self.db.execute(
+                "UPDATE groups SET title = ?, enabled = ?, triggers = ?,"
+                " updated = ? WHERE chat_id = ?",
+                (str(title if title is not None else row["title"]),
+                 1 if (enabled if enabled is not None
+                       else row["enabled"]) else 0,
+                 str(triggers if triggers is not None else row["triggers"]),
+                 now, int(chat_id)))
+        self.db.commit()
+
+    def groups_all(self) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM groups ORDER BY title, chat_id").fetchall()]
+
+    def group_log_add(self, chat_id: int, message_id, from_id, from_name: str,
+                      text: str, ts: float | None = None) -> int:
+        """One message it was present for, so "what did I miss" is a record
+        and not a guess."""
+        now = float(ts or time.time())
+        cid = int(chat_id)
+        if self.group_get(cid) is None:
+            self.group_upsert(cid, enabled=False)
+        cur = self.db.execute(
+            "INSERT INTO group_log(chat_id, message_id, from_id, from_name,"
+            " text, ts) VALUES(?,?,?,?,?,?)",
+            (cid, int(message_id or 0), int(from_id or 0),
+             str(from_name or ""), str(text or ""), now))
+        row = self.group_get(cid) or {}
+        self.db.execute(
+            "UPDATE groups SET first_seen = ?, last_seen = ?, updated = ?"
+            " WHERE chat_id = ?",
+            (min(float(row.get("first_seen") or now), now), now, now, cid))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def group_log_since(self, chat_id: int, since: float = 0.0,
+                        until: float | None = None) -> list:
+        end = float(until or time.time() + 1)
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM group_log WHERE chat_id = ? AND ts >= ?"
+            " AND ts <= ? ORDER BY ts, id",
+            (int(chat_id), float(since or 0), end)).fetchall()]
+
+    def presence_add(self, ts: float | None = None) -> None:
+        self.db.execute("INSERT INTO presence(ts) VALUES(?)",
+                        (float(ts or time.time()),))
+        # a week of heartbeats is plenty to name a gap inside any window
+        self.db.execute("DELETE FROM presence WHERE ts < ?",
+                        (time.time() - 7 * 86400,))
+        self.db.commit()
+
+    def presence_between(self, since: float, until: float | None = None,
+                         limit: int = 5000) -> list:
+        end = float(until or time.time() + 1)
+        return [float(r["ts"]) for r in self.db.execute(
+            "SELECT ts FROM presence WHERE ts >= ? AND ts <= ?"
+            " ORDER BY ts LIMIT ?",
+            (float(since or 0), end, int(limit))).fetchall()]
+
+    def group_memory_add(self, chat_id: int, text: str, source: str = "",
+                         from_id=None, from_name: str = "",
+                         message_id=None, ts: float | None = None) -> int:
+        cur = self.db.execute(
+            "INSERT INTO group_memory(chat_id, text, source, from_id,"
+            " from_name, message_id, ts) VALUES(?,?,?,?,?,?,?)",
+            (int(chat_id), str(text or ""), str(source or ""),
+             int(from_id or 0), str(from_name or ""),
+             int(message_id or 0), float(ts or time.time())))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def group_memory_all(self, chat_id: int) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM group_memory WHERE chat_id = ? ORDER BY ts DESC",
+            (int(chat_id),)).fetchall()]
+
+    def group_memory_get(self, entry_id: int):
+        r = self.db.execute("SELECT * FROM group_memory WHERE id = ?",
+                            (int(entry_id),)).fetchone()
+        return dict(r) if r else None
+
+    def group_memory_delete(self, entry_id: int) -> int:
+        cur = self.db.execute("DELETE FROM group_memory WHERE id = ?",
+                              (int(entry_id),))
+        self.db.commit()
+        return int(cur.rowcount or 0)
+
+    def group_forget_all(self, chat_id: int) -> dict:
+        """Everything kept from one group: its notes and the log behind
+        them, so nothing is rebuilt from what is left."""
+        mem = self.db.execute(
+            "DELETE FROM group_memory WHERE chat_id = ?", (int(chat_id),))
+        log = self.db.execute(
+            "DELETE FROM group_log WHERE chat_id = ?", (int(chat_id),))
+        hist = self.db.execute(
+            "DELETE FROM messages WHERE session = ?",
+            (f"group:{int(chat_id)}",))
+        self.db.execute(
+            "UPDATE groups SET first_seen = NULL, last_seen = NULL"
+            " WHERE chat_id = ?", (int(chat_id),))
+        self.db.commit()
+        return {"memory": int(mem.rowcount or 0),
+                "log": int(log.rowcount or 0),
+                "chat": int(hist.rowcount or 0)}
+
+    def group_log_delete_text(self, chat_id: int, text: str,
+                              message_id=None) -> int:
+        if message_id:
+            cur = self.db.execute(
+                "DELETE FROM group_log WHERE chat_id = ? AND message_id = ?",
+                (int(chat_id), int(message_id)))
+        else:
+            cur = self.db.execute(
+                "DELETE FROM group_log WHERE chat_id = ? AND text LIKE ?",
+                (int(chat_id), f"%{text}%"))
+        self.db.commit()
+        return int(cur.rowcount or 0)
+
+    def group_memory_search(self, chat_id: int, query: str = "",
+                            limit: int = 5) -> list:
+        q = str(query or "").strip()
+        if q:
+            rows = self.db.execute(
+                "SELECT * FROM group_memory WHERE chat_id = ? AND text LIKE ?"
+                " ORDER BY ts DESC LIMIT ?",
+                (int(chat_id), f"%{q}%", int(limit))).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM group_memory WHERE chat_id = ?"
+                " ORDER BY ts DESC LIMIT ?", (int(chat_id),
+                                              int(limit))).fetchall()
+        return [dict(r) for r in rows]
+
     def approval_pending(self) -> list:
         rows = self.db.execute(
             "SELECT * FROM approvals WHERE status='pending' ORDER BY id"
@@ -5084,6 +5526,62 @@ class Store:
             "SELECT id, text, due FROM reminders WHERE fired=0 "
             "ORDER BY due LIMIT ?", (limit,),
         ).fetchall()
+
+    # ---- people: when he last spoke to them, and what has come due ----
+
+    def _people_chain(self, person_id: int) -> list:
+        """This record, everything merged into it, and everything it was
+        merged into: a merge runs either way, so both are the same person."""
+        out, frontier, seen = [], [int(person_id)], set()
+        for _ in range(8):
+            step = [p for p in frontier if p not in seen]
+            if not step:
+                break
+            marks = ",".join("?" for _ in step)
+            rows = self.db.execute(
+                f"SELECT id, last_spoke, merged_into FROM people"
+                f" WHERE id IN ({marks}) OR merged_into IN ({marks})",
+                tuple(step) + tuple(step)).fetchall()
+            nxt = []
+            for r in rows:
+                pid = int(r["id"])
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                out.append(dict(r))
+                nxt.append(pid)
+                if r["merged_into"]:
+                    nxt.append(int(r["merged_into"]))
+            frontier = nxt
+        return out
+
+    def last_contact(self, person_id: int) -> float:
+        """When he last had contact with this person: the newest clock on the
+        record or on anything merged into it. 0.0 when nothing is recorded.
+
+        A merge folds two names into one person; the folded record keeps its
+        own clock, so the answer is the newest of them, not the keeper's."""
+        best = 0.0
+        for r in self._people_chain(person_id):
+            best = max(best, float(r.get("last_spoke") or 0))
+        return best
+
+    def person_due(self, now: float, limit: int = 50) -> list:
+        """Person follow-ups whose day has come, oldest first, each with the
+        last time he was in contact with them. A closed one is not due."""
+        rows = self.db.execute(
+            "SELECT id, person_id, text, source, due FROM person_facts"
+            " WHERE due > 0 AND done = 0 AND due <= ?"
+            " ORDER BY due LIMIT ?", (float(now), int(limit))).fetchall()
+        out = []
+        for r in rows:
+            pid = int(r["person_id"])
+            out.append({"id": int(r["id"]), "person_id": pid,
+                        "text": str(r["text"] or ""),
+                        "source": str(r["source"] or ""),
+                        "due": float(r["due"] or 0),
+                        "last_contact": self.last_contact(pid)})
+        return out
 
     def reminders_due(self, now: float) -> list:
         """Unfired reminders whose time has come. After a failed send the

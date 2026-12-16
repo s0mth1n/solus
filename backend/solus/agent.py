@@ -329,8 +329,25 @@ class ApprovalSuperseded(Exception):
     turn re-issues the request."""
 
 
+# a typed answer to a card: the word, and which card when he names one
+_CARD_YES = frozenset({"yes", "yeah", "yep", "ok", "okay", "sure", "go ahead",
+                       "do it", "haan", "ha", "proceed", "approve"})
+_CARD_ANSWER = re.compile(
+    r"(?i)^(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|ha|proceed|approve|"
+    r"no|nope|don'?t|do not|stop|nahi|na|deny)(?:\s+(\d{1,2}))?\s*[.!]*$")
+
+
 class ApprovalTooLong(Exception):
     """The command is too long to show in one approval message."""
+
+
+class ApprovalIncomplete(Exception):
+    """A card that cannot name its amount or its object is not sent: an
+    approval he cannot judge is worse than no approval."""
+
+    def __init__(self, missing: str):
+        super().__init__(missing)
+        self.missing = missing
 
 
 def is_risky_shell(command: str) -> bool:
@@ -687,6 +704,7 @@ class Solus:
             pass
         self._acted: set = set()     # messages that got a reply or reaction
         self._voice_in: set = set()  # message ids that arrived as voice notes
+        self._voice_done: set = set()  # ids whose spoken reply went out
         self._asr_reason: str | None = None   # why the last transcript was empty
         self._voice_seconds: int = 0          # length of the note being read
         self._voice_mime: str = ""            # its mime type, for the upload
@@ -850,6 +868,14 @@ class Solus:
             _rollup.note(self.store, event, fields)
         except Exception:
             pass    # the rollup is a convenience, never a turn blocker
+        try:
+            # the same redacted fields, as an OTLP span, when he has pointed
+            # Solus at a collector (solus/telemetry.py). Off by default, and
+            # a collector that is down never reaches this turn.
+            from . import telemetry as _tel
+            _tel.note(self.cfg, event, safe, time.time())
+        except Exception:
+            pass    # a trace never breaks what it traces
 
     # ---------- main loops ----------
 
@@ -985,6 +1011,7 @@ class Solus:
                 "loop_heartbeat": self._loop_heartbeat_loop,
                 "turn_reaper": self._turn_reaper_loop,
                 "silence": self._silence_loop,
+                "approval": self._approval_loop,
                 "heartbeat": self._heartbeat_loop,
                 "selfmon": self._selfmon_loop,
                 "budget": self._budget_loop}
@@ -4095,6 +4122,15 @@ class Solus:
         while not self._stopping:
             self._beat("watch")
             if not self.paused:
+                try:
+                    await self._flush_held()
+                except Exception as e:      # noqa: BLE001
+                    self.trace("quiet_flush_failed", err=str(e)[:120])
+                try:
+                    if self._brief_due():
+                        await self._send_brief()
+                except Exception as e:      # noqa: BLE001
+                    self.trace("brief_failed", err=str(e)[:120])
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
             await asyncio.sleep(20)
@@ -4383,9 +4419,9 @@ class Solus:
                 next_due=now + every)
             self.store.watch_fired(w["id"], now)
             ev = str(verdict.get("evidence") or "")[:160]
-            await self._say(
+            await self._autonomous_say(
                 f"Watch fired: {w['pattern']} "
-                f"({w['url']})" + (f". {ev}" if ev else ""))
+                f"({w['url']})" + (f". {ev}" if ev else ""), kind="watch")
             return
         self.store.watch_update(w["id"], state=f"{1 if met else 0}|{value}",
                                 next_due=now + every)
@@ -4627,6 +4663,89 @@ class Solus:
         return datetime.fromtimestamp(ts if ts is not None else time.time(),
                                       tz).astimezone(tz) if tz else \
             datetime.fromtimestamp(ts if ts is not None else time.time())
+
+    def _brief_due(self, now: float | None = None) -> bool:
+        """Is the daily brief due now? Once a day, past its hour, never
+        inside quiet hours, and off when he switched it off."""
+        try:
+            from . import brief as _brief
+            if not getattr(self.cfg, "brief_enabled", True):
+                return False
+            if str(self.store.kv_get("brief_on", "1")) == "0":
+                return False
+            hour, minute = _brief.when(self.cfg)
+            from . import quiet as _quiet
+            win = _quiet.window(self.cfg)
+            if _quiet.in_window(hour, win):
+                # a brief that would land in his night waits for morning
+                hour, minute = (win or (hour, 0))[1], 0
+            lt = self._local_now(now)
+            if (lt.hour, lt.minute) < (hour, minute):
+                return False
+            return str(self.store.kv_get("brief_last", "")) != lt.strftime(
+                "%Y-%m-%d")
+        except Exception:
+            return False
+
+    async def _send_brief(self, now: float | None = None) -> bool:
+        """Send the brief once, or nothing at all when there is nothing in it."""
+        from . import brief as _brief
+        lt = self._local_now(now)
+        self.store.kv_set("brief_last", lt.strftime("%Y-%m-%d"))
+        text = _brief.build(self, now)
+        if not text:
+            self.trace("brief_empty")
+            return False        # nothing to say: say nothing
+        await self._say(text)
+        self.trace("brief_sent", chars=len(text))
+        return True
+
+    async def _autonomous_say(self, text: str, reply_to=None,
+                             kind: str = "") -> None:
+        """A message Solus starts, sent now or held for the start of his day.
+
+        Quiet hours exist because a 3am ping about a changed page is the
+        first thing that makes an agent tiring. solus/quiet.py owns the rule:
+        a reminder he set for a time is never held, an urgent message is
+        never held (and says why it did not wait), everything else is held
+        and batched.
+        """
+        from . import quiet as _quiet
+        win = _quiet.window(self.cfg)
+        hour = _quiet.local_hour(self)
+        verdict = _quiet.hold(text, kind, hour, win)
+        if verdict == "send":
+            if _quiet.in_window(hour, win) \
+                    and (kind or "").lower() not in _quiet.NEVER_HELD:
+                text = f"{text}\n{_quiet.why_now(text, kind)}"
+            await self._say(text, reply_to=reply_to)
+            return
+        self.store.held_add(text, reply_to=reply_to, kind=kind)
+        self.trace("quiet_held", kind=kind, chars=len(text or ""), hour=hour)
+
+    async def _flush_held(self) -> bool:
+        """Send what was held overnight, once, in order, at the start of day."""
+        from . import quiet as _quiet
+        held = self.store.held_all()
+        if not held:
+            return False
+        win = _quiet.window(self.cfg)
+        if _quiet.in_window(_quiet.local_hour(self), win):
+            return False            # still his night: nothing to do yet
+        line = _quiet.morning_line(held)
+        # one thread where they all share it, so a held answer still answers
+        threads = {h.get("reply_to") for h in held}
+        reply_to = threads.pop() if len(threads) == 1 else None
+        await self._say(line, reply_to=reply_to)
+        # only after the send: a failed send leaves them held, never dropped
+        self.store.held_drop([h["id"] for h in held])
+        # the count is kept for the morning brief: one line, only when it is
+        # non-zero, so a quiet night is not announced as an event
+        self.store.kv_set("quiet_flush", json.dumps({
+            "n": len(held), "at": self._local_now().strftime("%H:%M"),
+            "date": self._local_now().strftime("%Y-%m-%d")}))
+        self.trace("quiet_flushed", n=len(held), reply_to=reply_to)
+        return True
 
     def _in_quiet_hours(self) -> bool:
         h = self._local_now().hour
@@ -6207,7 +6326,19 @@ class Solus:
             except Exception:
                 pass
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            _mid = await self._say(line, reply_to=origin)
+            # reply in the way he spoke: a result for a voice note is spoken
+            # when it lands, once, with the text beside it only when the words
+            # carry a link, a number or a file
+            _failed = bool(res.get("failed") or res.get("error")
+                           or str(res.get("status") or "") in
+                           ("failed", "error"))
+            if not await self._speak_reply(line, origin, files=files):
+                await self._autonomous_say(
+                    line, reply_to=origin,
+                    kind="failure" if _failed else "task")
+                _mid = None
+            else:
+                _mid = None
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
             try:
@@ -10085,6 +10216,15 @@ class Solus:
                 turn_text.pop(i, None)
             getattr(self, "_queued_turns", {}).pop(
                 item.get("message_id"), None)
+            # THE GROUP LANE ENDS WITH THE TURN. Without this the group id
+            # rides the task that handled it into whatever runs next there,
+            # and a private answer could read a group's notes (or write into
+            # them) with nothing on screen to show why.
+            try:
+                from . import groups as _grp
+                _grp.CURRENT.set(None)
+            except Exception:
+                pass
 
     def _mark(self, item: dict, why: str) -> None:
         """Name the front-door path a message took.  Every inbound message
@@ -10135,6 +10275,36 @@ class Solus:
         self.trace("inbound", text=("[setup]" if _in_setup else t[:60]),
                    cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"))
+        # A GROUP IS A DIFFERENT ROOM (solus/groups). Off until he enables it,
+        # answered only when addressed, one refusal line to a stranger, and a
+        # silent return writes nothing at all: no row, no memory, no task.
+        if item.get("chat_type") in ("group", "supergroup") \
+                and not item.get("callback_id") and not item.get("event"):
+            from . import groups as _grp
+            _gate = _grp.gate(
+                self.store, item.get("chat_id"),
+                title=item.get("chat_title") or "",
+                sender_id=item.get("from_id"),
+                owner_id=getattr(getattr(self, "tg", None), "owner_id", None),
+                text=t, mentioned=bool(item.get("mentioned")),
+                reply_to_bot=bool(item.get("reply_to_bot")))
+            if _gate.get("mode") == "refuse":
+                self.trace("group_stranger_refused", chat=item.get("chat_id"))
+                try:
+                    await self.tg.send(_gate.get("line") or "",
+                                       chat_id=item.get("chat_id"))
+                except Exception as e:      # noqa: BLE001
+                    self.trace("group_refusal_failed", err=str(e)[:120])
+                return
+            if _gate.get("mode") != "answer":
+                self.trace("group_silent", chat=item.get("chat_id"),
+                           mode=_gate.get("mode"))
+                return
+            _grp.set_current(item.get("chat_id"), bool(_gate.get("owner")),
+                             from_id=item.get("from_id"),
+                             from_name=item.get("from_name") or "")
+            t = _grp.strip_address(t)
+            item["text"] = t
         # first run: the box is not set up yet, so every message is an
         # answer to the next setup question (solus/firstrun.py)
         if t and not item.get("callback_id"):
@@ -10354,7 +10524,79 @@ class Solus:
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
+    async def _left_group(self, item: dict) -> None:
+        """It was removed from a group: offer to forget what was kept, once.
+
+        A yes forgets the notes and the log behind them; a no does nothing at
+        all and is remembered, so he is never asked about that group again.
+        """
+        from . import groups as _grp
+        try:
+            cid = int(item.get("chat_id") or 0)
+        except (TypeError, ValueError):
+            return
+        if not cid:
+            return
+        key = f"group_forget_asked:{cid}"
+        if self.store.kv_get(key):
+            return                      # asked once, answered once
+        offer = _grp.leave_offer(self.store, cid)
+        if not offer.get("count"):
+            return                      # nothing was kept: nothing to offer
+        self.store.kv_set(key, "1")
+        title = offer.get("title") or "that group"
+        n = int(offer["count"])
+        try:
+            ok = await self._ask_approval(
+                self._new_request_id(), f"forget {n} note(s) from {title}", "",
+                kind="question", label=f"forget {title}",
+                wants=(f"Forget the {n} thing(s) I kept from {title}?"),
+                park_front=True)
+        except Exception as e:          # noqa: BLE001 - never lose the turn
+            self.trace("group_forget_offer_failed", err=str(e)[:120])
+            return
+        if not ok:
+            self.trace("group_forget_declined", chat=cid)
+            return
+        got = _grp.forget_group(self.store, cid)
+        self.trace("group_forgot", chat=cid, notes=got.get("memory"),
+                   log=got.get("log"))
+        await self._say(f"Forgotten: {got.get('memory', 0)} note(s) and "
+                        f"{got.get('log', 0)} line(s) from {title}.")
+
+    async def _joined_group(self, item: dict) -> None:
+        """It was added to a group: say so once, if it is not his.
+
+        Nothing is done there for anyone until he enables it, and a group he
+        is not in is not even that: it stays silent and keeps nothing.
+        """
+        from . import groups as _grp
+        try:
+            cid = int(item.get("chat_id") or 0)
+        except (TypeError, ValueError):
+            return
+        if not cid:
+            return
+        owner_id = getattr(getattr(self, "tg", None), "owner_id", None)
+        by = item.get("from_id")
+        note = _grp.note_invite(
+            self.store, cid, title=item.get("chat_title") or "",
+            by_id=by, by_name=item.get("from_name") or "",
+            owner_added=(owner_id is not None and by == owner_id))
+        self.trace("group_joined", chat=cid,
+                   his=bool((self.store.group_get(cid) or {})
+                            .get("owner_present")),
+                   told=bool(note.get("tell")))
+        if note.get("tell"):
+            await self._say(note["tell"], owner_only=True)
+
     async def _handle_inner(self, item: dict) -> None:
+        if item.get("event") == "joined_group":
+            await self._joined_group(item)
+            return
+        if item.get("event") == "left_group":
+            await self._left_group(item)
+            return
         if item.get("callback_id"):
             self._mark(item, "callback")
             await self._callback(item)
@@ -10405,6 +10647,11 @@ class Solus:
                 and await self._plain_command(text, item):
             self._mark(item, "plain_command")
             return
+        if not item.get("edited") and text \
+                and await self._typed_approval(text, item):
+            return
+        if not item.get("edited") and text:
+            self._record_people(text, item)
         if not item.get("edited") and text:
             group = reacts.classify(text)
             if group is not None and reacts.is_thanks_only(text):
@@ -12229,38 +12476,85 @@ class Solus:
             await self._say(_asr.plain(self._asr_reason or "empty"))
             return
         self._voice_in.add(item["message_id"])
+        try:
+            from . import tts as _tts
+            self._voice_lang = _tts.detect_language(text)
+            self._voice_want = _tts.asks_for(text)
+        except Exception:
+            self._voice_lang, self._voice_want = "", {}
         await self._front_turn(text, reply_to=item["message_id"])
 
-    async def _speak_reply(self, reply: str, reply_to) -> bool:
-        """Survey 8: a voice note in gets a voice note out. True when the
-        whole reply went out (voice with the words as caption, or a spoken
-        one-liner followed by the full text); False means send the text as
-        usual, including on any TTS failure."""
+    async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
+        """Reply in the way he spoke. True when the voice note carried the
+        reply (alone, or with the words beside it because they carry a link,
+        a number or a file); False means send the text as usual, including on
+        any failure of the voice path - he is never left with nothing.
+
+        Spoken whole, never a gist: the note he listens to has to say what
+        the text would have said.
+        """
         try:
+            # A GROUP GETS TEXT UNLESS THE GROUP'S OWN SETTING SAYS VOICE.
+            # Speaking into a room of friends is not the same as answering
+            # him in kind (solus/group-voice).
+            try:
+                from . import groups as _grp
+                _g = _grp.current()
+                if _g and not _grp.voice_replies(
+                        self.store.group_get(int(_g["chat_id"])) or {}):
+                    return False
+            except Exception:
+                pass
             if not reply_to or reply_to < 0 \
                     or not hasattr(self.tg, "send_voice"):
                 return False
+            if reply_to in getattr(self, "_voice_done", set()):
+                return False        # already spoken for this message, once
             if getattr(self, "_voice_turn", None) == reply_to:
-                return False    # the speak tool already sent the note
+                return False        # the speak tool already sent the note
             mode = self.store.kv_get("voice_out")
-            how = _tts.policy(mode, reply_to in self._voice_in, reply)
+            how = _tts.policy(mode, reply_to in self._voice_in, reply,
+                              has_file=bool(files))
             if how == "text":
                 return False
-            spoken = reply.strip() if how == "voice" else _tts.one_liner(reply)
-            got = await _tts.synthesize(spoken, self.cfg, trace=self.trace)
+            # the language he used, not a setting: a Hinglish note is answered
+            # by a voice that can say it, and an English one still gets the
+            # English voice
+            lang = (getattr(self, "_voice_lang", "")
+                    if reply_to in self._voice_in else "")
+            lang = lang or _tts.detect_language(reply)
+            want = getattr(self, "_voice_want", {}) or {}
+            plan = _tts.voice_plan(self.cfg, lang, want)
+            if "why" in plan:
+                # never a wrong-accented read-out and never silence: say why
+                # it is text, then the caller sends the words
+                self.trace("tts_no_voice", language=lang)
+                await self._say(plan["why"])
+                return False
+            parts = _tts.chunks(reply.strip(), _tts.SPOKEN_MAX)
+            spoken = parts[0] if parts else reply.strip()
+            got = await _tts.synthesize(spoken, self.cfg, trace=self.trace,
+                                        voice=plan.get("voice") or "",
+                                        language=lang, want=want)
             if not got:
                 return False
             audio, ext = got
-            first = reply.strip().split("\n", 1)[0]
-            ok = await self._say_voice(
-                audio, ext, caption=first if how == "voice+text" else
-                reply.strip(), reply_to=reply_to)
+            # the note carries no words: "voice" means spoken, not spoken
+            # plus written (tts.policy decides when a listener would lose
+            # something, and only then does the text go beside it). The
+            # send still leaves through _say_voice, so the outgoing guards
+            # see it like every other message.
+            ok = await self._say_voice(audio, ext, caption="",
+                                      reply_to=reply_to)
             if not ok:
                 self.trace("tts_send_failed")
                 return False
+            self._voice_done.add(reply_to)
             if how == "voice+text":
+                # a link, a number or a file: the words go beside the note
                 await self._say(reply, reply_to=None)
-            self.trace("voice_reply", mode=how, chars=len(reply))
+            self.trace("voice_reply", mode=how, language=lang,
+                       chars=len(spoken))
             return True
         except Exception as e:
             self.trace("tts_failed", error=f"{type(e).__name__}: {e}"[:160])
@@ -12283,6 +12577,18 @@ class Solus:
 
     async def _callback(self, item: dict) -> None:
         data = item.get("data", "")
+        if item.get("chat_type") in ("group", "supergroup"):
+            owner = getattr(getattr(self, "tg", None), "owner_id", None)
+            if item.get("from_id") != owner:
+                try:
+                    await self.tg.answer_callback(
+                        item["callback_id"],
+                        "Only my owner can answer this card.")
+                except Exception:
+                    pass
+                self.trace("group_card_refused",
+                           chat=item.get("chat_id"))
+                return
         m = re.match(r"^(ap|deny):(\d+)(:always)?$", data)
         if not m:
             await self.tg.answer_callback(item["callback_id"])
@@ -12296,6 +12602,14 @@ class Solus:
             if item.get("message_id"):
                 await self.tg.edit_message(item["message_id"],
                                            "No longer waiting for an answer.")
+            return
+        exp = self._approval_expired(pend)
+        if exp:
+            # the window is over: the card says so and nothing happens
+            await self.tg.answer_callback(item["callback_id"], "Card expired")
+            if item.get("message_id"):
+                await self.tg.edit_message(item["message_id"], exp)
+            self._approval_close(tid)
             return
         if pend.get("answered"):
             await self.tg.answer_callback(item["callback_id"],
@@ -12558,6 +12872,29 @@ class Solus:
                     lines.append(line)
                 await self._say("\n".join(lines))
             return True
+        if cmd == "/brief":
+            parts = text.split()
+            arg = parts[1].lower() if len(parts) > 1 else ""
+            if arg in ("off", "on"):
+                self.store.kv_set("brief_on", "0" if arg == "off" else "1")
+                self.store.kv_set("brief_last", "")
+                await self._say(f"Daily brief: {arg}.")
+                return True
+            if re.match(r"^\d{1,2}(:\d{2})?$", arg or ""):
+                hh, _, mm = arg.partition(":")
+                hour = int(hh)
+                minute = int(mm or 0)
+                if 0 <= hour <= 23 and 0 <= minute <= 59:
+                    self.cfg.brief_hour, self.cfg.brief_minute = hour, minute
+                    self.store.kv_set("brief_at", f"{hour:02d}:{minute:02d}")
+                    self.store.kv_set("brief_last", "")
+                    await self._say(f"Daily brief at {hour:02d}:{minute:02d}.")
+                    return True
+            on = str(self.store.kv_get("brief_on", "1")) != "0"
+            hour, minute = self.cfg.brief_hour, self.cfg.brief_minute
+            await self._say(f"Daily brief: {'on' if on else 'off'} at "
+                            f"{hour:02d}:{minute:02d}. /brief on|off|7:30")
+            return True
         if cmd == "/voice":
             parts = text.split()
             arg = parts[1].lower() if len(parts) > 1 else ""
@@ -12798,17 +13135,259 @@ class Solus:
                                         label="Request",
                                         park_front=park_front)
 
+    def _record_people(self, text: str, item: dict) -> None:
+        """Keep the people record current from his own words.
+
+        A promise he makes in passing goes against the person he named, and a
+        person he already knows who is mentioned again moves their last-spoke
+        clock. Nobody he did not name is created, and nothing is inferred from
+        a page, a report or a memory line.
+        """
+        try:
+            from . import people as _ppl
+            from . import groups as _grp
+            if _grp.current():
+                # WHAT A PERSON SAYS IN A GROUP IS NOT A PROFILE. Nothing a
+                # member says there becomes a fact about them in his private
+                # people record, so nothing follows them into another group
+                # or into an answer he gets alone (solus/group-isolation).
+                self.trace("people_skipped_in_group",
+                           chat=(_grp.current() or {}).get("chat_id"))
+                return
+            now = time.time()
+            for name, words in _ppl.promises_in(text):
+                pid = _ppl.record_promise(self.store, words, name, said_at=now)
+                if pid:
+                    try:
+                        self.store.commitment_add(
+                            words, None, item.get("message_id"), origin="chat")
+                    except Exception:
+                        pass
+                    self.trace("person_promise", person=name, chars=len(words))
+            for name, said in _ppl.mentions_in(text):
+                pid = _ppl.ensure(self.store, name)
+                if pid:
+                    _ppl.touch(self.store, pid, now)
+                    _ppl.add_fact(self.store, pid, "discussed", said,
+                                  source="his message", ts=now)
+            low = (text or "").lower()
+            for row in self.store.db.execute(
+                    "SELECT id, name FROM people").fetchall():
+                if str(row["name"]).lower() in low:
+                    _ppl.touch(self.store, int(row["id"]), now)
+        except Exception as e:      # noqa: BLE001 - never cost him the turn
+            self.trace("people_record_failed",
+                       err=f"{type(e).__name__}: {e}"[:120])
+
+    async def _typed_approval(self, text: str, item: dict) -> bool:
+        """Answer a card by typing, not only by tapping.
+
+        "yes", "go ahead", "no", "don't" in the thread a card was raised in
+        answers that card, once, through the same record a tap makes. With no
+        card open it says so instead of guessing; with two open it asks which
+        one rather than picking.
+        """
+        m = _CARD_ANSWER.match(" ".join((text or "").split()))
+        if not m:
+            return False
+        # A MEMBER'S "yes" IN A GROUP IS CONVERSATION. Without this, anyone
+        # in a group could answer his waiting card by typing, and the card's
+        # own text would leak to them on the way (solus/group-authority).
+        try:
+            from . import groups as _grp
+            _g = _grp.current()
+        except Exception:
+            _g = None
+        if _g and not _g.get("owner"):
+            return False
+        verdict = m.group(1).lower() in _CARD_YES
+        which = m.group(2)
+        mid = item.get("message_id")
+        live = [(tid, p) for tid, p in self.pending_approvals.items()
+                if not p.get("answered") and not p.get("granted")
+                and not self._approval_expired(p)]
+        if not live:
+            await self._say("There is no card waiting on an answer right now.",
+                            reply_to=mid)
+            return True
+        if which:
+            idx = int(which) - 1
+            if not (0 <= idx < len(live)):
+                await self._say(f"There are only {len(live)} card"
+                                f"{'' if len(live) == 1 else 's'} open.",
+                                reply_to=mid)
+                return True
+            tid, _ = live[idx]
+        elif len(live) > 1:
+            lines = [f"{i}) {str(p.get('summary') or 'card')[:60]}"
+                     for i, (_, p) in enumerate(live, 1)]
+            await self._say("Which one? " + "; ".join(lines)
+                            + ". Say 'yes 1' or 'no 2'.", reply_to=mid)
+            return True
+        else:
+            tid, _ = live[0]
+        await self._resolve_card(tid, verdict, mid, via="typed")
+        return True
+
+    async def _resolve_card(self, tid, granted: bool, mid,
+                            via: str = "tap") -> bool:
+        """One answer, once, recorded the same way whatever the channel."""
+        pend = self.pending_approvals.get(tid)
+        if not pend:
+            return False
+        if pend.get("answered"):
+            await self._say("That card is already answered.", reply_to=mid)
+            return True
+        pend["answered"] = True
+        pend["granted"] = bool(granted)
+        try:
+            ev = pend.get("event")
+            if ev is not None and not ev.is_set():
+                ev.set()
+        except Exception:
+            pass
+        try:
+            self.store.approval_answer(pend.get("card", {}).get("id", ""),
+                                       bool(granted), choice=via)
+        except Exception:
+            pass
+        line = ("Approved by your reply. Running it." if granted
+                else "Denied by your reply. Nothing runs.")
+        if pend.get("mid"):
+            try:
+                await self.tg.edit_message(pend["mid"], line)
+            except Exception:
+                pass
+        await self._say(line, reply_to=mid)
+        self.trace("approval_answered", card=tid, via=via, granted=granted)
+        return True
+
+    def _task_label(self, task_id) -> str:
+        """The worker's own task title, so its card names the work rather
+        than a generic action. A worker cannot hand over a sentence it never
+        wrote, so this is what the card can honestly say."""
+        try:
+            row = self.store.task_get(task_id)
+            title = str((row or {}).get("title") or "").strip()
+            return title[:80] or "a background task"
+        except Exception:
+            return "a background task"
+
+    def _approval_expired(self, pend: dict) -> str:
+        """The line a card shows when its window has closed, else ""."""
+        try:
+            exp = float(pend.get("expires") or 0)
+        except Exception:
+            exp = 0
+        if not exp or time.time() < exp:
+            return ""
+        at = self._local_now(exp).strftime("%H:%M")
+        return (f"This card expired at {at}. Nothing happened - ask me again "
+                "if you still want it.")
+
+    def _approval_close(self, tid) -> None:
+        pend = self.pending_approvals.pop(tid, None) or {}
+        try:
+            ev = pend.get("event")
+            if ev is not None and not ev.is_set():
+                ev.set()
+        except Exception:
+            pass
+        try:
+            self.store.approval_close(pend.get("card", {}).get("id", ""),
+                                      "expired")
+        except Exception:
+            pass
+
+    async def _approval_loop(self) -> None:
+        """Card expiry on its own clock.
+
+        It used to ride the watch loop, so pausing watches left a card
+        tappable for as long as the pause lasted. Expiry is a property of the
+        card, not of another feature being on.
+        """
+        while not getattr(self, "_stopping", False):
+            try:
+                await self._expire_cards()
+            except Exception as e:          # noqa: BLE001
+                self.trace("approval_expire_failed", err=str(e)[:120])
+            await asyncio.sleep(20)
+
+    async def _expire_cards(self) -> int:
+        """Close the cards whose window has passed, once each."""
+        closed = 0
+        for tid, pend in list(self.pending_approvals.items()):
+            if pend.get("answered") or pend.get("granted"):
+                continue
+            line = self._approval_expired(pend)
+            if not line:
+                continue
+            mid = pend.get("mid")
+            if mid:
+                try:
+                    await self.tg.edit_message(mid, line)
+                except Exception:
+                    pass
+            self._approval_close(tid)
+            self.trace("approval_expired", card=tid)
+            closed += 1
+        return closed
+
+    @staticmethod
+    def _card_sentence(label: str, kind: str, amount: str = "",
+                       target: str = "", wants: str = "") -> str:
+        """One short sentence: the action, the target and the consequence.
+
+        A worker's own words win when it gave them: a summary that drops the
+        detail it needs is how a card gets approved for the wrong thing.
+        """
+        if str(wants or "").strip():
+            return " ".join(str(wants).split())[:300]
+        what = {"spend": "Spend", "payment": "Pay", "write": "Write to",
+                "send": "Send", "delete": "Delete", "command": "Run",
+                "post": "Post to"}.get((kind or "").lower(), "Do this:")
+        parts = [what]
+        if amount:
+            parts.append(str(amount).strip())
+        if target:
+            if what in ("Spend", "Pay"):
+                parts.append("at " + str(target).strip())
+            elif what.endswith("to"):
+                parts.append(str(target).strip())      # "Write to x"
+            else:
+                parts.append("on " + str(target).strip())
+        if len(parts) == 1:
+            parts.append(str(label or "the action").strip())
+        line = " ".join(parts)
+        return line if line.endswith("?") else line + "?"
+
     async def _ask_approval(self, task_id: int, command: str,
                             action_key: str, limit: int = 3900,
                             label: str = "Task", kind: str = "command",
                             extra: dict | None = None,
                             park_front: bool = False,
-                            tier: str = "") -> bool:
+                            tier: str = "",
+                            wants: str = "", amount: str = "",
+                            target: str = "",
+                            needs: tuple = ()) -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
         quoted = "\n".join("> " + ln for ln in command.split("\n"))
-        text = f"Okay to run this?\nexact command:\n{quoted}"
+        # a card that spends money or writes to something he owns has to name
+        # the amount or the object, or it is not sent at all
+        for need in needs:
+            if need == "amount" and not str(amount).strip():
+                self.trace("approval_refused_no_amount", task=task_id)
+                raise ApprovalIncomplete("amount")
+            if need == "target" and not str(target).strip():
+                self.trace("approval_refused_no_target", task=task_id)
+                raise ApprovalIncomplete("target")
+        head = self._card_sentence(label, kind, amount, target, wants)
+        # a message to another person quotes words, not a command
+        quoted_head = "exact words:" if (kind or "").lower() == "send" \
+            else "exact command:"
+        text = f"{head}\n{quoted_head}\n{quoted}"
         if len(text) > self.APPROVAL_MAX:
             # an approval must fit one message. This is not a denial by
             # the owner (see ApprovalTooLong).
@@ -12870,6 +13449,12 @@ class Solus:
             gate_id = ""
         pend = self.pending_approvals[task_id] = {
             "event": ev, "granted": False, "action_key": action_key,
+            # the card renders even on an instance with no config attached:
+            # a missing attribute here raised inside _ask_approval and the
+            # card was never sent at all (approval-hardening 12-16)
+            "expires": time.time() + max(1, int(getattr(
+                getattr(self, "cfg", None), "approval_ttl_minutes", 30)
+                or 30)) * 60,
             "summary": command[:80], "label": label, "gate": gate_id,
             "task": owner, "card": {**card, "text": text}}
         btns = [("\u2705 Approve", f"ap:{task_id}")]
@@ -12893,8 +13478,10 @@ class Solus:
         try:
             # inside the try: a cancel while the card is still being sent
             # must free the slot and close whatever reached the owner
+            # A CARD NEVER GOES TO A GROUP, and only he can answer it: a
+            # group turn's card lands in his DM (owner_only)
             mid = await self._say(text, buttons=btns, guard_key=owner,
-                                  verbatim=(quoted,))
+                                  verbatim=(quoted,), owner_only=True)
             pend["mid"] = mid
             self._emit_app("approval", text=text, approval=card)
             # the card is the live state now: the originating message
@@ -15821,7 +16408,7 @@ class Solus:
         return await self._say(text, reply_to=reply_to, **kw)
 
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
-                   proactive=False, **kw):
+                   proactive=False, owner_only=False, **kw):
         """Every reply leaves through here, so the claim guard is one place
         rather than a check at each branch that answers him (REG-622).
 
@@ -15861,12 +16448,38 @@ class Solus:
                            chars=len(str(text or "")))
         except Exception as e:         # noqa: BLE001 - never lose a reply
             self.trace("outgoing_guards_failed", err=str(e)[:200])
+        try:
+            # a loose statement that disagrees with a dated row is not a
+            # silent pick: the one reply asks which day he means (main
+            # 12-11). Appended here because every reply leaves through
+            # this funnel, so no branch can answer past it.
+            _dc = self.store.take_date_conflict()
+            if _dc:
+                text = (str(text or "").rstrip() + " "
+                        + self._date_conflict_line(_dc)).strip()
+                self.trace("date_conflict_asked", old=_dc["old"][:60])
+        except Exception as e:
+            self.trace("date_conflict_failed", err=str(e)[:200])
         if proactive and reply_to is None:
             sender = getattr(self.tg, "send_proactive", None)
             if sender is not None:
                 n = await sender(text, **kw)
                 self.trace("proactive_sent", chats=n, text=str(text or "")[:60])
                 return n
+        try:
+            text = self._claim_guard(text, reply_to)
+        except Exception as e:
+            self.trace("claim_guard_failed", err=str(e)[:200])
+        _owner_only = kw.pop("owner_only", False)
+        if not _owner_only:
+            try:
+                from . import groups as _grp
+                _g = _grp.current()
+            except Exception:
+                _g = None
+            if _g:
+                # the group this turn came from, never his DM
+                kw["chat_id"] = _g.get("chat_id")
         return await self.tg.send(text, reply_to=reply_to, **kw)
 
     def _caption(self, caption: str, guard_key=None) -> str:
@@ -20503,7 +21116,8 @@ class Solus:
                             "Retry with shorter arguments.")
                 try:
                     granted = await self._ask_approval(
-                        task_id, card, "", limit=1500)
+                        task_id, card, "", limit=1500,
+                        label=self._task_label(task_id), kind="command")
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike, the call is not made
                     return ("error: the approval card is too long for one "
@@ -20684,7 +21298,8 @@ class Solus:
                     granted = await self._ask_approval(
                         task_id, cmd,
                         "" if (prot or always_ask(cmd)) else key,
-                        tier=tier)
+                        tier=tier, label=self._task_label(task_id),
+                        kind="command")
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike toward the
                     # three-denials stop

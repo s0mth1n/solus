@@ -129,7 +129,7 @@ def capabilities(cfg) -> str:
     for group in sorted(by_group):
         lines.append(f"- {group}: {', '.join(sorted(by_group[group]))}")
     off = []
-    for group in ("settings", "admin"):
+    for group in ("settings", "admin", "people"):
         names = set(T.TOOLSETS.get(group, set()))
         if group == "admin":
             names |= set(T.FRONT_ADMIN)

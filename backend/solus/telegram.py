@@ -189,6 +189,34 @@ class Telegram:
             cid, deque(maxlen=self.GROUP_BUF_MAX))
         buf.append((time.time(), f"{name}: {text[:200]}"))
 
+    def _group_log(self, chat, frm, text, mid, when=None) -> None:
+        """Every group message it was present for, as a row.
+
+        This is the record "what did I miss" is answered from (solus/groups).
+        It never touches his private memory or his chat history.
+        """
+        if not self._store or not str(text or "").strip():
+            return
+        # only people this group allows, and only once he has enabled it: a
+        # stranger's message still creates no row of any kind
+        try:
+            from . import groups as _grp
+            row = self._store.group_get(int(chat.get("id")))
+            if not row or not row.get("enabled"):
+                return
+            uid = frm.get("id")
+            if uid != self.owner_id and not _grp.may_trigger(row, uid):
+                return
+        except Exception:
+            return
+        name = (frm.get("first_name") or frm.get("username") or "someone")
+        try:
+            self._store.group_log_add(
+                int(chat.get("id")), mid, frm.get("id"), name,
+                str(text)[:1000], ts=float(when) if when else None)
+        except Exception:      # noqa: BLE001 - the log never breaks a turn
+            pass
+
     def _group_buf_drain(self, cid) -> list[str]:
         """The context a mention/reply turn gets: buffered lines younger
         than the TTL, delivered once (the buffer clears on drain)."""
@@ -341,6 +369,12 @@ class Telegram:
             self._store.kv_set("tg_last_poll", f"{now:.3f}")
         except Exception:        # noqa: BLE001 - health is never the job
             pass
+        try:
+            # proof of presence for a group digest: a hole in these beats is
+            # how it knows it was not there for part of a window
+            self._store.presence_add(now)
+        except Exception:        # noqa: BLE001
+            pass
 
     async def poll(self) -> list[dict]:
         """Long-poll once; returns normalized incoming messages."""
@@ -372,7 +406,11 @@ class Telegram:
                             "id", self.chat_id)
                     out.append({"callback_id": cb["id"],
                                 "data": cb.get("data", ""),
-                                "message_id": msg.get("message_id")})
+                                "message_id": msg.get("message_id"),
+                                "from_id": frm.get("id"),
+                                "chat_id": (msg.get("chat") or {}).get("id"),
+                                "chat_type": (msg.get("chat") or {}).get(
+                                    "type", "private")})
                 else:
                     # Hermes gates button taps on the callback allowlist and
                     # answers a refusal; a silent drop leaves the tapper's
@@ -382,17 +420,61 @@ class Telegram:
                         await self.answer_callback(cb["id"],
                                                    "This bot is private.")
                 continue
+            # it being removed from a group is not a message, so nothing saw
+            # it at all: the group-memory offer needs it (solus/groups)
+            _mc = u.get("my_chat_member")
+            if _mc:
+                _chat = _mc.get("chat") or {}
+                _new = (_mc.get("new_chat_member") or {}).get("status")
+                _frm = _mc.get("from") or {}
+                if _new in ("left", "kicked") \
+                        and _frm.get("id") == self.owner_id:
+                    out.append({"event": "left_group",
+                                "chat_id": _chat.get("id"),
+                                "chat_title": _chat.get("title") or "",
+                                "chat_type": _chat.get("type", "group"),
+                                "from_id": _frm.get("id")})
+                elif _new in ("member", "administrator") \
+                        and _chat.get("type") in ("group", "supergroup"):
+                    # it was ADDED somewhere: who did it matters, because
+                    # that is the only evidence it has about whether he is
+                    # in the group (solus/group-uninvited)
+                    out.append({"event": "joined_group",
+                                "chat_id": _chat.get("id"),
+                                "chat_title": _chat.get("title") or "",
+                                "chat_type": _chat.get("type", "group"),
+                                "from_id": _frm.get("id"),
+                                "from_name": (_frm.get("first_name")
+                                              or _frm.get("username") or "")})
+                continue
             m = u.get("message") or u.get("edited_message")
             if not m:
                 continue
             frm = m.get("from") or {}
-            if frm.get("id") not in self.allowed:
+            chat = m.get("chat") or {}
+            chat_type = chat.get("type", "private")
+            # AN ENABLED GROUP IS THE ONE PLACE A NON-ALLOWLISTED SENDER'S
+            # MESSAGE IS NOT DROPPED: the group gate has to see it to refuse
+            # it in one line (solus/groups). Everywhere else - private chats
+            # and groups he has not enabled - an unknown sender is still
+            # dropped before anything sees it.
+            _enabled_group = False
+            if chat_type in ("group", "supergroup") \
+                    and getattr(self, "_store", None) is not None:
+                try:
+                    _g = self._store.group_get(int(chat.get("id")))
+                    _enabled_group = bool(_g and _g.get("enabled"))
+                except Exception:
+                    _enabled_group = False
+            if frm.get("id") not in self.allowed and not _enabled_group:
                 self._note_stranger(frm.get("id"))
                 await self._pair_greeting(m)
                 continue
-            chat = m.get("chat") or {}
-            chat_type = chat.get("type", "private")
-            if frm.get("id") == self.owner_id:
+            # HIS DM TARGET NEVER MOVES TO A GROUP. This used to take the id
+            # of whatever chat he wrote in, so the first message he sent in a
+            # group of friends turned every later autonomous message, brief
+            # and approval card into a group post (solus/groups).
+            if frm.get("id") == self.owner_id and chat_type == "private":
                 self.chat_id = chat.get("id", self.chat_id)
             if chat_type == "private" and frm.get("id") in self.allowed:
                 # every allowed account keeps its own chat id, so a notice
@@ -402,22 +484,66 @@ class Telegram:
                     and chat_type == "private" \
                     and frm.get("id") == self.owner_id:
                 self._store.kv_set("tg_chat_id", str(self.chat_id))
+            if chat_type in ("group", "supergroup"):
+                self._group_log(chat, frm,
+                                m.get("text") or m.get("caption") or "",
+                                m.get("message_id"), when=m.get("date"))
+                if frm.get("id") == self.owner_id and self._store is not None:
+                    # HIS OWN LINE IS PROOF HE IS IN THE GROUP, recorded here
+                    # so the gate knows it even when the message itself is
+                    # only chatter and never reaches the agent
+                    try:
+                        if self._store.group_get(int(chat.get("id"))) is None:
+                            self._store.group_upsert(
+                                int(chat.get("id")),
+                                title=chat.get("title") or "", enabled=False)
+                        self._store.group_owner_here(int(chat.get("id")))
+                    except Exception:      # noqa: BLE001
+                        pass
             text = m.get("text") or ""
+            mentioned = False
+            replied_to_bot = False
             # groups: answer only when mentioned or replied to
             if chat_type in ("group", "supergroup"):
                 mention = f"@{self.bot_username}" if self.bot_username else ""
-                replied_to_bot = ((m.get("reply_to_message") or {})
-                                  .get("from") or {}).get("is_bot")
+                replied_to_bot = bool(((m.get("reply_to_message") or {})
+                                       .get("from") or {}).get("is_bot"))
+                if not mentioned and not replied_to_bot and m.get("voice") \
+                        and getattr(self, "_store", None) is not None:
+                    # A VOICE NOTE HAS NO TEXT TO CARRY A MENTION. In a group
+                    # that is his and enabled, a note from someone who may
+                    # trigger it is addressed to it (solus/group-voice);
+                    # anywhere else it stays as silent as the rest.
+                    try:
+                        from . import groups as _grp
+                        if _grp.may_answer_voice(
+                                self._store, chat.get("id"), frm.get("id"),
+                                self.owner_id):
+                            mentioned = True
+                    except Exception:      # noqa: BLE001
+                        pass
                 if mention and mention in text:
+                    mentioned = True
                     text = text.replace(mention, "").strip()
-                elif not replied_to_bot:
+                elif not replied_to_bot and not mentioned:
                     # observe mode: unmentioned group chatter goes to the
-                    # rolling buffer, never to the agent and never to disk
+                    # rolling buffer, never to the agent and never to disk.
+                    # HIS OWN line is the exception: it is how the gate
+                    # learns the group is his (solus/group-uninvited), and
+                    # the gate still answers only what is addressed.
                     if text and chat.get("id") is not None:
                         self._group_buf_note(chat["id"], frm, text)
                     continue
             item = {"text": text, "message_id": m["message_id"],
-                    "edited": "edited_message" in u}
+                    "edited": "edited_message" in u,
+                    "chat_id": chat.get("id"),
+                    "chat_title": chat.get("title") or "",
+                    "chat_type": chat_type,
+                    "from_id": frm.get("id"),
+                    "from_name": (frm.get("first_name")
+                                  or frm.get("username") or ""),
+                    "mentioned": mentioned,
+                    "reply_to_bot": replied_to_bot}
             if m.get("message_thread_id"):
                 item["thread_id"] = m["message_thread_id"]
             if chat_type in ("group", "supergroup"):
@@ -515,10 +641,14 @@ class Telegram:
                 delay *= 2
 
     async def send(self, text: str, reply_to: int | None = None,
-                   buttons: list | None = None) -> int | None:
+                   buttons: list | None = None,
+                   chat_id: int | None = None) -> int | None:
         """Send text; returns message_id of the last chunk. buttons: one row of
         (label, callback_data) tuples rendered as an inline keyboard."""
-        if self.chat_id is None:
+        # a reply to a group turn goes to that group; everything else goes
+        # to his own chat (chat_id is None there)
+        target = int(chat_id) if chat_id else self.chat_id
+        if target is None:
             return None
         text = strip_placeholders(text.replace("\x00", ""))   # NUL: rejected
         if not buttons:
@@ -563,7 +693,7 @@ class Telegram:
             chunks = _cap_chunks(_split(text))
             for k, chunk in enumerate(chunks):
                 payload = self._threaded(
-                    {"chat_id": self.chat_id, "text": chunk})
+                    {"chat_id": target, "text": chunk})
                 if k == len(chunks) - 1:
                     payload["reply_markup"] = markup
                 if reply_to:
@@ -577,7 +707,7 @@ class Telegram:
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
         for chunk, plain_text in _rendered(text):
-            payload = self._threaded({"chat_id": self.chat_id, "text": chunk,
+            payload = self._threaded({"chat_id": target, "text": chunk,
                        "parse_mode": "HTML"})
             if reply_to:
                 payload["reply_to_message_id"] = reply_to
@@ -585,7 +715,7 @@ class Telegram:
             if res is None:
                 # Markup rejected or the send failed: never lose the words.
                 plain = self._threaded(
-                    {"chat_id": self.chat_id, "text": plain_text[:4000]})
+                    {"chat_id": target, "text": plain_text[:4000]})
                 if reply_to:
                     plain["reply_to_message_id"] = reply_to
                 res = await self._post_quiet("sendMessage", json=plain)
@@ -596,6 +726,29 @@ class Telegram:
             self._last_mid = last_id
             self._last_text = text[:4000]
         return last_id
+
+    async def leave_chat(self, chat_id: int) -> bool:
+        """Leave a group by his word. A failure is reported, never hidden."""
+        res = await self._post("leaveChat", json={"chat_id": int(chat_id)})
+        return bool(res)
+
+    async def send_to(self, chat_id: int, text: str) -> int | None:
+        """Send words to a chat that is not his own (another person).
+
+        Nothing is rewritten on this path: no HTML, no marker stripping, no
+        merge into the last reply. He approved those words, so those are the
+        words that leave. A failure raises: the caller has to tell him why,
+        and a silent None here would read as sent.
+        """
+        if not str(text or "").strip():
+            raise RuntimeError("nothing to send")
+        last = None
+        for chunk in _cap_chunks(_split(str(text))):
+            res = await self._post("sendMessage",
+                                   json={"chat_id": int(chat_id),
+                                         "text": chunk})
+            last = res.get("message_id") if res else None
+        return last
 
     async def send_document(self, path: str, caption: str = "",
                             name: str | None = None) -> bool:

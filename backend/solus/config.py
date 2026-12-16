@@ -251,6 +251,9 @@ class Config:
     # stopped. 0 disables the cap.
     front_timeout: int = 240     # hard cap on one chat turn, seconds
     loop_lag_seconds: float = 10  # heartbeat staleness that dumps stacks
+    brief_enabled: bool = True   # one short daily brief from real rows
+    brief_hour: int = 8          # local hour it goes out (quiet hours win)
+    brief_minute: int = 0
     quiet_start: int = 23        # local hour; proactive messages hold until
     quiet_end: int = 7           # quiet_end (heartbeat only, never reminders)
     worker_timeout: int = 1800   # hard cap on one task, seconds
@@ -290,6 +293,19 @@ class Config:
     mcp_config: str = ""        # path to mcp.json (default <data>/mcp.json)
     shell_enabled: bool = True   # services toggles written by the app
     auto_memory: bool = True     # index durable facts from his messages
+    # mark the stable prefix (system prompt and tools) as cacheable on the
+    # providers that bill prompt caching. Off means no cache_control field
+    # is sent anywhere, which is what a provider that rejects the field wants
+    prompt_cache: bool = True
+    # OTLP collector base URL for traces (telemetry.otlp_endpoint). Empty =
+    # off: no span is built, nothing is buffered, nothing is posted
+    telemetry_otlp_endpoint: str = ""
+    # talk to Anthropic's own Messages API instead of its OpenAI-compatible
+    # route. Off by default: the compatible route is the one in use today,
+    # and a native path that turned out wrong would cost him every turn.
+    # With it on, a failed native call falls back to the compatible route
+    # once and the provider is not tried natively again in this process
+    anthropic_native: bool = False
 
     def validate(self) -> None:
         """Fail fast on config that would break at runtime."""
@@ -600,11 +616,18 @@ def load(path: str) -> Config:
         burst_max_items=int(raw.get("burst_max_items", 8)),
         front_timeout=int(raw.get("front_timeout", 240)),
         loop_lag_seconds=float(raw.get("loop_lag_seconds", 10)),
+        brief_enabled=bool(raw.get("brief_enabled", True)),
+        brief_hour=int(raw.get("brief_hour", 8)),
+        brief_minute=int(raw.get("brief_minute", 0)),
         quiet_start=int(raw.get("quiet_start", 23)),
         quiet_end=int(raw.get("quiet_end", 7)),
         worker_timeout=int(limits.get("worker_timeout", 1800)),
         llm_max_concurrent=int(limits.get("llm_max_concurrent", 0)),
         auto_memory=bool(raw.get("auto_memory", True)),
+        prompt_cache=bool(raw.get("prompt_cache", True)),
+        telemetry_otlp_endpoint=str(
+            (raw.get("telemetry") or {}).get("otlp_endpoint", "") or ""),
+        anthropic_native=bool(raw.get("anthropic_native", False)),
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         deny_paths=list((raw.get("paths") or {}).get("deny") or []),

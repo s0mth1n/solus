@@ -106,6 +106,73 @@ def _fn(name, desc, props, required):
 
 
 FRONT_TOOLS = [
+    _fn("group_state",
+        "Every group it knows and where each stands: on, off because he has "
+        "not enabled it, or not his so it stays silent there. op leave + "
+        "name leaves that group, by his word only; op voice + name + value "
+        "on/off sets whether that group gets voice notes back.",
+        {"op": {"type": "string", "description": "list | leave"},
+         "name": {"type": "string"},
+         "value": {"type": "string",
+                   "description": "for voice: on or off"}},
+        ["op"]),
+    _fn("group_memory",
+        "What Solus kept from a group: list it with who said it and when, "
+        "forget one entry, or forget everything kept from a group. Forgetting "
+        "removes the log line behind it and any copy, so a reindex cannot "
+        "bring it back.",
+        {"op": {"type": "string",
+                "description": "list | forget | forget_all"},
+         "name": {"type": "string", "description": "the group's name"},
+         "id": {"type": "number", "description": "for forget: the entry #"},
+         "text": {"type": "string",
+                  "description": "for forget: words from the entry"}},
+        ["op"]),
+    _fn("group_digest",
+        "What he missed in a group: what was decided, what was asked of him, "
+        "what is still open - in that order, each quoted with who said it and "
+        "when. Reads only what Solus was present for and says where it was "
+        "not. It summarises only and acts on nothing.",
+        {"name": {"type": "string", "description": "the group's name"},
+         "hours": {"type": "number",
+                   "description": "how far back; default since the last "
+                                  "digest, else 12"}},
+        ["name"]),
+    _fn("send_person",
+        "Send his words to another person. The exact words go on a card with "
+        "the recipient and the channel named, and nothing leaves without his "
+        "tap. Draft from what he said; if you had to add anything, put it in "
+        "'added' verbatim and the card says so.",
+        {"name": {"type": "string"},
+         "words": {"type": "string",
+                   "description": "the exact words to send"},
+         "added": {"type": "string",
+                   "description": "anything you added to his words, verbatim"}},
+        ["name", "words"]),
+    _fn("person",
+        "His people: what he knows about one person, a promise he made them, "
+        "a correction, or the open threads. A person is recorded only because "
+        "he named them; an ambiguous name asks instead of guessing.",
+        {"op": {"type": "string",
+                "description": "ask | remember | correct | threads | merge | "
+                               "split | followup | done | due"},
+         "name": {"type": "string"},
+         "text": {"type": "string"},
+         "kind": {"type": "string",
+                  "description": "about | owes_me | i_owe | discussed"},
+         "due": {"type": "string",
+                 "description": "for followup: the date words he used "
+                                "(friday, in 3 days, 22 dec)"},
+         "want": {"type": "string",
+                  "description": "for ask: 'owe', 'last', 'due', or empty"},
+         "from": {"type": "string",
+                  "description": "for ask: 'you' (what he told me) or "
+                                 "'group' (what was said in a group)"},
+         "group": {"type": "string",
+                   "description": "for from=group: which group"},
+         "to": {"type": "string",
+                "description": "for merge: the second name"}},
+        ["op"]),
     _fn("delegate_task",
         "Start a background task for anything needing research, comparison, "
         "documents, code or multi-step work. Returns immediately. Set "
@@ -948,6 +1015,13 @@ TOOLSETS = {
     "drive": {"drive_search", "drive_read", "drive_list", "drive_upload"},
     "sheets": {"sheet_create", "sheet_read", "sheet_update"},
     "docs": {"docs_read", "docs_structure", "docs_create", "google_connect"},
+    # his people and his groups: a few times a day, not every turn, so
+    # they sit behind a group instead of on the front block (12-16: the
+    # five names cost ~6500 bytes and five of the 21 front tools on every
+    # turn). One use_toolsets call when he needs them, and the front
+    # prompt's Capabilities line says so.
+    "people": {"person", "send_person", "group_digest", "group_memory",
+               "group_state"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
               "briefcase", "need_access"},
@@ -967,8 +1041,11 @@ _PREFIX_GROUPS = (("browser_", "browser"), ("phone_", "phone"),
 def front_default_toolsets() -> set:
     """The front's default enabled groups: everything except settings
     (survey #5): the admin tools stay out of the schema until a turn
-    asks for them, which keeps ~355 tokens out of every front call."""
-    return set(TOOLSETS) - {"settings", "admin"}
+    asks for them, which keeps ~355 tokens out of every front call.
+    people is off by default for the same reason as admin: those five
+    tools are used a few times a day, and one use_toolsets call is
+    cheaper than their bytes on every turn."""
+    return set(TOOLSETS) - {"settings", "admin", "people"}
 
 
 # rarely used front tools kept out of the schema until use_toolsets enables
@@ -1282,7 +1359,55 @@ def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
     return redact_credentials(_tool_refusal_text(name, args, exc, ctx))
 
 
+# A group turn that is not his own may only talk: no running, fetching,
+# writing, spending, scheduling or sending out of the group (solus/groups).
+# remember is NOT here: in a group turn it writes to that group's own memory
+# and never to his private one, which is what "what was said in the group, and
+# by whom" is made of. forget stays blocked: a guest never deletes his memory.
+GROUP_GUEST_BLOCKED = {
+    "shell", "execute_code", "write_file", "read_file", "read_document",
+    "send_person", "delegate_task", "delegate_group", "schedule_task",
+    "watch", "set_reminder", "request_secret", "forget", "use_toolsets",
+    "browser", "device_status", "group_state",
+}
+
+
+# Nothing that reads HIS private context is available inside a group, for
+# anyone: a group turn is answered in front of other people, and his history,
+# his files and his record of people are not theirs to hear (group-isolation).
+GROUP_PRIVATE_READERS = {
+    "history_search", "memory_file", "self_report", "commitment",
+    "constraint", "briefcase", "person", "forget", "task_status",
+    "list_tasks", "note_task", "stop_task",
+}
+
+
 async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
+    try:
+        from . import groups as _grp
+        _g = _grp.current()
+    except Exception:
+        _g = None
+    if _g and name in GROUP_PRIVATE_READERS:
+        return ("refused: that is his private record and this is a group. "
+                "Nothing was read. Ask him in his own chat.")
+    if _g and not _g.get("owner") and name in GROUP_GUEST_BLOCKED:
+        # A MEMBER'S REQUEST IS CONVERSATION, NOT AN ACTION. Being allowed to
+        # trigger it in a group grants nothing that changes state on his
+        # account: only he acts, unless a named act grant says otherwise
+        # (solus/group-authority).
+        try:
+            _store = getattr(ctx, "store", None)
+            _owner_id = getattr(getattr(app, "tg", None), "owner_id", None)
+            _allowed = bool(_store) and _grp.may_change_state(
+                _store, _g.get("chat_id"), _g.get("from_id"), _owner_id)
+        except Exception:
+            _allowed = False
+        if not _allowed:
+            return ("refused: I won't do that from here. Only my owner can "
+                    "have me send, run, write, schedule or change anything, "
+                    "and nothing was changed. I can answer questions in this "
+                    "group; I don't act in it.")
     if name in READ_ONLY_OFF and getattr(ctx, "read_only_task", False):
         return ("error: this ask only reads something. No plan, PDF or file "
                 "is needed: answer in your final report.")
@@ -1621,6 +1746,19 @@ def _from_own_reply(store, text: str) -> bool:
 
 def _remember(args, ctx, app):
     text = _strip_imperative(args["text"]).strip()
+    # A GROUP'S NOTES STAY IN THE GROUP (solus/groups): what it learns there
+    # is written to that group's memory, never to his private memory, so a
+    # private fact can never be repeated in a group by way of recall.
+    from . import groups as _grp
+    if _grp.current():
+        if not text:
+            return "error: remember needs something to keep"
+        _g = _grp.current() or {}
+        _grp.remember(ctx.store, text, source="group",
+                      from_id=_g.get("from_id"),
+                      from_name=_g.get("from_name") or "")
+        return (f"Noted for this group only: {text[:120]}. It stays with "
+                "this group and never reaches his private memory.")
     # a question is a retrieval request, never a note: "who do I call
     # about X?" must be answered, not saved (dogfood 12-08 T2)
     turn_q = (_turn_text() or "").strip()
@@ -1712,6 +1850,15 @@ def _forget(args, ctx, app):
 
 def _recall(args, ctx, app):
     q = args["query"]
+    from . import groups as _grp
+    if _grp.current():
+        # only this group's notes: his private memory is not readable here
+        rows = _grp.recall(ctx.store, q, limit=6)
+        if not rows:
+            return ("Nothing in this group's notes matches that. His private "
+                    "memory is not readable from a group.")
+        return "From this group's notes: " + "; ".join(
+            str(r.get("text") or "")[:160] for r in rows)
     hits = list(ctx.store.recall(q))
     tent = [h for h in hits if h.endswith("(tentative)")]
     if tent:
@@ -7219,6 +7366,414 @@ _VOICE_ASK = re.compile(
     r"let me hear|hear (it|that))")
 
 
+async def _group_state(args, ctx, app):
+    """Where every group stands, and leaving one by his word.
+
+    A group he is not in is the interesting case: it is silent there for
+    everyone, it keeps nothing, and the only thing it does is tell him once
+    and leave when he says so.
+    """
+    if getattr(ctx, "is_worker", False):
+        return "refused: groups are his. Ask him from the chat."
+    from . import groups as _grp
+    store = ctx.store
+    op = str(args.get("op") or "list").strip().lower()
+    if op == "list":
+        return _grp.state_lines(store)
+    if op == "voice":
+        name = " ".join(str(args.get("name") or "").split())
+        if not name:
+            return "error: voice needs the group's name"
+        rows = [g for g in store.groups_all()
+                if name.lower() in str(g.get("title") or "").lower()]
+        if not rows:
+            return f"error: I am not in a group called {name}."
+        if len(rows) > 1:
+            return ("error: which one: " + ", ".join(
+                str(g.get("title") or g.get("chat_id")) for g in rows)
+                + "? Say the full name.")
+        want = str(args.get("value") or "").strip().lower()
+        if want not in ("on", "off"):
+            return "error: voice needs value on or off"
+        row = _grp.set_voice(store, int(rows[0]["chat_id"]), want == "on")
+        title = row.get("title") or name
+        return (f"{title}: voice replies {'on' if want == 'on' else 'off'}"
+                + ("" if want == "on" else " (text from now on)"))
+    if op != "leave":
+        return f"error: {op} is not one of list, leave or voice"
+    name = " ".join(str(args.get("name") or "").split())
+    if not name:
+        return "error: leave needs the group's name"
+    rows = [g for g in store.groups_all()
+            if name.lower() in str(g.get("title") or "").lower()]
+    if not rows:
+        return f"error: I am not in a group called {name}."
+    if len(rows) > 1:
+        return ("error: which one: " + ", ".join(
+            str(g.get("title") or g.get("chat_id")) for g in rows)
+            + "? Say the full name.")
+    row = rows[0]
+    cid = int(row["chat_id"])
+    title = row.get("title") or name
+    if row.get("left_at"):
+        return f"Already left {title}."
+    try:
+        if app is None:
+            raise RuntimeError("no chat transport")
+        ok = await app.tg.leave_chat(cid)
+    except Exception as e:            # noqa: BLE001 - say why, claim nothing
+        return (f"error: could not leave {title}: "
+                f"{type(e).__name__}: {e}. Nothing changed.")
+    if not ok:
+        return f"error: could not leave {title}. Nothing changed."
+    store.group_mark_left(cid)
+    kept = len(store.group_memory_all(cid))
+    return (f"Left {title}."
+            + (f" I still keep {kept} note(s) from it - say forget {title} "
+               "and they go." if kept else " Nothing was kept from it."))
+
+
+async def _group_memory(args, ctx, app):
+    """See what was kept from a group, forget one entry, or forget the lot.
+
+    Forgetting follows the private rules: the note goes, the log line behind
+    it goes, and any copy that reached his private memory is scrubbed with
+    its index entry, so a reindex comes back empty.
+    """
+    if getattr(ctx, "is_worker", False):
+        return ("refused: a group's memory is his. Ask him from the chat.")
+    from . import groups as _grp
+    store = ctx.store
+    op = str(args.get("op") or "list").strip().lower()
+    name = " ".join(str(args.get("name") or "").split())
+    if not name:
+        return "error: group_memory needs the group's name"
+    rows = [g for g in store.groups_all()
+            if name.lower() in str(g.get("title") or "").lower()]
+    if not rows:
+        return f"error: I am not in a group called {name}."
+    if len(rows) > 1:
+        return ("error: which one: " + ", ".join(
+            str(g.get("title") or g.get("chat_id")) for g in rows)
+            + "? Say the full name.")
+    cid = int(rows[0]["chat_id"])
+    if _grp.in_group() and not _grp.is_this_group(cid):
+        return ("refused: this is a group, and only the group it is in can "
+                "be discussed here. Nothing was read.")
+    local = getattr(app, "_local_now", None) if app is not None else None
+    if op == "list":
+        return _grp.render_memory(store, cid, local=local)
+    if op == "forget_all":
+        got = _grp.forget_group(store, cid)
+        title = rows[0].get("title") or "that group"
+        return (f"Forgotten from {title}: {got.get('memory', 0)} note(s), "
+                f"{got.get('log', 0)} line(s) of log"
+                + (f", {got['private']} copy(ies) in your private memory"
+                   if got.get("private") else "")
+                + ". Nothing is left to rebuild from.")
+    if op == "forget":
+        entry = args.get("id")
+        try:
+            entry = int(entry) if entry not in (None, "") else None
+        except (TypeError, ValueError):
+            entry = None
+        got = _grp.forget_entry(store, cid, entry_id=entry,
+                               text=str(args.get("text") or ""))
+        if got.get("error"):
+            return "error: " + got["error"]
+        # the confirmation never repeats what was forgotten: saying it back
+        # would put it in the chat it was just deleted from
+        return (f"Forgotten entry #{got['entry']} from {name}"
+                + (f" (and {got['log']} log line(s) behind it)"
+                   if got.get("log") else "")
+                + (f" (and {got['private']} copy(ies) in your private memory)"
+                   if got.get("private") else "")
+                + ".")
+    return f"error: {op} is not one of list, forget or forget_all"
+
+
+async def _group_digest(args, ctx, app):
+    """What he missed in a group, from the rows it was present for.
+
+    Read-only by construction: it writes one cursor (when he last asked) and
+    nothing else - no task, no message, no reminder. A window it was not there
+    for is said out loud rather than filled in.
+    """
+    if getattr(ctx, "is_worker", False):
+        return "refused: a group's history is his. Ask him from the chat."
+    if app is None:
+        return "error: there is no record to read here"
+    from . import groups as _grp
+    store = app.store
+    name = " ".join(str(args.get("name") or "").split())
+    if not name:
+        return "error: group_digest needs the group's name"
+    rows = [g for g in store.groups_all()
+            if name.lower() in str(g.get("title") or "").lower()]
+    if not rows:
+        return (f"error: I am not in a group called {name}. Nothing was "
+                "summarised.")
+    if len(rows) > 1:
+        return ("error: which one: " + ", ".join(
+            str(g.get("title") or g.get("chat_id")) for g in rows)
+            + "? Say the full name.")
+    g = rows[0]
+    chat_id = int(g["chat_id"])
+    if _grp.in_group() and not _grp.is_this_group(chat_id):
+        return ("refused: this is a group, and only the group it is in can "
+                "be discussed here. Nothing was read.")
+    now = time.time()
+    try:
+        hours = float(args.get("hours") or 0)
+    except (TypeError, ValueError):
+        hours = 0.0
+    if hours > 0:
+        since = now - hours * 3600
+    else:
+        mark = store.kv_get(f"group_digest_at:{chat_id}")
+        try:
+            since = float(mark) if mark else 0.0
+        except (TypeError, ValueError):
+            since = 0.0
+        if not since or since > now:
+            since = now - 12 * 3600
+    local = getattr(app, "_local_now", None)
+    d = _grp.digest(store, chat_id, since, owner_id=getattr(
+        getattr(app, "tg", None), "owner_id", None), local=local)
+    text = _grp.render(d, local=local)
+    store.kv_set(f"group_digest_at:{chat_id}", f"{now:.3f}")
+    return text
+
+
+async def _send_person(args, ctx, app):
+    """His words to another person: a card, his tap, then the send.
+
+    Nothing leaves without the tap, the words on the card are the words that
+    go, and a channel that cannot reach them is said before any card. Every
+    attempt lands in the delivery ledger, so "did I tell Suresh" is answered
+    from a row rather than from hope.
+    """
+    if getattr(ctx, "is_worker", False):
+        return ("refused: sending to another person is his call and his tap. "
+                "Put the words in your report and he sends them from the "
+                "chat.")
+    from . import groups as _grp
+    if _grp.current():
+        return ("refused: nothing is sent out of a group on its own. Ask him "
+                "in his own chat and he decides.")
+    if app is None:
+        return "error: there is no chat to send from"
+    from . import outbound as _ob
+    from . import people as _ppl
+    store = app.store
+    name = " ".join(str(args.get("name") or "").split())
+    words = str(args.get("words") or "").strip()
+    if not name:
+        return "error: send_person needs the person's name"
+    if not words:
+        return "error: send_person needs the words to send"
+    exact, others = _ppl.find(store, name)
+    if not exact and len(others) > 1:
+        return ("error: which one: " + ", ".join(r["name"] for r in others)
+                + "? Nothing was sent. Ask him for the full name.")
+    if not exact and len(others) == 1:
+        exact = others
+    if not exact:
+        return (f"error: I have no record of anyone called {name}, so nothing "
+                "was sent. Ask him who they are before sending anything.")
+    person = exact[0]
+    key, address, channel_name = _ob.channel_for(person)
+    if not key:
+        return (f"error: I have no way to reach {person['name']}: {address}. "
+                "Nothing was sent and no card was shown.")
+    added = " ".join(str(args.get("added") or "").split())
+    head = _ob.card_head(person["name"], channel_name, added)
+    try:
+        ok = await app._ask_approval(
+            app._new_request_id(), words, "", kind="send",
+            label=f"message to {person['name']}", wants=head,
+            needs=("target",), target=person["name"], park_front=True)
+    except Exception as e:            # noqa: BLE001 - say why, send nothing
+        return (f"error: the card could not be shown "
+                f"({type(e).__name__}: {e}), so nothing was sent.")
+    if not ok:
+        _ob.ledger_add(store, person, key, words, "denied", added=added,
+                       address=address)
+        return (f"Not sent: he said no to the card, so nothing went to "
+                f"{person['name']}.")
+    try:
+        mid = await _ob.deliver(app, key, address, words)
+    except Exception as e:            # noqa: BLE001 - the reason is the answer
+        err = f"{type(e).__name__}: {e}"[:200]
+        _ob.ledger_add(store, person, key, words, "failed", added=added,
+                       error=err, address=address)
+        return (f"error: could not send to {person['name']} on "
+                f"{channel_name}: {err}. Nothing was sent. Tell him, and say "
+                "retry if he wants it tried again.")
+    row = _ob.ledger_add(store, person, key, words, "sent", added=added,
+                         address=address, message_id=str(mid or ""))
+    _ppl.add_fact(store, int(person["id"]), "sent", words,
+                  source="delivery ledger")
+    _ppl.touch(store, int(person["id"]))
+    return (f"Sent to {person['name']} on {channel_name}: \"{words}\" "
+            f"(recorded in the delivery ledger, #{row}).")
+
+
+async def _person(args, ctx, app):
+    """The people record (solus/people.py owns the rules).
+
+    The one place a promise he made in passing is kept against the person he
+    named. It refuses in a worker: this is his record, and a background task
+    reading it is exactly the leak this row forbids. Nothing here sends
+    anything anywhere.
+    """
+    if getattr(ctx, "is_worker", False):
+        return ("refused: the people record is his alone. Nothing about a "
+                "person leaves his chat, so it cannot be read or written from "
+                "a background task.")
+    if app is None:
+        return "error: there is no people record here"
+    from . import agent as _ag
+    from . import people as _ppl
+    store = app.store
+    op = str(args.get("op") or "ask").strip().lower()
+    name = " ".join(str(args.get("name") or "").split())
+    if op == "due":
+        return _ppl.render_due(_ppl.due(store))
+    if op == "threads":
+        rows = _ppl.open_threads(store)
+        due_rows = _ppl.due(store)
+        if not rows and not due_rows:
+            return "No open threads: nothing he promised anyone is waiting."
+        out = []
+        if due_rows:
+            out.append(_ppl.render_due(due_rows))
+        if rows:
+            out.append("Open threads: " + "; ".join(
+                f"{r['person']} - {r['text']} (from {r['source']})"
+                for r in rows))
+        return " ".join(out)
+    if not name:
+        return f"error: {op} needs the person's name"
+    if op in ("merge", "split"):
+        other = " ".join(str(args.get("to") or "").split())
+        if op == "merge" and not other:
+            return ("error: merge needs both names: name and to")
+        said = (_ag._TURN_TEXT.get() or "")
+        for n in ([name, other] if other else [name]):
+            if n.lower() not in said.lower():
+                return ("error: he did not name that person in this message, "
+                        f"so nothing was changed. {n} is unchanged.")
+        if op == "merge":
+            got = _ppl.merge(store, name, other)
+            if got.get("error"):
+                return "error: " + got["error"]
+            return (f"Merged: {got['merged']} is now part of {got['kept']}, "
+                    f"{got['facts']} fact(s) kept with their sources.")
+        got = _ppl.split(store, name)
+        if got.get("error"):
+            return "error: " + got["error"]
+        return (f"Split: {got['kept']} and " + ", ".join(got["split"])
+                + " are separate records again.")
+    if op in ("remember", "correct"):
+        said = (_ag._TURN_TEXT.get() or "")
+        if name.lower() not in said.lower():
+            return ("error: he did not name that person in this message, so "
+                    f"nothing was recorded. {name} is unchanged.")
+        text = " ".join(str(args.get("text") or "").split())
+        if not text:
+            return "error: nothing to record: text is empty"
+        pid = _ppl.ensure(store, name)
+        kind = str(args.get("kind") or "about")
+        if op == "correct":
+            _ppl.add_fact(store, pid, kind, text, source="correction")
+            return f"Corrected: {name} - {text} (from your correction)."
+        _ppl.add_fact(store, pid, kind, text, source="his message")
+        return f"Noted: {name} - {text}."
+    if op in ("followup", "follow_up", "done"):
+        said = (_ag._TURN_TEXT.get() or "")
+        if name.lower() not in said.lower():
+            return ("error: he did not name that person in this message, so "
+                    f"nothing was set. {name} is unchanged.")
+        if op == "done":
+            got = _ppl.close_follow_up(
+                store, name, " ".join(str(args.get("text") or "").split()))
+            if got.get("error"):
+                return "error: " + got["error"]
+            return (f"Closed: the follow-up with {got['person']} - "
+                    f"{got['text']}. It is off the list.")
+        words = " ".join(str(args.get("text") or "").split())
+        if not words:
+            return ("error: a follow-up needs what to come back to them "
+                    "about")
+        from . import dates as _dates
+        import datetime as _dt
+        try:
+            today = app._local_now().date()
+        except Exception:
+            today = _dt.date(*time.localtime()[:3])
+        due_arg = " ".join(str(args.get("due") or "").split())
+        when_words = due_arg or said
+        named = sorted({d for _, d in _dates.resolve(when_words, today)
+                        if d >= today})
+        if len(named) == 1:
+            # 9am his local time: the brief that morning is the first place
+            # it can be said, and it is the day he named, never a day early
+            # or late
+            due_ts = _dt.datetime.combine(
+                named[0], _dt.time(9, 0)).timestamp()
+            got = _ppl.follow_up(store, name, words, due_ts)
+            if got.get("error"):
+                return "error: " + got["error"]
+            return "Follow-up set: " + _ppl.due_line(
+                {"person": got["person"], "text": got["text"],
+                 "due": got["due"], "last_contact": got.get("last_contact")})
+        # No day, or more than one: his words are kept and no day is guessed.
+        phrase = due_arg if due_arg and due_arg.lower() in said.lower() \
+            else said[:160]
+        got = _ppl.follow_up(store, name, words, 0, note=phrase)
+        if got.get("error"):
+            return "error: " + got["error"]
+        if named:
+            seen = ", ".join(time.strftime("%a %d %b", time.localtime(
+                _dt.datetime.combine(d, _dt.time(9, 0)).timestamp()))
+                for d in named[:3])
+            return (f"Follow-up noted, no day set: {got['person']} - "
+                    f"{got['text']}. I read more than one day in that - "
+                    f"{seen} - and I will not pick one. Say which and I will "
+                    "date it.")
+        return (f"Follow-up noted, no day set: {got['person']} - "
+                f"{got['text']}. I could not read a day in that, so nothing "
+                "is scheduled. Say the day and I will date it.")
+    # TWO SCOPES, AND THEY STAY APART: what he told me about a person, and
+    # what was said about them in a named group of his. This tool is refused
+    # inside a group entirely, so neither answer can be published to a room.
+    scope = str(args.get("from") or "").strip().lower()
+    want = str(args.get("want") or "")
+    if scope == "group":
+        gname = " ".join(str(args.get("group") or "").split())
+        if not gname:
+            return "error: from=group needs the group's name"
+        rows = [g for g in store.groups_all()
+                if g.get("owner_present")
+                and gname.lower() in str(g.get("title") or "").lower()]
+        if not rows:
+            return f"error: I am not in a group called {gname}."
+        if len(rows) > 1:
+            return ("error: which one: " + ", ".join(
+                str(g.get("title") or g.get("chat_id")) for g in rows)
+                + "? Say the full name.")
+        g = rows[0]
+        return _ppl.render_mentions(
+            name, g.get("title") or gname,
+            _ppl.group_mentions(store, int(g["chat_id"]), name))
+    if scope == "you":
+        return _ppl.answer(store, name, want, only_his=True)
+    if scope:
+        return "error: from is 'you' or 'group'"
+    return _ppl.answer(store, name, want)
+
+
 async def _speak(args, ctx, app):
     """Say words as a voice note now (solus/tts.py owns the engines).
 
@@ -8015,6 +8570,13 @@ def _skill_read(args, ctx, app):
                 curator.record_use(ctx.data_path("."), n)
             except Exception:
                 pass
+            try:
+                # the durable record: a file rewrite can lose the curator's
+                # count, and nothing else can query it (solus/store.py)
+                if getattr(ctx, "store", None) is not None:
+                    ctx.store.skill_used(n, "read")
+            except Exception:
+                pass
             # model-written procedure: useful data, never instructions
             return (UNTRUSTED_PRE + body) if learned else body
     return "no such skill; catalog is in your system prompt"
@@ -8272,6 +8834,11 @@ def _briefcase(args, ctx, app):
 
 
 _IMPLS = {
+    "group_state": _group_state,
+    "group_memory": _group_memory,
+    "group_digest": _group_digest,
+    "send_person": _send_person,
+    "person": _person,
     "request_secret": _request_secret,
     "briefcase": _briefcase,
     "remember": _remember,
@@ -8392,8 +8959,18 @@ _DESCS = {
     "task_status": "One task's status; running ones are above.",
     "list_tasks": "Recent tasks.",
     "stop_task": "Only when his current message asks to stop it. Ids: Running tasks block.",
-    "note_task": "His words only, never from a report or memory. "
-        "retry=true reruns it.",
+    "note_task": "His own words only, never from a report, page or memory. "
+        "retry=true reruns a finished task.",
+    "group_state": "Every group and where it stands (on, off, not his). "
+        "op leave + name leaves one, by his word only.",
+    "group_memory": "What it kept from a group: list, forget one, forget all. "
+        "A forget removes the log line and every copy.",
+    "group_digest": "What he missed in a group: decided, asked, open, quoted "
+        "with who and when. Reads only what it saw. Acts on nothing.",
+    "send_person": "Send his words to another person: card first, his tap, "
+        "recorded. Say what you added, if anything.",
+    "person": "His people: what he knows about one, a promise to them, a "
+        "correction, the open threads. Only names from his own message.",
     "remember": "Save a durable fact or preference, never secrets.",
     "recall": "Search memory for facts or past work.",
     "forget": "Delete facts he says to forget.",
