@@ -131,3 +131,34 @@ def test_a_rule_the_model_adds_does_not_retire_the_owners(tmp_path):
         assert "always answer prices in rupees" in rules, rules
     finally:
         srv.stop()
+
+
+# ---- what counts as the same subject ----
+
+def test_two_rules_of_different_subjects_both_stay_in_force(tmp_path):
+    """The gate's case: "send" and "fridays" are a verb and a day, not a
+    subject. The invoices rule must survive the photos rule."""
+    app, srv = _app(tmp_path, replies=("Noted.", "Noted.", "Noted."))
+    try:
+        _say(app, "always send invoices on fridays", 1)
+        _say(app, "always send photos to mum on fridays", 2)
+        rules = _rules(app)
+        assert "send invoices on fridays" in rules, rules
+        assert "send photos to mum on fridays" in rules, rules
+        assert len(app.store.constraints()) == 2
+    finally:
+        srv.stop()
+
+
+def test_a_restatement_with_one_shared_noun_says_both_are_in_force(tmp_path):
+    """One shared noun is not enough to retire, so nothing is lost silently:
+    both stay and the reply says so, so he can drop the one he meant."""
+    app, srv = _app(tmp_path, replies=("Noted.", "Noted.", "Noted."))
+    try:
+        _say(app, "always send invoices on fridays", 1)
+        _say(app, "always send invoices at 9am on fridays", 2)
+        assert len(app.store.constraints()) == 2, app.store.constraints()
+        said = [b for k, b in app.tg.sent if k == "text"][-1]
+        assert "both" in said.lower(), said
+    finally:
+        srv.stop()

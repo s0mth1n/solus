@@ -14432,9 +14432,17 @@ class Solus:
                 out = ("Noted as a rule, not a job: \"" + _clip(
                     text.strip(), 160) + "\".")
                 _replaced = int(len((row or {}).get("replaced") or []))
+                _related = int(len((row or {}).get("related") or []))
                 if _replaced:
                     out += (" It replaces the earlier rule about that, so the "
                             "old width is not in force.")
+                elif _related:
+                    # ONE SHARED NOUN IS NOT PROOF IT IS THE SAME RULE, so
+                    # nothing is retired on a guess: both are in force and he
+                    # is told, rather than a rule he stated vanishing silently.
+                    out += (" It may be about the same thing as a rule you "
+                            "already have, so both are in force - say which "
+                            "one to drop if you meant to replace it.")
             else:
                 out = ("I could not store that as a rule just now, so it is "
                        "not in effect. Say it again and I will try once "
