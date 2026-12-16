@@ -319,6 +319,8 @@ CREATE TABLE IF NOT EXISTS memory (
   pinned INTEGER NOT NULL DEFAULT 0,  -- pinned rows survive dream curation
   trust TEXT,                -- owner | agent | web (who vouched for it)
   source_message_id INTEGER, -- messages.id the fact came from, if known
+  chat_id TEXT,              -- which chat he said it in: tg:<id> | app | chat
+  words TEXT,                -- his own words, as he said them
   superseded_by INTEGER,     -- null = live; id of the newer fact; 0 = retired
   valid_to REAL,             -- ts the fact stopped being true (history)
   turn_seq INTEGER           -- monotonic turn sequence the row was written on
@@ -1122,6 +1124,17 @@ def _value_tokens(words: list) -> set:
 # different name is a different plant.
 _VALUE_CUE = frozenset({"is", "was", "are", "were", "be", "been", "being",
                         "becomes", "became", "equals"})
+
+
+def _chat_label(chat: str) -> str:
+    """A chat in words he can act on: his Telegram chat, the app, or
+    whatever name the writer gave it."""
+    c = (chat or "").strip()
+    if c.startswith("tg:"):
+        return "your Telegram chat"
+    if c in ("app", "mobile"):
+        return "the app"
+    return c
 
 
 def _value_slot(text: str, tok: str) -> bool:
@@ -2767,7 +2780,8 @@ class Store:
     def _remember(self, kind: str, text: str, status: str = "confirmed",
                   source: str | None = None, trust: str | None = None,
                   source_message_id: int | None = None,
-                  ts: float | None = None) -> int | None:
+                  ts: float | None = None, chat_id: str | None = None,
+                  words: str | None = None) -> int | None:
         """Store a fact with its provenance. Anything the owner did not say
         himself (trust agent or web) is never confirmed on its own."""
         text = neutralize_boundaries(text)
@@ -2782,7 +2796,8 @@ class Store:
             for _p in _parts:
                 _one_id = self._remember(
                     kind, _p, status=status, source=source, trust=trust,
-                    source_message_id=source_message_id, ts=ts)
+                    source_message_id=source_message_id, ts=ts,
+                    chat_id=chat_id, words=words)
                 if _first is None:
                     _first = _one_id
             return _first
@@ -3140,9 +3155,11 @@ class Store:
                     break
         cur = self.db.execute(
             "INSERT INTO memory(kind, status, text, ts, source, trust,"
-            " source_message_id, turn_seq) VALUES (?,?,?,?,?,?,?,?)",
+            " source_message_id, turn_seq, chat_id, words)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (kind, status, text, ts or time.time(), source, trust,
-             source_message_id, int(TURN_SEQ.get() or 0))
+             source_message_id, int(TURN_SEQ.get() or 0),
+             (chat_id or None), (words or None))
         )
         self.db.execute(
             "INSERT INTO memory_fts(rowid, text) VALUES (?,?)", (cur.lastrowid, text)
@@ -4360,7 +4377,7 @@ class Store:
 
     def recall(self, query: str, limit: int | None = None, now: float | None = None,
                dated: bool = True, explain: dict | None = None,
-               merge: bool = True) -> list:
+               merge: bool = True, chat_id: str | None = None) -> list:
         """Facts for a prompt: FTS matches, plus (for a question about a
         time like "last week") facts stored in that window, newest first.
         Superseded facts never come back. Each line carries its date."""
@@ -4550,6 +4567,11 @@ class Store:
         # the rows carry no source column: one lookup gives each of them the
         # provenance the answer says out loud
         _src = self._sources([_recall_id(r) for r in rows])
+        # A FACT FROM ANOTHER CHAT SAYS SO (this row): what he said on
+        # Monday is here on Friday, and the answer names the chat it came
+        # from rather than letting it read as if it was said in this one. A
+        # row with no chat says nothing - a guess is worse than silence.
+        _prov = self.memory_provenance([str(r[1]) for r in rows])
         ids = ",".join(str(int(r["id"])) for r in rows)
         self.db.execute(
             f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
@@ -4592,6 +4614,9 @@ class Store:
                     _age += (" - offer to update it once, and take the new "
                              "value if he gives one")
                 t += f" ({_age})"
+            _came = (_prov.get(str(r[1])) or {}).get("chat")
+            if chat_id and _came and _came != chat_id:
+                t += " (said in " + _chat_label(_came) + ")"
             if _recall_id(r) in _replaced_on:
                 _when = _replaced_on[_recall_id(r)]
                 t += (" (this replaced the other value"
@@ -4632,7 +4657,8 @@ class Store:
     RECALL_LINES = 8
 
     def recall_answer(self, query: str, limit: int | None = None,
-                      now: float | None = None, full: bool = False) -> list:
+                      now: float | None = None, full: bool = False,
+                      chat_id: str | None = None) -> list:
         """What the answer is given for this question: the facts, or one
         plain line when there are none, or the nearest fact as a question
         when that is all there is. This is the surface the reply reads from;
@@ -4642,7 +4668,7 @@ class Store:
         # one more than the cap, so "there is more" is a fact and not a guess
         # full: the same facts, one line each, for "show me the rest"
         lines = self.recall(query, limit=cap + 1, now=now, explain=ex,
-                            merge=not full)
+                            merge=not full, chat_id=chat_id)
         if ex.get("question"):
             return [ex["question"]]
         if not lines:
@@ -5531,7 +5557,8 @@ class Store:
                 "text": r["text"], "source": r["source"],
                 "created": r["ts"], "last_used": r["last_used"],
                 "pinned": bool(r["pinned"]), "trust": r["trust"],
-                "source_message_id": r["source_message_id"]}
+                "source_message_id": r["source_message_id"],
+                "chat_id": r["chat_id"], "words": r["words"]}
 
     MEMORY_KINDS = ("fact", "preference", "project", "note", "lesson")
     MAX_MEMORY_TEXT = 500
@@ -5662,7 +5689,8 @@ class Store:
         return True
 
     _MEM_COLS = ("m.id, m.kind, m.status, m.text, m.source, m.ts, "
-                 "m.last_used, m.pinned, m.trust, m.source_message_id")
+                 "m.last_used, m.pinned, m.trust, m.source_message_id, "
+                 "m.chat_id, m.words")
 
     def memory_list(self, kind: str | None = None, query: str | None = None,
                     limit: int = 50, before: int | None = None) -> list:
@@ -5706,6 +5734,31 @@ class Store:
             "ORDER BY m.pinned DESC, m.id DESC LIMIT ?",
             params + [limit]).fetchall()
         return [self._memory_row(r) for r in rows]
+
+    def memory_provenance(self, texts) -> dict:
+        """Where each recalled row came from: the chat it was said in and
+        when. Recall returns text, and a fact he stated on Monday has to be
+        able to say that on Friday - a row with no chat (an older row, a
+        summary, a worker note) carries none rather than a guess."""
+        want = [t for t in dict.fromkeys(texts or []) if t]
+        if not want:
+            return {}
+        out = {}
+        chunk = 200
+        for i in range(0, len(want), chunk):
+            part = want[i:i + chunk]
+            marks = ",".join("?" for _ in part)
+            try:
+                rows = self.db.execute(
+                    f"SELECT text, chat_id, ts FROM memory WHERE text IN "
+                    f"({marks}) AND superseded_by IS NULL ORDER BY id DESC",
+                    part).fetchall()
+            except sqlite3.OperationalError:
+                return out
+            for r in rows:
+                out.setdefault(r["text"], {"chat": r["chat_id"],
+                                           "ts": r["ts"]})
+        return out
 
     def memory_get(self, mid: int) -> dict | None:
         r = self.db.execute(
