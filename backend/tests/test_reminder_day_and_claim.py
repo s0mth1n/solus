@@ -95,3 +95,25 @@ def test_the_live_turn_says_it_once(tmp_path):
         assert not any(FAILED_LINE in t for t in said), said
     finally:
         srv2.stop()
+
+
+def test_a_claim_about_a_reminder_that_exists_is_not_a_failure(tmp_path):
+    """THE LIVE SHAPE ON THE NEW BUILD (12-17, ids 130-131, same second).
+
+    The guard judges the TURN's delta: a reply that names a reminder set a
+    moment before - a retry, or the next turn - reads as a change with no
+    row above the watermark, so the true ack and a false failure go out
+    together. The store is the authority on whether the reminder exists, not
+    this turn's arithmetic."""
+    app, srv = _app(tmp_path, ["Changed your reminder to 8:15 PM tomorrow."])
+    try:
+        app.store.reminder_add(
+            datetime(2026, 12, 18, 20, 15,
+                     tzinfo=ZoneInfo(app.cfg.timezone)).timestamp(),
+            "check the box", msg_id=1)
+        # "thanks" is special-cased before the guard; this is an ordinary
+        # turn whose reply happens to name the reminder
+        said = _say(app, "sounds good")
+        assert not any(FAILED_LINE in t for t in said), said
+    finally:
+        srv.stop()
