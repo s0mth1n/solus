@@ -100,3 +100,33 @@ def test_a_blocked_pool_with_nothing_recorded_says_so_in_words(tmp_path):
     assert reasons, "an empty reasons map reads as nothing at all"
     assert "?" in reasons, reasons
     assert "blocked" in reasons["?"], reasons
+
+
+def test_a_parked_key_that_is_also_set_aside_names_the_gate_that_stopped_it(
+        tmp_path):
+    """Candidacy checks set-aside before parked, so a key that is both was
+    stopped by the set-aside. The pair is pinned because it is the ordering
+    fix, and an ordering can regress without anything else noticing. A unit
+    test rather than a behaviour one: two gates on one entry cannot both be
+    reached through a call whose outcome is the same either way."""
+    llm = _llm(tmp_path)
+    llm._setaside["p1"] = time.time() + 600
+    llm.__dict__.setdefault("_parked", {})["p1"] = "bad API key"
+    reasons = llm._blocked_reasons()
+    assert reasons.get("p1") == "set aside after repeated failures", reasons
+
+
+def test_a_disabled_entry_the_worker_prefers_is_not_reported_as_disabled(
+        tmp_path):
+    """The enabled check has an override in candidacy: a disabled entry is
+    admitted when it is the worker's preference, so "disabled" is not the gate
+    that stopped it - the missing key is (main 12-16)."""
+    from solus.llm import WORKER_PREF
+
+    llm = _llm(tmp_path, enabled=False)
+    tok = WORKER_PREF.set("p1")
+    try:
+        reasons = llm._blocked_reasons()
+    finally:
+        WORKER_PREF.reset(tok)
+    assert reasons.get("p1") != "disabled", reasons

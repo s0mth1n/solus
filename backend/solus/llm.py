@@ -1037,8 +1037,16 @@ class LLM:
         cap0 = max_tokens          # each provider starts at this cap
         for _round in (0, 1):
             providers = self._available(light=light, background=background)
+            # THE FILTER BELOW IS THE ONLY PLACE THAT ASKS ABOUT VISION
+            # (main 12-16): the diagnostic further down used to call
+            # _sees_images itself, which made a second door onto the same
+            # question and an undeclared one. The names it dropped are handed
+            # over instead.
+            _blind = set()
             if needs_vision:
+                _before = [p.name for p in providers]
                 providers = [p for p in providers if self._sees_images(p)]
+                _blind = set(_before) - {p.name for p in providers}
                 # PROVEN EYES FIRST: an entry the probe watched name the
                 # colour of a red square goes ahead of one that merely claims
                 # image input, so a photo is not spent on a maybe. Stable, so
@@ -1072,8 +1080,7 @@ class LLM:
                 default=30,
             )
             reasons = self._blocked_reasons(
-                light=light, background=background,
-                needs_vision=needs_vision)
+                light=light, background=background, blind=_blind)
             cb = getattr(self, "on_event", None)
             if cb:
                 try:
@@ -1877,7 +1884,7 @@ class LLM:
 
     def _blocked_reasons(self, light: bool = False,
                          background: bool = False,
-                         needs_vision: bool = False) -> dict:
+                         blind: set | None = None) -> dict:
         """Why each entry cannot take this call right now.
 
         THE COOLDOWN OUTLIVED ITS REASON (main 12-16). This map used to be built
@@ -1902,7 +1909,17 @@ class LLM:
             # reporting the cooldown would promise it recovers in 43 seconds
             # when it will never be a candidate. That is worse than a vague
             # line - it is an actively wrong one (main 12-16).
-            if not p.enabled:
+            # THE ENABLED CHECK HAS AN OVERRIDE IN CANDIDACY (main 12-16):
+            # _available_inner admits a disabled entry when it is the worker's
+            # preference or the pinned catalog entry, so bare "not enabled" is
+            # not always the stopper - a disabled entry with a key is admitted,
+            # and the gate that stopped it was the key. Read the same condition
+            # rather than half of it.
+            _admitted_when_off = (
+                p.name == WORKER_PREF.get()
+                or (self._pin is not None and p.catalog
+                    and p.name == self._pin))
+            if not p.enabled and not _admitted_when_off:
                 why = "disabled"
             elif self._down_until.get(p.name, 0) > now:
                 why = self._down_reason.get(p.name) or "cooling"
@@ -1915,7 +1932,7 @@ class LLM:
                 why = "benched for background work"
             elif not p.api_key() and not p.keyless:
                 why = "no key"
-            elif needs_vision and not self._sees_images(p):
+            elif blind and p.name in blind:
                 why = "cannot read images"
             elif not self._within_budget(p):
                 why = "over its budget for now"
