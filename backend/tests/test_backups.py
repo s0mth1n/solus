@@ -192,3 +192,90 @@ def test_boot_tells_the_owner_which_backup_came_back(tmp_path):
                    for t in said)
     finally:
         srv2.stop()
+
+
+def test_a_corrupt_db_restores_from_a_copy_taken_before_a_migration(
+        tmp_path):
+    """A data migration's own pre-flight copy is a restore point, and
+    restoring it has to work: the schema under it is older than this build,
+    so the app has to bring it forward and his facts have to come back."""
+    from solus import migrations
+    st = Store(str(tmp_path))
+    st.remember("fact", "the good fact")
+    st.close()
+    pre = migrations.backup(os.path.join(str(tmp_path), "solus.db"),
+                            str(tmp_path), "tasks.ack_sent")
+    assert pre and os.path.exists(pre)
+    con = sqlite3.connect(pre)          # the schema moved on under the copy
+    try:
+        con.execute(f"PRAGMA user_version={migrations.CURRENT - 1}")
+        con.commit()
+    finally:
+        con.close()
+    _wedge(tmp_path)
+    st2 = Store(str(tmp_path))
+    try:
+        assert st2.recovered_from is not None
+        assert st2.restored_backup == os.path.basename(pre)
+        assert migrations.version(st2.db) == migrations.CURRENT
+        rows = st2.db.execute("SELECT text FROM memory").fetchall()
+        assert any(r["text"] == "the good fact" for r in rows), rows
+        st2.remember("fact", "still writable")
+    finally:
+        st2.close()
+
+
+def test_a_broken_copy_from_before_a_migration_is_not_offered(tmp_path):
+    """Listed but not offered: a copy that will not open is skipped, and the
+    boot is the clean start it would have been without it."""
+    from solus import migrations
+    st = Store(str(tmp_path))
+    st.remember("fact", "doomed")
+    st.close()
+    pre = migrations.backup(os.path.join(str(tmp_path), "solus.db"),
+                            str(tmp_path), "tasks.ack_sent")
+    size = os.path.getsize(pre)
+    with open(pre, "r+b") as f:
+        f.truncate(size // 2)
+    _wedge(tmp_path)
+    st2 = Store(str(tmp_path))
+    try:
+        assert st2.restored_backup is None
+        assert st2.db.execute("SELECT count(*) c FROM memory"
+                              ).fetchone()["c"] == 0
+    finally:
+        st2.close()
+
+
+def test_the_doctor_counts_a_copy_taken_before_a_migration(tmp_path):
+    from test_core import make_app
+    app, srv = make_app(tmp_path, [])
+    try:
+        bdir = tmp_path / "backups"
+        bdir.mkdir(exist_ok=True)
+        (bdir / "pre-migration-tasks.ack_sent-20261216-120000.db"
+         ).write_bytes(b"x")
+        checks = {c["id"]: c for c in doctor.doctor(app)["checks"]}
+    finally:
+        srv.stop()
+    b = checks["backup"]
+    assert b["level"] == "ok", b
+    assert "pre-migration copy" in b["message"], b
+    assert "tasks.ack_sent" in b["message"], b
+
+
+def test_the_doctor_warns_when_the_newest_copy_is_old(tmp_path):
+    from test_core import make_app
+    app, srv = make_app(tmp_path, [])
+    try:
+        bdir = tmp_path / "backups"
+        bdir.mkdir(exist_ok=True)
+        (bdir / "pre-migration-tasks.ack_sent-20261201-120000.db"
+         ).write_bytes(b"x")
+        checks = {c["id"]: c for c in doctor.doctor(app)["checks"]}
+    finally:
+        srv.stop()
+    b = checks["backup"]
+    assert b["level"] == "warn", b
+    assert "No recent restore point" in b["message"], b
+    assert "pre-migration copy" in b["message"], b

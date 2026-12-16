@@ -1024,29 +1024,28 @@ def doctor(app, cfg_path: str = "") -> dict:
             "Set heartbeat_minutes (for example 60) in config.")
     else:
         add("heartbeat", "ok", f"Heartbeat every {cfg.heartbeat_minutes} min.")
-    # backups (survey 12): no snapshot, or none in the last 8 days
-    try:
-        snaps = sorted(
-            f for f in os.listdir(os.path.join(cfg.data_dir, "backups"))
-            if f.startswith("solus-") and f.endswith(".db"))
-    except OSError:
-        snaps = []
-    if not snaps:
-        add("backup", "warn", "No backup snapshots yet; the weekly job "
-            "makes the first one.", "Keep the weekly_backup job enabled.")
+    # restore points (survey 12): nothing that could be put back, or nothing
+    # in the last 8 days. A copy taken before a data migration counts: it is
+    # a copy of his database, and it is the one he needs when a migration is
+    # what went wrong (12-16)
+    from . import backupcheck
+    points = backupcheck.restore_points(cfg.data_dir)
+    if not points:
+        add("backup", "warn", "No restore point yet; the weekly job makes "
+            "the first one.", "Keep the weekly_backup job enabled.")
     else:
-        stamp = snaps[-1][len("solus-"):-len(".db")]
-        try:
-            age = time.time() - time.mktime(
-                time.strptime(stamp, "%Y%m%d-%H%M%S"))
-        except ValueError:
-            age = 8 * 86400 + 1
+        newest = points[0]
+        what = ("a weekly snapshot" if newest["kind"] == "snapshot"
+                else "a pre-migration copy (taken before "
+                     f"{newest['tag'] or 'a migration'})")
+        when = time.strftime("%d %b", time.localtime(newest["at"] or 0))
+        age = time.time() - (newest["at"] or 0)
         if age > 8 * 86400:
-            add("backup", "warn", f"No recent backup: the newest snapshot "
-                f"is {stamp[:8]}.", "Check the weekly_backup job.")
+            add("backup", "warn", f"No recent restore point: the newest is "
+                f"{what} from {when}.", "Check the weekly_backup job.")
         else:
-            add("backup", "ok", f"Newest backup {stamp[:8]}, "
-                f"{len(snaps)} kept.")
+            add("backup", "ok", f"Newest restore point is {what} from "
+                f"{when}, {len(points)} kept.")
     # the channel poller: a flapping one must not look idle
     try:
         _ps = poller_state(app)

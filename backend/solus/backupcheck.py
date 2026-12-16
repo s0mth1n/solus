@@ -24,20 +24,69 @@ STALE_DAYS = 8          # the job is weekly; a week plus a day is late
 KV_SAID = "backup_check_said"   # the day a boot line was last sent
 
 
-def snapshots(data_dir: str) -> list[str]:
-    """The snapshots on disk, newest first."""
+PRE = "pre-migration-"          # what migrations.backup() names its copy
+
+
+def _classify(name: str):
+    """What a file in data/backups is: a weekly snapshot, a copy taken before
+    a data migration, or neither. Both are copies of the database and both
+    can be put back, which is the whole reason this exists."""
+    if not name.endswith(".db"):
+        return None
+    if name.startswith("solus-"):
+        return {"kind": "snapshot", "tag": "",
+                "stamp": name[len("solus-"):-len(".db")]}
+    if name.startswith(PRE):
+        parts = name[len(PRE):-len(".db")].rsplit("-", 2)
+        if len(parts) != 3:
+            return None
+        return {"kind": "pre-migration", "tag": parts[0],
+                "stamp": "-".join(parts[1:])}
+    return None
+
+
+def _stamp_epoch(stamp: str) -> float:
+    try:
+        return time.mktime(time.strptime(stamp, "%Y%m%d-%H%M%S"))
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def restore_points(data_dir: str) -> list[dict]:
+    """Every copy of the database that could be put back, newest first.
+
+    Two kinds live in data/backups: the weekly solus-<stamp>.db snapshots and
+    the pre-migration-<tag>-<stamp>.db copies a data migration takes before it
+    touches anything. The second kind is exactly what he needs when a
+    migration is what went wrong, and the moment he needs it is the moment
+    this used to say nothing had been taken (12-16)."""
     d = os.path.join(data_dir, "backups")
     try:
-        names = [f for f in os.listdir(d)
-                 if f.startswith("solus-") and f.endswith(".db")]
+        names = os.listdir(d)
     except OSError:
         return []
-    return [os.path.join(d, n) for n in sorted(names, reverse=True)]
+    out = []
+    for n in names:
+        c = _classify(n)
+        if not c:
+            continue
+        out.append({"name": n, "path": os.path.join(d, n), "kind": c["kind"],
+                    "tag": c["tag"], "stamp": c["stamp"],
+                    "at": _stamp_epoch(c["stamp"])})
+    out.sort(key=lambda r: (r["at"], r["name"]), reverse=True)
+    return out
+
+
+def snapshots(data_dir: str) -> list[str]:
+    """The weekly snapshots on disk, newest first."""
+    return [r["path"] for r in restore_points(data_dir)
+            if r["kind"] == "snapshot"]
 
 
 def newest(data_dir: str) -> str:
-    got = snapshots(data_dir)
-    return got[0] if got else ""
+    """The copy that would be put back: the newest of either kind."""
+    got = restore_points(data_dir)
+    return got[0]["path"] if got else ""
 
 
 def _counts(db_path: str) -> dict:
@@ -63,9 +112,12 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     """Restore the newest snapshot (or the one named) into a temp dir and open
     it. Returns {ok, snapshot, age_days, size_mb, rows, memory_files, error}."""
     snap = snapshot or newest(data_dir)
+    kind = _classify(os.path.basename(snap)) if snap else None
     out = {"ok": False, "snapshot": os.path.basename(snap) if snap else "",
+           "kind": (kind or {}).get("kind", ""),
+           "tag": (kind or {}).get("tag", ""),
            "age_days": None, "size_mb": None, "rows": {}, "memory_files": 0,
-           "error": "", "count": len(snapshots(data_dir))}
+           "error": "", "count": len(restore_points(data_dir))}
     if not snap or not os.path.exists(snap):
         out["error"] = ("no backup has been taken yet" if not snap
                         else f"the newest snapshot {snap} is gone")
@@ -75,7 +127,12 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     except OSError as e:
         out["error"] = f"{type(e).__name__}: {e}"
         return out
-    out["age_days"] = round((time.time() - st.st_mtime) / DAY, 1)
+    # how old it is, from the date the app wrote into its own name: a copy or
+    # a restore rewrites mtime, and a copy whose name and mtime disagree is
+    # the one thing that would make the boot line and the doctor say
+    # different things about the same folder (12-16)
+    born = (_stamp_epoch((kind or {}).get("stamp") or "")) or st.st_mtime
+    out["age_days"] = round((time.time() - born) / DAY, 1)
     out["size_mb"] = round(st.st_size / (1024 * 1024), 2)
     tmp = tempfile.mkdtemp(prefix="solus-backup-check-")
     try:
@@ -103,14 +160,16 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
         except sqlite3.Error as e:
             out["error"] = f"it opens but will not read: {type(e).__name__}: {e}"
             return out
-        # the memory files that belong to this snapshot
-        stem = os.path.basename(snap)[len("solus-"):-len(".db")]
-        bdir = os.path.dirname(snap)
-        try:
-            out["memory_files"] = sum(
-                1 for f in os.listdir(bdir) if f.startswith(stem + "-"))
-        except OSError:
-            out["memory_files"] = 0
+        # the memory files that belong to a weekly snapshot; a pre-migration
+        # copy is the database alone, so there is nothing to count
+        if out["kind"] == "snapshot":
+            stem = os.path.basename(snap)[len("solus-"):-len(".db")]
+            bdir = os.path.dirname(snap)
+            try:
+                out["memory_files"] = sum(
+                    1 for f in os.listdir(bdir) if f.startswith(stem + "-"))
+            except OSError:
+                out["memory_files"] = 0
         out["ok"] = True
         return out
     finally:
@@ -118,12 +177,20 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
 
 
 def line(r: dict, stale_days: int = STALE_DAYS) -> str:
-    """One line: what the newest backup is, and whether it restores."""
+    """One line: what the newest copy is, and whether it restores. A copy
+    taken before a migration says so and names the migration: that is the one
+    he needs when a migration is what went wrong."""
     if not r.get("snapshot"):
         return ("backup: none has been taken yet - the weekly job makes the "
                 "first one, or run `solus-ctl backups` after it has.")
-    head = (f"backup: newest {r['snapshot']}, {r['age_days']} days old, "
-            f"{r['size_mb']} MB")
+    if r.get("kind") == "pre-migration":
+        tag = r.get("tag") or "a migration"
+        head = (f"backup: newest is a pre-migration copy "
+                f"({r['snapshot']}), taken before {tag}, "
+                f"{r['age_days']} days old, {r['size_mb']} MB")
+    else:
+        head = (f"backup: newest {r['snapshot']}, {r['age_days']} days old, "
+                f"{r['size_mb']} MB")
     if r["ok"]:
         rows = r["rows"]
         return (f"{head}, restores cleanly (schema {rows.get('schema')}, "
