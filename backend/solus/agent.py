@@ -13623,13 +13623,56 @@ class Solus:
             return True
         return not last.rstrip().endswith("?")
 
+    def _offer_phrase(self, kind: str) -> str:
+        """What the pending offer is, in words he can pick between."""
+        try:
+            if kind == "rerun":
+                ids = json.loads(self.store.kv_get("rerun_offer", "[]"))
+                titles = []
+                for tid in ids[:2]:
+                    t = self.store.task_get(tid)
+                    if t is not None:
+                        titles.append(str(t["title"])[:40])
+                if titles:
+                    return "rerunning " + ", ".join(f"\"{x}\"" for x in titles)
+                return "rerunning the cut-off job"
+            if kind == "fresh":
+                f = json.loads(self.store.kv_get("fresh_offer", "null"))
+                title = str((f or {}).get("title") or "")[:40]
+                return f"a fresh run of \"{title}\"" if title else "a fresh run"
+            if kind == "text":
+                t = json.loads(self.store.kv_get("text_offer", "null"))
+                txt = str((t or {}).get("text") or "")[:40]
+                return f"starting what was cut off (\"{txt}\")" if txt \
+                    else "starting what was cut off"
+        except (TypeError, ValueError):
+            pass
+        return "the job waiting"
+
+    def _two_waiting_line(self, live, kind: str) -> str:
+        """One line naming every live card and the offer, so a yes that
+        would otherwise approve the wrong thing is a question instead."""
+        parts = []
+        for i, (_tid, p) in enumerate(live, 1):
+            what = str(p.get("summary") or p.get("label") or "a command")[:50]
+            parts.append(f"{i}) the card to {what}")
+        n = len(live) + 1
+        parts.append(f"{n}) {self._offer_phrase(kind)}")
+        return ("Two things are waiting: " + "; ".join(parts)
+                + f". Say 'yes {n}' for the job, or 'yes 1' for the card.")
+
     async def _typed_approval(self, text: str, item: dict) -> bool:
         """Answer a card by typing, not only by tapping.
 
         "yes", "go ahead", "no", "don't" in the thread a card was raised in
-        answers that card, once, through the same record a tap makes. With no
-        card open it says so instead of guessing; with two open it asks which
-        one rather than picking.
+        answers that card, once, through the same record a tap makes.
+
+        With nothing open it claims nothing and the turn goes on. With two
+        cards open it asks which. With a card AND an offer open it asks too,
+        naming both, because a yes that quietly approves the card is the one
+        mistake he cannot see: the job he was promised keeps waiting and
+        nothing said so (12-16). A numbered answer picks either - the last
+        number is the job, which hands the turn back to the offer branch.
         """
         m = _CARD_ANSWER.match(" ".join((text or "").split()))
         if not m:
@@ -13658,14 +13701,29 @@ class Solus:
             # delegate tests in test_core and six in test_fixes (12-16).
             # So it claims nothing and the turn goes on as it always did.
             return False
+        # A CARD AND A JOB ARE NOT THE SAME QUESTION (12-16). With an offer
+        # also waiting, a bare yes used to approve the card whichever of the
+        # two was newer, and never mentioned the job still waiting - the one
+        # case he cannot see. It asks instead, names both, and acts on
+        # neither until he picks.
+        _kind = self._pending_offer()
+        _offer_live = _kind in ("rerun", "fresh", "text")
         if which:
             idx = int(which) - 1
+            if _offer_live and idx == len(live):
+                # he picked the job by its number: the turn goes on and the
+                # offer branch runs it
+                return False
             if not (0 <= idx < len(live)):
                 await self._say(f"There are only {len(live)} card"
                                 f"{'' if len(live) == 1 else 's'} open.",
                                 reply_to=mid)
                 return True
             tid, _ = live[idx]
+        elif _offer_live:
+            await self._say(self._two_waiting_line(live, _kind),
+                            reply_to=mid)
+            return True
         elif len(live) > 1:
             lines = [f"{i}) {str(p.get('summary') or 'card')[:60]}"
                      for i, (_, p) in enumerate(live, 1)]

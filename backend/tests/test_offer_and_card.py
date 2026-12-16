@@ -61,19 +61,28 @@ def test_with_only_a_card_open_a_yes_answers_the_card(tmp_path):
         srv.stop()
 
 
-def test_with_both_open_the_card_wins_and_the_offer_survives(tmp_path):
+def test_with_both_open_a_bare_yes_asks_and_acts_on_neither(tmp_path):
+    # THE RULE CHANGED ON 12-16, DELIBERATELY (main). This pin used to hold
+    # "the card wins and the offer survives": a bare yes approved the card
+    # whichever of the two was newer, and never mentioned the job still
+    # waiting - the one mistake he cannot see, because he was promised a
+    # rerun and a command he had half-forgotten ran instead. A card and an
+    # offer now ask, naming both, and act on neither until he picks.
     app, srv = _app(tmp_path)
     try:
         ev = _card(app)
         _offer(app, tids=(3, 4))
         took = run(app._typed_approval("yes", {"message_id": 1}))
-        # the card answered, and the offer is still there to be answered
         assert took is True
+        assert not ev.is_set()          # the card was not approved
+        assert json.loads(app.store.kv_get("rerun_offer", "[]")) == [3, 4]
+        line = _said(app)[-1]
+        assert "Two things are waiting" in line, line
+        assert "card" in line and "rerun" in line.lower(), line
+        # picking the card approves it and still leaves the offer
+        assert run(app._typed_approval("yes 1", {"message_id": 2})) is True
         assert ev.is_set()
         assert json.loads(app.store.kv_get("rerun_offer", "[]")) == [3, 4]
-        # and the next bare yes is for the offer, not for a card that is done
-        took2 = run(app._typed_approval("yes", {"message_id": 2}))
-        assert took2 is False
     finally:
         srv.stop()
 
