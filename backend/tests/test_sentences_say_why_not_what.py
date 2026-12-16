@@ -122,3 +122,24 @@ def test_the_words_helper_says_the_sentence_and_admits_when_there_is_none():
     assert words_mod.words(RuntimeError("the page timed out")) == \
         "the page timed out"
     assert words_mod.words(RuntimeError()) == "it did not say why"
+
+
+def test_a_failed_access_record_says_what_the_store_said():
+    """Driven, not static: the static walk only sees the shapes it names, so
+    the sentence is checked where a worker reads it. The store's message is
+    the useful part; the class name is machinery."""
+    import asyncio
+
+    from solus import tools
+
+    class _Store:
+        def access_missing(self, *a, **k):
+            raise RuntimeError("database is locked")
+
+    ctx = tools.ToolContext(cfg=None, store=_Store())
+    out = asyncio.run(tools._need_access(
+        {"kind": "login", "label": "bank", "scope": "read", "why": "to check"},
+        ctx, app=None, tid=7))
+    assert "database is locked" in out, out
+    assert "RuntimeError" not in out, out
+    assert "do not claim it was declared" in out, out

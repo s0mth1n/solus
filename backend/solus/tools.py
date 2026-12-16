@@ -11105,9 +11105,14 @@ async def _need_access(args, ctx, app=None, tid=None):
             str(args.get("scope", ""))[:200],
             str(args.get("why", ""))[:300])
     except Exception as e:         # noqa: BLE001 - say it, never claim it
+        # WHAT THE STORE SAID, NOT WHAT KIND OF OBJECT RAISED (12-17): the
+        # sentence a worker reads carried the exception's class name, so a
+        # failed record told it "OperationalError" and nothing it could act
+        # on. The class stays in the trace; the sentence reads the message,
+        # the way every other tool result in this module does.
         return (f"error: the access need could not be recorded "
-                f"({type(e).__name__}), so the owner was not asked. Say that "
-                f"in the report and do not claim it was declared.")
+                f"({_words(e)}), so the owner was not asked. Say that in the "
+                f"report and do not claim it was declared.")
     try:
         if app is not None:
             app.trace("access_missing", id=int(tid), label=label[:60])
