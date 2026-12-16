@@ -4950,6 +4950,30 @@ class Solus:
                 "poll, never say you will keep checking, and do not list "
                 "task ids; say what is running in plain words.\n")
 
+    def _zone_for_prompt(self) -> str:
+        """The zone the prompt states, with a note when it is not known to be
+        his.
+
+        Nothing in the code can know his zone. First run writes the BOX's zone
+        into the config (firstrun._host_timezone, the box's /etc/timezone), and
+        a UTC box is a valid IANA zone, so doctor's only timezone warning never
+        fires for it. So when the configured zone is missing, unreadable, or the
+        box's own, the prompt says so and tells the model to ask before relying
+        on a date or time, rather than answering off the box's clock (nod,
+        src/runtime/time-context.ts: "User time zone: unknown, so ask before
+        relying on local time")."""
+        cfg_zone = str(getattr(self.cfg, "timezone", "") or "").strip()
+        host = _host_zone()
+        key = _zone_key(cfg_zone)
+        if not key:
+            shown = host or "the box's zone"
+            return (f"{shown} (inferred from the box, none configured: say you "
+                    "are assuming it and ask him which zone he is in)")
+        if host and key == _zone_key(host):
+            return (f"{cfg_zone} (inferred from the box: say you are assuming "
+                    "it and ask him which zone he is in)")
+        return cfg_zone
+
     def _today_str(self, ts: float | None = None) -> str:
         """'Tuesday 2026-12-08' in his zone: the weekday is what the
         model counts relative dates from (dogfood 12-08 T8b)."""
@@ -8905,7 +8929,7 @@ class Solus:
         # behaviour rules + the capability block built from the registry
         _lt = self._local_now()
         system = prompts.front_system(
-            self.cfg, self._today_str(), self.cfg.timezone,
+            self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
@@ -10637,7 +10661,7 @@ class Solus:
         running = [r["title"][:60] for r in st.running_tasks()]
         _lt = self._local_now()
         system = prompts.front_system(
-            self.cfg, self._today_str(), self.cfg.timezone,
+            self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
@@ -17387,7 +17411,7 @@ class Solus:
         # behaviour rules + the capability block built from the registry
         _lt = self._local_now()
         system = prompts.front_system(
-            self.cfg, self._today_str(), self.cfg.timezone,
+            self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt))
         # BC-22 (captest15): the small front model cannot count weekdays
         # ahead ("Dec 18, 2026 is a Friday" - it is not). Hand it the
@@ -31372,6 +31396,35 @@ def _day_answer(row: str) -> str:
     body = re.sub(r"(?i)^my\b", "your", body)
     body = body[0].upper() + body[1:]
     return body + "."
+
+
+# UTC under more than one name: /etc/timezone writes Etc/UTC, a config may say
+# UTC, and they are the same zone. nanobot normalises the same set
+# (nanobot/config/timezone.py, _UTC_ALIASES).
+_UTC_ALIASES = frozenset({
+    "Etc/GMT", "Etc/UTC", "Etc/Universal", "Etc/Zulu", "GMT", "GMT0",
+    "Greenwich", "UCT", "UTC", "Universal", "Zulu"})
+
+
+def _zone_key(name: str) -> str:
+    """A zone name as one comparable key, or "" when it is not a zone."""
+    try:
+        from zoneinfo import ZoneInfo
+        z = ZoneInfo(str(name or "").strip())
+    except Exception:                 # noqa: BLE001 - unusable is unusable
+        return ""
+    key = str(getattr(z, "key", "") or name)
+    return "UTC" if key in _UTC_ALIASES else key
+
+
+def _host_zone() -> str:
+    """The zone the box is in, from the one place that already answers it:
+    first-run infers the same value and writes it to the config."""
+    try:
+        from .firstrun import _host_timezone
+        return str(_host_timezone() or "")
+    except Exception:                 # noqa: BLE001 - a note, not state
+        return ""
 
 
 def _utc_stamp(local) -> str:

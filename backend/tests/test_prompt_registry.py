@@ -115,11 +115,22 @@ def test_the_prompt_stays_within_its_budget():
     Measured on the call the app actually makes, UTC instant included: a
     budget test that leaves out a value every real turn passes is a check
     that cannot fire (12-16: the UTC clause took the shipped prompt to
-    17007 while this test read 16976)."""
+    17007 while this test read 16976).
+
+    The ceiling moved 17000 -> 17150 on 12-16 for the inferred-zone note
+    (the zone is the box's own, or missing): it applies only in that case and
+    costs about 100 chars. A correct zone still lands at 16991."""
     cfg = _cfg()
     system = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta", "11:00",
                                   "2026-12-16 05:30")
-    assert len(system) < 17000
+    assert len(system) < 17150
+    # the worst case the app can send: an inferred zone with its note
+    inferred = prompts.front_system(
+        cfg, "2026-12-16",
+        "Etc/UTC (inferred from the box, none configured: say you are "
+        "assuming it and ask him which zone he is in)",
+        "11:00", "2026-12-16 05:30")
+    assert len(inferred) < 17150
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 

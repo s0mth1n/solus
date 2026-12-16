@@ -69,3 +69,40 @@ def test_the_prompt_states_the_utc_instant_beside_his_time(tmp_path):
     assert "the time in his zone is 00:30, which is 2026-12-18 19:00 UTC" \
         in system, system[:400]
     assert "Asia/Calcutta" in system, system[:400]
+
+
+def _system_of(tmp_path, zone, monkeypatch, host="Etc/UTC"):
+    """The system message a real front turn sends, with the box's zone fixed."""
+    from test_core import run
+    import solus.agent as _A
+    monkeypatch.setattr(_A, "_host_zone", lambda: host)
+    app, srv = _app(tmp_path, zone)
+    run(app.handle({"text": "what's on today", "message_id": 950}))
+    srv.stop()
+    return str((srv.requests[0].get("messages") or [{}])[0].get("content", ""))
+
+
+def test_a_zone_that_is_the_boxs_own_is_stated_as_inferred(tmp_path, monkeypatch):
+    """First run writes the box's zone into the config (firstrun._host_timezone
+    reads /etc/timezone), and a UTC box is a valid IANA zone, so doctor's only
+    timezone warning never fires. The prompt has to say the zone was inferred
+    and tell the model to ask, or a UTC box answers his dates off UTC for five
+    and a half hours every evening and nothing anywhere says so."""
+    system = _system_of(tmp_path, "Etc/UTC", monkeypatch)
+    assert "Etc/UTC (inferred from the box" in system, system[:600]
+    assert "ask him which zone he is in" in system, system[:600]
+
+
+def test_his_own_zone_carries_no_note(tmp_path, monkeypatch):
+    system = _system_of(tmp_path, "Asia/Calcutta", monkeypatch)
+    assert "Asia/Calcutta" in system, system[:600]
+    assert "inferred from the box" not in system, system[:600]
+
+
+def test_a_missing_zone_names_the_boxs_and_says_so(tmp_path, monkeypatch):
+    """Empty or unreadable: _local_now falls back to the process zone, so the
+    prompt has to name the zone that was actually used, not an empty string."""
+    system = _system_of(tmp_path, "", monkeypatch)
+    assert "Etc/UTC (inferred from the box, none configured" in system, \
+        system[:600]
+    assert "ask him which zone he is in" in system, system[:600]
