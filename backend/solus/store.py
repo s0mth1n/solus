@@ -6882,7 +6882,12 @@ class Store:
             "SELECT delete_after_run, fires_today, fires_day"
             " FROM schedules WHERE id=?", (sid,)).fetchone()
         now = time.time()
-        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        # HIS DAY, NOT THE BOX'S (main 12-16): this key decides when the daily
+        # fire cap resets, and built with time.localtime it reset at the box's
+        # midnight - 05:30 for him - so a job could fire twice in one of his
+        # days, or be paused early in the next.
+        from .dates import day_in
+        day = day_in(tz, now)
         if row:
             count = row["fires_today"] + 1 if row["fires_day"] == day else 1
             if count > self.DAILY_FIRE_CAP:

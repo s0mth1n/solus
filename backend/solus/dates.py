@@ -5,7 +5,27 @@ of counting. Convention: "next <weekday>" and "<weekday>" / "this <weekday>"
 are the first such day after today (today counts only for "this"/bare
 when it is that weekday); "last <weekday>" is the most recent before today."""
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+
+from . import quiet as _quiet
+
+
+def day_in(tz: str, ts: float | None = None) -> str:
+    """The calendar day in his zone, as YYYY-MM-DD.
+
+    A day key built with time.localtime is the BOX's day: on a UTC box the
+    daily fire cap reset at 05:30 his time, so a job could fire twice in one of
+    his days or be paused early in the next (main 12-16). The hour helper is in
+    quiet.py because three paths there needed it first; this is the date.
+    """
+    import time as _t
+    ts = _t.time() if ts is None else float(ts)
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(str(tz)) if tz else None
+    except Exception:          # noqa: BLE001 - an unknown zone is the box's
+        zone = None
+    return datetime.fromtimestamp(ts, zone).strftime("%Y-%m-%d")
 
 _WD = ["monday", "tuesday", "wednesday", "thursday", "friday",
        "saturday", "sunday"]
