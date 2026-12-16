@@ -1153,8 +1153,54 @@ class Solus:
         t = asyncio.create_task(coro)
         handling = self.__dict__.setdefault("_handling", set())
         handling.add(t)
-        t.add_done_callback(handling.discard)
+        t.add_done_callback(self._spawn_done)
         return t
+
+    #: how often one kind of background failure may be said, in seconds
+    BG_FAIL_SAY_S = 600
+
+    def _spawn_done(self, task: asyncio.Task) -> None:
+        """A background task that dies says so (main 12-16).
+
+        Ported from two peers that had already solved this, because the rule
+        is not obvious and both of them arrived at it independently:
+        nanobot's channels/feishu/runtime.py::_on_background_task_done (52792e2)
+        and hermes-agent's gateway/cron_store_notices.py::_log_notice_failure
+        (e84079c3). Both retrieve the result inside a done callback, return on
+        cancellation, and report the exception; neither leaves it to garbage
+        collection.
+
+        Ours did leave it: the only callback was `handling.discard`, which
+        touches no result, so a task that raised was reachable only at
+        collection time, where asyncio prints "Task exception was never
+        retrieved" to stderr and he is told nothing. Twenty-one call sites
+        spawn through here - delivery sweeps, offline turns, the doctor - so a
+        failure in any of them was the one kind this whole row exists to stop:
+        a failure with no line at all.
+
+        One line per kind per BG_FAIL_SAY_S: a task that dies on every pass
+        must not become a stream of messages, but the first one is said."""
+        self.__dict__.setdefault("_handling", set()).discard(task)
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except asyncio.CancelledError:      # cancelled between the two reads
+            return
+        if exc is None:
+            return
+        err = f"{type(exc).__name__}: {exc}"[:160]
+        try:
+            self.trace("bg_task_failed", err=err)
+        except Exception:                   # noqa: BLE001 - a trace never stops the line
+            pass
+        said = self.__dict__.setdefault("_bg_fail_said", {})
+        now = time.time()
+        if now - said.get(type(exc).__name__, 0.0) < self.BG_FAIL_SAY_S:
+            return
+        said[type(exc).__name__] = now
+        self._say_soon("A background job failed (" + err + "). I have logged "
+                       "it; everything else is still running.")
 
     def _tt(self) -> tuple:
         """The per-turn bookkeeping maps. Test agents built with
@@ -3343,11 +3389,27 @@ class Solus:
             return True                     # never ran: fire once now
         return now - last >= float(job["interval_s"] or 0)
 
+    #: what he calls each scheduled job, when it fails
+    JOB_LABELS = {"nightly_prune": "Nightly housekeeping",
+                  "weekly_backup": "The weekly backup"}
+
     async def _job_run(self, job: dict, fn, flag: str) -> None:
+        """One scheduled job, and its failure said rather than only traced.
+
+        TRACED AND NOT SAID IS STILL SILENT (main 12-16). The log had the
+        error and he had nothing, which for the weekly backup means a box with
+        no backup and no word about it. The job fires on its own cadence, not
+        on his messages, so one line per failure is not a stream."""
         try:
             await fn(job)
-        except Exception as e:
+        except Exception as e:      # noqa: BLE001 - a job death is a result
+            err = f"{type(e).__name__}: {e}"[:160]
             self.trace("job_error", job=job["name"], err=str(e)[:120])
+            label = self.JOB_LABELS.get(job["name"],
+                                        job.get("name") or "A scheduled job")
+            self._say_soon(label + " failed (" + err + "). Nothing else was "
+                           "affected, and it runs again on its usual "
+                           "schedule.")
         finally:
             self.store.kv_set(flag, "")
 
