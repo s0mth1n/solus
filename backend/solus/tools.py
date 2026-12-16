@@ -347,6 +347,17 @@ WORKER_TOOLS = [
         "he then wants it run, offer it and use the shell tool, which cards "
         "it as usual.",
         {"command": {"type": "string"}}, ["command"]),
+    _fn("pre_push_review",
+        "Set up or run the review that happens before a push. action=install "
+        "puts a pre-push hook in the repo, keeping any hook that was already "
+        "there; action=check reviews exactly the commits being pushed and "
+        "prints what it found with the time it took. It blocks only on a new "
+        "swallowed exception, a secret in the added lines, or a test that "
+        "cannot fail; everything else is a note. The bypass is named in the "
+        "output and leaves a record. It never rewrites history.",
+        {"action": {"type": "string"}, "path": {"type": "string"},
+         "refs": {"type": "string"}},
+        []),
     _fn("propose_conventions",
         "Write a CONVENTIONS.md for a repo by reading what the code already "
         "does. Each rule is derived from the code and carries the count behind "
@@ -2009,6 +2020,31 @@ def _script_path(ctx, raw: str) -> str:
 
 def _script_note_key(path: str) -> str:
     return "script_note:" + os.path.abspath(str(path or ""))
+
+
+async def _pre_push_review(args, ctx, app):
+    """Install the hook, or run the check by hand."""
+    from . import prepush as _pp
+    from . import diffreview as _dr
+    root = _dr.git_root(_bg_data_dir(ctx))
+    action = str(args.get("action") or "check").strip().lower()
+    if action == "install":
+        got = _pp.install(root)
+        if hasattr(app, "trace"):
+            app.trace("pre_push_installed", kept=bool(got["kept"]))
+        return ("Installed the pre-push review at %s.\nIt runs on every "
+                "push, prints what it found and how long it took, and blocks "
+                "only on a new swallowed exception, a secret, or a test that "
+                "cannot fail.\nTo skip it once: SOLUS_SKIP_HOOK=1 git push "
+                "(recorded in %s).%s"
+                % (got["hook"], _pp.LOG,
+                   "\nYour existing hook was kept and still runs after it."
+                   if got["kept"] else ""))
+    got = _pp.review(root, str(args.get("refs") or ""))
+    if hasattr(app, "trace"):
+        app.trace("pre_push_checked", commits=len(got["commits"]),
+                  blocking=len(got["blocking"]))
+    return _pp.render(got)
 
 
 async def _propose_conventions(args, ctx, app):
@@ -8137,6 +8173,7 @@ _IMPLS = {
     "fix_batch": _fix_batch,
     "review_conventions": _review_conventions,
     "propose_conventions": _propose_conventions,
+    "pre_push_review": _pre_push_review,
     "hygiene_fix": _hygiene_fix,
     "fix_change_finding": _fix_change_finding,
     "command_history": _command_history,
