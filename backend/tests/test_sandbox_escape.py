@@ -198,3 +198,16 @@ def test_the_probe_checks_the_network_too():
     assert "1.1.1.1" in script
     # and it is skipped, not failed, where there is no python3 to ask
     assert "command -v python3" in script
+
+
+def test_the_probe_uses_the_real_workspace_and_checks_the_keys(tmp_path):
+    """Probing a private temp folder proved bwrap can confine something. On the
+    proof box that passed while a real command in /var/lib/solus-work read the
+    keys. The probe now runs the argv a real command gets, in the folder it
+    gets, and reads the env file from inside."""
+    from solus import sandbox
+    src = open(sandbox.__file__).read()
+    assert "os.path.realpath(workspace) if os.path.isdir(workspace)" in src
+    script = sandbox._probe_script("/tmp/canary", "/etc/solus/solus.env")
+    assert "/etc/solus/solus.env" in script
+    assert "test -r" in script

@@ -146,7 +146,7 @@ def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
     return argv
 
 
-def _probe_script(canary: str) -> str:
+def _probe_script(canary: str, secret: str = "") -> str:
     """Inside: a write that must work, a read that must fail, and a write to
     the canary that must not reach the host."""
     return ("printf checked > inside && "
@@ -161,7 +161,11 @@ def _probe_script(canary: str) -> str:
             # Untested when there is no python3 inside; then it is not claimed.
             "(! command -v python3 >/dev/null 2>&1 || "
             "! python3 -c \"import socket;socket.setdefaulttimeout(2);"
-            "socket.create_connection(('1.1.1.1',443))\" >/dev/null 2>&1)")
+            "socket.create_connection(('1.1.1.1',443))\" >/dev/null 2>&1)"
+            # AND THE FILES THE PROOF BOX COULD READ (main 12-16): the keys and
+            # the store are the two things a command must never reach, so the
+            # probe reads them from inside exactly as a real command would.
+            + (f" && ! test -r {shlex.quote(secret)}" if secret else ""))
 
 
 _PROBE: dict[tuple, tuple[bool, str]] = {}
@@ -182,18 +186,33 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
     try:
         with tempfile.TemporaryDirectory(prefix="solus-sandbox-probe-") as d:
             root = os.path.realpath(d)
-            ws = os.path.join(root, "workspace")
+            # THE REAL WORKSPACE (main 12-16). Probing a private temp folder
+            # proved that bwrap can confine *something*: on the proof box it
+            # passed while a real command in /var/lib/solus-work could read the
+            # keys, reach the network and write into /root. The probe now runs
+            # the argv a real command gets, in the folder a real command gets,
+            # with the canary outside it.
+            ws = os.path.realpath(workspace) if os.path.isdir(workspace) \
+                else os.path.join(root, "workspace")
             os.makedirs(ws, exist_ok=True)
             canary = os.path.join(root, "outside")
             with open(canary, "w", encoding="utf-8") as f:
                 f.write("unchanged")
-            argv = build_argv(_probe_script(canary), ws, ws, launcher=launcher,
+            secret = (os.environ.get("SOLUS_ENV_FILE") or "").strip()
+            if secret and not os.path.exists(secret):
+                secret = ""
+            argv = build_argv(_probe_script(canary, secret), ws, ws,
+                              launcher=launcher,
                               shell=shutil.which("bash", path=os.defpath)
                               or "/bin/sh")
             env = {"PATH": os.defpath, "HOME": ws, "LANG": "C.UTF-8"}
             p = subprocess.run(argv, env=env, capture_output=True,
                                timeout=timeout)
             inside = os.path.join(ws, "inside")
+            try:
+                os.remove(inside)          # it is his folder, not ours to litter
+            except OSError:
+                pass
             wrote_inside = False
             try:
                 with open(inside, encoding="utf-8") as f:
