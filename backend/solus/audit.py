@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from .redact import redact
 
@@ -86,3 +87,128 @@ def secret_audit(store, scrub: bool = False) -> dict:
         pass
     return {"clean": not found, "found": found,
             "scrubbed": fixed if scrub else 0}
+
+
+# ---------------------------------------------------------------------------
+# What is already stored: a read-only inventory, counted by kind and place.
+#
+# The audit above asks one question per curated table ("would redact() change
+# this?"). This asks a different one: of the text already in the database, how
+# much of it is shaped like a secret, and where does it sit? It walks every
+# text column the schema actually has - chat history, the FTS shadow tables,
+# facts, kv, whatever a later migration added - so nothing is missed by a list
+# going stale, and it reports counts only. No value is returned, printed or
+# logged: the caller cannot leak what it never receives.
+# ---------------------------------------------------------------------------
+
+_KIND_PATTERNS = (
+    ("pem", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}"
+                       r"\.[A-Za-z0-9_-]{5,}")),
+    ("provider_key", re.compile(
+        r"\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}"
+        r"|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
+        r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}"
+        r"|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,}"
+        r"|(?:sk|rk)_live_[A-Za-z0-9]{16,})\b")),
+    ("connection_string", re.compile(
+        r"\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@[^\s/]+", re.I)),
+    ("ssn", re.compile(r"(?<!\d)(\d{3})-(\d{2})-(\d{4})(?!\d)")),
+    ("card", re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")),
+)
+
+
+def _luhn(digits: str) -> bool:
+    """The card-number checksum: 16 random digits pass it about one time in
+    ten, so a shape alone would count phone numbers and order ids."""
+    total, alt = 0, False
+    for ch in reversed(digits):
+        n = ord(ch) - 48
+        if alt:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+        alt = not alt
+    return total % 10 == 0
+
+
+def _ssn_ok(m) -> bool:
+    area, group, serial = m.group(1), m.group(2), m.group(3)
+    if area in ("000", "666") or area.startswith("9"):
+        return False
+    return group != "00" and serial != "0000"
+
+
+def kinds_in(text: str) -> dict:
+    """{kind: how many} for one piece of text. Never returns the matches."""
+    out: dict = {}
+    if not text or not isinstance(text, str):
+        return out
+    for kind, pat in _KIND_PATTERNS:
+        n = 0
+        for m in pat.finditer(text):
+            if kind == "card":
+                digits = re.sub(r"\D", "", m.group(0))
+                if not (13 <= len(digits) <= 19) or len(set(digits)) == 1:
+                    continue
+                if not _luhn(digits):
+                    continue
+            elif kind == "ssn" and not _ssn_ok(m):
+                continue
+            n += 1
+        if n:
+            out[kind] = n
+    return out
+
+
+def _text_columns(store) -> list:
+    """Every (table, column) the schema actually stores text in."""
+    out = []
+    try:
+        names = [r["name"] for r in store.db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+            " AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()]
+    except Exception:
+        return out
+    for t in names:
+        try:
+            cols = store.db.execute(f"PRAGMA table_info({t})").fetchall()
+        except Exception:
+            continue
+        for c in cols:
+            if str(c["type"] or "").upper() in ("TEXT", "CLOB", ""):
+                out.append((t, str(c["name"])))
+    return out
+
+
+def secret_inventory(store, scan_cap: int = 200000) -> dict:
+    """Counts only: which kinds of secret-shaped text are already stored, and
+    in which table and column. Read only - it changes nothing and returns no
+    value it found."""
+    places: dict = {}
+    by_kind: dict = {}
+    scanned = 0
+    columns = _text_columns(store)
+    for tbl, col in columns:
+        if scanned >= scan_cap:
+            break
+        try:
+            rows = store.db.execute(
+                f"SELECT {col} AS t FROM {tbl}"
+                f" WHERE {col} IS NOT NULL LIMIT ?",
+                (max(1, scan_cap - scanned),)).fetchall()
+        except Exception:
+            continue        # a column this schema version does not have
+        hit: dict = {}
+        for r in rows:
+            scanned += 1
+            for kind, n in kinds_in(r["t"]).items():
+                hit[kind] = hit.get(kind, 0) + n
+        if hit:
+            places[f"{tbl}.{col}"] = hit
+            for kind, n in hit.items():
+                by_kind[kind] = by_kind.get(kind, 0) + n
+    return {"clean": not by_kind, "total": sum(by_kind.values()),
+            "by_kind": by_kind, "places": places,
+            "columns_scanned": len(columns), "rows_scanned": scanned}
