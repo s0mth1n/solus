@@ -196,6 +196,11 @@ def test_a_designator_outside_the_domestic_set_leaves_a_trace():
     assert R.rare_designators(rows) == ["EK 500"]
 
 
+class _Cfg:
+    """The one attribute _task_rows_guard needs from the real config."""
+    timezone = "Asia/Kolkata"
+
+
 def test_a_reply_cannot_state_a_flight_the_rows_do_not_hold():
     """The row set is the task's state, so a message answering for the task
     cannot name a flight or a fare the rows do not carry."""
@@ -204,9 +209,17 @@ def test_a_reply_cannot_state_a_flight_the_rows_do_not_hold():
 
     from solus.agent import Solus as Agent
 
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    # the row's day is the owner's day: the guard reads the configured
+    # zone, and time.strftime here read the process one (the live box runs
+    # UTC, so near midnight IST the two disagree and a fresh row looked
+    # stale). The stub now carries the same clock the real agent has.
     rows = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
              "airline": "IndiGo", "fare": "Rs 6,965.50",
-             "date": time.strftime("%Y-%m-%d")}]
+             "date": datetime.now(ZoneInfo("Asia/Kolkata"))
+                     .strftime("%Y-%m-%d")}]
 
     class _Store:
         @staticmethod
@@ -223,6 +236,8 @@ def test_a_reply_cannot_state_a_flight_the_rows_do_not_hold():
 
     class _Agent:
         store = _Store()
+        cfg = _Cfg()
+        _local_now = Agent._local_now
 
         @staticmethod
         def trace(*a, **k):
@@ -261,6 +276,8 @@ def test_a_reply_from_an_earlier_day_says_which_day_it_answers_from():
 
     class _Agent:
         store = _Store()
+        cfg = _Cfg()
+        _local_now = Agent._local_now
 
         @staticmethod
         def trace(*a, **k):
@@ -502,3 +519,60 @@ def test_a_two_fare_cell_is_accepted_and_prints_both(tmp_path):
     cells = R._cell_values(rows[0])
     # both numbers, in the page's order, neither dropped
     assert "11,346" in cells["fare"] and "10,746" in cells["fare"], cells
+
+
+def test_the_rows_guard_reads_today_from_the_agents_own_clock():
+    """The guard's "today" is the owner's day, not the process's.
+
+    solus/day-timezone changed this line from time.strftime("%Y-%m-%d") to
+    self._local_now(): the live box runs UTC, so a reply sent at 00:30 IST
+    was checked against yesterday and a row gathered that morning was
+    called stale. This pins the mechanism rather than the wording - the
+    guard must ask the agent's clock, and the day it gets is the day it
+    uses."""
+    import json
+    import time
+
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from solus.agent import Solus as Agent
+
+    owner_day = datetime(2026, 12, 17, 0, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+    rows = [{"dep": "07:25", "arr": "09:35", "flight": "6E 2375",
+             "airline": "IndiGo", "fare": "Rs 6,965.50",
+             "date": "2026-12-17"}]
+
+    class _Store:
+        @staticmethod
+        def last_delivered_task():
+            return {"id": "t1", "finished": time.time()}
+
+        @staticmethod
+        def kv_get(key):
+            return json.dumps(rows) if key.startswith("doc_rows:") else ""
+
+        @staticmethod
+        def kv_set(key, value):
+            return None
+
+    class _Agent:
+        store = _Store()
+        calls = []
+
+        def _local_now(self, ts=None):
+            self.calls.append(ts)
+            return owner_day
+
+        @staticmethod
+        def trace(*a, **k):
+            return None
+
+    agent = _Agent()
+    out, _ = Agent._task_rows_guard(
+        agent, "6E 2375 is still the cheapest at Rs 6,965.50.")
+    assert agent.calls, ("the guard read the process clock, not the "
+                         "agent's zone")
+    # the row is from the day the agent's clock says it is: not stale
+    assert not out.startswith("From the rows gathered on"), out
+    assert "6E 2375" in out
