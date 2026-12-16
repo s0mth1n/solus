@@ -53,7 +53,7 @@ def test_the_index_is_built_from_the_stores_own_rows(store):
     done = index.rebuild(store)
     assert set(done) == set(index.RECALL_SOURCES)
     assert all(n >= 1 for n in done.values()), done
-    hits = index.search(store, "Suresh dentist")
+    hits = index.search_all(store, "Suresh dentist")
     assert hits
     assert any("Suresh" in h["text"] for h in hits)
     # a fact that lives in a source the old path cannot see at all
@@ -63,14 +63,14 @@ def test_the_index_is_built_from_the_stores_own_rows(store):
 def test_throwing_it_away_is_safe(store):
     _seed(store)
     index.rebuild(store)
-    first = index.search(store, "Suresh dentist")
+    first = index.search_all(store, "Suresh dentist")
     for src in index.RECALL_SOURCES:
         store.db.execute(f"DELETE FROM {index._recall_table(src)}")
     store.db.execute("DELETE FROM recall_index_state")
     store.db.commit()
-    assert index.search(store, "Suresh dentist") == []
+    assert index.search_all(store, "Suresh dentist") == []
     index.rebuild(store, incremental=False)
-    again = index.search(store, "Suresh dentist")
+    again = index.search_all(store, "Suresh dentist")
     assert [h["text"] for h in again] == [h["text"] for h in first]
 
 
@@ -84,32 +84,32 @@ def test_three_incremental_rebuilds_do_not_copy_a_row_three_times(store):
     sources with a watermark each."""
     _seed(store)
     index.rebuild(store)
-    before = {src: index.status(store)["sources"][src]["indexed"]
+    before = {src: index.recall_status(store)["sources"][src]["indexed"]
               for src in index.RECALL_SOURCES}
     for _ in range(3):
         index.rebuild(store)          # incremental, nothing new
-    after = {src: index.status(store)["sources"][src]["indexed"]
+    after = {src: index.recall_status(store)["sources"][src]["indexed"]
              for src in index.RECALL_SOURCES}
     assert after == before, (before, after)
     # and the reminder is not winning the fusion by weight of copies
-    hits = index.search(store, "Suresh tooth")
+    hits = index.search_all(store, "Suresh tooth")
     assert hits and hits[0]["source"] == "memory", hits
 
 
 def test_status_names_the_sources_that_are_behind(store):
     _seed(store)
     index.rebuild(store)
-    st = index.status(store)
+    st = index.recall_status(store)
     assert st["sources_behind"] == [], st
     # a fact written after the build: memory is rebuilt by id, so it lags
     store.remember("fact", "Ravi is my landlord", source="chat", trust="owner")
-    st = index.status(store)
+    st = index.recall_status(store)
     assert "memory" in st["sources_behind"], st
     assert st["sources"]["memory"]["mode"] == "by id"
     # people is rebuilt whole, and says so rather than pretending
     assert st["sources"]["people"]["mode"] == "whole"
     index.rebuild(store)
-    assert index.status(store)["sources_behind"] == []
+    assert index.recall_status(store)["sources_behind"] == []
 
 
 def test_lag_comes_from_the_id_not_from_a_count(store):
@@ -128,7 +128,7 @@ def test_lag_comes_from_the_id_not_from_a_count(store):
     # and one genuinely new reminder, written after the build
     store.reminder_add(time.time() + 60, "call the plumber about the tank")
     store.db.commit()
-    st = index.status(store)
+    st = index.recall_status(store)
     assert "reminders" in st["sources_behind"], st["sources"]["reminders"]
     assert st["sources"]["reminders"]["lag"] == 1, st["sources"]["reminders"]
 
@@ -143,18 +143,18 @@ def test_a_reminder_that_fires_leaves_the_index(store):
     _seed(store)
     index.rebuild(store)
     assert any(h["source"] == "reminders"
-               for h in index.search(store, "Suresh tooth")), \
-        index.search(store, "Suresh tooth")
+               for h in index.search_all(store, "Suresh tooth")), \
+        index.search_all(store, "Suresh tooth")
     store.db.execute("UPDATE reminders SET fired=1")
     store.db.commit()
     index.rebuild(store)              # incremental, and no new id arrived
-    assert not [h for h in index.search(store, "Suresh tooth")
-                if h["source"] == "reminders"], index.search(store,
+    assert not [h for h in index.search_all(store, "Suresh tooth")
+                if h["source"] == "reminders"], index.search_all(store,
                                                              "Suresh tooth")
-    rem = index.status(store)["sources"]["reminders"]
+    rem = index.recall_status(store)["sources"]["reminders"]
     assert (rem["live"], rem["indexed"], rem["lag"]) == (0, 0, 0), rem
-    assert index.status(store)["sources_behind"] == [], \
-        index.status(store)["sources_behind"]
+    assert index.recall_status(store)["sources_behind"] == [], \
+        index.recall_status(store)["sources_behind"]
 
 
 def test_a_reminder_that_stops_firing_comes_back(store):
@@ -169,17 +169,17 @@ def test_a_reminder_that_stops_firing_comes_back(store):
     store.db.execute("UPDATE reminders SET fired=1")
     store.db.commit()
     index.rebuild(store)
-    assert not [h for h in index.search(store, "Suresh tooth")
+    assert not [h for h in index.search_all(store, "Suresh tooth")
                 if h["source"] == "reminders"]
     # he un-fires it: the row is live again, with the id it always had
     store.db.execute("UPDATE reminders SET fired=0")
     store.db.commit()
     index.rebuild(store)
-    assert [h for h in index.search(store, "Suresh tooth")
-            if h["source"] == "reminders"], index.search(store, "Suresh tooth")
-    rem = index.status(store)["sources"]["reminders"]
+    assert [h for h in index.search_all(store, "Suresh tooth")
+            if h["source"] == "reminders"], index.search_all(store, "Suresh tooth")
+    rem = index.recall_status(store)["sources"]["reminders"]
     assert (rem["live"], rem["indexed"], rem["lag"]) == (1, 1, 0), rem
-    assert index.status(store)["sources_behind"] == []
+    assert index.recall_status(store)["sources_behind"] == []
 
 
 def test_a_restored_fact_comes_back(store):
@@ -193,14 +193,14 @@ def test_a_restored_fact_comes_back(store):
                      (rid + 1000, rid))
     store.db.commit()
     index.rebuild(store)
-    assert not [h for h in index.search(store, "dentist")
+    assert not [h for h in index.search_all(store, "dentist")
                 if h["source"] == "memory"]
     store.db.execute("UPDATE memory SET superseded_by=NULL WHERE id=?", (rid,))
     store.db.commit()
     index.rebuild(store)
-    assert [h for h in index.search(store, "dentist")
-            if h["source"] == "memory"], index.search(store, "dentist")
-    mem = index.status(store)["sources"]["memory"]
+    assert [h for h in index.search_all(store, "dentist")
+            if h["source"] == "memory"], index.search_all(store, "dentist")
+    mem = index.recall_status(store)["sources"]["memory"]
     assert mem["live"] == mem["indexed"] and mem["lag"] == 0, mem
 
 
@@ -219,18 +219,18 @@ def test_the_insert_reads_the_same_live_definition_as_status(store, monkeypatch)
     # evidence that the insert read the map (this is how the first version of
     # this test failed to red)
     index.rebuild(store)
-    assert not [h for h in index.search(store, "Suresh tooth")
+    assert not [h for h in index.search_all(store, "Suresh tooth")
                 if h["source"] == "reminders"]
     # the map now says a fired reminder is live (its text is what matters)
     monkeypatch.setitem(
         index._RECALL_LIVE_SQL, "reminders",
         "SELECT id FROM reminders WHERE TRIM(COALESCE(text,'')) <> ''")
     index.rebuild(store)
-    rem = index.status(store)["sources"]["reminders"]
+    rem = index.recall_status(store)["sources"]["reminders"]
     assert rem["live"] == 1, rem
     assert rem["indexed"] == 1, rem
-    assert [h for h in index.search(store, "Suresh tooth")
-            if h["source"] == "reminders"], index.search(store, "Suresh tooth")
+    assert [h for h in index.search_all(store, "Suresh tooth")
+            if h["source"] == "reminders"], index.search_all(store, "Suresh tooth")
 
 
 def test_a_superseded_fact_leaves_the_index(store):
@@ -239,17 +239,17 @@ def test_a_superseded_fact_leaves_the_index(store):
     answering from it."""
     _seed(store)
     index.rebuild(store)
-    assert [h for h in index.search(store, "dentist")
-            if h["source"] == "memory"], index.search(store, "dentist")
+    assert [h for h in index.search_all(store, "dentist")
+            if h["source"] == "memory"], index.search_all(store, "dentist")
     rid = store.db.execute(
         "SELECT id FROM memory WHERE text LIKE 'Suresh%'").fetchone()[0]
     store.db.execute("UPDATE memory SET superseded_by=? WHERE id=?",
                      (rid + 1000, rid))
     store.db.commit()
     index.rebuild(store)
-    assert not [h for h in index.search(store, "dentist")
-                if h["source"] == "memory"], index.search(store, "dentist")
-    mem = index.status(store)["sources"]["memory"]
+    assert not [h for h in index.search_all(store, "dentist")
+                if h["source"] == "memory"], index.search_all(store, "dentist")
+    mem = index.recall_status(store)["sources"]["memory"]
     assert mem["lag"] == 0 and mem["orphaned"] == 0, mem
 
 
@@ -260,7 +260,7 @@ def test_the_same_fact_in_two_sources_is_one_line(store):
     store.task_create("passport", text, origin_msg=1)
     store.db.commit()
     index.rebuild(store)
-    hits = index.search(store, "passport Delhi trip")
+    hits = index.search_all(store, "passport Delhi trip")
     same = [h for h in hits if index._norm_text(h["text"]) ==
             index._norm_text(text)]
     assert len(same) == 1, hits
@@ -278,7 +278,7 @@ def test_the_merge_is_by_rank_position_not_by_raw_bm25(store):
                       "biscuit " * 200 + "and then a long story about a dog")
     store.db.commit()
     index.rebuild(store)
-    hits = index.search(store, "biscuit", k=4)
+    hits = index.search_all(store, "biscuit", k=4)
     sources = {h["source"] for h in hits}
     assert {"memory", "messages"} <= sources, hits
 
@@ -293,7 +293,7 @@ def test_the_winner_of_a_duplicate_is_the_source_priority_not_loop_order(store):
     store.add_message("chat", "user", text)
     store.db.commit()
     index.rebuild(store)
-    hits = [h for h in index.search(store, "passport trip")
+    hits = [h for h in index.search_all(store, "passport trip")
             if index._norm_text(h["text"]).endswith(
                 index._norm_text(text).split()[-1])]
     same = [h for h in hits if text.split()[1] in h["text"]]
