@@ -247,3 +247,411 @@ def hybrid(store, query: str, embed=None, k: int = 5,
         hit["how"] = "+".join(sorted(set(hit["how"])))
         hit["score"] = round(hit["score"], 6)
     return out
+
+
+# ---- the recall index (row 22) -------------------------------------------
+#
+# WHAT THE AGENT HOLDS, IN ONE PLACE IT CAN BE CONSULTED WITHOUT LOADING.
+#
+# Ported shape: goto-assistant, src/episodic.ts, commit
+# 7166c9d9b3cde236a7c2aedc5ed5a72927469822 (jolks/goto-assistant). What is
+# taken is the shape, not the code: a separate rebuildable index, one FTS5
+# table per source with the text column indexed and every metadata column
+# UNINDEXED, tokenize='porter unicode61', a watermark row per source so a
+# rebuild is incremental, and search as MATCH plus ORDER BY rank. What is left
+# behind: their child process and MCP transport, better-sqlite3, their two
+# hard-coded sources, ISO-string time filters (this store keeps epochs) and the
+# task_result/exit_code specifics. What is changed: one index over seven
+# sources instead of two, scores merged by RANK POSITION rather than compared
+# across tables (see search), and snippet() kept out of the prompt.
+#
+# THE INDEX IS A PROJECTION. Every row here is derived from a row in the
+# store, the store is the truth, and throwing the whole index away and
+# rebuilding it is always safe. A source that cannot be rebuilt incrementally
+# says so in status() rather than pretending.
+
+RECALL_SOURCES = ("memory", "messages", "tasks", "todos", "projects",
+                  "reminders", "schedules", "people")
+
+# Which sources are rebuilt whole instead of by id watermark. people has no
+# monotonic id worth trusting (records merge into each other), so it is coarse
+# on purpose and reports its lag.
+RECALL_FULL_REBUILD = ("people",)
+
+
+def _recall_table(src: str) -> str:
+    return f"recall_{src}_fts"
+
+
+def _recall_ready(store) -> None:
+    """Create the index tables if they are not there yet."""
+    store.db.execute(
+        "CREATE TABLE IF NOT EXISTS recall_index_state ("
+        "source TEXT PRIMARY KEY, last_id INTEGER NOT NULL DEFAULT 0,"
+        "built_at REAL NOT NULL DEFAULT 0, indexed INTEGER NOT NULL DEFAULT 0)")
+    for src in RECALL_SOURCES:
+        store.db.execute(
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS {_recall_table(src)} "
+            "USING fts5(text, ref UNINDEXED, ts UNINDEXED, extra UNINDEXED, "
+            "tokenize='porter unicode61')")
+    store.db.commit()
+
+
+# THE TEXT PROJECTION, ONE PER SOURCE, KEYED BY ID: the searchable words for
+# a row, not the row. What is not indexed is anything that would make the
+# index a second truth - statuses, flags, ids that are not the ref. Each one
+# is a plain SELECT over its table with no condition of its own: which rows are
+# LIVE is _recall_live_sql's answer, and this file has one answer to that
+# question, not two (gate 12-18).
+_RECALL_TEXT_SQL = {
+    "memory": "SELECT id, text, ts, kind AS extra FROM memory",
+    "messages": "SELECT id, content AS text, ts, role AS extra FROM messages",
+    "tasks": ("SELECT id, title || ' ' || COALESCE(brief,'') || ' ' || "
+              "COALESCE(result,'') AS text, created AS ts, 'task' AS extra "
+              "FROM tasks"),
+    "todos": "SELECT id, text, created AS ts, 'todo' AS extra FROM todos",
+    "projects": ("SELECT id, name AS text, created AS ts, 'project' AS extra "
+                 "FROM projects"),
+    "reminders": ("SELECT id, text, due AS ts, 'reminder' AS extra "
+                  "FROM reminders"),
+    "schedules": ("SELECT id, text, next_due AS ts, 'schedule' AS extra "
+                  "FROM schedules"),
+    "people": ("SELECT id, name || ' ' || COALESCE(relation,'') || ' ' || "
+               "COALESCE(notes,'') AS text, last_spoke AS ts, 'person' AS "
+               "extra FROM people"),
+}
+
+
+def _recall_rows(store, src: str, missing_only: bool = False):
+    """(ref, text, ts, extra) for one source, oldest first.
+
+    THE ROWS ARE THE LIVE SET MINUS WHAT THE INDEX HOLDS (gate 12-18), not the
+    ids above a watermark. An id watermark can only ever add, so a row that
+    left the index could never come back: un-fire a reminder or restore a
+    superseded fact and its id is at or below the watermark, so no incremental
+    rebuild would read it again, and status would sit on "1 unindexed" for
+    ever. The difference is the same query status uses for lag, and with it
+    the state heals itself. A full rebuild (missing_only False) reads the whole
+    live set, which is the same query without the second condition."""
+    tbl = _recall_table(src)
+    sql = (f"SELECT p.id, p.text, p.ts, p.extra FROM "
+           f"({_RECALL_TEXT_SQL[src]}) p "
+           f"JOIN ({_recall_live_sql(src)}) l ON l.id = p.id")
+    if missing_only:
+        sql += f" WHERE CAST(p.id AS TEXT) NOT IN (SELECT ref FROM {tbl})"
+    sql += " ORDER BY p.id ASC"
+    for r in store.db.execute(sql):
+        text = " ".join(str(r["text"] or "").split())
+        yield (r["id"], text, float(r["ts"] or 0), str(r["extra"] or ""))
+
+
+def rebuild(store, sources=None, incremental: bool = True) -> dict:
+    """Build the recall index from the store's own rows.
+
+    Incremental by id for every source that has a monotonic id; whole for the
+    ones that do not (RECALL_FULL_REBUILD), which is why status() reports a lag
+    rather than assuming there is none. Incremental means new rows are read by
+    id and rows that are no longer live are deleted by ref: an id watermark
+    alone can only ever add, and a source whose rows change state without a
+    new id would keep its old copies for good. Throwing the index away is
+    safe: rebuild(store, incremental=False) wipes each source first."""
+    _recall_ready(store)
+    wanted = tuple(sources or RECALL_SOURCES)
+    done = {}
+    for src in wanted:
+        if src not in RECALL_SOURCES:
+            raise ValueError(f"no such source: {src}")
+        tbl = _recall_table(src)
+        if incremental:
+            row = store.db.execute(
+                "SELECT last_id FROM recall_index_state WHERE source=?",
+                (src,)).fetchone()
+            last = int(row["last_id"]) if row else 0
+        else:
+            store.db.execute(f"DELETE FROM {tbl}")
+            store.db.execute(
+                "DELETE FROM recall_index_state WHERE source=?", (src,))
+            last = 0
+        n = 0
+        for ref, text, ts, extra in _recall_rows(
+                store, src, missing_only=incremental):
+            if not str(text).strip():
+                continue
+            store.db.execute(
+                f"INSERT INTO {tbl}(text, ref, ts, extra) VALUES (?,?,?,?)",
+                (text, str(ref), str(ts), str(extra)))
+            n += 1
+            last = max(last, int(ref))
+        # A ROW THAT STOPPED BEING LIVE HAS TO LEAVE (gate 12-18). One query
+        # per source, and it is the only way the index follows a state change
+        # that carries no new id: a reminder that fired, a fact he superseded,
+        # a todo he deleted. Without it the rows query never looks at those
+        # rows again and they stay in the index for good.
+        store.db.execute(
+            f"DELETE FROM {tbl} WHERE ref NOT IN "
+            f"(SELECT CAST(id AS TEXT) FROM ({_recall_live_sql(src)}))")
+        # indexed is what the TABLE holds, not what this run inserted: an
+        # incremental build adds a row or two and the rest were already there
+        total = int(store.db.execute(
+            f"SELECT count(*) FROM {tbl}").fetchone()[0])
+        store.db.execute(
+            "INSERT INTO recall_index_state(source, last_id, built_at, indexed)"
+            " VALUES (?,?,?,?) ON CONFLICT(source) DO UPDATE SET "
+            "last_id=excluded.last_id, built_at=excluded.built_at, "
+            "indexed=excluded.indexed",
+            (src, last, time.time(), total))
+        done[src] = n
+    store.db.commit()
+    return done
+
+
+# THE LIVE SET, ONE DEFINITION PER SOURCE (gate 12-18). This is the only place
+# that answers "which rows are live": the insert reads its rows THROUGH this
+# (a join, in _recall_rows), status reads it for live and lag, and the delete
+# pass reads it for what to drop. It is not a second copy of a condition kept
+# somewhere else - that was the gate's finding, and the fix is the join, not
+# the promise. The index is a projection of what is live, not a log of
+# everything that has ever been. Reminders is the source that showed why: a
+# reminder that fires after a build produces no new id, so a watermark alone
+# would keep the row for ever, and a year of fired reminders would stay in the
+# index while status called it current. The text guards mirror what the
+# projection would store, so a row the index cannot hold is not counted as
+# missing either.
+_RECALL_LIVE_SQL = {
+    "memory": "SELECT id FROM memory WHERE superseded_by IS NULL AND "
+              "TRIM(COALESCE(text,'')) <> ''",
+    "messages": "SELECT id FROM messages WHERE "
+                "TRIM(COALESCE(content,'')) <> ''",
+    "tasks": "SELECT id FROM tasks WHERE TRIM(COALESCE(title,'') || ' ' || "
+             "COALESCE(brief,'') || ' ' || COALESCE(result,'')) <> ''",
+    "todos": "SELECT id FROM todos WHERE TRIM(COALESCE(text,'')) <> ''",
+    "projects": "SELECT id FROM projects WHERE TRIM(COALESCE(name,'')) <> ''",
+    "reminders": "SELECT id FROM reminders WHERE fired=0 AND "
+                 "TRIM(COALESCE(text,'')) <> ''",
+    "schedules": "SELECT id FROM schedules WHERE "
+                 "TRIM(COALESCE(text,'')) <> ''",
+    "people": "SELECT id FROM people WHERE merged_into IS NULL AND "
+              "TRIM(COALESCE(name,'') || ' ' || COALESCE(relation,'') || ' ' "
+              "|| COALESCE(notes,'')) <> ''",
+}
+
+
+def _recall_live_sql(src: str) -> str:
+    return _RECALL_LIVE_SQL[src]
+
+
+def _recall_live_count(store, src: str) -> int:
+    try:
+        return int(store.db.execute(
+            f"SELECT count(*) FROM ({_recall_live_sql(src)})").fetchone()[0])
+    except Exception:                  # noqa: BLE001 - a count, not state
+        return 0
+
+
+def _recall_drift(store, src: str) -> tuple:
+    """(unindexed, orphaned): live refs the index does not hold, and indexed
+    refs that are no longer live. A set comparison, so a row that quietly left
+    cannot hide behind a count, and a missing ref cannot be masked by copies.
+
+    WHAT IT DOES NOT SEE: a duplicate of a live ref. That ref is in the live set
+    and in the table, so it is neither unindexed nor orphaned, and lag stays 0
+    while `indexed` counts it twice. Nothing here collapses copies - a full
+    rebuild does, because it wipes the table first - so a duplicate inflates
+    the count and nothing else."""
+    tbl = _recall_table(src)
+    live = _recall_live_sql(src)
+    unindexed = int(store.db.execute(
+        f"SELECT count(*) FROM ({live}) l WHERE CAST(l.id AS TEXT) NOT IN "
+        f"(SELECT ref FROM {tbl})").fetchone()[0])
+    orphaned = int(store.db.execute(
+        f"SELECT count(*) FROM {tbl} WHERE ref NOT IN "
+        f"(SELECT CAST(id AS TEXT) FROM ({live}))").fetchone()[0])
+    return unindexed, orphaned
+
+
+def status(store) -> dict:
+    """What the index holds, per source, and how far behind it is.
+
+    A SOURCE THAT REBUILDS WHOLE REPORTS ITS LAG (main 12-18): coarse is fine,
+    silent is not. lag is a comparison of refs both ways - what is live and
+    missing from the index, and what is indexed and no longer live - so a
+    source whose rows moved in either direction says so instead of answering
+    from an old projection."""
+    _recall_ready(store)
+    out = {"sources": {}, "sources_behind": []}
+    for src in RECALL_SOURCES:
+        row = store.db.execute(
+            "SELECT last_id, built_at, indexed FROM recall_index_state "
+            "WHERE source=?", (src,)).fetchone()
+        indexed = int(row["indexed"]) if row else 0
+        live = _recall_live_count(store, src)
+        # LAG IS A SET COMPARISON OF REFS (gate 12-18): the live refs the
+        # index does not hold, plus the indexed refs that are no longer live.
+        # A count against a count is satisfied by duplication - three copies
+        # of one row made indexed 3 against live 1 and lag 0 - and last_id
+        # against the live max said nothing about a row that left. last_id is
+        # the insert watermark and nothing else.
+        unindexed, orphaned = _recall_drift(store, src)
+        lag = unindexed + orphaned
+        out["sources"][src] = {
+            "indexed": indexed, "live": live, "lag": lag,
+            "unindexed": unindexed, "orphaned": orphaned,
+            "mode": "whole" if src in RECALL_FULL_REBUILD else "by id",
+            # last_id is the highest ref this source has ever indexed. Nothing
+            # reads it to decide what to insert any more - the insert reads the
+            # live-minus-indexed difference - so it is a record, not a reader.
+            "last_id": int(row["last_id"]) if row else 0,
+            "built_at": float(row["built_at"]) if row else 0.0,
+            "stale": bool(lag),
+        }
+        if lag:
+            out["sources_behind"].append(src)
+    return out
+
+
+def _same_fact(a: str, b: str) -> bool:
+    """Two copies of one fact: the same text, or one stated inside the other.
+
+    THE RULE (main 12-18): normalised text equality, or a shorter copy of at
+    least four words appearing whole inside the longer one. Four words is the
+    line between a fact and a word that happens to appear in a long message -
+    "biscuit" in a 200-word story is not the fact "Biscuit", but "renew the
+    passport before the Delhi trip" inside a task's brief is the same fact."""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    short, long_ = (a, b) if len(a.split()) <= len(b.split()) else (b, a)
+    if len(short.split()) < 4:
+        return False
+    return f" {short} " in f" {long_} "
+
+
+def _norm_text(text: str) -> str:
+    """The key two copies of one fact share: case, spacing and punctuation are
+    not what makes a fact different (see the dedupe rule in search)."""
+    return " ".join(re.sub(r"[^\w\s]", " ", str(text or "").lower()).split())
+
+
+# WHICH COPY HE WOULD RECOGNISE when two sources hold the same words: a fact he
+# told me outranks a message that mentioned it, and a task note outranks the
+# task's title line.
+_SOURCE_PRIORITY = {"memory": 0, "tasks": 1, "todos": 2, "projects": 3,
+                    "schedule": 4, "people": 5, "messages": 6}
+
+
+def search(store, query: str, k: int = 8, sources=None,
+           per_source: int = 0) -> list[dict]:
+    """One query over everything held, merged by RANK POSITION.
+
+    BM25 SCORES ARE NOT COMPARABLE ACROSS TABLES (main 12-18): a three-word
+    fact and a 400-word message do not score on the same scale, and one MATCH
+    across seven tables lets whichever table has the shortest rows win. So each
+    source is queried on its own, the hits come back in that source's own
+    order, and the merge is reciprocal rank fusion - the same 1/(60+rank) the
+    document index already uses for its two halves. No source's raw score is
+    ever compared with another's.
+
+    DEDUPE RULE: the same fact can live in memory and in a task note. Hits
+    whose normalised text is the same fact (see _same_fact) collapse to one
+    line. The copy that wins is the one whose source ranks first in
+    _SOURCE_PRIORITY, and among copies from the same source the one that ranked
+    higher there; the rest are recorded under "also". Scores add, so a fact
+    found in two sources still outranks one found in one."""
+    _recall_ready(store)
+    words = [w for w in re.findall(r"\w+", query or "") if len(w) > 1]
+    if not words:
+        return []
+    fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+    wanted = tuple(sources or RECALL_SOURCES)
+    per_source = per_source or max(3, int(k))
+    fused: dict = {}
+    for src in wanted:
+        if src not in RECALL_SOURCES:
+            continue
+        tbl = _recall_table(src)
+        try:
+            rows = store.db.execute(
+                f"SELECT text, ref, ts, extra, bm25({tbl}) AS b FROM {tbl} "
+                f"WHERE {tbl} MATCH ? ORDER BY b LIMIT ?",
+                (fts_q, per_source)).fetchall()
+        except Exception:              # noqa: BLE001 - one source, not all
+            continue
+        for rank, r in enumerate(rows):
+            key = _norm_text(r["text"])
+            if not key:
+                continue
+            gain = 1.0 / (60.0 + rank)
+            slot = None
+            for existing in fused.values():
+                if _same_fact(key, existing["_key"]):
+                    slot = existing
+                    break
+            if slot is None:
+                fused[key] = {"source": src, "ref": str(r["ref"]),
+                              "text": str(r["text"]),
+                              "ts": float(r["ts"] or 0),
+                              "extra": str(r["extra"] or ""),
+                              "score": gain, "also": [], "_key": key,
+                              "_rank": rank}
+            else:
+                slot["score"] += gain
+                # THE RULE IN THE DOCSTRING, IN THE CODE (gate 12-18): the
+                # winner is the copy whose source ranks first in
+                # _SOURCE_PRIORITY, and among equals the one that ranked
+                # higher in its own source. It used to be whichever source the
+                # loop reached first, which is RECALL_SOURCES order - messages
+                # won against tasks, the opposite of the rule.
+                if (_SOURCE_PRIORITY.get(src, 99), rank) < (
+                        _SOURCE_PRIORITY.get(slot["source"], 99),
+                        slot.get("_rank", 99)):
+                    slot["also"].append(f"{slot['source']}:{slot['ref']}")
+                    slot.update({"source": src, "ref": str(r["ref"]),
+                                 "text": str(r["text"]),
+                                 "ts": float(r["ts"] or 0),
+                                 "extra": str(r["extra"] or ""),
+                                 "_rank": rank})
+                else:
+                    slot["also"].append(f"{src}:{r['ref']}")
+    out = sorted(fused.values(), key=lambda h: -h["score"])[:max(1, int(k))]
+    for hit in out:
+        hit["score"] = round(hit["score"], 6)
+        hit.pop("_key", None)
+        hit.pop("_rank", None)
+    return out
+
+
+def _main(argv=None) -> int:
+    """python3 -m solus.index rebuild|status [--source NAME] [--full]
+
+    The index is a projection of the store, so the two things to do with it are
+    rebuild it and ask how far behind it is."""
+    import argparse
+    import json
+    import os
+    ap = argparse.ArgumentParser(prog="python3 -m solus.index")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    rb = sub.add_parser("rebuild",
+                        help="rebuild the recall index from the store")
+    rb.add_argument("--source", action="append", default=None)
+    rb.add_argument("--full", action="store_true",
+                    help="wipe each source first instead of going by id")
+    sub.add_parser("status", help="what the index holds, and how far behind")
+    args = ap.parse_args(argv)
+    from .config import load
+    from .store import Store
+    cfg = load(os.environ.get("SOLUS_CONFIG") or None)
+    store = Store(cfg.data_dir)
+    try:
+        if args.cmd == "rebuild":
+            print(json.dumps(rebuild(store, args.source,
+                                     incremental=not args.full), indent=2))
+        else:
+            print(json.dumps(status(store), indent=2))
+    finally:
+        store.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
