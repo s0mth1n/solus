@@ -2,7 +2,7 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `50d603fd42be672664f52d1532865bd9f27f658e`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+Computed at `bdd3a47836954463b4efdd72b729741d236cc259`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
 
 ## What the number is
 
@@ -33,7 +33,7 @@ No row moved on this run.
 
 40 rows carry a claim marker; 15 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 0 of the 15 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. The proofs cost 0 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+This pass did not run the proofs (`--no-prove`). The arithmetic above was computed from the table; no row's test was broken to see whether it goes red, so nothing here is evidence that any row's test can fail. The table below says so row by row rather than leaving it to this paragraph.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|

@@ -1511,17 +1511,30 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
     L += ["", "## What each row's named test actually proves", "",
           f"{n['claimed']} rows carry a claim marker; {n['named']} of them "
           "name a test. The rest name no test at all, so nothing in the "
-          "repository ties them to one.", "",
-          "A named test is evidence only if it fails when the code it covers "
-          "is broken. Each row below ran green, then a literal from its own "
-          "`code=` marker was broken in place, then the test ran again. "
-          f"{n['proven']} of the {n['named']} go red. {n['vacuous']} stay "
-          f"green with their own code broken and are not evidence for their "
-          f"row. {n['unproven']} name no code literal to break, and "
-          f"{n['red_base']} name a test that already fails here. The proofs "
-          f"cost {n['proof_seconds']} seconds of test time in total, which is "
-          "why this command is slow and why the proof is not skipped.", "",
-          "| Row | Test the row names | What breaking its code did |",
+          "repository ties them to one.", ""]
+    # the sentences below used to print whether or not the proofs ran, and a
+    # --no-prove run wrote "0 of the 15 go red ... the proof is not skipped"
+    # over a table that said "not run on this pass". A document that claims a
+    # measurement it did not make is worse than one with a missing table, so
+    # the claim is emitted only when there is a measurement behind it.
+    if out.get("proofs"):
+        L += ["A named test is evidence only if it fails when the code it "
+              "covers is broken. Each row below ran green, then a literal "
+              "from its own `code=` marker was broken in place, then the test "
+              f"ran again. {n['proven']} of the {n['named']} go red. "
+              f"{n['vacuous']} stay green with their own code broken and are "
+              f"not evidence for their row. {n['unproven']} name no code "
+              f"literal to break, and {n['red_base']} name a test that "
+              "already fails here. The proofs cost "
+              f"{n['proof_seconds']} seconds of test time in total, which is "
+              "why this command is slow and why the proof is not skipped.", ""]
+    else:
+        L += ["This pass did not run the proofs (`--no-prove`). The "
+              "arithmetic above was computed from the table; no row's test was "
+              "broken to see whether it goes red, so nothing here is evidence "
+              "that any row's test can fail. The table below says so row by "
+              "row rather than leaving it to this paragraph.", ""]
+    L += ["| Row | Test the row names | What breaking its code did |",
           "|---|---|---|"]
     if out.get("proofs"):
         for k in sorted(out["proofs"], key=int):
