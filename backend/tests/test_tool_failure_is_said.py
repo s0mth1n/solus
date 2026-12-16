@@ -211,3 +211,87 @@ def test_a_workers_send_refusal_is_recorded_and_said(tmp_path):
     assert "his call and his tap" in out, out
     assert "send_person" in fails, fails
     assert "The message to Priya was not sent." in said, said
+
+
+def test_a_failure_after_the_turn_spoke_still_gets_a_line(tmp_path):
+    """The gate's case: a delegated send fails after the front has already
+    answered. The reply cannot carry the line, so the turn-end path says it as
+    its own message instead of dropping the record - dropping it is the silence
+    this row exists to end (main 12-16)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "On it."}],
+                                   "memory": [], "supersede": []})
+    app.cfg.burst_debounce = 0.0
+    original = app._settle_memory
+
+    async def settle_and_fail():
+        await original()
+        # the task finishing mid-turn, after the front turn's own text
+        app._note_tool_failure("send_person", "the channel is down",
+                               who="Priya")
+
+    app._settle_memory = settle_and_fail
+
+    async def go():
+        await app._front_turn("tell priya I am on my way", None, 1)
+        await asyncio.sleep(0.1)
+
+    try:
+        run(asyncio.wait_for(go(), timeout=25))
+    finally:
+        srv.stop()
+    texts = _texts(app)
+    assert "On it." in texts, texts
+    assert any("The message to Priya was not sent." in t for t in texts), texts
+
+
+def test_naming_the_person_is_not_admitting_the_send_failed(tmp_path):
+    """The gate's narrow false negative: "I couldn't reach Priya on the phone."
+    names her, matches an admission word, and says nothing about the message.
+    An admission has to be about the send (main 12-16)."""
+    app, srv = _turn(tmp_path,
+                     [("send_person", {"name": "Priya", "words": "on my way"})],
+                     "I couldn't reach Priya on the phone.")
+    original = tools_mod._IMPLS["send_person"]
+    original_sets = tools_mod.front_default_toolsets
+    tools_mod.front_default_toolsets = lambda: set(tools_mod.TOOLSETS)
+
+    def boom(args, ctx, app=None):
+        raise RuntimeError("the channel is down")
+
+    tools_mod._IMPLS["send_person"] = boom
+    try:
+        run(asyncio.wait_for(
+            app._front_turn("tell priya I am on my way", None, 1), timeout=25))
+    finally:
+        tools_mod._IMPLS["send_person"] = original
+        tools_mod.front_default_toolsets = original_sets
+        srv.stop()
+    texts = _texts(app)
+    assert any("The message to Priya was not sent." in t for t in texts), texts
+
+
+def test_a_claim_about_someone_else_still_leaves_this_failure_said(tmp_path):
+    """The gate measured this and my note described it backwards: a reply that
+    talks about the landlord does not address the failed send to Priya, so the
+    line is said. Pinned so the description and the behaviour cannot drift
+    apart again (main 12-16)."""
+    app, srv = _turn(tmp_path,
+                     [("send_person", {"name": "Priya", "words": "on my way"})],
+                     "I couldn't reach your landlord, but I told your landlord.")
+    original = tools_mod._IMPLS["send_person"]
+    original_sets = tools_mod.front_default_toolsets
+    tools_mod.front_default_toolsets = lambda: set(tools_mod.TOOLSETS)
+
+    def boom(args, ctx, app=None):
+        raise RuntimeError("the channel is down")
+
+    tools_mod._IMPLS["send_person"] = boom
+    try:
+        run(asyncio.wait_for(
+            app._front_turn("tell priya I am on my way", None, 1), timeout=25))
+    finally:
+        tools_mod._IMPLS["send_person"] = original
+        tools_mod.front_default_toolsets = original_sets
+        srv.stop()
+    texts = _texts(app)
+    assert any("The message to Priya was not sent." in t for t in texts), texts

@@ -1149,16 +1149,44 @@ class Solus:
         a failure. This is for the ones whose silence changes what he believes
         happened - a message he thinks was sent (main 12-16)."""
         self.__dict__.setdefault("_tool_failures", {})[tool] = {
-            "why": why, "who": who}
+            "why": why, "who": who, "turn": self.store.session_gen}
 
     def take_tool_failure(self) -> dict:
-        """The failures held since the last reply, and clear them.
+        """This turn's failures, and clear the rest.
 
         Taken rather than read, so the line is said once: a turn that speaks
-        twice must not warn twice."""
+        twice must not warn twice. Anything left from an earlier turn is
+        dropped here, not shown - the turn-end path is what should have said
+        it, and the drop is traced so a silent loss is visible."""
         fails = self.__dict__.get("_tool_failures") or {}
         self.__dict__["_tool_failures"] = {}
-        return dict(fails)
+        turn = self.store.session_gen
+        keep = {}
+        for tool, rec in fails.items():
+            if (rec or {}).get("turn", turn) == turn:
+                keep[tool] = rec
+            else:
+                self.trace("tool_failure_stale_dropped", tool=tool)
+        return keep
+
+    def _say_leftover_tool_failures(self) -> None:
+        """A failure recorded after the turn had already spoken.
+
+        The guard appends its line to the turn's own text. When the turn has no
+        text left - it answered and the delegated send failed after, or its
+        only words were a card - the record would be dropped at the next turn's
+        start and the failure would be silent again, which is the whole defect
+        this row exists for. It gets its own line instead (main 12-16)."""
+        fails = self.__dict__.get("_tool_failures") or {}
+        self.__dict__["_tool_failures"] = {}
+        turn = self.store.session_gen
+        from . import outgoing as _out
+        for tool, rec in fails.items():
+            if (rec or {}).get("turn", turn) != turn:
+                self.trace("tool_failure_stale_dropped", tool=tool)
+                continue
+            self.trace("tool_failure_said_after_turn", tool=tool)
+            self._say_soon(_out.failure_line(tool, rec))
 
     def _spawn(self, coro) -> asyncio.Task:
         """Fire-and-forget WITH a strong reference. The loop holds tasks
@@ -16659,7 +16687,7 @@ class Solus:
             # that split the message into items or answered it from the
             # conversation never reached the front turn's own step
             await self._settle_memory()
-            self.__dict__["_tool_failures"] = {}
+            self._say_leftover_tool_failures()
             _TURN_GEN.reset(tok)
 
     async def _settle_memory(self) -> None:

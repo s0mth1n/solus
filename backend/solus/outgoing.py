@@ -291,17 +291,28 @@ def _claims_delivery(text: str, who: str) -> bool:
 def _admits_this(text: str, who: str) -> bool:
     """Does the reply admit THIS failure, in the clause that is about it?
 
-    The clause has to carry the person or the send, so an unrelated apology
-    cannot stand in for the one line he needs (main 12-16)."""
+    The clause has to carry a send word - sent, message, told, delivered - and
+    not only the person. The gate measured the difference: with send_person
+    raising, "I couldn't reach Priya on the phone." named the person, matched an
+    admission word, and silenced the guard, though it never says nothing was
+    sent. Naming the person is not admitting the send failed (main 12-16)."""
     for clause in _CLAUSE_SPLIT.split(str(text or "")):
         if not _ADMITS_FAILURE.search(clause):
             continue
-        low = clause.lower()
-        if who and who.lower() in low:
-            return True
         if re.search(r"(?i)\b(send|sent|message|told|text|deliver)\w*", clause):
             return True
     return False
+
+
+def failure_line(tool: str, rec: dict | None = None) -> str:
+    """The one sentence he gets about a must-say tool that could not work.
+
+    Shared with the turn-end path, so a failure recorded after the turn spoke
+    reads the same as one the reply carried."""
+    who = str((rec or {}).get("who") or "").strip()
+    said, bare = _TOOL_FAIL_LINE.get(
+        tool, ("That did not happen.", "That did not happen."))
+    return said.format(who=who) if who else bare
 
 
 def _tool_failure(text: str, ctx) -> str:
@@ -338,9 +349,7 @@ def _tool_failure(text: str, ctx) -> str:
             pass                    # say the line whatever else the reply says
         elif _admits_this(text, who):
             continue                # this reply already told him about this
-        said, bare = _TOOL_FAIL_LINE.get(
-            tool, ("That did not happen.", "That did not happen."))
-        lines.append(said.format(who=who) if who else bare)
+        lines.append(failure_line(tool, rec))
     if not lines:
         return text
     return (str(text or "").rstrip() + " " + " ".join(lines)).strip()
