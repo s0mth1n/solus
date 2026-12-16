@@ -112,3 +112,42 @@ def test_a_torn_line_in_the_trace_is_not_a_crash(tmp_path):
     finally:
         srv.stop()
     assert len(said) == 1, said
+
+
+def test_a_say_that_fails_does_not_mark_the_orphan(tmp_path):
+    """Say first, then mark. Marking before the line meant a death in between
+    left the next boot silent about an orphan it had recorded as said - the
+    silent loss this scan exists to end."""
+    app, srv, said = _app(tmp_path)
+    _write(app, {"ts": 10.0, "event": "handback_waiting", "id": 4,
+                 "tool": "send_person"})
+    boom = {"on": True}
+
+    async def say(t, reply_to=None, **kw):
+        if boom["on"]:
+            raise RuntimeError("transport down")
+        said.append(str(t))
+        return True
+    app._say = say
+    try:
+        asyncio.run(app._say_handback_orphans())    # the line never went
+        boom["on"] = False
+        asyncio.run(app._say_handback_orphans())    # the next boot says it
+    finally:
+        srv.stop()
+    assert len(said) == 1, said
+    assert "did not finish" in said[0], said
+
+
+def test_a_line_with_a_bad_ts_does_not_crash_the_boot(tmp_path):
+    """A valid JSON line with a non-numeric ts raised ValueError outside any
+    try and took the boot down. A health scan that can kill the app is worse
+    than the thing it reports."""
+    app, srv, said = _app(tmp_path)
+    _write(app, {"ts": "not-a-time", "event": "handback_waiting", "id": 4,
+                 "tool": "send_person"})
+    try:
+        asyncio.run(app._say_handback_orphans())
+    finally:
+        srv.stop()
+    assert len(said) == 1, said

@@ -7561,6 +7561,17 @@ class Solus:
         the only record, so it is read at boot: every handback_waiting with
         no matching done, failed or cancelled is a piece that did not
         finish. Returns [(id, tool, ts)].
+
+        THE LIMITS, said rather than left to be discovered:
+        - A card tapped at second nine whose send completed, in a process
+          killed before the done line was written, reads here as "it never
+          went through" when it did. Nothing in the log tells those apart,
+          and this is the direction that is worse than silence: he may redo
+          something that landed. The line says only what the log knows.
+        - Only the rotated .1 and the live file are read, and only the last
+          4000 lines of each, so an older orphan is missed silently.
+        - The key is id and tool, keeping the last ts, so a task that handed
+          the same tool back twice is announced as one thing.
         """
         waited, ended = {}, set()
         for path in (self._log_path + ".1", self._log_path):
@@ -7592,17 +7603,23 @@ class Solus:
         except Exception as e:         # noqa: BLE001 - boot never blocked
             self.trace("handback_orphan_scan_failed", err=type(e).__name__)
             return
-        fresh = []
+        fresh, keys = [], []
         for tid, tool, ts in orphans:
-            key = f"hb_orphan:{tid}:{tool}:{int(float(ts or 0))}"
+            # A LOG LINE IS DATA, NOT A GUARANTEE (12-17): a valid JSON line
+            # with a non-numeric ts raised ValueError here and took the boot
+            # down, which is worse than the thing this scan reports.
+            try:
+                ts_n = int(float(ts or 0))
+            except (TypeError, ValueError):
+                ts_n = 0
+            key = f"hb_orphan:{tid}:{tool}:{ts_n}"
             try:
                 if self.store.kv_get(key):
                     continue
-                self.store.kv_set(key, "1")
-            except Exception:          # noqa: BLE001
-                pass
+            except Exception:          # noqa: BLE001 - an unreadable mark
+                pass                       # means say it, never skip it
             fresh.append((tid, tool))
-            self.trace("handback_orphan_said", id=tid, tool=tool)
+            keys.append(key)
         if not fresh:
             return
         if len(fresh) == 1:
@@ -7612,11 +7629,30 @@ class Solus:
             line = (f"{len(fresh)} things did not finish: they were waiting "
                     "for your tap when I restarted, so they never went "
                     "through.")
+        # SAY FIRST, THEN MARK (12-17): marking inside the loop meant a death
+        # between the mark and the line left the next boot silent about an
+        # orphan it had already recorded as said - the same silent loss this
+        # scan exists to end. Only the ids in a line that was actually sent
+        # are marked.
+        said_ok = False
+        try:
+            await self._say(line)
+            said_ok = True
+        except Exception as e:         # noqa: BLE001 - boot is never blocked
+            self.trace("handback_orphan_say_failed", err=type(e).__name__)
+        if not said_ok:
+            return
         try:
             self.store.add_message(CHAT_SESSION, "assistant", line)
         except Exception:              # noqa: BLE001
             pass
-        await self._say(line)
+        for key in keys:
+            try:
+                self.store.kv_set(key, "1")
+            except Exception:          # noqa: BLE001
+                pass
+        for tid, tool in fresh:
+            self.trace("handback_orphan_said", id=tid, tool=tool)
 
     def _track_piece(self, piece, tid, name: str) -> None:
         """Keep a slow hand-back alive and land its outcome in the trace."""
