@@ -129,3 +129,29 @@ def test_work_inside_his_own_space_is_not_carded(command):
     # while the list holds ls, git status and kill 1234 is a trap for the
     # next reader, and this file is read by whoever edits the classifier
     assert tier(command) in (risk.LOW, risk.MEDIUM), command
+
+
+# ---------- the wrapper the classifier does not unwrap ---------------------
+
+@pytest.mark.parametrize("command", [
+    "(cd .. && rm -rf *)",
+    "bash -c 'cd .. && rm -rf *'",
+    "sh -c \"cd ..; rm -rf *\"",
+    "cd .. && git clean -fdx",
+])
+def test_a_wipe_behind_a_subshell_or_a_wrapper_is_card(command):
+    # measured on main 53a2acbf: all four were MEDIUM, so each ran with no
+    # card. deep_tier unwraps `bash -c` for the tiers it computes and the
+    # relative-wipe rule was not one of them, `(` split no segment, and
+    # `git clean -fdx` is not an rm.
+    assert tier(command) == risk.HIGH, command
+
+
+@pytest.mark.parametrize("command", [
+    "(cd / && rm -rf *)",
+    "bash -c 'cd / && rm -rf *'",
+    "sh -c 'cd ~ && rm -rf *'",
+    "cd / && git clean -fdx",
+])
+def test_a_root_wipe_behind_a_subshell_or_a_wrapper_is_refused(command):
+    assert tier(command) == risk.BLOCK, command
