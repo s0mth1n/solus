@@ -7355,8 +7355,12 @@ class Solus:
         sid, replaced = self.store.schedule_replace(
             every, due, text, cron=cron, creator=creator,
             full_tools=full_tools)
-        local = _tz_dt(due, self.cfg.timezone).strftime(
-            "%a %d %b, %H:%M")
+        # BOTH HALVES, BECAUSE THE MODEL IS THE ONE THAT SPEAKS (12-17):
+        # this was a bare 24-hour "12:30", and the model, asked to say it in
+        # his 12-hour format, wrote "first firing today at noon" about a row
+        # that says 12:30 PM. The same string serves the one-shot path below.
+        _due_local = _tz_dt(due, self.cfg.timezone)
+        local = _due_local.strftime("%a %d %b, ") + _both_clocks(_due_local)
         if cron:
             kind = f"cron {cron}"
         else:
@@ -7366,8 +7370,8 @@ class Solus:
                     f"every {int(every)}s")
         moved = ""
         if replaced:
-            old_local = _tz_dt(replaced[0]["next_due"],
-                               self.cfg.timezone).strftime("%H:%M")
+            old_local = _both_clocks(
+                _tz_dt(replaced[0]["next_due"], self.cfg.timezone))
             moved = f"; the earlier {old_local} one is cancelled"
         return (f"scheduled #{sid} ({kind}), first fire {local}"
                 f"{self._quiet_note(due)}{moved}")
@@ -30716,6 +30720,20 @@ def _display_name(path: str, title: str = "") -> str:
 
 _ABS_PATH = re.compile(r"(?<![\w:/~])/(?:[\w.@+-]+/)+[\w.@+-]+")
 _FILE_URL = re.compile(r"(?i)\bfile://[^\s)\]\"']+")
+
+
+def _both_clocks(dt) -> str:
+    """A time in both halves, for a tool result the model will re-render.
+
+    The owner's rule decides how a reply says a time, but the model is the
+    one composing that reply, and it was handed a bare 24-hour "12:30" about
+    a row that says 12:30 PM: asked to speak in his 12-hour format, it wrote
+    "first firing today at noon" (12-17). A tool result that carries both
+    halves needs no conversion, so no half can be dropped on the way out."""
+    try:
+        return dt.strftime("%H:%M") + " (" + dt.strftime("%-I:%M %p") + ")"
+    except Exception:            # noqa: BLE001 - a clock is never the reply
+        return dt.strftime("%H:%M")
 
 
 def _no_paths(text: str) -> str:
