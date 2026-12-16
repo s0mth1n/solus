@@ -13,8 +13,8 @@ Ranked by the weight closing it moves (a weight-3 row at a tie is worth 1.5 poin
 | 5 | 62 Tool count and breadth | 3 | D+R | L | +0.66 | `solus/tools.py::"image_generate"` | `solus/tools.py` | each added tool has its own test; the row moves when the named tools exist |
 | 6 | 92 WhatsApp | 3 | C | L | +0.66 | `solus/whatsapp.py::` | `solus/whatsapp.py`, `solus/agent.py`, `solus/config.py` | a signature-verified webhook test, a media message and a reply-to round trip |
 | 7 | 125 Telegram and WhatsApp in one chat agent | 3 | D | L | +0.66 | `solus/whatsapp.py::` | `solus/whatsapp.py`, `solus/agent.py` | the same adapter test as 92, plus a message on each channel reaching the same conversation |
-| 8 | 52 Outbound secret redaction + deliverable scan | 2 | D | S | +0.44 | `solus/redact.py::PATTERNS_BREADTH` | `solus/redact.py` | new patterns caught in a redaction test, none of the old ones lost |
-| 9 | 58 Filesystem deny rules and path policy | 2 | D | S | +0.44 | `solus/deny.py::shell_deny` | `solus/deny.py`, `solus/shellrun.py` | a shell command touching ~/.ssh or data/*.db is refused; a deny test |
+| 8 | ~~52 Outbound secret redaction + deliverable scan~~ **closed 12-16** | 2 | D | S | +0.44 | **closed**: the pattern list is broad (vendor shapes, JWTs, PEM blocks, connection strings, JSON keys, dotenv lines, masked prefixes). Was: `solus/redact.py::PATTERNS_BREADTH` | `solus/redact.py` | new patterns caught in a redaction test, none of the old ones lost |
+| 9 | ~~58 Filesystem deny rules and path policy~~ **closed 12-16** | 2 | D | S | +0.44 | **closed**: wired at the tool dispatch, and the key files outside the data dir plus the snippet path closed in `solus/shell-deny` 19e5237. Was: `solus/deny.py::shell_deny` | `solus/deny.py`, `solus/shellrun.py` | a shell command touching ~/.ssh or data/*.db is refused; a deny test |
 | 10 | 18 Recall: FTS5 porter bm25 + lexical bridge +... | 2 | C | M | +0.44 | `solus/store.py::rrf` | `solus/store.py` | recall returns a fused ranking; a test with two lanes and a known best answer |
 | 11 | 72 Image generation and vision input | 2 | D | M | +0.44 | `solus/tools.py::"image_generate"` | `solus/tools.py`, `solus/llm.py` | an image_generate tool returning a real file on a free provider; a tool test |
 | 12 | 95 Durable outbound delivery | 2 | D | M | +0.44 | `solus/delivery.py::` | `solus/delivery.py`, `solus/agent.py` | a send that fails is retried on the same row and a confirmed one is not sent twice |
@@ -41,3 +41,18 @@ Ranked by the weight closing it moves (a weight-3 row at a tie is worth 1.5 poin
 - **Row 8 splits**: five commands: /branch, /retry, /usage, /compress, /goal. Each is small; they are five pieces of work, not one.
 
 25 gaps: 7 small, 13 medium, 5 large. Closing all of them would move the score by +9.9 points.
+
+## Closed since this list was made
+
+Two rows read as open when they were done, and a lane that works from this list
+will spend a day on merged work. Check these before picking one:
+
+| Row | Closed by | What closed it |
+|---|---|---|
+| 52 Outbound secret redaction | a 12-16 row in `solus/redact.py` | the pattern list covers vendor shapes, JWTs, PEM blocks, connection strings, JSON and dotenv keys, and masked prefixes |
+| 58 Filesystem deny rules | the tool dispatch (12-16) plus `solus/shell-deny` 19e5237 | `deny.check_call` runs on every tool call; the key files outside the data dir (env file, config, git token) and a code snippet's text are refused as of shell-deny |
+| (ops) First uninstall before the manifest | row 26 above | named in docs/UNINSTALL.md as the line to read first; the answer is to re-run the installer once |
+
+Regenerating this list from `docs/COMPARISON.md` does not know about these:
+the markers still read as behind. When a row is closed, strike it here in the
+same commit that closes it, or the list drifts.
