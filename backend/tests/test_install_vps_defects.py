@@ -439,3 +439,22 @@ def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
     assert "GROQ_API_KEY" in out, out
     # and never the value, only the name
     assert "sk-his-real-key" not in out, out
+
+
+def test_the_bwrap_profile_is_installed_and_grants_only_what_bwrap_needs():
+    """Ubuntu 24.04 restricts unprivileged user namespaces host-wide, so bwrap
+    cannot start as a non-root user and the shell cannot be sandboxed. The
+    profile has to be in the install, grant the user namespace and the mounts
+    bwrap makes inside it, and leave the global restriction alone."""
+    prof = os.path.join(os.path.dirname(SCRIPT), "..", "deploy", "bwrap.apparmor")
+    text = open(prof, encoding="utf-8").read()
+    assert "profile bwrap /usr/bin/bwrap" in text
+    for rule in ("userns,", "mount,", "umount,", "pivot_root,"):
+        assert rule in text, rule
+    install = open(SCRIPT, encoding="utf-8").read()
+    assert "bwrap.apparmor" in install
+    assert "apparmor_restrict_unprivileged_userns" in install
+    # it must never write the sysctl: turning the host hardening off for every
+    # process to fix one binary is the thing main ruled out
+    assert "apparmor_restrict_unprivileged_userns=0" not in install
+    assert "sysctl -w" not in install

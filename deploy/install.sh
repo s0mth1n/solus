@@ -338,13 +338,40 @@ if [ -n "$ROOT" ]; then
 elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update -qq
-  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg
+  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg apparmor
 elif command -v dnf >/dev/null 2>&1; then
   run dnf install -y -q python3 python3-pip git bubblewrap util-linux ca-certificates ffmpeg
 elif command -v apk >/dev/null 2>&1; then
   run apk add --no-cache python3 py3-pip git bubblewrap util-linux ca-certificates ffmpeg
 else
   die "no apt-get, dnf or apk: install python3, python3-venv, git and bubblewrap, then re-run"
+fi
+
+# ------------------------------------------------- 1b. userns, for bwrap only
+# Ubuntu 24.04 restricts unprivileged user namespaces for every process, so
+# bubblewrap fails as any non-root user with "Creating new namespace failed:
+# Permission denied" and the shell cannot be sandboxed at all. The profile in
+# deploy/bwrap.apparmor grants userns, mount, umount and pivot_root to that one
+# binary, with the host-wide restriction left on: turning the restriction off
+# globally would remove a hardening for every process on his box to fix one.
+if [ -z "$ROOT" ] && [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] \
+   && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1" ]; then
+  step 1/9 "apparmor profile for bubblewrap"
+  if command -v apparmor_parser >/dev/null 2>&1; then
+    run install -m 0644 "$SRC_DIR/deploy/bwrap.apparmor" "$ROOT/etc/apparmor.d/bwrap"
+    record "$ROOT/etc/apparmor.d/bwrap"
+    if run apparmor_parser -r "$ROOT/etc/apparmor.d/bwrap"; then
+      printf '  userns, mount, umount and pivot_root for /usr/bin/bwrap only\n'
+      printf '  the host-wide userns restriction stays on\n'
+    else
+      printf '  the profile did not load: the sandbox will not start as %s\n' \
+        "$USER_NAME"
+      printf '  (bwrap cannot create a user namespace without it)\n'
+    fi
+  else
+    printf '  no apparmor_parser on this box: the sandbox cannot start as a\n'
+    printf '  non-root user while the userns restriction is on\n'
+  fi
 fi
 
 # ------------------------------------------------------------- 2. swap, if small

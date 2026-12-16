@@ -1,0 +1,27 @@
+# bubblewrap needs unprivileged user namespaces, and Ubuntu 24.04 restricts
+# them for every process (kernel.apparmor_restrict_unprivileged_userns=1).
+# Without this, bwrap fails as any non-root user with "Creating new namespace
+# failed: Permission denied", so the shell cannot be sandboxed at all.
+#
+# This grants the following to /usr/bin/bwrap and to nothing else, with the
+# host-wide restriction left ON:
+#   userns     create the user namespace bubblewrap works in
+#   mount      mount proc, dev and the tmpfs on /tmp inside that namespace
+#   umount     take them down again when the command ends
+#   pivot_root make the new root the process's root
+#
+# What it does NOT do: it does not turn the global restriction off, it does not
+# apply to any other binary, and it does not grant capabilities. bwrap still
+# runs with none: the app drops to the shell user first and clears the ambient
+# and inheritable sets before exec, because bwrap 0.9 refuses to start while
+# they are held.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  mount,
+  umount,
+  pivot_root,
+  include if exists <local/bwrap>
+}
