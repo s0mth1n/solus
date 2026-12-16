@@ -186,8 +186,12 @@ def test_the_version_list_is_ordered_and_unique():
     assert versions == sorted(versions)
     assert len(set(versions)) == len(versions)
     assert versions == list(range(1, M.CURRENT + 1))
-    # only the last one has a way down
-    assert [m.version for m in M.MIGRATIONS if m.down] == [M.CURRENT]
+    # the newest migration has a way down, and downgrade refuses to take a
+    # second step whatever down paths an older migration happens to carry:
+    # migration 3 kept its own for the build where it was the newest, and the
+    # guard in downgrade - not the absence of a down path - is what makes one
+    # step the most any undo can take.
+    assert M.MIGRATIONS[-1].down is not None
 
 
 def test_describe_lists_every_migration():

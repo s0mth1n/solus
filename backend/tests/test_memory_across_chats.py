@@ -9,6 +9,7 @@ Store level only: the row carries the chat and his own words, the answer
 names the chat when it is not the one asking, and a row with no chat (an
 older row, a summary, a worker note) says nothing rather than guessing.
 """
+import sqlite3
 import tempfile
 
 from solus.store import Store
@@ -92,3 +93,77 @@ def test_a_correction_from_another_chat_beats_the_older_value():
         assert len(served) == 1, (asked, served)
         assert "4418" in served[0], (asked, served)
         assert "this replaced the other value" in served[0], (asked, served)
+
+
+# ---- an existing store, not a fresh one --------------------------------
+#
+# Every test above builds a new Store, which is exactly why the gate found
+# what they missed: a new database gets the columns from the schema text, and
+# a database that already exists does not - the schema is only read when the
+# table is created. On a real store at version 3 the columns never arrived,
+# memory_list and memory_get raised "no such column: m.chat_id", and the
+# attribution quietly did nothing. This test builds the store the build
+# before this branch left behind.
+
+BEFORE_THIS_BRANCH = """
+CREATE TABLE memory (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'confirmed', text TEXT NOT NULL,
+  ts REAL NOT NULL, source TEXT, trust TEXT, source_message_id INTEGER,
+  superseded_by INTEGER, valid_to REAL, turn_seq INTEGER,
+  last_used REAL, pinned INTEGER NOT NULL DEFAULT 0);
+"""
+
+
+def _store_from_before(tmp_path):
+    """A store at schema version 3 whose memory table has neither column."""
+    data = tmp_path / "data"
+    (data / "backups").mkdir(parents=True)
+    path = data / "solus.db"
+    con = sqlite3.connect(str(path))
+    con.executescript(BEFORE_THIS_BRANCH)
+    con.execute("INSERT INTO memory(kind, text, ts, source, trust) VALUES "
+                "('fact', 'he likes tea', 1.0, 'chat', 'owner')")
+    con.execute("PRAGMA user_version=3")
+    con.commit()
+    con.close()
+    return str(data)
+
+
+def test_an_existing_store_gains_the_chat_columns(tmp_path):
+    st = Store(_store_from_before(tmp_path))
+    try:
+        cols = {r[1] for r in st.db.execute("PRAGMA table_info(memory)")}
+        assert "chat_id" in cols and "words" in cols, cols
+        # the two tools that read every column work on the old rows
+        rows = st.memory_list()
+        assert rows and "chat_id" in rows[0], rows
+        assert st.memory_get(rows[0]["id"])["chat_id"] is None
+        # and a fact written now carries its chat, which the answer names
+        st.remember("fact", "the rent is due on friday", source="chat",
+                    trust="owner", chat_id="tg:111")
+        served = st.recall("rent due", now=1e9, chat_id="app")
+        assert "your Telegram chat" in served[0], served
+    finally:
+        st.close()
+
+
+# ---- attribution is not a tiebreaker -----------------------------------
+
+def test_the_asking_chat_does_not_change_the_order():
+    """Two unrelated facts, one per chat, come back in the same order
+    whichever chat asks. The chat a fact was said in says where it came
+    from; it must not make that fact rank higher for the chat asking."""
+    st = _store()
+    st.remember("fact", "the rent is due on friday", source="chat",
+                trust="owner", chat_id="tg:111")
+    st.remember("fact", "the boiler is serviced in may", source="chat",
+                trust="owner", chat_id="app")
+
+    def order(asked):
+        return [x.split(" [")[0]
+                for x in st.recall("rent boiler", now=1e9, chat_id=asked)]
+
+    here, there = order("tg:111"), order("app")
+    assert len(here) == 2, here
+    assert here == there, (here, there)
