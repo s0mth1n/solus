@@ -61,6 +61,14 @@ def _drive(app, message, message_id=1, delivery=True):
 # ---------- 1. a delegated ask that completes ----------
 
 def test_a_delegated_ask_that_completes_acks_then_answers(tmp_path):
+    """The ack is its own message and nothing is edited to a state word.
+
+    The old assertion here encoded the earlier shape, where a synthesized
+    "Researching that now" line was posted first and then edited to
+    "Researching that now - done." when the answer landed. That line is
+    gone: the receipt is the ack, sent as its own message, and it is not
+    rewritten to announce a state.
+    """
     script = {"front": _quiet_front(),
               "worker": [{"content": "Anthropic leads on long context; OpenAI "
                                      "on tooling.\nSTATUS: DONE"}]}
@@ -75,8 +83,9 @@ def test_a_delegated_ask_that_completes_acks_then_answers(tmp_path):
         # the result is the worker's answer, as it stands
         assert texts[-1] == "Anthropic leads on long context; OpenAI on " \
                             "tooling."
-        # the line he already has is closed out, not left saying "researching"
-        assert _edits(app)[-1] == "Researching that now - done."
+        # no earlier line is edited to announce a state: the ack he already
+        # has stands as it was sent
+        assert _edits(app) == []
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
