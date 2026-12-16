@@ -87,3 +87,21 @@ def test_a_failure_after_the_mark_marks_it_again(tmp_path, monkeypatch):
         assert len([c for c in calls if c]) >= 1
     finally:
         srv.stop()
+
+
+def test_a_flood_is_not_mistaken_for_a_dead_address(tmp_path, monkeypatch):
+    """The commit says a 429 never marks a target dead. Pin it: widen
+    _maybe_mark_dead to mark on any error and this fails (12-16)."""
+    calls = []
+    tg, srv = _tg(tmp_path, monkeypatch,
+                  "429 Too Many Requests: retry after 12", calls)
+    try:
+        assert T.classify_send_error("429 Too Many Requests: retry after 12")[0] \
+            == "flood"
+        marked = tg._maybe_mark_dead("429 Too Many Requests: retry after 12")
+        assert marked is False, "a flood was marked as a dead target"
+        assert not tg.target_dead(), "a flood marked the target dead"
+        asyncio.run(tg.send("the answer"))
+        assert not tg.target_dead(), "a flood marked the target dead"
+    finally:
+        srv.stop()
