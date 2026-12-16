@@ -2323,6 +2323,7 @@ class Solus:
         ("/project", "/project [new <name>|<name>|<name> add <text>]",
          "Projects, and the todos filed under them", True),
         ("/why", "/why", "Why the last message went out, from the record", True),
+        ("/score", "/score", "The audited and published figure, from the board", True),
         ("/docs", "/docs [words]", "Files he sent, and what they say", False),
         ("/backups", "/backups", "The copies you can go back to", False),
         ("/restore", "/restore <name>", "Put one of those copies back", False),
@@ -15760,6 +15761,15 @@ class Solus:
             await self._say(
                 "Stopped: " + "; ".join(names) + "." if n and names
                 else f"Stopped {n} task(s)." if n else "Nothing is running.")
+            return True
+        if cmd == "/score":
+            # THE NUMBER COMES FROM THE BOARD, EVERY TIME (main 12-16): the
+            # published figure is arithmetic over docs/COMPARISON.md as it is
+            # on disk, the audited one from the last audit artifact, and a
+            # stale audit is named rather than printed as tonight's. If the
+            # board cannot be read the reply holds no number at all.
+            from . import scoreboard as _score
+            await self._say(_score.answer(self.store, self.cfg.data_dir))
             return True
         if cmd == "/why":
             # the newest line, for when he did not reply to it. A reply to a
