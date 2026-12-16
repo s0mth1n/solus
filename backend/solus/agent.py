@@ -7370,10 +7370,29 @@ class Solus:
                     # "still downloading", which was a claim about a file
                     # that was not there at all (12-16)
                     self.trace("attach_gone", name=name[:60])
-                    await self._say(
-                        f"{name} isn't there any more, so it didn't go out. "
-                        "Ask me to rebuild it and I'll send it fresh.",
-                        reply_to=reply_to)
+                    _cleaned = None
+                    try:
+                        from . import budget as _budget
+                        _cleaned = _budget.cleaned_lookup(
+                            self.store, os.path.basename(str(path)))
+                    except Exception:      # noqa: BLE001
+                        _cleaned = None
+                    if _cleaned:
+                        # a sweep took it, and that is a different answer from
+                        # "it vanished": the rule did its job and he is owed
+                        # the date (12-16)
+                        _when = _tz_dt(_cleaned, self.cfg.timezone).strftime(
+                            "%d %b")
+                        await self._say(
+                            f"{name} was cleaned up on {_when} - files kept in "
+                            "my folder are removed after a while - so it isn't "
+                            "here any more. Ask me to rebuild it and I'll send "
+                            "it fresh.", reply_to=reply_to)
+                    else:
+                        await self._say(
+                            f"{name} isn't there any more, so it didn't go "
+                            "out. Ask me to rebuild it and I'll send it "
+                            "fresh.", reply_to=reply_to)
                 else:
                     await self._say(
                         f"{name} is still downloading on my side. Ask me for "
