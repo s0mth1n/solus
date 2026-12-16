@@ -61,6 +61,29 @@ def test_link_rendered_and_url_escaped():
     assert h == 'see <a href="https://x.example/a?b=1&amp;c=2">the docs</a>'
 
 
+def test_a_heading_reaches_telegram_as_its_words():
+    """Telegram has no heading style, so it never shows the hashes (12-17).
+
+    for_whatsapp and for_plain already drop them; the HTML renderer kept
+    them, so the one door he actually reads was the only one that showed
+    "## What changed" - the plain fallback for the same text read better
+    than the rich one.
+    """
+    h = _md_to_html("## What changed\n\nThree tools were added.")
+    assert "##" not in h
+    assert h.startswith("What changed")
+    assert "<b>" not in h          # his replies carry no bold (P1)
+    # every level, and only at the start of a line with a space after it
+    for line in ("# Status", "### Details", "###### Deep"):
+        assert "#" not in _md_to_html(line + "\n\nbody"), line
+    # a hash that is not a heading stays exactly as written
+    assert _md_to_html("issue #42 and #!/bin/bash") == \
+        "issue #42 and #!/bin/bash"
+    # and a comment inside a fence is code, not a heading
+    fenced = _md_to_html("```bash\n# comment\nmake check\n```")
+    assert "# comment" in fenced
+
+
 def test_list_lines_stay_literal():
     h = _md_to_html("- one\n- two")
     assert h == "- one\n- two"

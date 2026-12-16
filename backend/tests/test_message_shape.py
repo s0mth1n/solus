@@ -282,6 +282,28 @@ def test_a_list_item_is_never_separated_from_its_words():
                 assert "Item" in line, p
 
 
+def test_a_heading_is_never_the_last_line_of_a_message():
+    """A heading belongs to the text under it (12-17).
+
+    The packer closes a message when the next paragraph does not fit, so a
+    heading that fit at the end of it sits alone at the bottom of one message
+    with its own text at the top of the next. Read on a phone that is a
+    fragment, and the answer looks broken in the middle for no reason.
+    """
+    para = "This sentence explains the thing below it. " * 6
+    text = ("Intro line.\n\n" + para + "\n\n## What is left\n\n"
+            + para * 4)
+    parts = shape_split(text, 400)
+    assert len(parts) > 1, parts
+    for p in parts[:-1]:
+        last = p.rstrip().split("\n")[-1]
+        assert not re.match(r"^#{1,6}\s+", last), p[-100:]
+    # the heading is in exactly one part, and its text is in that same part
+    holders = [p for p in parts if "## What is left" in p]
+    assert len(holders) == 1, holders
+    assert "This sentence" in holders[0], holders[0][-200:]
+
+
 def test_markdown_becomes_the_channels_own_markup():
     src = ("## Heading\n\n**bold** and __italic__ and `code`.\n\n"
            "[the report](https://example.com/r) is here.")
@@ -291,7 +313,11 @@ def test_markdown_becomes_the_channels_own_markup():
     assert "the report: https://example.com/r" in wa_text
     # Telegram renders the same source to HTML, not to markers
     rich = _rendered(src)
-    assert all("**" not in html_text for html_text, _ in rich)
+    # no raw marker of any kind on the rich door either: a heading is its
+    # words, and the plain fallback for the same source already read that way
+    assert all("**" not in html_text and "##" not in html_text
+               for html_text, _ in rich), rich
+    assert "Heading" in " ".join(h for h, _ in rich)
     assert any("<b>bold</b>" in html_text for html_text, _ in rich)
     assert any("<a href=" in html_text for html_text, _ in rich)
 
