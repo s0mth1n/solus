@@ -39,7 +39,11 @@ import re
 # requiring every word does not. The cost is that an honest paraphrase in
 # different words is refused, which is the safe direction: refused is visible,
 # a fabricated citation is not.
-GROUNDED_AT = 1.0
+#
+# There is no threshold constant here on purpose. The rule is the condition in
+# ground(), and a leftover number would read as if it were still doing the
+# work. MIN_WORDS is the only floor: one shared word is a coincidence, not
+# support.
 MIN_WORDS = 2
 STOP = frozenset("""
 a an the and or but if then than that this these those there here of in on at
