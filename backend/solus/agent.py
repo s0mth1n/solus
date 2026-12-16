@@ -6656,9 +6656,21 @@ class Solus:
             # the row is the record: a redelivery repeats the honest line,
             # never the claim the run could not back
             if _failed:
-                self.store.db.execute(
-                    "UPDATE tasks SET result=?, status='failed' WHERE id=?",
-                    (out, tid))
+                # THE ROW ENDS THROUGH THE FUNNEL, NOT BY A BARE UPDATE
+                # (main 12-16): task_finish is what records a finish - it
+                # clears the checkpoint and it is what the silence audit and
+                # every reader of a finished row are written against. A bare
+                # UPDATE here left a failed row that nothing spoke for, and
+                # the audit could not see it because it walked five
+                # mechanisms and this was none of them.
+                # keep_checkpoint: the row ends through the funnel so a
+                # finished task is recorded one way, but this failure is
+                # retryable - the worker's claim was unbacked, not its work -
+                # and task_reopen resumes from the checkpoint. The bare UPDATE
+                # this replaced left the checkpoint in place by accident; now
+                # it is kept on purpose (main 12-16).
+                self.store.task_finish(tid, "failed", out, files,
+                                       keep_checkpoint=True)
             else:
                 self.store.db.execute(
                     "UPDATE tasks SET result=? WHERE id=?", (out, tid))

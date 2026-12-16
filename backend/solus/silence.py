@@ -18,6 +18,7 @@ forgotten (main 12-16).
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 # the functions that end runs, jobs, schedules and waits
@@ -35,7 +36,38 @@ LIFECYCLE = frozenset({
     "_recover_rows", "_cover_from_rows",
 })
 
-END_KINDS = ("task_finish", "job_delete", "stop_flag", "raise", "wait_for")
+END_KINDS = ("task_finish", "job_delete", "stop_flag", "raise", "wait_for",
+             "bare_status")
+
+#: a status that ENDS a task. A write that sets one of these straight onto the
+#: row is an end signal whether or not it goes through task_finish - the gate
+#: found one (a worker whose claim emptied, marked failed with a bare UPDATE)
+#: that the five-mechanism walk could not see, and a walk that only knows the
+#: funnel's own call sites cannot promise what it claims (main 12-16).
+TERMINAL_STATUS = ("failed", "cancelled", "canceled", "done", "interrupted")
+
+
+def _bare_status(node: ast.AST) -> str:
+    """The terminal status an UPDATE tasks writes straight to the row."""
+    if not isinstance(node, ast.Call):
+        return ""
+    attr = getattr(node.func, "attr", "")
+    if attr not in ("execute", "executemany") or not node.args:
+        return ""
+    try:
+        sql = ast.unparse(node.args[0])
+    except Exception:            # noqa: BLE001 - an unparsed arg is no signal
+        return ""
+    if "UPDATE tasks" not in sql or "status" not in sql:
+        return ""
+    # WHAT IT WRITES, NOT WHAT IT MENTIONS: task_reopen names 'failed' and
+    # 'cancelled' in its WHERE clause and writes 'running', so a search for
+    # the word in the statement called a reopen an end (main 12-16).
+    written = re.findall(r"status\s*=\s*'([A-Za-z_]+)'", sql)
+    for word in written:
+        if word in TERMINAL_STATUS:
+            return word
+    return ""
 
 
 def _kind_of(node: ast.AST) -> str:
@@ -74,11 +106,18 @@ def find_ends(root: str | Path) -> list[dict]:
             continue
         for fn in [n for n in ast.walk(tree)
                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
-            if fn.name not in LIFECYCLE:
-                continue
+            # A BARE STATUS WRITE IS WALKED IN EVERY FUNCTION, not only the
+            # lifecycle ones: the mechanism it bypasses is the funnel, so
+            # limiting the search to functions already known to end tasks is
+            # how the gate's bare UPDATE stayed invisible (main 12-16).
             seen = {}
             nodes = []
             for node in ast.walk(fn):
+                if _bare_status(node):
+                    nodes.append((node.lineno, "bare_status", node))
+                    continue
+                if fn.name not in LIFECYCLE:
+                    continue
                 kind = _kind_of(node)
                 if kind:
                     nodes.append((node.lineno, kind, node))
@@ -89,7 +128,7 @@ def find_ends(root: str | Path) -> list[dict]:
                     "func": fn.name,
                     "kind": kind,
                     "line": lineno,
-                    "status": _status_of(node),
+                    "status": (_bare_status(node) or _status_of(node)),
                     "key": f"{p.name}:{fn.name}:{kind}:{seen[kind]}",
                 })
     return out
@@ -123,6 +162,24 @@ def _o(why: str) -> dict:
 
 
 REGISTRY = {
+    # ---- the widened walk (main 12-16): bare status writes and the two
+    # raises the five-mechanism pass could not judge -----------------------
+    "store.py:tasks_interrupted:bare_status:1": _c(
+        "_boot_recovery and _recover_rows call it, and both speak: the ask is "
+        "named to him with a retry offer, or the task row is delivered with "
+        "the line it holds"),
+    "agent.py:_poll_loop:raise:2": _c(
+        "PollStalled is raised on purpose for the supervisor: _check_poll_stall "
+        "is what noticed the missing round-trip, and the supervisor says the "
+        "poller stopped, restarts it, and gives up out loud after its ladder"),
+    "agent.py:_worker_tool_inner:raise:1": _c(
+        "the CancelledError comes immediately after _stop_after_denials, which "
+        "is the speaker: it says three refusals in a row ended the task and "
+        "marks the row delivered before the raise unwinds the worker"),
+    "migrations.py:_delivered:bare_status:1": _c(
+        "a one-time backfill that marks rows already finished before this "
+        "store existed as delivered; it ends nothing at run time, and the "
+        "rows it touches were answered by the version that finished them"),
     "agent.py:_silence_sweep:task_finish:1": _c(
         "the same sweep speaks for the row in the next lines: the answer it "
         "holds, or 'finished without an answer' with the last step and a "

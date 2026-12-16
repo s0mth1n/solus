@@ -2557,7 +2557,8 @@ class Store:
                 "shown": len(rows)}
 
     def task_finish(self, task_id: int, status: str, result: str,
-                    files: list, result_kind: str = "result") -> None:
+                    files: list, result_kind: str = "result",
+                    keep_checkpoint: bool = False) -> None:
         """Finish a task. `result_kind` says what the result text is: the
         task's own record ("result"), or the worker's words ("worker_words")
         when the task's accepted rows are the record and the prose is a
@@ -2585,10 +2586,14 @@ class Store:
         except Exception:          # noqa: BLE001 - a notice never blocks
             pass
         self.db.commit()
-        # a finished task never resumes: its checkpoint dies with it
-        self.db.execute("DELETE FROM kv WHERE k=?",
-                        (f"task_ckpt_{task_id}",))
-        self.db.commit()
+        # A FINISHED TASK NEVER RESUMES: its checkpoint dies with it. The one
+        # exception is named by the caller rather than assumed - a row marked
+        # failed because a claim could not be backed is retryable, and
+        # task_reopen resumes it from that checkpoint (main 12-16).
+        if not keep_checkpoint:
+            self.db.execute("DELETE FROM kv WHERE k=?",
+                            (f"task_ckpt_{task_id}",))
+            self.db.commit()
 
     def tasks(self, limit: int = 10) -> list:
         return self.db.execute(
