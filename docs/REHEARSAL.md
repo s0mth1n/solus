@@ -20,7 +20,9 @@ passes.
 The rehearsal was written the day his VPS ran the installer for real, and the
 real run found three things a test root had never reached. All three are fixed,
 each with a test that fails without its fix
-(`tests/test_install_vps_defects.py`):
+(`tests/test_install_vps_defects.py`; the step 9 preflight case lives in
+`tests/test_install_vps_no_channel.py`, because it waits on a real service
+coming up and cannot be sped up):
 
 1. **Step 2 failed the whole install on a host that cannot take a swapfile.**
    A ZFS root refuses one ("appears to have holes"), and under `set -e` that

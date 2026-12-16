@@ -1,0 +1,227 @@
+"""Shared fixtures for the install.sh defect tests.
+
+Everything here builds a throwaway repo and a bin directory of shims, then runs
+the real deploy/install.sh as a subprocess. Nothing here is collected as a test.
+"""
+import os
+import re
+import subprocess
+import textwrap
+
+import pytest
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(HERE, "..", "deploy", "install.sh")
+
+
+def _fast_sleep(bin_dir, divisor=50):
+    """A sleep that lets time pass 50x faster instead of not at all.
+
+    install.sh waits with sleep between polls, so a case that runs the script
+    for real spends its minutes there. Scaling the argument keeps every wait in
+    order and keeps their relative lengths, so a loop that gives up on elapsed
+    time still gives up, and no assertion changes.
+
+    Do not use this where the wait is load-bearing: a case that waits for a
+    service to actually come up needs real seconds, and shrinking the clock
+    changes the answer rather than the duration. Those cases are listed in
+    test_install_vps_no_channel.py and test_install_vps_defects.py.
+    """
+    _shim(bin_dir, "sleep", """#!/bin/sh
+a="$1"
+case "$a" in
+  *[!0-9.]*|"") exec /bin/sleep "$a" ;;
+esac
+i=${a%%.*}; f=${a#*.}; [ "$f" = "$a" ] && f=0
+h=$((i*100 + f*10))
+h=$((h / %d))
+[ "$h" -lt 1 ] && h=1
+exec /bin/sleep "$(printf '%%d.%%02d' $((h/100)) $((h%%100)))"
+""" % divisor)
+
+
+def _shim(bin_dir, name, body):
+    p = bin_dir / name
+    p.write_text(body)
+    os.chmod(p, 0o755)
+    return p
+
+
+def _small_host_shim(bin_dir):
+    """awk that reports 512 MB, so step 2 takes the swap branch anywhere."""
+    real = subprocess.run(["sh", "-c", "command -v awk"], capture_output=True,
+                          text=True).stdout.strip()
+    _shim(bin_dir, "awk", textwrap.dedent(f"""\
+        #!/bin/sh
+        case "$*" in
+          *MemTotal*) echo 512 ;;
+          *) exec {real} "$@" ;;
+        esac
+    """))
+
+
+def _zfs_swap_shims(bin_dir):
+    """fallocate makes the file, swapon refuses it the way a ZFS root does."""
+    _shim(bin_dir, "fallocate", "#!/bin/sh\n"
+          'for last; do :; done\n'
+          'mkdir -p "$(dirname "$last")"\n'
+          ': > "$last"\n'
+          "exit 0\n")
+    _shim(bin_dir, "mkswap", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "swapon", "#!/bin/sh\n"
+          "echo 'swapon: /swapfile: swapon failed: Invalid argument' >&2\n"
+          "exit 255\n")
+
+
+def _venv_shim(bin_dir):
+    """python3 -m venv -> a venv whose python is the system one, and a pip
+    that does nothing. Keeps the test off the network while still letting
+    step 6's yaml check and step 9's preflight run for real."""
+    real = subprocess.run(["sh", "-c", "command -v python3"],
+                          capture_output=True, text=True).stdout.strip()
+    _shim(bin_dir, "python3", textwrap.dedent(f"""\
+        #!/bin/sh
+        if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+          mkdir -p "$3/bin"
+          ln -sf {real} "$3/bin/python"
+          printf '#!/bin/sh\nexit 0\n' > "$3/bin/pip"
+          chmod 0755 "$3/bin/pip"
+          exit 0
+        fi
+        exec {real} "$@"
+    """))
+
+
+def _repo(tmp_path, with_package=False):
+    src = tmp_path / "src"
+    (src / "backend").mkdir(parents=True)
+    (src / "deploy").mkdir()
+    (src / "backend" / "requirements.txt").write_text("")
+    (src / "backend" / "config.example.yaml").write_text(textwrap.dedent("""\
+        deployment: "x"
+        telegram:
+          enabled: false
+          token_env: SOLUS_TG_TOKEN
+          allowed_users: []
+        paths:
+          data: ./data
+        limits:
+          workers: 4
+        services:
+          app_api: false
+    """))
+    if with_package:
+        pkg = src / "backend" / "solus"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("")
+        # importable only when the working directory is backend/: the whole
+        # point of the preflight fix
+        (pkg / "__main__.py").write_text(
+            "import sys\n"
+            "if '--check' in sys.argv:\n"
+            "    print('config ok')\n"
+            "if '--health' in sys.argv:\n"
+            "    # the three lines the installer reads to decide the exit code\n"
+            "    print('process:   up')\n"
+            "    print('store:     opens')\n"
+            "    print('status:    FAILED')\n"
+            "sys.exit(0)\n")
+    (src / "deploy" / "solus.service").write_text("UNIT\n")
+    (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=src, check=True)
+    subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a",
+                    "commit", "-qm", "one"], cwd=src, check=True)
+    return src
+
+
+def _env(tmp_path, repo, bin_dir, **extra):
+    env = dict(os.environ)
+    env.update({
+        "PATH": f"{bin_dir}:{env['PATH']}",
+        "SOLUS_ROOT": str(tmp_path / "root"),
+        "SOLUS_REPO": str(repo),
+        "SOLUS_BRANCH": "main",
+        "SOLUS_TEST_FAST": "1",
+        "SOLUS_TG_TOKEN": "123:fake",
+        "SOLUS_TG_USER_ID": "424242",
+        "OPENROUTER_API_KEY": "sk-or-test",
+        "PYTHONPATH": "",
+    })
+    env.update({k: str(v) for k, v in extra.items()})
+    return env
+
+
+def _venv_shim_failing_pip(bin_dir):
+    """The venv builds, and pip answers the way it did on the proof box: an
+    index that will not serve, reported as "from versions: none"."""
+    real = subprocess.run(["sh", "-c", "command -v python3"],
+                          capture_output=True, text=True).stdout.strip()
+    _shim(bin_dir, "python3", textwrap.dedent(f"""\
+        #!/bin/sh
+        if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+          mkdir -p "$3/bin"
+          ln -sf {real} "$3/bin/python"
+          cat > "$3/bin/pip" <<'PIP'
+#!/bin/sh
+echo "ERROR: Could not find a version that satisfies the requirement cryptography>=42 (from versions: none)" >&2
+echo "ERROR: No matching distribution found for cryptography>=42" >&2
+exit 1
+PIP
+          chmod 0755 "$3/bin/pip"
+          exit 0
+        fi
+        exec {real} "$@"
+    """))
+
+
+def _venv_shim_unreachable_pip(bin_dir):
+    """The venv builds, and pip cannot reach the index: no answer, so the
+    retry and the network sentence are the right ones."""
+    real = subprocess.run(["sh", "-c", "command -v python3"],
+                          capture_output=True, text=True).stdout.strip()
+    _shim(bin_dir, "python3", textwrap.dedent(f"""\
+        #!/bin/sh
+        if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+          mkdir -p "$3/bin"
+          ln -sf {real} "$3/bin/python"
+          cat > "$3/bin/pip" <<'PIP'
+#!/bin/sh
+echo "WARNING: Retrying (Retry(total=4, connect=None, read=None)) after connection broken by 'NewConnectionError'" >&2
+echo "ERROR: Could not install packages due to an OSError: [Errno 101] Network is unreachable" >&2
+exit 1
+PIP
+          chmod 0755 "$3/bin/pip"
+          exit 0
+        fi
+        exec {real} "$@"
+    """))
+
+
+def _step_reached(out: str) -> str:
+    """The last step marker the install printed, e.g. '7/9'."""
+    steps = re.findall(r"\[(\d+)/9\]", out)
+    return f"{steps[-1]}/9" if steps else "none"
+
+
+def _failed_step(out: str) -> str:
+    m = re.search(r"It stopped at step (\S+) \((.+?)\), exit code (\d+)",
+                  out)
+    return f"step {m.group(1)} ({m.group(2)}), exit {m.group(3)}" if m else ""
+
+
+__all__ = [
+    "HERE",
+    "SCRIPT",
+    "_shim",
+    "_small_host_shim",
+    "_zfs_swap_shims",
+    "_venv_shim",
+    "_repo",
+    "_env",
+    "_venv_shim_failing_pip",
+    "_venv_shim_unreachable_pip",
+    "_step_reached",
+    "_failed_step",
+    "_fast_sleep",
+]
