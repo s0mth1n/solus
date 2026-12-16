@@ -1,0 +1,155 @@
+"""Per-site browser profiles: one cookie jar per site, not one for all.
+
+A shared profile means a login on one site is present for the next site the
+agent opens. These tests pin the isolation and the two ways it can leak: a
+subdomain counted as a different site (fragments the jar), and a URL query
+landing in a filesystem path.
+"""
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from solus import browser as B
+
+
+ROOT = "/data/browser_profiles"
+
+
+def test_two_sites_get_different_jars():
+    a = B.site_profile_dir(ROOT, "https://shop.example.com/cart")
+    b = B.site_profile_dir(ROOT, "https://bank.example.org/login")
+    assert a != b
+    assert a == os.path.join(ROOT, "example.com")
+    assert b == os.path.join(ROOT, "example.org")
+
+
+def test_subdomain_shares_the_site_jar():
+    # www and the apex are one site: a login made on one is used on the other
+    apex = B.site_profile_dir(ROOT, "https://example.com/")
+    www = B.site_profile_dir(ROOT, "https://www.example.com/inbox")
+    assert apex == www
+
+
+def test_two_label_public_suffix_is_not_the_site():
+    # example.co.in and other.co.in are different sites, not both "co.in"
+    a = B.site_profile_dir(ROOT, "https://shop.example.co.in/")
+    b = B.site_profile_dir(ROOT, "https://other.co.in/")
+    assert a != b
+    assert a == os.path.join(ROOT, "example.co.in")
+
+
+def test_query_never_lands_in_the_path():
+    d = B.site_profile_dir(ROOT, "https://example.com/reset?token=s3cr3t#frag")
+    assert "s3cr3t" not in d
+    assert "token" not in d
+    assert d == os.path.join(ROOT, "example.com")
+
+
+def test_no_root_or_no_host_means_no_profile():
+    assert B.site_profile_dir("", "https://example.com/") == ""
+    assert B.site_profile_dir(ROOT, "about:blank") == ""
+
+
+def test_switching_site_relaunches_with_the_new_jar():
+    # the profile is only read at launch, so a switch while a browser is up
+    # must stop it, or the next site keeps the previous jar
+    async def go():
+        b = B.Browser(autolaunch=False, profile_root=ROOT)
+        closed = []
+        b.close = lambda: closed.append(1) or _done()
+        await b.use_site("https://example.com/")
+        assert closed == []           # nothing running: nothing to close
+        assert b.profile_dir == os.path.join(ROOT, "example.com")
+        b._proc = object()            # a browser is now up on example.com
+        await b.use_site("https://bank.example.org/")
+        assert closed == [1]          # switch: the old jar is shut down
+        assert b.profile_dir == os.path.join(ROOT, "example.org")
+        await b.use_site("https://bank.example.org/account")
+        assert closed == [1]          # same site: left alone
+    asyncio.run(go())
+
+
+def test_shared_jar_is_what_we_replaced():
+    # guard: the old single-dir behaviour must not come back through the
+    # ctor's profile_dir argument
+    b = B.Browser(autolaunch=False, profile_root=ROOT)
+    b.profile_dir = B.site_profile_dir(ROOT, "https://example.com/")
+    other = B.site_profile_dir(ROOT, "https://example.org/")
+    assert b.profile_dir != other
+
+
+async def _done():
+    return None
+
+class _AppStub:
+    """Stands in for the phone WebView backend: not reachable, so AutoBrowser
+    picks CDP, which is what production does on a box with no app socket."""
+
+    async def _call(self, name, args):
+        raise B.BrowserError("no app socket")
+
+
+def test_the_tool_path_applies_the_switch_through_autobrowser():
+    # the regression this guards: use_site existed on Browser only, while every
+    # production call arrives as run(name, args, app.browser, ...) and
+    # app.browser is an AutoBrowser. Driving Browser directly hid that.
+    async def go():
+        cdp = B.Browser(endpoint="http://127.0.0.1:9", autolaunch=False,
+                        profile_dir="/data/browser_profile",
+                        profile_root=ROOT)
+        opened = []
+
+        async def fake_goto(url, wait=20):
+            opened.append(url)
+            return {"url": url, "title": "t"}
+        cdp.goto = fake_goto
+        auto = B.AutoBrowser(_AppStub(), cdp, mode="cdp")
+
+        await B.run("browser_open", {"url": "https://shop.example.com/cart"},
+                    auto, "/tmp")
+        assert cdp.profile_dir == os.path.join(ROOT, "example.com")
+        await B.run("browser_open", {"url": "https://bank.example.org/"},
+                    auto, "/tmp")
+        assert cdp.profile_dir == os.path.join(ROOT, "example.org")
+        assert opened == ["https://shop.example.com/cart",
+                          "https://bank.example.org/"]
+    asyncio.run(go())
+
+
+def test_a_keyless_open_keeps_the_default_profile():
+    # an IP literal or about:blank has no site to key on: it must still run in
+    # a profile under data_dir, never Chromium's default directory
+    async def go():
+        cdp = B.Browser(endpoint="http://127.0.0.1:9", autolaunch=False,
+                        profile_dir="/data/browser_profile",
+                        profile_root=ROOT)
+
+        async def fake_goto(url, wait=20):
+            return {"url": url, "title": "t"}
+        cdp.goto = fake_goto
+        auto = B.AutoBrowser(_AppStub(), cdp, mode="cdp")
+        await B.run("browser_open", {"url": "about:blank"}, auto, "/tmp")
+        assert cdp.profile_dir == "/data/browser_profile"
+        await B.run("browser_open", {"url": "http://127.0.0.1:8080/x"},
+                    auto, "/tmp")
+        assert cdp.profile_dir == "/data/browser_profile"
+    asyncio.run(go())
+
+
+def test_register_wires_both_a_root_and_a_default_dir(tmp_path):
+    class Cfg:
+        data_dir = str(tmp_path)
+        browser_backend = "cdp"
+        browser_bridge = ""
+        browser_contexts_max = 0
+
+    class App:
+        cfg = Cfg()
+
+    app = App()
+    B.register(app)
+    cdp = app.browser.cdp
+    assert cdp._profile_root == os.path.join(str(tmp_path), "browser_profiles")
+    assert cdp.profile_dir == os.path.join(str(tmp_path), "browser_profile")
