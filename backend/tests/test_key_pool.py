@@ -113,3 +113,22 @@ def test_a_key_that_worked_is_not_abandoned(tmp_path, monkeypatch):
     srv.stop()
     assert srv.keys[1] != srv.keys[0], "the refused key was used again"
     assert srv.keys[2] in srv.keys[:2], srv.keys
+
+
+def test_the_last_key_refused_names_the_provider_and_the_reason(
+        tmp_path, monkeypatch):
+    """When the last key is refused too, the turn ends with a sentence he can
+    act on: which provider, and that every key was rate-limited. Not a loop,
+    and not "all providers unavailable" with nothing else."""
+    llm, srv = make(tmp_path, [{"status": 429}] * 8, monkeypatch)
+    err = None
+    try:
+        run(llm.chat_stream(MSGS, on_delta=lambda t: None))
+    except Exception as e:                     # noqa: BLE001
+        err = e
+    srv.stop()
+    assert err is not None, "the turn returned as if it had been served"
+    assert len(srv.keys) <= 4, f"the pool looped: {len(srv.keys)} calls"
+    text = str(err)
+    assert "429" in text or "rate-limited" in text, text
+    assert "p1" in text or "p2" in text, text
