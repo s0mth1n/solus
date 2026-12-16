@@ -13676,12 +13676,12 @@ class Solus:
             self._day_decline = (
                 "I won't store that - it has a card number in it. Keep it "
                 "out of chat and I'll treat it as unsaid.")
-            self.trace("day_fact_refused", why="secret", text="[redacted]")
+            self.trace("day_fact_not_stored", why="secret", text="[redacted]")
             return None
         if self._day_fact_refuse(q):
             # an ask or an instruction naming a day: the model answers it,
             # nothing is stored as a fact
-            self.trace("day_fact_refused", why="ask_or_instruction",
+            self.trace("day_fact_not_stored", why="ask_or_instruction",
                        text=q[:60])
             return None
         if re.search(r"(?i)\bevery\b|\beach\b", q):
@@ -13783,7 +13783,7 @@ class Solus:
             subject = self._repair_day_subject(subject)
             if self._subject_refuses(subject):
                 # the composer cannot build a proper sentence from this subject
-                self.trace("day_fact_refused", why="subject", text=subject[:60])
+                self.trace("day_fact_not_stored", why="subject", text=subject[:60])
                 return None
             _has_verb = bool(re.search(
                 r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
@@ -21400,7 +21400,15 @@ class Solus:
                     or any(i in old and i not in new for i in old))
 
         if _CLAIM_CHANGE.search(claim):
-            backed = _changed(snap, now) or _changed(snaps, nows)
+            # A ROW HE DID NOT HAVE BEFORE IS A CHANGE (live 12-17,
+            # 20:13:32 UTC, ids 106-107): the model called the new reminder
+            # "changed it to 8:15 PM tomorrow", this guard counted only a
+            # move or a cancel as backing a change, and a reminder that had
+            # just landed was reported as not having gone through - the true
+            # ack and a false failure in the same second, one request.
+            backed = (_changed(snap, now) or _changed(snaps, nows)
+                      or any(i > wm for i in now)
+                      or any(i > wms for i in nows))
         else:                        # a set/created claim needs a new row
             backed = (any(i > wm for i in now)
                       or any(i > wms for i in nows))
