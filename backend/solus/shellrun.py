@@ -728,6 +728,37 @@ def _pure_reader(cmd: str) -> bool:
     return True
 
 
+_RUN_PWD = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
+_RUN_OLDPWD = re.compile(r"\$\{OLDPWD\}|\$OLDPWD(?![A-Za-z0-9_])")
+_OLDPWD_HOLD = "__solus_run_oldpwd__"
+
+
+def _expand_run_vars(text: str, cwd: str) -> str:
+    """Expand the variables the shell fills in for THIS RUN, not the process.
+
+    $PWD is the directory the command runs in - the worker's scratch, or the
+    shared out/ - and bash sets it to that. Expanding it from the agent's own
+    environment judged a path the command never meant: `d=$PWD; echo x >
+    $d/v.txt` was refused as "outside my own space" while writing inside the
+    scratch it was handed (test_shell_usability, red on main until 12-16).
+
+    $OLDPWD is not knowable from here, so it is left alone and judged as the
+    variable it is: guessing it would be the same mistake in the other
+    direction.
+    """
+    if "PWD" not in text:
+        return os.path.expandvars(text)
+    real = os.path.abspath(cwd or ".")
+    text = _RUN_PWD.sub(real, text)
+    # OLDPWD is the RUN's previous directory, which this process cannot know.
+    # Holding it out of the expansion stops the agent's own environment from
+    # answering for it - the same mistake as $PWD, in the other direction -
+    # and leaves it a variable for confine to judge as one.
+    held = _RUN_OLDPWD.sub(_OLDPWD_HOLD, text)
+    expanded = os.path.expandvars(held)
+    return expanded.replace(_OLDPWD_HOLD, "$OLDPWD")
+
+
 def confine(path: str, cwd: str, write: bool = False,
             confined: bool = True, allow=()) -> tuple:
     """(real, reason). reason is None when this run may touch the path.
@@ -743,7 +774,7 @@ def confine(path: str, cwd: str, write: bool = False,
     if not written:
         return written, None
     if "$" in written:
-        expanded = os.path.expandvars(written)
+        expanded = _expand_run_vars(written, cwd)
         if "$" in expanded:
             # a path built from a variable cannot be judged, and guessing is
             # how a path escapes a check (main 12-12)
