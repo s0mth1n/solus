@@ -143,3 +143,29 @@ def test_a_failed_access_record_says_what_the_store_said():
     assert "database is locked" in out, out
     assert "RuntimeError" not in out, out
     assert "do not claim it was declared" in out, out
+
+
+def test_a_failed_access_record_is_traced_as_well_as_said():
+    """The class name belongs in the trace, not only in a sentence a worker
+    relays: without it the failure leaves no record anywhere."""
+    import asyncio
+
+    from solus import tools
+
+    class _Store:
+        def access_missing(self, *a, **k):
+            raise RuntimeError("database is locked")
+
+    traced = []
+
+    class _Ctx(tools.ToolContext):
+        def trace(self, event, **kw):
+            traced.append((event, kw))
+
+    ctx = _Ctx(cfg=None, store=_Store())
+    asyncio.run(tools._need_access(
+        {"kind": "login", "label": "bank", "scope": "read", "why": "to check"},
+        ctx, app=None, tid=7))
+    assert traced and traced[0][0] == "access_missing_failed", traced
+    assert traced[0][1]["err"] == "RuntimeError", traced
+    assert "database is locked" in traced[0][1]["msg"], traced

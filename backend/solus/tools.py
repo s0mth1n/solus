@@ -11137,8 +11137,14 @@ async def _need_access(args, ctx, app=None, tid=None):
         # WHAT THE STORE SAID, NOT WHAT KIND OF OBJECT RAISED (12-17): the
         # sentence a worker reads carried the exception's class name, so a
         # failed record told it "OperationalError" and nothing it could act
-        # on. The class stays in the trace; the sentence reads the message,
-        # the way every other tool result in this module does.
+        # on. The words go to the sentence, the class to the trace - a
+        # failure whose only record is a sentence a worker relays is the
+        # thing that made tonight hard to debug.
+        try:
+            ctx.trace("access_missing_failed", err=type(e).__name__,
+                      msg=_words(e)[:120])
+        except Exception:          # noqa: BLE001 - a trace never blocks it
+            pass
         return (f"error: the access need could not be recorded "
                 f"({_words(e)}), so the owner was not asked. Say that in the "
                 f"report and do not claim it was declared.")
