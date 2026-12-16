@@ -74,9 +74,12 @@ def test_a_held_line_does_not_send_its_file_alone(tmp_path):
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert not docs, app.tg.sent
     assert not texts, texts
-    # it is held rather than dropped: the morning flush is what sends it
-    held = app.store.kv_get(f"files_held:{tid}")
-    assert held and "watch.pdf" in held, held
+    # it is held rather than dropped, recorded against the held row the
+    # morning flush reads - one record of the fact, not a second copy
+    rows = app.store.held_all()
+    assert rows, "the line was not held either"
+    recs = [app.store.kv_get(f"held_files:{r['id']}") for r in rows]
+    assert any(r and "watch.pdf" in r for r in recs), recs
 
 
 def test_the_morning_flush_sends_the_held_file_with_its_line(tmp_path):

@@ -8096,8 +8096,6 @@ class Solus:
                 if _hid:
                     self.store.kv_set(f"held_files:{_hid}",
                                       json.dumps([str(f) for f in files]))
-                self.store.kv_set(f"files_held:{tid}",
-                                  json.dumps([str(f) for f in files]))
             except Exception:                          # noqa: BLE001
                 pass
             self.trace("files_held_with_line", id=tid, n=len(files))
