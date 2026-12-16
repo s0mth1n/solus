@@ -31,6 +31,7 @@ import itertools
 import json
 import os
 import re
+import signal
 import socket
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -247,6 +248,7 @@ class StdioClient(_Client):
     def __init__(self, cfg):
         super().__init__(cfg)
         self.proc = None
+        self._pgid = 0
 
     def _env(self) -> dict:
         # the child never inherits the agent's environment (API keys etc.)
@@ -262,7 +264,11 @@ class StdioClient(_Client):
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
-                env=self._env(), limit=MAX_RESPONSE)
+                env=self._env(), limit=MAX_RESPONSE,
+                start_new_session=True)
+            # the child leads its own session, so its pid is its group id and
+            # close() can take down whatever it spawned in turn
+            self._pgid = self.proc.pid
         except (OSError, ValueError) as e:
             raise McpError(f"cannot start server: {type(e).__name__}") from e
 
@@ -324,8 +330,30 @@ class StdioClient(_Client):
 
     async def _kill(self):
         p, self.proc = self.proc, None
+        pgid, self._pgid = self._pgid, 0
         self.ready = False
-        if p and p.returncode is None:
+        if p is None:
+            return
+        # Kill the process GROUP, not just the child we spawned. A stdio
+        # server is often a wrapper (npx -> sh -> node); killing only the
+        # child leaves the real server resident at full size, so every call
+        # would leak one.
+        if pgid:
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except (ProcessLookupError, OSError):
+                pass
+        if p.returncode is None:
+            try:
+                await asyncio.wait_for(p.wait(), 3)
+            except (asyncio.TimeoutError, OSError):
+                pass
+        if pgid:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except (ProcessLookupError, OSError):
+                pass
+        if p.returncode is None:
             try:
                 p.kill()
                 await asyncio.wait_for(p.wait(), 3)

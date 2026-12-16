@@ -662,3 +662,49 @@ def test_example_config_parses():
     assert s.transport == "stdio" and s.command == "npx"
     assert any("open-meteo" in a for a in s.args)
     assert s.enabled and s.env == {} and s.url == ""
+
+
+def test_close_kills_the_whole_process_group(tmp_path):
+    """A stdio server is often a wrapper that spawns the real server (npx ->
+    sh -> node). Killing only the child we spawned leaves the server
+    resident at full size after every call, so close() takes the group."""
+    srv = tmp_path / "fake_mcp.py"
+    srv.write_text(SERVER)
+    marker = tmp_path / "grandchild.pid"
+    wrap = tmp_path / "wrap.sh"
+    wrap.write_text("#!/bin/sh\nsleep 300 &\necho $! > %s\nexec %s %s\n"
+                    % (marker, sys.executable, srv))
+    wrap.chmod(0o755)
+    cfg = _write_cfg(tmp_path, {"files": {"transport": "stdio",
+                                         "command": str(wrap),
+                                         "args": [], "timeout": 5}})
+
+    def alive(pid):
+        # a killed process can linger as a zombie when nothing reaps it in
+        # the container; that holds no memory and is not the leak
+        try:
+            state = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            return False
+        return state != "Z"
+
+    async def go():
+        servers, problems = mcp.load_config(cfg)
+        assert problems == []
+        c = mcp.StdioClient(servers[0])
+        await c.start()
+        assert "echo" in [t["name"] for t in await c.list_tools()]
+        for _ in range(100):
+            if marker.exists() and marker.read_text().strip():
+                break
+            await asyncio.sleep(0.02)
+        gc = int(marker.read_text().strip())
+        assert alive(gc), "the wrapper never spawned its child"
+        await c.close()
+        for _ in range(150):
+            if not alive(gc):
+                break
+            await asyncio.sleep(0.02)
+        assert not alive(gc), "grandchild survived close(): the group leaked"
+
+    run(go())
