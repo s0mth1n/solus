@@ -75,3 +75,23 @@ def test_an_ambiguous_subject_asks_instead_of_picking_one(tmp_path):
     assert " or " in line and "?" in line, line
     assert line.endswith("Nothing's changed yet."), line
     assert friday not in line, line
+
+
+def test_the_count_is_every_row_not_the_ones_that_fit(tmp_path):
+    """Five live rows on the Friday, three named. The sentence said "Three on
+    Friday" while the trace for the same turn recorded of=5 - a number wrong
+    in the direction that matters: he is told three things need choosing
+    between when five do, and two are neither named nor counted (gate 5,
+    12-16)."""
+    app, srv = _app(tmp_path)
+    live, said = _send(app, ["the shoot with jo is on friday",
+                             "the shoot with ana is on friday",
+                             "the shoot with dev is on friday",
+                             "the shoot with kim is on friday",
+                             "the shoot with lee is on friday",
+                             "i meant sunday not friday for the shoot"])
+    srv.stop()
+    assert len(live) == 5, live
+    line = said[-1]
+    assert line.startswith("Five on Friday:"), line
+    assert "and 2 more" in line, line

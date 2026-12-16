@@ -9319,10 +9319,19 @@ class Solus:
                 _sub = re.sub(r"(?i)^(?:the|a|an)\s+", "", _sub).strip(" .,")
                 if _sub:
                     _bits.append(_sub)
-            _n = {2: "Two", 3: "Three"}.get(len(_bits), str(len(_bits)))
+            # THE COUNT IS EVERY ROW, NOT THE ONES THAT FIT (gate 5, 12-16):
+            # with five live rows the sentence said "Three on Friday" while
+            # the trace recorded of=5, so two rows were neither named nor
+            # counted - wrong in the direction that matters.
+            _total = len(_holding)
+            _n = {2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six",
+                  7: "Seven", 8: "Eight", 9: "Nine",
+                  10: "Ten"}.get(_total, str(_total))
             if len(_bits) < 2:                 # nothing to tell apart
                 _bits = [(_r["text"] or "")[:40] for _r in _holding[:3]]
             _say = ", ".join(_bits[:-1]) + ", or " + _bits[-1]
+            if _total > len(_bits):
+                _say += " and %d more" % (_total - len(_bits))
             self._corr_text = (q or "").strip()
             self._corr_applied = True
             self._corr_line = (f"{_n} on {old_day.title()}: {_say}? "
