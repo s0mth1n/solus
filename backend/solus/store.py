@@ -6398,6 +6398,10 @@ class Store:
                         (self.SIDE_PRE + sid,))
         self.db.execute("DELETE FROM kv WHERE k=?",
                         (self._sum_key(self.SIDE_PRE + sid),))
+        # the summary is kept in kv and in its own version rows; the versions
+        # hold the same text, so a delete that skipped them kept the chat
+        self.db.execute("DELETE FROM summary_versions WHERE session=?",
+                        (self.SIDE_PRE + sid,))
         self.db.commit()
         return True
 
