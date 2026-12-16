@@ -78,12 +78,19 @@ def test_with_both_open_the_card_wins_and_the_offer_survives(tmp_path):
         srv.stop()
 
 
-def test_with_nothing_open_the_sentence_still_stands(tmp_path):
+def test_with_nothing_open_the_card_path_claims_nothing(tmp_path):
+    # THE RULE CHANGED ON e05a3cdc, DELIBERATELY. This pin used to assert the
+    # old behaviour: a bare yes with nothing open got "There is no card
+    # waiting on an answer right now" and the turn ended there. Main narrowed
+    # the typed-approval path so it claims nothing when no card is live -
+    # main already answers a bare yes with "yes to what?", reacts to a bare
+    # ok, and sends "do it" to the model as the instruction it is - so the
+    # pin now holds the new rule: no card, no claim, no sentence from here.
     app, srv = _app(tmp_path)
     try:
         took = run(app._typed_approval("yes", {"message_id": 1}))
-        assert took is True
-        assert any("no card waiting" in t for t in _said(app)), _said(app)
+        assert took is False
+        assert not any("no card waiting" in t for t in _said(app)), _said(app)
     finally:
         srv.stop()
 
