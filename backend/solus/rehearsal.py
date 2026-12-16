@@ -434,6 +434,24 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   in (late or "").lower(), (late or "")[:80])
         rep.check("health is still up after the soak",
                   _health(py, cfg_stub, prefix, child_env).get("ok") is True)
+        # THE APP'S OWN VIEW, beside the soak: a stub can answer the message
+        # that was already queued and then never complete another poll, which
+        # the message count above cannot see. agent._note_poll stamps the last
+        # completed round-trip, so a stopped poller is a number that stops.
+        age = _poll_age(datadir)
+        rep.check("the app records its own poll age",
+                  age is not None and age <= POLL_AGE_LIMIT_S,
+                  "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
+        stamp1 = _poll_stamp(datadir)
+        waited = POLL_AGE_LIMIT_S / 2
+        rep.say(f"        waiting {waited:.0f}s for the next poll stamp")
+        time.sleep(waited)
+        stamp2 = _poll_stamp(datadir)
+        rep.check("a new poll round-trip is stamped while it runs",
+                  bool(stamp1 and stamp2 and stamp2 > stamp1),
+                  f"{stamp1} -> {stamp2}")
+        rep.check("the poll age is still inside the limit",
+                  _poll_age_ok(datadir), f"{_poll_age(datadir)}")
         # the two messages above added rows, so the "nothing was lost" count
         # below has to start from here, not from the first exchange
         before = _messages(datadir)
@@ -575,6 +593,8 @@ def _poll_stamp(datadir: str) -> float | None:
         return None
     row = None
     for uri in ("file:" + path + "?mode=ro", path):
+        # the read-only URI cannot read a WAL database the app holds open, so
+        # the plain connection is the fallback and not the first choice
         try:
             conn = sqlite3.connect(uri, uri=uri.startswith("file:"), timeout=5)
         except sqlite3.Error:
