@@ -9751,6 +9751,8 @@ class Solus:
                 and await self._typed_approval(text, item):
             return
         if not item.get("edited") and text:
+            self._record_people(text, item)
+        if not item.get("edited") and text:
             group = reacts.classify(text)
             if group is not None and reacts.is_thanks_only(text):
                 self._mark(item, "thanks_only")
@@ -11891,6 +11893,41 @@ class Solus:
                                         action_key, limit=700,
                                         label="Request",
                                         park_front=park_front)
+
+    def _record_people(self, text: str, item: dict) -> None:
+        """Keep the people record current from his own words.
+
+        A promise he makes in passing goes against the person he named, and a
+        person he already knows who is mentioned again moves their last-spoke
+        clock. Nobody he did not name is created, and nothing is inferred from
+        a page, a report or a memory line.
+        """
+        try:
+            from . import people as _ppl
+            now = time.time()
+            for name, words in _ppl.promises_in(text):
+                pid = _ppl.record_promise(self.store, words, name, said_at=now)
+                if pid:
+                    try:
+                        self.store.commitment_add(
+                            words, None, item.get("message_id"), origin="chat")
+                    except Exception:
+                        pass
+                    self.trace("person_promise", person=name, chars=len(words))
+            for name, said in _ppl.mentions_in(text):
+                pid = _ppl.ensure(self.store, name)
+                if pid:
+                    _ppl.touch(self.store, pid, now)
+                    _ppl.add_fact(self.store, pid, "discussed", said,
+                                  source="his message", ts=now)
+            low = (text or "").lower()
+            for row in self.store.db.execute(
+                    "SELECT id, name FROM people").fetchall():
+                if str(row["name"]).lower() in low:
+                    _ppl.touch(self.store, int(row["id"]), now)
+        except Exception as e:      # noqa: BLE001 - never cost him the turn
+            self.trace("people_record_failed",
+                       err=f"{type(e).__name__}: {e}"[:120])
 
     async def _typed_approval(self, text: str, item: dict) -> bool:
         """Answer a card by typing, not only by tapping.

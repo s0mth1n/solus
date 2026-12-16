@@ -182,6 +182,15 @@ CREATE TABLE IF NOT EXISTS seen_messages (
   ts REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS person_facts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'about',
+  text TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  ts REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS held_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
@@ -258,6 +267,7 @@ CREATE TABLE IF NOT EXISTS people (
   notes TEXT,                -- merged short notes, newest appended
   trust TEXT,                -- owner | agent | peer (who vouched for it)
   source TEXT,               -- dream | chat | import
+  last_spoke REAL,           -- last time he spoke to or about them
   created REAL NOT NULL,
   updated REAL NOT NULL
 );

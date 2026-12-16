@@ -1,0 +1,224 @@
+"""The people in his life and work, and what he knows about them.
+
+He talks about Suresh, Rahul, the landlord, a recruiter. This is the record
+that turns those mentions into something he can use: who they are to him,
+what was discussed, what he owes them and what they owe him, and when they
+last spoke. Every fact carries where it came from, so an answer can say it,
+and a correction he makes wins over anything inferred.
+
+Rules this module keeps:
+  - a person exists only because he named them in his own message; nothing
+    here invents a person or a fact;
+  - a name that matches more than one person asks which, rather than picking;
+  - a correction is a fact with source "correction" and it suppresses the
+    earlier inferred fact of the same kind (correction wins);
+  - this is his record: the tool refuses to read it from a background task,
+    and nothing here sends anything anywhere.
+"""
+from __future__ import annotations
+
+import re
+import time
+
+KINDS = ("about", "owes_me", "i_owe", "discussed")
+KIND_WORDS = {"about": "who they are to you", "owes_me": "owes you",
+              "i_owe": "you owe", "discussed": "discussed"}
+
+# "I'll send Suresh the invoice", "I will pay Rahul 500", "I promised Suresh"
+_PROMISE = re.compile(
+    r"(?i)\b(?:i'?ll|i will|i promised|i owe|i have to|i need to)\s+"
+    r"([a-z]+)\s+(?:to\s+)?([A-Z][a-zA-Z]{2,})\b([^.!?\n]{0,80})")
+
+
+def _name(text: str) -> str:
+    return " ".join(str(text or "").split())[:60]
+
+
+def ensure(store, name: str) -> int | None:
+    """The person's id, created if this is the first mention. None if the
+    name is empty."""
+    name = _name(name)
+    if not name:
+        return None
+    row = store.db.execute(
+        "SELECT id FROM people WHERE name = ? COLLATE NOCASE",
+        (name,)).fetchone()
+    if row:
+        return int(row["id"])
+    now = time.time()
+    cur = store.db.execute(
+        "INSERT INTO people(name, relation, created, updated)"
+        " VALUES (?,?,?,?)", (name, "", now, now))
+    store.db.commit()
+    return int(cur.lastrowid)
+
+
+def find(store, name: str) -> tuple[list, list]:
+    """(exact matches, other matches). A partial name that hits two people
+    comes back as two, so the caller asks instead of guessing."""
+    q = _name(name).lower()
+    if not q:
+        return [], []
+    rows = [dict(r) for r in store.db.execute(
+        "SELECT id, name, relation, last_spoke FROM people"
+        " ORDER BY name").fetchall()]
+    exact = [r for r in rows if r["name"].lower() == q]
+    if exact:
+        return exact, []
+    return [], [r for r in rows if q in r["name"].lower()]
+
+
+def add_fact(store, person_id: int, kind: str, text: str,
+             source: str = "his message", ts: float | None = None) -> int:
+    """One fact about a person, with where it came from."""
+    kind = kind if kind in KINDS else "about"
+    text = " ".join(str(text or "").split())[:400]
+    if not text:
+        return 0
+    cur = store.db.execute(
+        "INSERT INTO person_facts(person_id, kind, text, source, ts)"
+        " VALUES (?,?,?,?,?)", (person_id, kind, text, source,
+                                ts or time.time()))
+    store.db.execute(
+        "UPDATE people SET updated = ? WHERE id = ?", (time.time(), person_id))
+    store.db.commit()
+    return int(cur.lastrowid)
+
+
+def touch(store, person_id: int, ts: float | None = None) -> None:
+    """He spoke to or about them: the last-spoke clock moves."""
+    store.db.execute("UPDATE people SET last_spoke = ? WHERE id = ?",
+                     (ts or time.time(), person_id))
+    store.db.commit()
+
+
+def facts(store, person_id: int) -> list:
+    """Their facts, a correction winning over the earlier inferred fact of
+    the same kind."""
+    rows = [dict(r) for r in store.db.execute(
+        "SELECT kind, text, source, ts FROM person_facts"
+        " WHERE person_id = ? ORDER BY ts DESC", (person_id,)).fetchall()]
+    seen_corrected = set()
+    out = []
+    for r in rows:
+        if r["source"] == "correction":
+            seen_corrected.add(r["kind"])
+            out.append(r)
+        elif r["kind"] in seen_corrected:
+            continue            # a correction already answered this kind
+        else:
+            out.append(r)
+    return out
+
+
+def _when(ts) -> str:
+    if not ts:
+        return "never"
+    return time.strftime("%d %b %H:%M", time.localtime(float(ts)))
+
+
+def summary(store, person: dict) -> str:
+    """What Solus knows, each line saying where it came from."""
+    pid = int(person["id"])
+    rows = facts(store, pid)
+    name = person["name"]
+    lines = [f"{name}: spoke last {_when(person.get('last_spoke'))}."]
+    if person.get("relation"):
+        lines.append(f"Who they are: {person['relation']}.")
+    for r in rows:
+        lines.append(f"{KIND_WORDS.get(r['kind'], r['kind'])}: {r['text']}"
+                     f" (from {r['source']}, {_when(r['ts'])})")
+    if len(lines) == 1:
+        lines.append("Nothing else recorded about them yet.")
+    return " ".join(lines)
+
+
+def answer(store, name: str, want: str = "") -> str:
+    """The answer to a question about a person, or the question back."""
+    exact, others = find(store, name)
+    if not exact and len(others) > 1:
+        return ("Which one: " + ", ".join(r["name"] for r in others)
+                + "? Say the full name and I will answer from that record.")
+    if not exact and len(others) == 1:
+        exact = others
+    if not exact:
+        return (f"I have no record of anyone called {_name(name)}. Nothing "
+                "here invents a person: tell me who they are and I will keep "
+                "it.")
+    person = exact[0]
+    rows = facts(store, int(person["id"]))
+    low = (want or "").lower()
+    if "owe" in low:
+        mine = [r for r in rows if r["kind"] == "i_owe"]
+        theirs = [r for r in rows if r["kind"] == "owes_me"]
+        out = []
+        if mine:
+            out.append("You owe " + person["name"] + ": " + "; ".join(
+                f"{r['text']} (from {r['source']})" for r in mine))
+        if theirs:
+            out.append(person["name"] + " owes you: " + "; ".join(
+                f"{r['text']} (from {r['source']})" for r in theirs))
+        return " ".join(out) if out else (
+            f"Nothing owed either way with {person['name']} on record.")
+    if "last" in low or "when" in low:
+        return (f"You last spoke about {person['name']} on "
+                f"{_when(person.get('last_spoke'))} (from the message that "
+                "mentioned them).")
+    return summary(store, person)
+
+
+def open_threads(store) -> list:
+    """Open promises per person: the open-threads view."""
+    rows = store.db.execute(
+        "SELECT p.name AS name, f.text AS text, f.source AS source,"
+        " f.ts AS ts FROM person_facts f JOIN people p ON p.id = f.person_id"
+        " WHERE f.kind = 'i_owe' ORDER BY f.ts DESC").fetchall()
+    return [{"person": r["name"], "text": r["text"], "source": r["source"],
+             "ts": r["ts"]} for r in rows]
+
+
+def record_promise(store, text: str, name: str, said_at: float | None = None,
+                   source: str = "his message") -> int:
+    """A promise he made in passing, against the person he named."""
+    pid = ensure(store, name)
+    if not pid:
+        return 0
+    touch(store, pid, said_at)
+    return add_fact(store, pid, "i_owe", text, source=source, ts=said_at)
+
+
+# "talked to Rahul", "met Suresh", "called Priya": he named someone he was
+# in touch with, so they get a record and their clock moves. Only these
+# verbs, so no capitalised word becomes a person.
+_MENTION = re.compile(
+    r"(?i)\b(?:talked to|talked with|spoke to|spoke with|met|met up with|"
+    r"called|texted|messaged|saw|visited)\s+([A-Z][a-zA-Z]{2,})\b")
+
+
+def mentions_in(text: str) -> list:
+    """[(name, the sentence he said it in)] for people he was in touch with."""
+    out, seen = [], set()
+    for m in _MENTION.finditer(text or ""):
+        name = m.group(1)
+        if name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        start = max(text.rfind(".", 0, m.start()), text.rfind("\n", 0, m.start()))
+        end = len(text)
+        for mark in (".", "\n"):
+            i = text.find(mark, m.end())
+            if i != -1:
+                end = min(end, i)
+        out.append((name, " ".join(text[start + 1:end].split())[:200]))
+    return out
+
+
+def promises_in(text: str) -> list:
+    """[(name, the words)] for a promise he made in this message."""
+    out = []
+    for m in _PROMISE.finditer(text or ""):
+        verb, name, rest = m.group(1), m.group(2), (m.group(3) or "").strip()
+        rest = re.split(r"(?i),?\s+and\s+i\b|\bbut\b|[.;\n]", rest)[0]
+        words = " ".join(f"{verb} {name} {rest}".split())
+        out.append((name, words))
+    return out
