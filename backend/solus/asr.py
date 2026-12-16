@@ -77,9 +77,41 @@ PLAIN = {
 # without forcing a language - forcing `language=hi` on the same clip turned
 # the Hindi into mangled Devanagari, which is worse, and it would break a
 # plain English note on the same chat.
+def hinglish_vocab() -> list:
+    """The candidate vocabulary, one word or phrase per line, comments
+    skipped. A fixed file, so a test can hold it against every fixture's
+    truth: a hint that lists the words of the sentence being transcribed is
+    the answer handed to the transcriber."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "asr_hinglish_vocab.txt")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [ln.strip() for ln in f
+                    if ln.strip() and not ln.strip().startswith("#")]
+    except OSError:
+        return []
+
+
+def hinglish_vocab_text() -> str:
+    return " ".join(hinglish_vocab())
+
+
+def candidate_hint() -> str:
+    """The hint a vocabulary would build, kept out of PROMPT_HINGLISH until
+    an unseen recording says whether it generalises."""
+    vocab = hinglish_vocab()
+    return ("Hinglish: Hindi and English mixed. Common words: "
+            + ", ".join(vocab)
+            + ". Keep names, times and numbers exactly as said.")
+
+
 PROMPT_HINGLISH = (
+    # The example carries no word from any fixture truth: it used to read
+    # "mera naam Suresh hai, kal milte hain", which put a name and a word
+    # from the audio into the hint (docs/ASR-ACCENT.md, the leak test). A
+    # hint that lists the answer is not a hint.
     "Hinglish voice note: Hindi words written in English letters, mixed with "
-    "English words. Example: mera naam Suresh hai, kal milte hain.")
+    "English words. Example: aaj office jaana, thoda late.")
 
 # Whisper's filler on audio it cannot read: it answers with boilerplate
 # instead of nothing, and acting on "thank you for watching" is inventing.
