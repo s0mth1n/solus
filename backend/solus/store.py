@@ -6864,7 +6864,8 @@ class Store:
             (now,)).fetchall()
 
     def schedule_fired(self, sid: int, every_seconds,
-                       cron: str | None = None, tz=None) -> bool:
+                       cron: str | None = None, tz=None,
+                       skip_day: bool = False) -> bool:
         """Advance a fired job: delete_after_run deletes, cron recomputes
         from its expression, every-N slides, one-shot deactivates. Returns
         False when the job hit the daily fire cap: it is paused instead of
@@ -6896,9 +6897,23 @@ class Store:
         if row and row["delete_after_run"]:
             self.db.execute("DELETE FROM schedules WHERE id=?", (sid,))
         elif cron:
+            nxt = cron_next(cron, now, tz=tz)
+            if skip_day:
+                # A HELD FIRE SPENDS ITS DAY (owner call 12-17). The run
+                # that just happened stands in for the slot quiet hours
+                # held, so the next due is the first slot on a LATER day.
+                # Without this a daily 23:30 held to 07:00 came back at
+                # 23:30 the same day, and only the quiet window stopped the
+                # second run - narrow the window and that day fired twice.
+                from .dates import day_in
+                today = day_in(tz, now)
+                for _ in range(400):
+                    if day_in(tz, nxt) != today:
+                        break
+                    nxt = cron_next(cron, nxt, tz=tz)
             self.db.execute(
                 "UPDATE schedules SET next_due=?, last_run_at=? WHERE id=?",
-                (cron_next(cron, now, tz=tz), now, sid))
+                (nxt, now, sid))
         elif every_seconds:
             self.db.execute(
                 "UPDATE schedules SET next_due=?, last_run_at=? WHERE id=?",
