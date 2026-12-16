@@ -3615,8 +3615,13 @@ class Solus:
         if job["cron"]:
             from . import cron as cronmod
             try:
+                # HIS ZONE, NOT THE BOX'S (main 12-16): a "0 7 * * *" job is
+                # 07:00 for him. Without the zone the slot was computed in
+                # whatever zone the host runs, so on a UTC box every cron job
+                # fired at the box's hour - 12:30 his time for a 7am job.
                 slot = cronmod.cron_next(
-                    job["cron"], after=last if last is not None else now)
+                    job["cron"], after=last if last is not None else now,
+                    tz=getattr(self.cfg, "timezone", "") or None)
             except ValueError:
                 return False
             if last is None or slot > now:
