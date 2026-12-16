@@ -68,7 +68,63 @@ _UPLOAD = re.compile(r"(-d\b|--data|--data-\w+|-F\b|--form|-T\b|--upload-file"
                      r"|--post-file|-X\s*(POST|PUT))")
 _SPEND = re.compile(r"(--buy|--purchase|--order|--checkout|\bbuy\b|"
                     r"checkout|purchase)")
-_INSTALL_SUB = {"install", "add", "upgrade", "i"}
+# the words a package manager puts between itself and the package: none of
+# them is the package name (gate 12-17)
+_INSTALL_OPS = {"install", "i", "in", "ci", "add", "reinstall",
+                "localinstall", "groupinstall", "sync"}
+_REMOVE_OPS = {"remove", "rm", "un", "uninstall", "erase", "purge",
+               "autoremove"}
+_UPGRADE_OPS = {"upgrade", "up", "update", "dist-upgrade", "full-upgrade",
+                "downgrade"}
+_QUERY_OPS = {"list", "search", "info", "show", "query", "why", "check",
+              "provides", "policy", "repoquery", "help", "version", "clean",
+              "installed", "available", "updates", "all"}
+_SCRIPT_OPS = {"run", "start", "test", "exec", "create", "init", "pack",
+               "link", "publish"}
+_INSTALL_SUB = _INSTALL_OPS | _REMOVE_OPS | _UPGRADE_OPS | {"update"}
+
+
+def _install_op(verb: str, words: list, flags: list) -> str:
+    """What this package-manager command does, or "" when it is not a package
+    operation at all (gate 12-17).
+
+    A card that calls `dnf list installed` "installs the list package" is
+    worse than no sentence: it names a change the command does not make. Only
+    a word this table knows is read as an operation, and pacman - which has no
+    verb, only the flag -S installs, -R removes, -U upgrades, -Syu upgrades
+    the system and -Ss, -Si, -Sl, -Sg and -Sp only read - is read letter by
+    letter.
+    """
+    if verb == "pacman":
+        for f in flags:
+            if not re.fullmatch(r"-[A-Za-z]+", f):
+                continue
+            head, rest = f[1].upper(), f[2:]
+            if head == "R":
+                return "remove"
+            if head == "U":
+                return "upgrade"
+            if head == "Q":
+                return "query"
+            if head == "S":
+                if any(c in rest for c in "silgp"):
+                    return "query"
+                return "upgrade" if "u" in rest else "install"
+        return "install" if words else "query"
+    lead = next((w for w in words if w not in _VERBS["install"]), "")
+    if lead == "update" and verb in ("apt", "apt-get"):
+        return "refresh"          # refreshes the lists, it upgrades nothing
+    if lead in _QUERY_OPS:
+        return "query"
+    if lead in _REMOVE_OPS:
+        return "remove"
+    if lead in _UPGRADE_OPS:
+        return "upgrade"
+    if lead in _INSTALL_OPS:
+        return "install"
+    if verb in ("npm", "yarn", "pnpm") and lead in _SCRIPT_OPS:
+        return "script"
+    return ""
 _DEVICE_VERBS = {"install", "uninstall", "push", "pull", "shell", "reboot",
                  "sideload"}
 
@@ -266,10 +322,33 @@ def _segment_effect(words: list, sep: str, data_dir: str,
         # then pip, then the thing being installed (main 12-17)
         pkg = [a for a in t if a not in _INSTALL_SUB
                and a not in _VERBS["install"] and not a.startswith("-")]
-        if verb in ("pip", "pip3", "npm", "yarn", "pnpm", "cargo", "gem",
-                    "uv") and pkg:
-            return "installs the %s package" % pkg[0]
-        return "installs software"
+        words = [a for a in args if not a.startswith("-")]
+        flags = [a for a in args if a.startswith("-")]
+        op = _install_op(verb, words, flags)
+        if op == "query":
+            named = [w for w in pkg if w not in _QUERY_OPS]
+            if named:
+                return "looks up %s in the package index" % named[0]
+            return "asks %s about the packages" % verb
+        if op == "refresh":
+            return "refreshes the package lists"
+        if op == "script":
+            rest = [w for w in words if w not in _SCRIPT_OPS]
+            if words and words[0] == "run" and rest:
+                return "runs the %s script" % rest[0]
+            return "runs %s" % (rest[0] if rest else "a command of yours")
+        if not op:
+            # NOT A PACKAGE OPERATION (gate 12-17): `go build`, `cargo test`
+            # and `npm audit` are not installs, and calling them one names a
+            # change they do not make. Name what runs and claim nothing else.
+            sub = next((w for w in words
+                        if not w.startswith((".", "/")) and "/" not in w), "")
+            return ("runs %s" % " ".join([verb, sub])).strip()
+        said = {"install": "installs", "remove": "removes",
+                "upgrade": "upgrades"}[op]
+        if pkg:
+            return "%s the %s package" % (said, pkg[0])
+        return "%s software" % said
     if verb in _VERBS["device"]:
         t = _targets(args)
         if verb == "adb" and t and t[0] == "install":

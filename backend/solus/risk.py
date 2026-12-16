@@ -1011,7 +1011,20 @@ HIGH_PATTERNS = [
     # sentence layer (effect._VERBS["install"]) already knew the family.
     re.compile(r"\b(pkg|apt|apt-get|pip|pip3|npm|yarn|pnpm|cargo|uv|go|gem|"
                r"brew|pacman|dnf|yum)\b(?:\s+(?:pip|pip3|-\S+))*\s+"
-               r"(install|remove|uninstall|upgrade|add)\b"),
+               r"(install|remove|uninstall|upgrade|add|reinstall|"
+               r"localinstall|groupinstall|erase|autoremove|dist-upgrade|"
+               r"full-upgrade|purge)\b"),
+    # THE SHORT FORMS AND THE FLAG (gate 12-17). dnf and yum install with
+    # `in`, remove with `rm` or `erase` and upgrade with `update`; npm, yarn
+    # and pnpm install with `i` and remove with `rm`. pacman has no verb at
+    # all: it acts on the operation flag - -S syncs and installs, -R removes,
+    # -U upgrades - and only reads with -Ss, -Si, -Sl, -Sg and -Sp, which is
+    # why the flag is read letter by letter instead of matched as a word.
+    re.compile(r"\b(dnf|yum|npm|yarn|pnpm)\b(?:\s+(?:-\S+))*\s+"
+               r"(in|i|ci|rm|un|up|update|erase)\b"),
+    re.compile(r"\bpacman\b[^;&|]*\s(?:-[A-Za-z]*[RU][A-Za-z]*"
+               r"|-[A-Za-z]*S(?![silgp]\b)[A-Za-z]*"
+               r"|--(?:sync|remove|upgrade|downgrade))\b"),
     re.compile(r"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba)?sh\b"),
     re.compile(r"\b(dd|mkfs|mount|umount|killall|pkill)\b"),
     re.compile(r"\bchmod\s+777\b"),

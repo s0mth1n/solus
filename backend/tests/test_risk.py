@@ -35,11 +35,22 @@ def test_every_package_manager_install_is_high():
               "pnpm add react", "pnpm install", "cargo install ripgrep",
               "uv pip install requests", "uv add requests",
               "go install example.com/cmd@latest", "gem install rails",
-              "brew install jq"):
+              "brew install jq",
+              # the forms people actually type (gate 12-17): pacman has no
+              # verb at all, dnf and yum shorten theirs
+              "pacman -S jq", "pacman -Syu", "pacman -Rns jq",
+              "pacman --sync jq", "dnf -y install jq", "dnf in jq",
+              "dnf erase jq", "dnf groupinstall 'Development Tools'",
+              "dnf update", "yum -y install jq", "yum in jq",
+              "yum localinstall x.rpm", "npm i", "npm ci", "npm rm left-pad",
+              "pnpm i"):
         assert tier(c) == risk.HIGH, c
-    # the verb alone is not an install: building is not installing
+    # the verb alone is not an install: building is not installing, and a
+    # search or a query changes nothing
     for c in ("npm run build", "yarn start", "cargo build",
-              "go build ./..."):
+              "go build ./...", "pacman -Ss jq", "pacman -Si jq",
+              "pacman -Q", "pacman -Qi jq", "dnf list installed",
+              "apt list --installed"):
         assert tier(c) != risk.HIGH, c
 
 
