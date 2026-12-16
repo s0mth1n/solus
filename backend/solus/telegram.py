@@ -884,6 +884,36 @@ class Telegram:
             self._flushing = False
 
     async def _deliver_item(self, item: dict) -> bool:
+        if item.get("kind") == "voice":
+            path = str(item.get("path") or "")
+            try:
+                with open(path, "rb") as f:
+                    audio = f.read()
+            except OSError:
+                return False
+            res = await self._post_quiet(
+                "sendVoice",
+                data=self._threaded({"chat_id": str(self.chat_id),
+                                     "caption": str(
+                                         item.get("caption") or "")[:1000]}),
+                files={"voice": (os.path.basename(path) or "voice.ogg",
+                                 audio)})
+            if res is not None:
+                self._forget_temp(path)
+            return res is not None
+        if item.get("kind") == "photo":
+            try:
+                with open(item.get("path", ""), "rb") as f:
+                    res = await self._post_quiet(
+                        "sendPhoto",
+                        data=self._threaded(
+                            {"chat_id": str(self.chat_id),
+                             "caption": str(item.get("caption") or "")[:1000]}),
+                        files={"photo": (os.path.basename(
+                            str(item.get("path", ""))), f)})
+            except OSError:
+                return False
+            return res is not None
         if item.get("kind") == "doc":
             ok = await self._send_document_once(
                 item.get("path", ""), item.get("caption", ""),
@@ -1029,7 +1059,23 @@ class Telegram:
         res = await self._post_quiet(
             "sendVoice", data=data,
             files={"voice": (f"voice.{ext}", audio)})
-        return bool(res)
+        if res is None:
+            # a voice note he is waiting for rides the same outbox, so a
+            # failed upload is retried, ledgered and said once like any
+            # other message (12-16)
+            path = ""
+            try:
+                with tempfile.NamedTemporaryFile(
+                        delete=False, suffix="." + (ext or "ogg")) as f:
+                    f.write(audio)
+                    path = f.name
+            except OSError:
+                path = ""
+            if path:
+                self._queue({"kind": "voice", "path": path,
+                             "caption": caption})
+            return False
+        return True
 
     async def send_photo(self, path: str, caption: str = "",
                          reply_to: int | None = None) -> bool:
@@ -1052,7 +1098,11 @@ class Telegram:
             res = await self._post_quiet(
                 "sendPhoto", data=data,
                 files={"photo": (os.path.basename(path), f)})
-        return bool(res)
+        if res is None:
+            self._queue({"kind": "photo", "path": str(path),
+                         "caption": caption})
+            return False
+        return True
 
     # Bot API photo cap; anything bigger must travel as a document
     PHOTO_LIMIT = 10 * 1024 * 1024
