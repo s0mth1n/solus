@@ -610,6 +610,45 @@ CREATE TABLE IF NOT EXISTS usage (
   PRIMARY KEY (day, provider, task_id, owner)
 );
 
+-- A RECIPE IS A JOB HE TAUGHT ONCE AND RUNS BY NAME (row 80-130). A
+-- schedule freezes its prompt at creation and a skill is procedure text the
+-- model reads; neither is a named, ordered list of steps that RUNS. The steps
+-- are stored as JSON: [{"tool": "...", "args": {...}}, ...], with the
+-- argument spec beside them.
+CREATE TABLE IF NOT EXISTS recipes (
+  name TEXT PRIMARY KEY,
+  argument TEXT NOT NULL DEFAULT '',
+  steps TEXT NOT NULL,
+  created REAL NOT NULL,
+  updated REAL NOT NULL,
+  uses INTEGER NOT NULL DEFAULT 0,
+  last_status TEXT NOT NULL DEFAULT ''
+);
+
+-- ONE ROW PER RUN, AND ONE PER STEP INSIDE IT. A run that fails says which
+-- step and why, because "it did not work" is not something he can act on.
+CREATE TABLE IF NOT EXISTS recipe_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  argument TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  started REAL NOT NULL,
+  ended REAL,
+  error TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS recipe_run_steps (
+  run_id INTEGER NOT NULL,
+  idx INTEGER NOT NULL,
+  tool TEXT NOT NULL,
+  args TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL,
+  output TEXT NOT NULL DEFAULT '',
+  started REAL NOT NULL,
+  ended REAL,
+  PRIMARY KEY (run_id, idx)
+);
+
 CREATE TABLE IF NOT EXISTS reminders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   due REAL NOT NULL,

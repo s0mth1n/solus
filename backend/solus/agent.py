@@ -13146,6 +13146,11 @@ class Solus:
                 text += f"\n[{_howmuch}]"
             text += ("\n[file contents, truncated]:\n" + extracted[:4000])
 
+        # `run <name>` IS A JOB, NOT A SENTENCE (rows 80-130). It is caught
+        # before the model so a saved recipe runs exactly the steps he saved,
+        # with no turn of improvisation in between.
+        if await self._recipe_turn(text, item):
+            return
         if text.startswith("/"):
             if await self._command(text, item):
                 return
@@ -15434,6 +15439,42 @@ class Solus:
             self._decor(self._summarize_session(rows))
         self._recovery_pending = True
         return n > 0
+
+    async def _recipe_turn(self, text: str, item: dict) -> bool:
+        """`run <name> [arg]`: a recipe he saved, run by its name.
+
+        Only when the line starts with run and the next words name a recipe
+        he actually has. "run the tests" stays an ordinary sentence: guessing
+        here would turn his words into a job he did not ask for. The whole
+        record goes back - what ran, in order, and where it stopped.
+        """
+        from . import recipes as _recipes
+        words = (text or "").strip().split()
+        if len(words) < 2 or words[0].lower() != "run":
+            return False
+        rest = (text or "").strip()[len(words[0]):].strip()
+        low = rest.lower()
+        hit, arg = "", ""
+        # the longest name that starts the line wins, so "morning brief"
+        # is not read as the recipe "morning" with the argument "brief"
+        for name in sorted((r["name"] for r in
+                            _recipes.listing(self.store)),
+                           key=len, reverse=True):
+            if low == name or low.startswith(name + " "):
+                hit, arg = name, rest[len(name):].strip()
+                break
+        if not hit:
+            return False
+        try:
+            res = await _recipes.run(self, hit, arg)
+            line = _recipes.record_text(
+                _recipes.record(self.store, res["run_id"]))
+        except _recipes.RecipeError as e:
+            line = f"{e}. Nothing ran."
+        self.store.add_message(CHAT_SESSION, "assistant", line)
+        await self._say(line, reply_to=item.get("message_id"))
+        self.trace("recipe_run", name=hit, argument=arg[:60])
+        return True
 
     async def _command(self, text: str, item: dict) -> bool:
         cmd = text.split()[0].lower()

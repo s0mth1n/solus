@@ -171,12 +171,17 @@ def test_the_prompt_stays_within_its_budget():
     common = prompts.front_system(cfg, _PROD_TODAY, "Asia/Calcutta",
                                   _PROD_NOW, _PROD_UTC)
     assert _PROD_TODAY.split()[0] in common      # the weekday is in the string
-    assert len(common) < 17070      # 858fc8da: +71 for the front's people group
+    # +48 for the recipes group, measured rather than assumed: the group line
+    # "- recipes: recipe_list, recipe_run, recipe_save" is 48 bytes of the
+    # 17108 this string now measures. A recipe is a named list of steps that
+    # RUNS, which no existing group held (a schedule freezes a prompt, a skill
+    # is text to read), so it earns its own line rather than riding on tasks.
+    assert len(common) < 17128      # 858fc8da: +71 for the front's people group
     inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
                                     _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
-    assert len(inferred) < 17162    # 17152 measured; it moves with common
+    assert len(inferred) < 17220    # 17200 measured; it moves with common
     # and the language clause has its own ceiling, the same way: it appears
     # only when he wrote in Hindi or Hinglish
     hinglish = prompts.front_system(
