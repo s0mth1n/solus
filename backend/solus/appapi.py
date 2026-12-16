@@ -707,6 +707,26 @@ class AppAPI:
     def _consent_form(self, gate: dict) -> bytes:
         import html as _h
         e = _h.escape
+        if gate.get("kind") == "factor_enrol":
+            from . import secondfactor as _sf
+            try:
+                _uri = _sf.enrol()
+            except Exception as exc:       # noqa: BLE001 - say it plainly
+                return _consent_page(
+                    "The authenticator could not be set up",
+                    f"<p>{e(str(exc)[:200])}</p>")
+            body = ("<p>Add this to your authenticator app (Google "
+                    "Authenticator, Aegis, 1Password, anything that reads "
+                    "otpauth):</p>"
+                    f"<pre>{e(_uri)}</pre>"
+                    "<p class=\"muted\">This page shows the seed once per "
+                    "link and it is never in the chat. Opening a fresh link "
+                    "shows the same seed again, which is how you recover it if "
+                    "this page is lost. Nothing here ever shows a code.</p>"
+                    "<form method=\"post\"><input type=\"hidden\" "
+                    "name=\"done\" value=\"1\"><button class=\"go\" "
+                    "type=\"submit\">I have added it</button></form>")
+            return _consent_page("Set up the authenticator", body)
         if gate.get("kind") == "secret":
             hosts = ", ".join(gate.get("hosts") or [])
             body = ("<p>Save the secret <b>"
@@ -729,12 +749,25 @@ class AppAPI:
             return _consent_page("Save a secret", body)
         mins = max(0, int((float(gate.get("expires_at") or 0)
                            - time.time()) // 60))
+        _code_field = ""
+        if gate.get("needs_factor"):
+            # A TAP IS NOT ENOUGH FOR THIS ONE (row 56). The code comes from
+            # his authenticator, which is a device this conversation cannot
+            # reach, so the page that asks for it is the page that clears it.
+            _code_field = (
+                "<label for=\"code\">Code from your authenticator</label>"
+                "<input id=\"code\" name=\"code\" inputmode=\"numeric\" "
+                "autocomplete=\"one-time-code\" pattern=\"[0-9]*\" "
+                "maxlength=\"6\" required autofocus>"
+                "<p class=\"muted\">This action cannot be undone, so it "
+                "needs the code as well as the tap.</p>")
         body = (f"<pre>{e(str(gate.get('summary') or ''))}</pre>"
                 "<p class=\"muted\">risk: "
                 f"{e(str(gate.get('risk') or 'high'))} · expires in {mins} "
                 "min · one use</p>"
                 "<form method=\"post\"><input type=\"hidden\" "
-                "name=\"decision\" value=\"approve\"><button class=\"go\" "
+                "name=\"decision\" value=\"approve\">" + _code_field +
+                "<button class=\"go\" "
                 "type=\"submit\">Approve</button></form>"
                 "<form method=\"post\"><input type=\"hidden\" "
                 "name=\"decision\" value=\"deny\"><button class=\"no\" "
@@ -745,7 +778,12 @@ class AppAPI:
         """Answer a one-time link: approve/deny a risky action, or take a
         secret the owner typed. The token in the path is the credential."""
         from . import consent
-        kind = "approve" if url.path.startswith("/c/") else "secret"
+        if url.path.startswith("/c/"):
+            kind = "approve"
+        elif url.path.startswith("/f/"):
+            kind = "factor_enrol"
+        else:
+            kind = "secret"
         parts = url.path.split("/", 2)
         token = unquote(parts[2]) if len(parts) == 3 else ""
         gate = consent.by_token(token) if token else None
@@ -770,7 +808,25 @@ class AppAPI:
             raise _Bad(403, "cross-site request refused")
         form = parse_qs(body.decode("utf-8", "replace"),
                         keep_blank_values=True)
+        if kind == "factor_enrol":
+            r = consent.resolve(token, True, consent.Principal.link())
+            return await self._html(writer, 200, _consent_page(
+                "Authenticator saved",
+                "<p>Saved. The next delete that cannot be undone will ask for "
+                "a code from this authenticator.</p>"))
         if kind == "approve":
+            if gate is not None and gate.get("needs_factor"):
+                # THE CODE IS CHECKED BEFORE THE GATE IS CLEARED, and a wrong
+                # one does not spend the gate: he gets the form back with the
+                # reason, because a single typo must not cost him the action.
+                import html as _hh
+                from . import secondfactor as _sf
+                ok, why = _sf.verify(self.store, (form.get("code") or [""])[0])
+                if not ok:
+                    return await self._html(writer, 200, _consent_page(
+                        "That code did not work",
+                        f"<p>{_hh.escape(why)}. Nothing was approved.</p>"
+                        + self._consent_form(gate).decode("utf-8", "replace")))
             decision = (form.get("decision") or [""])[0]
             choice = (form.get("choice") or ["once"])[0]
             reason = (form.get("reason") or [""])[0][:300]

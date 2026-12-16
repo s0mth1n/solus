@@ -1022,6 +1022,11 @@ class Solus:
         netpolicy.configure(getattr(cfg, "net_allow", None),
                             getattr(cfg, "net_deny", None))
         _secrets.configure(cfg.data_dir)
+        try:
+            from . import secondfactor as _sf
+            _sf.configure(cfg.data_dir)
+        except Exception:                 # noqa: BLE001 - never block boot
+            pass
         from . import consent as _consent
         _consent.configure(cfg.data_dir,
                            getattr(cfg, "public_base_url", "") or "",
@@ -17452,6 +17457,26 @@ class Solus:
         pend = self.pending_approvals.get(tid)
         if not pend:
             return False
+        if pend.get("needs_factor") and via != "page":
+            # THE CARD ALONE IS NOT CONSENT (row 56). Approving from the
+            # conversation that asked is the tap this gate exists to stop
+            # being enough, so it says what is missing instead of granting.
+            _g = {}
+            try:
+                from . import consent as _cns2
+                _g = _cns2.get(str(pend.get("gate") or "")) or {}
+            except Exception:             # noqa: BLE001
+                _g = {}
+            _line = ("This one cannot be undone, so a tap here is not "
+                     "enough. Open the card's link and enter the 6-digit code "
+                     "from your authenticator")
+            if _g.get("link"):
+                _line += ":\n" + str(_g["link"])
+            else:
+                _line += "."
+            await self._say(_line, reply_to=mid)
+            self.trace("approval_needs_factor", card=tid, via=via)
+            return True
         if pend.get("answered"):
             await self._say("That card is already answered.", reply_to=mid)
             return True
@@ -17702,7 +17727,8 @@ class Solus:
                             target: str = "",
                             needs: tuple = (),
                             no_remember: str = "",
-                            outcome: dict | None = None) -> bool:
+                            outcome: dict | None = None,
+                            needs_factor: bool = False) -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
@@ -17825,10 +17851,22 @@ class Solus:
                 _g = _cns.open_gate(
                     "approve", text,
                     digest=_cns.action_digest(label, command, action_key),
-                    card=card["id"], risk=card["risk"])
+                    card=card["id"], risk=card["risk"],
+                    needs_factor=needs_factor)
                 if _g.get("link"):
-                    text += "\n\nOr answer once from this link:\n" \
-                        + _g["link"]
+                    if needs_factor:
+                        # A TAP IS NOT THE ANSWER HERE (row 56): the thing
+                        # that asked for this command can also press the
+                        # button, so the answer has to come from a device it
+                        # cannot reach. The link is the only place the code
+                        # is asked for, and it is the only way this clears.
+                        text += ("\n\nThis one cannot be undone, so a tap "
+                                 "here is not enough. Open this and enter the "
+                                 "6-digit code from your authenticator:\n"
+                                 + _g["link"])
+                    else:
+                        text += "\n\nOr answer once from this link:\n" \
+                            + _g["link"]
                     gate_id = _g["id"]
         except Exception:              # noqa: BLE001 - the card still works
             gate_id = ""
@@ -17842,7 +17880,7 @@ class Solus:
                 getattr(self, "cfg", None), "approval_ttl_minutes", 30)
                 or 30)) * 60,
             "summary": self._card_summary(command, 80), "label": label,
-            "gate": gate_id,
+            "gate": gate_id, "needs_factor": bool(needs_factor),
             "remember_why": (no_remember or ""),
             "task": owner, "card": {**card, "text": text}}
         btns = [("\u2705 Approve", f"ap:{task_id}")]
@@ -22929,7 +22967,31 @@ class Solus:
             return ("denied: this command could destroy the device or its "
                     "data and is never run. Use a narrower command, or tell "
                     "him what you could not do.")
-        if not (net or risk.needs_ask(tier, self.cfg.approval_mode)):
+        # A DELETE THAT CANNOT BE UNDONE NEEDS A CODE HE HOLDS (row 56), and
+        # that is decided BEFORE the card so one card can carry both asks.
+        # TWO CARDS FOR ONE COMMAND IS THE DEFECT THIS AVOIDS: the network
+        # sentence goes on the card as its headline, the code prompt goes in
+        # its body, and the same page that asks for the code shows both. He
+        # answers one card, and the command does not run until the code is
+        # in, network or not.
+        _factor = False
+        try:
+            from . import secondfactor as _sf2
+            _factor = _sf2.gates(cmd, self.cfg.data_dir)
+            if _factor and not _sf2.enrolled():
+                _link = _sf2.enrol_link(self)
+                _line = ("denied: this deletes something that cannot be "
+                         "brought back, and I ask for a code from your "
+                         "authenticator before that. No authenticator is set "
+                         "up yet.")
+                _line += (f" Set one up here, it takes a minute: {_link}"
+                          if _link else
+                          " Tell him to set one up; nothing was deleted.")
+                return _line
+        except Exception:              # noqa: BLE001 - no factor, no run
+            _factor = False
+        if not (net or _factor
+                or risk.needs_ask(tier, self.cfg.approval_mode)):
             return ""
         wants = (_net_card_line(tier, cmd,
                                 getattr(self.cfg, "data_dir", "") or "")
@@ -22939,12 +23001,12 @@ class Solus:
             granted = await self._ask_approval(
                 self._new_request_id(), cmd, "", tier=tier,
                 kind="command", wants=wants, park_front=True,
-                outcome=_asked)
+                outcome=_asked, needs_factor=_factor)
         except Exception:          # noqa: BLE001 - no card, nothing runs
             return ("I didn't run that: the approval could not be shown, "
                     "so nothing ran.")
         self.trace("front_command_card", granted=granted, tier=tier,
-                   net=net, cmd=_redact_cut(cmd, 80))
+                   net=net, factor=_factor, cmd=_redact_cut(cmd, 80))
         if not granted:
             if _asked.get("status") in ("expired", "timeout"):
                 # HE NEVER ANSWERED (12-17): saying he refused it would put
@@ -27260,6 +27322,32 @@ class Solus:
             # exfiltration path. Now a command that wants the network is
             # always carded, the card says so, no standing rule covers it, and
             # even then it runs confined: the network, never the keys.
+            # THE DELETE THAT CANNOT BE UNDONE NEEDS A CODE (row 56). The
+            # factor is decided here, before the card, so the card can say so
+            # and a standing "always" rule cannot skip past it.
+            _factor = False
+            _flink = ""
+            if tier != risk.BLOCK:
+                try:
+                    from . import secondfactor as _sf
+                    _factor = _sf.gates(cmd, self.cfg.data_dir)
+                    if _factor and not _sf.enrolled():
+                        _flink = _sf.enrol_link(self)
+                except Exception:      # noqa: BLE001 - no factor, no delete
+                    _factor, _flink = True, ""
+                if _factor and not _sf.enrolled():
+                    _note_not_run(self, ctx, cmd, "refused: no second factor")
+                    _line = ("denied: this deletes something that cannot be "
+                             "brought back, and I ask for a code from your "
+                             "authenticator before that. No authenticator is "
+                             "set up yet.")
+                    if _flink:
+                        _line += (" Set one up here, it takes a minute: "
+                                  + _flink)
+                    else:
+                        _line += (" Ask him to set one up, and say plainly "
+                                  "that nothing was deleted.")
+                    return _line
             _net = _sr5.wants_network(cmd)
             _no_card = _network_without_a_sandbox(cmd)
             if _no_card:
@@ -27271,10 +27359,14 @@ class Solus:
                 return _no_card
             if _net:
                 _skip_card = False
-            if not _skip_card and (prot or _net
+            if _factor:
+                # a remembered "always" answers the tap, not the factor: the
+                # code is the part a rule cannot stand in for
+                _skip_card = False
+            if not _skip_card and (prot or _net or _factor
                                    or risk.needs_ask(tier,
                                                      self.cfg.approval_mode)) \
-                    and (_net or prot or always_ask(cmd)
+                    and (_net or prot or _factor or always_ask(cmd)
                          or not (key and (self.store.rule_allows(key)
                                           or key in self._session_allow()))):
                 # a card is a proposal to do the thing, so it is offered only
@@ -27311,6 +27403,7 @@ class Solus:
                         task_id, cmd, "" if _nr else key,
                         tier=tier, label=self._task_label(task_id),
                         kind="command", outcome=_asked,
+                        needs_factor=_factor,
                         wants=(_NET_CARD if _net
                                else ((_CS_CARD + _cs + ". This answer is not "
                                       "remembered.") if _cs else "")),

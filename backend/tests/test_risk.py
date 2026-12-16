@@ -574,6 +574,14 @@ def _front_shell(tmp_path, command, grant=None, runner=(0, "")):
     import json
     from test_core import make_app
     app, srv = make_app(tmp_path, [])
+    # AN AUTHENTICATOR IS ENROLLED FOR THESE CASES (row 56). Without one, a
+    # delete that cannot be undone is refused before any card is offered, so
+    # these tests would be measuring the factor's absence rather than the tier
+    # gate they are about; the no-enrolment refusal has its own test in
+    # tests/test_second_factor.py.
+    from solus import secondfactor as _sf
+    _sf.configure(str(app.cfg.data_dir))
+    _sf.enrol()
     seen, asks = [], []
     real_run = shellrun.run
 

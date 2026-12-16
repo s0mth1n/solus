@@ -44,7 +44,7 @@ from . import secrets as _vault
 
 SOURCES = ("agent", "telegram_button", "telegram_command", "app", "link",
            "system")
-KINDS = ("approve", "secret")
+KINDS = ("approve", "secret", "factor_enrol")
 
 OPEN = "open"
 APPROVED = "approved"
@@ -75,7 +75,10 @@ CREATE TABLE IF NOT EXISTS gates (
     reason TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL,
     expires_at REAL NOT NULL,
-    decided_at REAL
+    decided_at REAL,
+    -- ROW 56: this gate is not cleared by a tap. The page asks for a code
+    -- from his authenticator before it counts as an answer.
+    needs_factor INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS ledger (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -200,6 +203,13 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=FULL")
     if not _ready:
         conn.executescript(_SCHEMA)
+        # a database written before the column existed keeps its rows and
+        # gains the column, rather than failing to open (row 56)
+        try:
+            conn.execute("ALTER TABLE gates ADD COLUMN needs_factor "
+                         "INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
         _ready = True
     return conn
 
@@ -286,12 +296,13 @@ def link(token: str, kind: str = "approve") -> str:
 
 
 def page_path(kind: str = "approve") -> str:
-    return "/c/" if kind == "approve" else "/s/"
+    return {  "approve": "/c/", "secret": "/s/", "factor_enrol": "/f/"}[kind]
 
 
 def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
               risk: str = "high", secret_name: str = "",
-              hosts: list | None = None, ttl: int | None = None) -> dict:
+              hosts: list | None = None, ttl: int | None = None,
+              needs_factor: bool = False) -> dict:
     """Open a gate and return it WITH its token. The token is returned once
     and only its hash is stored; `link()` turns it into a URL."""
     if kind not in KINDS:
@@ -316,13 +327,15 @@ def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
     with _db() as conn:
         conn.execute(
             "INSERT INTO gates (id, token_hash, kind, card, digest, summary,"
-            " risk, secret_name, hosts, state, created_at, expires_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            " risk, secret_name, hosts, state, created_at, expires_at,"
+            " needs_factor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (gate_id, _hash(token), kind, str(card or ""), str(digest or ""),
              _clean(summary)[:MAX_SUMMARY], str(risk or "high"), name,
-             json.dumps(hlist), OPEN, now, now + life))
+             json.dumps(hlist), OPEN, now, now + life,
+             1 if needs_factor else 0))
     _ledger(gate_id, "requested", Principal.system())
     return {"id": gate_id, "token": token, "kind": kind,
+            "needs_factor": 1 if needs_factor else 0,
             "summary": _clean(summary)[:MAX_SUMMARY], "card": str(card or ""),
             "digest": str(digest or ""), "secret_name": name, "hosts": hlist,
             "created_at": now, "expires_at": now + life,
@@ -407,6 +420,22 @@ def resolve(token: str, decision, principal: Principal, *,
         # the thing that wants to act cannot approve itself
         _ledger(str(row["id"]), "refused", principal, "self_approval")
         return {"outcome": "self_approval_refused", "gate": _pub(row)}
+    if row["kind"] == "factor_enrol":
+        # THE ENROLMENT PAGE IS SPENT, NOT DECIDED. There is nothing to
+        # approve: the seed has been shown once and the page must not be
+        # reachable again with the same token. Same one-use rule, no code.
+        now = time.time()
+        with _db() as conn:
+            cur = conn.execute(
+                "UPDATE gates SET state=?, choice='once', principal=?, "
+                "decided_at=? WHERE id=? AND state=? AND expires_at>?",
+                (APPROVED, json.dumps(principal.as_dict()), now,
+                 str(row["id"]), OPEN, now))
+            changed = cur.rowcount == 1
+        if changed:
+            _ledger(str(row["id"]), "seen", principal, "enrolment")
+            return {"outcome": APPROVED, "gate": get(str(row["id"]))}
+        return {"outcome": "already_answered", "gate": _pub(_by_id(str(row["id"])))}
     if row["kind"] != "approve":
         return {"outcome": "wrong_kind", "gate": _pub(row)}
     now = time.time()
