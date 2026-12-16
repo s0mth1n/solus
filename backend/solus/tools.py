@@ -10075,6 +10075,15 @@ def scan_skills(ctx):
             elif _skill_off(ctx, name):
                 continue
             else:
+                # THE LINTER RUNS AT LOAD TOO (main 12-17): a skill already on
+                # disk that arrived before the check existed must not be
+                # offered. It is reported broken with the reason, so the
+                # catalog never hides one.
+                from . import skilllint
+                _why = skilllint.why_broken(name, meta["description"], _body)
+                if _why:
+                    broken.append((name, _why))
+                    continue
                 good.append((name, meta["description"], tag, p))
     return good, broken
 
@@ -10099,6 +10108,10 @@ def _skill_read(args, ctx, app):
                 meta, body, err = parse_skill(f.read(), n)
             if err:
                 return f"skill {n} is broken: {err}"
+            from . import skilllint
+            _why = skilllint.why_broken(n, meta.get("description", ""), body)
+            if _why:
+                return f"skill {n} is broken: {_why}"
             if _skill_off(ctx, n):
                 return f"skill {n} is turned off by the owner"
             body = body[:6000]
