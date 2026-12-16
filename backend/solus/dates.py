@@ -152,3 +152,26 @@ def annotate(text: str, today: date) -> str:
     if not notes:
         return text
     return f"{text.rstrip()} (resolved: {'; '.join(notes[:3])})"
+
+
+def dur(seconds) -> str:
+    """A duration in the shortest unit that still carries what is left.
+
+    Integer division with no remainder is how "0h ago" and "every 0min"
+    happen: 1800 seconds divided by 3600 is 0, and the zero is printed as
+    if it were the answer. Every unit here is reached only when the value
+    is at least one of it, and the unit shrinks to fit: 45s, 30min, 2h, 3d.
+    Never returns a zero count.
+    """
+    try:
+        s = float(seconds)
+    except (TypeError, ValueError):
+        return "0s"
+    s = max(0.0, s)
+    if s < 60:
+        return f"{max(1, int(round(s)))}s"
+    if s < 3600:
+        return f"{int(s // 60)}min"
+    if s < 86400:
+        return f"{int(s // 3600)}h"
+    return f"{int(s // 86400)}d"

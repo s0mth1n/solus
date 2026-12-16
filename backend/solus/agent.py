@@ -117,6 +117,14 @@ def _clip(text: str, n: int) -> str:
     return cut.rstrip(" ,.;:-") + "\u2026"
 
 
+def _dur(seconds) -> str:
+    """A duration with a unit that fits what is left of it (dates.dur).
+
+    A lazy import so this module can be loaded on its own in a test."""
+    from .dates import dur
+    return dur(seconds)
+
+
 # background jobs the owner may give their own provider and model id
 AUX_TASKS = {
     "title": "Chat and task titles",
@@ -12641,7 +12649,7 @@ class Solus:
                 # "Nothing running" while a watch was live - a watch IS
                 # something Solus is doing
                 bits.append("Watching: " + "; ".join(
-                    f"{w['url']} every {w['every_seconds'] // 60}min"
+                    f"{w['url']} every {_dur(w['every_seconds'])}"
                     for w in watches))
             await self._send_and_record(". ".join(bits) + "." if bits
                                else "Nothing is running.")
@@ -13308,7 +13316,7 @@ class Solus:
                     if r["cron"]:
                         every = f"cron {r['cron']}"
                     else:
-                        every = (f"every {r['every_seconds'] // 60}min"
+                        every = (f"every {_dur(r['every_seconds'])}"
                                  if r["every_seconds"] else "once")
                     lines.append(f"#{r['id']} {every}, next {when}: "
                                  f"{r['text'][:40]}")
@@ -13351,7 +13359,8 @@ class Solus:
             else:
                 lines = [f"#{r['id']} {r['mode']}"
                          + (f" '{r['pattern']}'" if r["pattern"] else "")
-                         + f" every {r['every_seconds'] // 60}min: {r['url']}"
+                         + f" every {_dur(r['every_seconds'])}: "
+                         f"{r['url']}"
                          for r in rows]
                 await self._say("\n".join(lines))
             return True
@@ -15920,11 +15929,16 @@ class Solus:
             d = max(0.0, time.time() - float(ts))
         except (TypeError, ValueError):
             return "just now"
-        if d < 90:
-            return "just now"
+        # a sub-minute age is seconds, not "just now" standing in for a
+        # number, and one hour is "1 hour", not "1 hours" (main 12-16)
+        if d < 60:
+            _s = max(1, int(d))
+            return "%d second%s ago" % (_s, "" if _s == 1 else "s")
         if d < 3600:
-            return "%d minutes ago" % int(d // 60)
-        return "%d hours ago" % int(d // 3600)
+            _m = int(d // 60)
+            return "%d minute%s ago" % (_m, "" if _m == 1 else "s")
+        _h = int(d // 3600)
+        return "%d hour%s ago" % (_h, "" if _h == 1 else "s")
 
     def _undo_action(self, act: dict) -> str:
         """Reverse the newest owner-visible change, whatever it was."""

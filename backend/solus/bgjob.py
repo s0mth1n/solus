@@ -31,7 +31,7 @@ import shlex
 import signal
 import time
 
-from . import shellrun
+from . import dates, shellrun
 
 OUTPUT_CAP_MB = 64
 TAIL_LINES = 12
@@ -269,11 +269,10 @@ def _ago(ts) -> str:
         secs = max(0, int(time.time() - float(ts)))
     except (TypeError, ValueError):
         return "a moment ago"
-    if secs < 60:
-        return f"{secs}s ago"
-    if secs < 3600:
-        return f"{secs // 60}min ago"
-    return f"{secs // 3600}h ago"
+    # ONE UNIT, THE ONE THAT FITS WHAT IS LEFT (main 12-16): the divisions
+    # here printed "0h ago" for anything under the hour and a float like
+    # "45.3s ago" under the minute. dates.dur never prints a zero count.
+    return f"{dates.dur(secs)} ago"
 
 
 _SAFE_ID = re.compile(r"^[0-9]+-[0-9]+-[0-9]+$")
