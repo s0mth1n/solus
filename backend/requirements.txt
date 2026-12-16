@@ -11,6 +11,13 @@ edge-tts>=6.1            # spoken replies (imported lazily in tts.py)
 sherpa-onnx>=2.0       # local TTS engine (solus/tts.py, Apache-2.0); the
                         # voice model itself is fetched by scripts/get_voice.py
                         # into the data dir, never the repo
+indic-transliteration>=2.7   # Devanagari to Latin on the way into the
+                         # turn (solus/translit.py, MIT). Imported
+                         # lazily, so a box without it still boots - but
+                         # every voice note then stays in Devanagari and
+                         # the Latin parsers behind the turn go quiet.
+                         # This is a declared dependency, not an optional
+                         # one: without it the Hinglish path does not work
 croniter>=2.0            # cron expressions for schedules (solus/cron.py;
                          # the stdlib-only matcher is the fallback)
 trafilatura>=2.0         # main-content extraction for web reading

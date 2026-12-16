@@ -13026,10 +13026,26 @@ class Solus:
             return
         self._voice_seconds = int(item.get("voice_duration") or 0)
         self._voice_mime = item.get("voice_mime") or ""
-        text = await self._transcribe(data)
+        try:
+            text = await self._transcribe(data)
+        except Exception as e:
+            # a bug or an unhandled error in the transcriber is still his
+            # voice note unanswered: say the audio could not be read and ask
+            # for text, rather than letting it reach the crash line, which
+            # says nothing about the note and does not ask him to type it
+            self.trace("asr_crashed", error=f"{type(e).__name__}: {e}"[:160])
+            await self._say(_asr.plain("read_failed"))
+            return
         if not text.strip():
             await self._say(_asr.plain(self._asr_reason or "empty"))
             return
+        # a long note goes up in pieces, and a piece can fail: say how much
+        # of it was heard rather than presenting the part as the whole note
+        # (docs/LONG-VOICE.md: past two minutes one upload silently carried
+        # 57-75% of the words)
+        partial = _asr.partial_line(getattr(self, "_asr_split", None))
+        if partial:
+            await self._say(partial)
         self._voice_in.add(item["message_id"])
         try:
             from . import tts as _tts
@@ -13037,7 +13053,28 @@ class Solus:
             self._voice_want = _tts.asks_for(text)
         except Exception:
             self._voice_lang, self._voice_want = "", {}
-        await self._front_turn(text, reply_to=item["message_id"])
+        self._record_transcript(item["message_id"], text)
+        await self._echo_transcript(text)
+        # DEVANAGARI IN, LATIN OUT (docs/ASR-ACCENT.md): an Indian accent comes
+        # back in Devanagari, and everything behind the turn - the people
+        # record, the date words, the tool arguments - is written for Latin.
+        # The echo above already showed him what was actually said.
+        turn_text = text
+        try:
+            from . import translit as _translit
+            if not getattr(_translit, "AVAILABLE", True):
+                # the dependency is declared in requirements.txt; a box that
+                # does not have it turns every voice note into Devanagari
+                # input for parsers that read Latin, so say so in the trace
+                self.trace("transliterator_missing",
+                           why=getattr(_translit, "MISSING", "")[:120])
+            turn_text = _translit.to_latin(text)
+            if turn_text != text:
+                self.trace("transcript_transliterated",
+                           chars=len(text), kept_latin=len(turn_text))
+        except Exception:
+            turn_text = text      # a transliterator must never cost the turn
+        await self._front_turn(turn_text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
         """Reply in the way he spoke. True when the voice note carried the
@@ -13048,6 +13085,7 @@ class Solus:
         Spoken whole, never a gist: the note he listens to has to say what
         the text would have said.
         """
+
         try:
             # A GROUP GETS TEXT UNLESS THE GROUP'S OWN SETTING SAYS VOICE.
             # Speaking into a room of friends is not the same as answering
@@ -13115,17 +13153,65 @@ class Solus:
             self.trace("tts_failed", error=f"{type(e).__name__}: {e}"[:160])
             return False
 
+
+    def _record_transcript(self, message_id, text: str) -> None:
+        """Keep what was heard against the message it came from.
+
+        The transcript is what the turn acted on, so a wrong action has to be
+        traceable to it: a name, a time or an amount that came out wrong is
+        otherwise only visible while the answer is still on screen. Recorded,
+        never shown - he gets the echo only when a word matters.
+        """
+        try:
+            from . import asr as _asr
+            self.store.audit_add("voice", "transcript", json.dumps({
+                "message_id": message_id, "heard": (text or "")[:300],
+                "chars": len(text or ""),
+                "seconds": int(getattr(self, "_voice_seconds", 0) or 0),
+                "words_that_matter": _asr.words_that_matter(text)},
+                ensure_ascii=False))
+        except Exception as e:      # recording never costs him the answer
+            self.trace("voice_record_failed",
+                       error=f"{type(e).__name__}: {e}"[:120])
+
+    async def _echo_transcript(self, text: str) -> None:
+        """Show what was heard when a misheard word would change the action.
+
+        A voice note is acted on as if he had typed it, so the one thing he
+        cannot see is the transcript: a name, a time or an amount that came
+        out wrong turns into the wrong call, reminder or payment with nothing
+        on screen to catch it (his words: he speaks Hinglish and sends voice
+        notes constantly). The echo goes out before the answer, so a "no, I
+        said Tuesday" lands as a correction of the thing that was heard.
+        A note with none of those words is answered without the echo.
+        """
+        from . import asr as _asr
+        try:
+            risky = _asr.words_that_matter(text)
+        except Exception:
+            risky = []
+        if not risky:
+            return
+        self.trace("voice_heard", words=",".join(risky)[:120])
+        heard = " ".join((text or "").split())
+        if len(heard) > 600:
+            heard = heard[:597] + "..."
+        await self._say(
+            f"Heard: {heard}\n(If that is not what you said, tell me and I "
+            "will go by your words.)")
+
     async def _transcribe(self, ogg: bytes) -> str:
         """The transcript, or "" with the reason on self._asr_reason
         (asr.py owns the retry policy and the size/duration caps)."""
         from . import asr as _asr
         mime = getattr(self, "_voice_mime", "") or "audio/ogg"
-        text, why = await _asr.transcribe(
+        text, why, info = await _asr.transcribe_note(
             ogg, self.cfg, filename="voice." + _asr.ext_for(mime),
             mime=mime,
             seconds=int(getattr(self, "_voice_seconds", 0) or 0),
             trace=self.trace)
         self._asr_reason = why
+        self._asr_split = info
         if why:
             self.trace("asr_no_text", reason=why)
         return text
@@ -22536,6 +22622,20 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
         every = n * mult
         return every, _now + every, None
+    # Hinglish day and clock words: "kal shaam paanch baje" - his
+    # language, in the script the ASR produces. dates owns the vocabulary
+    # and reads both scripts; this only turns the hour it resolves into an
+    # epoch in his zone. A bare day word ("kal") resolves to no hour, and
+    # stays a question further down, the same as a bare "tomorrow".
+    from . import dates as _dates
+    _today = _tz_dt(_now, tz).date()
+    _hw = _dates.when(w, _today)
+    if _hw and _hw[1] is not None:
+        _day, _hh, _mm = _hw
+        _due = _mk((_day - _today).days, _hh, _mm)
+        if _due <= _now and _day == _today:
+            _due += 86400        # a part of day already behind us today
+        return None, _due, None
     m = re.match(r"tomorrow\s+(\d{1,2})[:.h]?(\d{2})?\s*(am|pm)?", w)
     if m:
         hh = int(m.group(1)) % 24
@@ -22646,6 +22746,23 @@ def _check_back_due(phrase: str, tz: str, now: float | None = None):
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
     p = (phrase or "").lower()
+    # Hinglish day and clock words, read by the same vocabulary
+    # _parse_when uses ("kal shaam paanch baje")
+    from . import dates as _dates
+    _hnow = time.time() if now is None else now
+    try:
+        _hzone = ZoneInfo(str(tz)) if tz else None
+    except Exception:
+        _hzone = None
+    _htoday = datetime.fromtimestamp(_hnow, _hzone).date()
+    _hw = _dates.when(p, _htoday)
+    if _hw and _hw[1] is not None:
+        _hd = datetime.fromtimestamp(_hnow, _hzone).replace(
+            year=_hw[0].year, month=_hw[0].month, day=_hw[0].day,
+            hour=_hw[1], minute=_hw[2], second=0, microsecond=0)
+        if _hd.timestamp() <= _hnow and _hw[0] == _htoday:
+            _hd = _hd + timedelta(days=1)
+        return _hd.timestamp()
     if re.search(r"\bday after tomorrow\b", p):
         day = 2
     elif re.search(r"\btomorrow\b", p):

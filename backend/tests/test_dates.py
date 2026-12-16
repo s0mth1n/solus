@@ -57,3 +57,85 @@ def test_a_promised_check_back_is_built_from_the_clock_it_is_given():
     got = datetime.fromtimestamp(due, ZoneInfo(tz))
     assert (got.year, got.month, got.day, got.hour) == (2026, 12, 16, 18), (
         got, "built from the wall clock, not the one it was given")
+
+
+# His language, in the script the ASR produces. The sentences are his:
+# "Kal shaam ko paanch baje Suresh ko phone karna hai" is what the
+# hinglish-call fixture speaks, and the Devanagari ones are what an Indian
+# accent comes back as (the same sentence through the live service).
+@pytest.mark.parametrize("text,phrase,want", [
+    ("Kal shaam ko paanch baje Suresh ko phone karna hai",
+     "kal", "Thursday 2026-12-10"),
+    ("कल शाम पाँच बजे सुरेश को फोन करना है", "kal", "Thursday 2026-12-10"),
+    ("कल दोपहर तीन बजे प्रिया को मिलना है", "kal", "Thursday 2026-12-10"),
+    ("आज रात दस बजे", "aj", "Wednesday 2026-12-09"),
+    ("परसों सुबह नौ बजे", "parason", "Friday 2026-12-11"),
+    ("aaj shaam", "aaj", "Wednesday 2026-12-09"),
+])
+def test_hinglish_day_words_resolve_in_both_scripts(text, phrase, want):
+    got = {p: dates.fmt(d) for p, d in dates.resolve(text, WED)}
+    assert got[phrase] == want, got
+
+
+@pytest.mark.parametrize("text,hour", [
+    ("कल शाम पाँच बजे", 17),      # the part of day says which half
+    ("कल दोपहर तीन बजे", 15),
+    ("कल सुबह नौ बजे", 9),
+    ("कल रात दो बजे", 2),         # "raat do baje" is 2am, not 14
+    ("kal shaam paanch baje", 17),
+    ("kal raat das baje", 22),
+    ("teen baje", 15),            # no part of day: the afternoon
+    ("kal dopahar", 14),          # a part of day with no clock
+    ("कल सुबह", 9),
+])
+def test_hinglish_clock(text, hour):
+    got = dates.clock(text)
+    assert got and got[0] == hour, got
+
+
+def test_a_bare_day_word_has_no_hour():
+    """"kal" alone is a day, not a time: the caller asks rather than
+    inventing an hour."""
+    d, hh, mm = dates.when("kal", WED)
+    assert (d, hh, mm) == (date(2026, 12, 10), None, None)
+
+
+def test_a_hinglish_when_schedules_in_his_zone():
+    """The scheduling parser, on his sentence: the reminder lands at 5pm
+    on the day "kal" means, in his zone, not the process one."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solus.agent import _parse_when
+    tz = "Asia/Calcutta"
+    now = datetime(2026, 12, 9, 10, 0, tzinfo=ZoneInfo(tz)).timestamp()
+    for phrase, want in [("कल दोपहर तीन बजे", "2026-12-10 15:00"),
+                         ("kal shaam paanch baje", "2026-12-10 17:00"),
+                         ("aaj raat das baje", "2026-12-09 22:00")]:
+        got = _parse_when(phrase, tz, now=now)
+        assert got, phrase
+        assert datetime.fromtimestamp(got[1], ZoneInfo(tz)).strftime(
+            "%Y-%m-%d %H:%M") == want, (phrase, got)
+    # and a bare day word is still a question, never a guessed hour
+    assert _parse_when("kal", tz, now=now) is None
+
+
+def test_a_hinglish_promise_check_back_lands_where_he_said():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solus.agent import _check_back_due
+    tz = "Asia/Calcutta"
+    now = datetime(2026, 12, 9, 21, 0, tzinfo=ZoneInfo(tz)).timestamp()
+    due = _check_back_due("कल शाम पाँच बजे", tz, now=now)
+    got = datetime.fromtimestamp(due, ZoneInfo(tz))
+    assert (got.month, got.day, got.hour) == (12, 10, 17), got
+
+
+def test_the_front_prompt_carries_the_hinglish_date_and_clock(tmp_path):
+    """Through the prompt builder the front door really uses: the model is
+    handed "kal" already worked out, with the hour his sentence gave."""
+    from datetime import timedelta
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    sys_ = app._front_messages("कल शाम पाँच बजे सुरेश को फोन करना है")[0]["content"]
+    tomorrow = app._local_now().date() + timedelta(days=1)
+    srv.stop()
+    assert f'"kal" = {dates.fmt(tomorrow)} 17:00' in sys_, sys_[-800:]
