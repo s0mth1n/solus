@@ -8539,20 +8539,12 @@ def _send_download(args, ctx, app):
         return (f"error: {name} is a link to something outside the downloads "
                 "folder, so I won't hand it over. Save it again from the page "
                 "and I'll send that copy.")
-    dest_dir = os.path.join(_sr.workspace_root(), "Downloads")
+    # ONE COPY PATH (main 12-16): the sweep and this tool both copy through
+    # downloads.copy_into_his_folder, so the mode and the group cannot drift
+    # apart, and the copy is atomic under both.
+    from . import downloads as _dl
     try:
-        os.makedirs(dest_dir, exist_ok=True)
-        _sr.make_scratch(dest_dir)
-        dest = os.path.join(dest_dir, name)
-        shutil.copyfile(src, dest)
-        os.chmod(dest, 0o660)
-        _name = _sr.shell_user()
-        if _name:
-            try:
-                import grp
-                os.chown(dest, -1, grp.getgrnam(_name).gr_gid)
-            except (KeyError, OSError):
-                pass
+        dest = _dl.copy_into_his_folder(src, _dl.dest_dir(_sr.workspace_root()))
     except OSError as e:
         return f"error: I couldn't copy {name} into your folder ({e})."
     if dest not in ctx.files:
