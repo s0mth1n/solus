@@ -412,16 +412,21 @@ CREATE TABLE IF NOT EXISTS watches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   action TEXT,
   url TEXT NOT NULL,
-  mode TEXT NOT NULL,             -- "changed" or "contains"
+  mode TEXT NOT NULL,             -- changed | contains | condition | topic
   pattern TEXT,                   -- substring for mode=contains
-  state TEXT,                     -- last body hash, or "1" once contains matched
+  state TEXT,                     -- last content hash, or "1" once contains matched
   failures INTEGER NOT NULL DEFAULT 0,
   every_seconds INTEGER NOT NULL,
   next_due REAL NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
   cooldown_seconds INTEGER NOT NULL DEFAULT 0,
   last_fired REAL NOT NULL DEFAULT 0,
-  fire_each INTEGER NOT NULL DEFAULT 0
+  fire_each INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL DEFAULT 'url',   -- url | topic
+  topic TEXT,                     -- the search words, for kind=topic
+  last_text TEXT,                 -- the text the last hash was taken from, so
+                                  -- a change can say WHAT changed
+  last_status INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS search_cache (
     qkey TEXT PRIMARY KEY,
@@ -887,6 +892,9 @@ def _recall_ts(r) -> float:
         return float(r["ts"] or 0)
     except (KeyError, IndexError, TypeError, ValueError):
         return float(r[3] or 0)
+
+
+_KEEP = object()        # watch_update: "leave this column alone"
 
 
 class Store:
@@ -4931,14 +4939,15 @@ class Store:
 
     def watch_add(self, url: str, mode: str, pattern, every_seconds: int,
                   next_due: float, action=None, cooldown_seconds: int = 0,
-                  fire_each: bool = False) -> int:
+                  fire_each: bool = False, kind: str = "url",
+                  topic=None) -> int:
         cur = self.db.execute(
             "INSERT INTO watches"
             " (url, mode, pattern, every_seconds, next_due, action,"
-            "  cooldown_seconds, fire_each)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "  cooldown_seconds, fire_each, kind, topic)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (url, mode, pattern, every_seconds, next_due, action,
-             int(cooldown_seconds), 1 if fire_each else 0))
+             int(cooldown_seconds), 1 if fire_each else 0, kind, topic))
         self.db.commit()
         return cur.lastrowid
 
@@ -4949,11 +4958,32 @@ class Store:
         return [dict(r) for r in rows]
 
     def watch_update(self, wid: int, state=None, failures: int = 0,
-                     next_due: float = 0, active: int = 1) -> None:
-        self.db.execute(
-            "UPDATE watches SET state = ?, failures = ?, next_due = ?,"
-            " active = ? WHERE id = ?",
-            (state, failures, next_due, active, wid))
+                     next_due: float = 0, active: int = 1,
+                     last_text=_KEEP, last_status=None) -> None:
+        """Write the watch's own state. last_text and last_status are only
+        touched when given: a failure must not erase the baseline a later
+        change is measured against."""
+        if last_text is _KEEP and last_status is None:
+            self.db.execute(
+                "UPDATE watches SET state = ?, failures = ?, next_due = ?,"
+                " active = ? WHERE id = ?",
+                (state, failures, next_due, active, wid))
+        elif last_status is None:
+            self.db.execute(
+                "UPDATE watches SET state = ?, failures = ?, next_due = ?,"
+                " active = ?, last_text = ? WHERE id = ?",
+                (state, failures, next_due, active, last_text, wid))
+        elif last_text is _KEEP:
+            self.db.execute(
+                "UPDATE watches SET state = ?, failures = ?, next_due = ?,"
+                " active = ?, last_status = ? WHERE id = ?",
+                (state, failures, next_due, active, int(last_status), wid))
+        else:
+            self.db.execute(
+                "UPDATE watches SET state = ?, failures = ?, next_due = ?,"
+                " active = ?, last_text = ?, last_status = ? WHERE id = ?",
+                (state, failures, next_due, active, last_text,
+                 int(last_status), wid))
         self.db.commit()
 
     def watch_fired(self, wid: int, when: float) -> None:

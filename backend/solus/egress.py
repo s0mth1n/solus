@@ -1,4 +1,42 @@
-"""Inspection of an outbound tool call before it leaves the app.
+"""Egress: what an outbound call says, and where the connection may go.
+
+Two halves, one module.
+
+1. INSPECTION, before a call leaves the app (inspect): the arguments of an
+   outbound tool are checked for credential shapes and for a destination the
+   network policy refuses, so a value leaves whole or not at all.
+
+2. THE GUARD, on the connection itself (check, guarded_get): a host list is
+   not an inspector, so three things a list cannot see are checked here.
+   - A REDIRECT. httpx follows a 302 anywhere; the host that was checked is
+     the host that was asked for, not the host that answered. Every hop is
+     checked, and a hop the tool did not declare is refused.
+   - A DNS ANSWER. A listed name that resolves to a link-local address
+     (169.254.169.254 and friends) or into a private network is a way to
+     reach something that never agreed to be reachable. Every answer is
+     checked before the connection is made.
+   - A PROCESS. A shell command gets the network only through the sandbox's
+     netns (solus/shellrun.py); when no sandbox can be proven, the command
+     that wants the network is refused rather than handed the host's.
+
+   Two rules decide the addresses: link-local, unspecified, multicast,
+   reserved and the metadata service are refused whatever was declared;
+   loopback and private ranges are refused unless the caller declared that
+   host (a page on the local network, a test server), which is what makes a
+   redirect or a DNS answer landing there from a host it did NOT name a
+   refusal rather than a surprise.
+
+   What is recorded is what was ASKED FOR and what was refused: method,
+   host, path without its query, the reason. Never a body, never a query
+   string, never the page.
+
+   Cost: nothing on a turn that does not touch the network. No check runs
+   unless a network tool runs, and ipaddress/socket are imported inside the
+   check.
+
+Original module docstring follows.
+
+Inspection of an outbound tool call before it leaves the app.
 
 A reply on its way out is already checked (redact.scrub_messages,
 redact_egress). A tool call is the other way a value leaves, and it left
@@ -96,3 +134,194 @@ def inspect(name: str, args, cfg=None) -> str | None:
                     "stored secret is named as {{secret:NAME}}, never "
                     "written out.")
     return None
+
+
+# ---------------------------------------------------------------- the guard
+
+# where the cloud metadata service lives: never reachable, declared or not
+METADATA_HOSTS = ("metadata.google.internal", "metadata.goog",
+                  "instance-data", "metadata")
+METADATA_ADDRS = ("169.254.169.254", "fd00:ec2::254")
+
+_RECORDS: list = []
+_MAX_RECORDS = 200
+_STATS = {"checks": 0, "refused": 0, "resolved": 0}
+
+
+class EgressRefused(Exception):
+    """A connection that is not allowed, with the line the owner reads."""
+
+    def __init__(self, text: str, why: str = "refused"):
+        super().__init__(text)
+        self.text = text
+        self.why = why
+
+
+def _plain_url(url: str) -> str:
+    """The URL as it may be recorded: no query, no fragment, no credentials."""
+    u = str(url or "").strip()
+    u = re.sub(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", r"\1", u, flags=re.I)
+    u = u.split("#", 1)[0]
+    return u.split("?", 1)[0]
+
+
+def _declared(host: str, allowed) -> bool:
+    """Is this host one the caller declared? A rule covers its subdomains."""
+    if not allowed:
+        return False
+    h = (host or "").lower().rstrip(".")
+    for rule in allowed:
+        r = str(rule or "").strip().lower().lstrip("*.").rstrip(".")
+        if not r:
+            continue
+        if h == r or h.endswith("." + r):
+            return True
+    return False
+
+
+def _addr_verdict(ip: str, declared: bool) -> str:
+    """'' when this answer may be used, else why not."""
+    import ipaddress
+    if ip in METADATA_ADDRS:
+        return f"resolves to {ip}, the cloud metadata address"
+    try:
+        a = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return f"resolves to {ip}, which is not an address I can judge"
+    if a.is_link_local:
+        return f"resolves to {ip}, a link-local address"
+    if a.is_unspecified or a.is_multicast or a.is_reserved:
+        return f"resolves to {ip}, an address I never connect to"
+    if a.is_loopback or a.is_private:
+        if declared:
+            return ""      # the tool named this host: that is the grant
+        return (f"resolves to {ip}, a private address, and it was not the "
+                "host this tool declared")
+    return ""
+
+
+def resolve_verdict(host: str, declared: bool) -> str:
+    """'' when every answer for this host may be used, else why not."""
+    import socket
+    if not host:
+        return "that address has no host"
+    if host.lower() in METADATA_HOSTS:
+        return f"{host} is the cloud metadata service"
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return ""              # nothing resolved: the connect itself will say
+    seen = []
+    for info in infos or ():
+        ip = info[4][0] if len(info) > 4 else ""
+        if not ip or ip in seen:
+            continue
+        seen.append(ip)
+        _STATS["resolved"] += 1
+        why = _addr_verdict(ip, declared)
+        if why:
+            return why
+    return ""
+
+
+def check(url: str, allowed=None) -> str:
+    """'' when this URL may be fetched, else the plain reason it may not."""
+    u = str(url or "").strip()
+    if not re.match(r"^https?://", u, re.I):
+        return "that is not an http(s) address"
+    _STATS["checks"] += 1
+    why = netpolicy.blocked(u)
+    if why:
+        return why
+    host = netpolicy.host_of(u)
+    declared = _declared(host, allowed)
+    # THE ANSWER FIRST: a link-local or metadata address is refused whatever
+    # was declared, and saying so is more use than "not on the list"
+    why = resolve_verdict(host, declared)
+    if why:
+        return why
+    if allowed and not declared:
+        # A TOOL IS HELD TO ITS OWN LIST: declaring one host and reaching
+        # another is the declaration being ignored, not a network fault.
+        return (f"{host} is not one of the hosts this tool declared "
+                f"({', '.join(sorted(str(a) for a in allowed))})")
+    return ""
+
+
+def record(method: str, url: str, verdict: str, why: str = "",
+           hop: int = 0) -> dict:
+    """One line of the egress record: what was asked for, what happened."""
+    entry = {"method": (method or "GET").upper(), "url": _plain_url(url),
+             "host": netpolicy.host_of(url), "verdict": verdict, "why": why,
+             "hop": int(hop)}
+    _RECORDS.append(entry)
+    if len(_RECORDS) > _MAX_RECORDS:
+        del _RECORDS[:len(_RECORDS) - _MAX_RECORDS]
+    if verdict == "refused":
+        _STATS["refused"] += 1
+    return entry
+
+
+def records() -> list:
+    return list(_RECORDS)
+
+
+def stats() -> dict:
+    return dict(_STATS)
+
+
+def reset() -> None:
+    """For tests: forget the record and the counters."""
+    _RECORDS.clear()
+    for k in _STATS:
+        _STATS[k] = 0
+
+
+def _refuse(url: str, why: str, hop: int = 0) -> EgressRefused:
+    record("GET", url, "refused", why, hop=hop)
+    host = netpolicy.host_of(url) or _plain_url(url)
+    if hop:
+        text = (f"I did not follow that redirect (hop {hop}): {host} {why}.")
+    else:
+        text = f"I did not connect: {host} {why}."
+    return EgressRefused(text, "address" if "resolve" in why else "host")
+
+
+async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
+                      headers=None, max_hops: int = 5):
+    """GET, checking the URL and EVERY redirect hop before it is fetched.
+
+    Raises EgressRefused with a plain line instead of connecting. Returns the
+    final response; its body is the caller's business, never the record's.
+    """
+    import httpx
+    hop, seen = 0, set()
+    target = url
+    while True:
+        why = check(target, allowed)
+        if why:
+            raise _refuse(target, why, hop=hop)
+        record("GET", target, "allowed", hop=hop)
+        if target in seen:
+            raise EgressRefused(
+                f"I stopped following redirects: {netpolicy.host_of(target)} "
+                "sent me back to a page I had already checked.", "loop")
+        seen.add(target)
+        async with httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout, connect=10),
+                follow_redirects=False, headers=headers or {}) as c:
+            r = await c.get(target)
+        if r.status_code in (301, 302, 303, 307, 308):
+            nxt = str(r.headers.get("location") or "").strip()
+            if not nxt:
+                return r
+            hop += 1
+            if hop > max_hops:
+                record("GET", target, "refused", "too many redirects",
+                       hop=hop)
+                raise EgressRefused(
+                    "I stopped following redirects: more than "
+                    f"{max_hops} hops from {netpolicy.host_of(url)}.", "hops")
+            target = str(httpx.URL(target).join(nxt))
+            continue
+        return r

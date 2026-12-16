@@ -198,26 +198,22 @@ _AMEND = re.compile(
     r"please also|and also|oh and)\b|\bi (meant|said)\b|\binstead of\b|"
     r"\brather than\b)", re.I)
 
-RISKY_SHELL = [
-    # rm -r in any spelling; risk.classify_shell downgrades it only when
-    # every target is under the data dir or /tmp
-    re.compile(r"\brm\b[^;&|]*(\s-[A-Za-z]*[rR]|--recursive)"),
-    re.compile(r"\bfind\b[^;&|]*\s-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b"),
-    re.compile(r"\brg\b[^;&|]*--(pre|pre-glob)\b"),
-    re.compile(r"\bgit\s+push\b"),
-    re.compile(r"\b(pkg|apt|apt-get|pip|pip3)\s+(install|remove|upgrade)\b"),
-    re.compile(r"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba)?sh\b"),
-    re.compile(r"\b(dd|mkfs|mount|umount|killall|pkill)\b"),
-    re.compile(r"\bchmod\s+777\b"),
-    re.compile(r"\bmkfs"),
-    re.compile(r"(>|\bof=)\s*/dev/(?!null\b|zero\b|stdout\b|stderr\b|tty\b)"),
-    re.compile(r"\bgit\s+push\b[^;&|]*(--force\b|--force-with-lease\b|\s-f\b)"),
-    re.compile(r"\b(pm|adb|cmd\s+package)\s+(\S+\s+)*(un)?install\b"),
-    re.compile(r"\bsettings\s+put\b"),
-    re.compile(r"\bsvc\s+(wifi|data|bluetooth|power|nfc)\b"),
-    re.compile(r"\bam\s+start\b[^;&|]*(\.CALL\b|\.CALL_|\.SENDTO\b|\.SEND\b|tel:|sms:|smsto:|mailto:)"),
-    re.compile(r"\btermux-(sms-send|telephony-call|call-log)\b"),
-]
+# THE TABLE LIVES IN risk.py (main 12-16): one place for the shapes,
+# their tiers and the words the card shows.
+def _note_not_run(app, ctx, command: str, why: str) -> None:
+    """A command that was refused or blocked goes in the record too, marked
+    not run. Never raises: the record is a record, not a turn blocker."""
+    try:
+        from . import cmdhist as _ch
+        _ch.record(ctx.store, command,
+                   str(getattr(ctx.cfg, "data_dir", "") or ""),
+                   outcome=_ch.REFUSED if "no" in why else _ch.BLOCKED,
+                   detail=why, source="card")
+    except Exception:                    # noqa: BLE001 - a record, not state
+        pass
+
+
+RISKY_SHELL = risk.HIGH_PATTERNS
 # never covered by a standing "always" approval: asked every time
 NEVER_ALWAYS = [
     re.compile(r"\bgit\s+push\b[^;&|]*(--force|\s-f\b)"),
@@ -433,6 +429,52 @@ def _page_text(body: str) -> str:
     text = re.sub(r"(?s)<(script|style)[^>]*>.*?</\1>", " ", body)
     text = re.sub(r"<[^>]+>", " ", text)
     return " ".join(text.split())
+
+
+_WATCH_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def _retry_after(resp) -> float | None:
+    """The site's Retry-After in seconds, when it sent a usable one."""
+    try:
+        raw = (resp.headers or {}).get("retry-after")
+    except Exception:                             # noqa: BLE001
+        return None
+    if not raw:
+        return None
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except (TypeError, ValueError):
+        return None                               # an HTTP-date: ignore it
+
+
+def _watch_diff(old: str, new: str, limit: int = 2) -> str:
+    """What changed between the page we hashed and the page we just read.
+
+    Sentences, not lines: a rendered page's line breaks are layout, and a
+    diff of them says "changed" without saying what. A sentence that was not
+    there before is "now says", one that is gone is "no longer says", and a
+    change that is neither (a reordering) still says the text was rewritten
+    rather than leaving the message with only a hash in it.
+    """
+    a = [x.strip() for x in _WATCH_SENTENCE.split(old or "") if x.strip()]
+    b = [x.strip() for x in _WATCH_SENTENCE.split(new or "") if x.strip()]
+    have_a, have_b = set(a), set(b)
+    added = [x for x in b if x not in have_a]
+    gone = [x for x in a if x not in have_b]
+
+    def q(x: str) -> str:
+        x = " ".join(x.split())
+        return '"' + (x[:90] + "..." if len(x) > 90 else x) + '"'
+
+    bits = []
+    if added:
+        bits.append("now says " + q(added[0]))
+    if gone:
+        bits.append("no longer says " + q(gone[0]))
+    if not bits:
+        return "the text was rewritten"
+    return "; ".join(bits[:limit])
 
 
 def _keep_owner_currency(fact: str, said: str) -> str:
@@ -2745,6 +2787,17 @@ class Solus:
         """Tasks left running by a restart are parked and announced once,
         never silently lost and never auto-revived into the queue. The
         stale 👀 on the origin message flips to 😐."""
+        # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
+        # registry says "running" and the process is gone, so it is marked
+        # rather than claimed - nothing is left unaccounted for, and no row
+        # says a job is fine while its CPU has already stopped.
+        try:
+            from . import bgjob as _bg
+            _changed = _bg.reconcile(self.cfg.data_dir)
+            if _changed:
+                self.trace("bg_reconciled", jobs=len(_changed))
+        except Exception:                    # noqa: BLE001 - never block boot
+            pass
         try:
             # the running commit in the trace: dogfood verifies a fix by
             # what the process actually loaded, not what the checkout says
@@ -3662,28 +3715,58 @@ class Solus:
                            ticks=streaks[w["id"]])
         return bool(fresh)
 
-    async def _check_watch(self, w: dict) -> None:
+    async def _check_watch(self, w: dict, now: float | None = None) -> None:
+        """One watch check: fetch, compare against the stored baseline, and
+        speak only when something really changed.
+
+        Silence is the product. The first check stores the baseline and says
+        nothing; the same page again says nothing; a site that fails or
+        throttles is backed off with growing gaps instead of being asked
+        again in a tight loop. `now` is the clock, injected so a test can
+        move time without sleeping.
+        """
         import hashlib
 
         import httpx
+        from .egress import EgressRefused
+        now = time.time() if now is None else float(now)
         every = w["every_seconds"]
+        if (w.get("kind") or "url") == "topic":
+            await self._check_topic(w, now)
+            return
         try:
-            async with httpx.AsyncClient(
-                    timeout=30, follow_redirects=True,
-                    headers={"User-Agent": "solus-watch/1.0"}) as c:
-                body = (await c.get(w["url"])).text
+            # THE PAGE'S OWN HOST IS THE DECLARATION. A watch that followed a
+            # redirect somewhere else would be a watch on a page he never
+            # asked for, so every hop is checked (solus/egress.py).
+            from . import egress
+            from .netpolicy import host_of
+            _host = host_of(w["url"])
+            allowed = [h for h in (_host, ("www." + _host) if _host else "")
+                       if h]
+            resp = await egress.guarded_get(
+                w["url"], allowed=allowed, timeout=30,
+                headers={"User-Agent": "solus-watch/1.0"})
+            status = int(getattr(resp, "status_code", 200) or 200)
+            body = resp.text
+        except EgressRefused as e:
+            self.trace("watch_egress_refused", watch=w["id"], why=e.why,
+                       url=w["url"][:120])
+            await self._watch_failed(
+                w, now, "the page points somewhere it did not declare")
+            return
         except Exception as e:
-            fails = w["failures"] + 1
-            backoff = min(every * (2 ** fails), 6 * 3600)
-            self.store.watch_update(
-                w["id"], state=w["state"], failures=fails,
-                next_due=time.time() + backoff,
-                active=0 if fails >= 5 else 1)
-            if fails == 3:
-                await self._say(
-                    f"Watch on {w['url']} keeps failing "
-                    f"({type(e).__name__}). Retrying with backoff; "
-                    "I'll stop it after 5 failures.")
+            await self._watch_failed(w, now, type(e).__name__)
+            return
+        if status == 429 or status >= 500:
+            # THROTTLED OR BROKEN IS NOT CHANGED. A 429's body is an error
+            # page: hashing it would read as "the page changed", re-arm at
+            # the normal cadence and hammer the site a backoff exists to
+            # protect. Retry-After is honoured when the site sends one.
+            await self._watch_failed(w, now, f"HTTP {status}",
+                                     retry_after=_retry_after(resp))
+            return
+        if status >= 400:
+            await self._watch_failed(w, now, f"HTTP {status}")
             return
         if w["mode"] == "condition":
             await self._check_condition(w, body)
@@ -3708,23 +3791,114 @@ class Solus:
                 self.store.watch_update(
                     w["id"], state=w["state"], next_due=time.time() + every)
         else:  # changed
-            h = hashlib.sha256(_page_text(body).encode()).hexdigest()[:16]
-            if w["state"] is None:
+            text = _page_text(body)
+            h = hashlib.sha256(text.encode()).hexdigest()[:16]
+            old_hash = w["state"] or ""
+            if not old_hash:
                 self.store.watch_update(
-                    w["id"], state=h, next_due=time.time() + every)
-            elif h != w["state"]:
+                    w["id"], state=h, failures=0, next_due=now + every,
+                    last_text=text[:20000], last_status=status)
+            elif h != old_hash:
                 if not await self._watch_action(w, "page content changed"):
                     self.store.watch_update(      # keep old hash: retry
-                        w["id"], state=w["state"],
-                        next_due=time.time() + every)
+                        w["id"], state=old_hash, next_due=now + every)
                     return
-                await self._say(
-                    f"Watch fired: {w['url']} changed.")
+                # SAY WHAT CHANGED, and prove it with the two hashes: "the
+                # page changed" is a notification, "it now says X and no
+                # longer says Y" is the thing he asked for.
+                what = _watch_diff(w.get("last_text") or "", text)
                 self.store.watch_update(
-                    w["id"], state=h, next_due=time.time() + every)
+                    w["id"], state=h, failures=0, next_due=now + every,
+                    last_text=text[:20000], last_status=status)
+                await self._say(
+                    f"Watch fired: {w['url']} changed "
+                    f"({old_hash} -> {h})" + (f": {what}." if what else "."))
             else:
                 self.store.watch_update(
-                    w["id"], state=h, next_due=time.time() + every)
+                    w["id"], state=h, failures=0, next_due=now + every,
+                    last_status=status)
+
+    async def _watch_failed(self, w: dict, now: float, why: str,
+                            retry_after: float | None = None) -> None:
+        """A failed or throttled check: grow the gap and stop asking.
+
+        The gap doubles per consecutive failure (capped at six hours), a
+        site's Retry-After wins when it is longer, and five failures in a row
+        retire the watch instead of retrying forever. One message, at the
+        third failure: the first two are the site having a bad minute, not
+        news.
+        """
+        every = w["every_seconds"]
+        fails = int(w["failures"] or 0) + 1
+        gap = min(every * (2 ** fails), 6 * 3600)
+        if retry_after:
+            gap = max(gap, min(float(retry_after), 6 * 3600))
+        self.store.watch_update(
+            w["id"], state=w["state"], failures=fails,
+            next_due=now + gap, active=0 if fails >= 5 else 1,
+            last_status=0)
+        if fails == 3:
+            name = w.get("url") or w.get("topic") or "the watch"
+            await self._say(
+                f"Watch on {name} keeps failing ({why}). Retrying with "
+                "backoff; I'll stop it after 5 failures.")
+
+    async def _check_topic(self, w: dict, now: float | None = None) -> None:
+        """A topic watch: search it, and speak only about results that were
+        not there before.
+
+        The baseline is the set of result urls seen last time, so a snippet
+        that rewords itself is not news; a result that was not in that set
+        is, and it is named.
+        """
+        import hashlib
+
+        from .search import SearchDown, chain_search
+        now = time.time() if now is None else float(now)
+        every = w["every_seconds"]
+        topic = (w.get("topic") or "").strip()
+        try:
+            lines, _provider = await chain_search(topic, self.cfg)
+        except SearchDown:
+            await self._watch_failed(w, now, "the search is down")
+            return
+        except Exception as e:                      # noqa: BLE001
+            await self._watch_failed(w, now, type(e).__name__)
+            return
+        items = []
+        for ln in (lines or [])[:6]:
+            m = re.search(r"https?://[^\s)\]]+", ln or "")
+            url = m.group(0).rstrip(".,;") if m else ""
+            title = re.sub(r"\s*[-\u2013\u2014|]\s*https?://\S+.*$", "",
+                           ln or "").strip()
+            items.append((title[:120] or url, url))
+        key = "\n".join(u or t for t, u in items)
+        h = hashlib.sha256(key.encode()).hexdigest()[:16]
+        old_hash = w["state"] or ""
+        old_urls = {x for x in (w.get("last_text") or "").split("\n") if x}
+        if not old_hash:
+            self.store.watch_update(
+                w["id"], state=h, failures=0, next_due=now + every,
+                last_text=key[:20000], last_status=200)
+            return
+        if h == old_hash:
+            self.store.watch_update(
+                w["id"], state=h, failures=0, next_due=now + every,
+                last_status=200)
+            return
+        fresh = [(t, u) for t, u in items if (u or t) not in old_urls]
+        if not await self._watch_action(w, f"new results for {topic}"):
+            self.store.watch_update(w["id"], state=old_hash,
+                                    next_due=now + every)
+            return
+        self.store.watch_update(
+            w["id"], state=h, failures=0, next_due=now + every,
+            last_text=key[:20000], last_status=200)
+        said = "; ".join(f'"{t}"' + (f" ({u})" if u else "")
+                         for t, u in fresh[:2]) \
+            or "the results changed"
+        await self._say(f"Watch fired: new results for {topic} "
+                        f"({old_hash} -> {h}): {said}.")
 
     async def _check_condition(self, w: dict, body: str) -> None:
         """A condition in plain words ("price below 5000", "tickets on
@@ -6360,6 +6534,19 @@ class Solus:
                 # file (live 12-09), and the name he reads is the readable
                 # one, not the worker's scratch name (12-16)
                 await self._send_document(path, name, guard_key=reply_to)
+                # A SCRIPT SAYS WHETHER IT WAS RUN (solus/codecheck.py): the
+                # line file_done stored travels with the file, so "here is
+                # your script" never reads as "and it works" when it was
+                # never run.
+                try:
+                    from . import codecheck as _cc
+                    if _cc.is_script(str(path)):
+                        _note = self.store.kv_get(
+                            "script_note:" + os.path.abspath(str(path)), "")
+                        if _note:
+                            await self._say(_note, reply_to=reply_to)
+                except Exception:            # noqa: BLE001 - never blocks a send
+                    pass
                 sent.append(path)
                 self.trace("deliver_step", step="attached", name=name[:40])
             except FileNotFoundError:
@@ -11798,6 +11985,16 @@ class Solus:
         # find over the whole device is high risk whatever the model or this
         # function calls it, and a constant label is a second failure on top
         # of the first (live 12-10)
+        # WHAT IT DOES, IN HIS WORDS (main 12-16). The card used to say
+        # "Task"/"high": a name from the table, which tells him nothing about
+        # whether to say yes. risk.plain answers the question the card is
+        # asking. A caller that passed its own label keeps it.
+        if not label or label == "Task":
+            try:
+                label = risk.plain(tier or risk.HIGH, command,
+                                   getattr(self.cfg, "data_dir", ""))
+            except Exception:                # noqa: BLE001 - a label, not state
+                label = "Task"
         card = {"id": f"ap-{task_id}", "summary": command[:limit],
                 "risk": (tier or "high"), "kind": kind, "label": label,
                 "choices": choices, "allow_permanent": bool(action_key),
@@ -19524,6 +19721,9 @@ class Solus:
             self.trace("risk_tier", task=task_id, tier=tier,
                        mode=self.cfg.approval_mode)
             if tier == risk.BLOCK:
+                # the record keeps what was refused, marked not run, so
+                # "what have you run" is a complete answer (main 12-16)
+                _note_not_run(self, ctx, cmd, "refused: could destroy data")
                 return ("denied: this command could destroy the device or "
                         "its data and is never run. Use a narrower command "
                         "or report what you could not do.")
@@ -19561,6 +19761,7 @@ class Solus:
                     self.trace("approval_not_offered", task=task_id,
                                why=_why, cmd=cmd[:120])
                     _why = _why[:1].upper() + _why[1:] if _why else _why
+                    _note_not_run(self, ctx, cmd, "refused: " + _why[:120])
                     return ("denied: this command is not offered for "
                             "approval. Nothing ran. " + _why + ". Ask which "
                             "file or folder to act on, or use the working "
@@ -19586,6 +19787,7 @@ class Solus:
                             task_id, "cancelled",
                             "stopped after three denied commands", [])
                         raise asyncio.CancelledError()
+                    _note_not_run(self, ctx, cmd, "you said no")
                     return ("denied: the owner did not approve this "
                             "command." + self._deny_why(task_id))
                 self._denials[task_id] = 0

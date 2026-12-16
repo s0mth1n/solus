@@ -435,7 +435,18 @@ _FD_DUP = re.compile(r"\d*>&\d*-?")
 _DEVNULL = re.compile(r"\d*>>?\s*/dev/null")
 # a path is any token with a slash anywhere in it, or one that builds a path
 # from a variable: a relative `out/../../cap/x` is the same leak as `../cap/x`
-_TOK = re.compile(r"""(?:^|[\s'"=<>|;&(])([^\s'"|;&<>()]*(?:/|\$)[^\s'"|;&<>()]*)""")
+# A TOKEN IS A PATH WHEN IT HAS A SLASH IN IT, OR WHEN A VARIABLE IS USED AS
+# A PATH PREFIX (`$D/x`, `${D}/x`, `$D` on its own is left alone: it is a
+# variable, not a path, and `for i in 1 2 3; do echo $i; done` is ordinary
+# shell he types every day, not a way out). The old pattern treated every
+# `$`-bearing word as a path token, so a loop counter was refused as "a path
+# built from a variable".
+_TOK = re.compile(
+    r"""(?:^|[\s'"=<>|;&(])("""
+    r"""[^\s'"|;&<>()]*/[^\s'"|;&<>()]*"""      # anything with a slash
+    r"""|\$\{[A-Za-z_]\w*\}[^\s'"|;&<>()]*"""   # ${VAR}...
+    r"""|\$[A-Za-z_]\w*[^\s'"|;&<>()]*"""        # $VAR...
+    r""")""")
 
 
 def _pure_reader(cmd: str) -> bool:
@@ -582,6 +593,16 @@ def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
             p = os.path.expanduser(p)
         real, reason = confine(p, cwd, write=(p in targets),
                                confined=confined)
+        if reason == "variable" and confined:
+            # THE SANDBOX IS THE JUDGE HERE (main 12-16). A path built from a
+            # variable cannot be judged by reading the command, and refusing
+            # it refused ordinary shell (`for i in ...; do echo $i; done`).
+            # Inside a proven sandbox the path is resolved at run time under
+            # the same binds the command already has - his folder, a private
+            # /tmp, read-only system roots, no network - so the answer is the
+            # sandbox's, not a guess. With no sandbox the host IS the device
+            # and nothing else is guarding the path, so the refusal stays.
+            continue
         if reason and real not in seen:
             seen.add(real)
             bad.append((p, real, reason))
@@ -701,9 +722,26 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
             moved.append((p, real))
         return real
 
-    new = re.sub(r"(?<![\w./=~-])(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)",
+    # A GLOB IS NOT A PATH (main 12-16): `case $SHELL in */bash)` and
+    # `echo */*.txt` were rewritten as if `*/bash` were an absolute path, so
+    # a case pattern matched the wrong branch. A token that starts with a
+    # glob character is left exactly as it was typed.
+    new = re.sub(r"(?<![\w./=~*-])(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)",
                  _sub, cmd)
     return new, moved
+
+
+def network_when_unsandboxed() -> bool:
+    """May a network command run on a box with no proven sandbox?
+
+    Off by default. The netns is what keeps a shell off the network, so
+    without it the command is refused rather than handed the host's reach.
+    SOLUS_SHELL_NETWORK_UNSANDBOXED=1 (or limits.shell_network_unsandboxed)
+    turns it back on for a deployment that has decided otherwise.
+    """
+    env = str(os.environ.get("SOLUS_SHELL_NETWORK_UNSANDBOXED", "")) \
+        .strip().lower()
+    return env in ("1", "true", "yes", "on")
 
 
 def require_sandbox() -> bool:
@@ -727,7 +765,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         env_set=None, err_file=None,
         mem_mb: int = 2048, fsize_mb: int = 512, nproc: int = 512,
         sandbox: bool = True, net: bool | None = None,
-        require: bool | None = None):
+        require: bool | None = None, network_unsandboxed: bool | None = None):
     """Run cmd; returns (returncode, note). A timeout kills the process
     group (children too) and returns rc 124 with a note.
 
@@ -767,6 +805,17 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         except OSError:
             pass
     st = sandbox_state() if sandbox else {"state": "off", "reason": ""}
+    may_net = (network_when_unsandboxed() if network_unsandboxed is None
+               else bool(network_unsandboxed))
+    if allow_net and st.get("state") != "passed" and not may_net:
+        # NO NETWORK PATH WITHOUT A SANDBOX (solus/egress.py). Inside the
+        # sandbox the netns is the enforcement; with no sandbox a network
+        # command would reach the host's own network, which is the one thing
+        # a shell may not do on its own. A plain line, before anything runs.
+        return 126, (" (refused: that command needs the network and this box "
+                     "cannot prove its sandbox, so it would reach the "
+                     "network directly. Nothing was run. Use a tool that has "
+                     "a network path, such as web_fetch.)")
     must = require_sandbox() if require is None else bool(require)
     if sandbox and st.get("state") == "passed":
         argv = bwrap_argv(cmd, cwd, shell, allow_net)

@@ -74,10 +74,19 @@ def test_network_off_unless_network_tool():
 
 @pytest.mark.parametrize("cmd,want", [
     ("./deploy.sh", "consent"), ("sudo ls", "consent"),
-    ("env FOO=1 mytool x", "consent"), ("timeout 5 nc -l 9", "consent"),
-    ("bash -c 'mytool'", "consent"), ("bash run.sh", "consent"),
-    ("ls | foo", "consent"), ("echo $(mytool)", "consent"),
-    ("xargs rm x", "consent"), ("docker ps", "consent"),
+    ("timeout 5 nc -l 9", "consent"),
+    # MOVED TO MEDIUM (main 12-16): an unfamiliar program whose command
+    # cannot reach the network, names no path outside his folder, deletes
+    # nothing and carries no spend is no longer carded. The sandbox is what
+    # holds it: the netns is unshared unless a network verb is in the text,
+    # and the binds are his folder plus read-only system roots. The cases
+    # whose text is NOT in the command (bash run.sh, ./deploy.sh) and the
+    # ones that delete or use the network stay consent, below.
+    ("bash -c 'mytool'", "medium"), ("env FOO=1 mytool x", "medium"),
+    ("ls | foo", "medium"), ("echo $(mytool)", "medium"),
+    ("bash run.sh", "consent"), ("xargs rm x", "consent"),
+    # held carded by main 12-16: a daemon socket is a path off this machine
+    ("docker ps", "consent"),
     ("python3 script.py", "medium"), ("make test", "medium"),
     ("nohup python3 a.py &", "medium"), ("echo $(whoami)", "medium"),
 ])
