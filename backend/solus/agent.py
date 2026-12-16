@@ -136,6 +136,36 @@ def _dur(seconds) -> str:
     return dur(seconds)
 
 
+def _pause_reason(last_status) -> str:
+    """The stored reason a job is paused, or "" when the row carries none.
+
+    Only the cap's own wording counts as a reason: last_status is also where
+    a run's result goes, and "paused (failed)" would be a different claim
+    than the row makes."""
+    why = str(last_status or "").strip()
+    if why.lower().startswith("paused:"):
+        return why.split(":", 1)[1].strip()
+    return ""
+
+
+def _schedule_state(cfg, row) -> str:
+    """What a schedule row is doing right now, in words the row can back.
+
+    An active job has a next fire. A paused one has none, and saying "next
+    Wed 18:00" for a job that will not fire is the kind of line this file
+    exists to stop; a one-shot that already ran says done, because it is not
+    waiting to be resumed."""
+    if row["active"]:
+        return "next " + _owner_str(cfg, row["next_due"], "%a %H:%M")
+    why = _pause_reason(row["last_status"])
+    if why:
+        return "paused (" + why[:60] + ")"
+    if (not row["cron"] and not row["every_seconds"]
+            and row["next_due"] <= time.time()):
+        return "done"
+    return "paused"
+
+
 def _sched_id(text: str):
     """The schedule id in '/runs 12', '/runs #12' or '/unschedule #12'.
 
@@ -1536,6 +1566,39 @@ class Solus:
             pass
         self._emit_app("paused", paused=False)
 
+    async def _resume_schedule(self, sid: int) -> None:
+        """'/resume <id>' puts one paused job back on the clock.
+
+        The rules are the /v1 cron API's, because a second set of rules for
+        the same decision is how two doors end up disagreeing: a one-time job
+        past its time is not resumed (it would fire the moment it came back),
+        and the active-job cap still holds."""
+        row = self.store.schedule_get(sid)
+        if row is None:
+            await self._say(f"No schedule {sid}.")
+            return
+        if row["active"]:
+            await self._say(f"Schedule {sid} is not paused.")
+            return
+        if (not row["cron"] and not row["every_seconds"]
+                and row["next_due"] <= time.time()):
+            await self._say(f"Schedule {sid} was a one-time job and its time "
+                            "has passed. Nothing to resume; set a new one.")
+            return
+        if self.store.schedule_count_active() >= self.MAX_ACTIVE_JOBS:
+            await self._say(f"{self.MAX_ACTIVE_JOBS} jobs are already "
+                            "running, which is the cap. Pause or cancel one "
+                            "first.")
+            return
+        if not self.store.schedule_set_active(sid, True,
+                                              tz=self.cfg.timezone):
+            await self._say(f"No schedule {sid}.")
+            return
+        row = self.store.schedule_get(sid)
+        await self._say(f"Schedule {sid} resumed, next "
+                        f"{_owner_str(self.cfg, row['next_due'], '%a %H:%M')}: "
+                        f"{row['text'][:40]}")
+
     async def _app_tool(self, name: str, args: dict) -> str:
         if not hasattr(self, "browser_run"):
             return "error: the browser is switched off"
@@ -1701,7 +1764,8 @@ class Solus:
         ("/new", "/new", "Start a fresh conversation", False),
         ("/stop", "/stop", "Stop everything that is running", True),
         ("/pause", "/pause", "Pause new automatic work", True),
-        ("/resume", "/resume", "Resume automatic work", False),
+        ("/resume", "/resume [id]",
+         "Resume automatic work, or one paused job by id", False),
         ("/status", "/status", "Agent status", True),
         ("/archives", "/archives [page|restore <id>|search <words>]",
          "View, search or restore archived conversations", True),
@@ -13734,6 +13798,10 @@ class Solus:
                                "your own messages still work.")
             return True
         if cmd == "/resume":
+            sid = _sched_id(text)
+            if sid is not None:
+                await self._resume_schedule(sid)
+                return True
             was = self.paused
             self.resume()
             await self._say("Back on." if was else "It was not paused.")
@@ -13847,19 +13915,22 @@ class Solus:
             await self._say(update_mod.summary(result))
             return True
         if cmd == "/schedules":
-            rows = self.store.schedules()
+            # every job, paused ones included: a job that stopped itself at
+            # the daily fire cap left the listing altogether, so chat had no
+            # way to see it, name it or put it back (12-16)
+            rows = self.store.schedules_all()
             if not rows:
                 await self._say("No schedules.")
             else:
                 lines = []
                 for r in rows:
-                    when = _owner_str(self.cfg, r["next_due"], "%a %H:%M")
                     if r["cron"]:
                         every = f"cron {r['cron']}"
                     else:
                         every = (f"every {_dur(r['every_seconds'])}"
                                  if r["every_seconds"] else "once")
-                    lines.append(f"#{r['id']} {every}, next {when}: "
+                    lines.append(f"#{r['id']} {every}, "
+                                 f"{_schedule_state(self.cfg, r)}: "
                                  f"{r['text'][:40]}")
                 # the id is the handle /runs and /unschedule take, so these
                 # spans are the one thing the id scrubber must not eat
