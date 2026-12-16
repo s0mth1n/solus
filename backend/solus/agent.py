@@ -7478,6 +7478,12 @@ class Solus:
         except OSError:
             return []
         room = max(1, limit - 1024)          # a margin for the envelope
+        if size <= limit:
+            # A FILE THAT FITS IS NOT SPLIT, WHOEVER ASKS (12-16). The call
+            # site guards this today, but room is the cap minus a margin, so
+            # a file exactly at the cap would come back as two parts from
+            # here - correct only for as long as every caller remembers.
+            return []
         n = (size + room - 1) // room
         if n < 2 or n > _SPLIT_MAX_PARTS:
             return []

@@ -138,3 +138,27 @@ def test_the_cap_is_asked_of_the_channel_not_assumed(tmp_path):
         srv.stop()
     assert "up to 16MB" in lines[0], lines[0]
     assert len(parts) == 2, (parts, lines)
+
+
+def test_a_file_that_fits_is_not_split_even_when_asked_directly(tmp_path):
+    """The call site guards this, and the helper has to hold it too: a part
+    is a little under the cap, so exactly-at-cap comes back as two parts from
+    here, and the next caller would ship a file that never needed splitting."""
+    cap = 4096
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    out = os.path.join(str(app.cfg.data_dir), "out")
+    os.makedirs(out, exist_ok=True)
+    split_dir = os.path.join(out, "split")
+    try:
+        at_cap = sparse(os.path.join(out, "at-cap.bin"), cap)
+        assert run(app._split_for_channel(at_cap, "at-cap.bin", cap)) == []
+        assert not os.path.isdir(split_dir), os.listdir(split_dir)
+        under = sparse(os.path.join(out, "under.bin"), cap - 1)
+        assert run(app._split_for_channel(under, "under.bin", cap)) == []
+        assert not os.path.isdir(split_dir), os.listdir(split_dir)
+        over = sparse(os.path.join(out, "over.bin"), cap + 1)
+        parts = run(app._split_for_channel(over, "over.bin", cap))
+    finally:
+        srv.stop()
+    assert len(parts) == 2, parts
+    assert all(os.path.getsize(p) <= cap for p, _ in parts), parts
