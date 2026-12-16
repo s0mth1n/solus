@@ -161,6 +161,7 @@ them.
 | [docs/QUICKSTART.md](docs/QUICKSTART.md) | the timed end-to-end run, and the failures a fresh box hits |
 | [docs/UPGRADE.md](docs/UPGRADE.md) | upgrading a running box, and rolling back |
 | [docs/DISK.md](docs/DISK.md) | the disk guard: what is growing, what can be reclaimed |
+| [docs/KEY-POOL.md](docs/KEY-POOL.md) | several keys per provider, rotation on a 429, the exhaustion line |
 | [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | every capability with the code that backs it |
 | [docs/DESIGN.md](docs/DESIGN.md) | the design, behaviour and parity notes |
 | [docs/HOSTING.md](docs/HOSTING.md) | hosting, backups and restore |

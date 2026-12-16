@@ -212,6 +212,9 @@ class Config:
     heartbeat_minutes: int = 0  # 0 = off; periodic self-review, speaks only if useful
     selfmon_minutes: int = 10  # 0 = off; watches the box's own health and
     # speaks only when the answer changes (no model call, no network)
+    key_setaside_after: int = 3  # a key that keeps being rate limited is
+    # set aside rather than retried forever (llm.py)
+    key_setaside_minutes: int = 30  # for this long, then it is tried again
     disk_warn_percent: int = 85  # the disk warning he sets: percent of the
     # filesystem in use before the box says anything (diskguard.py)
     budget_minutes: int = 360  # 0 = off; how often the stores are held to
@@ -571,6 +574,8 @@ def load(path: str) -> Config:
         selfmon_minutes=int(raw.get("selfmon_minutes", 10)),
         budget_minutes=int(raw.get("budget_minutes", 360)),
         disk_warn_percent=int(raw.get("disk_warn_percent", 85)),
+        key_setaside_after=int(raw.get("key_setaside_after", 3)),
+        key_setaside_minutes=int(raw.get("key_setaside_minutes", 30)),
         album_debounce=float(raw.get("album_debounce", 1.5)),
         loop_guard=bool(raw.get("loop_guard", False)),
         burst_debounce=float(raw.get("burst_debounce", 5.0)),
