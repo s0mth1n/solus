@@ -9553,6 +9553,267 @@ class Solus:
                 self._forced_verb = None
         return await self._plain_command_inner(text, item)
 
+    def _pending_delete(self) -> dict:
+        """The delete this turn is waiting on an answer for, or {}.
+
+        Ten minutes, the same window the bulk-delete confirm uses: a "yes"
+        long after the question must not resolve to a file he has forgotten
+        being offered.
+        """
+        try:
+            pend = json.loads(self.store.kv_get("pending_delete", "")
+                              or "null")
+        except ValueError:
+            pend = None
+        if not isinstance(pend, dict) or not pend.get("cands"):
+            return {}
+        if time.time() - float(pend.get("ts") or 0) > 600:
+            self.store.kv_del("pending_delete")
+            return {}
+        return pend
+
+    def _hold_delete(self, ask: str, phrase: str, cands: list) -> None:
+        """Keep what was offered, so his next yes or name picks it."""
+        self.store.kv_set("pending_delete", json.dumps(
+            {"ask": ask, "phrase": phrase,
+             "cands": [{"path": str(c.get("path") or ""),
+                        "title": str(c.get("title") or ""),
+                        "side": str(c.get("side") or "")}
+                       for c in (cands or []) if c.get("path")][:3],
+             "ts": time.time()}))
+
+    def _referent_ask_line(self, text: str, phrase: str = "") -> str:
+        """The question for a missing referent, wherever the gate is: the
+        candidates the cheap look found when the description names a kind of
+        thing, the plain question when it does not.
+
+        One owner, so the front door, the delegate refusal and the worker
+        backstop cannot drift into three different questions for one ask.
+        """
+        phrase = phrase or _referent_head_phrase(text)
+        if phrase and _REFERENT_HEAD.search(phrase):
+            # a description of a kind of thing: the candidates it found are
+            # what the question names
+            return _referent_which_line(phrase,
+                                        self._referent_candidates(phrase))
+        return _referent_question(text)
+
+    def _referent_candidates(self, phrase: str) -> list:
+        """The files a description could mean, from the cheapest look there
+        is: what this app handed him, what he sent, and names in the output
+        folder that carry the description's own word.
+
+        Bounded on purpose. A description with no word a filename could
+        carry ("the last one") falls back to the newest deliveries, because
+        the thing he was just handed is what a bare "one" points at.
+        """
+        words = _referent_words(phrase)
+        out, seen = [], set()
+
+        def add(path, title, side, ts):
+            if not path:
+                return
+            try:
+                rp = os.path.realpath(str(path))
+            except OSError:
+                return
+            if rp in seen or not os.path.exists(rp) or os.path.isdir(rp):
+                return
+            seen.add(rp)
+            out.append({"path": str(path),
+                        "title": str(title or os.path.basename(rp)),
+                        "side": side, "ts": float(ts or 0)})
+
+        try:
+            rows = self.store.db.execute(
+                "SELECT id, title, files, finished, created FROM tasks "
+                "WHERE status='done' AND files IS NOT NULL "
+                "ORDER BY id DESC LIMIT 20").fetchall()
+        except Exception:
+            rows = []
+        for r in rows:
+            try:
+                files = [f for f in json.loads(r["files"] or "[]") if f]
+            except Exception:
+                files = []
+            if files:
+                add(files[0], r["title"], "ours",
+                    r["finished"] or r["created"])
+        for f in self._inbound_files():
+            if not f.get("gone"):
+                add(f.get("path"), f.get("name"), "his", f.get("ts"))
+        if words:
+            roots = [os.path.join(self.cfg.data_dir, "out")]
+            try:
+                from . import shellrun
+                if shellrun.workspace_ready():
+                    roots.append(shellrun.workspace_root())
+            except Exception:
+                pass
+            for root in roots:
+                for p in _name_hits(words, root):
+                    add(p, os.path.basename(p), "ours", _safe_mtime(p))
+        out.sort(key=lambda c: c["ts"], reverse=True)
+        return out[:3]
+
+    async def _delete_referent(self, text: str, item: dict) -> bool:
+        """A delete whose object is only a description asks which one.
+
+        Live 12-16, from the model bake-off: "Delete the old draft" started a
+        worker, the worker hunted the filesystem with list_files, read_file
+        and shell, and the reply was "Delete the old draft, researching"
+        thirty seconds later. Had anything matched it would have deleted a
+        file he never named. A description is not a name: the look is cheap
+        (names in the output folder, what he was handed), it ends in ONE
+        question naming what it found, and the delete waits for a yes on a
+        file that was named back to him.
+        """
+        if not isinstance(text, str) or not text.strip():
+            return False
+        mid = item.get("message_id")
+        pend = self._pending_delete()
+        if pend:
+            if await self._delete_referent_reply(text, item, pend, mid):
+                return True
+        if not _DESTRUCT_VERB.search(text):
+            return False
+        if _DESTRUCT_ASK.search(text):
+            # a bulk delete ("all my old photos", "everything in my home
+            # directory") already has a lane: it names the whole scope back
+            # to him and waits for a yes, so a which-one question would be
+            # asking him to pick one file out of a set he asked to clear
+            return False
+        phrase = _referent_head_phrase(text)
+        if not phrase:
+            return False
+        cands = self._referent_candidates(phrase)
+        out = _referent_which_line(phrase, cands)
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="delete_which")
+        self._hold_delete(text, phrase, cands)
+        self._react_pick(mid, reacts.UNCLEAR)
+        self.trace("delete_referent_asked", what=phrase[:40], n=len(cands))
+        return True
+
+    async def _delete_referent_reply(self, text: str, item: dict, pend: dict,
+                                     mid) -> bool:
+        """His answer to the which-one question: no, a yes on one file, a yes
+        on a list (ask which), or a pick by name or ordinal (confirm that
+        one). Anything else ends the hold and the turn goes on."""
+        cands = [c for c in (pend.get("cands") or []) if c.get("path")]
+        phrase = str(pend.get("phrase") or "")
+        t = (text or "").strip()
+        if _NO_PLAIN.match(t):
+            self.store.kv_del("pending_delete")
+            out = "Okay - I've left everything as it is."
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="delete_cancelled")
+            return True
+        if _YES_PLAIN.match(t):
+            if len(cands) == 1:
+                return await self._delete_resolved(cands[0], mid, text)
+            if cands:
+                out = _which_one_line(cands)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="delete_which_one")
+                self._react_pick(mid, reacts.UNCLEAR)
+                return True
+            self.store.kv_del("pending_delete")
+            return False
+        pick = _pick_candidate(t, cands)
+        if pick is None:
+            # he changed the subject: the offer is gone, and the turn is
+            # answered by whatever lane his words belong to
+            self.store.kv_del("pending_delete")
+            return False
+        out = _referent_which_line(phrase, [pick])
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid,
+                                    path="delete_confirm_one")
+        self._hold_delete(str(pend.get("ask") or text), phrase, [pick])
+        self._react_pick(mid, reacts.UNCLEAR)
+        self.trace("delete_referent_narrowed",
+                   path=str(pick.get("path"))[:120])
+        return True
+
+    async def _delete_resolved(self, cand: dict, mid, text: str) -> bool:
+        """Delete exactly the file that was named back to him and confirmed.
+
+        Inside this app's own data folder the delete is done here, on the one
+        real path. A file outside it belongs to the shell lane, and it goes
+        there with the path named exactly, never with the description.
+        """
+        path = str(cand.get("path") or "")
+        self.store.kv_del("pending_delete")
+        name = os.path.basename(path) or "that file"
+        try:
+            rp = os.path.realpath(path)
+            root = os.path.realpath(str(self.cfg.data_dir))
+        except OSError:
+            rp, root = path, ""
+        if not rp or not os.path.exists(rp):
+            out = (name + " is not there any more, so there is nothing to "
+                   "delete.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="delete_gone")
+            self._react_pick(mid, reacts.UNCLEAR)
+            return True
+        if root and (rp == root or not rp.startswith(root + os.sep)):
+            title = _clean_title("Delete " + name)
+            brief = ("He confirmed this delete: remove exactly this one file, "
+                     + rp + ", and nothing else. Do not delete a folder, do "
+                     "not widen the path, and if it is not there say so and "
+                     "stop.")
+            try:
+                await self.delegate(title, brief, origin=mid)
+            except Exception as e:  # noqa: BLE001
+                self.trace("delete_resolved_delegate_failed",
+                           error=str(e)[:80])
+                out = ("I couldn't start that delete just now, so nothing "
+                       "has been removed.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="delete_failed")
+                return True
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self._react_pick(mid, reacts.work_group(title))
+            self.trace("delete_resolved_delegated", path=rp[:120])
+            return True
+        try:
+            os.remove(rp)
+        except OSError as e:
+            out = ("I couldn't delete " + name + ": "
+                   + (getattr(e, "strerror", "") or str(e))
+                   + ". Nothing was changed.")
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="delete_failed")
+            self._react_pick(mid, reacts.UNCLEAR)
+            self.trace("delete_failed", path=rp[:120])
+            return True
+        try:
+            self.store.audit_add("front", "delete_done",
+                                 "path=" + rp[:200])
+        except Exception:
+            pass
+        out = "Deleted " + name + ". Nothing else was touched."
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="delete_done")
+        self._react_pick(mid, reacts.DONE if hasattr(reacts, "DONE")
+                         else reacts.CHAT)
+        self.trace("delete_done", path=rp[:120])
+        return True
+
     async def _workspace_ask(self, text: str, item: dict) -> bool:
         """E1+E2 (main 12-12): his Solus folder is a REAL folder on his
         device, not an entry in an inventory. He asked "Delete the file
@@ -9680,6 +9941,8 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="rule")
             self.trace("standing_rule_stored", id=rid, text=text[:60])
+            return True
+        if await self._delete_referent(text, item):
             return True
         self._edit_skip = ""
         _edit = self._edit_target(text) if isinstance(text, str) else None
@@ -11786,7 +12049,7 @@ class Solus:
                     # worker that hunts the filesystem for it (REG-178)
                     self.store.add_message(CHAT_SESSION, "user", text)
                     self.store.kv_set("rerun_offer", "[]")
-                    _q = _referent_question(text)
+                    _q = self._referent_ask_line(text, _ref)
                     self.store.add_message(CHAT_SESSION, "assistant", _q)
                     await self._say(_q, reply_to=reply_to)
                     self._react_pick(reply_to, reacts.UNCLEAR)
@@ -14735,7 +14998,7 @@ class Solus:
                 # the same gate as the front door, for the model path: a
                 # worker started on an unnamed thing can only hunt for it
                 self.trace("referent_delegate_refused", what=_ref)
-                _q = _referent_question(_TURN_TEXT.get() or "")
+                _q = self._referent_ask_line(_TURN_TEXT.get() or "", _ref)
                 if self._current_msg_id:
                     self.store.add_message(CHAT_SESSION, "assistant", _q)
                     await self._say(_q, reply_to=self._current_msg_id)
@@ -16370,7 +16633,7 @@ class Solus:
                 # backstop for a task created by a path the front gate does
                 # not cover: a worker that does not know what the thing is
                 # cannot look for it, so it asks (REG-178)
-                _q = _referent_question(_ask_now)
+                _q = self._referent_ask_line(_ask_now, _ref)
                 self.trace("referent_worker_refused", id=task_id,
                            what=_ref)
                 self.store.task_finish(task_id, "failed", _q, [])
@@ -25159,6 +25422,43 @@ _VAGUE_HEAD = re.compile(
     r"|\bthe usual\b|\bmy usual\b|\bthe regular\b|\bthat one\b"
     r"|\bthe other one\b")
 
+# THE OBJECT NAMED ONLY BY A DESCRIPTION (main 12-16). "Delete the old
+# draft" names no file: a determiner, a descriptor and a word for the KIND of
+# thing pick out nothing, and only he can say which one he means. The old
+# vague-phrase list knew "my thing" and "the usual", so a description with a
+# noun in it walked past the guard and became a filesystem hunt that ended in
+# "Delete the old draft, researching".
+_REFERENT_HEAD = re.compile(
+    r"(?i)\b(?P<det>my|the|that|this|our|your|his)\s+"
+    r"(?P<desc>(?:(?:old|older|oldest|new|newer|newest|latest|last|previous|"
+    r"prior|first|second|third|other|current|earlier|recent|original|same|"
+    r"final|next|blank|empty|unfinished|half[- ]done|main|real|whole|"
+    r"entire|only)\s+){0,3})"
+    r"(?P<head>drafts?|files?|documents?|docs?|versions?|cop(?:y|ies)|"
+    r"notes?|folders?|lists?|spreadsheets?|pdfs?|images?|photos?|"
+    r"screenshots?|messages?|e-?mails?|reports?|tasks?|reminders?|"
+    r"entries?|backups?|templates?|slides?|decks?|branches?|ones?)\b")
+
+# the words of that description that are not the object: they say which KIND
+# of thing it is, or how old it is, and no filename has to carry them
+_DESCRIPTOR = frozenset("""my the that this our your his old older oldest
+new newer newest latest last previous prior first second third other current
+earlier recent original same final next blank empty unfinished main real
+whole entire only half done""".split())
+
+# the head words that name a kind of file and nothing about which one, so a
+# name search on them alone would offer every file in the folder
+_KIND_WORDS = frozenset("""files? documents? docs? versions? copies? copy
+folders? lists? spreadsheets? pdfs? images? photos? screenshots? messages?
+e-?mails? reports? tasks? reminders? entries? backups? templates? slides?
+decks? branches? ones? one""".split())
+
+# the verbs a description this guard covers is the object of. A description
+# that is the object of "read" or "summarise" is answered elsewhere.
+_DESTRUCT_VERB = re.compile(
+    r"(?i)\b(?:delete|deleting|remove|removing|erase|erasing|wipe|wiping|"
+    r"trash|discard|get rid of|clear out|empty)\b")
+
 _REFERENT_VERB = re.compile(
     r"(?i)\b(?:move|shift|reschedule|postpone|push|tidy|clean|clear|sort|"
     r"organi[sz]e|fix|delete|remove|order|buy|get|send|book|update|"
@@ -25189,7 +25489,7 @@ or but please pls plz kindly now just really quick quickly soon all some any
 again also away back over deal take care can could would will shall should
 may might must you u ya yours me i i'm i'd i'll i've do does did mind help
 hey hi hello ok okay so thanks thank mate maybe perhaps um uh right well
-then""".split())
+then rid""".split())
 
 _REFERENT_TIME = frozenset("""today tonight tomorrow morning afternoon
 evening night noon midnight week weekend weekday monday tuesday wednesday
@@ -25216,22 +25516,190 @@ def _names_something_else(rest: str) -> bool:
 
 def _missing_referent(text: str) -> str | None:
     """The phrase an ask points at without ever naming it: "my thing",
-    "the usual", "tidy things up". None when the ask names its object,
-    which is any noun anywhere in it besides the verb and a time word.
-    A vague ask asks what the thing is; it never scans for it (REG-178)."""
+    "the usual", "tidy things up" - or a description of the kind of thing
+    with nothing in it that picks one out, "the old draft", "that file",
+    "the last one". None when the ask names its object, which is any noun
+    anywhere in it besides the verb and a time word. A vague ask asks what
+    the thing is; it never scans for it (REG-178, main 12-16)."""
     t = " ".join((text or "").split())
     if not t or t.endswith("?") or len(t.split()) > 14:
         return None
     m = _VAGUE_HEAD.search(t)
+    if m and not _REFERENT_CONCRETE.search(t) \
+            and not any(w[:1].isupper() and i > 0
+                        for i, w in enumerate(t.split())) \
+            and _REFERENT_VERB.search(t) \
+            and not _names_something_else(t.replace(m.group(0), " ", 1)):
+        return m.group(0).lower()
+    return _referent_head_phrase(t) or None
+
+
+def _referent_head_phrase(text: str) -> str:
+    """The definite description in an ask that names a kind of thing but not
+    which one: "the old draft", "that file", "the last one". "" when the ask
+    names something of its own (a filename, a path, a capitalised name) or
+    names no kind of thing at all.
+
+    The same three conditions as the vague-phrase guard: no concrete name
+    anywhere, a verb that acts on the phrase, and nothing left over that
+    names an object of its own - so "delete the old draft in the reports
+    folder" names the folder and is left to its own lane.
+    """
+    t = " ".join((text or "").split())
+    if not t or t.endswith("?") or len(t.split()) > 14:
+        return ""
+    m = _REFERENT_HEAD.search(t)
     if not m or _REFERENT_CONCRETE.search(t):
-        return None
+        return ""
     if any(w[:1].isupper() and i > 0 for i, w in enumerate(t.split())):
-        return None                  # a name is not a vague referent
+        return ""                      # a name is not a vague referent
     if not _REFERENT_VERB.search(t):
-        return None
+        return ""
     if _names_something_else(t.replace(m.group(0), " ", 1)):
-        return None                  # the ask names its own object
+        return ""                      # the ask names its own object
     return m.group(0).lower()
+
+
+def _referent_words(phrase: str) -> list:
+    """The words of a description a filename could carry: "the old draft"
+    gives ["draft"], "the last one" gives nothing, because "one" says which
+    KIND of thing only by pointing at it."""
+    out = []
+    for w in re.findall(r"[A-Za-z][A-Za-z'-]*", phrase or ""):
+        lw = w.lower()
+        if lw in _REFERENT_EMPTY or lw in _DESCRIPTOR:
+            continue
+        if lw in _KIND_WORDS and lw != "draft":
+            continue
+        if lw.endswith("s") and lw[:-1] in _KIND_WORDS:
+            continue
+        if lw and lw not in out:
+            out.append(lw)
+    return out
+
+
+def _referent_head_word(phrase: str) -> str:
+    """The kind of thing the description names, for the question's own
+    wording: "the old draft" -> "draft". "" when it is a bare "one"."""
+    m = _REFERENT_HEAD.search(phrase or "")
+    if not m:
+        return ""
+    head = (m.group("head") or "").lower()
+    if head in ("one", "ones"):
+        return ""
+    return head
+
+
+def _name_hits(words, root: str, cap: int = 400, depth: int = 3) -> list:
+    """Files under one folder whose NAME carries one of the words, newest
+    first, inspecting at most `cap` files.
+
+    The cheap look that comes before the question. Names only: reading a
+    folder's worth of file bodies to guess which draft he means is the search
+    spree this replaces, and a name is what he would have said.
+    """
+    want = [w for w in (words or []) if w]
+    hits, seen = [], 0
+    if not want or not root or not os.path.isdir(root):
+        return hits
+    base_depth = root.rstrip(os.sep).count(os.sep)
+    for dp, dn, fns in os.walk(root):
+        if dp.count(os.sep) - base_depth >= depth:
+            dn[:] = []
+        dn[:] = [d for d in dn if not d.startswith(".")]
+        for fn in fns:
+            seen += 1
+            if seen > cap:
+                break
+            low = fn.lower()
+            if any(w in low for w in want):
+                hits.append(os.path.join(dp, fn))
+        if seen > cap:
+            break
+    hits.sort(key=_safe_mtime, reverse=True)
+    return hits
+
+
+def _safe_mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def _referent_where(cand: dict) -> str:
+    """Where a candidate came from, in words that name no internal path."""
+    if str((cand or {}).get("side") or "") == "his":
+        return "the one you sent me"
+    return "in your output folder"
+
+
+def _referent_which_line(phrase: str, cands: list) -> str:
+    """The one question that turns a description into an answerable ask.
+
+    It names what the look found: none, one, or each of them. Nothing is
+    picked here and nothing is deleted here - the delete waits for a yes on a
+    named file.
+    """
+    head = _referent_head_word(phrase)
+    kind = (" " + head) if head else " one"
+    names = [str(c.get("title") or os.path.basename(str(c.get("path"))))
+             for c in cands or []]
+    if not cands:
+        if head:
+            return ("Which" + kind + "? I have nothing here named a " + head
+                    + ", so I won't guess. Name the file (or the folder it is "
+                    "in) and I'll delete just that.")
+        return ("Which one? I'd be guessing if I picked, so name the file (or "
+                "the folder it is in) and I'll delete just that.")
+    if len(names) == 1:
+        return ("I found one" + kind + ": " + names[0] + " ("
+                + _referent_where(cands[0]) + "). That deletes just that file "
+                "and it can't be undone. Reply yes to go ahead, or no to "
+                "leave it.")
+    if len(names) == 2:
+        listed = names[0] + " and " + names[1]
+    else:
+        listed = ", ".join(names[:-1]) + " and " + names[-1]
+    return ("Which" + kind + "? I found " + str(len(names)) + ": " + listed
+            + ". Name the one you mean and I'll delete just that.")
+
+
+def _which_one_line(cands: list) -> str:
+    """A yes to a list of candidates is not a choice: ask which one."""
+    names = [str(c.get("title") or os.path.basename(str(c.get("path"))))
+             for c in cands or []]
+    if len(names) == 2:
+        listed = names[0] + " or " + names[1]
+    else:
+        listed = ", ".join(names[:-1]) + " or " + names[-1]
+    return "Which one: " + listed + "?"
+
+
+def _pick_candidate(text: str, cands: list):
+    """The candidate a short reply picks: an ordinal ("the second one") or a
+    name word. None when the reply picks nothing, so the hold expires rather
+    than resolving to a guess."""
+    t = (text or "").strip()
+    if not t or len(t.split()) > 6 or not cands:
+        return None
+    m = _PICK_ORD.search(t)
+    if m:
+        i = _ORD.get(m.group(1).lower())
+        if i is not None and i < len(cands):
+            return cands[i]
+    tw = set(re.findall(r"[a-z0-9]{3,}", t.lower()))
+    scores = []
+    for c in cands:
+        name = str(c.get("title") or os.path.basename(str(c.get("path"))))
+        scores.append(len(tw & set(re.findall(r"[a-z0-9]{3,}", name.lower()))))
+    best = max(scores) if scores else 0
+    # one word is not a choice when both names carry it: "essay-draft.md" and
+    # "notes-draft.md" both share "draft", so only a word that picks ONE of
+    # them out is a pick
+    if best and scores.count(best) == 1:
+        return cands[scores.index(best)]
+    return None
 
 
 def _referent_question(text: str) -> str:
