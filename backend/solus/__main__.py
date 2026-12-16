@@ -102,7 +102,21 @@ def check(cfg_path: str) -> int:
 async def amain() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     cfg_path = args[0] if args else "config.yaml"
-    cfg = config_mod.load(cfg_path)
+    setup_mode = False
+    if not os.path.exists(cfg_path):
+        # a fresh box: boot into setup with what can be inferred, and let
+        # the chat ask the rest (solus/firstrun.py). No hand-edited config.
+        cfg = config_mod.Config(
+            telegram_token_env="SOLUS_TG_TOKEN", allowed_users=[],
+            providers=[], data_dir=os.path.abspath("data"), app_api=True,
+            deployment="a VPS (set up from chat)")
+        cfg.timezone = "Asia/Calcutta"
+        cfg._loaded_from = os.path.abspath(cfg_path)
+        setup_mode = True
+        print("[setup] no config at " + cfg_path + ": starting in first-run "
+              "setup", flush=True)
+    else:
+        cfg = config_mod.load(cfg_path)
 
     if cfg.telegram_on and not cfg.telegram_token:
         raise SystemExit(f"missing env {cfg.telegram_token_env} (Telegram bot token)")
@@ -162,6 +176,8 @@ async def amain() -> None:
         from .telegram import NullTG
         tg = NullTG()
     app = Solus(cfg, store, llm, tg)
+    if setup_mode:
+        app._setup_mode = True
     await tg.setup()
     print("solus up", flush=True)
 

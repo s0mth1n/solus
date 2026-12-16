@@ -905,6 +905,17 @@ class Solus:
             self.trace("pdf_renderer_check_failed", err=type(e).__name__)
         await self._boot_recovery()
         self._validate_skills()
+        # a fresh box says so, and asks the first question, without waiting
+        # for him to guess (solus/firstrun.py)
+        try:
+            from . import firstrun as _firstrun
+            if _firstrun.active(self):
+                greet = _firstrun.opening(self)
+                if greet:
+                    self.store.add_message(CHAT_SESSION, "assistant", greet)
+                    await self._say(greet)
+        except Exception as e:      # noqa: BLE001
+            self.trace("firstrun_open_failed", err=type(e).__name__)
         # the doctor runs at boot too, in the background: it must never
         # delay the first turn, and a failure is worth a line in the trace
         # (and one message when it is new) rather than a silent pass
@@ -9447,8 +9458,30 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
-        self.trace("inbound", text=t[:60], cb=bool(item.get("callback_id")),
+        try:
+            from . import firstrun as _firstrun_chk
+            _in_setup = _firstrun_chk.active(self)
+        except Exception:      # noqa: BLE001
+            _in_setup = False
+        # during setup the text may BE a key: the trace never carries it
+        self.trace("inbound", text=("[setup]" if _in_setup else t[:60]),
+                   cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"))
+        # first run: the box is not set up yet, so every message is an
+        # answer to the next setup question (solus/firstrun.py)
+        if t and not item.get("callback_id"):
+            try:
+                from . import firstrun as _firstrun
+                if _firstrun.active(self):
+                    reply = _firstrun.turn(self, t)
+                    self.trace("firstrun_turn", step=_firstrun.question(
+                        _firstrun.load(self.cfg.data_dir))[:40])
+                    self.store.add_message(CHAT_SESSION, "user", t)
+                    self.store.add_message(CHAT_SESSION, "assistant", reply)
+                    await self._say(reply, reply_to=item.get("message_id"))
+                    return
+            except Exception as e:      # noqa: BLE001
+                self.trace("firstrun_failed", err=type(e).__name__)
         # every provider down: answer what local state can answer, and say
         # plainly what needs a model (solus/offline.py). Commands are left
         # alone - /status and /schedules never needed a model.
