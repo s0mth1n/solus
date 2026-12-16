@@ -93,9 +93,22 @@ _TWO_LABEL_SUFFIXES = frozenset({
 
 
 def site_key(host: str) -> str:
-    """The registrable part of a host: example.com from www.example.com,
-    example.co.in from shop.example.co.in. Empty when the host names no
-    registrable domain (an IP literal, a bare word)."""
+    """The site a host belongs to, and therefore which jar it gets.
+
+    A two-label public suffix we know (.co.in, .co.uk) makes the site the
+    suffix plus one label: shop.example.co.in and example.co.in are one site,
+    other.co.in is another. Every other host is its own site, with only the
+    www label dropped: www.example.com is example.com, and
+    shop.example.ke is not other.example.ke.
+
+    The inversion matters. An earlier version took the last two labels for
+    any suffix it did not recognise, so two unrelated customers under an
+    unlisted suffix - shop.example.co.ke and blog.other.co.ke - both keyed to
+    co.ke and shared one cookie jar. Keying the whole host makes an unknown
+    suffix give every host its own jar: more isolation, never less. The list
+    is an optimisation for the suffixes we know, not a boundary that has to
+    stay complete to hold. Empty for a host with no site to key on (an IP
+    literal, a bare word)."""
     h = (host or "").strip().lower().rstrip(".")
     if not h or ":" in h:            # an IPv6 literal has no registrable part
         return ""
@@ -104,8 +117,11 @@ def site_key(host: str) -> str:
         return ""
     if all(c.isdigit() for c in labels[-1]):   # an IPv4 literal
         return ""
-    take = 3 if ".".join(labels[-2:]) in _TWO_LABEL_SUFFIXES else 2
-    return ".".join(labels[-take:])
+    if ".".join(labels[-2:]) in _TWO_LABEL_SUFFIXES:
+        return ".".join(labels[-3:]) if len(labels) >= 3 else h
+    if labels[0] == "www" and len(labels) > 2:
+        labels = labels[1:]
+    return ".".join(labels)
 
 
 def site_profile_dir(profile_root: str, url: str) -> str:

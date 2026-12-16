@@ -18,8 +18,8 @@ ROOT = "/data/browser_profiles"
 
 
 def test_two_sites_get_different_jars():
-    a = B.site_profile_dir(ROOT, "https://shop.example.com/cart")
-    b = B.site_profile_dir(ROOT, "https://bank.example.org/login")
+    a = B.site_profile_dir(ROOT, "https://example.com/cart")
+    b = B.site_profile_dir(ROOT, "https://example.org/login")
     assert a != b
     assert a == os.path.join(ROOT, "example.com")
     assert b == os.path.join(ROOT, "example.org")
@@ -63,10 +63,10 @@ def test_switching_site_relaunches_with_the_new_jar():
         assert closed == []           # nothing running: nothing to close
         assert b.profile_dir == os.path.join(ROOT, "example.com")
         b._proc = object()            # a browser is now up on example.com
-        await b.use_site("https://bank.example.org/")
+        await b.use_site("https://example.org/")
         assert closed == [1]          # switch: the old jar is shut down
         assert b.profile_dir == os.path.join(ROOT, "example.org")
-        await b.use_site("https://bank.example.org/account")
+        await b.use_site("https://example.org/account")
         assert closed == [1]          # same site: left alone
     asyncio.run(go())
 
@@ -107,14 +107,14 @@ def test_the_tool_path_applies_the_switch_through_autobrowser():
         cdp.goto = fake_goto
         auto = B.AutoBrowser(_AppStub(), cdp, mode="cdp")
 
-        await B.run("browser_open", {"url": "https://shop.example.com/cart"},
+        await B.run("browser_open", {"url": "https://example.com/cart"},
                     auto, "/tmp")
         assert cdp.profile_dir == os.path.join(ROOT, "example.com")
-        await B.run("browser_open", {"url": "https://bank.example.org/"},
+        await B.run("browser_open", {"url": "https://example.org/"},
                     auto, "/tmp")
         assert cdp.profile_dir == os.path.join(ROOT, "example.org")
-        assert opened == ["https://shop.example.com/cart",
-                          "https://bank.example.org/"]
+        assert opened == ["https://example.com/cart",
+                          "https://example.org/"]
     asyncio.run(go())
 
 
@@ -153,3 +153,41 @@ def test_register_wires_both_a_root_and_a_default_dir(tmp_path):
     cdp = app.browser.cdp
     assert cdp._profile_root == os.path.join(str(tmp_path), "browser_profiles")
     assert cdp.profile_dir == os.path.join(str(tmp_path), "browser_profile")
+
+def test_a_known_suffix_still_groups_one_site():
+    apex = B.site_profile_dir(ROOT, "https://example.co.in/")
+    shop = B.site_profile_dir(ROOT, "https://shop.example.co.in/cart")
+    other = B.site_profile_dir(ROOT, "https://other.co.in/")
+    assert apex == shop == os.path.join(ROOT, "example.co.in")
+    assert other == os.path.join(ROOT, "other.co.in")
+
+
+def test_an_unknown_suffix_splits_per_host():
+    # co.ke is a real public suffix the list does not carry. Taking the last
+    # two labels put both customers in one jar keyed "co.ke"; keying the whole
+    # host means an unlisted suffix costs a split, never a shared jar.
+    a = B.site_profile_dir(ROOT, "https://shop.example.co.ke/")
+    b = B.site_profile_dir(ROOT, "https://blog.other.co.ke/")
+    assert a != b
+    assert a == os.path.join(ROOT, "shop.example.co.ke")
+    assert b == os.path.join(ROOT, "blog.other.co.ke")
+    # and www still folds into its own site
+    assert B.site_profile_dir(ROOT, "https://www.example.co.ke/") == \
+        B.site_profile_dir(ROOT, "https://example.co.ke/")
+
+
+def test_a_subdomain_of_a_common_tld_gets_its_own_jar():
+    # the cost of the inversion, pinned so it is a decision and not a
+    # surprise: .com is a one-label suffix we treat as unknown, so
+    # shop.example.com is its own site. Grouping it would need the real
+    # public suffix list, not a longer guess.
+    apex = B.site_profile_dir(ROOT, "https://example.com/")
+    shop = B.site_profile_dir(ROOT, "https://shop.example.com/")
+    assert apex == os.path.join(ROOT, "example.com")
+    assert shop == os.path.join(ROOT, "shop.example.com")
+
+
+def test_an_ip_literal_or_bare_host_has_no_site():
+    assert B.site_profile_dir(ROOT, "http://127.0.0.1:8080/x") == ""
+    assert B.site_profile_dir(ROOT, "http://[::1]:8080/x") == ""
+    assert B.site_profile_dir(ROOT, "http://localhost/x") == ""
