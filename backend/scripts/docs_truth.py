@@ -186,8 +186,21 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
             _resolve(path)
             out["detail"] = path
             return out
-        if lit not in _read(path):
+        body = _read(path)
+        if lit not in body:
             raise Fail(f"{path} no longer contains {lit!r}")
+        # A LITERAL MUST BE UNIQUE IN ITS FILE (gate 3, 12-17): "the file
+        # contains that text" was satisfied by a literal that appears seven
+        # times, so a claim could be backed by a line that has nothing to do
+        # with the row. The audit's prover already refuses this; the checker
+        # that reads every marker did not, and it is the one that runs over
+        # the whole board.
+        hits = body.count(lit)
+        if hits != 1:
+            first = body[:body.index(lit)].count("\n") + 1
+            raise Fail(f"{path} contains {lit!r} {hits} times (first at line "
+                       f"{first}), so it cannot back a claim: a literal must "
+                       f"appear exactly once")
         out["detail"] = f"{path} has {lit[:40]}"
     if "test" in kinds:
         path, _, fn = kinds["test"].partition("::")
