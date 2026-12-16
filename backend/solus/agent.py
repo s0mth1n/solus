@@ -12909,8 +12909,14 @@ class Solus:
         if not new_id:
             return line
         new_key = _subj_key(subject)
+        # A BARE "no," IN FRONT IS A CORRECTION (12-16): the cue list needs
+        # "no wait" or "actually", so "no, my flight is to Delhi" carried no
+        # cue at all and the row it corrects stayed live beside it. Only at
+        # the start of the sentence, and only here, where the message has
+        # already been read as a day statement.
         cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
-                   or _MOVE_DAY.search(q) or _CORR_TAIL.search(q))
+                   or _MOVE_DAY.search(q) or _CORR_TAIL.search(q)
+                   or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", q))
         rows = self.store.db.execute(
             "SELECT id, text FROM memory WHERE superseded_by IS NULL"
             " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
@@ -12932,12 +12938,24 @@ class Solus:
                 # opens it (main 12-16)
                 short = bool(cue) and old_key != new_key and \
                     (_new_w < _old_w or _old_w < _new_w)
+                # THE SAME THING WITH A DIFFERENT QUALIFIER (12-16): "my
+                # flight is to Goa" then "no, my flight is to Delhi" are keys
+                # "flight goa" and "flight delhi" - neither equal nor a
+                # subset - so the correction path never opened and both rows
+                # stayed live. Same first word and at least two words in both
+                # is the same thing with a changed qualifier, and only a cue
+                # opens it: his sister's flight keys to "sister's flight
+                # delhi" and stays its own row.
+                _cue_same = (bool(cue) and not same and not short
+                             and len(new_key.split()) >= 2
+                             and len(old_key.split()) >= 2
+                             and new_key.split()[0] == old_key.split()[0])
             else:
                 words = set(re.findall(r"[a-z0-9]+", low))
                 same = bool(new_key) and all(
                     w in words for w in new_key.split())
                 short = False
-            if not (same or short):
+            if not (same or short or _cue_same):
                 continue
             if _DAY_ANY.search(low) or _DATE_ANY.search(low):
                 if same and cue and not self._day_note:
@@ -12951,7 +12969,7 @@ class Solus:
                         self._day_note = (
                             f" I had {_old.group(1).title()} {_old.group(2)}, "
                             f"now {day.title()} {when}.")
-                if short and not self._day_note:
+                if (short or _cue_same) and not self._day_note:
                     # he named a different subject: say which row went,
                     # or a silent deletion looks like nothing happened
                     _dropped = body.strip().rstrip(" .")
@@ -12960,6 +12978,11 @@ class Solus:
                         f"{day.title()} one.")
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
+        if cue and not self._day_note:
+            # WHICH OF THE TWO IT USED (12-16): a cue with nothing behind it
+            # is a new row, and saying so is what stops "Noted" reading like
+            # a correction he will not find.
+            self._day_note = " Nothing replaced - that is a new row."
         self.trace("day_fact", text=line[:60])
         return line
 
