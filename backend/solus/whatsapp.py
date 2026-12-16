@@ -244,6 +244,11 @@ class WhatsApp:
         self.chat_id = None           # the agent reads it; WA has no chat id
         self.thread_id = None
         self.bot_username = ""
+        # what we last sent under each outbound id: WhatsApp has no edit, so
+        # a rule that edits a line (a milestone closing, a card resolving)
+        # sends the corrected line when the words actually changed
+        self._out: dict = {}
+        self._out_seq = 0
         if store is not None:
             try:
                 self._seq = int(store.kv_get("wa_seq", "0") or 0)
@@ -259,18 +264,24 @@ class WhatsApp:
     def allowed(self) -> set:
         return set(self.creds.allowed)
 
+    ID_BASE = 2_000_000_000      # above any Telegram id, so the two never
+    #                              compare as the same message
+
     def message_id_for(self, wamid: str) -> int:
-        """A stable int per wamid. The front door keys its dedupe, its
-        reactions and its pending writes on ints (Telegram's ids), and Meta
-        retries a webhook for days, so the same wamid must map to the same
-        id across restarts."""
+        """A stable int per wamid. The front door keys its pending writes,
+        its reactions and its "which ask is this" checks on ints (Telegram's
+        ids), and Meta retries a webhook for days, so the same wamid must map
+        to the same id across restarts. Ids live in their own range: a
+        WhatsApp message must never look like the Telegram message with the
+        same number, and it must never enter Telegram's dedupe table (whose
+        prune would delete Telegram's rows behind it)."""
         if not wamid:
-            self._seq += 1
+            self._seq = max(self._seq, self.ID_BASE) + 1
             return self._seq
         got = self._seen.get(wamid)
         if got:
             return int(got)
-        self._seq += 1
+        self._seq = max(self._seq, self.ID_BASE) + 1
         self._seen[wamid] = self._seq
         if len(self._seen) > SEEN_MAX:
             for k in list(self._seen)[:len(self._seen) - SEEN_MAX]:
@@ -340,9 +351,10 @@ class WhatsApp:
         (the same keys the Telegram poller sets)."""
         kind = str(msg.get("type") or "")
         wamid = str(msg.get("id") or "")
+        fresh = bool(wamid) and wamid not in self._seen
         item = {"text": "", "message_id": self.message_id_for(wamid),
                 "source": "whatsapp", "wa_id": number,
-                "wa_message_id": wamid}
+                "wa_message_id": wamid, "_fresh": fresh or not wamid}
         if kind == "text":
             item["text"] = str((msg.get("text") or {}).get("body")
                                or "").strip()
@@ -397,14 +409,9 @@ class WhatsApp:
         token = CHANNEL.set("whatsapp")
         to_token = WA_TO.set(item.get("wa_id") or "")
         try:
-            if self.store is not None:
-                try:
-                    if not self.store.claim_message(item["message_id"]):
-                        print("[whatsapp] duplicate delivery dropped",
-                              flush=True)
-                        return
-                except Exception:  # noqa: BLE001 - dedupe is best effort
-                    pass
+            if not item.pop("_fresh", True):
+                print("[whatsapp] duplicate delivery dropped", flush=True)
+                return
             await self.on_message(item)
         except Exception as e:         # noqa: BLE001 - one turn never kills
             print(f"[whatsapp] turn failed: {type(e).__name__}: "
@@ -623,7 +630,9 @@ class WhatsApp:
             }))
             if last is None:
                 return None
-        return 1 if last is not None else None
+        if last is None:
+            return None
+        return self._remember(text)
 
     async def _send_buttons(self, text: str, buttons) -> int | None:
         """Approval cards. Cloud API takes three buttons with short titles;
@@ -654,7 +663,17 @@ class WhatsApp:
             },
         }
         got = await self._retry("send", lambda: self._post(payload))
-        return 1 if got is not None else None
+        return self._remember(text) if got is not None else None
+
+    def _remember(self, text: str) -> int:
+        """The id of a message we sent, with its words: an edit on this
+        channel is a second message, and only when the words changed."""
+        self._out_seq += 1
+        self._out[self._out_seq] = str(text or "")
+        if len(self._out) > 200:
+            for k in list(self._out)[:len(self._out) - 200]:
+                self._out.pop(k, None)
+        return self._out_seq
 
     async def _upload(self, data: bytes, mime: str, name: str) -> str | None:
         url = f"{self._base()}/{self.creds.phone_number_id}/media"
@@ -682,7 +701,7 @@ class WhatsApp:
         if name and kind == "document":
             body[kind]["filename"] = name
         got = await self._retry("send", lambda: self._post(body))
-        return 1 if got is not None else None
+        return self._remember(caption or name) if got is not None else None
 
     async def send_document(self, path: str, caption: str = "") -> None:
         try:
@@ -768,8 +787,20 @@ class WhatsApp:
         return None
 
     async def edit_message(self, message_id, text: str,
-                           verbatim: bool = False) -> None:
-        return None
+                           verbatim: bool = False) -> int | None:
+        """The same rule the other door follows, in the shape this channel
+        has: a milestone line that closes, or a card that resolves, is
+        rewritten for him. Cloud API has no edit, so the corrected line is
+        sent when its words actually changed - never a duplicate of what he
+        already has."""
+        text = str(text or "").strip()
+        if not text:
+            return None
+        if self._out.get(message_id) == text:
+            return None                  # already says this: nothing to send
+        if verbatim:
+            return await self._send_text(text)
+        return await self.send(text)
 
     async def setup(self) -> None:
         return None
@@ -781,17 +812,31 @@ class ChannelTG:
     keeps going where it went before. Same wrapper idea as mirror.MirrorTG,
     which does this for the app's stream."""
 
-    def __init__(self, real, wa: WhatsApp, default: str = "telegram"):
+    def __init__(self, real, wa: WhatsApp, default: str = "telegram",
+                 default_of=None):
         self._real = real
         self._wa = wa
         self._default = default if default in ("telegram", "whatsapp") \
             else "telegram"
+        # where he is right now, asked at send time: one conversation, two
+        # doors, and a worker result goes to the door he last came through
+        self._default_of = default_of
 
     def __getattr__(self, name):
         return getattr(self._real, name)
 
+    def channel_now(self) -> str:
+        if self._default_of is not None:
+            try:
+                got = str(self._default_of() or "")
+                if got in ("telegram", "whatsapp"):
+                    return got
+            except Exception:      # noqa: BLE001 - a guess beats no reply
+                pass
+        return self._default
+
     def _wa_turn(self) -> bool:
-        return (CHANNEL.get() or self._default) == "whatsapp"
+        return (CHANNEL.get() or self.channel_now()) == "whatsapp"
 
     async def send(self, text, reply_to=None, buttons=None):
         if self._wa_turn():
@@ -846,7 +891,9 @@ class ChannelTG:
 
     async def edit_message(self, message_id, text, verbatim=False):
         if self._wa_turn():
-            return None               # nothing to edit: the reply is its own
+            # this channel cannot rewrite a message: the corrected line goes
+            # out as its own message, once, only if the words changed
+            return await self._wa.edit_message(message_id, text, verbatim)
         return await self._real.edit_message(message_id, text, verbatim)
 
     async def file_bytes(self, file_id):
