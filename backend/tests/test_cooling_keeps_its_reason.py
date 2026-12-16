@@ -122,11 +122,58 @@ def test_a_disabled_entry_the_worker_prefers_is_not_reported_as_disabled(
     admitted when it is the worker's preference, so "disabled" is not the gate
     that stopped it - the missing key is (main 12-16)."""
     from solus.llm import WORKER_PREF
+    import os
 
     llm = _llm(tmp_path, enabled=False)
+    # NO KEY, and the fixture has to say so: with K1 set the entry is admitted
+    # and the map comes back empty, so the "?" fallback satisfies a != "disabled"
+    # assertion without the gate ever being named. Absent, the gate is the key.
+    had = os.environ.pop("K1", None)
     tok = WORKER_PREF.set("p1")
     try:
         reasons = llm._blocked_reasons()
     finally:
         WORKER_PREF.reset(tok)
-    assert reasons.get("p1") != "disabled", reasons
+        if had is not None:
+            os.environ["K1"] = had
+    assert reasons.get("p1") == "no key", reasons
+
+
+def test_the_vision_filter_hands_its_dropped_names_to_the_line(tmp_path):
+    """The vision door is the filter, and the map only knows what it is told.
+
+    _blocked_reasons stopped asking _sees_images itself, so the names the
+    candidacy filter dropped arrive as an argument. Nothing pinned that the
+    argument is still passed: deleting blind=_blind left all the other tests
+    green, because a blind entry with a key has no other reason and simply
+    falls out of the map - the line then says the pool is blocked and cannot
+    say that the photo is why. This drives a real vision call with one blind
+    entry and one parked entry and asserts the exact map the line carries.
+    """
+    import os
+
+    os.environ["K1"] = "test"
+    os.environ["K2"] = "test"
+    # p1 claims image input and the probe proved it blind, which is the case
+    # the filter exists for: a gateway that drops the picture and answers 200.
+    # p2 claims eyes too, so the setup still has a vision entry - otherwise the
+    # call raises NoVisionProvider before the line is built at all, and this
+    # would be measuring a different branch.
+    blind = Provider(name="p1", base_url="http://127.0.0.1:9", api_key_env="K1",
+                     model="m1", vision=True)
+    parked = Provider(name="p2", base_url="http://127.0.0.1:9",
+                      api_key_env="K2", model="m2", vision=True)
+    llm = LLM(make_cfg(tmp_path, [blind, parked]))
+    llm.__dict__["_eyes"] = {"p1": False}
+    llm.__dict__.setdefault("_parked", {})["p2"] = "bad API key"
+    seen = []
+    llm.on_event = lambda name, **kw: seen.append((name, kw))
+    with pytest.raises(Exception):
+        run(asyncio.wait_for(
+            llm._chat([{"role": "user", "content": "what colour is this"}],
+                      needs_vision=True), timeout=20))
+    cooling = [kw for name, kw in seen if name == "all_providers_cooling"]
+    assert cooling, [n for n, _ in seen]
+    reasons = cooling[0]["reasons"]
+    assert reasons == {"p1": "cannot read images",
+                       "p2": "parked: bad API key"}, reasons
