@@ -1,9 +1,18 @@
-"""Tiny 5-field cron matcher (minute hour day-of-month month day-of-week).
+"""Cron for schedules: croniter when the box has it, a small matcher when not.
 
-Supports * , */n , a , a-b and comma lists. Day-of-week is 0-6 with
-Sunday=0 (7 is also Sunday). When both day-of-month and day-of-week are
-restricted, a day matches when either does (the standard cron rule).
-No external deps, so it runs fine under Termux.
+A cron parser is a solved problem, so this module does not try to solve it
+again: with croniter installed (requirements.txt) every expression croniter
+understands is understood here too, including the aliases (@daily, @hourly)
+and the forms the small matcher refuses (last day of the month, the second
+Monday, the nearest weekday). croniter also handles daylight saving, which
+the small matcher does not.
+
+The small matcher stays as the fallback for a box that cannot install it
+(Termux, an offline install): * , */n , a , a-b and comma lists, day-of-week
+0-6 with Sunday=0 and 7 also Sunday, and the standard "either day field"
+rule. Both are driven through the same two functions, so a caller never
+knows which one answered, and the fallback is what the tests pin when they
+take croniter away.
 """
 
 from __future__ import annotations
@@ -25,6 +34,11 @@ def _field(spec: str, lo: int, hi: int, names: dict | None = None) -> set:
         if names:
             v = names.get(x[:3].lower())     # MON-FRI, JAN-DEC, any case
             if v is not None:
+                # the name has to be the whole token: reading "MON#2" as
+                # plain Monday turned "the second Monday" into every Monday
+                # and fired a reminder once a week (12-16)
+                if x[3:].strip().lower() not in ("", "s"):
+                    raise ValueError(f"cannot read {x!r} as a day or month")
                 return v
         return int(x)
     out: set = set()
@@ -60,12 +74,54 @@ def parse_cron(expr: str) -> tuple:
     return mins, hrs, dom, mon, dow
 
 
+def _croniter():
+    """croniter, or None on a box that does not have it."""
+    try:
+        from croniter import croniter
+    except Exception:      # noqa: BLE001 - an absent dep is the fallback
+        return None
+    return croniter
+
+
+def _zone(tz):
+    """A tzinfo for a zone name, or the process local zone. croniter needs a
+    real zone: handed a naive datetime it answers in UTC, which put a
+    "7:30" reminder five and a half hours out on this box."""
+    if tz:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            return tz if isinstance(tz, ZoneInfo) else ZoneInfo(str(tz))
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
+            pass
+    return datetime.now().astimezone().tzinfo
+
+
+def parse_cron_checked(expr: str) -> bool:
+    """True when the expression is one this box can schedule. Uses croniter
+    when it is there, so the aliases and the extended forms are accepted
+    rather than refused as unreadable."""
+    c = _croniter()
+    if c is not None:
+        return bool(c.is_valid(str(expr or "").strip()))
+    try:
+        parse_cron(expr)
+        return True
+    except (ValueError, KeyError, IndexError):
+        return False
+
+
 def cron_next(expr: str, after: float | None = None, tz=None) -> float:
     """Epoch of the next fire strictly after `after` (default now), in the
     given timezone (a zoneinfo name or ZoneInfo; default: process local).
     The walk skips by month, day and hour, so far dates (a Feb 29 job
     years away) resolve without a minute-by-minute scan; it gives up ten
     years out."""
+    base0 = after if after is not None else time.time()
+    c = _croniter()
+    if c is not None:
+        zone = _zone(tz)
+        start = datetime.fromtimestamp(base0, tz=zone)
+        return float(c(str(expr or "").strip(), start).get_next(float))
     mins, hrs, dom, mon, dow = parse_cron(expr)
     zone = None
     if tz:

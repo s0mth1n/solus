@@ -21711,7 +21711,7 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     app has one clock (main 12-15, the same defect as 12-10 below - a
     faked clock reached _local_now and not this)."""
     _now = time.time() if now is None else now
-    from .cron import cron_next, parse_cron
+    from .cron import cron_next, parse_cron_checked
     w = when.strip().lower()
     def _mk(days, hh, mm):
         """Epoch of hh:mm, `days` calendar days from today, in HIS zone
@@ -21758,13 +21758,15 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         if hm:
             expr = f"{hm[1]} {hm[0]} * * *"
             return None, cron_next(expr, tz=tz), expr
-    # a raw 5-field cron expression passes straight through
-    if len(w.split()) == 5:
-        try:
-            parse_cron(w)
-            return None, cron_next(w, tz=tz), w
-        except ValueError:
-            pass
+    # a raw cron expression passes straight through: five fields, or one of
+    # the aliases (@daily, @hourly), which the box accepts when croniter is
+    # installed. What counts as valid is croniter's answer, not ours.
+    if len(w.split()) == 5 or (len(w.split()) == 1 and w.startswith("@")):
+        if parse_cron_checked(w):
+            try:
+                return None, cron_next(w, tz=tz), w
+            except (ValueError, KeyError):
+                pass
     m = re.match(r"in\s+(\d+)\s*(minute|min|hour|day)s?", w)
     if m:
         n = int(m.group(1))

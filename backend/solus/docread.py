@@ -76,8 +76,11 @@ def _xlsx_text(path: str) -> str:
                     if t == "s" and text.isdigit() \
                             and int(text) < len(shared):
                         text = shared[int(text)]
-                    vals.append(text.replace(",", " "))
-                out.append(",".join(vals))
+                    # a tab separates the columns: replacing commas with
+                    # spaces kept the columns apart but turned an amount
+                    # "4,182" into "4 182", two numbers (12-16)
+                    vals.append(str(text).replace("\t", " "))
+                out.append("\t".join(vals))
     return "\n".join(out)
 
 
@@ -89,6 +92,36 @@ def _zip_member_text(path: str, members) -> str:
         for n in sorted(names):
             out.append(_xml_text(z.read(n).decode("utf-8", errors="replace")))
     return "\n".join(t for t in out if t)
+
+
+# The notes extract_text writes when there is no content to give. A file is
+# called unreadable only when the answer IS one of these, matched by the
+# reader's own words: a length rule on bracketed text called a short real
+# document "(notes)" unreadable, and any rule that guessed would be wrong in
+# one direction or the other (main 12-16).
+_UNREADABLE_NOTES = (
+    ("(unsupported file type)", "unsupported file type"),
+    ("(PDF text extraction needs pypdf", "needs pypdf"),
+    ("(this PDF looks scanned:", "looks scanned"),
+    ("(could not read:", "could not read"),
+)
+
+
+def unreadable_reason(extracted: str) -> str:
+    """Why this extraction is a note rather than content, or "" when it is
+    content. Matched against the notes this module writes, by their own
+    words, so a real document that happens to be short or to open with a
+    bracket is read as the content it is."""
+    s = (extracted or "").strip()
+    if not s:
+        return "it came through empty"
+    for marker, reason in _UNREADABLE_NOTES:
+        if s.startswith(marker):
+            if reason == "could not read":
+                # "(could not read: BadZipFile)": the type is the detail
+                return "could not read: " + s[len(marker):].strip(" )")
+            return reason
+    return ""
 
 
 def extract_text(path: str) -> str:

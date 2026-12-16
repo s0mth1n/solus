@@ -11,6 +11,8 @@ edge-tts>=6.1            # spoken replies (imported lazily in tts.py)
 sherpa-onnx>=2.0       # local TTS engine (solus/tts.py, Apache-2.0); the
                         # voice model itself is fetched by scripts/get_voice.py
                         # into the data dir, never the repo
+croniter>=2.0            # cron expressions for schedules (solus/cron.py;
+                         # the stdlib-only matcher is the fallback)
 trafilatura>=2.0         # main-content extraction for web reading
                          # (webread.py; the stdlib Readability port
                          # covers a box without it)
