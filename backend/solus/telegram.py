@@ -173,6 +173,34 @@ class Telegram:
             cid, deque(maxlen=self.GROUP_BUF_MAX))
         buf.append((time.time(), f"{name}: {text[:200]}"))
 
+    def _group_log(self, chat, frm, text, mid, when=None) -> None:
+        """Every group message it was present for, as a row.
+
+        This is the record "what did I miss" is answered from (solus/groups).
+        It never touches his private memory or his chat history.
+        """
+        if not self._store or not str(text or "").strip():
+            return
+        # only people this group allows, and only once he has enabled it: a
+        # stranger's message still creates no row of any kind
+        try:
+            from . import groups as _grp
+            row = self._store.group_get(int(chat.get("id")))
+            if not row or not row.get("enabled"):
+                return
+            uid = frm.get("id")
+            if uid != self.owner_id and not _grp.may_trigger(row, uid):
+                return
+        except Exception:
+            return
+        name = (frm.get("first_name") or frm.get("username") or "someone")
+        try:
+            self._store.group_log_add(
+                int(chat.get("id")), mid, frm.get("id"), name,
+                str(text)[:1000], ts=float(when) if when else None)
+        except Exception:      # noqa: BLE001 - the log never breaks a turn
+            pass
+
     def _group_buf_drain(self, cid) -> list[str]:
         """The context a mention/reply turn gets: buffered lines younger
         than the TTL, delivered once (the buffer clears on drain)."""
@@ -280,6 +308,12 @@ class Telegram:
             self._store.kv_set("tg_last_poll", f"{now:.3f}")
         except Exception:        # noqa: BLE001 - health is never the job
             pass
+        try:
+            # proof of presence for a group digest: a hole in these beats is
+            # how it knows it was not there for part of a window
+            self._store.presence_add(now)
+        except Exception:        # noqa: BLE001
+            pass
 
     async def poll(self) -> list[dict]:
         """Long-poll once; returns normalized incoming messages."""
@@ -358,6 +392,10 @@ class Telegram:
                     and chat_type == "private" \
                     and frm.get("id") == self.owner_id:
                 self._store.kv_set("tg_chat_id", str(self.chat_id))
+            if chat_type in ("group", "supergroup"):
+                self._group_log(chat, frm,
+                                m.get("text") or m.get("caption") or "",
+                                m.get("message_id"), when=m.get("date"))
             text = m.get("text") or ""
             mentioned = False
             replied_to_bot = False

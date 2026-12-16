@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextvars
 import re
+import time
 
 CURRENT: contextvars.ContextVar = contextvars.ContextVar("solus_group",
                                                          default=None)
@@ -129,6 +130,124 @@ def enable(store, chat_id: int, title: str = "", triggers=()) -> dict:
 def disable(store, chat_id: int) -> dict:
     store.group_upsert(int(chat_id), enabled=False)
     return store.group_get(int(chat_id)) or {}
+
+
+# ---- the history it was present for, and the digest over it -------------
+#
+# The digest is built here, from rows, not composed by a model: a decision is
+# quoted from the message that made it, with the speaker and the time, and a
+# quiet stretch is a quiet stretch in the record. Three plain rules:
+#   decided   a line that reads as settled ("let's", "we'll", "decided",
+#             "booked", "confirmed", "agreed", "final", "settled")
+#   asked     a question or a request from someone else that the window
+#             handled ("?", "can you", "could you", "please", "need you")
+#   open      a question from someone else that nothing later answered
+DECIDED = re.compile(
+    r"(?i)\b(let'?s|let us|we'?ll|we will|decided|decide on|final|booked|"
+    r"confirmed|agreed|settled|locked in|it'?s on)\b")
+ASKED = re.compile(
+    r"(?i)(\?\s*$|\b(?:can|could|would|will)\s+you\b|\bplease\b|"
+    r"\bneed you\b|\bare you able\b|\banyone\b)")
+GAP_SECONDS = 600
+
+
+def _clock(ts, local=None) -> str:
+    try:
+        lt = local(ts) if local else time.localtime(float(ts))
+        if hasattr(lt, "strftime"):
+            return lt.strftime("%d %b %H:%M")
+        return time.strftime("%d %b %H:%M", lt)
+    except Exception:
+        return "then"
+
+
+def log(store, chat_id, message_id, from_id, from_name, text, ts=None) -> int:
+    """Every group message it was present for, as a row."""
+    return store.group_log_add(int(chat_id), message_id, from_id, from_name,
+                               text, ts=ts)
+
+
+def presence_note(store, chat_id, since: float, until: float | None = None,
+                  local=None) -> str:
+    """Where it was not there, said plainly, from evidence."""
+    row = store.group_get(int(chat_id)) or {}
+    first = row.get("first_seen")
+    bits = []
+    if first and float(first) > float(since) + 1:
+        bits.append(f"I was only in this chat from {_clock(first, local)}, "
+                    "so anything before that I did not see.")
+    beats = store.presence_between(since, until)
+    gaps = [(a, b) for a, b in zip(beats, beats[1:]) if b - a > GAP_SECONDS]
+    for a, b in gaps[:2]:
+        bits.append(f"I was not connected {_clock(a, local)} to "
+                    f"{_clock(b, local)}, so I may have missed what was said "
+                    "then.")
+    return " ".join(bits)
+
+
+def _answered(rows, i) -> bool:
+    """Did anything later in the window settle or answer this line?"""
+    who = int(rows[i].get("from_id") or 0)
+    for later in rows[i + 1:]:
+        if int(later.get("from_id") or 0) == who:
+            continue
+        text = str(later.get("text") or "")
+        if DECIDED.search(text) or not ASKED.search(text):
+            return True
+    return False
+
+
+def digest(store, chat_id, since: float, until: float | None = None,
+           owner_id=None, local=None) -> dict:
+    """What was decided, what was asked of him, what is still open - in that
+    order, each quoted from the message that said it."""
+    rows = store.group_log_since(int(chat_id), since, until)
+    decided, asked, still_open = [], [], []
+    for i, r in enumerate(rows):
+        text = str(r.get("text") or "").strip()
+        if not text:
+            continue
+        if int(r.get("from_id") or 0) == int(owner_id or -1):
+            continue                      # his own lines are not news
+        item = {"text": text[:200],
+                "who": str(r.get("from_name") or "someone"),
+                "ts": float(r.get("ts") or 0),
+                "message_id": r.get("message_id")}
+        if DECIDED.search(text):
+            decided.append(item)
+        elif ASKED.search(text) and _answered(rows, i):
+            asked.append(item)            # a request the window handled
+        elif ASKED.search(text):
+            still_open.append(item)
+    row = store.group_get(int(chat_id)) or {}
+    return {"chat_id": int(chat_id), "title": row.get("title") or "",
+            "since": float(since), "decided": decided[:3], "asked": asked[:3],
+            "open": still_open[:3],
+            "presence": presence_note(store, chat_id, since, until, local),
+            "empty": not (decided or asked or still_open)}
+
+
+def render(d: dict, local=None) -> str:
+    """One short answer: the order is decided, asked, open."""
+    title = d.get("title") or "this group"
+    head = f"{title}, since {_clock(d.get('since'), local)}."
+    if d.get("presence"):
+        head += " " + d["presence"]
+    if d.get("empty"):
+        if d.get("presence"):
+            return head + " Nothing was decided, asked of you, or left open."
+        return f"Nothing since {_clock(d.get('since'), local)} in {title}."
+    lines = [head]
+    for key, label in (("decided", "Decided"), ("asked", "Asked of you"),
+                       ("open", "Still open")):
+        items = d.get(key) or []
+        if not items:
+            continue
+        lines.append(label + ":")
+        for it in items:
+            lines.append(f'- "{it["text"]}" - {it["who"]}, '
+                         f"{_clock(it['ts'], local)}")
+    return "\n".join(lines)
 
 
 def remember(store, text: str, source: str = "group") -> int:

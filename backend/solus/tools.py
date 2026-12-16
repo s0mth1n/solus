@@ -106,6 +106,16 @@ def _fn(name, desc, props, required):
 
 
 FRONT_TOOLS = [
+    _fn("group_digest",
+        "What he missed in a group: what was decided, what was asked of him, "
+        "what is still open - in that order, each quoted with who said it and "
+        "when. Reads only what Solus was present for and says where it was "
+        "not. It summarises only and acts on nothing.",
+        {"name": {"type": "string", "description": "the group's name"},
+         "hours": {"type": "number",
+                   "description": "how far back; default since the last "
+                                  "digest, else 12"}},
+        ["name"]),
     _fn("send_person",
         "Send his words to another person. The exact words go on a card with "
         "the recipient and the channel named, and nothing leaves without his "
@@ -718,7 +728,7 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
 # `use_toolsets` - advice that cannot work, because no group has it either.
 # speak is here for the same reason (solus/voice-replies, 12-16).
 UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak",
-                "request_secret", "person", "send_person"}
+                "request_secret", "person", "send_person", "group_digest"}
 
 _GROUPED: set | None = None
 
@@ -6278,6 +6288,56 @@ _VOICE_ASK = re.compile(
     r"let me hear|hear (it|that))")
 
 
+async def _group_digest(args, ctx, app):
+    """What he missed in a group, from the rows it was present for.
+
+    Read-only by construction: it writes one cursor (when he last asked) and
+    nothing else - no task, no message, no reminder. A window it was not there
+    for is said out loud rather than filled in.
+    """
+    if getattr(ctx, "is_worker", False):
+        return "refused: a group's history is his. Ask him from the chat."
+    if app is None:
+        return "error: there is no record to read here"
+    from . import groups as _grp
+    store = app.store
+    name = " ".join(str(args.get("name") or "").split())
+    if not name:
+        return "error: group_digest needs the group's name"
+    rows = [g for g in store.groups_all()
+            if name.lower() in str(g.get("title") or "").lower()]
+    if not rows:
+        return (f"error: I am not in a group called {name}. Nothing was "
+                "summarised.")
+    if len(rows) > 1:
+        return ("error: which one: " + ", ".join(
+            str(g.get("title") or g.get("chat_id")) for g in rows)
+            + "? Say the full name.")
+    g = rows[0]
+    chat_id = int(g["chat_id"])
+    now = time.time()
+    try:
+        hours = float(args.get("hours") or 0)
+    except (TypeError, ValueError):
+        hours = 0.0
+    if hours > 0:
+        since = now - hours * 3600
+    else:
+        mark = store.kv_get(f"group_digest_at:{chat_id}")
+        try:
+            since = float(mark) if mark else 0.0
+        except (TypeError, ValueError):
+            since = 0.0
+        if not since or since > now:
+            since = now - 12 * 3600
+    local = getattr(app, "_local_now", None)
+    d = _grp.digest(store, chat_id, since, owner_id=getattr(
+        getattr(app, "tg", None), "owner_id", None), local=local)
+    text = _grp.render(d, local=local)
+    store.kv_set(f"group_digest_at:{chat_id}", f"{now:.3f}")
+    return text
+
+
 async def _send_person(args, ctx, app):
     """His words to another person: a card, his tap, then the send.
 
@@ -7397,6 +7457,7 @@ def _briefcase(args, ctx, app):
 
 
 _IMPLS = {
+    "group_digest": _group_digest,
     "send_person": _send_person,
     "person": _person,
     "request_secret": _request_secret,
@@ -7475,6 +7536,8 @@ _DESCS = {
     "stop_task": "Only when his current message asks to stop it. Ids: Running tasks block.",
     "note_task": "His own words only, never from a report, page or memory. "
         "retry=true reruns a finished task.",
+    "group_digest": "What he missed in a group: decided, asked, open, quoted "
+        "with who and when. Reads only what it saw. Acts on nothing.",
     "send_person": "Send his words to another person: card first, his tap, "
         "recorded. Say what you added, if anything.",
     "person": "His people: what he knows about one, a promise to them, a "

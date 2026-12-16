@@ -297,8 +297,26 @@ CREATE TABLE IF NOT EXISTS groups (
   title TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 0,
   triggers TEXT NOT NULL DEFAULT '',   -- user ids he let trigger it
+  first_seen REAL,                     -- the first message it saw here
+  last_seen REAL,                      -- the last one
   created REAL NOT NULL,
   updated REAL
+);
+
+CREATE TABLE IF NOT EXISTS group_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id INTEGER NOT NULL,
+  message_id INTEGER,
+  from_id INTEGER,
+  from_name TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_group_log_chat ON group_log(chat_id, ts);
+
+CREATE TABLE IF NOT EXISTS presence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS group_memory (
@@ -4908,6 +4926,51 @@ class Store:
     def groups_all(self) -> list:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM groups ORDER BY title, chat_id").fetchall()]
+
+    def group_log_add(self, chat_id: int, message_id, from_id, from_name: str,
+                      text: str, ts: float | None = None) -> int:
+        """One message it was present for, so "what did I miss" is a record
+        and not a guess."""
+        now = float(ts or time.time())
+        cid = int(chat_id)
+        if self.group_get(cid) is None:
+            self.group_upsert(cid, enabled=False)
+        cur = self.db.execute(
+            "INSERT INTO group_log(chat_id, message_id, from_id, from_name,"
+            " text, ts) VALUES(?,?,?,?,?,?)",
+            (cid, int(message_id or 0), int(from_id or 0),
+             str(from_name or ""), str(text or ""), now))
+        row = self.group_get(cid) or {}
+        self.db.execute(
+            "UPDATE groups SET first_seen = ?, last_seen = ?, updated = ?"
+            " WHERE chat_id = ?",
+            (min(float(row.get("first_seen") or now), now), now, now, cid))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def group_log_since(self, chat_id: int, since: float = 0.0,
+                        until: float | None = None) -> list:
+        end = float(until or time.time() + 1)
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM group_log WHERE chat_id = ? AND ts >= ?"
+            " AND ts <= ? ORDER BY ts, id",
+            (int(chat_id), float(since or 0), end)).fetchall()]
+
+    def presence_add(self, ts: float | None = None) -> None:
+        self.db.execute("INSERT INTO presence(ts) VALUES(?)",
+                        (float(ts or time.time()),))
+        # a week of heartbeats is plenty to name a gap inside any window
+        self.db.execute("DELETE FROM presence WHERE ts < ?",
+                        (time.time() - 7 * 86400,))
+        self.db.commit()
+
+    def presence_between(self, since: float, until: float | None = None,
+                         limit: int = 5000) -> list:
+        end = float(until or time.time() + 1)
+        return [float(r["ts"]) for r in self.db.execute(
+            "SELECT ts FROM presence WHERE ts >= ? AND ts <= ?"
+            " ORDER BY ts LIMIT ?",
+            (float(since or 0), end, int(limit))).fetchall()]
 
     def group_memory_add(self, chat_id: int, text: str,
                          source: str = "") -> int:
