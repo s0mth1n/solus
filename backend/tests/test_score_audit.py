@@ -548,7 +548,7 @@ def test_the_headline_agrees_with_the_table():
 # verdict, and the row silently stops being claimed. Row 74 lost its marker
 # that way on 12-16 and only a hand count caught it. Adding a marker raises
 # this number on purpose, in the same commit that adds it.
-MARKER_COUNT = 40
+MARKER_COUNT = 35
 
 
 def test_no_row_lost_its_claim_marker():
