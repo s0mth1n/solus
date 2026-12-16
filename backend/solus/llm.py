@@ -593,6 +593,11 @@ class LLM:
                 continue
             if self._setaside.get(p.name, 0) > now:
                 continue
+            if self.__dict__.get("_parked", {}).get(p.name):
+                # parked: a rejected key or one that spent the whole ladder
+                # repeatedly is not a candidate at all, and the report names
+                # it (keys.py)
+                continue
             if background and self.__dict__.get("_bg_down_until", {}) \
                     .get(p.name, 0) > now:
                 # benched for background work only (see _bg_fail)
@@ -1554,6 +1559,23 @@ class LLM:
             base = p.cooldown_429 if kind == "429" else p.cooldown_5xx
             ladder = (60, 300, 900, 3600)
             wait = float(max(base, ladder[min(n - 1, 3)]))
+        # A KEY THAT KEEPS FAILING IS PARKED, WITH THE REASON: a rejected key
+        # never recovers on its own, and one that spent the whole ladder four
+        # times running is not a candidate either. It stops being tried until
+        # the process restarts or he fixes it, and the report says which key
+        # and why, so the pool does not quietly shrink to the one key that
+        # still answers.
+        if kind == "billing" or n >= 4:
+            why = ("bad API key" if kind == "billing"
+                   else f"{kind} {n} times in a row")
+            self.__dict__.setdefault("_parked", {})[key] = why
+            self._down_reason[key] = f"parked: {why}"
+            cb = getattr(self, "trace_cb", None)
+            if cb:
+                try:
+                    cb("key_parked", provider=p.name, why=why)
+                except Exception:
+                    pass
         if not self._others_can_serve(p):
             # the ladder is still computed and the streak still counted, so
             # the key's health is on record; only the cooldown is withheld
@@ -1603,6 +1625,23 @@ class LLM:
         self._setaside_reason[p.name] = (f"rate limited {n} times in a row, "
                                          f"set aside for {mins} minutes")
         self._down_reason[p.name] = self._setaside_reason[p.name]
+
+    def key_report(self) -> str:
+        """How many keys each provider pool has usable right now, and why
+        each one that is out is out. Never a key value: an entry is named by
+        its config name."""
+        from . import keys as _keys
+        now = time.time()
+        # a timed set-aside is this branch's own state; folding it into the
+        # parked map is what keeps the report from calling it usable
+        mins = int(getattr(self.cfg, "key_setaside_minutes", 30) or 30)
+        parked = dict(self.__dict__.get("_parked") or {})
+        for name, until in (self._setaside or {}).items():
+            if until > now:
+                parked[name] = f"set aside {mins}m"
+        rows = _keys.describe(self.cfg.providers, self._down_until, parked,
+                              now, enabled=lambda p: p.enabled)
+        return _keys.report_line(rows)
 
     def pool_line(self) -> str:
         """One line, in plain words, when every key is limited: how many are

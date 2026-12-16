@@ -149,3 +149,40 @@ def test_the_config_makes_one_entry_per_key(monkeypatch):
     # the account is what the gateway counts, and it is per key unless he
     # declares otherwise
     assert provs[0].account == "nim-k1" and provs[1].account == "nim-k2"
+
+
+def test_a_rejected_key_is_parked_with_a_reason(tmp_path, monkeypatch):
+    """A key that keeps failing is parked, not retried, and the report says
+    which key and why (from the older key-pool branch, kept here)."""
+    llm = _llm(tmp_path, monkeypatch, n=2)
+
+    async def handler(request):
+        key = request.headers.get("authorization", "")
+        if key.endswith("test-key") and request.url.host == "k1.local":
+            return httpx.Response(401, json={"error": "bad key"})
+        return _ok()
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    for _ in range(2):
+        asyncio.run(llm.chat([{"role": "user", "content": "hi"}], light=True))
+    parked = llm.__dict__.get("_parked", {})
+    assert "k1" in parked
+    assert "bad API key" in parked["k1"] or "401" in parked["k1"]
+    # and it is not a candidate while it is parked
+    assert all(p.name != "k1" for p in llm._available_inner(False, True))
+
+
+def test_the_report_says_how_many_keys_are_usable(tmp_path, monkeypatch):
+    """One pool of two keys, as the config makes it: the report names the
+    pool, not the entries, and a set-aside key counts as out."""
+    monkeypatch.setenv("A_KEY", "v1")
+    monkeypatch.setenv("B_KEY", "v2")
+    provs = expand_provider_keys([{"name": "nim", "base_url": "http://nim/v1",
+                                   "model": "m1", "rpm": 1000,
+                                   "api_key_envs": ["A_KEY", "B_KEY"]}])
+    llm = LLM(Config(telegram_token_env="T", allowed_users=[1],
+                     providers=provs, data_dir=str(tmp_path)))
+    assert "nim: 2 of 2 keys usable" in llm.key_report()
+    llm._setaside = {"nim": time.time() + 600}
+    line = llm.key_report()
+    assert "nim: 1 of 2 keys usable" in line
+    assert "set aside 30m" in line

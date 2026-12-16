@@ -43,6 +43,26 @@ all providers unavailable, retry in 5s (every key is rate limited right now (2 k
 carries it as its reason. It is one line, with the number of keys and the
 wait in plain words, not "cooldown 1473s".
 
+## A key that is rejected, or that spends the ladder
+
+A key that is rejected (a bad or revoked key) or that has spent its whole
+failure ladder four times running is **parked**, not cooled: it stops being a
+candidate until the process restarts or he fixes it, and the reason is kept.
+A parked key is what would otherwise quietly shrink the pool to the one key
+that still answers.
+
+## The report
+
+```python
+llm.key_report()      # "nim: 2 of 4 keys usable (nim-k3: cooling 45s; nim-k4: parked, bad API key)"
+```
+
+It groups entries by pool (the entry name without the `-kN` suffix), counts
+what is usable, and names the reason each one that is out is out: cooling,
+parked, or set aside for the stated time. It never holds or prints a key
+value, only the config name of the entry. `doctor status` carries the same
+line under `keys`.
+
 ## What it will not do
 
 - **Never spends money.** The pool is made of the keys he put in the

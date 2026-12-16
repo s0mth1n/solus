@@ -134,6 +134,8 @@ def status(app) -> dict:
         "sandbox": _sandbox_state(),
         "paused": app.paused,
         "providers": llm.provider_states(),
+        # how many keys each pool has usable, and why the rest are out
+        "keys": (llm.key_report() if hasattr(llm, "key_report") else ""),
         "pinned": llm.pinned(),
         "last_served": getattr(llm, "last_served", None),
         "queue": {"running_workers": len(running),
