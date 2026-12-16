@@ -19358,6 +19358,7 @@ class Solus:
             self._dup_silence = False
             self._reminder_acked = False
             self._reminder_defer_used = False
+            self._turn_saw_photo = False
             self._seen_this_turn = False
             keep_typing = asyncio.create_task(self._typing_loop())
             inner = asyncio.create_task(
@@ -20172,6 +20173,12 @@ class Solus:
                     _imgs, _left = vision.fit(_got)
                     user_content = vision.parts(_imgs, text, _left)
                     needs_vision = True
+                    # a photo turn's answer is a transcription of HIS image
+                    # (live 12-17): the reminder guard read the OCR as our own
+                    # claim, cut a 673-character transcription to 193 and
+                    # spliced its denial in twice. The flag is what lets the
+                    # guard tell those words from ours.
+                    self._turn_saw_photo = True
                     # one line if this turn runs long (see _photo_wait_note)
                     self._photo_wait_task = asyncio.create_task(
                         self._photo_wait_note())
@@ -22170,6 +22177,18 @@ class Solus:
         # are not shaped like quoted material - which excludes a transcription
         # without turning the guard off for the whole turn: a claim we really
         # make beside a photo is still caught.
+        # A PHOTO TURN'S TRANSCRIPTION IS NOT OUR CLAIM (live 12-17). Vision
+        # transcribed his screenshot - 677 characters - and this guard read a
+        # sentence inside the transcription as a claim we made, cut the answer
+        # to 193 characters and spliced its denial in twice. A transcription is
+        # somebody else's words, exactly like a quotation, and nothing marks it
+        # as one; the turn's own record does, so the turn's record decides.
+        # The trade is stated: a real claim the model adds on a photo turn is
+        # not judged here either, because cutting his transcription is the
+        # worse failure of the two and it happened on his screen.
+        if getattr(self, "_turn_saw_photo", False):
+            self.trace("reminder_claim_skipped_photo", chars=len(reply))
+            return reply
         own = _own_text(reply)
         if not own.strip():
             self.trace("reminder_claim_skipped_quote", chars=len(reply))

@@ -375,3 +375,41 @@ def test_the_guard_is_on_in_every_negative_fixture(tmp_path):
         assert app._back_reminder_claim(CLAIM) != CLAIM, "the guard is off"
     finally:
         srv.stop()
+
+
+def test_a_photo_turns_transcription_is_not_our_claim(tmp_path):
+    """Live 12-17, on the deployed box: vision transcribed his screenshot (677
+    characters), the guard read a sentence inside the transcription as a claim
+    we made, and he received 193 characters with the denial spliced in twice.
+    A transcription is somebody else's words, exactly like a quotation, and the
+    turn's own record is what says so."""
+    app, srv = _app(tmp_path)
+    try:
+        transcription = ("Set Profile Photo. The panel on the left lists the "
+                         "accounts you can sign in with. I've moved your "
+                         "reminder to 8:15 PM. Tap the button at the bottom "
+                         "to continue.")
+        app._turn_saw_photo = True
+        assert app._back_reminder_claim(transcription) == transcription
+        # and the guard is still on for the same words on a turn with no image
+        app._turn_saw_photo = False
+        assert app._back_reminder_claim(transcription) != transcription
+    finally:
+        srv.stop()
+
+
+def test_the_photo_hole_is_documented_not_hidden(tmp_path):
+    """THE HOLE, WRITTEN DOWN (main 12-17). The whole-turn skip means a real
+    claim the model composes on a photo turn is NOT judged: this test asserts
+    the hole so it cannot be mistaken for the fix, and so removing the skip
+    reds it rather than passing quietly. The fix is a mask around the
+    transcribed block; until then a false claim on a photo turn can reach him."""
+    app, srv = _app(tmp_path)
+    try:
+        app._turn_saw_photo = True
+        out = app._back_reminder_claim(CLAIM)
+        assert out == CLAIM, (
+            "the photo skip is gone: if a mask now judges this sentence, this "
+            "test should be deleted with the skip, not repaired")
+    finally:
+        srv.stop()
