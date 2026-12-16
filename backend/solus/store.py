@@ -2701,6 +2701,47 @@ class Store:
                    "lives", "sent", "gave", "needs", "knows", "thinks",
                    "wrote", "came", "went"}
 
+    # the values a sentence states that a fact row must carry: a clock
+    # time, a date, a weekday, or a number of two digits or more (a single
+    # stray digit is an item number, not something he stated)
+    _STATED_VALUE = re.compile(
+        r"(?<![\w])(\d{1,2}(:\d{2})?\s?(?:am|pm)"
+        r"|\d{1,2}:\d{2}"
+        r"|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep"
+        r"|oct|nov|dec)[a-z]*"
+        r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+        r"\s+\d{1,2}(?:st|nd|rd|th)?"
+        r"|\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+        r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+        r"|\d{2,})(?![\w])", re.I)
+
+    def stated_not_stored(self, text: str,
+                          msg_id: int | None = None) -> dict:
+        """The numbers and dates he stated that no live row carries.
+
+        PARITY K2 and COMPARISON row 17: "mom's flight lands 6pm sunday"
+        was said and memory never heard it, and nothing anywhere said so.
+        This is the check the turn runs after the extraction: it reads his
+        words, lists what he stated, and reports the ones the store does
+        not hold. A drop becomes a state that can be seen, not a bug that
+        is discovered later by the wrong answer."""
+        stated = []
+        for m in self._STATED_VALUE.finditer(str(text or "")):
+            v = " ".join(m.group(0).split()).lower()
+            if v not in stated:
+                stated.append(v)
+        if not stated:
+            return {"stated": [], "missing": []}
+        try:
+            rows = [str(r[0] or "").lower() for r in self.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL"
+            ).fetchall()]
+        except sqlite3.OperationalError:
+            rows = []
+        hay = " \n ".join(rows)
+        missing = [v for v in stated if v not in hay]
+        return {"stated": stated, "missing": missing}
+
     def people_audit(self, limit: int = 1000) -> dict:
         """The people table against the chat he actually wrote.
 

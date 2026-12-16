@@ -8322,6 +8322,21 @@ class Solus:
             self._persist_extraction(text, msg_id, type(e).__name__)
             self.trace("memory_extract_failed", why=type(e).__name__)
             return
+        # A STATED NUMBER OR DATE THAT NEVER LANDED IS A STATE, NOT A BUG
+        # (COMPARISON row 17, PARITY K2): he said "mom's flight lands 6pm
+        # sunday" and memory never heard it, and nothing anywhere said so.
+        # The turn now says what he stated and the store says what it kept;
+        # anything missing is written where it can be seen.
+        try:
+            gap = self.store.stated_not_stored(text, msg_id)
+            if gap["missing"]:
+                self.store.audit_add(
+                    "model", "stated_not_stored",
+                    f"msg={msg_id} missing={','.join(gap['missing'])}")
+                self.trace("stated_not_stored",
+                           missing=",".join(gap["missing"]))
+        except Exception:                              # noqa: BLE001
+            pass
         # the outcome, not the cap: retried means the extraction itself
         # failed and the retry is queued for the next turn
         if self._pending_len() > before:
