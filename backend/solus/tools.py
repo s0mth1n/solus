@@ -354,6 +354,24 @@ WORKER_TOOLS = [
         "he then wants it run, offer it and use the shell tool, which cards "
         "it as usual.",
         {"command": {"type": "string"}}, ["command"]),
+    _fn("propose_conventions",
+        "Write a CONVENTIONS.md for a repo by reading what the code already "
+        "does. Each rule is derived from the code and carries the count behind "
+        "it; a practice followed in most places but not all is written as a "
+        "preference with its exceptions named. Nothing is written that the "
+        "code does not already do, the file is marked as a proposal, and the "
+        "suggestions that are mine are kept separate and marked as mine. It "
+        "will not overwrite an existing CONVENTIONS.md.",
+        {"path": {"type": "string"}}, []),
+    _fn("review_conventions",
+        "Check the code against the rules the repo writes down for itself. It "
+        "reads them from CONVENTIONS.md, AGENTS.md, CONTRIBUTING.md, STYLE.md "
+        "or .editorconfig, turns the ones it can read into checks, and reports "
+        "each place that breaks one, naming the rule and the file and line "
+        "where the rule is written. Adding a rule to that document adds a "
+        "check; a rule it cannot read is listed as not enforced rather than "
+        "guessed at. Read-only.",
+        {"path": {"type": "string"}}, []),
     _fn("fix_batch",
         "Turn the top findings from the sweep into a branch with ONE COMMIT "
         "PER FINDING, so he can take some and drop the rest. Each commit is "
@@ -2064,6 +2082,35 @@ def _script_path(ctx, raw: str) -> str:
 
 def _script_note_key(path: str) -> str:
     return "script_note:" + os.path.abspath(str(path or ""))
+
+
+async def _propose_conventions(args, ctx, app):
+    """A conventions file derived from the code, written as a proposal."""
+    from . import conventionsfile as _cf
+    target = str(args.get("path") or "").strip() or _bg_data_dir(ctx)
+    if not os.path.isabs(target):
+        target = os.path.join(_bg_data_dir(ctx), target)
+    try:
+        got = _cf.write(target)
+    except FileExistsError as e:
+        return "error: " + str(e)
+    if hasattr(app, "trace"):
+        app.trace("conventions_proposed", rules=len(got["rules"]),
+                  files=got["files"])
+    return got["text"]
+
+
+async def _review_conventions(args, ctx, app):
+    """The repo's own written rules, checked."""
+    from . import conventions as _cv
+    target = str(args.get("path") or "").strip() or _bg_data_dir(ctx)
+    if not os.path.isabs(target):
+        target = os.path.join(_bg_data_dir(ctx), target)
+    got = _cv.check(target)
+    if hasattr(app, "trace"):
+        app.trace("conventions_reviewed", rules=len(got["checks"]),
+                  findings=len(got["findings"]))
+    return got["text"]
 
 
 async def _fix_batch(args, ctx, app):
@@ -8171,6 +8218,8 @@ _IMPLS = {
     "hygiene_sweep": _hygiene_sweep,
     "hygiene_gate": _hygiene_gate,
     "fix_batch": _fix_batch,
+    "review_conventions": _review_conventions,
+    "propose_conventions": _propose_conventions,
     "hygiene_fix": _hygiene_fix,
     "fix_change_finding": _fix_change_finding,
     "command_history": _command_history,
