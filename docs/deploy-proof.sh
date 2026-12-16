@@ -65,6 +65,22 @@ msgs()    { runuser -u solus -- $PREFIX/venv/bin/python -c "
 import sqlite3;c=sqlite3.connect('file:$DATADIR/solus.db?mode=ro',uri=True)
 print(c.execute('select count(*) from messages').fetchone()[0])" 2>/dev/null; }
 head_of() { git -C "$1" rev-parse --short HEAD 2>/dev/null; }
+# a restart returns before the process is up, so health run straight after one
+# measures a process that has not started: wait for this boot's own line first
+wait_up() {
+  t0=$1
+  i=0
+  while [ "$i" -lt "${WAIT_UP_MAX:-120}" ]; do
+    if journalctl -u solus --since "@$t0" --no-pager -n 100 2>/dev/null \
+        | grep -q 'solus up'; then
+      echo "$i"
+      return 0
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
 md5_of()  { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
 [ "$(id -u)" = "0" ] || { echo "run as root"; exit 1; }
@@ -229,6 +245,7 @@ say "STEP 4: upgrade to the NEW revision ($NEW)"
 sudo rm -f "$DATADIR/.previous-version"
 need "test ! -f $DATADIR/.previous-version" "no upgrade record before the upgrade"
 cd "$SRC" && git checkout -q "$NEW_BR"
+T_UP=$(date +%s)
 env SOLUS_REPO="$SRC" SOLUS_BRANCH="$NEW_BR" \
     SOLUS_GIT_TOKEN="$GIT_TOKEN" \
     SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
@@ -255,6 +272,11 @@ AFTER_HEAD=$(head_of "$PREFIX")
 AFTER_MSG=$(msgs)
 AFTER_CFG=$(md5_of "$CFG")
 AFTER_PAIR=$(md5_of "$DATADIR/telegram_pairing.json")
+if WAITED=$(wait_up "$T_UP"); then
+  ok "the upgraded process said solus up after ${WAITED}s"
+else
+  bad "the upgraded process never said solus up within ${WAIT_UP_MAX:-120}s"
+fi
 PID_AFTER=$(systemctl show -p MainPID --value solus 2>/dev/null)
 echo "after:  $AFTER_MSG messages, config $AFTER_CFG, pairing $AFTER_PAIR, code $AFTER_HEAD, pid $PID_BEFORE -> $PID_AFTER"
 [ "$AFTER_HEAD" = "$NEW" ] && ok "the installed code is the new revision" \
@@ -303,6 +325,7 @@ say "STEP 5: roll back"
 echo "--- the upgrade record, as the rollback will read it"
 sudo ls -la "$DATADIR" | head -15
 sudo cat "$DATADIR/.previous-version" 2>&1 | head -8
+T_RB=$(date +%s)
 bash "$PREFIX/deploy/install.sh" --rollback > /root/proof-3-rollback.log 2>&1
 rc_rb=$?
 echo "rollback exit: $rc_rb (0 expected)"
@@ -325,6 +348,13 @@ need "test ! -f $DATADIR/.previous-version" ".previous-version removed"
 [ "$BACK_MSG" = "$BEFORE_MSG" ] && ok "his data survived the rollback" \
   || bad "messages changed over the rollback: $BEFORE_MSG -> $BACK_MSG"
 need "systemctl is-active --quiet solus" "the service is active after the rollback"
+if WAITED=$(wait_up "$T_RB"); then
+  ok "the rolled-back process said solus up after ${WAITED}s"
+else
+  bad "the rolled-back process never said solus up within ${WAIT_UP_MAX:-120}s"
+  echo "--- the last lines of the rolled-back boot"
+  journalctl -u solus --since "@$T_RB" --no-pager -n 40 2>&1 || true
+fi
 H3=$(health); echo "$H3"
 grep -q "process:   up" <<<"$H3" && ok "health: up after the rollback" || bad "health: not up after the rollback"
 grep -q "store:     opens" <<<"$H3" && ok "health: the store opens after the rollback" \
