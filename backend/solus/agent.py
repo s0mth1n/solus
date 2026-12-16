@@ -7529,6 +7529,96 @@ class Solus:
         out["files"] = [target] + [f for f in files if f != src]
         return out
 
+    def handback(self, tid, name: str, args) -> None:
+        """A worker asked for a front-only tool: keep the ask for the front
+        turn, which performs it before the result is delivered (12-17).
+
+        The alternative was a refusal, and a refusal loses the ask at the
+        point where the model had already decided the work was delegable -
+        invisible until someone reads the trace. The hand-back keeps the
+        work and makes the recovery structural."""
+        try:
+            _hb = self.__dict__.setdefault("_handbacks", {})
+            _hb.setdefault(str(tid), []).append(
+                {"name": str(name), "args": dict(args or {})})
+            self.trace("handback_requested", id=tid, tool=str(name))
+        except Exception:          # noqa: BLE001 - never block the call
+            pass
+
+    #: how long a hand-back may hold the delivery before it is left running
+    HANDBACK_WAIT_S = 20.0
+
+    def _track_piece(self, piece, tid, name: str) -> None:
+        """Keep a slow hand-back alive and land its outcome in the trace."""
+        _live = self.__dict__.setdefault("_handback_live", set())
+        _live.add(piece)
+
+        def done(f):
+            _live.discard(piece)
+            try:
+                out = f.result()
+            except Exception as e:     # noqa: BLE001 - traced, never raised
+                out = f"error: {type(e).__name__}: {e}"
+            ok = not str(out).startswith("error")
+            self.trace("handback_done" if ok else "handback_failed",
+                       id=tid, tool=name, out=str(out)[:120], late=True)
+        piece.add_done_callback(done)
+
+    async def _run_handbacks(self, tid, res: dict) -> dict:
+        """Do the pieces the worker handed back, with the front's own tools.
+
+        Run here, not by the model: a direct call cannot re-delegate, so a
+        hand-back cannot become a second round trip or a loop."""
+        _all = self.__dict__.get("_handbacks") or {}
+        items = _all.pop(str(tid), [])
+        if not items:
+            return res
+        from . import tools as _tools
+        ctx = _tools.ToolContext(self.cfg, self.store)
+        said = []
+        for it in items:
+            name = it.get("name") or ""
+            if name in _tools._NO_HANDBACK:
+                # the front running this would start a task from inside a
+                # delivery: say so and do nothing
+                self.trace("handback_refused_loop", id=tid, tool=name)
+                continue
+            piece = asyncio.ensure_future(
+                _tools.run_tool(name, dict(it.get("args") or {}), ctx, self))
+            # THE DELIVERY LOOP IS SERIAL, SO IT DOES NOT WAIT FOR A TAP
+            # (12-17). send_person shows a card and waits up to ten minutes
+            # for his answer; awaiting that here would stall every other
+            # delivery behind one unread card. The card is already on his
+            # screen, so the piece carries on in the background and the
+            # answer says it is waiting rather than pretending it is done.
+            # The piece is shielded, never cancelled: cancelling at the
+            # await would abort the send the tap had just authorised.
+            try:
+                out = await asyncio.wait_for(
+                    asyncio.shield(piece), timeout=self.HANDBACK_WAIT_S)
+            except asyncio.TimeoutError:
+                self.trace("handback_waiting", id=tid, tool=name)
+                self._track_piece(piece, tid, name)
+                said.append(f"That piece is waiting on your tap: the card "
+                            f"for {name} is above.")
+                continue
+            except Exception as e:     # noqa: BLE001 - a failed piece is said
+                out = f"error: {type(e).__name__}: {e}"
+            ok = not str(out).startswith("error")
+            self.trace("handback_done" if ok else "handback_failed",
+                       id=tid, tool=name, out=str(out)[:120])
+            if ok and str(out).strip():
+                said.append(str(out).strip())
+            elif not ok:
+                said.append(f"That piece did not go through: "
+                            f"{str(out)[:200]}")
+        if not said:
+            return res
+        res = dict(res)
+        res["text"] = ((res.get("text") or "").rstrip()
+                       + "\n\n" + "\n".join(said))[:4000]
+        return res
+
     async def _deliver_inner(self, res: dict) -> bool | None:
         tid = res.get("task_id")
         origin = self._origin(tid)
@@ -7537,6 +7627,7 @@ class Solus:
         # calls file_done) is delivered, not dropped (live 12-09: a flight
         # PDF existed on disk and was never sent, 0 of 5 runs)
         if tid:
+            res = await self._run_handbacks(tid, res)
             _trow0 = self.store.task_get(tid)
             _ask0 = (f"{_trow0['title']} {_trow0['brief'] or ''}"
                      if _trow0 else "")
@@ -27227,6 +27318,21 @@ class Solus:
         if not tools.tool_allowed(name, ctx):
             if getattr(ctx, "offered", None) is not None \
                     and name not in ctx.offered:
+                # A HAND-BACK, NOT A DEAD END (12-17). A front-only tool is
+                # one only the front turn can run, and the ask is his: the
+                # call is recorded against the task and the front performs
+                # it before the result is delivered, so the piece still
+                # happens instead of ending as "nothing ran" under a claim
+                # that it did.
+                if name in tools.FRONT_ONLY \
+                        and name not in tools._NO_HANDBACK and task_id:
+                    self.handback(task_id, name, args)
+                    return (f"error: {name} is a tool only the front turn "
+                            "can use, so it has been handed back to it: the "
+                            "front will do that piece with its own tools "
+                            "before your result is delivered. Do not retry "
+                            "it, do not work around it, and do not say it "
+                            "was done.")
                 # "use use_toolsets" was advice a worker cannot take: it has
                 # no use_toolsets tool and no group holds the name, so the
                 # message pointed at a door that is not there (row 37, 12-16)

@@ -1785,6 +1785,24 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         fn = _IMPLS[name]
     except KeyError:
         if getattr(ctx, "offered", None) is not None:
+            # A HAND-BACK, NOT A DEAD END (12-17). The tool is front-only,
+            # so this worker cannot run it - but the front turn can, and the
+            # ask is his. The call is recorded against the task and the
+            # front performs it before the result is delivered, so the piece
+            # still happens instead of ending as "nothing ran" under a claim
+            # that it did.
+            if app is not None and getattr(ctx, "task_id", None) \
+                    and name in FRONT_ONLY and name not in _NO_HANDBACK:
+                try:
+                    app.handback(ctx.task_id, name, args)
+                    return (f"error: {name} is a tool only the front turn "
+                            "can use, so it has been handed back to it: the "
+                            "front will do that piece with its own tools "
+                            "before your result is delivered. Do not retry "
+                            "it, do not work around it, and do not say it "
+                            "was done.")
+                except Exception:      # noqa: BLE001 - never block the call
+                    pass
             return (f"error: {name} is not a tool a worker can use: nothing "
                     "ran. Do this piece with the tools you have and report "
                     "it.")
@@ -10834,6 +10852,9 @@ def _briefcase(args, ctx, app):
 # added to FRONT_TOOLS and not to WORKER_TOOLS joins this set the moment it
 # is defined, which is what makes the rule impossible to forget.
 WORKER_NAMES = frozenset(w["function"]["name"] for w in WORKER_TOOLS)
+# never handed back: the front running one of these would start a task from
+# inside a delivery, which is the loop the hand-back exists to avoid
+_NO_HANDBACK = frozenset({"delegate_task", "delegate_group"})
 FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
                        if t["function"]["name"] not in WORKER_NAMES)
 # WHAT IS STILL OPEN IN THIS CLASS, measured 12-17 by driving one ask per
@@ -10862,8 +10883,10 @@ FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
 # Delegation is decided per turn, not per ask.
 # Closing them one phrasing at a time is the thing that failed twice today;
 # the shape that would close them all is a worker that can hand a front-only
-# call back to the front, or a delegation that refuses an ask it cannot
-# serve. Neither is built.
+# call back to the front. That is built: run_tool records the call against
+# the task and agent.Solus._run_handbacks performs it with the front's own
+# tools before the result is delivered, so the ask is kept instead of
+# refused.
 
 
 _IMPLS = {
