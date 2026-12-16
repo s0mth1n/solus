@@ -81,3 +81,30 @@ a second, unseen Hinglish recording is needed before the hint is called done.
 The prompt in `solus/asr.py` is unchanged in this commit: swapping it breaks
 four assertions in `test_asr.py` and six in `test_voice_in.py` that pin the
 old text, and a red branch is worth less than a measured one.
+
+## The leak test, and why the 87% does not stand
+
+The vocabulary that produced 87% contained words from the sentence being
+transcribed: paanch, baje, shaam, kal, bhej dena, phone karna hai. That is the
+answer, handed to the transcriber.
+
+Run again with a vocabulary that shares no word with the audio's truth - aaj,
+subah, chhe, saat, aath, nau, dus, bol dena, le aana, de dena, yaad rakhna,
+abhi, baad mein, jaldi, theek hai:
+
+| hint | words right |
+|---|---|
+| the English hint in use today | 40% |
+| the vocabulary hint, no word from the audio | 47% |
+| the vocabulary hint, with the sentence's own words in it | 87% |
+
+So the mechanism is priming, and it does not generalise past the words you
+feed it. 87% was leakage; 47% is the honest number for a vocabulary hint on
+this fixture. That is not a reason to swap the prompt: 40 to 47 is inside the
+noise of a single sentence, and the parts that matter - "baje", "phone karna
+hai" - are still wrong.
+
+What this means for the row: the prompt is not the fix after all, and the
+engine question is open. It also means the rule "a test that fails if the hint
+contains a word from the audio being transcribed" is the right rule, because
+it catches exactly the mistake I nearly shipped.
