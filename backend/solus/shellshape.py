@@ -144,9 +144,16 @@ def mask_heredoc_bodies(cmd: str) -> str:
 
     The conjunction is Hermes' (shell_heredoc.py): every delimiter quoted, an
     exact terminator line, the owning command a consumer that writes the body
-    out rather than interpreting it, and nothing after the heredoc on its line
-    but pipes into bare text filters. Everything else is left exactly as it
-    was typed."""
+    out rather than interpreting it, and nothing after the heredocs on its line
+    but pipes into bare text filters. Everything else is left exactly as it was
+    typed.
+
+    A LINE CAN OPEN MORE THAN ONE (main 12-16). `cat <<'A' <<'B'` feeds the
+    first body and then the second to the same cat, and both are data. Reading
+    only the first opener left the tail `<<'B'` looking like something other
+    than a filter, so the whole line was skipped and both bodies were scored as
+    commands. The bodies are consumed in the order the openers appear, which is
+    the order the shell reads them."""
     cmd = cmd or ""
     if "<<" not in cmd:
         return cmd
@@ -157,39 +164,48 @@ def mask_heredoc_bodies(cmd: str) -> str:
             out.append(cmd[i:])
             break
         line_start = cmd.rfind("\n", 0, m.start()) + 1
-        owner = cmd[line_start:m.start()]
-        if not m.group(2) or not _OWNER.match(owner.strip() or ""):
-            out.append(cmd[i:m.end()])
-            i = m.end()
-            continue
-        eol = cmd.find("\n", m.end())
+        eol = cmd.find("\n", m.start())
         if eol < 0:
             out.append(cmd[i:])
             break
-        if not _tail_is_filters(cmd[m.end():eol]):
+        line = cmd[line_start:eol]
+        openers = list(_HEREDOC.finditer(line))
+        owner = line[:openers[0].start()]
+        tail = line[openers[-1].end():]
+        if (any(not o.group(2) for o in openers)
+                or not _OWNER.match(owner.strip() or "")
+                or not _tail_is_filters(tail)):
+            out.append(cmd[i:m.end()])
+            i = m.end()
+            continue
+        bodies, pos, ok = [], eol + 1, True
+        for o in openers:
+            delim, strip_tabs = o.group(3), bool(o.group(1))
+            k, body_end, term_end = pos, None, None
+            while k <= n:
+                e = cmd.find("\n", k)
+                text = cmd[k:] if e < 0 else cmd[k:e]
+                if (text.lstrip("\t") if strip_tabs else text) == delim:
+                    body_end, term_end = k, (e if e >= 0 else n)
+                    break
+                if e < 0:
+                    break
+                k = e + 1
+            if body_end is None:
+                ok = False
+                break
+            bodies.append((cmd[pos:body_end], cmd[body_end:term_end],
+                           term_end < n))
+            pos = term_end + 1
+        if not ok:
             out.append(cmd[i:eol])
             i = eol
             continue
-        delim = m.group(3)
-        strip_tabs = bool(m.group(1))
-        k, body_end, term_end = eol + 1, None, None
-        while k <= n:
-            e = cmd.find("\n", k)
-            line = cmd[k:] if e < 0 else cmd[k:e]
-            if (line.lstrip("\t") if strip_tabs else line) == delim:
-                body_end, term_end = k, (e if e >= 0 else n)
-                break
-            if e < 0:
-                break
-            k = e + 1
-        if body_end is None:
-            out.append(cmd[i:eol])
-            i = eol
-            continue
-        body = cmd[eol + 1:body_end]
         out.append(cmd[i:eol + 1])
-        out.append("\n" * body.count("\n"))
-        i = body_end
+        for body, term_line, has_nl in bodies:
+            out.append("\n" * body.count("\n"))
+            out.append(term_line + ("\n" if has_nl else ""))
+        i = pos
     return "".join(out)
 
 
