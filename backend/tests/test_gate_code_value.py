@@ -93,3 +93,56 @@ def test_the_answer_surface_says_it_for_a_word_value_too():
     said = " ".join(st.recall_answer("alpha", now=1e9))
     assert "beta" in said, said
     assert "this replaced the other value" in said, said
+
+
+# ---- the two bounds that keep this from being a second recall -----------
+#
+# Counted, not asserted in prose: the loop that puts a superseded row back in
+# front of the conflict pass runs a search of its own, and both limits on it -
+# two rows, and only a row whose last word sits in a value slot - were
+# invisible to every other test in this file. Removing either left all of
+# them green.
+
+def _sibling_searches(st, monkeypatch):
+    """The searches _superseding_siblings runs itself (its own query asks for
+    twelve candidates), as distinct from the one the question runs."""
+    calls = []
+    real = st.db.execute
+
+    def spy(sql, *args):
+        flat = " ".join(str(sql).split())
+        if "vault_fts MATCH" in flat and "LIMIT 12" in flat:
+            calls.append(flat[:60])
+        return real(sql, *args)
+
+    monkeypatch.setattr(st.db, "execute", spy)
+    return calls
+
+
+def test_only_the_top_two_rows_are_searched_for_a_sibling(monkeypatch):
+    """Twelve values for one subject, one question: two sibling searches, one
+    for each row the bound allows. Without the bound the loop searches once
+    per retrieved row."""
+    st = _store()
+    for i in range(12):
+        st.remember("fact", "the gate code is %d" % (1000 + i),
+                    source="chat", trust="owner")
+    calls = _sibling_searches(st, monkeypatch)
+    st.recall("gate code", now=1e9)
+    assert len(calls) == 2, calls
+
+
+def test_a_row_with_no_value_slot_costs_no_extra_search(monkeypatch):
+    """A subject whose last word names which one rather than what value is
+    skipped before any search is run: no sibling search at all. This is a
+    cost bound, not the guard that keeps milestone 3 and milestone 4 apart -
+    that one is the conflict pass, which refuses to pair them even when they
+    are handed to it."""
+    st = _store()
+    st.remember("fact", "milestone 3 ships the parser", source="chat",
+                trust="owner")
+    st.remember("fact", "milestone 4 ships the api", source="chat",
+                trust="owner")
+    calls = _sibling_searches(st, monkeypatch)
+    st.recall("milestone 3", now=1e9)
+    assert calls == [], calls
