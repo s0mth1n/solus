@@ -396,6 +396,40 @@ def _attendee_list(raw) -> list | None:
     return out or None
 
 
+async def _confirmed(cal: str, ev: dict, want: dict) -> str:
+    """A calendar write is verified, not assumed.
+
+    Google's response is what it accepted; one read back is what it holds. A
+    field that came back different is named, so "the event moved" is never a
+    claim about a write nobody checked.
+    """
+    eid = str(ev.get("id") or "")
+    if not eid:
+        return " Google returned no event id, so I cannot confirm it saved."
+    try:
+        got = await gauth.call("GET", f"{API}/{_q(cal)}/events/{_q(eid)}")
+    except gauth.GoogleError as e:
+        return (f" Google accepted it (id {eid}) but reading it back failed "
+                f"({e.msg}); check the calendar before relying on it.")
+    diffs = []
+
+    def _when(v):
+        v = v or {}
+        return v.get("dateTime") or v.get("date") or ""
+
+    for key in ("summary", "location", "description"):
+        if key in want and (got.get(key) or "") != (want.get(key) or ""):
+            diffs.append(f"{key} reads back as {got.get(key)!r}, not "
+                         f"{want.get(key)!r}")
+    for key in ("start", "end"):
+        if key in want and _when(want[key]) and _when(got.get(key)) != _when(want[key]):
+            diffs.append(f"{key} reads back as {_when(got.get(key))}, not "
+                         f"{_when(want[key])}")
+    if diffs:
+        return " It reads back different: " + "; ".join(diffs) + "."
+    return f" Verified: it reads back with these details (id {eid})."
+
+
 async def _create(args, ctx, zone: str) -> str:
     summary = str(args.get("summary") or "").strip()
     if not summary:
@@ -439,6 +473,7 @@ async def _create(args, ctx, zone: str) -> str:
     if ev.get("htmlLink"):
         out.append(f"  link: {ev['htmlLink']}")
     out.append(f"  ID: {ev.get('id', '?')}")
+    out.append(await _confirmed(cal, ev, body))
     return "\n".join(out)
 
 
@@ -472,6 +507,7 @@ async def _update(args, ctx, zone: str) -> str:
                           params={"sendUpdates": _notify(args)}, json=body)
     out = [f'updated "{ev.get("summary", eid)}".', _saved_times(ev)]
     out.append(f"  ID: {ev.get('id', eid)}")
+    out.append(await _confirmed(cal, ev, body))
     return "\n".join(out)
 
 

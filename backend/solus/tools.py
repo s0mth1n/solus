@@ -237,6 +237,13 @@ FRONT_TOOLS = [
         "phone apply after the next restart.",
         {"service": {"type": "string", "enum": ["shell", "browser", "phone"]},
          "enabled": {"type": "boolean"}}, ["service", "enabled"]),
+    _fn("project_score",
+        "How the project scores right now. Runs the score audit over the "
+        "comparison matrix and returns the number with the rows it scored "
+        "and how many of them name nothing checkable. Call this whenever he "
+        "asks how the project scores, how the comparison stands or what the "
+        "score is; never answer from a document or from memory, because a "
+        "stored figure describes the tree on the day it was written.", {}, []),
     _fn("device_status", "The current local date, time and timezone, and "
         "the battery level when this device reports it. Use this for 'what "
         "time is it' or 'battery', never phone_* screen tools. Pass zone "
@@ -487,10 +494,13 @@ MAIL_TOOLS = [
         "Send an email as him. Always shown to him on an approval card before "
         "it goes, so state the recipient and the gist in your reply. For an "
         "answer to a message, pass reply_to (its id from mail_search) and the "
-        "subject, threading and recipient are taken from the original.",
+        "subject, threading and recipient are taken from the original. To send "
+        "a draft he already has, pass draft_id and nothing else: that sends "
+        "the saved draft itself, not a second composition of it.",
         {"to": {"type": "string"}, "subject": {"type": "string"},
          "body": {"type": "string"}, "cc": {"type": "string"},
-         "bcc": {"type": "string"}, "reply_to": {"type": "string"}},
+         "bcc": {"type": "string"}, "reply_to": {"type": "string"},
+         "draft_id": {"type": "string"}},
         ["body"]),
     _fn("mail_draft",
         "Write a draft into his Gmail without sending it. Same arguments as "
@@ -579,6 +589,21 @@ DRIVE_TOOLS = [
 ]
 
 DOCS_TOOLS = [
+    _fn("docs_create",
+        "Create a Google Doc with a title and text in it, and return its "
+        "link. Needs the write permission: if the token in hand cannot create "
+        "one, this says so and gives the link to grant it, rather than "
+        "failing at Google.",
+        {"title": {"type": "string"}, "body": {"type": "string"}},
+        []),
+    _fn("google_connect",
+        "Finish a Google permission grant: he pastes the code from the "
+        "address bar of the page the consent link opened, and this trades it "
+        "for the write permission. The code is single-use and is a "
+        "credential for that moment: pass it straight here, never quote it "
+        "back to him or write it anywhere.",
+        {"code": {"type": "string"}},
+        ["code"]),
     _fn("docs_read",
         "Read a Google Doc as text, by its id (or its link) from "
         "drive_search: the words in reading order, with each link's "
@@ -608,7 +633,8 @@ _GOOGLE_TIMEOUT_KIND = {
     "mail_draft": "draft", "mail_send": "send",
     "calendar_list": "read", "calendar_manage": "write",
     "drive_search": "read", "drive_read": "read", "drive_list": "read",
-    "docs_read": "read", "docs_structure": "read",
+    "docs_read": "read", "docs_structure": "read", "docs_create": "write",
+    "google_connect": "connect",
 }
 
 _GOOGLE_TIMEOUT_WORDS = {
@@ -619,6 +645,9 @@ _GOOGLE_TIMEOUT_WORDS = {
              "again."),
     "draft": ("Google did not answer within {n:g} seconds, so the draft was "
               "not saved. Try again in a minute."),
+    "connect": ("Google did not answer within {n:g} seconds, so the code "
+                "was not traded. Codes are single use: open the link again "
+                "for a fresh one."),
     "write": ("Google did not answer within {n:g} seconds, so the calendar "
               "change may not have been applied. Check the event before "
               "trying again."),
@@ -660,7 +689,7 @@ TOOLSETS = {
     "calendar": {"calendar_list", "calendar_manage"},
     # his Google Drive and Docs, reads only (solus/gdrive.py, gdocs.py)
     "drive": {"drive_search", "drive_read", "drive_list"},
-    "docs": {"docs_read", "docs_structure"},
+    "docs": {"docs_read", "docs_structure", "docs_create", "google_connect"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
               "briefcase", "need_access"},
@@ -704,7 +733,7 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
 # `use_toolsets` - advice that cannot work, because no group has it either.
 # speak is here for the same reason (solus/voice-replies, 12-16).
 UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak",
-                "request_secret", "set_setting"}
+                "request_secret", "set_setting", "project_score"}
 
 _GROUPED: set | None = None
 
@@ -6741,6 +6770,16 @@ def _zone_time(zone: str, now=None) -> tuple:
             f"in {zone} (UTC{diff.total_seconds() / 3600:+g})"), ""
 
 
+def _project_score(args, ctx, app):
+    """The score, from a run of the audit - never from a stored figure."""
+    from . import scoreline
+    out = scoreline.answer()
+    # the reply guard reads this: a figure a run produced in this turn is the
+    # one the answer is allowed to state
+    scoreline.note(getattr(ctx, "store", None), out.get("fresh"))
+    return out["text"]
+
+
 def _device_status(args, ctx, app):
     now = app._local_now()
     out = [now.strftime("%A %d %B %Y, %H:%M"), f"timezone {app.cfg.timezone}"]
@@ -7268,6 +7307,7 @@ _IMPLS = {
     "schedule_task": _schedule_task,
     "list_schedules": _list_schedules,
     "device_status": _device_status,
+    "project_score": _project_score,
     "skills_admin": _skills_admin,
     "agent_settings": _agent_settings,
     "service_set": _service_set,
@@ -7304,8 +7344,9 @@ for _cal_name in ("calendar_list", "calendar_manage"):
     _IMPLS[_cal_name] = _google_impl("gcal", _cal_name)
 for _drive_name in ("drive_search", "drive_read", "drive_list"):
     _IMPLS[_drive_name] = _google_impl("gdrive", _drive_name)
-for _docs_name in ("docs_read", "docs_structure"):
+for _docs_name in ("docs_read", "docs_structure", "docs_create"):
     _IMPLS[_docs_name] = _google_impl("gdocs", _docs_name)
+_IMPLS["google_connect"] = _google_impl("gauth", "connect")
 
 
 # descriptions (survey #17/#19/#24): parameters had none, and the front

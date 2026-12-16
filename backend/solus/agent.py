@@ -1943,7 +1943,7 @@ class Solus:
         self.trace("usage_notice", kind=kind)
         self._emit_app("usage", kind=kind, text=text)
         try:
-            self._spawn(self.tg.send(text))
+            self._spawn(self._say(text))
         except RuntimeError:
             pass
 
@@ -2453,7 +2453,7 @@ class Solus:
                 "was sent")
         mins = max(1, int((float(g.get("expires_at") or 0) - time.time())
                           // 60))
-        await self.tg.send(
+        await self._say(
             f"One-time link to save {name} for {', '.join(g['hosts'])}:"
             f"\n{link}\nIt works once, and expires in {mins} min. Type it "
             "there rather than here and I will never see the value.")
@@ -2463,8 +2463,8 @@ class Solus:
     async def app_secret_saved(self, name: str) -> None:
         """The owner filled a secret link: say so, without the value."""
         try:
-            await self.tg.send(f"Saved {name}. I can use it where you allowed, "
-                               "and I never see the value.")
+            await self._say(f"Saved {name}. I can use it where you allowed, "
+                            "and I never see the value.")
         except Exception:              # noqa: BLE001
             pass
 
@@ -2696,7 +2696,7 @@ class Solus:
                 tg = getattr(self, "tg", None)
                 if tg is not None:
                     try:
-                        await tg.send(
+                        await self._say(
                             "The weekly backup failed its integrity check, "
                             "so I deleted it. Your data is fine; the next "
                             "snapshot runs on schedule.")
@@ -2728,7 +2728,7 @@ class Solus:
                 tg = getattr(self, "tg", None)
                 if tg is not None:
                     try:
-                        await tg.send_document(
+                        await self._say_document(
                             dst, caption=f"Backup {stamp}: "
                             f"{size // 1024} KB, {kept} snapshots kept.")
                     except Exception as e:
@@ -4290,8 +4290,8 @@ class Solus:
         try:
             clock = _tz_dt(parsed[1], self.cfg.timezone).strftime("%-I:%M %p")
             day = _tz_dt(parsed[1], self.cfg.timezone).strftime("%a %d %b")
-            await self.tg.send(f"Reminder set for {day}, {clock}: {obj[:80]}",
-                               reply_to=mid)
+            await self._say(f"Reminder set for {day}, {clock}: {obj[:80]}",
+                            reply_to=mid)
             self._reminder_acked = True
         except Exception:
             pass
@@ -4559,7 +4559,14 @@ class Solus:
                 # 9ca5e55 (main 12-13). A run that leaves no answer still
                 # closes it, so "researching" never outlives the work
                 # (REG-699).
-                await self._milestone_close(_tid, _state)
+                # the code above says an answered run does not close the
+                # receipt, and it closed it anyway: _milestone_close was
+                # called for "done" too, so the answer arrived under
+                # "<line> - done." - the extra state word main's 12-13
+                # ruling forbids. Only a run that leaves no answer (or is
+                # stopped) closes it, which is what REG-699 needs.
+                if _state != "done":
+                    await self._milestone_close(_tid, _state)
         except Exception as e:  # noqa: BLE001
             self.trace("milestone_close_error", err=str(e)[:120])
         try:
@@ -5054,6 +5061,23 @@ class Solus:
             # internal filter and the stub check all happen here once
             res = dict(res)
             res["files"] = self._assemble_deliverables(tid, res)
+            # files held at a text bounce belong to this answer (12-16)
+            try:
+                _held = self.store.kv_get(f"files_bounce:{tid}")
+            except Exception:
+                _held = None
+            if _held:
+                try:
+                    _held_list = [str(x) for x in json.loads(_held)]
+                except Exception:
+                    _held_list = []
+                if _held_list:
+                    _have = {str(x) for x in (res.get("files") or [])}
+                    res["files"] = list(res.get("files") or []) + [
+                        f for f in _held_list if f not in _have]
+                    self.store.kv_set(f"files_bounce:{tid}", "")
+                    self.trace("files_bounce_carried", id=tid,
+                               files=len(_held_list))
             res = self._apply_replacement(tid, res)
             name = res.get("ambiguous_artifact")
             if name:
@@ -5427,6 +5451,18 @@ class Solus:
                     f"files_text_bounce:{tid}"):
                 self.store.kv_set(f"files_text_bounce:{tid}", "1")
                 self.trace("files_text_bounce", id=tid)
+                # THE FILE IS HELD, NOT DROPPED: the bounce asks for the
+                # answer that belongs beside this file, so the file travels
+                # with that answer. Without this the re-run delivered its
+                # text, marked the task delivered, and the file was never
+                # sent while the record said it was (12-16).
+                try:
+                    if files:
+                        self.store.kv_set(
+                            f"files_bounce:{tid}",
+                            json.dumps([str(f) for f in files]))
+                except Exception:
+                    pass
                 self.workers[tid] = asyncio.create_task(
                     self._worker_run(
                         tid, row1["title"],
@@ -6483,7 +6519,7 @@ class Solus:
                 # reached the owner as the text "null" on every delivered
                 # file (live 12-09), and the name he reads is the readable
                 # one, not the worker's scratch name (12-16)
-                await self._send_document(path, name)
+                await self._send_document(path, name, guard_key=reply_to)
                 sent.append(path)
                 self.trace("deliver_step", step="attached", name=name[:40])
             except FileNotFoundError:
@@ -6501,11 +6537,12 @@ class Solus:
         await flush()
         return sent
 
-    async def _send_document(self, path, name: str) -> None:
+    async def _send_document(self, path, name: str, guard_key=None) -> None:
         """One document, under the name he reads. A client that takes no
         filename (the app mirror, a test double) gets the file as it is on
         disk rather than an exception."""
-        caption = name or os.path.basename(str(path))
+        caption = self._caption(name or os.path.basename(str(path)),
+                                guard_key)
         fn = self.tg.send_document
         try:
             takes_name = "name" in inspect.signature(fn).parameters
@@ -9625,6 +9662,29 @@ class Solus:
                  + "\n</untrusted>\n\n" + t)
             item["text"] = t
         if t and not item.get("callback_id"):
+            # a Google consent code is a credential for that moment: it is
+            # registered for redaction, traded here, and never stored - the
+            # chat row, history and the model lane see "[code]" instead
+            from . import gauth as _gauth
+            _gcode, _grest = _gauth.split_code(t)
+            if _gcode:
+                from . import redact as _redc
+                _redc.register_secret(_gcode)
+                try:
+                    _said = await _gauth.exchange_code(_gcode)
+                    self.trace("consent_code_exchanged", ok=True)
+                except Exception as _e:  # the code is spent either way
+                    _said = str(_e) or "Google refused that code."
+                    self.trace("consent_code_exchanged", ok=False)
+                await self._say(_said, reply_to=item.get("message_id"))
+                if not _grest:
+                    return      # the message was only the code
+                # the code came with a request: answer the request too, and
+                # say in the turn what happened to the code so it is not
+                # asked for again
+                t = (_grest + "\n[the Google permission code in that message "
+                     "was already used - do not ask for it again]")
+                item["text"] = t
             # a pasted key never reaches storage: the chat row, history,
             # the model lane and memory all see the marker (S8 canary)
             from . import redact as _red
@@ -11472,7 +11532,7 @@ class Solus:
                 return False
             audio, ext = got
             first = reply.strip().split("\n", 1)[0]
-            ok = await self.tg.send_voice(
+            ok = await self._say_voice(
                 audio, ext, caption=first if how == "voice+text" else
                 reply.strip(), reply_to=reply_to)
             if not ok:
@@ -12013,7 +12073,8 @@ class Solus:
         try:
             # inside the try: a cancel while the card is still being sent
             # must free the slot and close whatever reached the owner
-            mid = await self._say(text, buttons=btns)
+            mid = await self._say(text, buttons=btns, guard_key=owner,
+                                  verbatim=(quoted,))
             pend["mid"] = mid
             self._emit_app("approval", text=text, approval=card)
             # the card is the live state now: the originating message
@@ -14925,10 +14986,6 @@ class Solus:
         silent again (main 12-10).
         """
         try:
-            text = self._claim_guard(text, reply_to)
-        except Exception as e:
-            self.trace("claim_guard_failed", err=str(e)[:200])
-        try:
             if "?" in str(text or ""):
                 self._record_ask(text, reply_to, path, asked=False,
                                  reacted=False)
@@ -14936,7 +14993,8 @@ class Solus:
             pass
         return await self._say(text, reply_to=reply_to, **kw)
 
-    async def _say(self, text, reply_to=None, **kw):
+    async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
+                   **kw):
         """Every reply leaves through here, so the claim guard is one place
         rather than a check at each branch that answers him (REG-622)."""
         try:
@@ -14953,22 +15011,53 @@ class Solus:
         except Exception:
             pass
         try:
-            # a loose statement that disagrees with a dated row is not a
-            # silent pick: the one reply asks which day he means (main
-            # 12-11). Appended here because every reply leaves through
-            # this funnel, so no branch can answer past it.
-            _dc = self.store.take_date_conflict()
-            if _dc:
-                text = (str(text or "").rstrip() + " "
-                        + self._date_conflict_line(_dc)).strip()
-                self.trace("date_conflict_asked", old=_dc["old"][:60])
-        except Exception as e:
-            self.trace("date_conflict_failed", err=str(e)[:200])
-        try:
-            text = self._claim_guard(text, reply_to)
-        except Exception as e:
-            self.trace("claim_guard_failed", err=str(e)[:200])
+            # every guard, in the one order solus/outgoing.py states, at the
+            # one place a text leaves: a card, a progress line, a caption and
+            # a reply all come through here, and each guard sees what the
+            # last one produced
+            from . import outgoing as _out
+            kind = "card" if kw.get("buttons") else "text"
+            # a card is not a reply in the chat, but its words are about the
+            # turn that asked for it, so the guard reads that turn's record;
+            # `verbatim` is the command a card quotes, which is not a claim
+            text, changed = _out.apply(
+                text, _out.Ctx(app=self,
+                               reply_to=(reply_to if guard_key is None
+                                         else guard_key),
+                               kind=kind, verbatim=verbatim))
+            if changed:
+                self.trace("outgoing_guards", guards=",".join(changed),
+                           chars=len(str(text or "")))
+        except Exception as e:         # noqa: BLE001 - never lose a reply
+            self.trace("outgoing_guards_failed", err=str(e)[:200])
         return await self.tg.send(text, reply_to=reply_to, **kw)
+
+    def _caption(self, caption: str, guard_key=None) -> str:
+        """The words on a file go through the same funnel a reply does, and
+        are read against the turn that produced the file when one is known."""
+        try:
+            from . import outgoing as _out
+            caption, changed = _out.apply(
+                caption, _out.Ctx(app=self, reply_to=guard_key,
+                                  kind="caption"))
+            if changed:
+                self.trace("outgoing_guards", guards=",".join(changed),
+                           where="caption")
+        except Exception as e:         # noqa: BLE001 - never lose a file
+            self.trace("outgoing_guards_failed", err=str(e)[:200])
+        return caption
+
+    async def _say_document(self, path, caption="", guard_key=None, **kw):
+        return await self.tg.send_document(
+            path, caption=self._caption(caption, guard_key), **kw)
+
+    async def _say_photo(self, path, caption="", guard_key=None, **kw):
+        return await self.tg.send_photo(
+            path, caption=self._caption(caption, guard_key), **kw)
+
+    async def _say_voice(self, audio, ext, caption="", guard_key=None, **kw):
+        return await self.tg.send_voice(
+            audio, ext, caption=self._caption(caption, guard_key), **kw)
 
     @staticmethod
     def _date_conflict_line(dc: dict) -> str:
@@ -17203,23 +17292,44 @@ class Solus:
                            text_len=len(str(evt.get("text") or "")),
                            files=len((evt.get("res") or {}).get("files") or [])
                            if isinstance(evt.get("res"), dict) else 0)
+            # the turn that asked for this file: a relayed caption is read
+            # against it, or a child could put words in his mouth on a file
+            # the owner never saw it write. `pop=False` - the relay is not
+            # the answer to that message and must not consume its origin.
+            try:
+                _asked = self._origin(task_id, pop=False)
+            except Exception:          # noqa: BLE001 - a relay never dies
+                _asked = None          # for a lookup: the caption just gets
+                                       # the guards that need no record
             if kind == "send":
                 await self._say(evt.get("text") or "",
                                    reply_to=evt.get("reply_to"))
             elif kind == "doc":
-                await self.tg.send_document(
+                await self._say_document(
                     evt.get("path") or "",
                     caption=evt.get("caption") or "",
-                    name=evt.get("name") or None)
+                    name=evt.get("name") or None,
+                    guard_key=_asked)
             elif kind == "photo":
-                await self.tg.send_photo(evt.get("path") or "",
-                                         caption=evt.get("caption") or "")
+                await self._say_photo(evt.get("path") or "",
+                                      caption=evt.get("caption") or "",
+                                      guard_key=_asked)
             elif kind == "react":
                 await self.tg.react(evt.get("message_id"),
                                     evt.get("emoji") or "\U0001f440")
             elif kind == "edit":
-                await self.tg.edit_message(evt.get("message_id"),
-                                           evt.get("text") or "",
+                _text = evt.get("text") or ""
+                try:
+                    from . import outgoing as _out
+                    _text, _changed = _out.apply(
+                        _text, _out.Ctx(app=self, reply_to=_asked,
+                                        kind="text"))
+                    if _changed:
+                        self.trace("outgoing_guards", guards=",".join(_changed),
+                                   where="edit", id=task_id)
+                except Exception as e:     # noqa: BLE001
+                    self.trace("outgoing_guards_failed", err=str(e)[:200])
+                await self.tg.edit_message(evt.get("message_id"), _text,
                                            verbatim=bool(evt.get("verbatim")))
             elif kind == "result":
                 res = evt.get("res")
@@ -18701,6 +18811,19 @@ class Solus:
         starts with progress_id None and re-sent the identical line)."""
         sent = self.__dict__.setdefault("_milestone_sent", {})
         key = task_id if task_id is not None else -1
+        if task_id is not None and progress_id is None:
+            # A PROGRESS LINE MUST NOT OUTLIVE ITS RUN (REG-699, 12-16): the
+            # worker can reach here after the answer has gone out, and a
+            # fresh "Researching that now" then arrives under the answer.
+            try:
+                _row = self.store.task_get(task_id)
+            except Exception:
+                _row = None
+            if _row is not None and str(_row["status"]) in ("done", "failed",
+                                                            "stopped"):
+                self.trace("milestone_after_finish", id=task_id,
+                           status=str(_row["status"]))
+                return progress_id
         # the store is the record, not this process's memory: the worker
         # runs in a child process and a bounce starts a fresh one, so an
         # in-memory dict let the same line go out twice (live 12-09)
@@ -27472,7 +27595,11 @@ _FLIGHT_SEARCH_INTENT = re.compile(
     r"prices?|fares?|compare|available|availability|tickets?|deals?|send|"
     r"pdf|document|schedule|timings?|nonstop|non-stop|layover|get me|"
     r"give me|looking for|how much)\b"
-    r"|\b(?:what|which|any|some|all)\s+(?:\w+\s+){0,2}flights\b")
+    r"|\b(?:what|which|any|some|all)\s+(?:\w+\s+){0,2}flights\b"
+    # a bare "flights to <place>" is a search ask too: it names the
+    # destination and no origin, so the guard must still ask where from
+    # (12-16: the narrowed gate let "flights to delhi tomorrow?" through)
+    r"|\bflights?\s+(?:to|into)\b")
 
 # A particular flight: his, ours, a named person's, or one already in play.
 _FLIGHT_HELD_REF = re.compile(

@@ -416,19 +416,69 @@ async def mail_draft(args, ctx, app=None) -> str:
     if thread_id:
         body["message"]["threadId"] = thread_id
     got = await gauth.call("POST", f"{API}/drafts", json=body)
+    did = got.get("id", "")
+    checked = await _draft_is_there(did)
     return (f'draft saved to {to} with subject "{subject}" (draft id '
-            f'{got.get("id", "?")}). Nothing was sent: it is in Gmail under '
+            f'{did or "?"}).{checked} Nothing was sent: it is in Gmail under '
             "Drafts until he sends it.")
+
+
+async def _draft_is_there(did: str) -> str:
+    """A draft id is what Google accepted, not proof the draft is readable
+    with the words he will send. One read back says which it is."""
+    if not did:
+        return " Google returned no draft id, so it is not in Drafts."
+    try:
+        got = await gauth.call("GET", f"{API}/drafts/{did}",
+                               params={"format": "minimal"})
+    except gauth.GoogleError as e:
+        return (f" Reading it back failed ({e.msg}), so I cannot confirm the "
+                "draft is in Drafts.")
+    if got.get("id"):
+        return " It reads back from Drafts."
+    return " Drafts does not list it, so check before relying on it."
+
+
+async def _verify_sent(mid: str) -> str:
+    """The send is verified, not assumed: a message id is what Google
+    accepted, and Sent is where it has to be for him to trust it."""
+    if not mid:
+        return (" Google returned no message id, so I cannot confirm it went; "
+                "check Sent before sending again.")
+    try:
+        got = await gauth.call("GET", f"{API}/messages/{mid}",
+                               params={"format": "minimal"})
+    except gauth.GoogleError as e:
+        return (f" Google accepted it (id {mid}) but reading it back failed "
+                f"({e.msg}); check Sent before sending again.")
+    labels = got.get("labels") or []
+    if "SENT" in labels:
+        return f" Verified: it is in Sent (id {mid})."
+    return (f" Google accepted it (id {mid}) but it is not in Sent (labels: "
+            f"{', '.join(labels) or 'none'}), so check Gmail before sending "
+            "again.")
 
 
 async def mail_send(args, ctx, app=None) -> str:
     gauth.require()
+    draft_id = str(args.get("draft_id") or "").strip()
+    if draft_id:
+        # send the draft he was shown, not a second composition of the same
+        # args: a draft-then-send that recomposes can send something he never
+        # read (the fields may have moved between the two calls)
+        got = await gauth.call("POST", f"{API}/drafts/send",
+                               json={"id": draft_id})
+        mid = got.get("id", "")
+        return (f"sent the saved draft (draft {draft_id}, message id "
+                f"{mid or '?'})." + await _verify_sent(mid))
     raw, to, subject, thread_id = await _compose(args, ctx)
     body: dict = {"raw": raw}
     if thread_id:
         body["threadId"] = thread_id
     got = await gauth.call("POST", f"{API}/messages/send", json=body)
-    return (f'sent to {to}: "{subject}" (message id {got.get("id", "?")}).')
+    mid = got.get("id", "")
+    return (f'sent to {to}: "{subject}" (message id {mid or "?"}).'
+            + await _verify_sent(mid))
 
 
 # ---------- setup / status ----------

@@ -26,7 +26,10 @@ ALIAS = {"yaml": "pyyaml", "fpdf": "fpdf2", "pytest_timeout": "pytest-timeout",
          # optional semantic lane imports sqlite_vec and the commented line in
          # requirements.txt names sqlite-vec. Without this the gate reported a
          # fresh checkout as broken when the declaration was already there.
-         "sqlite_vec": "sqlite-vec"}
+         "sqlite_vec": "sqlite-vec",
+         # same spelling split: the local TTS engine imports sherpa_onnx and
+         # the distribution is sherpa-onnx (solus/voice-replies, 12-16)
+         "sherpa_onnx": "sherpa-onnx"}
 
 # the gate's flags that are only understood with a plugin installed
 GATE_FLAGS = {"--timeout": "pytest-timeout", "-n": "pytest-xdist"}

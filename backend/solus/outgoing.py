@@ -1,0 +1,181 @@
+"""Every text that leaves for him, through one ordered set of guards.
+
+Each guard used to be added where someone remembered to add it: a score in a
+reply, a number he never said, an internal id, a date that disagreed with a
+stored row. Five hooks in five places means a text can leave with four of the
+five applied and nobody can say which order they ran in.
+
+So the guards are registered here, once, in a stated order, and applied in one
+loop at the exit:
+
+  1. ids           internal ids and host paths never reach him
+  2. date_conflict a statement that disagrees with a dated row asks which day
+  3. claim         a number he never stated is not put in his mouth
+  4. score         a score, and the counts behind it, are a run's or the
+                   dated record's
+
+Two properties matter more than the list:
+
+  * each guard sees the text the last one produced, so the order is a real
+    pipeline rather than five independent reads of the same input;
+  * a guard that raises never costs him the text. A broken guard is a missing
+    guard, not a dropped reply.
+
+A text that no guard has anything to say about comes out byte for byte
+unchanged: `apply` only assigns when a guard returned a different string.
+
+Kinds: a reply and a card and a caption are not the same envelope. A card
+carries a command that must reach him verbatim, so a guard declares the kinds
+it may touch, and the id scrubber - which rewrites "#12" - stays off cards.
+
+What does not live here: `redact_literals` and `outgoing_text` in
+solus/telegram.py. The first is a last-mile scrub for registered secrets and
+must run after every transformation, so it belongs at the transport; the
+second is about how a line reads (narration, pronouns, semicolons), not about
+whether it is true.
+"""
+
+from __future__ import annotations
+
+import re
+
+from . import scoreline
+from .visible import scrub_ids
+
+# (name, fn, kinds) in the order they run
+GUARDS: list = []
+
+
+class Ctx:
+    """What a guard may need: the app, who it is for, the envelope, and any
+    span that must reach him byte for byte (a card's command)."""
+
+    __slots__ = ("app", "reply_to", "kind", "verbatim")
+
+    def __init__(self, app=None, reply_to=None, kind: str = "text",
+                 verbatim=()):
+        self.app = app
+        self.reply_to = reply_to
+        self.kind = kind
+        self.verbatim = tuple(v for v in (verbatim or ()) if v)
+
+
+def register(name: str, fn, kinds=("text",), before: str | None = None) -> None:
+    """Add a guard. This one call is the whole change: every sender - a
+    reply, a card, a caption, a progress line, a worker relay - gets it, and
+    the structural test keeps every sender on this path."""
+    if any(n == name for n, _, _ in GUARDS):
+        GUARDS[:] = [g for g in GUARDS if g[0] != name]
+    entry = (name, fn, tuple(kinds))
+    if before:
+        for i, (n, _, _) in enumerate(GUARDS):
+            if n == before:
+                GUARDS.insert(i, entry)
+                return
+    GUARDS.append(entry)
+
+
+def unregister(name: str) -> None:
+    GUARDS[:] = [g for g in GUARDS if g[0] != name]
+
+
+def order() -> list:
+    return [n for n, _, _ in GUARDS]
+
+
+def apply(text: str, ctx: Ctx | None = None, kind: str | None = None):
+    """Run every guard this envelope allows, in order. Returns the text and
+    the names of the guards that changed it."""
+    if not isinstance(text, str):
+        return text, []
+    ctx = ctx or Ctx()
+    kind = kind or ctx.kind or "text"
+    changed = []
+    for name, fn, kinds in list(GUARDS):
+        if kind not in kinds:
+            continue
+        try:
+            out = fn(text, ctx)
+        except Exception:              # noqa: BLE001 - a guard never costs
+            continue                   # him the text
+        if isinstance(out, str) and out != text:
+            changed.append(name)
+            text = out
+    return text, changed
+
+
+# ---------- the guards, in the order they run ----------
+
+def _ids(text: str, ctx) -> str:
+    """'#34', 'task #34' and the host path under the data dir never leave."""
+    return scrub_ids(text)
+
+
+def _date_conflict(text: str, ctx) -> str:
+    app = getattr(ctx, "app", None)
+    if app is None:
+        return text
+    dc = app.store.take_date_conflict()
+    if not dc:
+        return text
+    app.trace("date_conflict_asked", old=str(dc.get("old"))[:60])
+    return (text.rstrip() + " " + app._date_conflict_line(dc)).strip()
+
+
+def _claim(text: str, ctx) -> str:
+    """A number or a fact he never said is not put in his mouth - on a card
+    or a caption any more than in a reply.
+
+    A card quotes a command, and a command's arguments are not claims: the
+    spans in `ctx.verbatim` are cut out, the prose around them is guarded, and
+    the spans go back in byte for byte. If the prose does not change, the
+    original string is returned, so the funnel reports nothing."""
+    app = getattr(ctx, "app", None)
+    if app is None:
+        return text
+    key = getattr(ctx, "reply_to", None)
+    spans = getattr(ctx, "verbatim", ()) or ()
+    if not spans:
+        return app._claim_guard(text, key)
+    pieces = [text]
+    for span in spans:
+        nxt = []
+        for piece in pieces:
+            if piece == span:
+                nxt.append(piece)
+                continue
+            chunks = piece.split(span)
+            for i, chunk in enumerate(chunks):
+                if i:
+                    nxt.append(span)
+                nxt.append(chunk)
+        pieces = nxt
+    out = []
+    for piece in pieces:
+        if piece in spans or not piece.strip():
+            out.append(piece)
+            continue
+        guarded = app._claim_guard(piece, key)
+        if guarded == piece:
+            out.append(piece)
+            continue
+        # the guard rebuilds a sentence from its kept parts, so it drops the
+        # whitespace that separated the prose from the command: put it back,
+        # or the command lands on the end of the guard's line
+        lead = piece[:len(piece) - len(piece.lstrip())]
+        trail = piece[len(piece.rstrip()):]
+        out.append(lead + guarded.strip() + trail)
+    new = "".join(out)
+    return text if new == text else new
+
+
+def _score(text: str, ctx) -> str:
+    app = getattr(ctx, "app", None)
+    store = getattr(app, "store", None)
+    return scoreline.guard_reply(text, store)
+
+
+register("ids", _ids, kinds=("text", "caption"))
+register("date_conflict", _date_conflict, kinds=("text",))
+register("claim", _claim, kinds=("text", "card", "caption"))
+register("score", _score, kinds=("text", "card", "caption"))

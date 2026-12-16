@@ -25,7 +25,9 @@ library, which this repo already ships.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
+import urllib.parse
 
 import httpx
 
@@ -44,6 +46,18 @@ SCOPES = ("https://www.googleapis.com/auth/gmail.modify "
           "https://www.googleapis.com/auth/calendar "
           "https://www.googleapis.com/auth/drive.readonly "
           "https://www.googleapis.com/auth/documents.readonly")
+
+# What a write needs on top of the read grant. documents lets Solus create
+# and edit a Doc; drive.file is the narrow Drive scope - only files Solus
+# creates, or files he opens with it. Nothing wider, ever: a tool that writes
+# must not be able to read his whole Drive.
+# a tuple, not one long string: " ".join over a string would space out every
+# character and the link would ask Google for nonsense scopes
+WRITE_SCOPES = ("https://www.googleapis.com/auth/documents",
+                "https://www.googleapis.com/auth/drive.file")
+
+AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+
 
 # the secret names, in the order the setup message lists them
 CLIENT_ID = "GOOGLE_CLIENT_ID"
@@ -147,6 +161,162 @@ def setup_hint() -> str:
               "token with offline access), allowed for "
               "oauth2.googleapis.com, gmail.googleapis.com, "
               "www.googleapis.com and docs.googleapis.com. Scopes: " + SCOPES)
+
+
+def granted() -> set:
+    """The scopes the token in hand was actually issued for."""
+    return {x for x in str(last_scope() or "").split() if x}
+
+
+def can_write() -> bool:
+    """True only when the token can honour a Doc write. A tool must ask this
+    before it calls, so he never gets a 403 dressed up as a failure."""
+    return "https://www.googleapis.com/auth/documents" in granted()
+
+
+def consent_url(redirect: str = "http://localhost") -> str:
+    """The link he clicks to grant the write scopes.
+
+    An installed-app client has no redirect host we own, so this lands on
+    localhost and the browser shows a page that will not load: the `code=` in
+    that address bar is what he sends back. Stated plainly in
+    `write_refusal`, because a link whose next step is unexplained is a dead
+    end he has to debug.
+    """
+    try:
+        client_id = _value(CLIENT_ID)
+    except GoogleError:
+        return ""          # nothing to build a link from: the hint says why
+    q = urllib.parse.urlencode({
+        "client_id": client_id,
+        "redirect_uri": redirect,
+        "response_type": "code",
+        "scope": " ".join(WRITE_SCOPES),
+        "access_type": "offline",
+        "prompt": "consent",
+    })
+    return f"{AUTH_URL}?{q}"
+
+
+def write_refusal(what: str = "writing to a Doc") -> str:
+    """The one line a write tool says instead of calling Google on a token
+    that cannot honour it."""
+    if can_write():
+        return ""
+    link = consent_url()
+    if not link:
+        return setup_hint()
+    return (f"{what} needs one more permission. Open this link, approve it, "
+            f"then send me the code from the address bar:\n{link}\n"
+            f"(The page it lands on will not load. That is expected: the "
+            f"code is in the address bar.)")
+
+
+# A Google consent code: `4/0A...` in the address bar, bare or after
+# `code=`, and URL-encoded as `4%2F0A...` when it is copied whole.
+_CODE_RE = re.compile(r"(?:[?&#]code=|\bcode\s*[:=]\s*)?"
+                      r"(4(?:/|%2F)0[A-Za-z0-9._%\-]{20,})")
+
+
+def find_code(text: str) -> str:
+    """The consent code inside what he pasted, or "". Never logged."""
+    m = _CODE_RE.search(str(text or ""))
+    if not m:
+        return ""
+    return urllib.parse.unquote(m.group(1))
+
+
+def strip_code(text: str) -> str:
+    """The same message with the code taken out, for storage."""
+    return _CODE_RE.sub("[code]", str(text or "")).strip()
+
+
+# the words that carry no request: a message made only of these, once the
+# code is gone, was only the code
+_FILLER = {"here", "is", "the", "this", "that", "my", "code", "codes", "ok",
+           "okay", "thanks", "thank", "you", "done", "pasted", "paste",
+           "from", "address", "bar", "it", "s", "and", "also", "so", "got",
+           "have", "i", "we", "all", "set", "approved", "granted", "sent"}
+
+
+def _bare(word: str) -> str:
+    return word.strip(" :;,.!?-()[]\"'").lower()
+
+
+def split_code(text: str) -> tuple:
+    """(the code, the rest of the message).
+
+    A message that carries the code and a request keeps the request: only the
+    code, the label in front of it and a copied URL's leftover query string
+    are taken out. If nothing but filler is left, the message was only the
+    code and the rest is "".
+    """
+    text = str(text or "")
+    code = find_code(text)
+    if not code:
+        return "", text
+    rest = _CODE_RE.sub(" ", text)
+    # a pasted address bar leaves the query string behind
+    rest = re.sub(r"[?&#]*(?:scope|authuser|prompt|access_type|hd|"
+                  r"include_granted_scopes)=[^\s&]*", " ", rest, flags=re.I)
+    rest = re.sub(r"\b(?:here(?:'s| is)|this is)?\s*the?\s*codes?\b\s*"
+                  r"[:=]?\s*", " ", rest, flags=re.I)
+    rest = " ".join(rest.split()).strip(" :;,.!?-")
+    words = rest.split()
+    while words and (_bare(words[0]) in _FILLER or not _bare(words[0])):
+        words.pop(0)
+    if not words or all(_bare(w) in _FILLER for w in words):
+        return code, ""
+    return code, " ".join(words)
+
+
+async def _token_post(body: dict) -> tuple:
+    """One POST to the token endpoint. The seam a test patches."""
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        r = await client.post(TOKEN_URL, data=body)
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, {}
+
+
+async def exchange_code(code: str, redirect: str = "http://localhost") -> str:
+    """Trade the one-time consent code for a refresh token and store it.
+
+    The code is a credential for that moment: it is registered for redaction
+    before anything else runs, it is never traced, and it is never echoed back
+    - not in the success line, not in an error, not in a log.
+    """
+    from . import redact as _redact
+    code = str(code or "").strip()
+    if not code:
+        raise GoogleError("no code in that message: paste the `code=` value "
+                          "from the address bar of the page the link opened.")
+    _redact.register_secret(code)
+    body = {"client_id": _value(CLIENT_ID),
+            "client_secret": _value(CLIENT_SECRET),
+            "code": code, "grant_type": "authorization_code",
+            "redirect_uri": redirect}
+    status, data = await _token_post(body)
+    if status != 200:
+        # the code itself never appears in the refusal
+        reason = str(data.get("error") or "")[:60] or f"HTTP {status}"
+        raise GoogleError("Google refused that code (" + reason + "). Open "
+                          "the link again and paste the new one.")
+    token = str(data.get("refresh_token") or "")
+    if not token:
+        raise GoogleError("Google returned no refresh token. The link has to "
+                          "be opened with the consent prompt, and the account "
+                          "must not have already granted these scopes.")
+    from . import secrets as _secrets
+    _secrets.save(REFRESH_TOKEN, token, [TOKEN_URL])
+    _redact.register_secret(token)
+    reset()
+    granted_now = " ".join(sorted(granted()))
+    return ("Connected. Google granted: " + (granted_now or "the scopes asked")
+            + (". I can create a Doc now." if can_write() else
+               ". It did not include the Doc write scope, so creating one "
+               "will still refuse."))
 
 
 async def _post_token(client: httpx.AsyncClient) -> dict:
@@ -369,3 +539,7 @@ def _refusal(r: httpx.Response) -> str:
         return ("Google is rate limiting this account right now (429). "
                 "Try again in a minute.")
     return f"Google refused it ({code}{' ' + reason if reason else ''}): {tail}"
+
+async def connect(args, ctx=None, app=None) -> str:
+    """The tool the front calls with the pasted code."""
+    return await exchange_code(str((args or {}).get("code") or ""))

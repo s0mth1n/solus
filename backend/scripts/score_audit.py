@@ -1,0 +1,1166 @@
+"""Score the matrix against the tree it is published from, not the branch
+that built it.
+
+`docs/COMPARISON.md` was scored while each row's branch was in front of
+whoever wrote it. A row can outlive its code: the branch is not merged, the
+file was renamed, or the test that proved it fails on the merged tree. This
+command answers one question per row - is the thing it claims actually here,
+on this tree - and then computes the score twice:
+
+  * as published, so the old number can be reproduced from the same matrix;
+  * audited, with every row that names an artefact this tree does not have,
+    or whose named test fails here, scored as not there.
+
+A row that claims nothing checkable is reported as unverified and keeps its
+published verdict, and the report says how many rows and how much weight
+that is, because an unverifiable row is not evidence either way.
+
+What a row's Solus cell can name, and how each is checked:
+
+  some_file.py            the file exists somewhere in the repo
+  module.symbol           solus/<module>.py defines that name
+  --flag / field=value    solus/config.py declares the field (and default)
+  /v1/route               appapi.py answers that path
+  tests/test_x.py::name   the test exists, and running its file passes
+
+Tests run one file at a time, serially, because the box is shared.
+"""
+import argparse
+import importlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BACKEND = os.path.dirname(HERE)
+REPO = os.path.dirname(BACKEND)
+DOC = os.path.join(REPO, "docs", "COMPARISON.md")
+
+COLS = 9
+# the matrix on this tree: row | feature | solus | peers | comparable |
+# verdict | fit | note | tag
+FEATURE, SOLUS, PEERS, COMPARABILITY, VERDICT, FIT, NOTE, LEFT, TAG = (
+    1, 2, 3, 4, 5, 6, 7, 8, 8)
+
+_STOP_FILES = {"README.md", "DESIGN.md", "COMPARISON.md", "config.yaml"}
+
+
+def cells(line: str) -> list:
+    body = line.strip()
+    body = re.sub(r"<!--.*?-->", "", body).strip()
+    if not (body.startswith("|") and body.endswith("|")):
+        return []
+    return [c.strip() for c in re.split(r"(?<!\\)\|", body[1:-1])]
+
+
+def rows_of(text: str) -> list:
+    out = []
+    for line in text.splitlines():
+        c = cells(line)
+        if len(c) == COLS and c[0].isdigit():
+            out.append(c)
+    return out
+
+
+def weight_of(fit: str):
+    m = re.match(r"\s*(\d)", fit or "")
+    return int(m.group(1)) if m else None
+
+
+def points_of(verdict: str):
+    v = (verdict or "").strip()
+    if not v or v.lower().startswith("not comparable"):
+        return None
+    if v == "Solus ahead":
+        return 1.0
+    if v == "Tie":
+        return 0.5
+    if v.lower().endswith("ahead"):
+        return 0.0
+    return None
+
+
+# ---- what a cell names -------------------------------------------------
+
+_FILE_RE = re.compile(r"\b([A-Za-z_][\w\-]*\.py)\b")
+_SYM_RE = re.compile(r"\b([a-z_][\w]*)\.([A-Za-z_]\w*)\b")
+_ROUTE_RE = re.compile(r"(/v1/[A-Za-z0-9_\-/{}.]+)")
+_CFG_RE = re.compile(r"\b([a-z_][a-z0-9_]{3,})\s*=\s*(True|False|\d+)")
+_TEST_RE = re.compile(r"\b(tests/[\w/]+\.py)(?:::(\w+))?")
+
+
+def named_in(solus_cell: str) -> dict:
+    """Every artefact a Solus cell points at, by kind."""
+    cell = solus_cell or ""
+    files = sorted({f for f in _FILE_RE.findall(cell)
+                    if f not in _STOP_FILES})
+    # "summ.py" is a file, not module "summ" attribute "py": an extension is
+    # never a symbol name
+    ext = {"py", "md", "json", "yaml", "yml", "txt", "db", "log", "sh"}
+    syms = sorted({(m, s) for m, s in _SYM_RE.findall(cell)
+                   if s not in ext
+                   and (f"{m}.py" in cell or m in ("store", "agent", "cfg",
+                                                   "config", "self"))})
+    routes = sorted(set(_ROUTE_RE.findall(cell)))
+    tests = sorted({t for t in _TEST_RE.findall(cell)})
+    # a "field=value" is only a config claim when the cell says config
+    cfgs = (sorted(set(_CFG_RE.findall(cell)))
+            if "config" in cell.lower() else [])
+    return {"files": files, "symbols": syms, "routes": routes,
+            "tests": tests, "config": cfgs}
+
+
+def find_file(name: str):
+    for root, dirs, files in os.walk(os.path.join(REPO, "backend")):
+        dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git")]
+        if name in files:
+            return os.path.join(root, name)
+    return None
+
+
+def has_symbol(module: str, name: str):
+    """(found, why). Imports solus/<module>.py and looks for the name."""
+    path = os.path.join(BACKEND, "solus", f"{module}.py")
+    if not os.path.exists(path):
+        return False, f"no solus/{module}.py"
+    sys.path.insert(0, BACKEND)
+    try:
+        mod = importlib.import_module(f"solus.{module}")
+    except Exception as e:
+        return False, f"solus/{module}.py does not import ({type(e).__name__})"
+    if hasattr(mod, name):
+        return True, ""
+    try:
+        src = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return False, f"solus/{module}.py unreadable"
+    if re.search(r"\b%s\b" % re.escape(name), src):
+        return True, ""
+    return False, f"solus/{module}.py has no {name}"
+
+
+def has_route(route: str):
+    path = os.path.join(BACKEND, "solus", "appapi.py")
+    if not os.path.exists(path):
+        return False, "no appapi.py"
+    src = open(path, encoding="utf-8", errors="replace").read()
+    head = route.rstrip("/").split("/")[2] if route.count("/") >= 2 else ""
+    if head and head in src:
+        return True, ""
+    return False, f"appapi.py answers no {route}"
+
+
+def has_config(field: str, default: str):
+    path = os.path.join(BACKEND, "solus", "config.py")
+    if not os.path.exists(path):
+        return False, "no config.py"
+    src = open(path, encoding="utf-8", errors="replace").read()
+    if not re.search(r"\b%s\s*:" % re.escape(field), src):
+        return False, f"config.py has no field {field}"
+    return True, ""
+
+
+def run_test_file(rel: str, cache: dict):
+    """(ok, why). One file, serially: this box is shared."""
+    if rel in cache:
+        return cache[rel]
+    path = _repo_path(rel)
+    if path is None:
+        cache[rel] = (False, f"{rel} does not exist")
+        return cache[rel]
+    env = dict(os.environ)
+    env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    # the suite's conftest and its `solus` imports resolve from backend/,
+    # so the test runs from there with a path relative to it
+    cwd = BACKEND if path.startswith(BACKEND) else REPO
+    rel_path = os.path.relpath(path, cwd)
+    try:
+        got = subprocess.run(
+            [sys.executable, "-m", "pytest", rel_path, "-q", "-p",
+             "no:cacheprovider", "--timeout=180"],
+            cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        cache[rel] = (False, f"{rel} timed out")
+        return cache[rel]
+    except Exception as e:
+        cache[rel] = (False, f"{rel} could not run ({type(e).__name__})")
+        return cache[rel]
+    ok = got.returncode == 0
+    why = ""
+    if not ok:
+        tail = (got.stdout or "").strip().splitlines()[-3:]
+        why = f"{rel} fails here: " + " / ".join(t.strip() for t in tail)
+    cache[rel] = (ok, why[:300])
+    return cache[rel]
+
+
+_MARK = re.compile(r"<!--\s*claim:\s*([^>]*?)-->", re.S)
+_KV = re.compile(r"([a-z_]+)\s*=\s*([^|]+)")
+
+
+def markers_of(line: str) -> list:
+    """The claim markers on a row, as {kind: value}.
+
+    A marker is the row's own evidence and beats a guess read out of the
+    prose: `code=path::literal` (the file holds that text),
+    `test=path::name`, `file=path`, `route=/v1/x`, `config=field=value`.
+    """
+    out = []
+    for raw in _MARK.findall(line or ""):
+        # the row writer escapes the marker's own pipes so the table still
+        # splits into nine cells; the marker's syntax wants them raw
+        raw = raw.replace("\\|", "|")
+        got = {}
+        for k, v in _KV.findall(raw):
+            got[k.strip()] = v.strip()
+        if got:
+            out.append(got)
+    return out
+
+
+def _repo_path(path: str):
+    """A marker names a path the way the tree reads it: solus/x.py is under
+    backend/, tests/y.py too, docs/z.md is at the top."""
+    for base in (REPO, BACKEND):
+        full = os.path.join(base, path)
+        if os.path.exists(full):
+            return full
+    return None
+
+
+def _literal_present(path: str, literal: str) -> bool:
+    full = _repo_path(path)
+    if full is None:
+        return False
+    if not literal:
+        return True                    # the file itself is the thing
+    try:
+        src = open(full, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return False
+    return literal in src
+
+
+def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
+    """[] when the marker resolves, else the reasons it does not."""
+    bad = []
+    if "missing" in m:
+        # a behind row names the token whose appearance would close the gap.
+        # The claim is that it is NOT there: if it is, the row is out of date
+        # and has to be re-scored rather than quietly counted as a gap.
+        spec = m["missing"]
+        path, _, literal = spec.partition("::")
+        if _literal_present(path, literal):
+            bad.append(f"the gap is closed: {path} now has {literal!r}; "
+                       f"re-score this row")
+        return bad
+    if "code" in m:
+        spec = m["code"]
+        path, _, literal = spec.partition("::")
+        full = _repo_path(path)
+        if full is None:
+            bad.append(f"{path} is not in the tree")
+        elif literal:
+            try:
+                src = open(full, encoding="utf-8", errors="replace").read()
+            except OSError:
+                bad.append(f"{path} unreadable")
+            else:
+                if literal not in src:
+                    bad.append(f"{path} does not contain {literal!r}")
+    if "file" in m and _repo_path(m["file"]) is None:
+        bad.append(f"{m['file']} is not in the tree")
+    if "route" in m:
+        ok, why = has_route(m["route"])
+        if not ok:
+            bad.append(why)
+    if "config" in m:
+        field, _, default = m["config"].partition("=")
+        ok, why = has_config(field.strip(), default.strip())
+        if not ok:
+            bad.append(why)
+    if "test" in m:
+        rel, _, name = m["test"].partition("::")
+        if run_tests:
+            ok, why = run_test_file(rel, test_cache)
+            if not ok:
+                bad.append(why)
+        elif _repo_path(rel) is None:
+            bad.append(f"{rel} does not exist")
+    return bad
+
+
+def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
+              line: str = "") -> dict:
+    """Does this row's claim stand on this tree?"""
+    named = named_in(solus_cell)
+    missing = []
+    marks = markers_of(line) if line else []
+    for m in marks:
+        missing += resolve_marker(m, test_cache, run_tests)
+    for f in named["files"]:
+        if find_file(f) is None:
+            missing.append(f"{f} is not in the tree")
+    for mod, name in named["symbols"]:
+        ok, why = has_symbol(mod, name)
+        if not ok:
+            missing.append(why)
+    for route in named["routes"]:
+        ok, why = has_route(route)
+        if not ok:
+            missing.append(why)
+    for field, default in named["config"]:
+        ok, why = has_config(field, default)
+        if not ok:
+            missing.append(why)
+    tests = []
+    if run_tests:
+        for rel, name in named["tests"]:
+            ok, why = run_test_file(rel, test_cache)
+            tests.append({"file": rel, "test": name, "ok": ok, "why": why})
+            if not ok:
+                missing.append(why)
+    checkable = bool(marks or named["files"] or named["symbols"]
+                     or named["routes"] or named["config"] or named["tests"])
+    return {"named": named, "missing": missing, "tests": tests,
+            "checkable": checkable,
+            "state": ("missing" if missing else
+                      "backed" if checkable else "unverified")}
+
+
+_ABSENCE = re.compile(
+    r"\b(one key per|no direct equivalent|not implemented|not built|none\b|"
+    r"nothing built|absent|missing)", re.I)
+
+
+def doubts(rows: list) -> list:
+    """Rows whose own cell does not support their verdict.
+
+    Not a downgrade: a sentence can say "no direct equivalent in the peers"
+    and still be a row Solus leads. It is a list to read, because a cell
+    that admits the thing is absent while the row says Solus is ahead is the
+    shape of the one real error this audit found (row 89: "one key per
+    provider entry" on the credential-pool row).
+    """
+    out = []
+    for r in rows:
+        if r[VERDICT] not in ("Solus ahead", "Tie"):
+            continue
+        m = _ABSENCE.search(r[SOLUS] or "")
+        if m:
+            out.append({"row": r[0], "verdict": r[VERDICT],
+                        "said": m.group(0),
+                        "cell": (r[SOLUS] or "")[:160]})
+    return out
+
+
+def compute(rows: list, audited: dict, downgrade: bool) -> dict:
+    """The weighted score, with and without the audit's downgrades."""
+    scored, skipped = [], []
+    total_w = 0.0
+    got = 0.0
+    counts = {"Solus ahead": 0, "Tie": 0, "other ahead": 0}
+    per_w = {}
+    for r in rows:
+        w = weight_of(r[FIT])
+        p = points_of(r[VERDICT])
+        if w is None:
+            skipped.append({"row": r[0], "why": "no fit weight"})
+            continue
+        if w == 0:
+            skipped.append({"row": r[0], "why": "weight 0"})
+            continue
+        if p is None:
+            skipped.append({"row": r[0], "why": "no comparable verdict"})
+            continue
+        if not (r[PEERS] or "").strip():
+            skipped.append({"row": r[0], "why": "no competitor assessed"})
+            continue
+        verdict = r[VERDICT]
+        p_now = p
+        if downgrade and audited[r[0]]["state"] == "missing":
+            # the row claims code this tree does not have: it is not there,
+            # and a row that is not there cannot be level with anyone
+            p_now = 0.0
+            verdict = "not in integ"
+        total_w += w
+        got += p_now * w
+        scored.append({"row": r[0], "w": w, "verdict": verdict,
+                       "points": p_now, "published": p,
+                       "feature": r[FEATURE][:60]})
+        if verdict == "Solus ahead":
+            counts["Solus ahead"] += 1
+        elif verdict == "Tie":
+            counts["Tie"] += 1
+        elif verdict == "not in integ":
+            counts["other ahead"] += 1
+        else:
+            counts["other ahead"] += 1
+        b = per_w.setdefault(w, {"rows": 0, "ahead": 0, "tie": 0, "other": 0})
+        b["rows"] += 1
+        b["ahead" if verdict == "Solus ahead" else
+          "tie" if verdict == "Tie" else "other"] += 1
+    return {"score": round(100.0 * got / total_w, 1) if total_w else 0.0,
+            "scored": len(scored), "skipped": skipped, "weight": int(total_w),
+            "counts": counts, "per_weight": per_w, "rows": scored}
+
+
+# ---- the gap list -----------------------------------------------------
+#
+# One record per behind row: what is missing, what would close it, the files
+# it would touch, how it would be proved, and its size. The lane comes from
+# the row's own tag column, so the list is handed to the right agent without
+# a second read. `split` says a row is several changes; `pairs` says one
+# change closes two rows.
+GAP_INFO = {
+ "2":  {"size": "M", "files": ["solus/compact.py", "solus/agent.py"],
+        "proof": "a worker loop that hits the context cap summarises mid-turn "
+                 "and still finishes; test asserts the run completes",
+        "split": "", "pairs": ""},
+ "15": {"size": "M", "files": ["solus/store.py"],
+        "proof": "two reworded facts ('expires 22nd dec' / 'expires on 22nd "
+                 "december') resolve to one row; a store test",
+        "split": "", "pairs": ""},
+ "89": {"size": "M", "files": ["solus/providerenv.py", "solus/llm.py",
+                               "solus/config.py"],
+        "proof": "two keys for one provider, a 429 on the first, the next "
+                 "call uses the second; a test with a fake provider",
+        "split": "", "pairs": ""},
+ "62": {"size": "L", "files": ["solus/tools.py"],
+        "proof": "each added tool has its own test; the row moves when the "
+                 "named tools exist",
+        "split": "several tools: image generation, a few Google writes and "
+                 "messaging-app tools. Closing one of them does not close the "
+                 "row - split it before working on it", "pairs": ""},
+ "92": {"size": "L", "files": ["solus/whatsapp.py", "solus/agent.py",
+                               "solus/config.py"],
+        "proof": "a signature-verified webhook test, a media message and a "
+                 "reply-to round trip",
+        "split": "webhook, media and reply-to are one adapter, not three rows",
+        "pairs": "125 - the same adapter puts both channels in one agent, so "
+                 "one change moves two rows"},
+ "125": {"size": "L", "files": ["solus/whatsapp.py", "solus/agent.py"],
+        "proof": "the same adapter test as 92, plus a message on each channel "
+                 "reaching the same conversation",
+        "split": "", "pairs": "92 - same adapter; do not schedule this twice"},
+ "17": {"size": "M", "files": ["solus/agent.py", "solus/store.py"],
+        "proof": "the message \"mom's flight lands 6pm sunday\" is remembered "
+                 "and recalled; a chat test",
+        "split": "", "pairs": ""},
+ "18": {"size": "M", "files": ["solus/store.py"],
+        "proof": "recall returns a fused ranking; a test with two lanes and a "
+                 "known best answer",
+        "split": "", "pairs": ""},
+ "52": {"size": "S", "files": ["solus/redact.py"],
+        "proof": "new patterns caught in a redaction test, none of the old "
+                 "ones lost",
+        "split": "", "pairs": ""},
+ "58": {"size": "S", "files": ["solus/deny.py", "solus/shellrun.py"],
+        "proof": "a shell command touching ~/.ssh or data/*.db is refused; a "
+                 "deny test",
+        "split": "", "pairs": ""},
+ "72": {"size": "M", "files": ["solus/tools.py", "solus/llm.py"],
+        "proof": "an image_generate tool returning a real file on a free "
+                 "provider; a tool test",
+        "split": "", "pairs": ""},
+ "95": {"size": "M", "files": ["solus/delivery.py", "solus/agent.py"],
+        "proof": "a send that fails is retried on the same row and a "
+                 "confirmed one is not sent twice",
+        "split": "", "pairs": ""},
+ "107": {"size": "M", "files": ["backend/evals/", "backend/scripts/"],
+         "proof": "the PARITY checks run as scenarios and print a pass count",
+         "split": "", "pairs": ""},
+ "8":  {"size": "S", "files": ["solus/agent.py", "solus/appapi.py"],
+        "proof": "each added command answered in chat; a command test",
+        "split": "five commands: /branch, /retry, /usage, /compress, /goal. "
+                 "Each is small; they are five pieces of work, not one",
+        "pairs": ""},
+ "11": {"size": "S", "files": ["solus/llm.py"],
+        "proof": "cache_control fields sent where the provider prices them; a "
+                 "request-shape test",
+        "split": "", "pairs": ""},
+ "60": {"size": "L", "files": ["solus/providerenv.py", "deploy/"],
+        "proof": "a key that never enters the agent process; a test asserting "
+                 "the env has no key",
+        "split": "", "pairs": ""},
+ "63": {"size": "M", "files": ["solus/mcp.py"],
+        "proof": "an OAuth MCP server connects; an elicitation request is "
+                 "handled; an mcp test",
+        "split": "", "pairs": ""},
+ "68": {"size": "M", "files": ["solus/store.py", "solus/tools.py"],
+        "proof": "a skill run writes a usage row and the row is readable; a "
+                 "store test",
+        "split": "", "pairs": ""},
+ "77": {"size": "M", "files": ["solus/appapi.py", "solus/agent.py"],
+        "proof": "a board view over the task rows; an app API test",
+        "split": "", "pairs": ""},
+ "78": {"size": "M", "files": ["solus/index.py", "solus/search.py"],
+        "proof": "a query finds a passage in a chunked file and cites the "
+                 "page; an index test",
+        "split": "", "pairs": ""},
+ "87": {"size": "L", "files": ["solus/llm.py"],
+        "proof": "one native adapter (Anthropic or Gemini) answers a turn; a "
+                 "provider test",
+        "split": "", "pairs": ""},
+ "101": {"size": "S", "files": ["solus/agent.py", "deploy/"],
+         "proof": "an /update behind an approval card that pulls and "
+                  "restarts; a card test",
+         "split": "", "pairs": ""},
+ "102": {"size": "S", "files": ["solus/agent.py"],
+         "proof": "a trace exported over OTLP; a config-gated test",
+         "split": "", "pairs": ""},
+ "108": {"size": "S", "files": ["solus/agent.py", "solus/prompts.py"],
+         "proof": "a reply in his language to a message in that language; a "
+                  "prompt test",
+         "split": "", "pairs": ""},
+ "112": {"size": "M", "files": ["solus/store.py", "solus/agent.py"],
+         "proof": "a person fact with a last-contact date surfaced when it is "
+                  "due; a store test",
+         "split": "", "pairs": ""},
+}
+
+def _clip(text: str, n: int) -> str:
+    """Trim to n characters on a word boundary - a row name cut mid-word
+    reads as a typo."""
+    if len(text) <= n:
+        return text
+    return text[:n].rsplit(" ", 1)[0] + "..."
+
+
+# Rows whose remaining half needs something only he can give. The list says
+# so instead of carrying work nobody can start: row 62's read side is done and
+# its write side (Docs, Drive, Sheets) needs a Google consent he has not given.
+BLOCKED_INFO = {
+ "62": ("the write half (a Doc, a Drive file, a Sheet) needs one Google "
+        "grant: the token is documents.readonly and drive.readonly. The "
+        "consent path and docs_create are built on solus/gap-branches "
+        "(41d3ea1), so the remaining step is his click, not code: the tool "
+        "refuses with the consent link instead of 403ing, and the pasted "
+        "code is traded for a refresh token at ingest. A Sheet and a Drive "
+        "write are still unbuilt. The read half is done, and "
+        "origin/solus/tool-breadth adds weather, directions and fx."),
+}
+
+
+_SIZE_ORDER = {"S": 0, "M": 1, "L": 2}
+_POINTS_PER_WEIGHT = 0.5
+
+
+# ---- branches that name a row ----------------------------------------
+#
+# A list that only reads the tree repeats work. Row 89 was done on a branch
+# that never merged, and an agent did it a second time today. So the list asks
+# git as well, in two tiers, because one of them is a fact and the other is a
+# lead:
+#
+#   exact      a commit subject, or a branch name, names the row's number
+#   candidate  a branch name or a commit subject shares two distinctive words
+#              with the row's feature: a lead, not a verdict
+#
+# A row that is done and unmerged is the integration queue, not new work, and
+# the queue names what each branch is stacked on so it reads in landing order.
+
+_MAIN_REFS = {"main", "master", "integ", "origin/main", "origin/master",
+              "origin/integ", "origin/HEAD"}
+_STOP_WORDS = {"and", "the", "with", "from", "for", "per", "row", "rows",
+               "a", "an", "of", "in", "to", "on", "by", "not", "one", "two",
+               "its", "code", "work", "count", "make", "made", "any", "all",
+               "our", "his", "her", "that", "this", "into", "over", "then"}
+
+
+def _git(repo, *args, timeout=60):
+    try:
+        p = subprocess.run(["git"] + list(args), cwd=repo,
+                           capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return p.stdout if p.returncode == 0 else ""
+
+
+def _is_ancestor(repo, a, b) -> bool:
+    try:
+        p = subprocess.run(["git", "merge-base", "--is-ancestor", a, b],
+                           cwd=repo, capture_output=True, text=True,
+                           timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.returncode == 0
+
+
+def _words(text: str) -> set:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower())
+            if len(w) >= 3 and w not in _STOP_WORDS}
+
+
+def _refs(repo) -> list:
+    out = []
+    for line in _git(repo, "for-each-ref", "--format=%(refname:short)",
+                     "refs/heads", "refs/remotes").splitlines():
+        name = line.strip()
+        if not name or name in _MAIN_REFS or name.endswith("/HEAD"):
+            continue
+        out.append(name)
+    return out
+
+
+def _subjects(repo) -> dict:
+    out = {}
+    for line in _git(repo, "log", "--all", "--format=%H%x1f%s").splitlines():
+        sha, _, subj = line.partition("\x1f")
+        if sha:
+            out[sha] = subj
+    return out
+
+
+def _refs_with(repo, sha) -> list:
+    got = _git(repo, "for-each-ref", "--contains", sha,
+               "--format=%(refname:short)").split()
+    return [r for r in got if r not in _MAIN_REFS and not r.endswith("/HEAD")]
+
+
+def _heads(repo) -> dict:
+    """sha -> the refs pointing at it."""
+    out: dict = {}
+    for line in _git(repo, "for-each-ref",
+                     "--format=%(objectname) %(refname:short)").splitlines():
+        sha, _, name = line.partition(" ")
+        if sha and name:
+            out.setdefault(sha, []).append(name.strip())
+    return out
+
+
+def _stacked_on(repo, branch, refs=None, heads=None) -> str:
+    """The branch this one was cut from: the first commit up its first-parent
+    chain that another ref points at, so the queue reads in landing order.
+
+    One `rev-list` per branch rather than an ancestry test against every ref:
+    the loop version took a minute over this repo's branches."""
+    heads = heads if heads is not None else _heads(repo)
+    chain = _git(repo, "rev-list", "--first-parent", branch).split()
+    for sha in chain[1:]:
+        for name in heads.get(sha, []):
+            if name != branch and name not in _MAIN_REFS \
+                    and not name.endswith("/HEAD"):
+                return name
+    return ""
+
+
+def _marker_relpath(file_part: str, repo: str) -> str:
+    """`solus/x.py` is `backend/solus/x.py` in git; `docs/y.md` is as it is."""
+    name = file_part.lstrip("/")
+    for prefix in ("backend/", ""):
+        if os.path.exists(os.path.join(repo, prefix + name)):
+            return prefix + name
+    return "backend/" + name
+
+
+def branch_map(gaps: list, repo=None) -> dict:
+    """row -> {'branches': [...], 'stacked': {branch: base}}.
+
+    The rule is the audit's own, applied to a branch instead of to this tree:
+    the row's `missing=` token is present in that branch's version of the file
+    the token names. That is a fact rather than a guess about a branch name,
+    so a row moves to the merge queue only when the work is really there.
+
+    A branch name or commit subject that names the row's number counts too,
+    because a row can be done in a way its marker does not capture.
+    """
+    repo = repo or REPO
+    refs = _refs(repo)
+    if not refs:
+        return {}
+    subjects = _subjects(repo)
+    ref_words = {r: _words(r) for r in refs}
+    ref_freq: dict = {}
+    for name in refs:
+        for w in _words(name):
+            ref_freq[w] = ref_freq.get(w, 0) + 1
+    freq: dict = {}
+    for subj in subjects.values():
+        for w in _words(subj):
+            freq[w] = freq.get(w, 0) + 1
+    trees: dict = {}
+    out = {}
+    for g in gaps:
+        rid = str(g["row"])
+        num = re.compile(r"(?i)\brows?\s*#?%s\b(?!\d)" % re.escape(rid))
+        found = set()
+        for sha, subj in subjects.items():
+            if num.search(subj):
+                found.update(_refs_with(repo, sha))
+        found.update(r for r in refs if num.search(r))
+        token = str(g.get("missing") or "")
+        file_part, _, literal = token.partition("::")
+        if file_part:
+            # a marker names the path the way the tree reads it; in git the
+            # same file is under backend/
+            rel = _marker_relpath(file_part, repo)
+            if literal:
+                got = _git(repo, "grep", "-l", "--fixed-strings", literal,
+                           *refs, "--", rel)
+                for line in got.splitlines():
+                    ref = line.split(":", 1)[0]
+                    if ref in refs:
+                        found.add(ref)
+            else:
+                # the marker names a whole file - a module the row says does
+                # not exist. A branch that has the file is a branch that
+                # built it, and the row is a merge rather than new work.
+                for r in refs:
+                    if rel in _tree_files(repo, r, trees):
+                        found.add(r)
+        found.discard("")
+        # a lead, not a verdict: a branch whose name or commits share two
+        # words with the row's feature that are rare across the branches.
+        # Row 89 was done a second time because nothing pointed at the
+        # branch that had it; this is that pointer, and it stays a lead
+        # because a shared word is not the work.
+        feat = _words(g.get("feature", ""))
+        score = {}
+        if feat:
+            for r in refs:
+                n = len(_rare(_words(r), ref_words) & feat)
+                if n >= 2:
+                    score[r] = max(score.get(r, 0), n)
+            for sha, subj in subjects.items():
+                n = len(_rare(_words(subj), ref_words) & feat)
+                if n < 2:
+                    continue
+                for r in _refs_with(repo, sha):
+                    score[r] = max(score.get(r, 0), n)
+        named = []
+        if feat:
+            for sha, subj in subjects.items():
+                if _named_by(subj, g.get("feature", ""), freq):
+                    for r in _refs_with(repo, sha)[:1]:
+                        named.append((r, subj))
+            # a branch name is more distinctive than a commit subject:
+            # origin/solus/reword-dedupe names row 15 where its commits do not
+            for r in refs:
+                if _named_by(r, g.get("feature", ""), ref_freq):
+                    head = _git(repo, "log", "-1", "--format=%s", r).strip()
+                    named.append((r, head or r))
+        for r in found:
+            score.pop(r, None)
+        # two leads at most, the closest names first: a list where every row
+        # carries a branch name is a list nobody reads
+        leads = {r for r, _ in sorted(score.items(),
+                                      key=lambda kv: (-kv[1], kv[0]))[:2]}
+        if found or leads:
+            branches = sorted(found)
+            heads = _heads(repo)
+            seen, named_uniq = set(), []
+            for br, subj in named:
+                if br in found or br in seen:
+                    continue
+                seen.add(br)
+                named_uniq.append({"branch": br, "subject": subj[:120]})
+            out[rid] = {"exact": bool(found), "branches": branches,
+                        "leads": sorted(leads), "named": named_uniq[:2],
+                        "stacked": {b: _stacked_on(repo, b, refs, heads)
+                                    for b in branches}}
+    return out
+
+
+def _tree_files(repo, ref, cache: dict) -> set:
+    """Every path in one ref's tree, read once per run: a marker that names
+    a file is answered by the branch having that file."""
+    if ref in cache:
+        return cache[ref]
+    got = _git(repo, "ls-tree", "-r", "--name-only", ref)
+    cache[ref] = set(got.splitlines())
+    return cache[ref]
+
+
+def _same_word(x: str, y: str) -> bool:
+    """One word, two spellings: `fitting`/`fit`, `midturn`/`turn`. A prefix or
+    a suffix, never a substring - `read` is not `breadth`, and that one
+    mistake made a commit about error lines look like row 62."""
+    if x == y:
+        return True
+    short = min(len(x), len(y))
+    if short >= 3 and (x.startswith(y) or y.startswith(x)):
+        return True                  # fit / fitting
+    if short >= 4 and (x.endswith(y) or y.endswith(x)):
+        return True                  # turn / midturn
+    return False
+
+
+def _overlap(a: set, b: set) -> int:
+    """How many words two sets share, counting a stem: `fitting` and `fit`
+    are the same word here, and `midturn` carries `turn`. The branches that
+    do this work are named by their subject ("midturn-fit: ..."), not by the
+    marker's token, so an exact match finds nothing."""
+    n = 0
+    for x in a:
+        for y in b:
+            if _same_word(x, y):
+                n += 1
+                break
+    return n
+
+
+def _named_by(subject: str, feature: str, freq: dict | None = None) -> bool:
+    """A subject names the row when it shares two words and at least one of
+    them is a real one: `tool` alone made "stop lines read as English and
+    name their tool" look like row 62, and it is not."""
+    a, b = _words(subject), _words(feature)
+    shared = []
+    for y in b:                      # one match per word of the feature, or
+        for x in a:                  # "toolset" and "toolsets" count twice
+            if _same_word(x, y):
+                shared.append(x if len(x) >= len(y) else y)
+                break
+    if freq:
+        # a word half the commit subjects carry says nothing: "recall" and
+        # "prompt cache" made row 18 and row 11 look named by commits about
+        # something else
+        shared = [w for w in shared if freq.get(w, 0) <= 5]
+    return len(shared) >= 2 and any(len(w) >= 6 for w in shared)
+
+
+def _rare(words: set, ref_words: dict, limit: int = 4) -> set:
+    """The words that mean something: one that half the branches carry says
+    nothing about which branch does this row."""
+    out = set()
+    for w in words:
+        if sum(1 for ws in ref_words.values() if w in ws) <= limit:
+            out.add(w)
+    return out
+
+
+def row_mentions(gaps: list, repo=None) -> dict:
+    """row -> the line in the file the gap names that says it is that row.
+
+    The tree sometimes says the work is there and the marker says it is not:
+    `solus/redact.py` carries "wider set (comparison row 52)" while the gap
+    list was still advertising row 52 as work. A file that names the row is
+    not proof - but it is the cheapest reason to look before starting, and
+    the list has to say so or an agent starts from zero.
+    """
+    repo = repo or REPO
+    out = {}
+    for g in gaps:
+        token = str(g.get("missing") or "")
+        file_part = token.partition("::")[0].lstrip("/")
+        if not file_part:
+            continue
+        full = None
+        for base in (repo, os.path.join(repo, "backend")):
+            cand = os.path.join(base, file_part)
+            if os.path.isfile(cand):
+                full = cand
+                break
+        if not full:
+            continue
+        try:
+            text = open(full, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        rx = re.compile(r"(?i)\brows?\s*#?-?%s\b(?!\d)"
+                        % re.escape(str(g["row"])))
+        for line in text.splitlines():
+            if rx.search(line):
+                out[str(g["row"])] = line.strip()[:140]
+                break
+    return out
+
+
+def gap_rows(rows: list, raw: dict | None = None, repo=None,
+             branches: bool = True) -> list:
+    """Every behind row that carries a missing= marker, with its record.
+
+    The marker lives in the row's HTML comment, which `cells()` strips, so
+    the raw line is what carries it.
+    """
+    out = []
+    for r in rows:
+        line = (raw or {}).get(r[0], "")
+        marks = [m for m in markers_of(line) if "missing" in m]
+        if not marks:
+            continue
+        info = GAP_INFO.get(r[0], {})
+        w = weight_of(r[FIT]) or 0
+        out.append({
+            "row": r[0], "feature": r[FEATURE], "weight": w,
+            "lane": (r[8] or "").split("<!--")[0].strip() or "D",
+            "missing": marks[0]["missing"],
+            "size": info.get("size", "M"),
+            "files": info.get("files", []),
+            "proof": info.get("proof", ""),
+            "split": info.get("split", ""),
+            "pairs": info.get("pairs", ""),
+            "points": round(100.0 * _POINTS_PER_WEIGHT * w / 227.0, 2),
+        })
+    for g in out:
+        g["blocked"] = BLOCKED_INFO.get(str(g["row"]), "")
+    says = row_mentions(out, repo)
+    for g in out:
+        g["says"] = says.get(str(g["row"]), "")
+    if branches:
+        found = branch_map(out, repo)
+        for g in out:
+            hit = found.get(str(g["row"]), {})
+            g["done_on"] = hit.get("branches") or []
+            g["stacked"] = hit.get("stacked") or {}
+            g["leads"] = hit.get("leads") or []
+            g["named"] = hit.get("named") or []
+    else:
+        for g in out:
+            g["done_on"], g["stacked"], g["leads"] = [], {}, []
+            g["named"] = []
+    # the cheapest thing that moves the most weight comes first
+    out.sort(key=lambda g: (-g["weight"], _SIZE_ORDER.get(g["size"], 1),
+                            int(g["row"])))
+    return out
+
+
+def open_gaps(gaps: list) -> list:
+    """The rows that are still work: a row a branch already does is a merge."""
+    return [g for g in gaps
+            if not g.get("done_on") and not g.get("named")
+            and not g.get("blocked")]
+
+
+def named_on_a_branch(gaps: list) -> list:
+    """Done by the branch's own words, with the marker still absent."""
+    return sorted([g for g in gaps if g.get("named")
+                   and not g.get("done_on")],
+                  key=lambda g: (-g["weight"], int(g["row"])))
+
+
+def merge_queue(gaps: list) -> list:
+    """Done and unmerged, deepest stack first, so it reads in landing order."""
+    done = [g for g in gaps if g.get("done_on")]
+    return sorted(done, key=lambda g: (len((g.get("stacked") or {})
+                                          .get(g["done_on"][0], "").split("/")),
+                                       -g["weight"], int(g["row"])))
+
+
+def write_gap_list(path: str, rows: list, raw: dict | None = None,
+                   repo=None) -> int:
+    gaps = gap_rows(rows, raw, repo=repo)
+    open_ = open_gaps(gaps)
+    queue = merge_queue(gaps)
+    named = named_on_a_branch(gaps)
+    lines = ["# The gap list, ranked",
+             "",
+             "Generated from the `missing=` markers in `docs/COMPARISON.md` by "
+             "`backend/scripts/score_audit.py --gaps`. One line per behind row: "
+             "what is missing, what would close it, the files it would touch, "
+             "how it would be proved, and the lane it belongs to.",
+             "",
+             "Ranked by the weight closing it moves (a weight-3 row at a tie is "
+             "worth 1.5 points), then by the size of the change, so the cheap "
+             "wins come first. `points` is what the score gains if the row "
+             "reaches a tie.",
+             "",
+             "A row a branch already does is not in this table: it is in the "
+             "merge queue at the bottom, because it is a merge rather than new "
+             "work. A row whose branch is only a guess by its name carries a "
+             "`check first` note, and stays a gap until someone looks.",
+             "",
+             "| # | Row | W | Lane | Size | +points | What is missing | "
+             "Files | How it is proved |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for i, g in enumerate(open_, start=1):
+        files = ", ".join("`%s`" % f for f in g["files"]) or "not named yet"
+        proof = g["proof"]
+        if g.get("leads"):
+            proof += " **check first:** `%s`" % "`, `".join(g["leads"][:2])
+        if g.get("says"):
+            proof += " **the file says:** %s" % g["says"]
+        lines.append(
+            "| %d | %s %s | %d | %s | %s | +%s | `%s` | %s | %s |" % (
+                i, g["row"], _clip(g["feature"], 44), g["weight"], g["lane"],
+                g["size"], g["points"], g["missing"], files, proof))
+    lines += ["", "## Rows that split, and rows that pair", ""]
+    for g in open_:
+        if g["split"]:
+            lines.append("- **Row %s splits**: %s." % (g["row"], g["split"]))
+        if g["pairs"]:
+            lines.append("- **Row %s pairs**: %s." % (g["row"], g["pairs"]))
+    if queue:
+        lines += ["", "## Done, not merged: the integration queue", "",
+                  "These rows carry a `missing=` marker and a branch already "
+                  "does the work. They are not new work; they are merges, "
+                  "listed with what each branch is stacked on, so they land "
+                  "in order.", "",
+                  "| Row | W | Branch | Stacked on | What it closes |",
+                  "|---|---|---|---|---|"]
+        for g in queue:
+            branch = g["done_on"][0]
+            base = (g.get("stacked") or {}).get(branch) or "main"
+            more = (" (also: `%s`)" % "`, `".join(g["done_on"][1:])
+                    if len(g["done_on"]) > 1 else "")
+            lines.append("| %s %s | %d | `%s`%s | `%s` | `%s` |" % (
+                g["row"], _clip(g["feature"], 40), g["weight"], branch, more,
+                base, g["missing"]))
+    blocked = [g for g in gaps if g.get("blocked")]
+    if blocked:
+        lines += ["", "## Blocked on something only he can give", "",
+                  "These rows cannot be finished by an agent, whatever the "
+                  "branch. The list says what is missing so nobody starts "
+                  "them again.", "",
+                  "| Row | W | Blocked on |", "|---|---|---|"]
+        for g in blocked:
+            lines.append("| %s %s | %d | %s |" % (
+                g["row"], _clip(g["feature"], 36), g["weight"],
+                g["blocked"].replace("|", "\\|")))
+    if named:
+        lines += ["", "## Named on a branch, marker not found", "",
+                  "A commit on these branches says it does this row, and the "
+                  "row's `missing=` token is still absent from the branch's "
+                  "tree. That is a lead with a quotation, not a merge: read "
+                  "the branch before starting from zero.", "",
+                  "| Row | W | Branch | What the commit says |",
+                  "|---|---|---|---|"]
+        for g in named:
+            n = g["named"][0]
+            lines.append("| %s %s | %d | `%s` | %s |" % (
+                g["row"], _clip(g["feature"], 36), g["weight"], n["branch"],
+                n["subject"].replace("|", "\\|")))
+    small = sum(1 for g in open_ if g["size"] == "S")
+    med = sum(1 for g in open_ if g["size"] == "M")
+    big = sum(1 for g in open_ if g["size"] == "L")
+    total = round(sum(g["points"] for g in open_), 1)
+    moved = round(sum(g["points"] for g in queue), 1)
+    lines += ["", "%d open gaps: %d small, %d medium, %d large. Closing all of "
+                  "them would move the score by +%s points." % (
+                      len(open_), small, med, big, total)]
+    if queue:
+        lines += ["%d row(s) are done on a branch and not merged, worth +%s "
+                  "points once merged: that is the integration queue above, "
+                  "not work to start." % (len(queue), moved)]
+    lines.append("")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return len(open_)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--no-tests", action="store_true",
+                    help="resolve artefacts only, do not run test files")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--write", metavar="PATH",
+                    help="write the audit table as markdown")
+    ap.add_argument("--gaps", metavar="PATH",
+                    help="write the ranked gap list as markdown")
+    a = ap.parse_args()
+    text = open(DOC, encoding="utf-8").read()
+    rows = rows_of(text)
+    cache: dict = {}
+    audited = {}
+    lines_by_row = {}
+    for line in text.splitlines():
+        c = cells(line)
+        if len(c) == COLS and c[0].isdigit():
+            lines_by_row[c[0]] = line
+    for r in rows:
+        # only tests the row itself names: a keyword guess at which test
+        # belongs to which row pinned one row's failure on another
+        # ("turn", "store", "guard" bound rows to tests that were never
+        # theirs), and a wrong downgrade is worse than no downgrade
+        audited[r[0]] = audit_row(r[SOLUS], cache, not a.no_tests,
+                                  lines_by_row.get(r[0], ""))
+    published = compute(rows, audited, downgrade=False)
+    audited_score = compute(rows, audited, downgrade=True)
+    moved = []
+    for row in audited_score["rows"]:
+        if row["verdict"] != [x for x in published["rows"]
+                              if x["row"] == row["row"]][0]["verdict"]:
+            moved.append({"row": row["row"], "feature": row["feature"],
+                          "w": row["w"],
+                          "published": [x for x in published["rows"]
+                                        if x["row"] == row["row"]][0]["verdict"],
+                          "audited": row["verdict"],
+                          "why": "; ".join(
+                              audited[row["row"]]["missing"])[:300]})
+    unverified = []
+    for k, v in audited.items():
+        if v["state"] != "unverified":
+            continue
+        row = [r for r in rows if r[0] == k][0]
+        cell = (row[SOLUS] or "").strip()
+        absent = bool(re.match(r"(?i)(none|nothing|not implemented|no\b)",
+                               cell)) or cell == ""
+        unverified.append({
+            "row": k, "w": weight_of(row[FIT]), "verdict": row[VERDICT],
+            "needs": ("nothing: the cell says the capability is absent, and "
+                      "an absent capability needs no marker"
+                      if absent else
+                      "a file, symbol, route or test in the tree that "
+                      "implements \"%s\"" % row[FEATURE][:60])})
+    out = {"published": published, "audited": audited_score, "moved": moved,
+           "doubts": doubts(rows),
+           "unverified": unverified,
+           "states": {k: v["state"] for k, v in audited.items()}}
+    if a.json:
+        print(json.dumps(out, indent=1))
+    else:
+        print(f"published: {published['score']} over "
+              f"{published['scored']} rows, weight {published['weight']}")
+        print(f"audited:   {audited_score['score']} over "
+              f"{audited_score['scored']} rows, weight "
+              f"{audited_score['weight']}")
+        print(f"moved: {len(moved)} row(s); unverified: {len(unverified)}; "
+              f"doubtful: {len(out['doubts'])}")
+        for d in out["doubts"]:
+            print(f"  doubt row {d['row']} ({d['verdict']}): its cell says "
+                  f"{d['said']!r}")
+        for m in moved:
+            print(f"  row {m['row']} ({m['w']}): {m['published']} -> "
+                  f"{m['audited']} - {m['why']}")
+    if a.write:
+        write_markdown(a.write, out, rows)
+    if a.gaps:
+        n = write_gap_list(a.gaps, rows, lines_by_row)
+        print(f"gap list: {n} gaps written to {a.gaps}")
+    return 0
+
+
+def write_markdown(path: str, out: dict, rows: list) -> None:
+    p, s = out["published"], out["audited"]
+    lines = ["# The score, audited against the merged tree", "",
+             f"Published number: **{p['score']}** over {p['scored']} scored "
+             f"rows carrying weight {p['weight']}.", "",
+             f"Audited number: **{s['score']}** over {s['scored']} scored "
+             f"rows carrying weight {s['weight']}.", "",
+             "A row is scored here only if the thing it names is on this "
+             "tree. A row that names a file, a symbol, a route or a test that "
+             "is missing - or a test that fails here - is scored as not "
+             "there, because a row whose code is not in the tree is not a "
+             "row.", "",
+             f"{len(out['moved'])} row(s) moved. {len(out['unverified'])} "
+             f"row(s) claim nothing this command can check and keep their "
+             f"published verdict; they are listed below so the reader knows "
+             f"what is not evidence.", "",
+             "## What moved", "",
+             "| Row | Feature | W | Published | Audited | Why |",
+             "|---|---|---|---|---|---|"]
+    for m in out["moved"]:
+        lines.append(f"| {m['row']} | {m['feature']} | {m['w']} | "
+                     f"{m['published']} | {m['audited']} | {m['why']} |")
+    if not out["moved"]:
+        lines.append("| - | nothing moved | - | - | - | - |")
+    lines += ["", "## Rows that claim nothing checkable", "",
+              "These keep their published verdict. They are not evidence for "
+              "the number; they are the part of it this command cannot "
+              "stand behind. The last column says what would make the row "
+              "checkable: a named artefact for a row that claims something, "
+              "and nothing for a row whose cell already says the capability "
+              "is absent (absence needs no marker; it is scored as behind).",
+              "", "| Row | W | Verdict | What would make it checkable |",
+              "|---|---|---|---|"]
+    for u in sorted(out["unverified"], key=lambda x: int(x["row"])):
+        lines.append(f"| {u['row']} | {u['w']} | {u['verdict']} | "
+                     f"{u['needs']} |")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

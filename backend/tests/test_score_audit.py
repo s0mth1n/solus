@@ -1,0 +1,295 @@
+"""The score audit's own tests: what a row's cell names, and how each kind
+of claim is resolved against the tree.
+
+The point of the command is that a row cannot be scored on a branch that is
+not merged, so the resolver has to say "missing" for a file, a symbol, a
+route or a config field the tree does not have, and "unverified" for a row
+that names nothing at all. A wrong "missing" is as bad as a wrong "backed":
+it downgrades a row for something that is there.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+
+import score_audit as A
+
+
+def test_a_cell_names_its_artefacts():
+    n = A.named_in("browser.py + browser_ax.py: store.recall, /v1/memory/probe, "
+                   "config: probe_enabled = True")
+    assert "browser.py" in n["files"] and "browser_ax.py" in n["files"]
+    assert ("store", "recall") in n["symbols"]
+    assert "/v1/memory/probe" in n["routes"]
+    assert ("probe_enabled", "True") in n["config"]
+
+
+def test_a_file_extension_is_not_a_symbol():
+    n = A.named_in("summ.py guards and store.recall")
+    assert ("summ", "py") not in n["symbols"]
+    assert ("store", "recall") in n["symbols"]
+
+
+def test_a_missing_file_is_missing():
+    a = A.audit_row("nonexistent_module_xyz.py does the work", {}, False)
+    assert a["state"] == "missing"
+    assert any("not in the tree" in m for m in a["missing"])
+
+
+def test_a_present_file_is_backed():
+    a = A.audit_row("store.py holds the schema", {}, False)
+    assert a["state"] == "backed" and not a["missing"]
+
+
+def test_a_missing_symbol_is_missing():
+    a = A.audit_row("store.no_such_function_xyz does the work", {}, False)
+    assert a["state"] == "missing"
+
+
+def test_a_real_symbol_is_backed():
+    a = A.audit_row("store.recall returns facts", {}, False)
+    assert a["state"] == "backed", a
+
+
+def test_a_route_is_checked_against_appapi():
+    ok = A.audit_row("the app answers /v1/memory/probe", {}, False)
+    assert ok["state"] == "backed"
+    bad = A.audit_row("the app answers /v1/nothing_like_this_xyz", {}, False)
+    assert bad["state"] == "missing"
+
+
+def test_a_config_field_is_checked_against_config():
+    ok = A.audit_row("config: probe_enabled = True", {}, False)
+    assert ok["state"] == "backed"
+    bad = A.audit_row("config: no_such_field_xyz = True", {}, False)
+    assert bad["state"] == "missing"
+
+
+def test_a_row_that_names_nothing_is_unverified_not_missing():
+    a = A.audit_row("it works well and the owner likes it", {}, False)
+    assert a["state"] == "unverified" and not a["missing"]
+
+
+def test_a_row_whose_cell_contradicts_its_verdict_is_listed_as_a_doubt():
+    rows = [["89", "Credential pool", "One key per provider entry", "peers",
+             "Unknown", "Solus ahead", "3 core.", "", "D"],
+            ["10", "Something", "a full implementation here", "peers",
+             "Unknown", "Tie", "2 useful.", "", "D"]]
+    got = A.doubts(rows)
+    assert [d["row"] for d in got] == ["89"]
+
+
+def test_the_matrix_parses_and_one_stray_pipe_does_not_hide_a_row():
+    text = open(A.DOC, encoding="utf-8").read()
+    rows = A.rows_of(text)
+    ids = {r[0] for r in rows}
+    assert "48" in ids and "89" in ids      # both were unreadable once
+    for r in rows:
+        assert len(r) == 9
+
+
+def test_a_claim_marker_is_the_rows_own_evidence():
+    line = ('| 3 | Fragment stitching | burst merge | peers | Unknown | '
+            'Solus ahead | 2 useful. | note | D <!--claim: row_3 | '
+            'code=solus/config.py::burst_debounce --> |')
+    marks = A.markers_of(line)
+    assert marks and marks[0]["code"] == "solus/config.py::burst_debounce"
+    a = A.audit_row("burst merge", {}, False, line)
+    assert a["state"] == "backed", a
+
+
+def test_a_marker_naming_code_that_is_not_there_is_missing():
+    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+            '<!--claim: row_3 | code=solus/nothing_xyz.py::nope --> |')
+    a = A.audit_row("y", {}, False, line)
+    assert a["state"] == "missing"
+    assert any("nothing_xyz.py" in m for m in a["missing"])
+
+
+def test_a_marker_literal_must_be_in_the_file():
+    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+            '<!--claim: row_3 | code=solus/llm.py::no_such_literal_xyz --> |')
+    a = A.audit_row("y", {}, False, line)
+    assert a["state"] == "missing"
+
+
+def test_every_row_claimed_ahead_carries_its_own_marker():
+    text = open(A.DOC, encoding="utf-8").read()
+    lines = {}
+    for line in text.splitlines():
+        c = A.cells(line)
+        if len(c) == 9 and c[0].isdigit():
+            lines[c[0]] = line
+    ahead = [c[0] for c in A.rows_of(text) if c[5] == "Solus ahead"]
+    assert ahead, "no row claims a lead"
+    for rid in ahead:
+        assert A.markers_of(lines[rid]), f"row {rid} claims ahead with no marker"
+        assert A.audit_row(
+            A.cells(lines[rid])[2], {}, False, lines[rid])["state"] == "backed"
+
+
+def test_a_missing_marker_asserts_absence_and_fails_when_the_gap_closes():
+    """A behind row names the token whose appearance would close it. If the
+    token is there, the row is out of date and the audit says so."""
+    gone = ('| 92 | WhatsApp | no adapter | peers | Unknown | Hermes ahead | '
+            '3 core. | note | D <!--claim: row_92 | '
+            'missing=solus/whatsapp.py:: --> |')
+    assert A.audit_row("no adapter", {}, False, gone)["state"] == "backed"
+    closed = ('| 48 | Shell risk | x | peers | Unknown | OpenHands ahead | '
+              '3 core. | note | D <!--claim: row_48 | '
+              'missing=solus/risk.py::_INTERP --> |')
+    a = A.audit_row("x", {}, False, closed)
+    assert a["state"] == "missing"
+    assert any("gap is closed" in m for m in a["missing"])
+
+
+def test_every_behind_row_is_in_the_gap_list_with_a_record():
+    text = open(A.DOC, encoding="utf-8").read()
+    rows, raw = A.rows_of(text), {}
+    for line in text.splitlines():
+        c = A.cells(line)
+        if len(c) == 9 and c[0].isdigit():
+            raw[c[0]] = line
+    behind = [r[0] for r in rows
+              if any("missing" in m for m in A.markers_of(raw[r[0]]))]
+    gaps = A.gap_rows(rows, raw)
+    assert sorted(g["row"] for g in gaps) == sorted(behind)
+    for g in gaps:
+        assert g["files"] and g["proof"], g["row"]
+        assert g["size"] in ("S", "M", "L")
+        assert g["lane"]
+    order = [(-g["weight"], {"S": 0, "M": 1, "L": 2}[g["size"]]) for g in gaps]
+    assert order == sorted(order)
+
+
+# ---------- a gap list that sees branches ----------
+
+def _git_repo(tmp_path):
+    """A repo with main, one feature branch that adds a token, and one
+    branch stacked on it."""
+    import subprocess
+    repo = str(tmp_path)
+    def g(*a):
+        subprocess.run(["git"] + list(a), cwd=repo, check=True,
+                       capture_output=True, text=True)
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "t@example.com")
+    g("config", "user.name", "t")
+    p = tmp_path / "backend" / "solus"
+    p.mkdir(parents=True)
+    (p / "x.py").write_text("def f():\n    pass\n")
+    g("add", "-A")
+    g("commit", "-q", "-m", "start")
+    g("checkout", "-q", "-b", "feat/key-pool")
+    (p / "x.py").write_text("def f():\n    pass\n\ndef rotate():\n    pass\n")
+    g("commit", "-qam", "key pool: rotate between interchangeable keys")
+    g("checkout", "-q", "-b", "feat/key-pool-2")
+    (p / "y.py").write_text("x = 1\n")
+    g("add", "-A")
+    g("commit", "-q", "-m", "follow on")
+    g("checkout", "-q", "main")
+    return repo
+
+
+def test_a_branch_that_carries_the_marker_is_done_not_a_gap(tmp_path):
+    repo = _git_repo(tmp_path)
+    gaps = [{"row": "89", "feature": "Credential pool / multi-key rotation",
+             "missing": "solus/x.py::def rotate"}]
+    bm = A.branch_map(gaps, repo)
+    assert bm["89"]["exact"] is True
+    assert "feat/key-pool" in bm["89"]["branches"]
+    assert bm["89"]["stacked"]["feat/key-pool-2"] == "feat/key-pool"
+
+
+def test_a_branch_that_does_not_carry_the_marker_is_only_a_lead(tmp_path):
+    repo = _git_repo(tmp_path)
+    gaps = [{"row": "89", "feature": "Credential pool / multi-key rotation",
+             "missing": "solus/x.py::def nonexistent"}]
+    bm = A.branch_map(gaps, repo)
+    assert bm["89"]["exact"] is False and bm["89"]["branches"] == []
+    assert bm["89"]["leads"]
+
+
+def test_a_commit_subject_naming_the_row_counts_as_done(tmp_path):
+    import subprocess
+    repo = _git_repo(tmp_path)
+    subprocess.run(["git", "checkout", "-q", "-b", "fix/row-89"],
+                   cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m",
+                    "row 89: a key pool for one provider"], cwd=repo,
+                   check=True, capture_output=True)
+    bm = A.branch_map([{"row": "89", "feature": "Credential pool",
+                        "missing": "solus/x.py::def nothing"}], repo)
+    assert bm["89"]["exact"] is True
+    assert "fix/row-89" in bm["89"]["branches"]
+
+
+def test_the_list_splits_work_from_the_merge_queue():
+    gaps = [{"row": "1", "done_on": [], "leads": [], "points": 0.5,
+             "weight": 1, "size": "S", "feature": "a"},
+            {"row": "2", "done_on": ["feat/x"], "stacked": {"feat/x": "main"},
+             "leads": [], "points": 1.0, "weight": 2, "size": "M",
+             "feature": "b"}]
+    assert [g["row"] for g in A.open_gaps(gaps)] == ["1"]
+    assert [g["row"] for g in A.merge_queue(gaps)] == ["2"]
+
+
+def test_a_marker_that_names_only_a_file_is_answered_by_the_branch_having_it(
+        tmp_path):
+    """A row whose gap is a whole module (delivery.py, index.py) has no
+    token to grep for: the branch that adds the file is the branch that
+    built it, and that is the case that cost an agent a day on row 89's
+    cousin, row 95."""
+    import subprocess
+    repo = _git_repo(tmp_path)
+    subprocess.run(["git", "checkout", "-q", "feat/key-pool"],
+                   cwd=repo, check=True, capture_output=True)
+    p = tmp_path / "backend" / "solus" / "delivery.py"
+    p.write_text("def send():\n    pass\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True,
+                   capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "a delivery ledger"], cwd=repo,
+                   check=True, capture_output=True)
+    bm = A.branch_map([{"row": "95", "feature": "Durable outbound delivery",
+                        "missing": "solus/delivery.py::"}], repo)
+    assert bm["95"]["exact"] is True
+    assert "feat/key-pool" in bm["95"]["branches"]
+
+
+def test_a_file_that_names_the_row_is_flagged_before_anyone_starts(tmp_path):
+    """`solus/redact.py` says "comparison row 52" while the gap list was
+    still advertising row 52 as work. The file's own words are the cheapest
+    reason to look."""
+    p = tmp_path / "backend" / "solus"
+    p.mkdir(parents=True)
+    (p / "x.py").write_text("def f():\n    pass\n"
+                            "# --- wider set (comparison row 52) ---\n")
+    got = A.row_mentions([{"row": "52", "missing": "solus/x.py::PATTERNS"}],
+                         str(tmp_path))
+    assert "52" in got and "row 52" in got["52"]
+    assert A.row_mentions([{"row": "53", "missing": "solus/x.py::P"}],
+                          str(tmp_path)) == {}
+
+
+def test_a_branch_name_names_the_row_without_its_marker():
+    """origin/solus/reword-dedupe is row 15's work, and the row's marker
+    token is not on that branch at all."""
+    assert A._named_by("reword dedupe: one fact, one row, however he words it",
+                       "Write-time dedupe of reworded repeats")
+    assert A._named_by("solus/reword-dedupe",
+                       "Write-time dedupe of reworded repeats")
+    assert not A._named_by("fix(worker): stop lines read as English and name "
+                           "their tool", "Tool count and breadth")
+    assert not A._same_word("read", "breadth")
+    assert A._same_word("fitting", "fit") and A._same_word("midturn", "turn")
+
+
+def test_a_named_row_leaves_the_open_list_but_is_not_a_merge():
+    gaps = [{"row": "15", "done_on": [], "named": [{"branch": "b",
+                                                    "subject": "s"}],
+             "leads": [], "weight": 3, "size": "M", "feature": "f",
+             "points": 1.0}]
+    assert A.open_gaps(gaps) == []
+    assert A.merge_queue(gaps) == []
+    assert [g["row"] for g in A.named_on_a_branch(gaps)] == ["15"]

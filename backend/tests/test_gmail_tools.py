@@ -242,7 +242,7 @@ def test_compose_refuses_an_empty_body():
 # ---------- send and draft ----------
 
 def test_send_posts_the_raw_message(rec):
-    r = rec([{"id": "sent-1"}])
+    r = rec([{"id": "sent-1"}, {"id": "sent-1", "labels": ["SENT"]}])
     out = run(gmail.mail_send({"to": "ana@example.com", "subject": "Hi",
                                "body": "hello"}, Ctx()))
     assert "sent to ana@example.com" in out and "sent-1" in out
@@ -254,7 +254,7 @@ def test_send_posts_the_raw_message(rec):
 
 
 def test_draft_posts_to_drafts_and_says_nothing_was_sent(rec):
-    r = rec([{"id": "d-1"}])
+    r = rec([{"id": "d-1"}, {"id": "d-1"}])
     out = run(gmail.mail_draft({"to": "ana@example.com", "subject": "Hi",
                                 "body": "hello"}, Ctx()))
     assert "draft saved" in out and "Nothing was sent" in out
@@ -267,9 +267,11 @@ def test_a_reply_send_carries_the_thread_id(rec):
                   {"name": "Message-ID", "value": "<orig@mail>"},
                   {"name": "Subject", "value": "Invoice"},
                   {"name": "From", "value": "ana@example.com"}]}},
-             {"id": "sent-2"}])
+             {"id": "sent-2"},
+             {"id": "sent-2", "labels": ["SENT"]}])
     run(gmail.mail_send({"reply_to": "m1", "body": "thanks"}, Ctx()))
-    assert r.calls[-1]["json"]["threadId"] == "t9"
+    sent = [c for c in r.calls if c["url"].endswith("/messages/send")][-1]
+    assert sent["json"]["threadId"] == "t9"
 
 
 # ---------- status ----------
@@ -288,3 +290,56 @@ def test_status_reports_the_account(rec, tmp_path):
         secrets.save(name, "v", ["oauth2.googleapis.com"])
     rec([{"emailAddress": "REDACTED", "messagesTotal": 1200}])
     assert "REDACTED" in run(gmail.status())
+
+
+# ---------- draft, then send the draft, then verify ----------
+
+def test_a_draft_is_read_back_before_it_is_called_saved(rec):
+    r = rec([{"id": "d1"}, {"id": "d1"}])
+    out = run(gmail.mail_draft({"to": "ana@example.com", "subject": "Hi",
+                                "body": "hello"}, Ctx()))
+    assert "draft id d1" in out and "reads back from Drafts" in out
+    assert r.calls[1]["method"] == "GET"
+    assert r.calls[1]["url"].endswith("/drafts/d1")
+
+
+def test_a_draft_that_does_not_read_back_is_not_called_saved(rec):
+    rec([{"id": "d1"}, {}])
+    out = run(gmail.mail_draft({"to": "ana@example.com", "subject": "Hi",
+                                "body": "hello"}, Ctx()))
+    assert "does not list it" in out
+
+
+def test_send_with_a_draft_id_sends_that_draft(rec):
+    """The draft he was shown is the message that goes, so the send posts to
+    drafts/send with the id rather than composing the args again."""
+    r = rec([{"id": "m9"}, {"id": "m9", "labels": ["SENT"]}])
+    out = run(gmail.mail_send({"draft_id": "d1", "body": "ignored"}, Ctx()))
+    assert r.calls[0]["url"].endswith("/drafts/send")
+    assert r.calls[0]["json"] == {"id": "d1"}
+    assert "message id m9" in out and "Verified: it is in Sent" in out
+
+
+def test_a_send_that_is_not_in_sent_says_so(rec):
+    rec([{"id": "m9"}, {"id": "m9", "labels": ["DRAFT"]}])
+    out = run(gmail.mail_send({"to": "a@b.com", "subject": "s",
+                               "body": "b"}, Ctx()))
+    assert "not in Sent" in out and "check Gmail" in out
+
+
+def test_a_send_whose_read_back_fails_is_not_called_verified(
+        rec, monkeypatch):
+    class Boom:
+        def __init__(self, first):
+            self.first = first
+            self.n = 0
+
+        async def __call__(self, *a, **k):
+            self.n += 1
+            if self.n == 1:
+                return self.first
+            raise gmail.gauth.GoogleError("backend said no")
+    monkeypatch.setattr(gmail.gauth, "call", Boom({"id": "m9"}))
+    out = run(gmail.mail_send({"to": "a@b.com", "subject": "s",
+                               "body": "b"}, Ctx()))
+    assert "reading it back failed" in out and "check Sent" in out
