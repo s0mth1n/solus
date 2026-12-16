@@ -4177,18 +4177,38 @@ class Store:
         return {"ok": True, "topic": topic, "removed": removed,
                 "remaining": remaining}
 
-    def memory_dump(self, limit: int = 40) -> list:
+    def memory_dump(self, limit: int = 40, now: float | None = None) -> list:
         """What he holds NOW: live rows only, newest first. A superseded
         row is history, not a current fact - offering it beside its
         replacement is how the old value got answered (live 12-16: the
         6pm row sat in the prompt as an equal of "mom's flight is now
         9pm"). The retired rows stay in the store and in the vault's
-        archived list for a history question."""
+        archived list for a history question.
+
+        A fact whose shelf life has passed is not current either: it is
+        served with its age and the offer to check it, the same words the
+        answer gives, because this block is what the reply reads."""
+        now = time.time() if now is None else now
         rows = self.db.execute(
-            "SELECT text, status FROM memory WHERE superseded_by IS NULL "
-            "ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT text, status, ts, source, trust FROM memory WHERE "
+            "superseded_by IS NULL ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
-        return [r[0] + (" (tentative)" if r[1] == "tentative" else "") for r in rows]
+        out = []
+        for r in rows:
+            t = r[0] + (" (tentative)" if r[1] == "tentative" else "")
+            try:
+                from . import decay, provenance
+                d = decay.describe(str(r[0]), float(r[2] or 0), now,
+                                   provenance.words({"source": r[3],
+                                                     "trust": r[4]}))
+            except Exception:                          # noqa: BLE001
+                d = {}
+            if d.get("stale"):
+                t += (f" (out of date - {d.get('said', 'said a while ago')}, "
+                      f"and this kind of thing holds "
+                      f"{d.get('holds_days')} days; {d.get('refresh')})")
+            out.append(t)
+        return out
 
     # ---- memory UI: list / edit / pin / delete / forget / export ----
 
