@@ -556,7 +556,7 @@ def test_the_headline_agrees_with_the_table():
 # It went 38 to 39 on 12-17 when row 70 gained one on solus/row70-cell: the
 # marker names code that is on that branch and not yet in main, so the audit
 # resolves it against the tree it is run on and the row keeps its verdict.
-MARKER_COUNT = 43
+MARKER_COUNT = 49
 
 
 def test_no_row_lost_its_claim_marker():
