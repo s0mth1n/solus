@@ -8853,6 +8853,26 @@ class Solus:
                 await flush()
                 await self._say(_oversize_line(name, size, limit),
                                 reply_to=reply_to)
+                # A LINK BEFORE A PILE OF PARTS (12-16): where the app is
+                # serving and the box has a public url, the file is one tap
+                # and the `cat` command never happens. The link names this
+                # one file and expires; when no link is possible the split
+                # below is still the answer, and it says so.
+                _link = ""
+                try:
+                    from . import filelinks as _links
+                    if getattr(self, "appapi", None) is not None:
+                        _link = _links.url(
+                            self.store, path, name,
+                            getattr(self.cfg, "public_base_url", "") or "")
+                except Exception as e:      # noqa: BLE001 - a link is optional
+                    self.trace("download_link_failed", error=str(e)[:160])
+                if _link:
+                    await self._say(
+                        f"Open it here: {_link}\n"
+                        "That link works for an hour and is for this file "
+                        "only.", reply_to=reply_to)
+                    continue
                 # THE ONE THING THAT WORKS (12-16). A file over the channel's
                 # cap used to end there, with an offer to make a smaller
                 # version: the file he asked for arrived nowhere. A link

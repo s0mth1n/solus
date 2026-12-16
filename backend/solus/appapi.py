@@ -30,6 +30,7 @@ import secrets
 import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+from . import filelinks
 from . import buildinfo
 from .visible import scrub_ids
 
@@ -607,6 +608,12 @@ class AppAPI:
                 # else skips auth; the page checks the origin itself.
                 return await self._consent(method, url, headers, body,
                                            writer, peer)
+            if url.path.startswith(filelinks.PREFIX):
+                # A DOWNLOAD LINK CARRIES ITS OWN CREDENTIAL TOO (12-16): a
+                # tap from a chat opens a browser, which cannot send the
+                # bearer token, so the token in the path is the credential.
+                # It names one file, it expires, and only its hash is stored.
+                return await self._download_link(method, url, writer)
             if "origin" in headers:
                 raise _Bad(403, "browser origin refused")
             self._auth(peer, headers.get("authorization", ""))
@@ -2477,6 +2484,30 @@ class AppAPI:
                 if os.path.isfile(real):
                     return real
         return None
+
+    async def _download_link(self, method, url, writer) -> None:
+        """Serve the one file a live link names. GET and HEAD only."""
+        if method not in ("GET", "HEAD"):
+            raise _Bad(405, "method not allowed")
+        token = url.path[len(filelinks.PREFIX):].strip("/")
+        got = filelinks.resolve(self.store, token)
+        if not got:
+            # expired, unknown and gone all answer the same: a probe cannot
+            # tell a link that existed from one that never did
+            raise _Bad(404, "not found")
+        try:
+            with open(got["path"], "rb") as f:
+                data = f.read()
+        except OSError:
+            raise _Bad(404, "not found")
+        name = safe_name(got["name"]) or "file"
+        ctype = (mimetypes.guess_type(name)[0]
+                 or "application/octet-stream")
+        await self._send(writer, 200, ctype,
+                         b"" if method == "HEAD" else data,
+                         f'Content-Disposition: attachment; '
+                         f'filename="{name}"\r\n'
+                         "Referrer-Policy: no-referrer\r\n")
 
     async def _file(self, writer, name: str) -> None:
         name = unquote(name)
