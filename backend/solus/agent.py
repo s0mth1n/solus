@@ -7616,6 +7616,25 @@ class Solus:
                 # asks for it, never an offer to repeat the failure
                 _ask = _owner_ask(self.store, tid, "", "") if tid else ""
                 _q = _referent_ask(_shrug, _ask)
+                _kept = _report_without_the_shrug(str(res.get("text") or ""))
+                if _kept:
+                    # THE QUESTION NEVER REPLACES A REPORT THAT HAS CONTENT
+                    # (main 12-17). Live: a 946-character failure report
+                    # ("I was unable to complete this task. Here's what I
+                    # found ...") was thrown away and he was asked to explain
+                    # his own message - silent about what happened and loud
+                    # about what we did not understand. The report is what he
+                    # asked for, so it goes out and the question follows it.
+                    _line = _clean_visible(
+                        (_kept.rstrip() + "\n\n" + _q).strip(), self._search)
+                    self.trace("referent_shrug_kept_report", id=tid,
+                               ref=_shrug[:40], kept=len(_kept))
+                    self.store.add_message(CHAT_SESSION, "assistant", _line)
+                    await self._say(_line, reply_to=origin)
+                    self._react_pick(origin, reacts.UNCLEAR)
+                    if tid:
+                        self.store.task_mark_delivered(tid, [])
+                    return
                 self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40])
                 self.store.add_message(CHAT_SESSION, "assistant", _q)
                 await self._say(_q, reply_to=origin)
@@ -35531,6 +35550,25 @@ _REFERENT_SHRUG = re.compile(
     r"(?i)refers? to|no (?:context|reference|idea)|not clear what|"
     r"do(?:es)? not know what|don't know what|cannot tell what|"
     r"reference to what|(?:do not|don't) know which|no idea which")
+
+
+def _report_without_the_shrug(text: str) -> str:
+    """The report a shrug sentence is buried in, or "" when the shrug is all
+    there was.
+
+    A missing referent is worth a question, but one turn can carry both: the
+    live failure report ran to 946 characters ("I was unable to complete this
+    task. Here's what I found ...") and asked what "deploy check 8b996b40"
+    meant. Replacing the whole thing with the question threw away the only
+    real content in the turn. A report counts as content when it still says
+    something once the shrug lines are out: 200 characters of it. Below that
+    the question is the whole answer, as it was."""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    kept = [ln for ln in t.splitlines() if not _REFERENT_SHRUG.search(ln)]
+    body = "\n".join(kept).strip()
+    return body if len(body) >= 200 else ""
 
 
 def _referent_shrug(text: str) -> str | None:
