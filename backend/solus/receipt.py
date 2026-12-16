@@ -783,6 +783,59 @@ def _name_rows(rows: list, with_amount: bool = True) -> str:
     return ", ".join(bits)
 
 
+def category_totals(rows: list) -> dict:
+    """{currency: {category: {"total": Decimal, "count": n, "unchecked": n}}}
+
+    THE SHEET HE COULD FILE (12-16): a list of rows still needs him to add up
+    the food, then the fuel, then the rest. The subtotals are here, per
+    category, and per currency - two currencies are never added together."""
+    out = {}
+    for r in rows:
+        if str(r.get("status") or "") == "continuation" \
+                or str(r.get("part_of") or "").strip():
+            continue
+        amount = str(r.get("amount") or "").strip()
+        cur = str(r.get("currency") or "").strip().upper() or "(none)"
+        style = decimal_style(amount)
+        v = _dec(amount, style)
+        if v is None:
+            continue                      # named as left out, in no total
+        cat = str(r.get("category") or "other").strip() or "other"
+        b = out.setdefault(cur, {}).setdefault(
+            cat, {"total": Decimal("0"), "count": 0, "unchecked": 0,
+                  "style": style})
+        b["total"] += v
+        b["count"] += 1
+        if str(r.get("status") or "") != "ok":
+            b["unchecked"] += 1
+    return out
+
+
+def category_report(rows: list) -> str:
+    """The subtotals, said so he never has to re-add anything by hand."""
+    tot = category_totals(rows)
+    if not tot:
+        return ""
+    out = []
+    for cur in sorted(tot):
+        label = "" if cur == "(none)" else f" {cur}"
+        head = f"Totals by category{label}:"
+        out.append(head)
+        cats = sorted(tot[cur].items(), key=lambda kv: (-kv[1]["total"],
+                                                        kv[0]))
+        for cat, b in cats:
+            line = (f"- {cat}: {_grouped(b['total'], b['style'])}{label}"
+                    f" across {b['count']} receipt(s)")
+            if b["unchecked"]:
+                line += (f" [{b['unchecked']} of them not checked - named "
+                         "above]")
+            out.append(line)
+    if len(tot) > 1:
+        out.append("Each currency has its own subtotals: I have not added one "
+                   "currency to another.")
+    return "\n".join(out)
+
+
 def sheet_report(path: str, rows: list) -> str:
     """Where the sheet is, what is in it, and what is marked."""
     d = sheet_total_detail(rows)
@@ -822,6 +875,9 @@ def sheet_report(path: str, rows: list) -> str:
         elif note:
             line += f"  [{note}]"
         out.append(line)
+    cats = category_report(rows)
+    if cats:
+        out.append(cats)
     if marked:
         out.append(f"{len(marked)} row(s) carry a mark: they are in the sheet, "
                    "not skipped, and the note column says what to check.")
