@@ -71,3 +71,38 @@ Web reading (solus/webread.py, solus/research.py, 2026-12-16):
   Assaf Elovic): query fan-out, URL dedupe, concurrent page reads, a
   minimum readable length, per-source citations. Its retrieval stack
   (LangChain, paid search APIs, embeddings) is not used or ported.
+
+Security breadth (solus/redact.py, solus/deny.py, solus/egress.py, 2026-12-16).
+The patterns and the path/egress checks below are adapted from these
+projects; each module's docstring names the source file it came from.
+
+- Credential classes in solus/redact.py: the connection-string shape
+  (scheme://user:pass@host) and the Shannon-entropy measure with its 4.5
+  bits-per-character base64 threshold are from Yelp/detect-secrets
+  (detect_secrets/plugins/basic_auth.py, detect_secrets/plugins/
+  high_entropy_strings.py), Apache License 2.0, Copyright (c) 2017 Yelp.
+- The header names hidden by name (authorization, proxy-authorization,
+  x-api-key, cookie and the rest of that list) are from getsentry/
+  sentry-python (sentry_sdk/scrubber.py, DEFAULT_DENYLIST), MIT License,
+  Copyright (c) 2018 Functional Software, Inc. dba Sentry.
+- The AccountKey= connection-string shape and the vendor key table are from
+  invariantlabs-ai/invariant (invariant/analyzer/runtime/utils/secrets.py,
+  invariant/analyzer/stdlib/invariant/detectors/secrets.py), Apache License
+  2.0, Copyright (c) 2024 Invariant Labs.
+- The labelled-value shape (a key name, a separator, then the value) follows
+  the generic-api-key rule in gitleaks (config/gitleaks.toml), MIT License,
+  Copyright (c) 2019 Zachary Rice.
+- Path containment in solus/deny.py (expanduser, resolve, and a comparison
+  that never lets a name sharing a prefix count as inside a root) is adapted
+  from HKUDS/nanobot (nanobot/security/workspace_policy.py), MIT License,
+  Copyright (c) 2025-present Xubin Ren and the nanobot contributors, and from
+  google-gemini/gemini-cli (packages/core/src/utils/paths.ts, isWithinRoot),
+  Apache License 2.0, Copyright 2025 Google LLC.
+- Egress inspection of a tool call (a detector run over a call's arguments
+  before the call is allowed) follows the guard shape of
+  invariantlabs-ai/invariant (invariant/analyzer/stdlib/invariant/
+  detectors/secrets.py), Apache License 2.0, Copyright (c) 2024 Invariant
+  Labs. The destination rules are Solus's own solus/netpolicy.py.
+
+The places that are denied, the sentences a refusal says and the wiring into
+tools.run_tool are Solus's own code.

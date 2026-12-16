@@ -243,6 +243,9 @@ class Config:
     gateway_account_rpd: int = 10000
     net_allow: list = None       # domain allow list (empty: any public host)
     net_deny: list = None        # domain deny list (wins over allow)
+    deny_paths: list = None      # places no tool may touch (solus/deny.py);
+                                 # ~/.ssh, the data folder, its databases and
+                                 # the secrets store are always denied
     app_port: int = 8787
     approval_mode: str = "smart"   # smart | manual | off (solus/risk.py)
     public_base_url: str = ""     # https origin a one-time consent link is
@@ -555,6 +558,7 @@ def load(path: str) -> Config:
         auto_memory=bool(raw.get("auto_memory", True)),
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
+        deny_paths=list((raw.get("paths") or {}).get("deny") or []),
         app_api=bool(raw.get("services", {}).get("app_api", False)),
         gateway_enabled=bool((raw.get("gateway") or {}).get("enabled", False)),
         gateway_host=str((raw.get("gateway") or {}).get("host", "127.0.0.1")),

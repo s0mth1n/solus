@@ -14948,6 +14948,16 @@ class Solus:
         except json.JSONDecodeError:
             return "error: bad arguments"
 
+        if name.startswith(("browser_", "phone_", "mcp__")):
+            # an outbound call is inspected before it leaves: run_tool does
+            # this for every tool that goes through it, and these three
+            # families do not go through it
+            from . import egress as _egress
+            _why = _egress.inspect(name, args, getattr(self, "cfg", None))
+            if _why:
+                self.trace("tool_egress_refused", tool=name)
+                return _why
+
         bad = self._phone_web_misroute(name, args)
         if bad:
             return bad
@@ -18483,6 +18493,14 @@ class Solus:
             return ("error: this scheduled job runs a reduced tool set "
                     "(no shell, phone or browser). The owner can mark the "
                     "job or goal for full tools in the app.")
+        if name.startswith(("browser_", "phone_", "mcp__")):
+            # inspected before it leaves: run_tool does the same for every
+            # tool that goes through it, and these do not
+            from . import egress as _egress
+            _why = _egress.inspect(name, args, getattr(self, "cfg", None))
+            if _why:
+                self.trace("tool_egress_refused", tool=name)
+                return _why
         bad = self._phone_web_misroute(name, args)
         if bad:
             return bad

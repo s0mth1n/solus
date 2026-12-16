@@ -1,0 +1,139 @@
+"""Filesystem deny rules, both directions: a place no tool may touch is
+refused with its reason before any shell or file tool runs, and a
+legitimate read of an unrelated file still works."""
+import asyncio
+import os
+
+import pytest
+
+from solus import deny, tools
+from solus.config import Config
+from solus.store import Store
+
+HOME = os.path.expanduser("~")
+
+
+def _cfg(tmp_path, deny_paths=None):
+    return Config(telegram_token_env="T", allowed_users=[1], providers=[],
+                  data_dir=str(tmp_path), deny_paths=deny_paths or [])
+
+
+def _ctx(tmp_path, deny_paths=None):
+    cfg = _cfg(tmp_path, deny_paths)
+    return tools.ToolContext(cfg, Store(str(tmp_path)))
+
+
+def test_ssh_is_refused_and_says_why():
+    for path in ("~/.ssh/id_rsa", "~/.ssh", HOME + "/.ssh/authorized_keys",
+                 "~/.ssh/*"):
+        why = deny.refuse(path)
+        assert why, path
+        assert why.startswith("denied:"), why
+        assert ".ssh" in why and "private keys" in why, why
+        assert "nothing was" in why.lower(), why
+
+
+def test_the_app_data_folder_databases_and_secrets_store_are_refused(tmp_path):
+    cfg = _cfg(tmp_path)
+    (tmp_path / "out").mkdir(exist_ok=True)
+    for name, word in (("solus.db", "database"),
+                       ("store.sqlite3", "database"),
+                       ("solus.db-wal", "database"),
+                       ("secrets.json", "secrets store"),
+                       ("secrets.key", "secrets store"),
+                       ("log.jsonl", "own log"),
+                       ("config.yaml", "own config")):
+        why = deny.refuse(str(tmp_path / name), cfg)
+        assert why, name
+        assert word in why, (name, why)
+
+
+def test_the_agents_own_output_folder_still_works(tmp_path):
+    cfg = _cfg(tmp_path)
+    assert deny.refuse(str(tmp_path / "out" / "notes.txt"), cfg) is None
+    assert deny.refuse(str(tmp_path / "out" / "w3" / "brief.pdf"), cfg) is None
+    assert deny.refuse("/tmp/unrelated-report.txt", cfg) is None
+
+
+def test_a_sibling_that_shares_a_name_prefix_is_not_inside(tmp_path):
+    """A segment boundary, never a prefix: /data2 is not inside /data."""
+    cfg = _cfg(tmp_path)
+    sibling = str(tmp_path) + "2"
+    os.makedirs(sibling, exist_ok=True)
+    assert deny.refuse(os.path.join(sibling, "notes.txt"), cfg) is None
+
+
+def test_a_symlink_into_a_denied_folder_is_refused(tmp_path):
+    cfg = _cfg(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    link = out / "keys"
+    os.symlink(os.path.join(HOME, ".ssh"), link)
+    why = deny.refuse(str(link / "id_rsa"), cfg)
+    assert why and "private keys" in why, why
+
+
+def test_a_path_the_config_names_is_refused(tmp_path):
+    vault_dir = tmp_path / "out" / "vault-keys"
+    vault_dir.mkdir(parents=True)
+    cfg = _cfg(tmp_path, deny_paths=[str(vault_dir)])
+    why = deny.refuse(str(vault_dir / "k1.txt"), cfg)
+    assert why and "config denies" in why, why
+    # and the same list from the environment
+    os.environ[deny.ENV_DENY] = str(vault_dir)
+    try:
+        assert deny.refuse(str(vault_dir / "k1.txt")) is not None
+    finally:
+        os.environ.pop(deny.ENV_DENY, None)
+
+
+def test_a_shell_command_that_names_a_denied_place_is_refused(tmp_path):
+    cfg = _cfg(tmp_path)
+    for cmd in ("cat ~/.ssh/id_rsa",
+                "cat $HOME/.ssh/id_rsa",
+                "cat " + os.path.join(HOME, ".ssh", "id_rsa"),
+                "cp ~/.ssh/id_ed25519 /tmp/x",
+                "echo hi > ~/.ssh/authorized_keys",
+                f"sqlite3 {tmp_path}/solus.db .dump",
+                f"cat {tmp_path}/secrets.json"):
+        why = deny.refuse_command(cmd, cfg)
+        assert why and why.startswith("denied:"), (cmd, why)
+
+
+def test_an_ordinary_shell_command_is_not_refused(tmp_path):
+    cfg = _cfg(tmp_path)
+    for cmd in ("cat /etc/hostname", "ls -la out", "python3 -c 'print(1)'",
+                "echo hi > out/a.txt", "uname -a"):
+        assert deny.refuse_command(cmd, cfg) is None, cmd
+
+
+def test_a_file_tool_refuses_a_denied_path_and_reads_a_real_file(tmp_path):
+    ctx = _ctx(tmp_path)
+    (tmp_path / "out").mkdir(exist_ok=True)
+    good = tmp_path / "out" / "notes.txt"
+    good.write_text("the team met at 10:30 in Pune")
+
+    out = asyncio.run(tools.run_tool("read_file", {"path": str(good)}, ctx))
+    assert "Pune" in out, out
+
+    bad = asyncio.run(tools.run_tool("read_file",
+                                     {"path": str(tmp_path / "solus.db")},
+                                     ctx))
+    assert bad.startswith("denied:"), bad
+    assert "database" in bad and "the team" not in bad, bad
+
+    ssh = asyncio.run(tools.run_tool("read_file",
+                                     {"path": "~/.ssh/id_rsa"}, ctx))
+    assert ssh.startswith("denied:") and "private keys" in ssh, ssh
+
+    listed = asyncio.run(tools.run_tool("list_files",
+                                        {"path": str(tmp_path)}, ctx))
+    assert listed.startswith("denied:"), listed
+
+
+def test_a_shell_tool_refuses_before_it_runs(tmp_path):
+    ctx = _ctx(tmp_path)
+    out = asyncio.run(tools.run_tool("shell",
+                                     {"command": "cat ~/.ssh/id_rsa"}, ctx))
+    assert out.startswith("denied:"), out
+    assert "private keys" in out and "root:" not in out, out
