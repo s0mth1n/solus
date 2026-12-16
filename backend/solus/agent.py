@@ -362,14 +362,20 @@ _AMEND = re.compile(
 
 # THE TABLE LIVES IN risk.py (main 12-16): one place for the shapes,
 # their tiers and the words the card shows.
-def _note_not_run(app, ctx, command: str, why: str) -> None:
+def _note_not_run(app, ctx, command: str, why: str,
+                  outcome: str = "") -> None:
     """A command that was refused or blocked goes in the record too, marked
-    not run. Never raises: the record is a record, not a turn blocker."""
+    not run. Never raises: the record is a record, not a turn blocker.
+
+    `outcome` names the state when the caller knows it better than the words
+    do (12-17): a card nobody answered is NOT_RUN, and reading it off "no" in
+    the reason made it a refusal he never gave."""
     try:
         from . import cmdhist as _ch
         _ch.record(ctx.store, command,
                    str(getattr(ctx.cfg, "data_dir", "") or ""),
-                   outcome=_ch.REFUSED if "no" in why else _ch.BLOCKED,
+                   outcome=(outcome or
+                            (_ch.REFUSED if "no" in why else _ch.BLOCKED)),
                    detail=why, source="card")
     except Exception:                    # noqa: BLE001 - a record, not state
         pass
@@ -16914,21 +16920,24 @@ class Solus:
 
     async def _ask_request(self, summary: str, action_key: str = "",
                            park_front: bool = False,
-                           card_out: dict | None = None) -> bool:
+                           outcome: dict | None = None) -> bool:
         """Ask the owner to approve one request (a model-created
         schedule, watch action or schedule change). Each gets its own id,
         so two cards in one turn can never answer each other.
 
-        card_out, when given, is filled with the live card record (its
-        message id among them) so the caller can add the handle it creates
-        to the reply he is reading: a watch does not exist until the tap
-        releases the call, so its id cannot be on the card as composed
-        (main 12-17)."""
+        `outcome`, when given, is filled with the live card record under
+        "pend" (its message id among them) so the caller can add the handle
+        it creates to the reply he is reading - a watch does not exist until
+        the tap releases the call, so its id cannot be on the card as
+        composed (main 12-17) - and with "status" once the card is settled
+        (12-17). One dict, because both are answers about the same card and
+        two out-params on one function is how a caller ends up passing the
+        wrong one."""
         return await self._ask_approval(self._new_request_id(), summary,
                                         action_key, limit=700,
                                         label="Request",
                                         park_front=park_front,
-                                        card_out=card_out)
+                                        outcome=outcome)
 
     def _record_people(self, text: str, item: dict) -> None:
         """Keep the people record current from his own words.
@@ -17437,7 +17446,39 @@ class Solus:
         return (f"This card expired at {at}. Nothing happened - ask me again "
                 "if you still want it.")
 
+    def _open_card_for(self, command: str, kind: str):
+        """The card already on his screen for this exact command, or None.
+
+        ONE QUESTION, ONE CARD (12-17): the same command asked twice while a
+        card for it was still open put two identical cards in front of him,
+        and answering one left the other waiting until it expired. A second
+        ask waits on the card he already has instead.
+
+        Only command and code cards: a spend or a send card is a different
+        question even when the words match, and one tap must never approve
+        two payments.
+        """
+        if kind not in ("command", "code"):
+            return None
+        for pend in list(self.pending_approvals.values()):
+            if pend.get("answered") or pend.get("granted"):
+                continue
+            if (pend.get("kind") or "") != kind:
+                continue
+            if str(pend.get("command") or "") != str(command or ""):
+                continue
+            if self._approval_expired(pend):
+                continue
+            return pend
+        return None
+
     def _approval_close(self, tid) -> None:
+        pend = self.pending_approvals.get(tid)
+        if pend is not None:
+            # THE WAITER CAN STILL SEE WHY IT CLOSED (12-17): the sweep pops
+            # the entry, and the ask that was waiting holds the same dict, so
+            # the flag is what tells it "nobody answered" from "he said no".
+            pend["expired"] = True
         pend = self.pending_approvals.pop(tid, None) or {}
         try:
             ev = pend.get("event")
@@ -17597,7 +17638,7 @@ class Solus:
                             target: str = "",
                             needs: tuple = (),
                             no_remember: str = "",
-                            card_out: dict | None = None) -> bool:
+                            outcome: dict | None = None) -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
@@ -17609,6 +17650,33 @@ class Solus:
         from .carddisplay import sanitize_command_for_display as _display
         quoted = "\n".join("> " + ln
                            for ln in _display(command).split("\n"))
+        # A SECOND ASK FOR THE SAME COMMAND RIDES THE CARD HE ALREADY HAS
+        # (12-17). It waits for that card's answer and gets the same one, so
+        # he is asked once and both callers learn the decision.
+        # a parked front turn must not ride someone else's card: it has to
+        # say it is waiting and free the lock, and only the path below does
+        twin = None if park_front else self._open_card_for(command, kind)
+        if twin is not None:
+            self.trace("approval_reused",
+                       card=(twin.get("card") or {}).get("id", ""),
+                       cmd=_redact_cut(command, 80))
+            status = "error"
+            try:
+                await asyncio.wait_for(twin["event"].wait(), timeout=600)
+            except asyncio.TimeoutError:
+                status = "timeout"
+            granted = bool(twin.get("granted"))
+            if not granted:
+                if twin.get("expired"):
+                    status = "expired"
+                elif status != "timeout":
+                    status = "superseded" if twin.get("superseded") else \
+                        "denied"
+            if granted:
+                status = "approved"
+            if outcome is not None:
+                outcome["status"] = status
+            return granted
         # a card that spends money or writes to something he owns has to name
         # the amount or the object, or it is not sent at all
         for need in needs:
@@ -17702,6 +17770,7 @@ class Solus:
             gate_id = ""
         pend = self.pending_approvals[task_id] = {
             "event": ev, "granted": False, "action_key": action_key,
+            "kind": kind, "command": str(command or ""),
             # the card renders even on an instance with no config attached:
             # a missing attribute here raised inside _ask_approval and the
             # card was never sent at all (approval-hardening 12-16)
@@ -17730,6 +17799,11 @@ class Solus:
             self.trace("approval_row_failed", err=str(e)[:120])
         if _awaiter is not None:
             self._awaiters().add(_awaiter)
+        # FALSE IS NOT ONE THING (12-17): a caller that only sees the bool
+        # cannot tell his refusal from a card he never answered, and treats
+        # both as "you said no". The caller passes a dict and gets the state
+        # back: approved, denied, expired, timeout, cancelled, superseded.
+        status = "error"
         try:
             # inside the try: a cancel while the card is still being sent
             # must free the slot and close whatever reached the owner
@@ -17738,8 +17812,11 @@ class Solus:
             mid = await self._say(text, buttons=btns, guard_key=owner,
                                   verbatim=(quoted,), owner_only=True)
             pend["mid"] = mid
-            if card_out is not None:
-                card_out["pend"] = pend
+            if outcome is not None:
+                # THE LIVE CARD, FOR A CALLER THAT NEEDS ITS HANDLE (main
+                # 12-17): a watch does not exist until the tap releases the
+                # call, so its id cannot be on the card as composed.
+                outcome["pend"] = pend
             self._emit_app("approval", text=text, approval=card)
             # the card is the live state now: the originating message
             # leaves pending_msgs so a restart never replays it into a
@@ -17798,7 +17875,8 @@ class Solus:
             if pend.get("superseded"):
                 status = "superseded"
                 raise ApprovalSuperseded()
-            status = "approved" if granted else "denied"
+            status = ("approved" if granted
+                      else "expired" if pend.get("expired") else "denied")
         except asyncio.TimeoutError:
             status = "timeout"
             await self._approval_closed(task_id, mid, "timed out")
@@ -17821,6 +17899,8 @@ class Solus:
             except Exception:      # noqa: BLE001 - never lose the turn
                 pass
             self._resolved(f"ap-{task_id}", status, pend)
+            if outcome is not None:
+                outcome["status"] = status
             if pend.get("reason") and label != "Request":
                 if getattr(self, "_denial_reasons", None) is None:
                     self._denial_reasons = {}
@@ -17935,6 +18015,17 @@ class Solus:
     async def stop_all(self) -> int:
         n = 0
         self._pending("clear")  # stopped on purpose: nothing to resume
+        # THE COMMAND ITSELF STOPS TOO (12-17). A worker's shell call runs in
+        # a thread: cancelling the task below ends the worker but leaves the
+        # subprocess running until its own timeout, which is not what "stop"
+        # means to the person who said it.
+        try:
+            from . import shellrun as _sr_stop
+            _killed = _sr_stop.kill_running()
+            if _killed:
+                self.trace("stop_killed_commands", n=_killed)
+        except Exception as e:          # noqa: BLE001 - never block a stop
+            self.trace("stop_kill_failed", err=str(e)[:120])
         me = asyncio.current_task()
         for t in list(self._front_tasks):
             if t is not me and not t.done():
@@ -22651,16 +22742,24 @@ class Solus:
         wants = (_net_card_line(tier, cmd,
                                 getattr(self.cfg, "data_dir", "") or "")
                  if net else "")
+        _asked = {}
         try:
             granted = await self._ask_approval(
                 self._new_request_id(), cmd, "", tier=tier,
-                kind="command", wants=wants, park_front=True)
+                kind="command", wants=wants, park_front=True,
+                outcome=_asked)
         except Exception:          # noqa: BLE001 - no card, nothing runs
             return ("I didn't run that: the approval could not be shown, "
                     "so nothing ran.")
         self.trace("front_command_card", granted=granted, tier=tier,
                    net=net, cmd=_redact_cut(cmd, 80))
         if not granted:
+            if _asked.get("status") in ("expired", "timeout"):
+                # HE NEVER ANSWERED (12-17): saying he refused it would put
+                # words in his mouth, and the model repeats that to him.
+                return ("I didn't run that: the card went unanswered, so "
+                        "nothing ran. Tell him it is still waiting on his OK "
+                        "rather than that he refused it.")
             return ("denied: he did not approve this command, so nothing "
                     "ran.")
         if net:
@@ -27014,11 +27113,12 @@ class Solus:
                     cmd, key, net=_net, protected=prot,
                     data_dir=str(getattr(self.cfg, "data_dir", "./data")
                                  or "./data"))
+                _asked = {}
                 try:
                     granted = await self._ask_approval(
                         task_id, cmd, "" if _nr else key,
                         tier=tier, label=self._task_label(task_id),
-                        kind="command",
+                        kind="command", outcome=_asked,
                         wants=(_NET_CARD if _net
                                else ((_CS_CARD + _cs + ". This answer is not "
                                       "remembered.") if _cs else "")),
@@ -27029,6 +27129,17 @@ class Solus:
                     return ("error: command too long to approve, shorten "
                             "it (split it into smaller commands)")
                 self.trace("approval_gate", task=task_id, granted=granted)
+                if not granted and _asked.get("status") in ("expired",
+                                                            "timeout"):
+                    # NOBODY ANSWERED (12-17). Not a refusal: no strike
+                    # toward the three-refusals stop, and the record says the
+                    # card went unanswered rather than that he said no.
+                    _note_not_run(self, ctx, cmd, "no answer came",
+                                  outcome="not run")
+                    return ("not run: the card went unanswered, so nothing "
+                            "ran. He did not refuse it - he may not have seen "
+                            "it. Tell him it is still waiting on his OK, and "
+                            "do not ask again for the same command.")
                 if not granted:
                     n = self._denials[task_id] = self._denials.get(
                         task_id, 0) + 1
@@ -27070,16 +27181,24 @@ class Solus:
             if _prot:
                 tier = risk.HIGH
             if _prot or risk.needs_ask(tier, self.cfg.approval_mode):
+                _asked = {}
                 try:
                     granted = await self._ask_approval(
                         task_id, f"{_lang}:\n{_code}", "", tier=tier,
-                        kind="code")
+                        kind="code", outcome=_asked)
                 except ApprovalTooLong:
                     return ("error: the code is too long to approve, so it "
                             "was not run. Shorten it or split it into "
                             "smaller pieces.")
                 self.trace("approval_gate", task=task_id, tool=name,
                            granted=granted)
+                if not granted and _asked.get("status") in ("expired",
+                                                            "timeout"):
+                    _note_not_run(self, ctx, f"{_lang}:\n{_code}",
+                                  "no answer came", outcome="not run")
+                    return ("not run: the card went unanswered, so nothing "
+                            "ran. He did not refuse it - he may not have seen "
+                            "it. Tell him it is still waiting on his OK.")
                 if not granted:
                     n = self._denials[task_id] = self._denials.get(
                         task_id, 0) + 1
