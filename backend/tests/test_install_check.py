@@ -154,6 +154,23 @@ def test_a_refused_message_is_a_failure_with_the_apis_own_words(cfg):
     assert "chat not found" in said, said
 
 
+def test_a_bad_token_carries_the_apis_description(cfg):
+    """Telegram answers a bad token with 401 and a description in the body.
+    The sentence has to carry it: a status code alone sends someone to the
+    wrong place, and this is the case that matters most on his box."""
+    path, data = cfg
+    api = _API(ok=False, status=401,
+               description="Unauthorized: invalid token")
+    try:
+        ok, said = installcheck.evidence(path, timeout=1, api=api.url,
+                                         sleep=lambda s: None)
+    finally:
+        api.close()
+    assert ok is False, said
+    assert "401" in said, said
+    assert "invalid token" in said, said
+
+
 def test_no_token_is_said_plainly(cfg, monkeypatch):
     path, data = cfg
     monkeypatch.delenv("INSTALL_CHECK_TOKEN", raising=False)

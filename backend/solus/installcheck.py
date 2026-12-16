@@ -48,7 +48,17 @@ def send(token: str, chat_id: int, text: str, api: str = "") -> tuple[bool, str]
         with urllib.request.urlopen(req, timeout=30) as r:
             said = json.loads(r.read().decode("utf-8", "replace") or "{}")
     except urllib.error.HTTPError as e:
-        return False, f"the Bot API refused the message (HTTP {e.code})"
+        # TELEGRAM ANSWERS A BAD TOKEN WITH 401 AND A DESCRIPTION (main 12-16):
+        # the status alone was the least informative sentence for the case that
+        # matters most on his box, because the description was in the body and
+        # the body was thrown away. Read it, and say it.
+        try:
+            said = json.loads(e.read().decode("utf-8", "replace") or "{}")
+        except (ValueError, OSError):
+            said = {}
+        why = str(said.get("description") or "").strip()
+        return False, ("the Bot API refused the message (HTTP %d)%s"
+                       % (e.code, (": " + why[:160]) if why else ""))
     except (urllib.error.URLError, OSError, ValueError) as e:
         return False, f"the message could not be sent ({type(e).__name__}: {e})"
     if not said.get("ok"):
