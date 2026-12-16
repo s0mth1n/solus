@@ -2811,7 +2811,9 @@ class Solus:
         ("/update", "/update [now|apply]",
          "What is installed, and update it", False),
         ("/usage", "/usage", "Today's calls and tokens against the cap", False),
-        ("/memory", "/memory", "What the agent remembers", False),
+        ("/memory", "/memory [words]",
+         "What I remember about you, with ids and what is kept for good",
+         False),
         ("/compress", "/compress", "Compress this chat's history now", True),
         ("/goal", "/goal [text] | /goal stop <id>", "Standing goals",
          True),
@@ -17722,9 +17724,14 @@ class Solus:
             await self._say(f"Schedule {sid} cancelled.")
             return True
         if cmd == "/memory":
-            mem = self.store.memory_dump(20)
-            await self._say("What I hold:\n" + "\n".join(mem)
-                               if mem else "Memory is empty.")
+            # THE REVIEW SURFACE (main 12-17): it was a bare dump with no ids
+            # and no idea which facts are kept, so nothing it showed could be
+            # acted on. The same renderer the memory_list tool uses gives him
+            # the id, the words it is stored as and whether it is kept, and a
+            # query narrows it - at no schema cost on every front call.
+            from .tools import memory_view as _memory_view
+            await self._say(_memory_view(self.store,
+                                         text[len("/memory"):].strip()))
             return True
         if cmd == "/watches":
             rows = self.store.watch_list()

@@ -282,17 +282,6 @@ FRONT_TOOLS = [
         "Set all=true to list a joined line's facts one by one.",
         {"query": {"type": "string"}, "all": {"type": "boolean"}},
         ["query"]),
-    _fn("fact_history",
-        "What a stored fact says now and what it used to say: the live row, "
-        "then each row it replaced, with the day it stopped being live and "
-        "the rule that decided it. Use it when he asks what he said before, "
-        "or whether something changed. Leave topic out to list what changed "
-        "in the last day.",
-        {"topic": {"type": "string",
-                   "description": "Words that name the fact, e.g. shoot."},
-         "limit": {"type": "integer",
-                   "description": "How many matching facts (default 4)."}},
-        []),
     _fn("people_audit", "Check the people table against his real chat: the "
         "names he uses that it does not know, and the entries that are not "
         "people. A join is headed by a person only when this table knows "
@@ -331,10 +320,6 @@ FRONT_TOOLS = [
     _fn("forget", "Delete facts about the owner. Use when he says to forget "
         "something or that it is no longer true.",
         {"query": {"type": "string"}}, ["query"]),
-    _fn("memory_list", "Show what you remember about the owner, newest and "
-        "kept-for-good first, each with the words it is stored as. Use it "
-        "when he asks what you remember, or before changing one.",
-        {"query": {"type": "string"}, "limit": {"type": "integer"}}, []),
     _fn("memory_pin", "Keep a fact for good, or let it expire again. A pinned "
         "fact is in every prompt and never ages out. Match it by the words he "
         "used.",
@@ -1390,6 +1375,7 @@ def front_default_toolsets() -> set:
 # admin tool - its own list action does the listing in chat, and the front
 # schema has a size cap.
 FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
+               "fact_history",
                "list_schedules", "memory_update", "device_status",
                # off the front block since 12-16 to hold it under the
                # 5000-byte budget: the fan-out tool and his own message
@@ -2315,14 +2301,21 @@ def _as_bool(v) -> bool:
     return bool(v)
 
 
-def _memory_list(args, ctx, app):
-    """Review: what is actually stored, with the id and whether it is kept."""
-    q = str(args.get("query") or "").strip()
+def memory_view(store, query: str = "", limit: int = 20) -> str:
+    """What is stored about him, as he reads it: kept for good first, then
+    newest, one line per fact with its id and its kind.
+
+    ONE RENDERER, TWO SURFACES (main 12-17): /memory in chat, and the
+    memory_list tool for a turn that has the admin group switched on. The
+    review is a command because a front call pays for every tool in its
+    schema and review is a question asked in the same breath as its answer;
+    the tool stays for the turns that ask for it."""
+    q = str(query or "").strip()
     try:
-        limit = int(args.get("limit") or 20)
+        limit = int(limit or 20)
     except (TypeError, ValueError):
         limit = 20
-    rows = ctx.store.memory_list(query=q or None, limit=limit)
+    rows = store.memory_list(query=q or None, limit=limit)
     if not rows:
         return ("Nothing stored matches that." if q else
                 "Nothing is stored about him yet.")
@@ -2331,6 +2324,12 @@ def _memory_list(args, ctx, app):
         kept = "kept for good" if r.get("pinned") else r.get("kind", "fact")
         out.append(f"- [{r['id']}] {r['text']} ({kept})")
     return f"{len(rows)} remembered:\n" + "\n".join(out)
+
+
+def _memory_list(args, ctx, app):
+    """The tool half: the same view, for a turn with the group on."""
+    return memory_view(ctx.store, args.get("query") or "",
+                       args.get("limit") or 20)
 
 
 def _memory_pin(args, ctx, app):

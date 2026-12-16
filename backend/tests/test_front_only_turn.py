@@ -47,12 +47,11 @@ FRONT_ONLY_TODAY = {
     "service_set", "project_score", "list_schedules", "set_setting",
     "manage_schedule", "watch", "watch_stop", "memory_update",
     "use_toolsets", "weather", "convert", "date_math",
-    # memory_list and memory_pin (12-17): he asks to see what is remembered,
-    # to keep a fact for good, or to let one expire again. That is a front
-    # turn by its shape - a direct request about what I hold about him, asked
-    # and answered in the same breath - not work handed to a worker, and the
-    # pin is about his own memory rather than a task's.
-    "memory_list", "memory_pin",
+    # memory_pin (12-17): he asks to keep a fact for good or let one expire
+    # again. That is a front turn by its shape - a direct request about what I
+    # hold about him, answered in the same breath - not work handed to a
+    # worker. Review is /memory, a command, so it costs no schema bytes.
+    "memory_pin",
 }
 
 
