@@ -175,42 +175,53 @@ def test_a_closed_gap_is_out_of_date_and_not_missing():
 # a proof copies the tree and runs a test file twice, which is
 # slow on purpose: the budget here is headroom, not a cap
 @pytest.mark.timeout(300)
-def test_a_killed_proof_leaves_the_working_tree_byte_identical():
-    """A proof mutates source. If the run is killed mid-mutation, the working
-    tree must be exactly what it was: the mutation is made in a copy, so the
-    tree the run was killed over is never written at all."""
-    import glob
+def _tracked_sources(repo):
+    """Every python file a proof could touch, by path, as bytes."""
+    got = {}
+    for base in ("backend/solus", "backend/scripts", "backend/tests"):
+        for dirpath, _dirs, files in os.walk(os.path.join(repo, base)):
+            for name in files:
+                if name.endswith(".py"):
+                    full = os.path.join(dirpath, name)
+                    with open(full, "rb") as f:
+                        got[full] = f.read()
+    return got
+
+
+def test_a_killed_audit_leaves_every_source_file_byte_identical():
+    """A proof breaks source code on purpose. The real tree must never be
+    that code: a run killed with SIGKILL cannot run a finally, and every
+    harness that caps a slow test will eventually send one. So the audit
+    mutates a copy, and this reads every source file back to prove it.
+
+    Byte comparison rather than git status, so it holds in a throwaway
+    worktree, and over the whole tree rather than one file, because the run
+    walks every row's literals: the failure this catches put _INTERPAUDITMUT
+    and schedule_runsAUDITMUT on main twice.
+    """
     import os
     import subprocess
     import sys
-    import tempfile
     import time
 
     repo = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
-    target = os.path.join(repo, "backend", "solus", "risk.py")
-    before = open(target, "rb").read()
-    script = (
-        "import sys; sys.path.insert(0, 'scripts'); import score_audit as A\n"
-        "line = ('<!--claim: row_48 | code=solus/risk.py::_INTERP | "
-        "test=tests/test_risk.py -->')\n"
-        "print(A.prove_row(A.markers_of(line), {}), flush=True)\n")
-    p = subprocess.Popen([sys.executable, "-c", script],
+    before = _tracked_sources(repo)
+    p = subprocess.Popen([sys.executable, "scripts/score_audit.py"],
                          cwd=os.path.join(repo, "backend"),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        # wait for the copy to exist, then give the run time to be inside a
-        # mutation, then kill it without letting any finally block run
-        for _ in range(200):
-            if glob.glob(os.path.join(tempfile.gettempdir(), "solus-proof-*")):
-                break
-            time.sleep(0.05)
-        time.sleep(1.5)
-        p.kill()
+        # long enough to be inside a proof on any machine, short enough not
+        # to wait for the whole run
+        time.sleep(20)
+        p.kill()                      # SIGKILL: no finally, no atexit
     finally:
-        p.wait(timeout=30)
-    assert open(target, "rb").read() == before, \
-        "a killed proof left source modified in the working tree"
+        p.wait(timeout=60)
+    after = _tracked_sources(repo)
+    changed = sorted(set(before) ^ set(after)) + \
+        sorted(k for k in before if k in after and before[k] != after[k])
+    assert not changed, ("a killed audit changed source in the working tree: "
+                         + ", ".join(os.path.basename(c) for c in changed))
 
 
 def test_a_marker_naming_code_that_is_not_there_is_missing():
@@ -243,19 +254,24 @@ def test_every_row_claimed_ahead_carries_its_own_marker():
             A.cells(lines[rid])[2], {}, False, lines[rid])["state"] == "backed"
 
 
-def test_a_missing_marker_asserts_absence_and_fails_when_the_gap_closes():
+def test_a_missing_marker_asserts_absence_and_goes_out_of_date_when_closed():
     """A behind row names the token whose appearance would close it. If the
-    token is there, the row is out of date and the audit says so."""
+    token is there the row is out of date, not missing: the capability
+    arrived and the row needs a re-score, and counting it as missing put a
+    closed gap back in the gap list and understated the score."""
+    # a file that is genuinely absent: whatsapp.py used to be the example
+    # here and stopped being absent on 12-16, which is this test's own point
     gone = ('| 92 | WhatsApp | no adapter | peers | Unknown | Hermes ahead | '
             '3 core. | note | D <!--claim: row_92 | '
-            'missing=solus/whatsapp.py:: --> |')
+            'missing=solus/nothing_xyz.py:: --> |')
     assert A.audit_row("no adapter", {}, False, gone)["state"] == "backed"
     closed = ('| 48 | Shell risk | x | peers | Unknown | OpenHands ahead | '
               '3 core. | note | D <!--claim: row_48 | '
               'missing=solus/risk.py::_INTERP --> |')
     a = A.audit_row("x", {}, False, closed)
-    assert a["state"] == "missing"
-    assert any("gap is closed" in m for m in a["missing"])
+    assert a["state"] == "out-of-date"
+    assert a["missing"] == []
+    assert any("risk.py" in c for c in a["closed"])
 
 
 def test_every_behind_row_is_in_the_gap_list_with_a_record():
