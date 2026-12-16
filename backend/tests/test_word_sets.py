@@ -148,3 +148,65 @@ def test_a_bare_number_with_no_list_is_not_a_pick(tmp_path):
     app.store.add_message(CHAT_SESSION, "assistant", "Sent the PDF.")
     assert app._numbered_pick("2") == 0
     srv.stop()
+
+
+# ---- every no-side call site asks the one place (main 12-16) ----
+
+# His real declines, counted in docs/chats/INS-CHATS.md. The strict _NO sees
+# none of them; the prefix form sees them all, and before this row three call
+# sites used the prefix form or _NO on its own instead of _is_no.
+HIS_DECLINES = (
+    ["leave it"] * 10 + ["leave it now"] * 2 + ["leave it then"] * 2
+    + ["no need"] * 3 + ["no something else"] * 3
+    + ["nah something else"] * 3 + ["nah leave it"] * 2
+    + ["no"] * 4 + ["nah"] * 3
+)
+
+
+def test_every_decline_he_typed_is_a_no(tmp_path):
+    app, srv = _app(tmp_path)
+    for text in HIS_DECLINES:
+        assert app._is_no(text) is True, text
+    srv.stop()
+
+
+def test_a_decline_ends_a_delete_hold(tmp_path):
+    """The hold is the place where a lost no costs him something: he is
+    asked to confirm a delete, he says "leave it", and the hold must close."""
+    app, srv = _app(tmp_path)
+    app.store.kv_set("pending_destructive", json.dumps(
+        {"text": "delete the old drafts folder", "ts": time.time()}))
+    _send(app, "leave it")
+    srv.stop()
+    said = [t for k, t in app.tg.sent if k == "text"]
+    assert any("left everything as it is" in t for t in said), said
+    assert app.store.kv_get("pending_destructive", "") == "", "hold still open"
+
+
+def test_the_word_asked_for_closes_a_delete_hold(tmp_path):
+    """'Say "skip" and I close it out' - the echoed no has to work here too."""
+    app, srv = _app(tmp_path)
+    app.store.kv_set("pending_destructive", json.dumps(
+        {"text": "delete the old drafts folder", "ts": time.time()}))
+    app.store.add_message(CHAT_SESSION, "assistant",
+                          'Say "skip" and I close it out.')
+    _send(app, "skip")
+    srv.stop()
+    said = [t for k, t in app.tg.sent if k == "text"]
+    assert any("left everything as it is" in t for t in said), said
+    assert app.store.kv_get("pending_destructive", "") == "", "hold still open"
+
+
+def test_the_word_asked_for_confirms_a_delete_hold(tmp_path):
+    """The yes side of the same hold: 'Reply "go" to confirm' and he answers
+    "go". _YES_PLAIN does not carry "go", so the hold used to sit open."""
+    app, srv = _app(tmp_path)
+    app.store.kv_set("pending_destructive", json.dumps(
+        {"text": "delete the old drafts folder", "ts": time.time()}))
+    app.store.add_message(CHAT_SESSION, "assistant",
+                          'Reply "go" to confirm and I will delete them.')
+    _send(app, "go")
+    srv.stop()
+    said = [t for k, t in app.tg.sent if k == "text"]
+    assert any("starting" in t.lower() for t in said), said
+    assert app.store.kv_get("pending_destructive", "") == "", "hold still open"

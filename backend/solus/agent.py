@@ -11623,7 +11623,7 @@ class Solus:
         cands = [c for c in (pend.get("cands") or []) if c.get("path")]
         phrase = str(pend.get("phrase") or "")
         t = (text or "").strip()
-        if _NO_PLAIN.match(t):
+        if self._is_no(t):
             self.store.kv_del("pending_delete")
             out = "Okay - I've left everything as it is."
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -11631,7 +11631,7 @@ class Solus:
             await self._send_and_record(out, reply_to=mid,
                                         path="delete_cancelled")
             return True
-        if _YES_PLAIN.match(t):
+        if _YES_PLAIN.match(t) or self._is_yes(t):
             if len(cands) == 1:
                 return await self._delete_resolved(cands[0], mid, text)
             if cands:
@@ -12236,8 +12236,8 @@ class Solus:
             except Exception:
                 _pd = {}
             fresh = time.time() - float(_pd.get("ts") or 0) < 600
-            yes = _YES_PLAIN.match(text)
-            if fresh and (yes or _NO_PLAIN.match(text)):
+            yes = bool(_YES_PLAIN.match(text) or self._is_yes(text))
+            if fresh and (yes or self._is_no(text)):
                 self.store.kv_set("pending_destructive", "")
                 mid = item.get("message_id")
                 self.store.add_message(CHAT_SESSION, "user", text)
@@ -12259,7 +12259,7 @@ class Solus:
                     self.store.add_message(CHAT_SESSION, "assistant", line)
                     await self._send_and_record(line, reply_to=mid)
                 return True
-            if not fresh or not (yes or _NO_PLAIN.match(text)):
+            if not fresh or not (yes or self._is_no(text)):
                 self.store.kv_set("pending_destructive", "")
         if _DID_ASK.match(text):
             # dogfood 12-09: "what did you just do for me?" said nothing
