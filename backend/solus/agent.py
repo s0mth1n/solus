@@ -16647,6 +16647,10 @@ class Solus:
         # anything it spawns, which inherits the context - carries the turn
         # it belongs to rather than the moment it landed
         self.store.begin_turn()
+        # A RECORD MUST NOT OUTLIVE ITS TURN (main 12-16): cleared at the start
+        # so a failure from a turn that never spoke cannot land on this one, and
+        # again at the end so nothing is left for the next text that leaves.
+        self.__dict__["_tool_failures"] = {}
         try:
             await self._front_turn_body(text, photo_id, reply_to, _queue)
         finally:
@@ -16655,6 +16659,7 @@ class Solus:
             # that split the message into items or answered it from the
             # conversation never reached the front turn's own step
             await self._settle_memory()
+            self.__dict__["_tool_failures"] = {}
             _TURN_GEN.reset(tok)
 
     async def _settle_memory(self) -> None:

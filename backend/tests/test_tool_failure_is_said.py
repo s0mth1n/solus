@@ -127,4 +127,56 @@ def test_an_ordinary_tool_failure_does_not_earn_a_warning(tmp_path):
         tools_mod.front_default_toolsets = original_sets
         srv.stop()
     texts = _texts(app)
-    assert not any("not sent" in t for t in texts), texts
+    # exact: "no warning" and "a different warning" look the same to a
+    # substring check, and the gate showed the difference by adding web_search
+    # to MUST_SAY_TOOLS and watching this pass anyway (main 12-16)
+    assert texts == ["I looked and there is nothing to report."], texts
+
+
+def test_a_mixed_reply_does_not_silence_the_guard(tmp_path):
+    """The gate's measurement, as a test: a reply that admits an unrelated
+    failure and asserts this send worked is the mixed turn the guard exists
+    for. A keyword search over the whole reply silenced it on exactly that."""
+    app, srv = _turn(tmp_path,
+                     [("send_person", {"name": "Priya", "words": "on my way"})],
+                     "I couldn't reach your calendar, but Priya has the message.")
+    original = tools_mod._IMPLS["send_person"]
+    original_sets = tools_mod.front_default_toolsets
+    tools_mod.front_default_toolsets = lambda: set(tools_mod.TOOLSETS)
+
+    def boom(args, ctx, app=None):
+        raise RuntimeError("the channel is down")
+
+    tools_mod._IMPLS["send_person"] = boom
+    try:
+        run(asyncio.wait_for(
+            app._front_turn("tell priya I am on my way", None, 1), timeout=25))
+    finally:
+        tools_mod._IMPLS["send_person"] = original
+        tools_mod.front_default_toolsets = original_sets
+        srv.stop()
+    texts = _texts(app)
+    assert any("The message to Priya was not sent." in t for t in texts), texts
+
+
+def test_a_failure_record_does_not_outlive_its_turn(tmp_path):
+    """A turn whose only outgoing words were a card or a caption never takes
+    the record, because the guard runs on text envelopes. Left standing, the
+    sentence lands on the next text that leaves, which can be a later turn or
+    another task's notice. The record is cleared at the start and the end of a
+    turn, so it cannot (main 12-16)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "Fine."}],
+                                   "memory": [], "supersede": []})
+    app.cfg.burst_debounce = 0.0
+
+    async def go():
+        # a record standing from a turn that never spoke
+        app._note_tool_failure("send_person", "the channel is down", who="Priya")
+        await app._front_turn("hello", None, 1)
+
+    try:
+        run(asyncio.wait_for(go(), timeout=25))
+    finally:
+        srv.stop()
+    texts = _texts(app)
+    assert not any("was not sent" in t for t in texts), texts
