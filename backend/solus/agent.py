@@ -3620,6 +3620,19 @@ class Solus:
                 print(f"[schedule] {e}", flush=True)
             await asyncio.sleep(wait)
 
+    async def _offline_turn(self, text: str, reply_to) -> None:
+        """No provider reachable: answer from local state, or say what is
+        unavailable in one line and hold the ask for when a model is back.
+        One attempt, no retry loop: the outage is detected once."""
+        from . import offline
+        handled, reply = offline.answer(self, text)
+        if not handled:
+            reply = offline.refusal(self, text)
+        self.trace("offline_turn", handled=bool(handled), text=text[:60])
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", reply)
+        await self._say(reply, reply_to=reply_to)
+
     async def _doctor_boot(self) -> None:
         """One doctor pass at boot, off the critical path. Traces the
         failures, tells him once when the set of failures is new, and never
@@ -9436,6 +9449,20 @@ class Solus:
         t = item.get("text") or ""
         self.trace("inbound", text=t[:60], cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"))
+        # every provider down: answer what local state can answer, and say
+        # plainly what needs a model (solus/offline.py). Commands are left
+        # alone - /status and /schedules never needed a model.
+        if t and not item.get("callback_id") and not t.startswith("/"):
+            try:
+                from . import offline as _offline
+                if _offline.every_provider_down(self):
+                    await self._offline_turn(t, item.get("message_id"))
+                    return
+                note = _offline.returned_line(self.store)
+                if note:
+                    await self._say(note)
+            except Exception as e:      # noqa: BLE001 - never blocks a turn
+                self.trace("offline_hook_failed", err=type(e).__name__)
         try:
             # the boundary for "what was I handed since I last spoke" is the
             # last user row at the moment the turn opened: the ask this turn
