@@ -2651,8 +2651,9 @@ def test_example_config_loads_and_validates():
     # are the reserves, openrouter-free is the last resort (50 req/day
     # account-wide), the rest off the chain
     assert list(by) == ["nim-main", "nim-skills",
-                        "nim-vision", "groq-main", "zai-45-flash",
-                        "openrouter-free", "zai-47-flash", "kilo-free"]
+                        "nim-vision", "groq-main", "amd-token-factory",
+                        "zai-45-flash", "openrouter-free", "zai-47-flash",
+                        "kilo-free"]
     assert by["openrouter-free"].model == "openrouter/free"
     assert by["zai-45-flash"].max_inflight == 2
     assert by["zai-47-flash"].max_inflight == 1
@@ -2834,8 +2835,12 @@ def test_status_block_marks_queued(tmp_path):
     assert "Goa trip plan (waiting to start)" in msgs[0]["content"]
 
 
-def test_workers_autoscale_with_nim_pool(tmp_path):
+def test_workers_autoscale_with_nim_pool(tmp_path, monkeypatch):
     from solus.agent import effective_workers
+    # provider-breadth (12-16): an entry with no key is not capacity, so the
+    # pool below must have its keys in the environment to count at all
+    for k in ("K1", "K2", "K3"):
+        monkeypatch.setenv(k, "test")
     base = make_cfg(tmp_path, [Provider(name="p1", base_url="https://x",
                                         api_key_env="K1", model="m")])
     base.max_workers = 0
@@ -2902,8 +2907,8 @@ def test_example_config_nim_pool_only(tmp_path, monkeypatch):
     raw = yaml.safe_load(pathlib.Path("config.example.yaml").read_text())
     active = [p["name"] for p in raw["providers"] if p.get("enabled", True)]
     assert active == ["nim-main", "nim-skills",
-                      "nim-vision", "groq-main", "zai-45-flash",
-                      "openrouter-free"]
+                      "nim-vision", "groq-main", "amd-token-factory",
+                      "zai-45-flash", "openrouter-free"]
     accounts = {p["account"] for p in raw["providers"]
                 if p.get("enabled", True) and "nvidia" in p["base_url"]}
     assert accounts == {"nim-personal", "nim-skills-test"}
