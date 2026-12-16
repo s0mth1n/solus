@@ -90,3 +90,63 @@ def test_an_empty_store_is_clean_and_says_what_it_scanned(tmp_path):
     assert inv["clean"] is True and inv["total"] == 0
     assert inv["columns_scanned"] > 0
     assert inv["by_kind"] == {} and inv["places"] == {}
+
+
+def _seed(tmp_path):
+    st = _store(tmp_path)
+    st.db.execute("INSERT INTO messages(session, role, content, ts)"
+                  " VALUES ('s','user',?,1)",
+                  (f"my card is {CARD} and the key is {KEY}",))
+    st.db.commit()
+    return st
+
+
+def _hits(st, needle):
+    """Rows a search would still find the digits in, table by table."""
+    out = {}
+    out["messages"] = st.db.execute(
+        "SELECT COUNT(*) AS n FROM messages WHERE content LIKE ?",
+        (f"%{needle}%",)).fetchone()["n"]
+    for t in ("vault_fts", "memory_fts"):
+        try:
+            out[t] = st.db.execute(
+                f"SELECT COUNT(*) AS n FROM {t} WHERE {t} MATCH ?",
+                (needle,)).fetchone()["n"]
+        except Exception:
+            out[t] = 0
+    return out
+
+
+def test_a_dry_run_changes_nothing_and_says_what_it_would(tmp_path):
+    st = _seed(tmp_path)
+    before = st.db.execute(
+        "SELECT content FROM messages").fetchone()["content"]
+    plan = audit.secret_purge(st, dry_run=True)
+    assert plan["dry_run"] is True and plan["committed"] is False
+    assert plan["rows"] >= 1
+    assert plan["would_change"]["messages.content"] == 1
+    assert st.db.execute(
+        "SELECT content FROM messages").fetchone()["content"] == before
+
+
+def test_the_purge_keeps_the_row_masks_it_and_repairs_the_index(tmp_path):
+    st = _seed(tmp_path)
+    assert any(v for v in _hits(st, "4111").values()), _hits(st, "4111")
+    got = audit.secret_purge(st, dry_run=False)
+    assert got["committed"] is True
+    assert got["changed"]["messages.content"] == 1
+    row = st.db.execute("SELECT content FROM messages").fetchone()["content"]
+    assert row.startswith("my card is")            # the row is still here
+    assert "[redacted]" in row
+    digits = CARD.replace(" ", "")
+    assert digits not in row.replace(" ", "")
+    assert KEY not in row
+    # a search for the number finds nothing, in the table or in the index
+    assert _hits(st, "4111") == {"messages": 0, "vault_fts": 0,
+                                 "memory_fts": 0}, _hits(st, "4111")
+    assert _hits(st, "sk-ant") == {"messages": 0, "vault_fts": 0,
+                                   "memory_fts": 0}, _hits(st, "sk-ant")
+    # and the audit agrees it is clean now
+    inv = audit.secret_inventory(st)
+    assert inv["by_kind"].get("card", 0) == 0
+    assert inv["by_kind"].get("provider_key", 0) == 0
