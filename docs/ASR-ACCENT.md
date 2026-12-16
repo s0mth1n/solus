@@ -108,3 +108,37 @@ What this means for the row: the prompt is not the fix after all, and the
 engine question is open. It also means the rule "a test that fails if the hint
 contains a word from the audio being transcribed" is the right rule, because
 it catches exactly the mistake I nearly shipped.
+
+## A fresh baseline on audio it was not tuned on (synthetic, labelled)
+
+No number measured before the leak test is trustworthy, including the 40%:
+the hint in use named Suresh, so part of the answer was in the prompt.
+
+A new sentence, generated with the local TTS engine because no human voice was
+available, so it is SYNTHETIC and a weaker test than a real recording - a
+robot voice is not an accent. Fixture:
+`tests/fixtures/voice/unseen-synthetic.ogg`. It carries a name, a number and a
+place, none of which appear in the hint.
+
+    truth: Kal dopahar teen baje Priya ko Pune ke office mein milna hai, invoice le aana.
+
+| hint | words right | transcript |
+|---|---|---|
+| the neutral hint now shipped | 13% | Kaal dopa haarteen baashe priyako kopiwa, ufas meen milna hai, in voice leana. |
+| the trimmed vocabulary | 27% | Kaldopahar tinba shepriyako kopi'a, ufis mein milna hai, in voice le aana. |
+
+Both are unusable. The name came back as "priyako", the place as "ufas"/"ufis",
+and the number and the time are gone. The vocabulary doubles the score and it
+is still nowhere near a transcript a turn can act on.
+
+Three things follow, and the first is the important one:
+
+1. On audio it was not tuned on, this engine is not good enough for Hinglish,
+   and a vocabulary hint does not fix it. The 27% is not an improvement to
+   celebrate; it is two failures.
+2. The synthetic sample limits what can be concluded: whisper degrades on TTS
+   voices, so part of this may be the robot, not the accent. A human recording
+   of the same sentence is the next measurement, and the numbers above are the
+   baseline it should be compared against.
+3. The engine question is open again. Sarvam stays the first to try when a key
+   is available; nothing here justifies another prompt.
