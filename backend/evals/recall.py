@@ -64,8 +64,12 @@ def _norm(s) -> str:
 
 
 # A STOPWORD IS NOT A MATCH (main 12-18): "the" appearing in both the question
-# and the line does not make the line an answer, and counting it as one hid a
-# semantic probe behind a shared article. The stopwords are recall's own.
+# and the line does not make the line an answer. MEASURED, so the claim is not
+# bigger than the effect: re-scoring the whole set with and without this rule
+# moves no per-question near or padding count, and it changes exactly one line
+# of the report - "answered without a shared word" from 1 to 2. It does not
+# unhide the shopkeeper probe, which returns nothing at all and is silent under
+# both rules. The stopwords are recall's own.
 _EXTRA_STOP = frozenset("the and for but not you your his her its our their "
                         "who what when where why how did does was were are".split())
 
