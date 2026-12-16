@@ -106,6 +106,8 @@ class TelegramStub:
     def __init__(self, initial: bool = True):
         self.sent: list[tuple] = []       # (chat_id, text)
         self.methods: list[str] = []
+        self.hangs = 0                    # polls that accepted and never
+        self._hang_s = 0.0                # answered, and for how long
         self._lock = threading.Lock()
         now = int(time.time())
         # initial=False starts with nothing to deliver: the rehearsal pushes
@@ -143,6 +145,16 @@ class TelegramStub:
 
         self.srv = _Server(H)
 
+    def hang_next(self, seconds: float | None = 0.0) -> None:
+        """The next getUpdates accepts the connection and never answers.
+
+        seconds=0 (the default) means it stays silent until the stub stops,
+        which is the case the client's read timeout exists for.
+        """
+        with self._lock:
+            # -1 is "never": 0 is falsy and would read as no hang at all
+            self._hang_s = -1.0 if not seconds else float(seconds)
+
     def push(self, chat_id: int, text: str) -> None:
         """Deliver a message as if the owner (or a stranger) sent it.
 
@@ -166,6 +178,18 @@ class TelegramStub:
             return {"id": 1, "is_bot": True, "username": "solus_smoke_bot",
                     "first_name": "Solus smoke"}
         if method == "getUpdates":
+            with self._lock:
+                hang, self._hang_s = self._hang_s, 0.0
+                if hang:
+                    self.hangs += 1
+            if hang:
+                # accept and never answer. The server is threaded, so this
+                # blocks one connection only: what it proves is that the
+                # client times the request out and keeps polling instead of
+                # wedging on a socket that will never speak. 0 means the
+                # socket stays silent until the stub is stopped.
+                time.sleep(3600.0 if hang < 0 else hang)
+                return []
             with self._lock:
                 out, self._updates = self._updates, []
             if not out:

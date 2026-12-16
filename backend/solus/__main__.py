@@ -206,6 +206,22 @@ def _pin_config_env(cfg_path: str) -> str:
     return path
 
 
+def _seconds_arg(flag: str, default: float) -> float:
+    """`--soak 30` / `--soak=30` from argv, default otherwise."""
+    for i, a in enumerate(sys.argv):
+        if a == flag and i + 1 < len(sys.argv):
+            try:
+                return float(sys.argv[i + 1])
+            except ValueError:
+                return default
+        if a.startswith(flag + "="):
+            try:
+                return float(a.split("=", 1)[1])
+            except ValueError:
+                return default
+    return default
+
+
 async def amain() -> None:
     # A boot that writes nothing for three minutes cannot be told apart from a
     # hang, and one did exactly that on a cold box. Every step says it is
@@ -516,11 +532,14 @@ if __name__ == "__main__":
             keep="--keep" in sys.argv))
     if "--rehearse" in sys.argv:
         # the whole deploy on a box that has never had it: install.sh for
-        # real, into an empty root, then first answer and a restart
+        # real, into an empty root, then first answer, a hung poll, a couple
+        # of minutes of uptime and a restart
         from . import rehearsal as rehearsal_mod
         sys.exit(rehearsal_mod.main(
             fast_venv="--fast-venv" in sys.argv,
-            keep="--keep" in sys.argv))
+            keep="--keep" in sys.argv,
+            soak=_seconds_arg("--soak", 120.0),
+            hang=_seconds_arg("--hang", 0.0)))
     try:
         asyncio.run(amain())
     except Exception as e:      # noqa: BLE001
