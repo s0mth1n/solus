@@ -177,8 +177,9 @@ soak_check() {
   # the group.
   _rc=0
   set -m
+  _hout=$(mktemp)
   ( cd "$PREFIX/backend" && exec "$PREFIX/venv/bin/python" -m solus \
-      --health "$ETC/config.yaml" ) &
+      --health "$ETC/config.yaml" ) > "$_hout" 2>&1 &
   _hp=$!
   set +m
   # the killer is its own group too, so the sleep it is sitting in dies with
@@ -192,6 +193,20 @@ soak_check() {
   # and once more when it did answer, so nothing it left behind survives
   kill -9 -- "-$_hp" 2>/dev/null || true
   kill -9 -- "-$_killer" 2>/dev/null || kill "$_killer" 2>/dev/null || true
+  # A NON-ZERO SECOND READ IS NOT ALWAYS A WEDGE (12-17). --health exits
+  # non-zero for a token Telegram rejects and for a network hiccup, so judging
+  # the soak on the exit code alone failed an install whose agent was up with
+  # its store open, for a reason that has nothing to do with the box. The
+  # wedge case - the call never answered - is still caught, because a call
+  # that never answered leaves no "process: up" and no "store: opens" behind.
+  if [ "$_rc" != "0" ] \
+      && grep -q 'process:   up' "$_hout" 2>/dev/null \
+      && grep -q 'store:     opens' "$_hout" 2>/dev/null; then
+    printf '  still answering %ss after it started (up, store open, no channel: not a wedge)\n' "$soak"
+    rm -f "$_hout"
+    return 0
+  fi
+  rm -f "$_hout"
   if [ "$_rc" != "0" ]; then
     printf '\ninstall: it answered at boot and not %ss later (health deadline %ss), so it has wedged.\n' \
       "$soak" "$_ht"
@@ -1387,12 +1402,32 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   # "|| true" threw that away - so the install said "solus up, health" about
   # a check that never ran. An installer that reports success it did not
   # measure is worse than one with no health step at all.
-  if ! ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
-        --health "$ETC/config.yaml" ); then
-    printf '\ninstall: it started, but its health check failed (above).\n'
-    printf 'That is a broken box, not a finished one. Log: %s\n' "$startlog"
-    tail -20 "$startlog" || true
+  # JUDGED LIKE THE PRODUCTION PATH (12-17). This block used to fail on
+  # --health's exit code, and that code is non-zero for a token Telegram
+  # rejects AND for a network hiccup, so a working box with no route to
+  # Telegram was called broken here while the production path below called the
+  # same box finished. The two paths disagreeing about what "installed" means
+  # was the defect, not either judgement on its own: both now read the same
+  # three-way status - ok, degraded (up, store open, no channel: finished),
+  # FAILED (the agent itself is not working: not finished).
+  H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+      --health "$ETC/config.yaml" ) 2>&1 || true )
+  printf '%s\n' "$H"
+  if printf '%s' "$H" | grep -q 'status:    FAILED'; then
+    printf '\ninstall: the agent started and then reported itself broken:\n' >&2
+    printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p' >&2
+    printf 'That is a broken box, not a finished one. Log: %s\n' "$startlog" >&2
+    tail -20 "$startlog" >&2 || true
     exit 1
+  fi
+  if printf '%s' "$H" | grep -q 'status:    ok'; then
+    printf '  and a channel can reach it\n'
+  else
+    printf 'install: done. The agent is up and its store opens, but no channel can\n'
+    printf 'reach it yet:\n'
+    printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p'
+    printf '  A bot token Telegram rejects is the usual cause. Put a working one in\n'
+    printf '  %s and start it again.\n' "$ETC/solus.env"
   fi
   if ! soak_check; then
     printf '\ninstall: it passed the boot check and did not stay healthy.\n'

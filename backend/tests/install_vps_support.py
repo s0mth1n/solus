@@ -92,7 +92,7 @@ def _venv_shim(bin_dir):
     """))
 
 
-def _repo(tmp_path, with_package=False, health="degraded"):
+def _repo(tmp_path, with_package=False, health="degraded", problem=""):
     src = tmp_path / "src"
     (src / "backend").mkdir(parents=True)
     (src / "deploy").mkdir()
@@ -133,7 +133,16 @@ def _repo(tmp_path, with_package=False, health="degraded"):
             "    print('process:   up')\n"
             "    print('store:     opens')\n"
             f"    print('status:    {_status}')\n"
-            "sys.exit(0)\n")
+            + (f"    print('problem:   {problem}')\n" if problem else "")
+            + "if len(sys.argv) > 1 and sys.argv[1].endswith('.yaml'):\n"
+            "    # the rehearsal path starts the app itself and waits for this\n"
+            "    print('solus up')\n"
+            # --health EXITS NON-ZERO WHEN IT REPORTS A PROBLEM (12-17): the
+            # real one does, for a token Telegram rejects and for a network
+            # hiccup alike, and that exit code is exactly what the rehearsal
+            # path used to judge the whole install on. A shim that always
+            # exited 0 would have made that defect untestable.
+            f"sys.exit(0 if '--health' not in sys.argv or {health!r} == 'ok' else 1)\n")
     (src / "deploy" / "solus.service").write_text("UNIT\n")
     (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)
