@@ -100,8 +100,15 @@ env SOLUS_REPO="$SRC" SOLUS_BRANCH="$OLD_BR" \
     bash deploy/install.sh > /root/proof-1-install.log 2>&1
 rc=$?
 echo "install exit: $rc (0 expected)"
-grep -q "Solus is running" /root/proof-1-install.log \
-  && ok "the install finished" || bad "no 'Solus is running' in proof-1-install.log"
+# on a box that already has this revision the installer says so instead of
+# installing again, and that is a finished step, not a failure
+if grep -q "Solus is running" /root/proof-1-install.log; then
+  ok "the install finished"
+elif grep -q "already current" /root/proof-1-install.log; then
+  ok "the box already had the old revision, and the run said so instead of reinstalling"
+else
+  bad "the install neither finished nor reported the box as already current (see proof-1-install.log)"
+fi
 # 7a: the separation, proved by the installer itself, as root, once
 grep -q "solus-shell cannot read the env file, the config or the data dir" \
     /root/proof-1-install.log \
