@@ -136,3 +136,41 @@ def test_a_msg_id_that_is_not_an_id_is_said_not_swallowed(tmp_path):
     assert [r[1] for r in rows].count("two") == 1, rows
     log = (tmp_path / "log.jsonl").read_text(encoding="utf-8")
     assert "message_msg_id_uncoercible" in log, log[-400:]
+
+
+def test_a_dropped_turn_that_is_retried_is_still_one_row(tmp_path):
+    """The resume path runs when the first attempt died, which is exactly when
+    a duplicate would be most visible in his history.
+
+    The first attempt wrote the row for message 401 before it broke, so the
+    dropped-turn record carries that id. Saying "retry" re-runs the text
+    through the front turn with the same id, and the row must not be written a
+    second time.
+    """
+    import json
+
+    app, srv = make_app(tmp_path, {"front": [{"content": "Goa it is."}],
+                                   "memory": [{"content": "NOTHING"}]})
+    app._say = AsyncMock()
+    app._react_pick = lambda *a, **k: None
+    app.store.add_message("chat", "user", "book the flight to goa", msg_id=401)
+    app.store.kv_set("dropped_turn", json.dumps({
+        "text": "book the flight to goa", "photo_id": None,
+        "message_id": 401}))
+
+    async def go():
+        await app.handle({"text": "retry", "message_id": 402, "chat_id": 555})
+        # the resume runs as its own task: let it finish inside the loop
+        for _ in range(200):
+            live = [t for t in list(app._handling) if not t.done()]
+            if not live:
+                break
+            await asyncio.sleep(0.05)
+
+    try:
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    rows = [r for r in _user_rows(app) if r[1] == "book the flight to goa"]
+    assert len(rows) == 1, rows
+    assert rows[0][2] == 401, rows
