@@ -412,14 +412,21 @@ def _memory(store, data_dir, now, dry) -> dict:
     """Facts are the agent's own memory, so nothing is dropped: the oldest
     are compacted into a monthly digest row in kv, with their ids and the
     first line of each."""
-    total = _count(store, "SELECT count(*) FROM memory")
-    bytes_ = _count(store, "SELECT coalesce(sum(length(text)),0) FROM memory")
+    # PINNED ROWS ARE NOT COMPACTED (main 12-17): "keep this forever" means
+    # the row is never rolled into the monthly digest and never deleted to
+    # make room. They are excluded from the cap and from the sweep, so the
+    # oldest unpinned rows go first and the kept ones stay live however much
+    # he keeps.
+    total = _count(store, "SELECT count(*) FROM memory WHERE pinned=0")
+    bytes_ = _count(store,
+                    "SELECT coalesce(sum(length(text)),0) FROM memory "
+                    "WHERE pinned=0")
     if total <= MAX_MEMORY_ROWS and bytes_ <= MAX_MEMORY_BYTES:
         return {}
     over = max(0, total - MAX_MEMORY_ROWS)
     rows = store.db.execute(
-        "SELECT id, substr(text, 1, 120) FROM memory ORDER BY id ASC "
-        "LIMIT ?", (max(over, total // 4),)).fetchall()
+        "SELECT id, substr(text, 1, 120) FROM memory WHERE pinned=0 "
+        "ORDER BY id ASC LIMIT ?", (max(over, total // 4),)).fetchall()
     if not rows:
         return {}
     digest: dict = {}

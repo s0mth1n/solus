@@ -5441,6 +5441,27 @@ class Solus:
         unavailable in one line and hold the ask for when a model is back.
         One attempt, no retry loop: the outage is detected once."""
         from . import offline
+        # A MEMORY INSTRUCTION IS LOCAL WORK (main 12-17): keep and forget are
+        # store writes with no model in them, so an outage must not swallow
+        # them. The line the store produced is the answer; anything else
+        # still gets the offline refusal.
+        self._keep_line = None
+        self._forget_line = None
+        try:
+            _pre = await asyncio.wait_for(
+                self._memory_prestep(text, reply_to),
+                timeout=float(getattr(self.cfg, "memory_prestep_cap", 1.5)))
+        except Exception as e:                       # noqa: BLE001
+            _pre = {}
+            self.trace("offline_memory_step_failed", err=str(e)[:160])
+        _local = self._keep_line or self._forget_line
+        if _local:
+            self.trace("offline_memory_step", kind=(_pre or {}).get("kind"),
+                       text=text[:60])
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", _local)
+            await self._say(_local, reply_to=reply_to)
+            return
         handled, reply = offline.answer(self, text)
         if not handled:
             reply = offline.refusal(self, text)
@@ -9774,6 +9795,13 @@ class Solus:
                    if isinstance(v, int))
         self._last_forget = {"topic": topic, "gone": gone,
                              "ok": bool((out or {}).get("ok"))}
+        try:
+            self._forget_line = (self._forget_say(
+                topic, removed, (out or {}).get("remaining") or {})
+                if gone else None)
+        except Exception as e:                       # noqa: BLE001
+            self._forget_line = None
+            self.trace("forget_say_failed", err=str(e)[:160])
         self.trace("forget_from_text", topic=topic[:60], gone=gone,
                    ok=bool((out or {}).get("ok")))
         return bool(gone)
@@ -9792,10 +9820,72 @@ class Solus:
             self.trace("pin_from_text_failed", err=str(e)[:200])
             return False
         self._last_pin = {"topic": topic, "count": int((out or {}).get(
-            "count") or 0), "ok": bool((out or {}).get("ok"))}
+            "count") or 0), "ok": bool((out or {}).get("ok")),
+            "pinned": list((out or {}).get("pinned") or [])}
+        self._keep_line = self._kept_say(self._last_pin["pinned"],
+                                         topic)
         self.trace("pin_from_text", topic=topic[:60],
                    n=self._last_pin["count"])
         return self._last_pin["count"] > 0
+
+    @staticmethod
+    def _kept_say(pinned: list, topic: str = "") -> str:
+        """What was kept, in his words. The store's line rather than the
+        model's: a reply that says "kept" over rows nobody pinned is the
+        same lie as a claim with no write behind it."""
+        said = [str(x or "").strip().rstrip(".") for x in (pinned or [])]
+        said = [x for x in said if x]
+        if not said:
+            return ""
+        if len(said) == 1:
+            return (f"Kept for good - {said[0]}. It stays in front of me "
+                    "from now on, whatever else is compressed away.")
+        return ("Kept for good: " + "; ".join(said[:4])
+                + ". They stay in front of me from now on.")
+
+    def _forget_say(self, topic: str, removed: dict, remaining: dict) -> str:
+        """What the forget removed, and what it could not: every count is
+        read back from the store after the delete, so a clean sweep is only
+        claimed when the store says there is nothing left."""
+        bits = []
+        for key, one, many in (
+                ("memories", "fact", "facts"),
+                ("notes", "note", "notes"),
+                ("history", "archived chat line", "archived chat lines"),
+                ("summaries", "summary line", "summary lines"),
+                ("summary_versions", "saved summary", "saved summaries"),
+                ("memory_files", "memory note", "memory notes"),
+                ("memory_file_backups", "memory note backup",
+                 "memory note backups")):
+            n = int((removed or {}).get(key) or 0)
+            if n:
+                bits.append(f"{n} {one if n == 1 else many}")
+        if not bits:
+            # nothing came out of memory: say that, and say what is still
+            # there, rather than a line that reads as a clean sweep
+            pin = int((remaining or {}).get("pinned_memories") or 0)
+            if not pin:
+                return ""
+            return (f"Nothing about {topic} was in memory to remove. "
+                    f"{pin} pinned fact{'s' if pin != 1 else ''} about it "
+                    "stayed, because you asked me to keep "
+                    f"{'them' if pin != 1 else 'it'} for good.")
+        line = f"Removed {', '.join(bits)} about {topic}."
+        pin = int((remaining or {}).get("pinned_memories") or 0)
+        if pin:
+            line += (f" {pin} pinned fact{'s' if pin != 1 else ''} about it "
+                     "stayed, because you asked me to keep "
+                     f"{'them' if pin != 1 else 'it'} for good.")
+        hist = int((remaining or {}).get("history") or 0)
+        if hist:
+            line += (f" {hist} archived line{'s' if hist != 1 else ''} still "
+                     "mention it without the topic line, so check those if "
+                     "you want them gone too.")
+        part = int((remaining or {}).get("partial_mentions") or 0)
+        if part:
+            line += (f" {part} line{'s' if part != 1 else ''} mention it in "
+                     "passing and were left alone.")
+        return line
 
     async def _drain_pending(self) -> None:
         """Retry the extractions that were abandoned. One at a time, and the
@@ -14066,8 +14156,18 @@ class Solus:
             self.trace("pin_from_text_failed", err=str(e)[:120])
             changed = False
         lp = getattr(self, "_last_pin", None) or {}
+        _head, _tail = _pin_split(text)
+        if _tail:
+            # A COMPOUND MESSAGE KEEPS ITS OTHER HALF (main 12-17): the keep
+            # is an acknowledgement, so it goes in front of the answer rather
+            # than in place of it. The pin is done; the turn carries on for
+            # the rest, and the reply block prepends the line.
+            self.trace("keep_compound", rest=_tail[:40],
+                       n=int(lp.get("count") or 0))
+            return False
         if changed:
-            out = "Kept - I will not let that go."
+            out = (getattr(self, "_keep_line", "") or
+                   "Kept - I will not let that go.")
         elif lp.get("ok"):
             out = "There was nothing stored about that to keep."
         else:
@@ -17628,6 +17728,11 @@ class Solus:
         # anything it spawns, which inherits the context - carries the turn
         # it belongs to rather than the moment it landed
         self.store.begin_turn()
+        # one turn's keep and forget lines: the store does the work and these
+        # say what it did, so they are cleared before the memory step can set
+        # them and never outlive the turn that made them
+        self._keep_line = None
+        self._forget_line = None
         # A RECORD MUST NOT OUTLIVE ITS TURN (main 12-16): anything left at the
         # start of a turn belongs to a turn that has already spoken, so it is
         # said as its own line and traced rather than cleared in silence. The
@@ -17788,10 +17893,20 @@ class Solus:
                                    chars=len(_note))
                     except Exception as e:
                         self.trace("daily_note_failed", error=str(e)[:120])
-            if self.cfg.auto_memory and isinstance(text, str) \
-                    and (len(text.split()) >= 4 or _correcting
-                         or _forgetting or _pinning) \
-                    and not text.startswith("/") and not photo_id:
+            # HIS OWN WORDS ARE AN INSTRUCTION, NOT AUTOMATIC MEMORY (main
+            # 12-17): keep and forget are what he told me to do, so they run
+            # whatever auto_memory says. The setting governs the half that
+            # reads his messages for facts he did not mark; it must not
+            # silence "keep the flat deposit forever" or "forget everything
+            # about the flat".
+            _explicit = bool(isinstance(text, str)
+                             and (_pinning or _forgetting)
+                             and not text.startswith("/") and not photo_id)
+            if isinstance(text, str) and not photo_id \
+                    and not text.startswith("/") \
+                    and (_explicit
+                         or (self.cfg.auto_memory
+                             and (len(text.split()) >= 4 or _correcting))):
                 _pre = {}
                 if _correcting or _forgetting or _pinning:
                     # REG-630: the guard may only speak for the store, so it
@@ -17833,7 +17948,11 @@ class Solus:
                     if _pre.get("kind"):
                         self._claim_by_msg[reply_to] = _pre
                     self._pre_outcome = _pre
-                if _pinning and (_pre.get("pinned") or 0) > 0:
+                if not self.cfg.auto_memory:
+                    # the extraction half is what the setting governs
+                    self.trace("memory_extract_skipped",
+                               why="auto_memory off")
+                elif _pinning and (_pre.get("pinned") or 0) > 0:
                     # THE PIN PATH ALREADY READ THIS SENTENCE. Extracting it
                     # as well stored the instruction as a fact of its own
                     # ("never forget the gate code"), and that noise row then
@@ -19184,6 +19303,26 @@ class Solus:
                 # whatever else is running (dogfood run9-ic8: under load
                 # the front's "I cannot log in ..." went out raw)
                 reply = _back_blocked_report(reply, text)
+            if not delegated and getattr(self, "_keep_line", None):
+                # "KEEP THIS" IS ANSWERED BY THE STORE, NOT BY THE MODEL
+                # (main 12-17): the rows are pinned before the answer is
+                # composed and the line names what was kept. It goes IN
+                # FRONT: a keep is an acknowledgement, so the rest of the
+                # message still gets its answer.
+                self.trace("keep_line", text=self._keep_line[:60])
+                if reply and self._keep_line not in reply:
+                    reply = self._keep_line + "\n\n" + reply
+                else:
+                    reply = reply or self._keep_line
+            if not delegated and getattr(self, "_forget_line", None):
+                # A FORGET NAMES WHAT WENT, counted from the store after the
+                # delete, and names what stayed, for the same reason: the
+                # other half of a compound message still needs its answer.
+                self.trace("forget_line", text=self._forget_line[:60])
+                if reply and self._forget_line not in reply:
+                    reply = self._forget_line + "\n\n" + reply
+                else:
+                    reply = reply or self._forget_line
             if reply and not delegated \
                     and getattr(self, "_corr_line", None) \
                     and (getattr(self, "_corr_applied", False)
@@ -20231,6 +20370,15 @@ class Solus:
         if core:
             system += ("\nOwner profile (always current, keep it curated "
                        "with memory_update):\n" + core + "\n")
+        kept = self.store.pinned_facts()
+        if kept:
+            # KEPT FOR GOOD (main 12-17): read from the store at prompt
+            # build, so a fact he told me to keep is in front of the model
+            # every turn. It is not a recall result competing for a slot and
+            # it is not in the summary, so compression cannot take it away.
+            system += ("\nKept for good (he asked me to keep these; they "
+                       "never expire and are here every turn):\n"
+                       + "\n".join(f"- {x}" for x in kept) + "\n")
         if self._recovery_pending:
             self._recovery_pending = False
             note = self.recovery_note()
@@ -35032,11 +35180,39 @@ _PIN_CUE = re.compile(
     r"|always\s+remember|remember\s+forever|keep|pin)\b")
 
 
+# A KEEP IS AN ACKNOWLEDGEMENT, NOT THE WHOLE ANSWER (main 12-17): the cue
+# sits in the first clause and the rest of the message is still a request
+# ("keep the flat deposit forever, and what's the weather"). The tail is
+# only cut where it starts like a new ask, so a subject with "and" in it
+# stays one subject.
+_PIN_TAIL = re.compile(
+    r"(?i)\s*(?:,\s*and\s+|,\s*|\s+and\s+)\s*"
+    r"(?=(?:what|how|when|where|who|why|which|can|could|would|will|should|"
+    r"do|does|did|is|are|also|then|tell|give|show|find|check)\b)")
+
+
+def _pin_split(text: str) -> tuple:
+    """The clause carrying the keep cue, and the rest of the message.
+
+    "keep the flat deposit forever, and what's the weather" ->
+    ("keep the flat deposit forever", "what's the weather"). A message that
+    is only the keep returns its tail empty."""
+    q = (text or "").strip()
+    m = _PIN_TAIL.search(q)
+    if not m:
+        return q, ""
+    head = q[:m.start()].strip(" ,")
+    tail = q[m.end():].strip(" ,?")
+    if len(tail.split()) < 2:
+        return q, ""
+    return head, tail
+
+
 def _pin_topic(text: str) -> str:
     """The subject a 'keep ... forever' message names, with the cue and the
     'forever' stripped: 'keep the flat deposit forever' -> 'the flat
     deposit'. Returns '' when the message names no subject."""
-    q = (text or "").strip()
+    q = _pin_split(text)[0].strip()
     q = re.sub(
         r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
         r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"

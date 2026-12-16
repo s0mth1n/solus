@@ -5799,6 +5799,25 @@ class Store:
                     n += 1
         return n
 
+    def pinned_facts(self, limit: int = 40) -> list[str]:
+        """The facts he told me to keep for good: live, pinned, newest first.
+
+        Read at prompt build, so they are in front of the model every turn
+        and never compete with a recall result for room."""
+        try:
+            rows = self.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL "
+                "AND pinned=1 ORDER BY id DESC LIMIT ?",
+                (int(limit),)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        out: list[str] = []
+        for r in rows:
+            t = (r["text"] or "").strip()
+            if t and t not in out:
+                out.append(t)
+        return out
+
     def pin_subject(self, topic: str, pinned: bool = True) -> dict:
         """Keep everything he has said about one subject, or let it go.
 
