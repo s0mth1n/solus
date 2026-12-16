@@ -780,22 +780,25 @@ class WhatsApp:
                 pass
 
     async def _mark_dead(self, item: dict) -> None:
-        """A message that never went through is said once, then left."""
-        summary = (str(item.get("text") or "")
-                   or str(item.get("name") or "a file")).strip()
-        summary = summary.split("\n")[0][:80]
+        """A message that never went through is said once, then left. The
+        line is queued when it cannot go out now, and a notice that dies is
+        never announced again (12-16)."""
         did = item.get("id")
         if self.store and did:
             try:
                 self.store.delivery_dead(did, "gave up after retries")
             except Exception:      # noqa: BLE001
                 pass
-        try:
-            await self._send_text(
-                f"I couldn't deliver this: {summary}. It is in the delivery "
+        if item.get("notice"):
+            return
+        summary = (str(item.get("text") or "")
+                   or str(item.get("name") or "a file")).strip()
+        summary = summary.split("\n")[0][:80]
+        line = (f"I couldn't deliver this: {summary}. It is in the delivery "
                 "log, so nothing is lost.")
-        except Exception:          # noqa: BLE001
-            pass
+        mid = await self._send_text(line)
+        if mid is None:
+            self._queue({"kind": "text", "text": line, "notice": True})
 
     def deliveries(self, state: str | None = None, limit: int = 20) -> list:
         """The ledger he can open: what was sent, pending, or failed."""

@@ -72,13 +72,17 @@ def test_a_target_that_never_answers_is_marked_dead_with_one_line(
         assert asyncio.run(tg.send("the answer he waited for")) is None
         for _ in range(T.OUTBOX_TRIES):
             asyncio.run(tg._flush_outbox(force=True))
-        assert tg.undelivered() == 0, "a dead message keeps being retried"
-        rows = tg.deliveries()
-        assert rows[0]["state"] == "dead", rows
-        assert rows[0]["attempts"] >= T.OUTBOX_TRIES, rows
+        dead = [r for r in tg.deliveries() if r["state"] == "dead"]
+        assert len(dead) == 1, tg.deliveries()
+        assert dead[0]["attempts"] >= T.OUTBOX_TRIES, dead
+        # what is left is the one line, not the message
+        assert all("couldn't deliver" in r["summary"]
+                   for r in tg.deliveries("pending")), tg.deliveries()
         calls_after = state["calls"]
         asyncio.run(tg._flush_outbox(force=True))
-        assert state["calls"] == calls_after, "it retried a dead message"
+        assert not [t for t in state["sent"]
+                    if "the answer he waited for" in t.lower()], (
+            "it retried a dead message")
         # the one line: the ledger says so, and the queue is empty
         assert tg.deliveries("dead"), tg.deliveries()
     finally:
@@ -167,13 +171,15 @@ def test_a_whatsapp_target_that_never_answers_is_marked_dead(
         asyncio.run(ch.send("the answer he waited for"))
         for _ in range(W.OUTBOX_TRIES + 2):
             asyncio.run(ch._flush_outbox(force=True))
-        assert ch.undelivered() == 0, "a dead message keeps being retried"
-        rows = ch.deliveries()
-        assert rows[0]["state"] == "dead", rows
-        assert rows[0]["attempts"] >= W.OUTBOX_TRIES, rows
-        calls = state["calls"]
+        dead = [r for r in ch.deliveries() if r["state"] == "dead"]
+        assert len(dead) == 1, ch.deliveries()
+        assert dead[0]["attempts"] >= W.OUTBOX_TRIES, dead
+        assert all("couldn't deliver" in r["summary"]
+                   for r in ch.deliveries("pending")), ch.deliveries()
         asyncio.run(ch._flush_outbox(force=True))
-        assert state["calls"] == calls, "it retried a dead message"
+        assert not [t for t in state["sent"]
+                    if "the answer he waited for" in t.lower()], (
+            "it retried a dead message")
     finally:
         srv.stop()
 
@@ -190,5 +196,87 @@ def test_both_doors_share_one_ledger(tmp_path, monkeypatch):
         rows = tg.deliveries()
         assert {r["transport"] for r in rows} == {"telegram", "whatsapp"}, rows
         assert len(ch.deliveries()) == 2
+    finally:
+        srv.stop()
+
+
+def _said_once(state, needle="couldn't deliver"):
+    return [t for t in state["sent"] if needle in t.lower()]
+
+
+def test_a_dead_message_is_announced_once_and_never_again_after_a_restart(
+        tmp_path, monkeypatch):
+    """The ledger exists so a dead message is said once. A restart is where
+    a queue usually re-announces or re-retries it (12-16)."""
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg, state = _tg(app, monkeypatch, lambda n: "fail")
+        asyncio.run(tg.send("the answer he waited for"))
+        for _ in range(T.OUTBOX_TRIES + 2):
+            asyncio.run(tg._flush_outbox(force=True))
+        dead_rows = [r for r in tg.deliveries() if r["state"] == "dead"]
+        assert len(dead_rows) == 1, tg.deliveries()
+        # the announcement never got through on this failing transport, so
+        # the count of *attempts* to say it is what a restart must not grow
+        second, second_state = _tg(app, monkeypatch, lambda n: "fail")
+        asyncio.run(second._flush_outbox(force=True))
+        assert not [t for t in second_state["sent"]
+                    if "the answer he waited for" in t.lower()
+                    and "couldn't deliver" not in t.lower()], (
+            "the restart re-sent a dead message")
+        dead = [r for r in second.deliveries() if r["state"] == "dead"]
+        assert len(dead) == 1, dead              # not announced twice
+        assert not [r for r in second.deliveries("pending")
+                    if "couldn't deliver" not in r["summary"]], (
+            "the restart re-queued the dead message")
+    finally:
+        srv.stop()
+
+
+def test_the_dead_line_reaches_him_once_when_the_channel_is_back(
+        tmp_path, monkeypatch):
+    """The message dies while the channel is down; when it comes back the
+    line is said once, and a second restart says nothing."""
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg, state = _tg(app, monkeypatch, lambda n: "fail")
+        asyncio.run(tg.send("the answer he waited for"))
+        for _ in range(T.OUTBOX_TRIES + 2):
+            asyncio.run(tg._flush_outbox(force=True))
+        assert not _said_once(state), "it claimed to say it while down"
+
+        up, up_state = _tg(app, monkeypatch, lambda n: "ok")
+        asyncio.run(up._flush_outbox(force=True))
+        said = _said_once(up_state)
+        assert len(said) == 1, ("the dead line must be said exactly once",
+                                up_state["sent"])
+
+        third, third_state = _tg(app, monkeypatch, lambda n: "ok")
+        asyncio.run(third._flush_outbox(force=True))
+        assert not _said_once(third_state), (
+            "a second restart said the dead line again", third_state["sent"])
+    finally:
+        srv.stop()
+
+
+def test_a_dead_whatsapp_message_is_not_retried_after_a_restart(
+        tmp_path, monkeypatch):
+    app, srv = make_app(tmp_path, {})
+    try:
+        from solus import whatsapp as W
+        ch, state = _wa(app, monkeypatch, lambda n: "fail")
+        asyncio.run(ch.send("the answer he waited for"))
+        for _ in range(W.OUTBOX_TRIES + 2):
+            asyncio.run(ch._flush_outbox(force=True))
+        calls_before = state["calls"]
+        second, second_state = _wa(app, monkeypatch, lambda n: "ok")
+        asyncio.run(second._flush_outbox(force=True))
+        assert not [t for t in second_state["sent"]
+                    if "the answer he waited for" in t.lower()
+                    and "couldn't deliver" not in t.lower()], (
+            "the restart re-sent a dead message")
+        assert len(_said_once(second_state)) == 1, second_state["sent"]
+        dead = [r for r in second.deliveries() if r["state"] == "dead"]
+        assert len(dead) == 1, dead
     finally:
         srv.stop()
