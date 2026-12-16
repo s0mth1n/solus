@@ -27,6 +27,24 @@ is kept as it is. Each end of an event keeps the zone it was authored in, so a
 flight that leaves in one zone and lands in another reports both wall clocks
 correctly instead of shifting one of them.
 
+## What he does, once, in order
+
+1. In Google Cloud Console, create a project (or reuse one), then enable the
+   **Gmail API** and the **Google Calendar API** for it.
+2. Configure the OAuth consent screen: External, and add his own Google address
+   as a test user. Nothing needs publishing for one person's own account.
+3. Create credentials: **OAuth client ID**, application type **Desktop app**.
+   Copy the client id and the client secret.
+4. Run the consent once for the two scopes above with `access_type=offline`, and
+   keep the refresh token it returns. Any OAuth playground or a local helper
+   works; the token is what Solus stores, never his password.
+5. Put the three values in the app's key entry as `GOOGLE_CLIENT_ID`,
+   `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN`, each allowed for
+   `oauth2.googleapis.com` (plus `gmail.googleapis.com` and
+   `www.googleapis.com` if the entry asks for one host per service).
+6. Ask Solus something about his mail. If a name is wrong or missing, the tool's
+   answer names exactly which one.
+
 ## The one-time setup
 
 Solus never takes a key in chat (`messaging_admin` sets the same rule). Three
