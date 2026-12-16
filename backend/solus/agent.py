@@ -42,8 +42,8 @@ from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
                rows as rowsmod, summ, tools, vision)
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
-                  VisionUnavailable, _ContextTooLong, is_void_text,
-                  vision_budget)
+                  VisionUnavailable, _ContextTooLong, finite_wait,
+                  is_void_text, vision_budget)
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
@@ -649,9 +649,12 @@ def _retry_after(resp) -> float | None:
     if not raw:
         return None
     try:
-        return max(0.0, float(str(raw).strip()))
+        secs = float(str(raw).strip())
     except (TypeError, ValueError):
         return None                               # an HTTP-date: ignore it
+    if secs != secs or secs in (float("inf"), float("-inf")):
+        return None          # a header that is not a wait: nan, inf (12-16)
+    return max(0.0, secs)
 
 
 def _watch_diff(old: str, new: str, limit: int = 2) -> str:
@@ -9299,7 +9302,8 @@ class Solus:
                     # beats losing the fact (chat is never blocked by this)
                     if attempt:
                         raise
-                    await asyncio.sleep(min(float(e.retry_after) + 1, 25))
+                    await asyncio.sleep(finite_wait(
+                        min(float(e.retry_after) + 1, 25)))
             body = (out.get("content") or "").strip()
             lines = body.splitlines()[:3]
             if not body or body.upper().startswith("NOTHING"):
