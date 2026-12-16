@@ -22,6 +22,7 @@ import time
 
 from . import buildinfo
 from .redact import redact
+from . import dates as _ds
 
 ERR_WORDS = ("error", "fail", "exception", "timeout", "denied", "crash")
 LOG_TAIL_BYTES = 200_000
@@ -1189,7 +1190,7 @@ def doctor(app, cfg_path: str = "") -> dict:
         what = ("a weekly snapshot" if newest["kind"] == "snapshot"
                 else "a pre-migration copy (taken before "
                      f"{newest['tag'] or 'a migration'})")
-        when = time.strftime("%d %b", time.localtime(newest["at"] or 0))
+        when = _ds.owner_str(newest["at"] or 0, "%d %b")
         age = time.time() - (newest["at"] or 0)
         if age > 8 * 86400:
             add("backup", "warn", f"No recent restore point: the newest is "

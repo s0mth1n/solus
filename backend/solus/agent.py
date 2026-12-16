@@ -14353,7 +14353,8 @@ class Solus:
         for i in pairs:
             when = ""
             if i.get("ts"):
-                when = time.strftime("%d %b", time.localtime(float(i["ts"])))
+                from . import dates as _ds
+                when = _ds.owner_str(float(i["ts"]), "%d %b")
             src = ""
             if i.get("chat"):
                 _c = str(i["chat"])

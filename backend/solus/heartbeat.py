@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from . import dates as _ds
 
 FILE_NAME = "HEARTBEAT.md"
 SILENT = ("SILENT", "HEARTBEAT_OK")
@@ -95,7 +96,7 @@ def build_state(store, now: float) -> str:
         lines.append(line)
     for r in store.reminders_upcoming(3):
         lines.append("reminder due "
-                     + time.strftime("%a %H:%M", time.localtime(r["due"]))
+                     + _ds.owner_str(r["due"], "%a %H:%M")
                      + f": {r['text']}")
     # A WRITE THAT FAILED IS SAID OUT LOUD (COMPARISON row 17): his words are
     # still in the intake, so the nudge can retry them instead of the loss

@@ -38,7 +38,8 @@ def _rule_for(store, old_id: int, new_id: int) -> str:
 
 def _when(ts) -> str:
     try:
-        return time.strftime("%-d %b", time.localtime(float(ts)))
+        from . import dates as _ds
+        return _ds.owner_str(float(ts), "%-d %b")
     except (TypeError, ValueError, OSError):
         return ""
 

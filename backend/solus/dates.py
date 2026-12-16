@@ -28,6 +28,16 @@ def zone() -> str:
     return _ZONE
 
 
+def owner_str(ts: float, fmt: str = "%H:%M") -> str:
+    """A timestamp as he reads it: fmt_in in the zone set at boot.
+
+    Every sentence that shows a time or a date goes through this or through
+    agent._owner_str, which is the same thing with a cfg in hand. A bare
+    time.strftime(..., time.localtime(ts)) is the box's clock, and on the live
+    box that is UTC - so a 07:00 schedule was reported to him as 01:30."""
+    return fmt_in(zone(), ts, fmt)
+
+
 def fmt_in(tz: str, ts: float, fmt: str) -> str:
     """A timestamp formatted in his zone. One place that turns a zone name
     into a strftime, so no caller has to remember which clock it reads."""

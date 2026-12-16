@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from . import dates as _ds
 
 DEFERRED_KV = "deferred_asks"
 
@@ -69,10 +70,10 @@ def _schedules(app) -> str:
     rem = app.store.reminders_due(time.time() + 7 * 86400) or []
     lines = []
     for r in rows[:5]:
-        when = time.strftime("%a %d %b %H:%M", time.localtime(r["next_due"]))
+        when = _ds.owner_str(r["next_due"], "%a %d %b %H:%M")
         lines.append(f"{r['text'][:60]} at {when}")
     for r in rem[:3]:
-        when = time.strftime("%a %d %b %H:%M", time.localtime(r["due"]))
+        when = _ds.owner_str(r["due"], "%a %d %b %H:%M")
         lines.append(f"{r['text'][:60]} at {when}")
     if not lines:
         return "Nothing is scheduled and no reminder is waiting."

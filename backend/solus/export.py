@@ -23,6 +23,7 @@ import re
 import time
 
 from . import redact
+from . import dates as _ds
 
 # what a credential looks like, before it reaches the file
 _CRED = re.compile(
@@ -42,7 +43,7 @@ def _day(ts) -> str:
         return "no date"
     if ts <= 0:
         return "no date"
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+    return _ds.owner_str(ts, "%Y-%m-%d %H:%M")
 
 
 def redactions(text: str) -> tuple:
@@ -252,8 +253,7 @@ def write(st, now: float | None = None, name: str = "") -> dict:
     out_dir = os.path.join(getattr(st, "data_dir", ".") or ".",
                            "exports")
     os.makedirs(out_dir, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(
-        time.time() if now is None else now))
+    stamp = _ds.owner_str(time.time() if now is None else now, "%Y%m%d-%H%M%S")
     path = os.path.join(out_dir, name or f"memory-{stamp}.md")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

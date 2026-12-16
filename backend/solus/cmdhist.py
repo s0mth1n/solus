@@ -21,6 +21,7 @@ import json
 import os
 import re
 import time
+from . import dates as _ds
 
 KEEP = 50               # commands kept in full
 KEEP_DAYS = 30          # days of counts kept, like rollup.KEEP_DAYS
@@ -69,7 +70,7 @@ def redact(command: str) -> tuple:
 
 
 def _day(ts: float) -> str:
-    return time.strftime("%Y-%m-%d", time.localtime(ts))
+    return _ds.owner_str(ts, "%Y-%m-%d")
 
 
 def _load(store) -> list:
@@ -166,7 +167,7 @@ def replay(store, ref: str = "", data_dir: str = "") -> tuple:
 
 
 def _when(ts: float) -> str:
-    return time.strftime("%H:%M", time.localtime(ts))
+    return _ds.owner_str(ts, "%H:%M")
 
 
 def render(store, n: int = 10) -> str:

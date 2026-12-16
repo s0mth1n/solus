@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import time
+from . import dates as _ds
 
 KINDS = ("about", "owes_me", "i_owe", "discussed", "sent", "follow_up")
 # the sources that mean HE said it himself, in his own chat: the only facts
@@ -225,7 +226,7 @@ def facts(store, person_id: int, only_his: bool = False) -> list:
 def _when(ts) -> str:
     if not ts:
         return "never"
-    return time.strftime("%d %b %H:%M", time.localtime(float(ts)))
+    return _ds.owner_str(float(ts), "%d %b %H:%M")
 
 
 def summary(store, person: dict, only_his: bool = False) -> str:
@@ -357,7 +358,7 @@ def _ago(ts, now: float | None = None) -> str:
 def _day(ts) -> str:
     if not ts:
         return "no date"
-    return time.strftime("%a %d %b", time.localtime(float(ts)))
+    return _ds.owner_str(float(ts), "%a %d %b")
 
 
 def follow_up(store, name: str, text: str, due_ts: float,

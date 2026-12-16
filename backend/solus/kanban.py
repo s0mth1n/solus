@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import time
 
+from . import dates as _ds
+
 # (status in the row, the column's name). 'stopped' is two statuses that mean
 # the same thing to the person reading it: it did not finish.
 COLUMNS = (
@@ -99,7 +101,9 @@ def render(view: dict, clock=None) -> str:
     """The board as chat text. `clock(ts)` formats a timestamp the way the
     caller's owner reads dates; the default is the box's local time."""
     now = float(view.get("now") or time.time())
-    fmt = clock or (lambda ts: time.strftime("%H:%M", time.localtime(ts)))
+    # his clock unless the caller hands one in: the default used to be the
+    # box's, so a board rendered without a clock showed UTC (main 12-16)
+    fmt = clock or (lambda ts: _ds.owner_str(ts, "%H:%M"))
     hours = view.get("hours") or DEFAULT_HOURS
     counts = view.get("counts") or {}
     todos = view.get("todos") or []
