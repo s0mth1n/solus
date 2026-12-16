@@ -90,6 +90,11 @@ Nothing grows without bound.
 
 ## The operator command
 
+Before deploying, rehearse it: `cd backend && python3 -m solus --rehearse`
+runs this same installer into an empty root with no root or systemd needed, then
+proves the preflight, the start, a first answer and a restart
+(docs/REHEARSAL.md). It rehearses the committed tree, so commit first.
+
 `solus-ctl` is written by the installer and works from anywhere on the box.
 Every mode it has:
 

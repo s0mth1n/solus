@@ -1,0 +1,442 @@
+"""Deploy rehearsal: the whole deploy on a box that has never had Solus.
+
+`deploy/install.sh` is the only path onto his VPS, and until this module the
+last mile of it (preflight, start, "solus up", health) could only ever run on
+that VPS: the test root skipped it and the smoke test built its own config by
+hand. So the one path nobody could rehearse was the one that had to work.
+
+This runs the real installer, into an empty root, with nothing of Solus in it,
+then does what systemd would do - preflight, start, wait for "solus up",
+health - then proves a message comes in and an answer goes out, then kills the
+process the way a reboot does and proves the data is still there and a second
+answer still works.
+
+Two things stand in for the outside world, both loopback and both only in
+this process: a Telegram Bot API stub and an OpenAI-compatible model stub.
+The installer's own config is what the preflight, the start and the health
+check use; the first answer runs against a copy of that config whose first
+provider points at the model stub, because a rehearsal box has no provider
+key. Nothing else in the copy differs, and the transcript says so.
+
+`python -m solus --rehearse` prints one PASS or FAIL line per check and exits
+0 only when every check passes. Nothing here touches a real host: no root, no
+systemd, no network beyond loopback.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+from . import smoke
+
+OWNER_ID = smoke.OWNER_ID
+FAKE_TOKEN = smoke.FAKE_TOKEN
+REHEARSAL_KEY = "rehearsal-not-a-key"
+
+
+class _Report:
+    """The transcript: one line per thing that happened, PASS/FAIL per check."""
+
+    def __init__(self, echo: bool = True) -> None:
+        self.lines: list[str] = []
+        self.checks: dict[str, bool] = {}
+        self.echo = echo
+
+    def _add(self, line: str) -> None:
+        self.lines.append(line)
+        if self.echo:              # a rehearsal that hangs shows where
+            print(line, flush=True)
+
+    def say(self, text: str) -> None:
+        self._add(text)
+
+    def step(self, n: int, total: int, text: str) -> None:
+        self._add(f"[{n}/{total}] {text}")
+
+    def check(self, name: str, ok: bool, detail: str = "") -> bool:
+        self.checks[name] = ok
+        line = f"{'PASS' if ok else 'FAIL'}  {name}"
+        if detail:
+            line += f" ({detail})"
+        self._add(line)
+        return ok
+
+
+def _run(cmd: list, env: dict, cwd: str | None = None,
+         timeout: float = 900.0) -> tuple:
+    """Run it to a file, not a pipe.
+
+    On a rehearsal box the installer starts the agent in the background, and a
+    child that keeps the write end of a capture pipe open makes subprocess.run
+    wait for a process that is meant to outlive it. A file cannot be held open
+    that way.
+    """
+    with tempfile.TemporaryFile("w+") as f:
+        p = subprocess.run(cmd, env=env, cwd=cwd, stdout=f,
+                           stderr=subprocess.STDOUT, timeout=timeout)
+        f.seek(0)
+        return p.returncode, f.read()
+
+
+def _source() -> tuple:
+    """The checkout being rehearsed, and the revision the clone will hold."""
+    here = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    branch = subprocess.run(["git", "-C", here, "rev-parse", "--abbrev-ref",
+                             "HEAD"], capture_output=True, text=True).stdout
+    head = subprocess.run(["git", "-C", here, "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout
+    dirty = subprocess.run(["git", "-C", here, "status", "--porcelain"],
+                           capture_output=True, text=True).stdout
+    return here, branch.strip(), head.strip(), bool(dirty.strip())
+
+
+def _wait_for(log_path: str, needle: str, proc, deadline: float) -> bool:
+    while time.time() < deadline:
+        try:
+            with open(log_path, errors="replace") as f:
+                if needle in f.read():
+                    return True
+        except OSError:
+            pass
+        if proc.poll() is not None:
+            return False
+        time.sleep(0.2)
+    return False
+
+
+def _health(py: str, cfg: str, prefix: str, env: dict) -> dict:
+    rc, out = _run([py, "-m", "solus", "--health", cfg, "--json"], env,
+                   cwd=os.path.join(prefix, "backend"), timeout=120)
+    try:
+        return json.loads(out[out.index("{"):])
+    except (ValueError, IndexError):
+        return {"ok": False, "problems": [out[-600:]], "process": {}}
+
+
+def _start(py: str, prefix: str, cfg: str, env: dict, log: str):
+    """Start the agent exactly as the unit does: same cwd, same command."""
+    out = open(log, "a")
+    proc = subprocess.Popen([py, "-m", "solus", cfg],
+                            cwd=os.path.join(prefix, "backend"), env=env,
+                            stdout=out, stderr=subprocess.STDOUT,
+                            start_new_session=True)
+    proc._rehearsal_log = out       # closed when it is stopped
+    return proc
+
+
+def _stop(proc) -> None:
+    if proc is None:
+        return
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+    log = getattr(proc, "_rehearsal_log", None)
+    if log is not None:
+        log.close()
+
+
+def _pid(data_dir: str):
+    try:
+        with open(os.path.join(data_dir, "solus.pid")) as f:
+            return int(f.read().strip() or 0) or None
+    except (OSError, ValueError):
+        return None
+
+
+def _is_solus(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return b"solus" in f.read()
+    except OSError:
+        return False
+
+
+def _stop_pid(datadir: str, timeout: float = 25.0):
+    """Stop the process the installer started, by the pid it wrote itself."""
+    pid = _pid(datadir)
+    if not pid or not _is_solus(pid):
+        return None
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return pid
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return pid
+        time.sleep(0.2)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    return pid
+
+
+def _messages(datadir: str) -> list:
+    """Every stored message, oldest first, read the way anything else would."""
+    path = os.path.join(datadir, "solus.db")
+    if not os.path.exists(path):
+        return []
+    conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
+    try:
+        return conn.execute(
+            "SELECT role, content FROM messages ORDER BY id").fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+
+
+def _stub_config(cfg: str, out_path: str, base_url: str) -> bool:
+    """A copy of the installed config whose first provider is the model stub.
+
+    Everything else is carried across unchanged: paths, telegram, limits. A
+    rehearsal box has no provider key, so the one thing it cannot use is the
+    real provider URL.
+    """
+    import yaml
+    with open(cfg) as f:
+        doc = yaml.safe_load(f) or {}
+    provs = doc.get("providers") or []
+    if not provs:
+        return False
+    provs[0]["base_url"] = base_url
+    provs[0]["api_key_env"] = "SOLUS_REHEARSAL_KEY"
+    for key in ("rpm", "timeout", "first_byte_timeout"):
+        provs[0].pop(key, None)
+    doc["providers"] = provs[:1]
+    with open(out_path, "w") as f:
+        yaml.safe_dump(doc, f, sort_keys=False)
+    return True
+
+
+def run_rehearsal(fast_venv: bool = False, keep: bool = False,
+                  timeout: float = 600.0) -> dict:
+    rep = _Report()
+    src, branch, head, dirty = _source()
+    tg = smoke.TelegramStub(initial=False)
+    model = smoke.ModelStub()
+    tmp = tempfile.mkdtemp(prefix="solus-rehearsal-")
+    root = os.path.join(tmp, "root")
+    os.makedirs(root)                      # empty: this box has never had it
+    prefix = os.path.join(root, "opt/solus")
+    etc = os.path.join(root, "etc/solus")
+    data = os.path.join(root, "var/lib/solus")
+    datadir = os.path.join(data, "data")
+    cfg = os.path.join(etc, "config.yaml")
+    cfg_stub = os.path.join(etc, "config.rehearsal.yaml")
+    envfile = os.path.join(etc, "solus.env")
+    py = os.path.join(prefix, "venv", "bin", "python")
+    log1 = os.path.join(tmp, "agent-1.log")
+    log2 = os.path.join(tmp, "agent-2.log")
+    log3 = os.path.join(tmp, "agent-3.log")
+    procs: list = []
+    try:
+        rep.say(f"source: {src}")
+        rep.say(f"        branch {branch}, head {head[:7]}"
+                + (", working tree dirty (a clone carries commits only, so "
+                   "uncommitted changes are not rehearsed)" if dirty else ""))
+        rep.say(f"root:   {root}")
+        rep.say("        empty before this run: nothing of Solus is here")
+        if fast_venv:
+            rep.say("        venv: system python3 (fast run; a real deploy "
+                    "builds the venv and installs requirements.txt)")
+
+        env = dict(os.environ)
+        env.update({
+            "SOLUS_ROOT": root, "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
+            "SOLUS_NO_SYSTEMD": "1",          # no systemd on a rehearsal box
+            "SOLUS_TG_TOKEN": FAKE_TOKEN,
+            "SOLUS_TG_USER_ID": str(OWNER_ID),
+            "SOLUS_TG_API": tg.url,           # the Bot API stub
+            "NVIDIA_API_KEY": REHEARSAL_KEY,  # so the preflight has a key
+            "SOLUS_REHEARSAL_KEY": REHEARSAL_KEY,
+            "PYTHONUNBUFFERED": "1",
+        })
+        if fast_venv:
+            env["SOLUS_TEST_FAST"] = "1"
+
+        # ---------------------------------------------------- 1. the install
+        rep.step(1, 6, "install from nothing")
+        rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
+                       env, timeout=timeout)
+        rep.say(f"        install.sh exit {rc}")
+        for line in out.splitlines():
+            if line.startswith("  ") or line.startswith("["):
+                rep.say("        " + line.strip())
+        rep.check("install.sh finished clean", rc == 0,
+                  f"exit {rc}" if rc else "9 steps")
+        rep.check("the start reached \"solus up\"", "solus up" in out,
+                  "the process polled" if "solus up" in out
+                  else "no poll in the install output")
+        rep.check("the bot token was never printed",
+                  FAKE_TOKEN not in out,
+                  "not in the install output" if FAKE_TOKEN not in out
+                  else "IT IS IN THE OUTPUT")
+
+        # ------------------------------------------- 2. what it put where
+        rep.step(2, 6, "what it put where")
+        rep.check("code in the prefix", os.path.exists(
+            os.path.join(prefix, "VERSION")), prefix)
+        imp = _run([py, "-c", "import solus, yaml, httpx; print(solus.__file__)"],
+                   env, timeout=120)
+        rep.check("the venv imports the package", imp[0] == 0,
+                  imp[1].strip().splitlines()[-1] if imp[1].strip() else "")
+        mode_cfg = (os.stat(cfg).st_mode & 0o777) if os.path.exists(cfg) else 0
+        text = open(cfg).read() if os.path.exists(cfg) else ""
+        rep.check("config written for a VPS", mode_cfg == 0o640
+                  and f"allowed_users: [{OWNER_ID}]" in text
+                  and f"data: {datadir}" in text, f"{oct(mode_cfg)}, {cfg}")
+        mode_env = (os.stat(envfile).st_mode & 0o777) \
+            if os.path.exists(envfile) else 0
+        env_text = open(envfile).read() if os.path.exists(envfile) else ""
+        rep.check("keys in a 0600 env file, not the config", mode_env == 0o600
+                  and "SOLUS_TG_TOKEN=" in env_text
+                  and "NVIDIA_API_KEY=" in env_text and FAKE_TOKEN not in text,
+                  f"{oct(mode_env)}, {envfile}")
+        unit = os.path.join(root, "etc/systemd/system/solus.service")
+        unit_text = open(unit).read() if os.path.exists(unit) else ""
+        rep.check("unit: restarts always, starts on boot, not root, "
+                  "preflight first",
+                  all(s in unit_text for s in
+                      ("Restart=always", "WantedBy=multi-user.target",
+                       "User=solus", "ExecStartPre=", "--check")), unit)
+        ctl = os.path.join(root, "usr/local/bin/solus-ctl")
+        ctl_text = open(ctl).read() if os.path.exists(ctl) else ""
+        rep.check("operator command installed with its modes",
+                  os.path.exists(ctl) and os.access(ctl, os.X_OK)
+                  and all(m in ctl_text for m in
+                          ("health", "report", "backups", "smoke")), ctl)
+        rep.check("log rotation installed", os.path.exists(
+            os.path.join(root, "etc/logrotate.d/solus")))
+
+        # --------------------------------- 3. preflight, start, health
+        rep.step(3, 6, "preflight, start, health (what systemd runs)")
+        h = _health(py, cfg, prefix, env)
+        rep.check("health says the process is up", h.get("ok") is True,
+                  "; ".join(h.get("problems") or []) or "status ok")
+        rep.check("it holds the data-dir lock with a live pid",
+                  (h.get("process") or {}).get("state") == "up"
+                  and bool((h.get("process") or {}).get("pid")),
+                  f"pid {(h.get('process') or {}).get('pid')}")
+        rep.check("the store opens", (h.get("store") or {}).get("ok") is True,
+                  str((h.get("store") or {}).get("error", "")))
+        first_pid = (h.get("process") or {}).get("pid")
+        # the installer left its process running; the rehearsal starts its own
+        # from here, so this one goes (a second process cannot take the lock)
+        stopped = _stop_pid(datadir)
+        rep.say(f"        stopped the installer's process (pid {stopped}) so "
+                "the rehearsal can start it itself")
+
+        # -------------------------------------------------- 4. first answer
+        rep.step(4, 6, "a message in, an answer out")
+        ok = _stub_config(cfg, cfg_stub, model.url)
+        rep.check("the first answer runs against the model stub", ok,
+                  "a copy of the installed config with provider 1 pointed at "
+                  "the stub; paths, telegram and limits unchanged")
+        for proc in procs:
+            _stop(proc)
+        procs.clear()
+        child_env = dict(env)
+        child_env["SOLUS_TG_API"] = tg.url
+        proc = _start(py, prefix, cfg_stub, child_env, log1)
+        procs.append(proc)
+        up = _wait_for(log1, "solus up", proc, time.time() + 90)
+        rep.check("it came up on the installed config", up,
+                  log1 if up else f"{log1}, exit {proc.poll()}")
+        n_sent = len(tg.sent)          # the boot line is not an answer
+        tg.push(smoke.STRANGER_ID, "hello")
+        tg.push(OWNER_ID, "ping")
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        rep.check("the owner's message got an answer",
+                  reply is not None and smoke.REPLY.lower()[:20]
+                  in (reply or "").lower(), (reply or "")[:120])
+        rep.check("the model was called", model.requests > 0,
+                  f"{model.requests} request(s)")
+        rep.check("the stranger got nothing",
+                  not any(cid == smoke.STRANGER_ID for cid, _ in tg.sent))
+        before = _messages(datadir)
+        rep.check("the exchange is in the store", len(before) >= 2,
+                  f"{len(before)} rows in messages")
+
+        # ------------------------------------------------------ 5. reboot
+        rep.step(5, 6, "a reboot: the process dies, the box comes back")
+        _stop(proc)
+        procs.clear()
+        rep.say(f"        killed pid {first_pid} the way a reboot does")
+        proc = _start(py, prefix, cfg_stub, child_env, log2)
+        procs.append(proc)
+        up = _wait_for(log2, "solus up", proc, time.time() + 90)
+        rep.check("it came back up", up, log2)
+        h2 = _health(py, cfg_stub, prefix, child_env)
+        new_pid = (h2.get("process") or {}).get("pid")
+        rep.check("health is up again, on a new pid",
+                  h2.get("ok") is True and new_pid and new_pid != first_pid,
+                  f"pid {first_pid} -> {new_pid}")
+
+        # ---------------------------------------- 6. nothing was lost
+        rep.step(6, 6, "what it knew before the reboot, it still knows")
+        after = _messages(datadir)
+        kept = any(smoke.REPLY[:20] in str(row[1]) for row in after)
+        rep.check("the first answer survived the restart",
+                  kept and len(after) == len(before),
+                  f"{len(after)} rows, same as before")
+        n_sent = len(tg.sent)
+        n_model = model.requests
+        tg.push(OWNER_ID, "ping again")
+        second = _wait_reply(tg, proc, deadline=time.time() + 120,
+                             after=n_sent)
+        rep.check("a second message after the restart is answered too",
+                  second is not None and len(tg.sent) > n_sent
+                  and model.requests > n_model, (second or "")[:120])
+        rep.check("health still ok at the end", _health(
+            py, cfg_stub, prefix, child_env).get("ok") is True)
+    finally:
+        for proc in procs:
+            _stop(proc)
+        tg.stop()
+        model.stop()
+        if keep:
+            rep.say(f"kept: {tmp}")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+    ok = all(rep.checks.values())
+    return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
+
+
+def _wait_reply(tg, proc, deadline: float, after: int = 0):
+    while time.time() < deadline:
+        with tg._lock:
+            sent = list(tg.sent)
+        if len(sent) > after:
+            return sent[-1][1]
+        if proc.poll() is not None:
+            return None
+        time.sleep(0.2)
+    return None
+
+
+def main(fast_venv: bool = False, keep: bool = False) -> int:
+    result = run_rehearsal(fast_venv=fast_venv, keep=keep)
+    passed = sum(1 for v in result["checks"].values() if v)
+    total = len(result["checks"])
+    if result["ok"]:
+        print(f"\nrehearsal passed: {passed}/{total} checks, deploy -> "
+              "first answer -> reboot -> still answered")
+        return 0
+    print(f"\nrehearsal FAILED: {passed}/{total} checks passed")
+    return 1

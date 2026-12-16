@@ -9,7 +9,8 @@ deploy health line, --budget for what the box is using against its bounds,
 build's migrations would run on the live database, --migrate to bring the data
 dir up to this build now, --version for what this build is,
 --whats-new for what changed since he last asked,
---smoke for the end-to-end deploy path."""
+--smoke for the end-to-end deploy path, --rehearse for the whole deploy on a
+box that has never had Solus (install, first answer, restart)."""
 
 from __future__ import annotations
 
@@ -364,6 +365,13 @@ if __name__ == "__main__":
         # the deploy path end to end with a fake token and a mocked model
         from . import smoke as smoke_mod
         sys.exit(smoke_mod.main())
+    if "--rehearse" in sys.argv:
+        # the whole deploy on a box that has never had it: install.sh for
+        # real, into an empty root, then first answer and a restart
+        from . import rehearsal as rehearsal_mod
+        sys.exit(rehearsal_mod.main(
+            fast_venv="--fast-venv" in sys.argv,
+            keep="--keep" in sys.argv))
     try:
         asyncio.run(amain())
     except Exception as e:      # noqa: BLE001

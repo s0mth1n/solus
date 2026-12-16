@@ -176,7 +176,7 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
   if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
     printf '  test run: pip skipped\n'
   else
-    run "$PREFIX/venv/bin/pip" install --quiet -r "$PREFIX/backend/requirements.txt"
+    run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
   fi
   rm -f "$DATADIR/.previous-version"
   run systemctl daemon-reload
@@ -207,18 +207,37 @@ fi
 # ------------------------------------------------------------- 2. swap, if small
 step 2/9 "swap for a small host"
 mem_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
-if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e /swapfile ]; then
+# under a test root the swapfile and fstab are that root's, never the host's
+swapfile="${ROOT}/swapfile"
+fstab="${ROOT}/etc/fstab"
+if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e "$swapfile" ]; then
   step 2/9 "1 GB swapfile (${mem_mb} MB RAM, no swap yet)"
-  run fallocate -l 1G /swapfile
-  run chmod 600 /swapfile
-  run mkswap /swapfile
-  run swapon /swapfile
-  if [ "$DRY" != "1" ] && ! grep -q '^/swapfile ' /etc/fstab; then
-    printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
+  # A swapfile is a nicety, not a requirement: on a ZFS root (or an overlay
+  # that refuses holes) fallocate and swapon fail, and failing the whole
+  # install over it would leave him with nothing running on a box that was
+  # fine without swap. Say what happened and carry on.
+  if [ "$DRY" = "1" ]; then
+    printf '  would create a 1 GB swapfile\n'
+  elif swap_err=$( { fallocate -l 1G "$swapfile" \
+        && chmod 600 "$swapfile" \
+        && mkswap "$swapfile" >/dev/null \
+        && swapon "$swapfile"; } 2>&1 ); then
+    printf '  1 GB swapfile on\n'
+    if [ -f "$fstab" ] && ! grep -q "^$swapfile " "$fstab"; then
+      printf '%s none swap sw 0 0\n' "$swapfile" >> "$fstab"
+    fi
+  else
+    rm -f "$swapfile"
+    printf '  no swap: this host will not take a swapfile (%s)\n' \
+      "$(printf '%s' "$swap_err" | tail -1)"
+    printf '  continuing without it. On %s MB a pip install or a memory spike\n' \
+      "${mem_mb:-?}"
+    printf '  can take the agent down; give the host a swap zvol or a swap\n'
+    printf '  partition if you want one.\n'
   fi
 else
   printf '  %s MB RAM, swap %s: nothing to do\n' "${mem_mb:-?}" \
-    "$([ -e /swapfile ] && echo present || echo absent)"
+    "$([ -e "$swapfile" ] && echo present || echo absent)"
 fi
 
 # --------------------------------------------------------------- 3. the user
@@ -341,8 +360,8 @@ else
   if [ ! -x "$PREFIX/venv/bin/python" ]; then
     run python3 -m venv "$PREFIX/venv"
   fi
-  run "$PREFIX/venv/bin/pip" install --quiet --upgrade pip
-  run "$PREFIX/venv/bin/pip" install --quiet -r "$PREFIX/backend/requirements.txt"
+  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 --upgrade pip
+  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
 fi
 
 # ------------------------------------------------------------- 6. config file
@@ -472,14 +491,53 @@ esac
 SH
   chmod 0755 "$BIN_DIR/solus-ctl"
 fi
-run systemctl daemon-reload
-run systemctl enable solus
+if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+  # a rehearsal box has no systemd and no root: the unit file is installed
+  # and checked, and step 9 starts the process the way the unit would
+  printf '  rehearsal: systemd is not called here; the unit above is what a VPS runs\n'
+else
+  run systemctl daemon-reload
+  run systemctl enable solus
+fi
 
 # ------------------------------------------------- 9. preflight, start, health
 step 9/9 "preflight, start, health"
 if [ "$DRY" = "1" ]; then
   printf '  would run --check, then systemctl restart solus, then --health\n'
   printf '\ninstall: dry run finished, nothing changed\n'
+  exit 0
+fi
+
+if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+  # a rehearsal: the same three things systemd does (preflight, start, health),
+  # run here instead, because this box has no systemd to run them. This is the
+  # only way the last mile of the deploy gets exercised off his VPS.
+  step 9/9 "preflight, start, health (rehearsal: started here, not by systemd)"
+  set -a; . "$envfile"; set +a
+  if ! ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+        --check "$ETC/config.yaml" ); then
+    printf '\ninstall: the preflight failed (above). Nothing was started.\n'
+    exit 1
+  fi
+  printf '  preflight ok; starting it the way the unit does\n'
+  startlog="$DATA/install-start.log"
+  : > "$startlog"
+  ( cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
+      "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
+  up=0
+  for _ in $(seq 1 120); do
+    if grep -q 'solus up' "$startlog" 2>/dev/null; then up=1; break; fi
+    sleep 0.5
+  done
+  if [ "$up" != "1" ]; then
+    printf '\ninstall: it never reached "solus up". Last lines:\n\n'
+    tail -40 "$startlog" || true
+    exit 1
+  fi
+  printf '  solus up (pid %s), log %s\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')" "$startlog"
+  "$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
+  record_migration_backup
+  printf '\ninstall: rehearsal run finished (preflight, start, solus up, health)\n'
   exit 0
 fi
 
@@ -492,10 +550,13 @@ if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
   exit 0
 fi
 
-# the preflight runs exactly as the unit will: same user, same env file
+# the preflight runs exactly as the unit will: same user, same env file, and
+# the same working directory. `-m solus` imports from the current directory,
+# so without the cd it fails "No module named solus" on a box where the unit
+# itself starts fine.
 set -a; . "$envfile"; set +a
-if ! runuser -u "$USER_NAME" -- "$PREFIX/venv/bin/python" -m solus \
-      --check "$ETC/config.yaml"; then
+if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
+      "$PREFIX/venv/bin/python" -m solus --check "$ETC/config.yaml" ); then
   printf '\ninstall: the preflight failed (above). Nothing was started.\n'
   printf 'Fix %s or %s, then re-run this script.\n' "$ETC/config.yaml" "$envfile"
   exit 1
@@ -519,7 +580,8 @@ fi
 record_migration_backup
 
 printf '\n== Solus is running\n'
-"$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
+( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+    --health "$ETC/config.yaml" ) || true
 cat <<EOF
 
 Next:
