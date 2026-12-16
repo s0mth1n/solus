@@ -127,3 +127,18 @@ def test_every_row_claimed_ahead_carries_its_own_marker():
         assert A.markers_of(lines[rid]), f"row {rid} claims ahead with no marker"
         assert A.audit_row(
             A.cells(lines[rid])[2], {}, False, lines[rid])["state"] == "backed"
+
+
+def test_a_missing_marker_asserts_absence_and_fails_when_the_gap_closes():
+    """A behind row names the token whose appearance would close it. If the
+    token is there, the row is out of date and the audit says so."""
+    gone = ('| 92 | WhatsApp | no adapter | peers | Unknown | Hermes ahead | '
+            '3 core. | note | D <!--claim: row_92 | '
+            'missing=solus/whatsapp.py:: --> |')
+    assert A.audit_row("no adapter", {}, False, gone)["state"] == "backed"
+    closed = ('| 48 | Shell risk | x | peers | Unknown | OpenHands ahead | '
+              '3 core. | note | D <!--claim: row_48 | '
+              'missing=solus/risk.py::_INTERP --> |')
+    a = A.audit_row("x", {}, False, closed)
+    assert a["state"] == "missing"
+    assert any("gap is closed" in m for m in a["missing"])

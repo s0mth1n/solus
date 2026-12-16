@@ -230,9 +230,32 @@ def _repo_path(path: str):
     return None
 
 
+def _literal_present(path: str, literal: str) -> bool:
+    full = _repo_path(path)
+    if full is None:
+        return False
+    if not literal:
+        return True                    # the file itself is the thing
+    try:
+        src = open(full, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return False
+    return literal in src
+
+
 def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
     """[] when the marker resolves, else the reasons it does not."""
     bad = []
+    if "missing" in m:
+        # a behind row names the token whose appearance would close the gap.
+        # The claim is that it is NOT there: if it is, the row is out of date
+        # and has to be re-scored rather than quietly counted as a gap.
+        spec = m["missing"]
+        path, _, literal = spec.partition("::")
+        if _literal_present(path, literal):
+            bad.append(f"the gap is closed: {path} now has {literal!r}; "
+                       f"re-score this row")
+        return bad
     if "code" in m:
         spec = m["code"]
         path, _, literal = spec.partition("::")
