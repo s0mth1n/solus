@@ -1,6 +1,6 @@
 # Solus design notes
 
-Constraints that hold for everything below: free models and free tools only (NIM and OpenRouter free tiers), hosted always-on on a free sandbox, the ONLY live interface is a Telegram chat (WhatsApp live messaging is a documented gap: no free API without a signup; only the WhatsApp history import exists) - no web UI, no app, nothing device-side. Every capability (chat, worker reports, reminders, imports, approvals, memory review) must be reachable and usable through chat messages alone. No hardcoded provider rates (configured or learned), every behavior knob lives in config.yaml with a default, and secrets never go through chat. The Android tree stays in the repo but is not part of this product; the on-device deploy doc is docs/legacy/.
+Constraints that hold for everything below: free models and free tools only (NIM and OpenRouter free tiers), hosted always-on on a free sandbox, the live interface is a Telegram chat plus a WhatsApp Cloud API channel that is built and starts only once Meta's three credentials exist (docs/WHATSAPP.md; a dedicated number and Meta's free conversation allowance are the owner's to supply) - no web UI, no app, nothing device-side. Every capability (chat, worker reports, reminders, imports, approvals, memory review) must be reachable and usable through chat messages alone. No hardcoded provider rates (configured or learned), every behavior knob lives in config.yaml with a default, and secrets never go through chat. The Android tree stays in the repo but is not part of this product; the on-device deploy doc is docs/legacy/.
 
 ## 1. Capability parity
 
@@ -67,17 +67,22 @@ How Solus should act, tested as behaviors by the dogfood tester. Status is the h
 ## 4. Deployment: hosted sandbox
 
 Target: Solus is always on, like the owner's Instinct, on a free hosted
-sandbox. It is a pure chat agent: Telegram is the only live interface today; WhatsApp is a gap, not built (the next lines describe the plan, not the code).
-- Interfaces, as built: Telegram only. No app, no web UI, no local console.
+sandbox. It is a pure chat agent: Telegram is the live interface; the
+WhatsApp Cloud API channel is built and off until its credentials exist
+(docs/WHATSAPP.md).
+- Interfaces, as built: Telegram, and WhatsApp when configured. No app, no
+web UI, no local console.
 
 Topology:
 - One persistent backend process on the sandbox. Telegram is first-class:
   the free bot API, long polling, already the main channel. WhatsApp goes
   through Meta's Cloud API (free monthly conversation quota) behind the
   same chat abstraction as Telegram; it needs a dedicated phone number
-  (it cannot be his personal WhatsApp) and a Meta app setup, documented
-  as an onboarding step, and the adapter sits behind a config flag until
-  the number exists.
+  (it cannot be his personal WhatsApp) and a Meta app setup. Built
+  2026-12-16 (solus/whatsapp.py, tests, docs/WHATSAPP.md): the webhook
+  verifies Meta's signature, the allowlist is the same shape as
+  Telegram's, and the channel starts only when the phone number id, the
+  access token and the app secret are in the secret store.
 - Identity and auth are chat-native: the verified chat identity IS the
   account owner. Telegram: the allowed-users id list (exists). WhatsApp:
   the verified sender number. No tokens, no app lockout; approvals and
@@ -227,10 +232,11 @@ it at zero cost. Everything assumes the 1 core / 2 GB target.
    large-file ingest with progress (the import's staging pattern is the
    template) and a stable workspace listing for the app.
 10. Multi-channel.
-    Telegram exists; the app chat exists. WhatsApp has no free API for
-    personal numbers: honest gap. Free path if it ever matters: import
-    (item 7) covers history; live WhatsApp stays out of scope unless a
-    free, terms-compliant bridge exists.
+    Telegram exists; the app chat exists; WhatsApp is built on Meta's
+    Cloud API and off until its credentials exist (docs/WHATSAPP.md).
+    It needs a dedicated number and is free only inside Meta's monthly
+    allowance; the 24-hour reply window means proactive reports still go
+    to Telegram. The history import (item 7) is separate and still queued.
 
 Impossible free, stated plainly: live WhatsApp messaging for personal
 numbers, paid search or embedding APIs, anything needing a paid sandbox.
