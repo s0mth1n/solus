@@ -59,7 +59,7 @@ async def run(args) -> dict:
     cfg = _config(args)
     gw = KeyGateway(cfg)
     out = {"model": args.model, "keys": len(cfg.providers),
-           "accounts": len({KeyGateway.account_of(p) for p in cfg.providers})}
+           "accounts": len({p.account or p.name for p in cfg.providers})}
     probe = await gw.probe_models()
     out["probe"] = {k: (len(v) if v else None) for k, v in probe.items()}
     if not any(v for v in probe.values()):
@@ -111,10 +111,13 @@ async def run(args) -> dict:
         "upstream_429s": gw.stats.get("rate_limited", 0),
         "rotations": gw.stats.get("rotations", 0),
         "per_key": {k: v for k, v in gw.stats["by_key"].items()},
-        "accounts_seen": {a: {"rpm_limit": d["rpm_limit"],
-                              "rpm_used": d["rpm_used"]}
+        "accounts_seen": {a: {"ceiling_rpm": d["ceiling_rpm"],
+                              "learned_rpm": d["learned_rpm"],
+                              "rpm_used": d["rpm_used"],
+                              "served": d["served"],
+                              "rate_limited": d["rate_limited"]}
                           for a, d in snap["accounts"].items()},
-        "account_source": snap["account_source"],
+        "grouping": snap["grouping"],
         "waits_named_s": waits[:10],
         "latency_s": {"p50": round(_pct(lat, 50), 2) if lat else None,
                       "max": round(max(lat), 2) if lat else None},
