@@ -1568,6 +1568,28 @@ def _git_head() -> str:
         return ""
 
 
+def _audited_line(out: dict) -> str:
+    """The audited figure, whenever it differs from the published one.
+
+    A document that opens on a number its own body contradicts is worse than
+    one with no number: the headline is the part people quote. So when the
+    audit's downgrades change the figure, the headline says both and points
+    at the rows responsible.
+    """
+    pub = out.get("published") or {}
+    aud = out.get("audited") or {}
+    moved = out.get("moved") or []
+    if not aud or aud.get("score") == pub.get("score"):
+        return ""
+    pts = round(sum(r["w"] * r["points"] for r in aud.get("rows") or []), 1)
+    rows = ", ".join(m["row"] for m in moved[:8])
+    return (f"**Audited: {pts} points, {aud.get('score')} out of 100.** The "
+            f"figure above counts every row's own verdict; this one counts "
+            f"only what the tree backs. {len(moved)} row(s) differ "
+            f"({rows}), and each is named with its reason in the table "
+            "below.")
+
+
 def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
     p, s = out["published"], out["audited"]
     n = nums
@@ -1585,6 +1607,7 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
          f"weight {n['weight']}, which is **{n['score']}** out of 100 "
          f"(100 x {n['got']} / {n['weight']}). Solus ahead {n['ahead']}, tie "
          f"{n['tie']}, another agent ahead {n['other']}.", "",
+         _audited_line(out), "",
          "The points are the count that matters: a tie is half its weight, a "
          "row Solus leads is all of it, a row another agent leads is none. "
          "The percentage is derived from them, and it moves when the rows "
@@ -1639,11 +1662,20 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
         L += ["A named test is evidence only if it fails when the code it "
               "covers is broken. Each row below ran green, then a literal "
               "from its own `code=` marker was broken in place, then the test "
-              f"ran again. {n['proven']} of the {n['named']} go red. "
+              f"ran again, on the box this pass ran on: a red that depends on "
+              "an optional package being installed is not reproducible by a "
+              "reader who has not installed it, so a skipped test is not a "
+              f"red. {n['proven']} of the {n['named']} go red. "
               f"{n['vacuous']} stay green with their own code broken and are "
               f"not evidence for their row. {n['unproven']} name no code "
               f"literal to break, and {n['red_base']} name a test that "
-              "already fails here. The proofs cost "
+              "already fails here. A mutation that breaks the import rather "
+              "than the behaviour counts as red here and proves less than a "
+              "failing assertion; the independent pass on 12-16 re-ran six "
+              "such rows with the module left parseable and all six then "
+              "failed as assertions, and found one row whose literal its test "
+              "does not hold at all - row 63, where the test skips without the "
+              "mcp SDK installed. The proofs cost "
               f"{n['proof_seconds']} seconds of test time in total, which is "
               "why this command is slow and why the proof is not skipped.", ""]
     else:
