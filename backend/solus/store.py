@@ -1847,11 +1847,30 @@ class Store:
         # So the columns are adopted on every open, asked of the real table
         # rather than of the version, and whatever arrives is logged.
         try:
-            added = migrations.add_missing_columns(self.db, SCHEMA)
+            # BOTH PATHS COUNT (gate, 12-16): a migration that ran above may
+            # have adopted the column (the baseline does), in which case this
+            # pass finds nothing to add - and recording only this pass left
+            # the doctor unable to say what the earlier start did. The
+            # migration path reports its own additions, and the two are
+            # merged here so the record is complete whichever one did it.
+            added = list((self.migration or {}).get("columns_added") or [])
+            for c in migrations.add_missing_columns(self.db, SCHEMA):
+                if c not in added:
+                    added.append(c)
             if added:
                 self.db.commit()
                 self._log_line("schema_columns_added", columns=added)
                 self.migration["columns_added"] = added
+                # AND IT IS WRITTEN DOWN WHERE A LATER PROCESS CAN SEE IT
+                # (12-16): the doctor runs read-only against a stopped
+                # instance, so a dict in this process's memory is gone by the
+                # time anyone asks. A column adopted yesterday has to still
+                # be visible today.
+                try:
+                    self.kv_set("schema_columns_added", json.dumps(
+                        {"ts": time.time(), "columns": added}))
+                except Exception:   # noqa: BLE001 - a note never blocks
+                    pass
         except sqlite3.Error as e:
             self._log_line("schema_columns_failed", err=str(e)[:160])
         # AN INDEX ON AN ADOPTED COLUMN IS BUILT AFTER THE COLUMN ARRIVES

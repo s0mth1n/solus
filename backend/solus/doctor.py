@@ -917,27 +917,50 @@ def doctor(app, cfg_path: str = "") -> dict:
                     + ("job files have nowhere to go." if sub == "out"
                        else "the weekly backup has nowhere to go."),
                     "Create it (solus doctor --fix does).")
-    # THE SCHEMA VERSION, AND WHAT THE LAST START DID TO IT (live 12-16):
-    # this class of failure is invisible without it. His store recorded the
-    # current version and was missing a column the build writes, so nothing
-    # was pending, nothing was added, and every turn died on the one call
-    # that needed the column. A version on its own would not have shown that;
-    # the version plus what the last start added does.
+    # THE SCHEMA VERSION, WHAT THE LAST START DID, AND WHAT IS STILL MISSING
+    # (live 12-16). A version on its own is not a check on his data: a store
+    # can record this build's version and be missing a column it writes,
+    # which is exactly the state that took his box down. Two facts fix that,
+    # and both work on the read-only store `solus doctor` opens against a
+    # stopped instance:
+    #   * what the stored tables are missing RIGHT NOW, asked of the tables
+    #     (PRAGMA table_info), not of the version;
+    #   * what the last start that added anything added, read from kv, so a
+    #     column adopted yesterday is still visible today. The in-process dict
+    #     `store.migration` only exists in the process that did the adding,
+    #     which is why the doctor used to see the present and nothing else.
     try:
         from . import migrations as _mig
+        from .store import SCHEMA as _SCHEMA
         st = getattr(app, "store", None)
         if st is not None:
             v = _mig.version(st.db)
+            missing = _mig.missing_columns(st.db, _SCHEMA)
             mig = getattr(st, "migration", None) or {}
+            last = None
+            try:
+                raw = st.kv_get("schema_columns_added", "")
+                last = json.loads(raw) if raw else None
+            except Exception:   # noqa: BLE001
+                last = None
+            if not last and mig.get("columns_added"):
+                last = {"columns": mig["columns_added"]}
             said = (f"The store is at schema version {v}, which is the "
                     f"version this build writes.")
             if mig.get("applied"):
                 said += (f" The last start brought it from {mig['from']} to "
                          f"{mig['to']}.")
-            if mig.get("columns_added"):
-                said += (" It also added " + ", ".join(mig["columns_added"])
-                         + ", which the stored table was missing.")
-            if mig.get("failed"):
+            if last and last.get("columns"):
+                said += (" Columns added on an earlier start: "
+                         + ", ".join(last["columns"]) + ".")
+            if missing:
+                add("schema", "warn",
+                    said + " The stored tables are missing "
+                    + ", ".join(missing) + ", which this build writes.",
+                    "The next start adds them; if it does not, the reason is "
+                    "in data/log.jsonl. Until then the calls that use those "
+                    "columns fail.")
+            elif mig.get("failed"):
                 add("schema", "fail",
                     said + " A migration failed at the last start: "
                     + str((mig["failed"] or {}).get("error", ""))[:200],

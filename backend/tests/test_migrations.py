@@ -462,3 +462,85 @@ def test_an_undo_runs_when_the_connection_has_pending_work(tmp_path):
         assert M.version(store.db) == M.CURRENT - 1
     finally:
         store.close()
+
+
+# ---------------------------------------------------------------------------
+# THE DOCTOR HAS TO SEE THE COLUMN, NOT ONLY THE VERSION (acceptance, 12-16).
+# A copy of his live db taken without its -wal is a store that records the
+# current version and is missing tasks.depth. The doctor printed "ok schema:
+# The store is at schema version 3" and nothing else, because the additions it
+# named lived in the memory of the process that did the adding.
+
+def _doctor_schema_line(app):
+    from solus import doctor as _doctor
+    line = [c for c in _doctor.doctor(app)["checks"] if c["id"] == "schema"]
+    assert line, "the doctor has no schema line"
+    return line[0]
+
+
+def _probe_over(data):
+    """`solus doctor` on a stopped instance: the read-only probe, which adds
+    nothing, so what the store is missing stays missing."""
+    from solus.doctor import _Probe
+    from tests.test_core import make_cfg
+    cfg = make_cfg(data, [])
+    cfg.data_dir = str(data)          # the probe reads the dir it is given
+    return _Probe(cfg)
+
+
+def test_the_doctor_names_a_column_the_store_is_missing(tmp_path):
+    """Acceptance's construction: a store that predates the column, opened
+    read-only the way `solus doctor` opens a stopped instance - so nothing
+    adds it - and the line has to name it."""
+    data = _copy_old_store(tmp_path)
+    probe = _probe_over(data)
+    try:
+        line = _doctor_schema_line(probe)
+    finally:
+        probe.store.close()
+    assert "tasks.depth" in line["message"], line
+    assert line["level"] == "warn", line
+
+
+def test_a_healthy_store_names_no_missing_column(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    Store(str(data)).close()
+    probe = _probe_over(data)
+    try:
+        line = _doctor_schema_line(probe)
+    finally:
+        probe.store.close()
+    assert "missing" not in line["message"].lower(), line
+    assert line["level"] == "ok", line
+
+
+def test_a_column_adopted_by_an_earlier_start_is_still_named_today(tmp_path):
+    """The other half: the additions are written where a later, read-only
+    process can read them, so what happened to his store does not vanish with
+    the process that did it."""
+    data = _copy_old_store(tmp_path)
+    Store(str(data)).close()          # a start that adopts tasks.depth
+    probe = _probe_over(data)         # a later, read-only look
+    try:
+        line = _doctor_schema_line(probe)
+    finally:
+        probe.store.close()
+    assert "tasks.depth" in line["message"], line
+    assert "added on an earlier start" in line["message"].lower(), line
+
+
+def test_a_column_a_migration_added_is_still_named_today(tmp_path):
+    """The other adoption path: on a store old enough for the baseline to run,
+    the columns arrive inside migrations.apply, not at open - so the record has
+    to be written from what the migration reported, or the doctor can never say
+    what that start did."""
+    data, _path = _old_db(tmp_path)          # version 0: the baseline will run
+    Store(data).close()
+    probe = _probe_over(data)
+    try:
+        line = _doctor_schema_line(probe)
+    finally:
+        probe.store.close()
+    assert "tasks.depth" in line["message"], line
+    assert "added on an earlier start" in line["message"].lower(), line
