@@ -63,12 +63,13 @@ sudo solus-ctl health
 ```
 
 ```text
-version:   1.0.0 (build d6aa553)
-process:   up
+version:   1.0.0 (d6aa553)
+process:   up (pid 4242), data dir /var/lib/solus/data
 store:     opens
 channel:   reachable (app api listening on 8787)
 providers: 1/7 with a key (openrouter-free)
 telegram:  off
+whatsapp:  off
 status:    ok
 ```
 
