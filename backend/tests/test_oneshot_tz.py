@@ -88,10 +88,16 @@ def test_the_phrasings_he_uses_all_resolve(when, hour, minute, tmp_path):
 
 def test_today_with_a_clock_is_today_or_refused_never_tomorrow(tmp_path):
     """Rolling "today at 5pm" to tomorrow would be a different day from the
-    one he said."""
+    one he said.
+
+    The reference clock is the app's, pinned at 6pm on a fixed day: this
+    used datetime.now(), so two hours before it crossed midnight and "the
+    past" landed on tonight, which is still ahead - the test was green in
+    the evening and red just after midnight (12-17)."""
     app, srv = _app(tmp_path)
     try:
-        now = datetime.now(IST)
+        now = datetime(2026, 12, 16, 18, 0, tzinfo=IST)
+        app._local_now = lambda ts=None: now
         later = (now + timedelta(hours=2)).strftime("%-I%p").lower()
         due = _due(app, f"today at {later}")
         if due is not None:

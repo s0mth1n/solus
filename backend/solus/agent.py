@@ -14718,7 +14718,8 @@ class Solus:
                 else:
                     row = hits[0]
                     due = _move_due(when_s, row["due"],
-                                    self.cfg.timezone)
+                                    self.cfg.timezone,
+                                    now=self._local_now().timestamp())
                     if due is None:
                         # an unparseable target: the model asks instead
                         return False
@@ -27565,7 +27566,7 @@ def _tz_dt(ts: float, tz: str):
     return datetime.fromtimestamp(ts, zone)
 
 
-def _move_due(when_s: str, current_due: float, tz: str):
+def _move_due(when_s: str, current_due: float, tz: str, now: float | None = None):
     """Target epoch for a reschedule, or None when the target is not a
     clock time. A bare hour keeps the moved item's meridiem for 7-12
     (moving a morning item 'to 11' means 11:00, not 23:00) and means pm
@@ -27574,7 +27575,11 @@ def _move_due(when_s: str, current_due: float, tz: str):
     timezone, so the answer does not depend on the box's TZ."""
     w = when_s.strip().lower()
     m = re.fullmatch(r"(\d{1,2})", w)
-    now = time.time()
+    # the app's clock when the caller holds one: this used time.time(), so a
+    # target was judged by what the box thought the time was, and a phrase
+    # like "today at 5pm" resolved differently depending on when the test
+    # ran (12-17).
+    now = time.time() if now is None else now
     if m:
         hh = int(m.group(1))
         if not (1 <= hh <= 12):
@@ -27593,7 +27598,7 @@ def _move_due(when_s: str, current_due: float, tz: str):
             due += 86400
         return due
     try:
-        parsed = _parse_when(w, tz)
+        parsed = _parse_when(w, tz, now=now)
     except _WhenError:
         return None                 # a target that has passed is no target
     if not parsed:

@@ -146,10 +146,18 @@ def test_the_reminder_backstop_swallows_a_passed_time(tmp_path):
 
 
 def test_the_reschedule_target_helper_returns_none(tmp_path):
+    """_move_due read the wall clock, so "today at 5pm" was a passed target
+    only after 5pm - the test aged with the clock. It takes the caller's
+    clock now, so the answer is the same at every real hour."""
     from solus.agent import _move_due
     now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
-    assert _move_due("today at 5pm", now.timestamp(),
-                     "Asia/Kolkata") is None
+    assert _move_due("today at 5pm", now.timestamp(), "Asia/Kolkata",
+                     now=now.timestamp()) is None
+    # and the same phrase is a future target earlier in the day, which is
+    # what makes this a clock test rather than a fixed answer
+    morning = datetime(2026, 12, 16, 9, 0, tzinfo=_tz())
+    assert _move_due("today at 5pm", morning.timestamp(), "Asia/Kolkata",
+                     now=morning.timestamp()) is not None
 
 
 def _parse_when_calls(source):
