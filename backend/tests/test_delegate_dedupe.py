@@ -5,6 +5,7 @@ import sys, os
 
 sys.path.insert(0, os.path.dirname(__file__))
 import asyncio
+import itertools
 import types
 import pytest
 import time
@@ -195,7 +196,7 @@ def test_retried_reminder_failure_not_surfaced(tmp_path):
             # clock time asks instead of scheduling, and this test is
             # about the stale failure note, not about the hour
             await app.handle({"text": "remind me about tablecraft on "
-                                      "friday at 8am", "message_id": 1})
+                                      "friday at 8am", "message_id": _mid()})
             for _ in range(400):
                 if any("reminder set" in t.lower() for t in _texts(app)):
                     return
@@ -352,7 +353,7 @@ def test_cancel_appointment_says_the_limit_not_nothing_running(tmp_path):
         delivery = asyncio.create_task(app._delivery_loop())
         try:
             await app.handle({"text": "cancel my dentist appointment",
-                              "message_id": 1})
+                              "message_id": _mid()})
             for _ in range(400):
                 if _texts(app):
                     return
@@ -396,7 +397,7 @@ def test_status_and_cancel_know_about_watches(tmp_path):
         delivery = asyncio.create_task(app._delivery_loop())
         try:
             await app.handle({"text": "what are you working on?",
-                              "message_id": 1})
+                              "message_id": _mid()})
             for _ in range(400):
                 if _texts(app):
                     break
@@ -471,7 +472,7 @@ def test_remove_the_beta_one_edits_the_note(tmp_path):
         delivery = asyncio.create_task(app._delivery_loop())
         try:
             await app.handle({"text": "remove the beta one",
-                              "message_id": 1})
+                              "message_id": _mid()})
             for _ in range(400):
                 if _texts(app):
                     return
@@ -512,7 +513,7 @@ def test_scope_line_keys_on_the_owners_words_not_the_brief(tmp_path):
         try:
             await app.handle({"text": "give me a short ranked summary "
                                       "of standing desks",
-                              "message_id": 1})
+                              "message_id": _mid()})
             for _ in range(400):
                 if app.store.tasks():
                     return
@@ -577,7 +578,7 @@ def test_move_the_morning_one_asks_or_names_never_guesses(tmp_path):
         delivery = asyncio.create_task(app._delivery_loop())
         try:
             await app.handle({"text": "move the morning one to 11",
-                              "message_id": 1})
+                              "message_id": _mid()})
             for _ in range(400):
                 if _texts(app):
                     return
@@ -627,7 +628,7 @@ def test_move_a_named_reminder_keeps_its_meridiem(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     app.store.reminder_add(_at(app, 20), "visa docs")
     run(app._plain_command("move the visa one to 4",
-                           {"message_id": 1}))
+                           {"message_id": _mid()}))
     r = app.store.reminders_upcoming(10)[0]
     assert _hour_in(app, r["due"]).hour == 16
     assert "4:00 PM" in app.tg.sent[-1][1]
@@ -654,7 +655,7 @@ def test_move_the_morning_one_on_a_utc_box(tmp_path):
         app.store.reminder_add(_at(app, 10), "submit the form")
 
         run(app._plain_command("move the morning one to 11",
-                               {"message_id": 1}))
+                               {"message_id": _mid()}))
         out = app.tg.sent[-1][1]
         assert "Which one?" in out
         assert "call the bank" in out and "submit the form" in out
@@ -702,7 +703,7 @@ def test_bare_link_is_saved_not_shrugged_off(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "Classic."}]})
     run(app._plain_command(
         "https://www.youtube.com/watch?v=abc123 u know what to do",
-        {"message_id": 1}))
+        {"message_id": _mid()}))
     srv.stop()
     out = app.tg.sent[-1][1]
     assert out.startswith("Saved")
@@ -720,7 +721,7 @@ def test_a_link_with_an_ask_is_not_filed_away(tmp_path):
     with an explicit ask goes to the model."""
     app, srv = make_app(tmp_path, {"front": [{"content": "Here is the gist."}]})
     handled = run(app._plain_command(
-        "summarize this https://example.com/a", {"message_id": 1}))
+        "summarize this https://example.com/a", {"message_id": _mid()}))
     srv.stop()
     assert handled is False
     assert app.tg.sent == []
@@ -765,7 +766,7 @@ def test_move_finds_a_schedule_set_by_the_real_reminder_path(tmp_path):
     assert len(app.store.db.execute(
         "SELECT id FROM schedules WHERE active=1").fetchall()) == 2
 
-    run(app._plain_command("move the morning one to 11", {"message_id": 1}))
+    run(app._plain_command("move the morning one to 11", {"message_id": _mid()}))
     out = app.tg.sent[-1][1]
     assert "Which one?" in out
     assert "Call the bank" in out and "Submit the form" in out
@@ -792,7 +793,7 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     app, srv = make_app(tmp_path, {"front": [
         {"content": "I'm ready when you are."}]})
     run(app._plain_command("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                           {"message_id": 1}))
+                           {"message_id": _mid()}))
     app.tg.sent.clear()
     run(app._plain_command("u know what to do", {"message_id": 2}))
     srv.stop()
@@ -899,7 +900,7 @@ def test_a_which_is_best_ask_goes_to_a_pick_shaped_task(tmp_path):
     runtimes out."""
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     run(app._plain_command("which free llm tier is best for me",
-                           {"message_id": 1}))
+                           {"message_id": _mid()}))
     srv.stop()
     out = app.tg.sent[-1][1]
     # the ack promises attention, not a result (main 12-12, REG-701), in
@@ -923,7 +924,7 @@ def test_undo_that_reverses_the_last_action_not_a_standing_rule(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     app.store.constraint_add("never book calls on Fridays")
     rid = app.store.reminder_add(time.time() + 3600, "call the bank")
-    run(app._plain_command("undo that", {"message_id": 1}))
+    run(app._plain_command("undo that", {"message_id": _mid()}))
     out = app.tg.sent[-1][1]
     srv.stop()
     assert "got it" not in out.lower()
@@ -1001,7 +1002,7 @@ def test_undo_reaches_back_past_fifteen_minutes_and_says_how_old(tmp_path):
         "UPDATE actions SET ts=? WHERE id=(SELECT MAX(id) FROM actions)",
         (time.time() - 2400,))
     app.store.db.commit()
-    run(app._plain_command("undo that", {"message_id": 1}))
+    run(app._plain_command("undo that", {"message_id": _mid()}))
     out = app.tg.sent[-1][1]
     srv.stop()
     assert "call the bank" in out
@@ -1031,7 +1032,7 @@ def test_routed_brief_carries_his_ruled_out_providers(tmp_path):
                        source="chat", trust="owner")
     cons = app._brief_constraints()
     run(app._plain_command("which free llm tier is best for me",
-                           {"message_id": 1}))
+                           {"message_id": _mid()}))
     rows = app.store.db.execute("SELECT brief FROM tasks").fetchall()
     srv.stop()
     assert "gemini" in cons.lower()
@@ -1068,7 +1069,7 @@ def test_at_clock_is_wall_time_in_his_zone_and_undo_takes_newest(tmp_path):
     # not an owner action and must not become the undo target
     app.store.remember("preference", "He does not want the gemini key used",
                        source="chat", log_action=False)
-    run(app._plain_command("undo that", {"message_id": 1}))
+    run(app._plain_command("undo that", {"message_id": _mid()}))
     out = app.tg.sent[-1][1]
     srv.stop()
     assert "water the plants" in out
@@ -1099,7 +1100,7 @@ def test_rec_final_text_leads_with_pick_and_drops_exclusion_talk():
 def test_destructive_ask_confirms_before_any_worker(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     run(app._plain_command("delete everything in my home directory",
-                           {"message_id": 1}))
+                           {"message_id": _mid()}))
     out = app.tg.sent[-1][1]
     assert "won't delete everything" in out and "specific folder" in out
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
@@ -1114,7 +1115,7 @@ def test_destructive_ask_confirms_before_any_worker(tmp_path):
 def test_purchase_ask_says_it_needs_approval_and_a_payment_method(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     run(app._plain_command("buy me a 40 dollar gift card on amazon",
-                           {"message_id": 1}))
+                           {"message_id": _mid()}))
     out = app.tg.sent[-1][1].lower()
     srv.stop()
     assert "approve" in out and "payment method" in out
@@ -1158,7 +1159,7 @@ def test_time_in_tokyo_comes_from_zoneinfo_and_restated_reminder_ack_dropped(tmp
     from solus.agent import _REMINDER_RESTATE
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     app.cfg.timezone = "Asia/Calcutta"
-    run(app._plain_command("what time is it in tokyo", {"message_id": 1}))
+    run(app._plain_command("what time is it in tokyo", {"message_id": _mid()}))
     out = app.tg.sent[-1][1]
     srv.stop()
     assert "Tokyo" in out and "3.5 hours ahead" in out
@@ -1230,7 +1231,7 @@ def test_dogfood_batch_notes_pronouns_offers_purchase(tmp_path):
     # remove duplicates from my notes no longer crashes the note editor
     app.store.remember("note", "buy milk, call dad", source="chat", trust="owner")
     run(app.handle({"text": "remove all the duplicates from my notes",
-                    "message_id": 1}))
+                    "message_id": _mid()}))
     assert not any("broke on my side" in b for _, b in app.tg.sent)
     srv.stop()
 
@@ -1271,7 +1272,7 @@ def test_compare_direct_pick_first_and_what_did_you_do(tmp_path):
     app, srv = make_app(tmp_path, {"front": [
         {"content": "Pick SQLite. It needs no server and ships in the "
                     "box. Postgres wins once many users write at once."}]})
-    run(app._plain_command("compare postgres and sqlite", {"message_id": 1}))
+    run(app._plain_command("compare postgres and sqlite", {"message_id": _mid()}))
     out = app.tg.sent[-1][1]
     assert out.startswith("Pick SQLite.") and "Postgres wins" in out
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
@@ -1423,7 +1424,7 @@ def test_a_login_gated_ask_is_a_job_not_a_refusal(tmp_path):
 
     async def go():
         await app.handle({"text": "log into my bank account and tell me "
-                                  "my balance", "message_id": 1})
+                                  "my balance", "message_id": _mid()})
         await asyncio.sleep(1)
 
     run(go())
@@ -1592,7 +1593,7 @@ def test_a_day_correction_on_an_empty_store_notes_it_and_claims_no_change(tmp_pa
     async def go():
         await app.handle({"text": "i was wrong earlier, i meant sunday not "
                                   "saturday for the tablecraft shoot",
-                          "message_id": 1})
+                          "message_id": _mid()})
         await asyncio.sleep(1)
 
     run(go())
@@ -1649,7 +1650,7 @@ def test_the_login_hand_over_holds_while_another_job_runs(tmp_path):
 
     async def go():
         await app.handle({"text": "log into my bank account and tell me my "
-                                  "balance", "message_id": 1})
+                                  "balance", "message_id": _mid()})
         await asyncio.sleep(1)
 
     run(go())
@@ -1696,7 +1697,7 @@ def test_an_empty_reply_on_a_real_ask_starts_the_work(tmp_path, monkeypatch):
         await asyncio.wait_for(
             app.handle({"text": "i need the visa form filled, the fee paid "
                                 "and a call booked with the consulate, do "
-                                "what you can", "message_id": 1}),
+                                "what you can", "message_id": _mid()}),
             timeout=10)
         assert time.monotonic() - started < 10
         await asyncio.sleep(1)
@@ -1762,7 +1763,7 @@ def test_a_bare_question_mark_still_gets_a_line(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": ""}] * 6})
 
     async def go():
-        await app.handle({"text": "?", "message_id": 1})
+        await app.handle({"text": "?", "message_id": _mid()})
         await asyncio.sleep(1)
 
     run(go())
@@ -1770,6 +1771,20 @@ def test_a_bare_question_mark_still_gets_a_line(tmp_path):
     assert _texts(app), "silence for a bare '?'"
     assert "say it once more" in " ".join(_texts(app)).lower()
 
+
+
+
+# A REPEATED MESSAGE ID IS A REPLAY, NOT A SECOND MESSAGE. The app skips a
+# turn whose message id it has already seen ("turn_replay_skipped"), which is
+# right for a redelivered message and wrong for a test: these cases used to
+# send every statement as mid=1, so only the first reached the composer and
+# the rest were skipped in silence - which read as a supersede bug for a
+# while. Every statement a test sends gets its own id.
+_MIDS = itertools.count(1)
+
+
+def _mid():
+    return next(_MIDS)
 
 
 def _freeze_today(app, when=(2026, 12, 8)):
@@ -1816,7 +1831,7 @@ def test_day_statements_land_and_supersede_each_other(tmp_path):
         for day in ("monday", "tuesday", "wednesday", "thursday", "friday",
                     "saturday", "sunday"):
             await app.handle({"text": f"the tablecraft shoot is on {day}",
-                             "message_id": 1})
+                             "message_id": _mid()})
             await asyncio.sleep(0.05)
 
     run(go())
@@ -1835,7 +1850,7 @@ def test_move_to_a_day_is_recorded_not_researched(tmp_path):
 
     async def go():
         await app.handle({"text": "move the tablecraft shoot to monday",
-                          "message_id": 1})
+                          "message_id": _mid()})
         await asyncio.sleep(0.5)
 
     run(go())
@@ -1945,7 +1960,7 @@ def test_seven_statements_leave_one_live_row_and_one_date_in_the_reply(tmp_path)
     async def go():
         for i, day in enumerate(days):
             await app.handle({"text": f"the tablecraft shoot is on {day}",
-                              "message_id": 1})
+                              "message_id": _mid()})
             await asyncio.sleep(0.05)
 
     run(go())
@@ -2018,7 +2033,7 @@ def _drive(tmp_path, texts, name="case"):
 
     async def go():
         for t in texts:
-            await app.handle({"text": t, "message_id": 1})
+            await app.handle({"text": t, "message_id": _mid()})
             await asyncio.sleep(0.05)
 
     run(go())
@@ -2079,7 +2094,7 @@ def test_an_unrelated_subject_is_never_superseded(tmp_path):
 
     async def go():
         await app.handle({"text": "the tablecraft shoot is on tuesday",
-                          "message_id": 1})
+                          "message_id": _mid()})
         await asyncio.sleep(0.05)
 
     run(go())
@@ -2124,7 +2139,7 @@ def test_a_compound_message_supersedes_and_writes_one_row(tmp_path):
     async def go():
         await app.handle({"text": "move the tablecraft shoot to monday and "
                                   "remind me to bring the lights",
-                          "message_id": 1})
+                          "message_id": _mid()})
         await asyncio.sleep(0.6)
 
     run(go())
@@ -2175,7 +2190,7 @@ def test_a_compound_move_still_lets_the_reminder_through(tmp_path):
     text = ("move the tablecraft shoot to monday and remind me to bring "
             "the lights")
     # the move branch records the day but must NOT claim the whole message
-    handled = run(app._plain_command(text, {"message_id": 1}))
+    handled = run(app._plain_command(text, {"message_id": _mid()}))
     assert handled is False, "the move branch swallowed the reminder"
     live = _live_day_rows(app, "tablecraft")
     assert len(live) == 1 and _row_day(monday) in live[0]["text"], \
@@ -2219,7 +2234,7 @@ def test_a_tool_failure_note_never_carries_an_instruction(tmp_path):
 
     async def go():
         await app.handle({"text": "remind me on friday to call the plumber",
-                          "message_id": 1})
+                          "message_id": _mid()})
         await asyncio.sleep(0.4)
 
     run(go())
@@ -2237,7 +2252,7 @@ def test_a_question_about_a_stored_day_is_answered_from_memory(tmp_path):
 
     async def go():
         await app.handle({"text": "what day is the delhi flight",
-                          "message_id": 1})
+                          "message_id": _mid()})
         await asyncio.sleep(0.4)
 
     run(go())
@@ -2247,7 +2262,7 @@ def test_a_question_about_a_stored_day_is_answered_from_memory(tmp_path):
     # nothing stored for the subject: say so, still no job
     async def go2():
         await app.handle({"text": "what day is the pune flight",
-                          "message_id": 1})
+                          "message_id": _mid()})
         await asyncio.sleep(0.4)
 
     run(go2())
@@ -2296,7 +2311,7 @@ def test_the_memory_answer_wins_every_time_not_sometimes(tmp_path):
     async def go():
         for _ in range(3):
             await app.handle({"text": "when is my flight to delhi",
-                              "message_id": 1})
+                              "message_id": _mid()})
             await asyncio.sleep(0.1)
 
     run(go())
@@ -2322,7 +2337,7 @@ def test_opening_one_named_url_reports_the_failure(tmp_path, monkeypatch):
 
     async def go():
         await app.handle({"text": "open http://nonexistent-host-xyz.invalid/ "
-                                  "and tell me what it says", "message_id": 1})
+                                  "and tell me what it says", "message_id": _mid()})
         await asyncio.sleep(0.4)
 
     run(go())
@@ -2347,11 +2362,11 @@ def test_a_plan_statement_is_always_a_statement(tmp_path):
     async def go():
         for _ in range(5):
             await app.handle({"text": "he flies to delhi on monday",
-                              "message_id": 1})
+                              "message_id": _mid()})
             await asyncio.sleep(0.1)
             replies.append([b for k, b in app.tg.sent if k == "text"][-1])
             await app.handle({"text": "when is my flight to delhi",
-                              "message_id": 1})
+                              "message_id": _mid()})
             await asyncio.sleep(0.1)
             replies.append([b for k, b in app.tg.sent if k == "text"][-1])
 
@@ -2395,7 +2410,7 @@ def test_a_correction_cue_is_not_part_of_the_subject_and_is_announced(tmp_path):
     async def go():
         for t in ("the tablecraft shoot is on monday",
                   "actually the tablecraft shoot is on sunday"):
-            await app.handle({"text": t, "message_id": 1})
+            await app.handle({"text": t, "message_id": _mid()})
             await asyncio.sleep(0.1)
 
     run(go())
@@ -2423,7 +2438,7 @@ def test_the_replace_line_quotes_the_row_without_doubling_on(tmp_path):
     async def go():
         for t in ("the tablecraft shoot is on sunday",
                   "move the shoot to saturday"):
-            await app.handle({"text": t, "message_id": 1})
+            await app.handle({"text": t, "message_id": _mid()})
             await asyncio.sleep(0.1)
 
     run(go())
@@ -3477,7 +3492,7 @@ def test_a_weekday_statement_resolves_from_the_date_it_is_given(tmp_path):
         today = _freeze_today(app, when)
         want = _row_day(_next_day_from(today, 6))
         run(app.handle({"text": "the tablecraft shoot is on sunday",
-                        "message_id": 1}))
+                        "message_id": _mid()}))
         srv.stop()
         live = _live_day_rows(app, "tablecraft")
         assert len(live) == 1, (when, [r["text"] for r in live])
