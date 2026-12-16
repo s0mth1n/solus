@@ -27,6 +27,8 @@ import ast
 import glob
 import os
 
+from test_core import run
+
 SOLUS = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "solus")
 
@@ -41,11 +43,25 @@ PLUMBING = {
     "chat_stream": "the LLM client's own streaming call",
 }
 
+# A declared entry point says which failure it answers itself and which it
+# routes. The receipt lane is two halves: a vision failure is the shared
+# line's business, and "this is not a receipt" is the lane's own judgement.
 DECLARED = {
-    "_see": ("the receipt lane: read_bytes turns a failure into "
-             "Receipt(not_a_receipt=...) and the receipt reply prints it, so "
-             "it never reaches the shared line - recorded, not fixed"),
+    "_see": {
+        "routed_by": "read_bytes",
+        "routes": "a vision failure -> app._vision_failed_line()",
+        "answers_itself": "the receipt verdict ('I could not read this as a "
+                          "receipt: ...'), which is this lane's judgement",
+    },
 }
+
+
+def _png_bytes() -> bytes:
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (120, 160), "white").save(buf, "PNG")
+    return buf.getvalue()
 
 
 def _vision_entry_points():
@@ -108,12 +124,73 @@ def test_plumbing_never_speaks_to_him():
         assert "_vision_failed_line" not in body, name
 
 
-def test_the_receipt_lane_is_the_only_declared_other():
-    """When the receipt lane is routed through the shared line, move it to
-    SHARED and this test tells you it is time."""
+def _function_body(name):
+    """Source of a named function anywhere in solus/*.py."""
+    for path in sorted(glob.glob(os.path.join(SOLUS, "*.py"))):
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
+        for node in ast.walk(ast.parse(src)):
+            if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name == name):
+                return ast.get_source_segment(src, node) or ""
+    return ""
+
+
+def test_declared_entry_points_route_their_vision_failure():
+    """The declaration is a fact about the code: the named caller must reach
+    the shared line, so "declared" cannot mean "box ticked"."""
     points = _vision_entry_points()
-    for name, reason in DECLARED.items():
+    for name, how in DECLARED.items():
         assert name in points, name
-        _module, body = points[name]
-        assert "_vision_failed_line" not in body, (
-            f"{name} now uses the shared line - move it to SHARED ({reason})")
+        router = _function_body(how["routed_by"])
+        assert router, how["routed_by"]
+        assert "_vision_failed_line" in router, (
+            f"{how['routed_by']} no longer routes a vision failure through "
+            f"the shared line ({name})")
+        assert "VisionUnavailable" in router, how["routed_by"]
+
+
+def test_a_receipt_vision_failure_answers_with_the_shared_line():
+    """Path test: a provider failure on the receipt lane is the shared line,
+    and no Python exception name reaches him."""
+    from solus import receipt
+    from solus.llm import VisionUnavailable
+
+    class _App:
+        def _vision_failed_line(self):
+            return "SHARED LINE"
+
+        class llm:
+            @staticmethod
+            async def chat(*a, **k):
+                raise VisionUnavailable("nim-vision")
+
+    rec = run(receipt.read_bytes(_App(), _png_bytes()))
+    said = receipt.report(rec)
+    assert said == "SHARED LINE", said
+    assert "VisionUnavailable" not in said, said
+
+
+def test_a_receipt_verdict_stays_the_lanes_own_sentence():
+    """The other half: a page that is not a receipt is this lane's judgement,
+    and it keeps its own words."""
+    from solus import receipt
+    rec = receipt.Receipt(not_a_receipt="this looks like a bus ticket")
+    said = receipt.report(rec)
+    assert said.startswith("I could not read this as a receipt:"), said
+    assert "bus ticket" in said, said
+
+
+def test_the_receipt_lane_can_actually_build_a_vision_request():
+    """Found while routing this lane (12-16): _see called vision.parts with a
+    fourth argument the function does not take, so every receipt read raised
+    TypeError and he was told "the image could not be read (TypeError)". The
+    call is now asserted against the signature rather than by a comment."""
+    import inspect
+
+    from solus import vision
+
+    params = list(inspect.signature(vision.parts).parameters)
+    assert params == ["images", "text", "left_out"], params
+    body = _function_body("_see")
+    assert "vision.parts(kept, _ASK, 0)" in body, body[-400:]
