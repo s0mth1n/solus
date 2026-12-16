@@ -1802,32 +1802,6 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
                     "have me send, run, write, schedule or change anything, "
                     "and nothing was changed. I can answer questions in this "
                     "group; I don't act in it.")
-    if name == "react":
-        # the last link for reactions: the dispatcher already handles a
-        # "react" event (agent.py _relay_worker_event) and the worker's own
-        # tg already emits one (workerd.py LineTG.react), but the model had
-        # no way to ask for it, so the handler was unreachable (12-17)
-        mid = str(args.get("message_id") or "").strip()
-        emoji = str(args.get("emoji") or "").strip()
-        if not mid:
-            return "error: react needs the message_id to react to"
-        why = _reaction_refusal(emoji)
-        if why:
-            return why
-        tg = getattr(app, "tg", None)
-        if tg is None or not hasattr(tg, "react"):
-            return ("error: no channel to react on in this run, so nothing "
-                    "was sent")
-        landed = await tg.react(mid, emoji)
-        if landed is False:
-            # the channel says it did not go: never report that as done
-            return (f"could not react to {mid} - it may not be a message I "
-                    "can see. Nothing was sent.")
-        if landed is None:
-            # a worker's proxy cannot know: the parent does the send
-            return (f"asked the channel to react {emoji} to {mid}; this run "
-                    "cannot see whether it landed")
-        return f"reacted {emoji} to {mid}"
     if name in READ_ONLY_OFF and getattr(ctx, "read_only_task", False):
         return ("error: this ask only reads something. No plan, PDF or file "
                 "is needed: answer in your final report.")
@@ -2198,6 +2172,33 @@ def _from_own_reply(store, text: str) -> bool:
         return False
     his = _last("user")
     return not _his_words_cover(text, his)
+
+
+async def _react(args, ctx, app):
+    """One emoji reaction on a message he can see.
+
+    Registered in _IMPLS rather than answered by a branch in run_tool:
+    scripts/count_tools.py counts _IMPLS, so a tool offered from a branch
+    reads as "offered with nothing behind it" - which is the condition that
+    script exists to catch, and it was right (12-17)."""
+    mid = str(args.get("message_id") or "").strip()
+    emoji = str(args.get("emoji") or "").strip()
+    if not mid:
+        return "error: react needs the message_id to react to"
+    why = _reaction_refusal(emoji)
+    if why:
+        return why
+    tg = getattr(app, "tg", None)
+    if tg is None or not hasattr(tg, "react"):
+        return "error: no channel to react on in this run, so nothing was sent"
+    landed = await tg.react(mid, emoji)
+    if landed is False:
+        return (f"could not react to {mid} - it may not be a message I can "
+                "see. Nothing was sent.")
+    if landed is None:
+        return (f"asked the channel to react {emoji} to {mid}; this run "
+                "cannot see whether it landed")
+    return f"reacted {emoji} to {mid}"
 
 
 def _remember(args, ctx, app):
@@ -10936,6 +10937,7 @@ FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
 
 
 _IMPLS = {
+    "react": _react,
     "group_state": _group_state,
     "group_memory": _group_memory,
     "group_digest": _group_digest,
