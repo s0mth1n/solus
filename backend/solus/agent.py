@@ -32787,6 +32787,14 @@ def _names_tool_work(text: str) -> bool:
     moment it is defined. Four letters and up, split on punctuation, is what
     keeps "the", "you" and "is" out of it.
     """
+    if not isinstance(text, str):
+        text = " ".join(p for p in (text or []) if isinstance(p, str))
+    # A PHOTO TURN PASSES A LIST OF PARTS, NOT A STRING (12-17): the ask-side
+    # call sits on the turn's own content, which is a list once a photo is
+    # attached, so this raised AttributeError before the model was called and
+    # every photo turn answered "something broke on my side". The neighbour
+    # rule already guards its call; this is the same guard, in the function,
+    # so no caller has to remember it.
     global _TOOL_WORK_WORDS
     if _TOOL_WORK_WORDS is None:
         from . import tools as _tools
