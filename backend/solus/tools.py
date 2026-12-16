@@ -9992,7 +9992,10 @@ def _sched_matches(row, query: str) -> int:
         return 0
     score = len(qw & _sched_words(row["text"]))
     try:
-        hour = time.localtime(row["next_due"]).tm_hour
+        # HIS HOUR (main 12-16): "the morning one" was matched against the
+        # box's hour, so it could pick the evening job
+        from .dates import hour_in, zone
+        hour = hour_in(zone(), row["next_due"])
     except (TypeError, ValueError, OSError):
         hour = None
     for word, lo, hi in _SCHED_PARTS:
