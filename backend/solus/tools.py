@@ -7725,9 +7725,16 @@ async def _person(args, ctx, app):
             got = _ppl.follow_up(store, name, words, due_ts)
             if got.get("error"):
                 return "error: " + got["error"]
-            return "Follow-up set: " + _ppl.due_line(
+            line = _ppl.due_line(
                 {"person": got["person"], "text": got["text"],
                  "due": got["due"], "last_contact": got.get("last_contact")})
+            if got.get("same"):
+                return "Already set: " + line + " Nothing changed."
+            if got.get("replaced"):
+                moved_from = time.strftime(
+                    "%a %d %b", time.localtime(float(got["replaced"])))
+                return "Moved: " + line + f" It was {moved_from}."
+            return "Follow-up set: " + line
         # No day, or more than one: his words are kept and no day is guessed.
         phrase = due_arg if due_arg and due_arg.lower() in said.lower() \
             else said[:160]

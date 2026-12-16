@@ -187,3 +187,89 @@ def test_asking_about_a_person_says_what_is_due(tmp_path):
     other = _tool(app, op="ask", name="Nobody", want="due")
     assert "no record" in other.lower()
     srv.stop()
+
+
+def test_the_same_follow_up_said_twice_is_one_line(tmp_path):
+    app, srv = _app(tmp_path)
+    store = app.store
+    now = time.time()
+    first = people.follow_up(store, "Suresh", "ask about the deposit",
+                             now + DAY)
+    again = people.follow_up(store, "Suresh", "ask about the deposit",
+                             now + DAY)
+    assert again.get("same") is True
+    assert again["id"] == first["id"]
+    rows = [f for f in people.facts(store, people.find(store, "Suresh")[0][0]["id"])
+            if f["kind"] == "follow_up"]
+    assert len(rows) == 1                       # one row, not two
+    assert len(people.due(store, now + 2 * DAY)) == 1
+    srv.stop()
+
+
+def test_restating_it_for_another_day_replaces_the_day_and_says_which(
+        tmp_path):
+    app, srv = _app(tmp_path)
+    store = app.store
+    now = time.time()
+    first = people.follow_up(store, "Suresh", "ask about the deposit",
+                             now + DAY)
+    moved = people.follow_up(store, "Suresh", "ask about the deposit",
+                             now + 4 * DAY)
+    assert moved.get("replaced")
+    assert abs(float(moved["replaced"]) - float(first["due"])) < 60
+    assert abs(float(moved["due"]) - (now + 4 * DAY)) < 60
+    rows = [f for f in people.facts(store, people.find(store, "Suresh")[0][0]["id"])
+            if f["kind"] == "follow_up"]
+    assert len(rows) == 1                       # replaced, not added
+    due = people.due(store, now + 5 * DAY)
+    assert len(due) == 1 and abs(float(due[0]["due"]) - (now + 4 * DAY)) < 60
+    srv.stop()
+
+
+def test_the_tool_says_already_set_and_moved(tmp_path):
+    app, srv = _app(tmp_path)
+    said = "remind me to ask Suresh about the deposit on friday"
+    got = _tool(app, _said=said, op="followup", name="Suresh",
+                text="ask about the deposit", due="friday")
+    assert got.startswith("Follow-up set: Suresh"), got
+    again = _tool(app, _said=said, op="followup", name="Suresh",
+                  text="ask about the deposit", due="friday")
+    assert again.startswith("Already set: "), again
+    assert "Nothing changed" in again
+    moved = _tool(app, _said="remind me to ask Suresh about the deposit on monday",
+                  op="followup", name="Suresh",
+                  text="ask about the deposit", due="monday")
+    assert moved.startswith("Moved: "), moved
+    assert "It was " in moved
+    srv.stop()
+
+
+def test_the_front_door_stores_the_follow_up(tmp_path):
+    """Through app.handle, the way he actually says it: the scripted model
+    calls the person tool, and the fact has to land with the day he named.
+    Every other test here calls people.follow_up directly, which is why none
+    of them could have noticed a front path that never reached the tool."""
+    script = {"front": [
+        {"tool_calls": [("person", {"op": "followup", "name": "Suresh",
+                                    "text": "ask about the deposit",
+                                    "due": "friday"})]},
+        {"content": "Set."},
+    ]}
+    app, srv = make_app(tmp_path, script)
+    app.tg.owner_id = 42
+
+    async def go():
+        await app.handle({"text": "remind me to ask Suresh about the "
+                                  "deposit on friday", "message_id": 1})
+        await asyncio.sleep(0.4)
+    _run(go())
+    found = people.find(app.store, "Suresh")[0]
+    assert found, "no person row after a real turn"
+    rows = [f for f in people.facts(app.store, int(found[0]["id"]))
+            if f["kind"] == "follow_up"]
+    assert rows, "the follow-up never reached the record through the front door"
+    today = datetime.date.today()
+    day = sorted(d for _, d in dates.resolve("friday", today) if d >= today)[0]
+    want = datetime.datetime.combine(day, datetime.time(9, 0)).timestamp()
+    assert abs(float(rows[0]["due"]) - want) < 60
+    srv.stop()

@@ -378,12 +378,33 @@ def follow_up(store, name: str, text: str, due_ts: float,
     if not words:
         return {"error": "a follow-up needs what to come back to them about"}
     note = " ".join(str(note or "").split())[:160]
+    base = words
     if note:
         words = f"{words} [day as he said it: {note}]"
     row = store.db.execute(
         "SELECT id, name, relation, last_spoke, merged_into, tg_chat_id"
         " FROM people WHERE id = ?", (int(pid),)).fetchone()
     keeper = _keeper(store, dict(row)) if row else {"id": pid, "name": name}
+    # SAME SUBJECT, SAME VALUE: ONE ROW. Saying the same follow-up twice is
+    # one line, not two; saying it for another day replaces the day it had
+    # and names the day it replaced. Without this he sees the same thing twice
+    # with two different dates and cannot tell which one is real.
+    same = _open_follow_up(store, int(keeper["id"]), base)
+    if same:
+        if due_ts and abs(float(same["due"] or 0) - float(due_ts)) < 60:
+            return {"id": same["id"], "person": keeper["name"],
+                    "due": float(same["due"] or 0), "text": same["text"],
+                    "same": True,
+                    "last_contact": store.last_contact(int(keeper["id"]))}
+        if due_ts:
+            store.db.execute(
+                "UPDATE person_facts SET due=?, text=?, done=0 WHERE id=?",
+                (float(due_ts), words, int(same["id"])))
+            store.db.commit()
+            return {"id": same["id"], "person": keeper["name"],
+                    "due": float(due_ts), "text": words,
+                    "replaced": float(same["due"] or 0),
+                    "last_contact": store.last_contact(int(keeper["id"]))}
     fid = add_fact(store, int(keeper["id"]), "follow_up", words,
                    source=source, due=float(due_ts))
     if not fid:
@@ -391,6 +412,24 @@ def follow_up(store, name: str, text: str, due_ts: float,
     return {"id": fid, "person": keeper["name"], "due": float(due_ts),
             "text": words,
             "last_contact": store.last_contact(int(keeper["id"]))}
+
+
+def _open_follow_up(store, person_id: int, words: str) -> dict | None:
+    """The open follow-up for this person that says the same thing, if any."""
+    want = " ".join(str(words or "").split()).lower()
+    if not want:
+        return None
+    ids = _ids(store, int(person_id))
+    marks = ",".join("?" for _ in ids)
+    for r in store.db.execute(
+            f"SELECT id, text, due FROM person_facts WHERE person_id IN"
+            f" ({marks}) AND kind='follow_up' AND done=0 ORDER BY id DESC",
+            tuple(ids)).fetchall():
+        text = str(r["text"] or "").split(" [day as he said it:")[0]
+        if " ".join(text.split()).lower() == want:
+            return {"id": int(r["id"]), "text": str(r["text"]),
+                    "due": float(r["due"] or 0)}
+    return None
 
 
 def due(store, now: float | None = None) -> list:
