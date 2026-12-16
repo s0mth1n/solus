@@ -31,11 +31,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import itertools
 import json
 import os
 import random
 import re
+import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -847,6 +849,7 @@ class PhoneTools:
     port: int = SOCK_PORT
     approve: object = None           # async (summary, risk_level) -> bool
     awake_lease_s: float = 900.0     # how long a wake-lock lease lasts
+    shots_dir: str = ""              # where a screenshot is written (the out dir)
     refs: RefTable = field(default_factory=RefTable)
 
     def __post_init__(self):
@@ -858,6 +861,7 @@ class PhoneTools:
         self._awake_until = 0.0          # monotonic deadline of the lease
         self._awake_held = False
         self._owner_pkg = ""             # package whose screen needs him
+        self._shot_seq = itertools.count(random.randint(0, 0xFFFF))
 
     async def _confirm(self, summary: str, risk: Risk) -> bool:
         if self.approve is None:
@@ -1031,10 +1035,26 @@ class PhoneTools:
             bad = _bad_result(res)
             if bad:
                 return f"error: screenshot failed: {bad}"
-            if res is None or res == "":
+            png = ""
+            if isinstance(res, dict):
+                png = str(res.get("png") or "")
+            elif isinstance(res, str):
+                png = res
+            if not png:
                 return "error: the phone returned no screenshot"
-            return f"screenshot: {res}" if isinstance(res, str) else \
-                "screenshot: " + json.dumps(res)[:500]
+            try:
+                raw = base64.b64decode(png)
+            except (binascii.Error, ValueError, TypeError):
+                # narrow on purpose: a bare Exception here once turned a
+                # missing import into "not valid base64", which is a lie
+                return "error: the screenshot was not valid base64"
+            try:
+                from . import vision
+                img = vision.read(raw)
+            except Exception as e:   # noqa: BLE001 - refused images say why
+                return f"error: the screenshot was not a readable image: {e}"
+            path = self._write_shot(raw, str(img.get("fmt") or "png"))
+            return f"screenshot: {path}"
         if name == "phone_launch":
             return await self._launch(a)
         if name in ("phone_launch", "phone_stop"):
@@ -1416,6 +1436,28 @@ class PhoneTools:
                 "is not on screen; nothing was tapped. Read the screen "
                 "again.")
 
+    def _write_shot(self, raw: bytes, fmt: str) -> str:
+        """Write the bytes and return the path.
+
+        The reply to the model is a path, never the pixels. The socket can
+        only carry bytes, and a base64 blob in a text reply is a fragment
+        waiting to happen: it is unreadable to the model and, cut to a
+        maximum length, it is a confident-looking piece of nothing. A path
+        cannot be truncated into something misleading, and it is what the
+        other delivery paths return, so the file can be read and attached
+        like any other.
+        """
+        d = self.shots_dir or os.path.join(tempfile.gettempdir(),
+                                           "solus-phone-shots")
+        os.makedirs(d, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        path = os.path.join(d, f"screenshot-{stamp}-{next(self._shot_seq):04x}.{fmt}")
+        tmp = path + ".part"
+        with open(tmp, "wb") as f:
+            f.write(raw)
+        os.replace(tmp, path)        # never hand out a half-written file
+        return path
+
     def _hand_over(self, reason: str, did: str = "") -> str:
         """Stop and put the screen back in his hands, with the reason."""
         return ("blocked: this screen needs him (" + reason + "). "
@@ -1537,5 +1579,6 @@ def register(app) -> "PhoneTools":
         token_file=os.environ.get("SOLUS_ARC_TOKEN_FILE",
                                   os.path.join(data_dir, "arc_token")),
         port=int(os.environ.get("SOLUS_APP_PORT", SOCK_PORT)),
-        approve=getattr(app, "approve", None))
+        approve=getattr(app, "approve", None),
+        shots_dir=os.path.join(data_dir, "out"))
     return app.phone
