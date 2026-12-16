@@ -203,3 +203,106 @@ def test_the_scratch_is_shared_with_the_shell_user(monkeypatch, tmp_path):
     parent = os.stat(tmp_path / "out")
     assert parent.st_gid == grp.getgrnam(names[0]).gr_gid
     assert parent.st_mode & 0o2070 == 0o2070, oct(parent.st_mode)
+
+
+def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
+    """The store accepts secrets shorter than the redaction filter masks, while
+    the docs promise stored secrets are scrubbed. Doctor reports the count in
+    its normal output and never the names: this output can be captured or
+    forwarded and the name of a secret is itself information (main 12-16)."""
+    from solus import doctor, secrets
+    secrets.configure(str(tmp_path))
+    # 8 is the length at which redaction is reliable in every process: 4-7
+    # are masked only by a process that opened the store, 1-3 never (main
+    # 12-16, measured table). Both of these are short, and the one at 8 is not
+    secrets.save("short-one", "abc", ["example.com"])
+    secrets.save("short-two", "abcd", ["example.com"])
+    secrets.save("long-enough", "abcdefgh", ["example.com"])
+    assert secrets.REDACT_MIN == 8
+    assert secrets.short_values() == 2
+
+    class _Nil:
+        """A stand-in for every setting this test does not care about: false,
+        empty, callable and comparable, so doctor's other checks read it
+        harmlessly instead of raising."""
+
+        def __call__(self, *a, **k):
+            return []
+
+        def __getattr__(self, name):
+            return _Nil()
+
+        def __bool__(self):
+            return False
+
+        def __len__(self):
+            return 0
+
+        def __iter__(self):
+            return iter(())
+
+        def __getitem__(self, key):
+            return _Nil()
+
+        def __str__(self):
+            return ""
+
+        def __eq__(self, other):
+            return False
+
+        def __hash__(self):
+            return 0
+
+        def __le__(self, other):
+            return False
+
+        def __ge__(self, other):
+            return False
+
+        def __lt__(self, other):
+            return False
+
+        def __gt__(self, other):
+            return False
+
+    class _Cfg:
+        data_dir = str(tmp_path)
+        # doctor reads this to find the config file it was loaded from; the
+        # catch-all below would hand it a stand-in and _raw_config would try
+        # to open that as a path
+        _loaded_from = ""
+        providers = []
+        telegram_on = False
+        app_api = False
+        timezone = "UTC"
+        shell_sandbox = False
+        shell_sandbox_required = False
+        heartbeat_minutes = 0
+
+        def unkeyed(self):
+            return []
+
+        def any_usable(self):
+            return True
+
+        def __getattr__(self, name):        # any other setting reads empty
+            return _Nil()
+
+    class _LLM:
+        def provider_states(self):
+            return []
+
+    class _App:
+        cfg = _Cfg()
+        llm = _LLM()
+
+        def __getattr__(self, name):        # anything else doctor asks for
+            return _Nil()
+
+    checks = doctor.doctor(_App(), "")["checks"]
+    line = next(c for c in checks if c["id"] == "secrets_short")
+    assert line["level"] == "warn"
+    assert "2 stored secrets shorter than 8 characters" in line["message"], line
+    for name in ("short-one", "also-short", "long-enough"):
+        assert name not in line["message"], line
+    assert "captured or forwarded" in line["message"], line

@@ -848,6 +848,39 @@ def doctor(app, cfg_path: str = "") -> dict:
         checks.append({"id": cid, "level": level, "message": msg,
                        "fix": fix})
 
+    # SECRETS SHORTER THAN THE REDACTION FILTER (main 12-16). The store accepts
+    # them and the docs promise stored secrets are scrubbed, but the filter
+    # masks runs of six or more, so a short one is stored and then printed in
+    # the clear by anything that scrubs. A COUNT, never a name: this is normal
+    # doctor output, the CLI does not check operator identity, and stdout can
+    # be captured or forwarded, so the name of a secret - which is itself
+    # information about what he has - is not printed.
+    try:
+        from . import secrets as _secrets
+        _short = _secrets.short_values()
+        if _short:
+            add("secrets_short", "warn",
+                f"{_short} stored secret"
+                + ("" if _short == 1 else "s")
+                + f" shorter than {_secrets.REDACT_MIN} characters, the "
+                "length at which redaction is reliable in every process. "
+                "Shorter values are protected only some of the time: masked "
+                "by a process that has opened the store, and not masked at "
+                "all by one that has not, so anything stored before this "
+                "check existed may be partially protected or unprotected "
+                "depending on its length and on what printed it. Replace "
+                "each one. Names are not listed here on purpose: this "
+                "output can be captured or forwarded, and the name of a "
+                "secret is itself information about what is stored.",
+                "Replace each one with a value of at least "
+                f"{_secrets.REDACT_MIN} characters (Settings, or `solus "
+                "secrets set NAME`). The doctor counts them so the names "
+                "stay out of the log.")
+    except Exception as e:      # noqa: BLE001 - a check never breaks doctor
+        add("secrets_short", "warn",
+            f"the stored secrets could not be read ({type(e).__name__}).",
+            "Check that the data folder is readable by the service user.")
+
     # the data folder and what must exist inside it: nothing else here can
     # work without them, and `--fix` can make them
     if not os.path.isdir(cfg.data_dir):

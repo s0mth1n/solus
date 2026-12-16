@@ -174,7 +174,7 @@ def scrub(text: str) -> str:
         return text
     for ent in _load().values():
         v = str(ent.get("value", "")) if isinstance(ent, dict) else ""
-        if len(v) >= 4 and v in text:
+        if len(v) >= SCRUB_MIN and v in text:
             text = text.replace(v, "[secret]")
     return text
 
@@ -224,6 +224,42 @@ def delete(name: str) -> bool:
     del store[name]
     _write(store)
     return True
+
+
+# Two numbers, two meanings, and they are not the same number (main 12-16).
+#
+# SCRUB_MIN is what scrub() replaces when it runs in a process that has called
+# configure(): 4 characters, measured. That is a best effort inside one
+# process, not a promise about the box.
+#
+# REDACT_MIN is the length below which protection is not reliable ANYWHERE,
+# and it is the number everything else must use. The measured table on current
+# main: 1-3 are never masked; 4-7 are masked only by scrub(), so only in a
+# process that configured the store, and not at all in one that did not; 8-9
+# are registered and masked everywhere. So 8 is the threshold, and a stored
+# value shorter than it may be protected or exposed depending on which process
+# prints it.
+SCRUB_MIN = 4
+REDACT_MIN = 8
+
+
+def short_values(limit: int = REDACT_MIN) -> int:
+    """How many stored secrets are shorter than the redaction filter masks.
+
+    A COUNT, NEVER A NAME (main 12-16): this is reported in doctor's normal
+    output, the CLI dispatch does not check operator identity, and stdout or
+    JSON can be captured or forwarded - so the output cannot be assumed private
+    to the operator, and the name of a secret is itself information about what
+    the person has.
+    """
+    n = 0
+    for entry in _load().values():
+        if not isinstance(entry, dict):
+            continue
+        value = str(entry.get("value") or "")
+        if value and len(value) < limit:
+            n += 1
+    return n
 
 
 def listing() -> list[dict]:
