@@ -1,0 +1,62 @@
+"""A task stopping is what ends the turn it was started from.
+
+Live on the box (main 12-16, a4dbdd70): a real message took the delegate path
+and no turn_end was ever written - turn_start, turn_path delegate, a model
+front turn, task_finish blocked, the delivery, and nothing that says the turn
+was over. Acceptance's turn check reads turn_end plus an assistant row after
+the inbound, so it reported NOT_RUN rather than calling three reply rows a
+pass.
+
+The mechanism: _end_turn defers turn_end while any task for the origin is open,
+storing t0 in _open_turns and returning; _close_turn_if_done is what re-checks,
+and it was called from one place only, the fold-later-result delivery path. A
+task that finishes blocked never passes through there, so the turn stayed open
+for ever - and _open_turns kept the entry the liveness filter reads, which is a
+corpse being read as alive.
+
+What is pinned: a task that finishes blocked ends the turn (an app turn_end
+goes out, and the origin is no longer held), and a turn whose task is still
+running does NOT end early - the direction that matters, because a turn that
+announced its end while a worker was still writing is the same falsehood as a
+recovery line for a model that was not back.
+"""
+
+import time
+
+from test_core import make_app
+
+
+def _events(app):
+    seen = []
+    app._emit_app = lambda name, **kw: seen.append(name)
+    return seen
+
+
+def test_a_task_that_finishes_blocked_ends_the_turn(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = _events(app)
+    try:
+        tid = app.store.task_create("book the flight", "brief", origin_msg=77)
+        app._open_turns = {77: time.time() - 5}
+        app.store.task_finish(tid, "blocked", "needs a card", [])
+    finally:
+        srv.stop()
+    assert "turn_end" in seen, seen
+    assert 77 not in app._open_turns, "the turn is still held open"
+
+
+def test_a_turn_whose_task_is_still_running_stays_open(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = _events(app)
+    try:
+        one = app.store.task_create("first", "brief", origin_msg=88)
+        two = app.store.task_create("second", "brief", origin_msg=88)
+        app._open_turns = {88: time.time() - 5}
+        app.store.task_finish(one, "blocked", "needs a card", [])
+        assert "turn_end" not in seen, "the turn ended while a task was running"
+        assert 88 in app._open_turns
+        app.store.task_finish(two, "done", "done", [])
+    finally:
+        srv.stop()
+    assert "turn_end" in seen, seen
+    assert 88 not in app._open_turns

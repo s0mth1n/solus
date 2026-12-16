@@ -2730,6 +2730,20 @@ class Store:
             self.db.execute("DELETE FROM kv WHERE k=?",
                             (f"task_ckpt_{task_id}",))
             self.db.commit()
+        # A TASK THAT STOPS IS WHAT ENDS THE TURN IT WAS STARTED FROM (main
+        # 12-16). A turn's own end is deferred while any task for its origin is
+        # open, and the only thing that used to re-check was the fold path - so
+        # a task that finished blocked left the turn open for ever: no app
+        # turn_end, and the open-turn entry the liveness filter reads stayed
+        # behind. The trigger belongs here, in the one place every end passes
+        # through, rather than at the fourteen call sites that would each have
+        # to remember it.
+        _hook = self.__dict__.get("task_finished_hook")
+        if _hook is not None:
+            try:
+                _hook(int(task_id))
+            except Exception:   # noqa: BLE001 - a hook never blocks a finish
+                pass
 
     def tasks(self, limit: int = 10) -> list:
         return self.db.execute(

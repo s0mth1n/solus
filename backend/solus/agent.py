@@ -1022,6 +1022,12 @@ class Solus:
         from . import visible as _vis
         _vis.set_data_dir(cfg.data_dir)
         self.store = store
+        # A TASK ENDING IS WHAT CLOSES ITS TURN (main 12-16): the store calls
+        # this from task_finish, the one place every end passes through.
+        try:
+            store.task_finished_hook = self._on_task_finished
+        except Exception:       # noqa: BLE001 - a stand-in store may refuse
+            pass
         # one ownership check for every scrub site: the funnel, the transport
         # and the summaries all ask this box whether a "#n" is a row it owns
         from . import outgoing as _out
@@ -12717,6 +12723,33 @@ class Solus:
         t1 = time.time()
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
+
+    def _on_task_finished(self, tid: int) -> None:
+        """A task stopping ends the turn it came from, if it was the last one.
+
+        _end_turn defers turn_end while any task for the message is open, and
+        _close_turn_if_done is what re-checks. It used to be called only from
+        the fold-later-result path, so a task that finished blocked left the
+        turn open for ever: no app turn_end, and _open_turns kept the entry the
+        liveness filter reads, which is a corpse being read as alive. The store
+        now calls this from task_finish, so a task becoming not-open is the
+        trigger rather than a caller remembering.
+
+        The direction matters and is held by the check inside
+        _close_turn_if_done: while another task for the same origin is still
+        open, the turn stays open and no turn_end goes out. A turn that said it
+        had ended while a worker was still writing would be the same falsehood
+        as a recovery line that announced a model that was not back."""
+        try:
+            origin = self.store.task_origin(tid)
+        except Exception:       # noqa: BLE001 - a turn end never blocks a finish
+            return
+        if origin is None:
+            return
+        try:
+            self._close_turn_if_done(origin)
+        except Exception:       # noqa: BLE001
+            pass
 
     def _close_turn_if_done(self, origin) -> None:
         t0 = getattr(self, "_open_turns", {}).get(origin)
