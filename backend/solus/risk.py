@@ -161,12 +161,17 @@ def _words(cmd: str) -> list:
     try:
         return list(lex)
     except ValueError:
-        return cmd.split()
+        # A WHITESPACE SPLIT IS NOT A STRUCTURAL READ (main 12-16). This used
+        # to fall back to cmd.split(), so an unterminated quote produced words
+        # that _segments, deep_tier and unfamiliar_is_safe then judged as if
+        # the quoting had been understood. None means "no read"; the caller
+        # asks instead of scoring (see cannot_see).
+        return None
 
 
 def _segments(cmd: str) -> list:
     segs, cur = [], []
-    for t in _words(cmd):
+    for t in (_words(cmd) or []):
         if t and set(t) <= set(";&|") or t == "\n":
             if cur:
                 segs.append((cur, t))
@@ -178,11 +183,268 @@ def _segments(cmd: str) -> list:
     return segs
 
 
+_MAX_UNWRAP = 3          # deep_tier's depth limit, and cannot_see's
+
+
+def _walk_subs(cmd: str):
+    """-> (bodies of $(...) and `...`, "") or ([], why) when one never closes.
+
+    A QUOTE-AWARE WALK, NOT A REGEX (main 12-16). The regex this replaces
+    stopped the substitution at the first `)` that was not inside a nested
+    `(...)`, so `echo "$(printf ')' ; echo hi | sh)"` ended it inside a quoted
+    string and the command in the substitution was never read by anything.
+    Quote state is tracked the way the shell tracks it, and a substitution
+    whose end cannot be found is reported instead of silently dropped.
+    """
+    cmd = cmd or ""
+    subs, stack = [], []
+    i, n = 0, len(cmd)
+    quote = ""
+    while i < n:
+        ch = cmd[i]
+        if quote == "'":
+            if ch == "'":
+                quote = ""
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                quote = ""
+                i += 1
+                continue
+            if cmd.startswith("$(", i):
+                # A SUBSTITUTION OPENS A FRESH QUOTING CONTEXT (main 12-16):
+                # the enclosing " does not apply inside $(...), so the quote
+                # state is saved and cleared, or a ')' inside a quoted string
+                # in there would close the substitution again.
+                stack.append(["$(", i + 2, 0, quote])
+                quote = ""
+                i += 2
+                continue
+            if ch == "`":
+                if stack and stack[-1][0] == "`":
+                    subs.append(cmd[stack[-1][1]:i])
+                    quote = stack[-1][3]
+                    stack.pop()
+                else:
+                    stack.append(["`", i + 1, 0, quote])
+                    quote = ""
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+            continue
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if cmd.startswith("$(", i):
+            stack.append(["$(", i + 2, 0, quote])
+            quote = ""
+            i += 2
+            continue
+        if ch == "`":
+            if stack and stack[-1][0] == "`":
+                subs.append(cmd[stack[-1][1]:i])
+                quote = stack[-1][3]
+                stack.pop()
+            else:
+                stack.append(["`", i + 1, 0, quote])
+                quote = ""
+            i += 1
+            continue
+        if stack and stack[-1][0] == "$(":
+            if ch == "(":
+                stack[-1][2] += 1
+            elif ch == ")":
+                if stack[-1][2]:
+                    stack[-1][2] -= 1
+                else:
+                    subs.append(cmd[stack[-1][1]:i])
+                    quote = stack[-1][3]
+                    stack.pop()
+        i += 1
+    if stack:
+        kind = "a command substitution" if stack[-1][0] == "$(" \
+            else "a backtick substitution"
+        return [], (f"{kind} in this command is never closed, so the command "
+                    "inside it cannot be read")
+    return subs, ""
+
+
 def _subcmds(cmd: str) -> list:
-    """Text inside $(...), backticks and -c '...' of a shell word."""
-    out = re.findall(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)", cmd or "")
-    out += re.findall(r"`([^`]*)`", cmd or "")
+    """Text inside $(...) and backticks, found by the quote-aware walk.
+    An unterminated substitution yields what was found; cannot_see reports
+    it separately rather than letting it pass as no inner command."""
+    return _walk_subs(cmd)[0]
+
+
+_HEREDOC_OPEN_RE = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
+def _skeleton(cmd: str):
+    """-> (cmd with every heredoc body blanked, unquoted bodies, "") or
+    ([], [], why) when a heredoc has no terminator line.
+
+    A heredoc body is text the shell hands to a command, not shell syntax, so
+    it must not be read as quotes or as substitutions: `git commit -F -` with
+    a body holding an apostrophe is not an unterminated quote. An UNQUOTED
+    delimiter still expands $(...) and backticks inside the body, so those
+    bodies come back for the walk. A missing terminator is a structure we
+    cannot read, and that is said rather than guessed.
+    """
+    cmd = cmd or ""
+    out, keep = [], []
+    i, n = 0, len(cmd)
+    quote = ""
+    while i < n:
+        ch = cmd[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                out.append(cmd[i:i + 2])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            out.append(ch)
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        m = _HEREDOC_OPEN_RE.match(cmd, i) if ch == "<" else None
+        if not m:
+            out.append(ch)
+            i += 1
+            continue
+        out.append(m.group(0))
+        strip_tabs, delim_quoted = bool(m.group(1)), bool(m.group(2))
+        delim = m.group(3)
+        # the body starts on the next line and runs to a line that is exactly
+        # the delimiter (or the delimiter after leading tabs for <<-)
+        j = cmd.find("\n", m.end())
+        if j < 0:
+            return [], [], ("a heredoc in this command has no body and no "
+                            "terminator, so it cannot be read")
+        body_start = j + 1
+        k = body_start
+        found = False
+        while k <= n:
+            e = cmd.find("\n", k)
+            line = cmd[k:] if e < 0 else cmd[k:e]
+            if (line.lstrip("\t") if strip_tabs else line) == delim:
+                found = True
+                break
+            if e < 0:
+                break
+            k = e + 1
+        if not found:
+            return [], [], (f"the heredoc <<{delim} in this command is never "
+                            "closed, so its body cannot be read")
+        body = cmd[body_start:k]
+        if not delim_quoted:
+            keep.append(body)
+        out.append("\n" * body.count("\n"))
+        i = k
+    return "".join(out), keep, ""
+
+
+def _quotes_close(cmd: str) -> str:
+    """Why the quoting in this command cannot be read, or ""."""
+    cmd = cmd or ""
+    quote = ""
+    i, n = 0, len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+            continue
+        if ch in "'\"":
+            quote = ch
+        i += 1
+    if quote:
+        which = "single" if quote == "'" else "double"
+        return (f"the quoting in this command does not close (a {which} "
+                "quote is never closed), so its words cannot be read")
+    return ""
+
+
+def _c_payloads(cmd: str) -> list:
+    """The command strings handed to -c / -e, the next layer down."""
+    out = []
+    for toks, _sep in _segments(cmd) or []:
+        if not toks:
+            continue
+        verb = os.path.basename(toks[0])
+        if verb not in ("sh", "bash", "zsh", "dash", "ksh", "eval", "python",
+                        "python3", "node", "perl", "ruby", "php"):
+            continue
+        for i, t in enumerate(toks):
+            if t in ("-c", "-e", "-r", "-E") and i + 1 < len(toks):
+                out.append(toks[i + 1])
+                break
     return out
+
+
+def cannot_see(cmd: str, depth: int = 0) -> str:
+    """Why the shell structure of this command cannot be read, or "".
+
+    CANNOT-SEE IS ITS OWN VERDICT (main 12-16). Three shapes used to resolve
+    "I could not parse this" to "fine", and each one is a bypass:
+
+    - quoting that does not close: _words fell back to a whitespace split, so
+      an unparseable command was scored as if its words were known;
+    - nesting past the unwrap limit: deep_tier returned "" at depth 3 and the
+      command fell through to MEDIUM, which runs with no card in smart mode;
+      the same command at depth 3 is HIGH, so this is a bypass with a nesting
+      requirement;
+    - a substitution whose end cannot be found, which the old regex dropped
+      entirely along with the command inside it.
+
+    The verdict is CONSENT (asked, in every mode that asks anything) and the
+    answer may not be remembered (see may_be_remembered): a grant given for a
+    command nobody could scan must not wave the next one through.
+    """
+    cmd = cmd or ""
+    if depth > _MAX_UNWRAP:
+        return (f"the command nests deeper than {_MAX_UNWRAP} levels, so what "
+                "runs at the bottom of it cannot be read")
+    skel, bodies, why = _skeleton(cmd)
+    if why:
+        return why
+    why = _quotes_close(skel)
+    if why:
+        return why
+    subs, why = _walk_subs(skel)
+    if why:
+        return why
+    for inner in list(subs) + list(bodies) + _c_payloads(skel):
+        why = cannot_see(inner, depth + 1)
+        if why:
+            return why
+    return ""
+
+
+def may_be_remembered(cmd: str) -> bool:
+    """Whether an answer for this command may be kept (session or always).
+
+    Not for a command whose structure could not be read: the owner said yes to
+    something nobody had scored, and that yes must not cover the next one.
+    """
+    return not cannot_see(cmd)
 
 
 def deep_tier(cmd: str, depth: int = 0) -> str:
@@ -347,12 +609,17 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
                    ) -> str:
     c = cmd or ""
     # backslash-split words (r\m -rf) are read as the word they spell
-    c_norm = " ".join(_words(c)) if "\\" in c else c
+    _w = _words(c) if "\\" in c else None
+    c_norm = " ".join(_w) if _w else c
     if c_norm != c and (_rm_blocked(c_norm)
                         or any(p.search(c_norm) for p in _BLOCK)):
         return BLOCK
     if any(p.search(c) for p in _BLOCK) or _rm_blocked(c):
         return BLOCK
+    # A REFUSAL NEEDS NO PARSE; ANYTHING ELSE WE CANNOT READ IS ASKED (main
+    # 12-16). Below this line every tier is a claim about words we did read.
+    if cannot_see(c):
+        return CONSENT
     if any(p.search(c) for p in high_patterns):
         if re.search(r"\brm\s+-", c) and _rm_in_scratch(c, data_dir) \
                 and not any(p.search(c) for p in high_patterns
