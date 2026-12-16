@@ -105,23 +105,124 @@ def test_a_checkpoint_that_cannot_finish_is_traced_and_explained(tmp_path):
     assert "held the database" in res["why"], res["why"]
 
 
-def test_a_sqlite_error_is_a_result_not_an_exception(tmp_path):
+def test_a_sqlite_error_is_a_result_not_an_exception(tmp_path, monkeypatch):
+    # THE CHECKPOINT HAS ITS OWN CONNECTION, so the error has to come from
+    # that connection to be the real case (main 12-17).
+    import solus.store as store_mod
     st = _fill(Store(str(tmp_path)))
+    real = sqlite3.connect
 
-    class Broken:
-        def execute(self, *a, **k):
-            raise sqlite3.OperationalError("disk I/O error")
+    def failing(path, *a, **k):
+        raise sqlite3.OperationalError("disk I/O error")
 
-    real = st.db
-    st.db = Broken()
-    try:
-        res = st.wal_checkpoint()
-    finally:
-        st.db = real
+    monkeypatch.setattr(store_mod.sqlite3, "connect", failing)
+    res = st.wal_checkpoint()
+    monkeypatch.setattr(store_mod.sqlite3, "connect", real)
     assert res["ok"] is False, res
     assert "disk I/O error" in res["err"], res
     row = _log(st, "wal_checkpoint_failed")[-1]
     assert "disk I/O error" in row["why"], row
+
+
+def test_the_checkpoint_does_not_use_the_app_connection(tmp_path):
+    # THE MECHANISM, PINNED: every writer shares one connection behind one
+    # lock, so a checkpoint on it stalls the writer for the whole busy
+    # timeout. The checkpoint must not touch st.db at all.
+    st = _fill(Store(str(tmp_path)))
+
+    class Watched:
+        def __init__(self, real):
+            self.real, self.used = real, 0
+
+        def __getattr__(self, name):
+            self.used += 1
+            return getattr(self.real, name)
+
+    st.db = Watched(st.db)
+    res = st.wal_checkpoint()
+    assert res["ok"] is True, res
+    assert st.db.used == 0, "the checkpoint used the app's connection"
+
+
+def test_a_held_write_transaction_cannot_block_the_checkpoint(tmp_path):
+    # THE LIVE SHAPE: a write transaction held open across an await used to
+    # make the checkpoint wait for it, holding the app's lock while it did.
+    # On its own connection it gives up in busy_ms and says busy.
+    import threading
+    st = _fill(Store(str(tmp_path)))
+    held = threading.Event()
+    release = threading.Event()
+
+    def holder():
+        with st.db:                       # BEGIN, held open
+            st.db.execute("INSERT INTO kv (k, v) VALUES ('held','1')")
+            held.set()
+            release.wait(5)
+
+    t = threading.Thread(target=holder)
+    t.start()
+    held.wait(5)
+    try:
+        t0 = time.time()
+        res = st.wal_checkpoint()
+        took = time.time() - t0
+    finally:
+        release.set()
+        t.join(5)
+    assert took < 2.0, took
+    assert res["ok"] is False and res["busy"] == 1, res
+
+
+def test_a_checkpoint_cannot_stall_a_writer_for_seconds(tmp_path):
+    # MEASURED BEFORE THE FIX: 2,997.7 ms for an ordinary kv write while a
+    # reader held a snapshot (p50 0.7 ms). On its own connection with a
+    # 250 ms busy timeout the same write waits ~340 ms at worst.
+    import threading
+    st = _fill(Store(str(tmp_path)))
+    other = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"),
+                            timeout=5.0)
+    other.execute("BEGIN")
+    other.execute("SELECT count(*) FROM kv").fetchone()
+    worst = [0.0]
+    stop = threading.Event()
+
+    def writer():
+        while not stop.is_set():
+            t0 = time.perf_counter()
+            st.kv_set("alive_ts", str(time.time()))
+            worst[0] = max(worst[0], (time.perf_counter() - t0) * 1000)
+            time.sleep(0.02)
+
+    w = threading.Thread(target=writer)
+    w.start()
+    try:
+        for _ in range(3):
+            st.wal_checkpoint()
+            time.sleep(0.05)
+    finally:
+        stop.set()
+        w.join(5)
+        other.rollback()
+        other.close()
+    assert worst[0] < 1500, f"a write waited {worst[0]:.0f} ms"
+
+
+def test_a_checkpoint_that_waited_says_so(tmp_path):
+    st = _fill(Store(str(tmp_path)))
+    other = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"),
+                            timeout=5.0)
+    other.execute("BEGIN")
+    other.execute("SELECT count(*) FROM kv").fetchone()
+    try:
+        res = st.wal_checkpoint()
+    finally:
+        other.rollback()
+        other.close()
+    assert res["busy"] == 1, res
+    rows = _log(st, "wal_checkpoint_waited")
+    assert rows, "a checkpoint that waited must say how long"
+    assert rows[-1]["took_ms"] >= 100, rows[-1]
+    assert _log(st, "wal_checkpoint_failed")[-1]["took_ms"] >= 100
 
 
 def test_the_environment_is_measured_not_assumed(tmp_path):
@@ -158,6 +259,7 @@ def test_the_checkpoint_loop_is_registered_and_runs(tmp_path, monkeypatch):
     assert "wal" in loops.LOOPS, sorted(loops.LOOPS)
     import solus.store as store_mod
     monkeypatch.setattr(store_mod, "WAL_CHECKPOINT_PERIOD_S", 0.05)
+    monkeypatch.setattr(store_mod, "WAL_CHECKPOINT_FIRST_DELAY_S", 0.05)
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     _fill(app.store, 60)
 

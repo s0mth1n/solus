@@ -1649,6 +1649,22 @@ WAL_AUTOCHECKPOINT_PAGES = 1000
 #: How often the agent truncates the WAL and records what the checkpoint did.
 WAL_CHECKPOINT_PERIOD_S = 300
 
+#: How long a checkpoint may wait for SQLite's locks before it gives up and
+#: reports busy. It runs on its own connection, so this is the whole of its
+#: effect on the writers - 250 ms, not the app's 3000 ms busy timeout.
+WAL_CHECKPOINT_BUSY_MS = 250
+
+#: The quiet before the first checkpoint at boot, so the poller, the pulse
+#: and the turn path are never queued behind it.
+WAL_CHECKPOINT_FIRST_DELAY_S = 10
+
+#: A checkpoint that took longer than this is traced as having waited.
+WAL_CHECKPOINT_WAIT_MS = 100
+
+#: The agent's ceiling on one checkpoint, so a wedged thread cannot wedge the
+#: loop that runs it. The thread is abandoned (and traced), never waited on.
+WAL_CHECKPOINT_TIMEOUT_S = 20
+
 
 def _mb(n) -> int:
     return int((n or 0) // (1024 * 1024))
@@ -2051,8 +2067,22 @@ class Store:
             raise _mig.TooNew(_found)
         self.db.executescript(SCHEMA)
 
-    def wal_checkpoint(self, mode: str = "TRUNCATE") -> dict:
-        """One checkpoint, and its own result - not that it was attempted.
+    def wal_checkpoint(self, mode: str = "TRUNCATE",
+                       busy_ms: int = WAL_CHECKPOINT_BUSY_MS) -> dict:
+        """One checkpoint, on its own connection, and its own result.
+
+        NOT ON THE APP'S CONNECTION (main 12-17, measured): every writer in
+        the process shares one connection behind one lock, and a checkpoint
+        on that connection held the lock for the whole busy timeout - with a
+        reader holding a snapshot, an ordinary kv write waited 2,997.7 ms
+        against a 0.7 ms p50 (probe: 20 writes, one 3 s stall, every time).
+        On a box where the loop thread does its own DB work, that is the
+        event loop frozen for the length of the wait, which is the shape of a
+        bot that stops polling and stops pulsing while nothing raises.
+
+        So this opens its own connection, waits at most busy_ms for SQLite's
+        locks, and closes it. A checkpoint that cannot finish is a busy
+        result in a quarter of a second, never a stall in the writer's path.
 
         PRAGMA wal_checkpoint returns (busy, log, checkpointed): whether
         anything stopped it, the frames in the WAL, and the frames copied.
@@ -2070,15 +2100,27 @@ class Store:
             out["wal_before"] = out["env"].get("wal_bytes") or 0
         except Exception as e:      # noqa: BLE001 - measured, not required
             out["err"] = f"{type(e).__name__}: {e}"[:160]
+        started = time.time()
+        con = None
         try:
-            row = self.db.execute(
-                f"PRAGMA wal_checkpoint({mode})").fetchone()
+            con = sqlite3.connect(
+                os.path.join(self.data_dir, "solus.db"),
+                timeout=max(0, busy_ms) / 1000.0)
+            con.execute(f"PRAGMA busy_timeout={int(max(0, busy_ms))}")
+            row = con.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
             if row is not None:
                 out["busy"] = int(row[0])
                 out["log_pages"] = int(row[1])
                 out["checkpointed"] = int(row[2])
         except sqlite3.Error as e:
             out["err"] = f"{type(e).__name__}: {e}"[:160]
+        finally:
+            if con is not None:
+                try:
+                    con.close()
+                except sqlite3.Error:
+                    pass
+        out["took_ms"] = round((time.time() - started) * 1000)
         try:
             out["env"] = wal_env(self.data_dir)
             out["wal_after"] = out["env"].get("wal_bytes") or 0
@@ -2095,6 +2137,7 @@ class Store:
         if not out["ok"]:
             out["why"] = wal_problem(out)
         fields = {"mode": mode, "ok": out["ok"], "busy": out["busy"],
+                  "took_ms": out["took_ms"],
                   "log_pages": out["log_pages"],
                   "checkpointed": out["checkpointed"],
                   "wal_kb_before": round(out["wal_before"] / 1024, 1),
@@ -2111,6 +2154,13 @@ class Store:
             else:
                 self._log_line("wal_checkpoint_failed",
                                why=out["why"][:300], **fields)
+            # A CHECKPOINT THAT WAITED SAYS SO (main 12-17): the wait is the
+            # thing that could reach the writer, so it gets its own line
+            # rather than being inferred from a gap in the log.
+            if int(out.get("took_ms") or 0) >= WAL_CHECKPOINT_WAIT_MS:
+                self._log_line("wal_checkpoint_waited",
+                               took_ms=out["took_ms"], busy=out["busy"],
+                               ok=out["ok"])
         except Exception:           # noqa: BLE001 - a trace never breaks it
             pass
         return out

@@ -2315,17 +2315,40 @@ class Solus:
 
         A checkpoint that cannot finish is not an exception to raise: it is a
         result, and the store's line carries the numbers that explain it."""
-        from .store import WAL_CHECKPOINT_PERIOD_S as _period
+        from .store import (WAL_CHECKPOINT_PERIOD_S as _period,
+                            WAL_CHECKPOINT_TIMEOUT_S as _ceiling,
+                            WAL_CHECKPOINT_FIRST_DELAY_S as _first_delay)
+        first = True
         while not self._stopping:
             self._beat("wal")
+            if first:
+                # NOT AT BOOT (main 12-17): the poller, the pulse and the
+                # turn path start in the same gather as this loop, and a
+                # checkpoint that ran first would be the one thing they all
+                # queue behind. Ten seconds of quiet first, then the log is
+                # swept every five minutes.
+                first = False
+                self._loop_waiting("wal", "the first checkpoint, 10s out",
+                                   seconds=_first_delay)
+                await asyncio.sleep(_first_delay)
+                continue
             try:
-                res = await asyncio.to_thread(self.store.wal_checkpoint)
+                # A CEILING ON THE WAIT, NOT ON THE CHECKPOINT (main 12-17):
+                # the checkpoint has its own connection and its own 250 ms
+                # busy timeout, so this can only fire if the thread is wedged
+                # in something outside SQLite. The loop then carries on and
+                # says so; it never waits for that thread to come back.
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(self.store.wal_checkpoint),
+                    timeout=_ceiling)
                 if not res.get("ok"):
                     # the store wrote the failure with its numbers; this says
                     # the loop saw it, so a stuck WAL is visible from the
                     # loop's side too
                     self.trace("wal_checkpoint_stuck",
                                why=str(res.get("why") or "")[:200])
+            except asyncio.TimeoutError:
+                self.trace("wal_checkpoint_wedged", after_s=_ceiling)
             except Exception as e:      # noqa: BLE001 - the loop keeps going
                 self.trace("wal_checkpoint_loop_error",
                            err=type(e).__name__)
