@@ -1,6 +1,7 @@
 httpx>=0.27
 PyYAML>=6.0
 fpdf2>=2.7
+Pillow>=10.0   # downscales a phone photo past the vision ceiling (vision.py)
 pypdf>=4.0   # optional: PDF text extraction for read_document / attachments
 ddgs>=9.0    # keyless search (primary provider)
 duckduckgo-search>=6.0   # fallback keyless search (imported lazily in search.py)

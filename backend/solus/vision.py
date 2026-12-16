@@ -41,6 +41,15 @@ MAX_IMAGES = 10
 MAX_PIXELS = 50_000_000
 MIN_EDGE = 8
 
+# A PHONE PHOTO IS 1280x1920 BY DEFAULT (12-16), and that is past what the
+# vision model will take: measured on a real camera photograph, nim-vision
+# answered 5xx twice at 1280x1920 / 393 KB, and read the same photograph at
+# 800x1200 / 159 KB in 15s. So a picture past the ceiling is SHRUNK before
+# the call, not refused - refusing the normal size of a phone photo would
+# ask him to do the resizing - and never handed over to a 5xx.
+MAX_SIDE = 1600            # the longest edge actually sent
+MAX_SEND_BYTES = 1_000_000  # and the most one picture should weigh
+
 # Formats the vision providers take inline. HEIC/AVIF are recognised so the
 # refusal can name them (an iPhone photo is the common case) rather than say
 # "unknown".
@@ -271,8 +280,74 @@ def read(data: bytes, name: str = "") -> dict:
             f"it's {w}x{h} ({w * h / 1_000_000:.0f} megapixels), larger than "
             f"the model takes",
             "Send a smaller copy and I'll look at that.")
-    return {"fmt": fmt, "mime": info["mime"], "width": w, "height": h,
-            "size": size, "b64": base64.b64encode(data).decode()}
+    img = {"fmt": fmt, "mime": info["mime"], "width": w, "height": h,
+           "size": size, "b64": base64.b64encode(data).decode()}
+    return _shrink(img, data)
+
+
+def _shrink(img: dict, data: bytes) -> dict:
+    """Past the ceiling, send a smaller copy of the same picture.
+
+    The header read above stays stdlib: format and dimensions are known
+    before anything is decoded. The resize needs Pillow, which is a declared
+    dependency (requirements.txt). Two things it fixes beyond the size: a
+    phone photo's EXIF rotation is applied, so the model is not handed a
+    sideways page, and a re-encode to JPEG usually costs a quarter of the
+    bytes for no visible loss on a photograph.
+
+    A picture already inside the ceiling is returned untouched, byte for
+    byte - a screenshot with small text is not re-encoded for no reason.
+    If Pillow is somehow missing, the picture is sent as it is: a photo that
+    may come back 5xx is better than a photo refused for a packaging
+    reason, and `shrunk` stays False so the reason is visible."""
+    long_side = max(img["width"], img["height"])
+    if long_side <= MAX_SIDE and img["size"] <= MAX_SEND_BYTES:
+        return img
+    try:
+        from PIL import Image, ImageOps
+    except Exception:                                      # noqa: BLE001
+        return img
+    import io
+    # the side ceiling first, then as much quality as the byte ceiling
+    # allows: a photograph gives up quality invisibly, and only a picture
+    # that refuses to compress is shrunk further in pixels
+    plan = ((1.0, 85), (1.0, 75), (1.0, 65), (0.75, 70), (0.5, 70))
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.mode not in ("RGB", "L"):
+                im = im.convert("RGB")
+            w, h = im.size
+            base = min(1.0, MAX_SIDE / float(max(w, h)))
+            best = None
+            for shrink, quality in plan:
+                scale = base * shrink
+                use = im if scale >= 1.0 else im.resize(
+                    (max(1, int(round(w * scale))),
+                     max(1, int(round(h * scale)))), Image.LANCZOS)
+                buf = io.BytesIO()
+                if img["fmt"] == "png":
+                    use.save(buf, format="PNG", optimize=True)
+                else:
+                    use.save(buf, format="JPEG", quality=quality,
+                             optimize=True)
+                out = buf.getvalue()
+                if best is None or len(out) < len(best[0]):
+                    best = (out, use.size)
+                if len(out) <= MAX_SEND_BYTES:
+                    break
+            out, (ow, oh) = best
+    except Exception:                                      # noqa: BLE001
+        return img
+    if not out or (len(out) >= img["size"]
+                   and (ow, oh) == (img["width"], img["height"])):
+        return img                    # nothing gained: keep the original
+    return {"fmt": img["fmt"],
+            "mime": "image/png" if img["fmt"] == "png" else "image/jpeg",
+            "width": ow, "height": oh, "size": len(out),
+            "b64": base64.b64encode(out).decode(), "shrunk": True,
+            "original": {"width": img["width"], "height": img["height"],
+                         "size": img["size"]}}
 
 
 def note(images: list, left_out: int = 0) -> str:
