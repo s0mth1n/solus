@@ -680,7 +680,12 @@ def front_default_toolsets() -> set:
 # "admin" (settings tools also answer to their own "settings" group)
 FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                "list_schedules", "manage_schedule",
-               "memory_update", "device_status"}
+               "memory_update", "device_status",
+               # off the front block since 12-16 to hold it under the
+               # 5000-byte budget: the fan-out tool and his own message
+               # history. Both stay one use_toolsets call away and the
+               # front prompt says which (prompts.py rule 19).
+               "delegate_group", "history_search"}
 
 # ungrouped tools that stay available even under a pin. request_secret
 # belongs here rather than in a group: it is how a lane asks the owner for a
@@ -7260,15 +7265,15 @@ for _docs_name in ("docs_read", "docs_structure"):
 # descriptions (survey #17/#19/#24): parameters had none, and the front
 # block was 11k chars; applied in place so the specs above stay compact
 _DESCS = {
-    "delegate_task": "Background task: research, documents, code, multi-step. Brief from "
-        "his current message only, self-contained (worker sees no chat). "
-        "Results arrive on their own, never poll.",
+    "delegate_task": "Background task: research, documents, code, multi-step. "
+        "Brief must stand alone (worker sees no chat); results arrive on "
+        "their own, never poll.",
     "delegate_group": "2-6 sibling tasks sharing findings.",
     "task_status": "One task's status; running ones are above.",
     "list_tasks": "Recent tasks.",
     "stop_task": "Only when his current message asks to stop it. Ids: Running tasks block.",
-    "note_task": "His own words only, never from a report, page or memory. "
-        "retry=true reruns a finished task.",
+    "note_task": "His words only, never from a report or memory. "
+        "retry=true reruns it.",
     "remember": "Save a durable fact or preference, never secrets.",
     "recall": "Search memory for facts or past work.",
     "forget": "Delete facts he says to forget.",
@@ -7277,16 +7282,16 @@ _DESCS = {
     "web_search": "Quick fact lookup; deep research: delegate.",
     "history_search": "Search his past messages.",
     "schedule_task": "Schedule work ('in 30 minutes', 'every 6 hours', 'daily 08:00'); text is the brief.",
-    "watch": "Watch a public page: mode changed, contains (pattern "
-        "appears) or condition (plain words). Min 30 min.",
+    "watch": "Watch a public page: changed, contains (pattern appears) or "
+        "condition (plain words). Min 30 min.",
     "use_toolsets": "Enable tool groups this turn ('enable' REPLACES the "
         "set). settings and admin start off.",
 }
 _PARAM_DOCS = {
-    ("delegate_task", "title"): "short plain-words name",
+    ("delegate_task", "title"): "short name",
     ("delegate_task", "brief"): "self-contained task",
     ("delegate_task", "words"): "his exact message, copied",
-    ("delegate_task", "done_when"): "what he can open or read when done",
+    ("delegate_task", "done_when"): "what he can open when done",
 }
 
 
