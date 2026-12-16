@@ -23149,18 +23149,25 @@ class Solus:
                 # a light turn's text is BUFFERED, not streamed: it may be
                 # replaced by the re-run below, and streaming it first would
                 # put two answers on his screen for one ask
-                msg = await self._chat(msgs, tools=tools.filter_tools(
-                                          base_front_tools, fc),
+                _offered = tools.filter_tools(base_front_tools, fc)
+                msg = await self._chat(msgs, tools=_offered,
                                           needs_vision=needs_vision,
                                           light=light, _stream_app=not light,
                                           hedge=True)
                 # the wait is over: a later one in this turn speaks again
                 self._wait_noted = False
+                # WHAT THE MODEL WAS GIVEN, NOT ONLY WHAT IT DID (12-17):
+                # "no tool was called" and "the tool was not offered" look
+                # identical in a log that records only the call, and that
+                # question cost three rounds tonight. The names, in the
+                # order they were offered.
                 self.trace("llm_turn", light=light,
                            provider=self.llm.last_served,
                            account=self.llm.last_account,
                            content_len=len(msg["content"]),
                            tool_calls=len(msg["tool_calls"]),
+                           offered_n=len(_offered),
+                           offered=[t["function"]["name"] for t in _offered],
                            elapsed=round(time.time() - t0, 1))
                 if not msg["tool_calls"] and msg.get("content") \
                         and salvages < 2:
