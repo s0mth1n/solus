@@ -83,6 +83,17 @@ def says_built(cell: str) -> bool:
     return True
 
 
+class Stale(Exception):
+    """The gap a marker describes has closed: good news, not a failure.
+
+    A `missing=` marker asserts a token is absent, so it goes red the moment
+    the work lands. Calling that a failure puts good news in the same bucket
+    as a broken claim, and a red that means "someone shipped it" is the most
+    ignorable red there is. So it gets its own status and its own message,
+    and only a failed claim fails the run.
+    """
+
+
 class Fail(Exception):
     pass
 
@@ -198,15 +209,28 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
             except Fail:
                 out["detail"] = f"{path} is not there"
                 return out
-            raise Fail(f"{path} exists now, so the gap this claim describes "
-                       f"is closed: re-score the row instead of leaving the "
-                       f"claim saying it is missing")
+            raise Stale(f"{path} exists now, so the gap this claim "
+                        f"describes has closed: re-score the row and strike "
+                        f"the marker")
         if lit in _read(path):
-            raise Fail(f"{path} now contains {lit!r}, so the gap this claim "
-                       f"describes is closed: re-score the row instead of "
-                       f"leaving the claim saying it is missing")
+            raise Stale(f"{path} now contains {lit!r}, so the gap this "
+                        f"claim describes has closed: re-score the row and "
+                        f"strike the marker")
         out["detail"] = f"{path} has no {lit[:40]}"
     if "route" in kinds:
+        # a route is checkable when the app serves it: look for the literal in
+        # the app's own request table rather than trusting the claim. A route
+        # that is not there stays unverified, because "not yet" and "wrong"
+        # read the same from outside.
+        want = kinds["route"].strip()
+        if want.startswith("/"):
+            for rel in ("backend/solus/appapi.py", "backend/solus/agent.py"):
+                try:
+                    if want in _read(rel):
+                        out["detail"] = f"{want} is served"
+                        return out
+                except Fail:
+                    continue
         return {"status": "unverified",
                 "detail": "route: " + kinds["route"][:200]}
     if "config" in kinds:
@@ -258,6 +282,8 @@ def check(docs=None) -> list:
                 name = body.replace("\\|", "\x00").split("|")[0].strip()
                 try:
                     got = check_claim(d, name, body, texts)
+                except Stale as e:
+                    got = {"status": "stale", "detail": str(e)}
                 except Fail as e:
                     got = {"status": "failed", "detail": str(e)}
                 yield {"doc": d, "claim": name, "line": i,
@@ -266,7 +292,7 @@ def check(docs=None) -> list:
 
 def report(results: list) -> str:
     n = {k: sum(1 for r in results if r["status"] == k)
-         for k in ("checked", "unverified", "failed")}
+         for k in ("checked", "unverified", "stale", "failed")}
     lines = [f"docs truth: {len(results)} claims marked in "
              f"{len({r['doc'] for r in results})} docs"]
     for r in results:
@@ -280,14 +306,15 @@ def report(results: list) -> str:
     by_doc = {}
     for r in results:
         d = by_doc.setdefault(r["doc"], {"checked": 0, "unverified": 0,
-                                        "failed": 0})
+                                        "stale": 0, "failed": 0})
         d[r["status"]] += 1
     lines.append("")
     for d, c in sorted(by_doc.items()):
         lines.append(f"  {d}: {c['checked']} checked, {c['unverified']} "
-                     f"unverified, {c['failed']} failed")
+                     f"unverified, {c['stale']} stale, {c['failed']} failed")
     lines.append(f"{n['checked']} claims checked and backed, "
                  f"{n['unverified']} could not be backed, "
+                 f"{n['stale']} stale and needing a re-score, "
                  f"{n['failed']} failed")
     return "\n".join(lines)
 
@@ -300,7 +327,10 @@ def main(argv=None) -> int:
     docs = [a.doc] if a.doc else None
     res = list(check(docs))
     print(report(res))
-    bad = any(r["status"] == "failed" for r in res)
+    # a stale marker means the document contradicts the tree, and the document
+    # is what the score is read from: a green run over five claims that are no
+    # longer true is worse than a red one, because the red is true.
+    bad = any(r["status"] in ("failed", "stale") for r in res)
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump({"results": res, "ok": not bad}, fh, indent=2)
