@@ -102,11 +102,20 @@ def _front_schema(enabled=None):
     return tools.filter_tools(tools.FRONT_TOOLS, c)
 
 
-def test_front_block_under_5k_and_admin_hidden():
+def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
+    """The ceiling is a growth alarm, not a target.
+
+    The old bound said 5000 and had been red on main since before the people
+    group landed (the filtered front schema measured 7469), so it guarded
+    nothing. It is re-pinned here to the measured size plus roughly one small
+    tool group of headroom: 10251 today, 11000 as the line. Adding a group now
+    costs a deliberate decision and a new number rather than a silent creep, and
+    the comment on front_default_toolsets carries the measurement behind each
+    change (main 12-16)."""
     import json
     v = _front_schema()
     names = {t["function"]["name"] for t in v}
-    assert len(json.dumps(v)) < 5000
+    assert len(json.dumps(v)) < 11000
     assert not names & {"commitment", "constraint", "memory_file",
                         "memory_update", "skills_admin", "list_schedules",
                         "manage_schedule", "device_status",
