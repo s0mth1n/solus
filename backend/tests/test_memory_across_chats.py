@@ -12,7 +12,7 @@ older row, a summary, a worker note) says nothing rather than guessing.
 import sqlite3
 import tempfile
 
-from solus.store import Store
+from solus.store import SCHEMA, Store
 
 
 def _store():
@@ -130,9 +130,21 @@ def _store_from_before(tmp_path):
     return str(data)
 
 
-def test_an_existing_store_gains_the_chat_columns(tmp_path):
+def test_an_existing_store_gains_the_chat_columns(tmp_path, monkeypatch):
+    """THE MIGRATION IS WHAT THIS PROVES, and on its own it did not.
+
+    Opening a store also adopts every column the schema declares that a
+    stored table lacks, so these two columns arrived with or without the
+    migration and this test passed with migration 4 taken out of the list.
+    Adoption is switched off for this test, which leaves the migration as the
+    only thing that can bring the columns - and the version number is
+    asserted too, because the version is what adoption never touches and the
+    migration always does."""
+    from solus import migrations as _M
+    monkeypatch.setattr(_M, "add_missing_columns", lambda *a, **k: [])
     st = Store(_store_from_before(tmp_path))
     try:
+        assert _M.version(st.db) == 4, _M.version(st.db)
         cols = {r[1] for r in st.db.execute("PRAGMA table_info(memory)")}
         assert "chat_id" in cols and "words" in cols, cols
         # the two tools that read every column work on the old rows
@@ -144,6 +156,24 @@ def test_an_existing_store_gains_the_chat_columns(tmp_path):
                     trust="owner", chat_id="tg:111")
         served = st.recall("rent due", now=1e9, chat_id="app")
         assert "your Telegram chat" in served[0], served
+    finally:
+        st.close()
+
+
+def test_adoption_has_nothing_left_to_do_once_the_migration_has_run(tmp_path):
+    """The other half, with adoption left on: the migration runs first and
+    moves the version, so adoption finds nothing missing. A store that only
+    looked right because adoption covered for a missing migration would show
+    these columns in adoption's list instead."""
+    from solus import migrations as _M
+    data = _store_from_before(tmp_path)
+    st = Store(data)
+    try:
+        assert _M.version(st.db) == 4, _M.version(st.db)
+        cols = {r[1] for r in st.db.execute("PRAGMA table_info(memory)")}
+        assert {"chat_id", "words"} <= cols, cols
+        added = _M.add_missing_columns(st.db, SCHEMA)
+        assert not [c for c in added if c.startswith("memory.")], added
     finally:
         st.close()
 
