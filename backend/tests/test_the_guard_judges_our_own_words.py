@@ -155,7 +155,13 @@ def test_the_guard_is_reached_by_the_real_reply_path(tmp_path):
     """Every case the gate drove called the guard directly. This drives the
     path a reply really takes and looks for the guard's own trace, because a
     guard nobody reaches is a guard that does nothing."""
-    app, srv = make_app(tmp_path, {"front": [{"content": CLAIM}]})
+    # two responses, not one: since the light-turn backstop (12-17) a light
+    # turn that claims an action is re-run on the normal model, so the claim
+    # has to be there for the second call as well - with a single queued
+    # response the retry gets the fixture's default "?" and the guard has
+    # nothing to judge
+    app, srv = make_app(tmp_path, {"front": [{"content": CLAIM},
+                                             {"content": CLAIM}]})
     try:
         app._turn_reminder_snap = {}
         app._turn_sched_snap = {}
@@ -216,5 +222,28 @@ def test_every_line_that_is_not_a_claim_comes_back_unchanged(tmp_path):
                      "Closing line."):
             assert kept in out, kept + " was lost: " + out
         assert "- That reminder change" in out, out
+    finally:
+        srv.stop()
+
+
+# ---- the function this branch broke, driven directly (12-17) ----
+
+def test_strip_injected_is_reached_without_the_reply_path(tmp_path):
+    """Why this is here: the branch's twelve tests were all green on a tree
+    where _strip_injected raised NameError on its first line of real work,
+    because every one of them reached the guard through the reply path and on
+    that tree the guard ran before this function. On main's ordering this runs
+    first, the NameError voids the reply, and the guard never gets a turn. A
+    test that only reaches a function through the path that can break it
+    passes on the broken tree, so this drives the function itself."""
+    app, srv = _app(tmp_path)
+    try:
+        text = ("Ruled out by him: peanuts. "
+                + agentmod.ASK_MARK + " The rate is 5%.")
+        out = app._strip_injected(text)
+        assert isinstance(out, str) and out, out
+        assert agentmod.ASK_MARK not in out, out
+        assert "peanuts" not in out, out
+        assert "5%" in out, out
     finally:
         srv.stop()

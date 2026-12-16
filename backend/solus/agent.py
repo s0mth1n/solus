@@ -21398,7 +21398,7 @@ class Solus:
         if not reply:
             return reply
         reply = reply.replace(ASK_MARK, "").strip()
-        sents = [s for s in re.split(r"(?<=[.!?])\s+", own.strip()) if s]
+        sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
         kept = [s for s in sents if not self._INJECTED_TEXT.search(s)]
         if len(kept) == len(sents):
             return reply
