@@ -5,6 +5,30 @@
       "command": "npx",
       "args": ["-y", "open-meteo-mcp@0.1.0"],
       "timeout": 30
+    },
+    "calendar": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@cocal/google-calendar-mcp@2.8.1"],
+      "timeout": 60
+    },
+    "gmail": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "gmail-mcp@2.4.1"],
+      "timeout": 60
+    },
+    "gdrive": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-gdrive@2025.1.14"],
+      "timeout": 60
+    },
+    "image": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "mcp-image-generator@1.0.1"],
+      "timeout": 60
     }
   }
 }
