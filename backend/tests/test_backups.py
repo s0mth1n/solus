@@ -1,6 +1,7 @@
 """Surveys 12+15: backups verify and go off-host, a damaged database
 restores itself from the newest good snapshot."""
 import asyncio
+import json
 import os
 import sqlite3
 import time
@@ -81,6 +82,11 @@ def test_backup_failing_integrity_is_deleted_and_announced(tmp_path, monkeypatch
     assert list((tmp_path / "backups").glob("solus-*.db")) == []
     said = [b for k, b in tg.sent if k == "text"]
     assert any("integrity check" in t for t in said)
+    # AND IT SAYS FAILED, NOT COULD NOT RUN (gate, 12-17): with only "integrity
+    # check" asserted, a regression that deleted the file while telling him the
+    # check could not run passed both this test and the kept one.
+    assert any("failed its integrity check" in t for t in said), said
+    assert not any("could not run" in t for t in said), said
 
 
 def test_integrity_check_helper_reads_real_files(tmp_path):
@@ -325,3 +331,53 @@ def test_the_verdict_tells_a_bad_snapshot_from_one_it_could_not_open(tmp_path):
     os.chmod(shut, 0o000)
     ok, why = _integrity_verdict(shut)
     assert ok is False and why, (ok, why)
+
+
+def _real_trace_agent(store, tmp_path, tg=None):
+    """The same agent with the REAL Solus.trace, so the trace line is checked.
+
+    _agent stubs trace to nothing, which is why weekly_backup_bad has been
+    unverified since before tonight: every trace in this file was swallowed
+    (gate, 12-17).
+    """
+    a = _agent(store, tmp_path, tg)
+    a._log_path = str(tmp_path / "solus.log")
+    del a.trace                      # drop the stub, keep the real method
+    return a
+
+
+def _events(a):
+    out = []
+    with open(a._log_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                out.append(json.loads(line))
+    return out
+
+
+def test_the_unchecked_backup_is_traced_with_its_error(tmp_path, monkeypatch):
+    import solus.agent as agent_mod
+    st = Store(str(tmp_path))
+    tg = FakeTG()
+    a = _real_trace_agent(st, tmp_path, tg)
+    monkeypatch.setattr(agent_mod, "_integrity_verdict",
+                        lambda p: (False, "unable to open database file"))
+    run(a._backup_run({"name": "weekly_backup"}))
+    evs = [e for e in _events(a) if e.get("event", "").startswith(
+        "weekly_backup")]
+    assert [e["event"] for e in evs] == ["weekly_backup_unchecked"], evs
+    assert evs[0]["err"] == "unable to open database file", evs
+
+
+def test_the_failed_backup_is_traced(tmp_path, monkeypatch):
+    import solus.agent as agent_mod
+    st = Store(str(tmp_path))
+    tg = FakeTG()
+    a = _real_trace_agent(st, tmp_path, tg)
+    monkeypatch.setattr(agent_mod, "_integrity_verdict", lambda p: (False, ""))
+    run(a._backup_run({"name": "weekly_backup"}))
+    evs = [e for e in _events(a) if e.get("event", "").startswith(
+        "weekly_backup")]
+    assert [e["event"] for e in evs] == ["weekly_backup_bad"], evs
+    assert evs[0]["file"].startswith("solus-"), evs
