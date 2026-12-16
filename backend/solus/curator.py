@@ -5,10 +5,12 @@ deletes it through /v1/skills. Drafts are built from tool NAMES plus a few
 safe hints (search query, host); typed text and anything that looks like a
 secret never reaches a skill. Nothing here calls a model."""
 
+import contextlib
 import json
 import os
 import re
 import tempfile
+import threading
 import time
 
 from .redact import redact
@@ -133,21 +135,106 @@ def propose(store, data_dir: str, task_id: int, title: str,
         return None
     name, text = built
     dd = drafts_dir(data_dir)
-    taken = (_bundled_names() | set(_names(dd)) | set(_names(approved_dir(data_dir))))
-    if name in taken or len(_names(dd)) >= MAX_DRAFTS:
-        return None
-    mine = set(name.split("-"))
-    for other in taken:                  # a near-duplicate adds nothing
-        theirs = set(other.split("-"))
-        if len(mine) >= 2 and len(mine & theirs) / len(mine | theirs) >= 0.75:
+    with writing(data_dir, f"the skill {name}"):
+        taken = (_bundled_names() | set(_names(dd))
+                 | set(_names(approved_dir(data_dir))))
+        if name in taken or len(_names(dd)) >= MAX_DRAFTS:
             return None
-    with open(os.path.join(dd, name + ".md"), "w", encoding="utf-8") as f:
-        f.write(text)
+        mine = set(name.split("-"))
+        for other in taken:              # a near-duplicate adds nothing
+            theirs = set(other.split("-"))
+            if len(mine) >= 2 and len(mine & theirs) / len(mine | theirs) >= 0.75:
+                return None
+        _write_now(os.path.join(dd, name + ".md"), text)
     return name
 
 
 MAX_LEARNED = 40
 MAX_SKILL_BODY = 6000
+
+
+# ---- one writer at a time per skills tree (row 68: "no lock") ------------
+# Two imports of the same pack, or the curator drafting while the owner
+# approves, used to interleave: both read the tree before either wrote it,
+# both wrote, and the loser still told him "draft ready" for a file the
+# winner had just replaced. meta.json is worse - it is a read-modify-write,
+# so a use count landing beside a disable re-enabled the skill silently.
+# One flock over the whole write path. The holder writes down what it is
+# working on, so a caller that has to wait is told which pack is busy
+# instead of being left to overwrite it.
+LOCK_WAIT = 1.0                 # seconds to wait before refusing
+_local = threading.local()
+
+
+def _lock_path(data_dir: str) -> str:
+    return os.path.join(skills_root(data_dir), ".lock")
+
+
+def _held_by(fd: int) -> str:
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        return os.read(fd, 200).decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+
+
+@contextlib.contextmanager
+def writing(data_dir: str, subject: str):
+    """Hold the skills lock for this write. Re-entrant within a thread, so
+    create() -> _write() locks once; across threads and processes it is a
+    real exclusion."""
+    key = os.path.abspath(data_dir)
+    if os.path.basename(key) != "skills":      # a data dir, not a tree root
+        key = os.path.abspath(skills_root(data_dir))
+    held = getattr(_local, "held", None)
+    if held is None:
+        held = _local.held = {}
+    if key in held:                       # nested: the outer call owns it
+        held[key][1] += 1
+        try:
+            yield
+        finally:
+            held[key][1] -= 1
+        return
+    os.makedirs(key, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:                   # not POSIX: no lock to take
+        yield
+        return
+    fd = os.open(os.path.join(key, ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                busy = _held_by(fd)
+                os.close(fd)
+                raise CuratorError(
+                    409, f"{busy or 'another skill'} is being written right "
+                         "now; nothing was changed - try again in a moment")
+            time.sleep(0.02)
+    try:
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, subject.encode("utf-8")[:200])
+    except OSError:
+        pass
+    held[key] = [fd, 1]
+    try:
+        yield
+    finally:
+        held.pop(key, None)
+        try:
+            os.ftruncate(fd, 0)          # the next holder's name goes here
+        except OSError:
+            pass
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 def _meta_path(data_dir: str) -> str:
@@ -176,6 +263,16 @@ def record_use(data_dir: str, name: str) -> None:
     try:
         if not _NAME.match(name or ""):
             return
+        with writing(data_dir, f"the use count for {name}"):
+            _count_use(data_dir, name)
+    except OSError:
+        pass
+    except CuratorError:
+        pass                    # a busy tree is not worth failing a read over
+
+
+def _count_use(data_dir: str, name: str) -> None:
+    try:
         m = _meta(data_dir)
         e = m.setdefault(name, {})
         e["uses"] = int(e.get("uses", 0)) + 1
@@ -192,28 +289,31 @@ def is_disabled(data_dir: str, name: str) -> bool:
 def set_enabled(data_dir: str, name: str, enabled: bool) -> dict:
     """Turn an approved or bundled skill on or off. Off skills leave the
     worker catalog, skill_read and the context offers; nothing is deleted."""
-    s = get(data_dir, name)
-    if not s:
-        raise CuratorError(404, "no such skill")
-    if s["state"] == "draft":
-        raise CuratorError(400, "approve a draft before turning it on or off")
-    m = _meta(data_dir)
-    e = m.setdefault(name, {})
-    if enabled:
-        e.pop("disabled", None)
-    else:
-        e["disabled"] = True
-    if not e:
-        m.pop(name, None)
-    _meta_save(data_dir, m)
+    with writing(data_dir, f"the settings for {name}"):
+        s = get(data_dir, name)
+        if not s:
+            raise CuratorError(404, "no such skill")
+        if s["state"] == "draft":
+            raise CuratorError(400, "approve a draft before turning it on "
+                                    "or off")
+        m = _meta(data_dir)
+        e = m.setdefault(name, {})
+        if enabled:
+            e.pop("disabled", None)
+        else:
+            e["disabled"] = True
+        if not e:
+            m.pop(name, None)
+        _meta_save(data_dir, m)
     return {"name": name, "enabled": enabled}
 
 
 def _forget(data_dir: str, name: str) -> None:
     try:
-        m = _meta(data_dir)
-        if m.pop(name, None) is not None:
-            _meta_save(data_dir, m)
+        with writing(data_dir, f"the settings for {name}"):
+            m = _meta(data_dir)
+            if m.pop(name, None) is not None:
+                _meta_save(data_dir, m)
     except OSError:
         pass
 
@@ -235,6 +335,11 @@ def _write(path: str, name: str, desc: str, tags: str, source: str,
         extra += f"update_of: {update_of}\n"
     text = (f"---\nname: {name}\ndescription: {desc}\ntags: {tags}\n"
             f"source: {source}\n{extra}---\n{body}")
+    with writing(os.path.dirname(os.path.dirname(path)), f"the skill {name}"):
+        _write_now(path, text)
+
+
+def _write_now(path: str, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
@@ -312,13 +417,14 @@ def create(data_dir: str, name: str, description: str, body: str,
     desc = _clean_desc(description)
     _check(name, desc, body or "")
     ad = approved_dir(data_dir)
-    if _locate(data_dir, name) or name in _bundled_names():
-        raise CuratorError(409, "a skill with that name already exists")
-    if len(_names(ad)) >= MAX_LEARNED:
-        raise CuratorError(400, f"limit of {MAX_LEARNED} learned skills "
-                                "reached; delete one first")
-    _write(os.path.join(ad, name + ".md"), name, desc, "[learned]",
-           source if source in ("owner", "worker") else "owner", body)
+    with writing(data_dir, f"the skill {name}"):
+        if _locate(data_dir, name) or name in _bundled_names():
+            raise CuratorError(409, "a skill with that name already exists")
+        if len(_names(ad)) >= MAX_LEARNED:
+            raise CuratorError(400, f"limit of {MAX_LEARNED} learned skills "
+                                    "reached; delete one first")
+        _write(os.path.join(ad, name + ".md"), name, desc, "[learned]",
+               source if source in ("owner", "worker") else "owner", body)
     return {"name": name, "state": "approved"}
 
 
@@ -461,6 +567,11 @@ class CuratorError(Exception):
 
 
 def approve(data_dir: str, name: str) -> dict:
+    with writing(data_dir, f"the skill {name}"):
+        return _approve(data_dir, name)
+
+
+def _approve(data_dir: str, name: str) -> dict:
     s = _read(drafts_dir(data_dir), name)
     if not s:
         raise CuratorError(404, "no such draft")
@@ -504,6 +615,11 @@ def approve(data_dir: str, name: str) -> dict:
 def delete(data_dir: str, name: str) -> bool:
     if not _NAME.match(name or ""):
         return False
+    with writing(data_dir, f"the skill {name}"):
+        return _delete(data_dir, name)
+
+
+def _delete(data_dir: str, name: str) -> bool:
     gone = False
     for d in (drafts_dir(data_dir), approved_dir(data_dir)):
         p = os.path.join(d, name + ".md")
