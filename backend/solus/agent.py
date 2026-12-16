@@ -15400,6 +15400,24 @@ class Solus:
         line = " ".join(parts)
         return line if line.endswith("?") else line + "?"
 
+    @staticmethod
+    def _card_summary(command: str, limit: int) -> str:
+        """The app's and the pending list's copy of the command, made visible
+        and honest about its cut.
+
+        THE SAME LIE IN A SMALLER WINDOW (main 12-16): the chat card refuses a
+        command over APPROVAL_MAX rather than cutting it, but the app summary
+        was cut at 3900 and the pending list at 80 with no indication. He sees
+        a command and the command is longer than what he sees, so both now say
+        how much is not shown.
+        """
+        from .carddisplay import sanitize_command_for_display as _display
+        shown = _display(str(command or "")[:limit])
+        rest = len(command or "") - limit
+        if rest > 0:
+            return shown + f"\n\u27e8+{rest} characters not shown\u27e9"
+        return shown
+
     async def _ask_approval(self, task_id: int, command: str,
                             action_key: str, limit: int = 3900,
                             label: str = "Task", kind: str = "command",
@@ -15413,7 +15431,14 @@ class Solus:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
-        quoted = "\n".join("> " + ln for ln in command.split("\n"))
+        # THE CARD SHOWS THE BYTES THAT WILL RUN (main 12-16): invisible code
+        # points are escaped and padding runs collapse, so the card cannot
+        # render a command other than the one bash executes. Ported from
+        # Hermes' redact_approval_display.py; display only, the command that
+        # runs is untouched.
+        from .carddisplay import sanitize_command_for_display as _display
+        quoted = "\n".join("> " + ln
+                           for ln in _display(command).split("\n"))
         # a card that spends money or writes to something he owns has to name
         # the amount or the object, or it is not sent at all
         for need in needs:
@@ -15475,7 +15500,7 @@ class Solus:
                                    getattr(self.cfg, "data_dir", ""))
             except Exception:                # noqa: BLE001 - a label, not state
                 label = "Task"
-        card = {"id": f"ap-{task_id}", "summary": command[:limit],
+        card = {"id": f"ap-{task_id}", "summary": self._card_summary(command, limit),
                 "risk": (tier or "high"), "kind": kind, "label": label,
                 "choices": choices, "allow_permanent": bool(action_key),
                 "remember_why": (no_remember or ""),
@@ -15510,7 +15535,8 @@ class Solus:
             "expires": time.time() + max(1, int(getattr(
                 getattr(self, "cfg", None), "approval_ttl_minutes", 30)
                 or 30)) * 60,
-            "summary": command[:80], "label": label, "gate": gate_id,
+            "summary": self._card_summary(command, 80), "label": label,
+            "gate": gate_id,
             "remember_why": (no_remember or ""),
             "task": owner, "card": {**card, "text": text}}
         btns = [("\u2705 Approve", f"ap:{task_id}")]
@@ -19113,7 +19139,11 @@ class Solus:
         row = self._verify_row(task_id)
         if not row:
             return ""
-        cmd = str(row["name"] or "").strip()
+        # THE SAME DEFECT AS THE CARD (main 12-16): this line quotes the
+        # command that actually ran, so a rendering that disagrees with it is
+        # consent-adjacent in the same way the card was. Display only.
+        from .carddisplay import sanitize_command_for_display as _display
+        cmd = _display(str(row["name"] or "").strip())
         return (f"Checked: `{cmd}` passed." if row["ok"]
                 else f"Checked: `{cmd}` failed.")
 
