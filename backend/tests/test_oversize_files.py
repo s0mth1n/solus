@@ -56,6 +56,7 @@ def test_one_byte_over_the_cap_names_the_size_and_the_cap(tmp_path):
     try:
         deliver(app, path)
         lines = said(app)
+        parts = [p for p in docs(app) if ".part" in p]
     finally:
         srv.stop()
     assert lines, "he was told nothing"
@@ -64,7 +65,10 @@ def test_one_byte_over_the_cap_names_the_size_and_the_cap(tmp_path):
     # and this channel takes up to 50MB, so it cannot go as a single file")
     assert "just over the 50MB" in lines[0], lines[0]
     assert "big-build.apk" in lines[0], lines[0]
-    assert "50MB" in lines[0], lines[0]
+    # and the boundary is not just a sentence: the file still arrives, in the
+    # two parts a cap+1-byte file needs
+    assert len(parts) == 2, (parts, lines)
+    assert all(".part1of2" in p or ".part2of2" in p for p in parts), parts
 
 
 def test_a_file_over_the_cap_arrives_in_parts_that_fit(tmp_path):
