@@ -1,0 +1,126 @@
+# Building the Android app without Android Studio
+
+The app module is not in CI's build path, so a type error or a hidden-API call
+can sit on main unnoticed. `scripts/android-compile-check.sh` catches the first
+kind on every test run. This file is for the second kind, and for producing an
+APK: what to install, the exact commands, and the traps that cost an evening.
+
+Written 12-17 while building `app-debug.apk` (52.5 MB, `dev.solus.app` 0.2.0)
+on a plain Linux box with no Android Studio and no root.
+
+## What the build needs
+
+| Piece | Version used | Why |
+| --- | --- | --- |
+| JDK | 17 (Temurin 17.0.21.1) | AGP 8.7.3 refuses anything older |
+| Gradle | 8.11.1 | the repo has **no wrapper**; AGP 8.7.3 needs 8.9+ |
+| SDK platform | android-35 | `compileSdk = 35` |
+| Build-tools | 35.0.0 | `aapt2`, `d8`, `zipalign` |
+| Platform-tools | latest | `adb`, for installing |
+| Host Python | 3.11+ | Chaquopy runs its build-time pip with it; `fpdf2` requires 3.11 |
+
+## The commands
+
+Everything below assumes `TC=/some/writable/dir` and a few seconds of patience;
+the downloads are the cheap part on a fast box (the whole set is ~470 MB and
+came down in about four seconds here).
+
+```sh
+TC=$HOME/android-toolchain
+mkdir -p "$TC" && cd "$TC"
+
+# JDK 17
+curl -fsSL -o jdk17.tar.gz https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse
+mkdir -p jdk && tar xzf jdk17.tar.gz -C jdk --strip-components=1
+
+# Gradle (the repo has no wrapper)
+curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+unzip -q gradle.zip
+
+# SDK pieces, fetched directly: sdkmanager wants a JDK and a licence dance
+# this box does not need
+curl -fsSL -o platform-35.zip  https://dl.google.com/android/repository/platform-35_r02.zip
+curl -fsSL -o build-tools.zip  https://dl.google.com/android/repository/build-tools_r35_linux.zip
+curl -fsSL -o platform-tools.zip https://dl.google.com/android/repository/platform-tools-latest-linux.zip
+mkdir -p sdk/platforms sdk/build-tools sdk/licenses
+unzip -q platform-35.zip -d sdk/platforms          # -> sdk/platforms/android-35
+unzip -q build-tools.zip  -d sdk/build-tools       # -> sdk/build-tools/android-15  (see below)
+unzip -q platform-tools.zip -d sdk                 # -> sdk/platform-tools
+
+# TRAP 1: the build-tools archive unpacks as `android-15`, not `35.0.0`.
+# AGP looks for build-tools/<version>, so rename it or the build fails with
+# "Failed to find Build Tools revision 35.0.0".
+mv sdk/build-tools/android-15 sdk/build-tools/35.0.0
+
+# AGP checks the licence hashes even when the packages came from a zip
+printf '\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n' > sdk/licenses/android-sdk-license
+
+# A host interpreter for Chaquopy's pip (any 3.11+ will do)
+curl -fsSL -o py312.tar.gz "https://github.com/astral-sh/python-build-standalone/releases/download/20241206/cpython-3.12.8+20241206-x86_64-unknown-linux-gnu-install_only.tar.gz"
+tar xzf py312.tar.gz        # -> ./python/bin/python3
+```
+
+Then, in `android/`:
+
+```sh
+export JAVA_HOME=$TC/jdk
+export ANDROID_HOME=$TC/sdk ANDROID_SDK_ROOT=$TC/sdk
+export GRADLE_USER_HOME=$HOME/gradle-home          # keep caches off any quota'd volume
+export PATH=$TC/jdk/bin:$TC/gradle-8.11.1/bin:$PATH
+export SOLUS_BUILD_PYTHON=$TC/python/bin/python3   # see trap 2
+printf 'sdk.dir=%s\n' "$TC/sdk" > local.properties
+
+gradle :app:assembleDebug --console=plain
+ls app/build/outputs/apk/debug/app-debug.apk
+```
+
+Verify what came out before installing anything:
+
+```sh
+$TC/sdk/build-tools/35.0.0/aapt2 dump badging app/build/outputs/apk/debug/app-debug.apk | head -4
+$TC/sdk/build-tools/35.0.0/aapt2 dump xmltree --file AndroidManifest.xml \
+    app/build/outputs/apk/debug/app-debug.apk | grep -iE "ProjectionService|AlarmReceiver"
+```
+
+## The traps
+
+**Trap 1, the archive name.** `build-tools_r35_linux.zip` unpacks to
+`android-15`. Rename it to `35.0.0` or AGP cannot find the revision.
+
+**Trap 2, the host Python.** Chaquopy installs the app's Python requirements
+with an interpreter on the host, and the default is whatever `python3` is on
+PATH. `fpdf2` needs 3.11+, so a 3.10 host fails deep inside pip with
+`ERROR: Package 'fpdf2' requires a different Python: 3.10.12 not in '>=3.11'`,
+which never says where that interpreter came from. `SOLUS_BUILD_PYTHON` names
+it; the build checks the path is executable and 3.11+, and fails at
+configuration time with the reason if it is not. The interpreter is chosen once
+and cached in the generated venv, so a wrong one has to be fixed by the setting
+and not by changing PATH or deleting caches.
+
+**Trap 3, the hidden-API jar.** `scripts/android-compile-check.sh` compiles
+against Robolectric's `android-all`, which **includes hidden APIs**. A file can
+compile there and fail the real SDK build - `MotionEvent.setDisplayId` and
+`InputManager.injectInputEvent` did exactly that on 12-17. When the check
+passes and the real build fails, the real build is right. Never add a hidden
+call just because the check is green.
+
+**Trap 4, quota'd volumes and short command timeouts.** A first build wants
+~1.5 GB between the toolchain, the Gradle cache and `app/build`. On a box whose
+writable volume has a 1 GB budget, every step slows to the point of hitting a
+120-second command cap - unpacking the 64 MB platform alone took over two
+minutes there. Put the toolchain and `GRADLE_USER_HOME` on ordinary local disk,
+keep only the repo on the quota'd volume, and expect the first build to need
+more than one command's worth of time: Gradle resumes from its cache, so
+re-running the same command continues rather than restarts. The one exception
+is a killed daemon, which fails that invocation outright; re-run it.
+
+**Trap 5, no wrapper.** `./gradlew` does not exist here. Use the `gradle` from
+the toolchain, at 8.9 or newer.
+
+## What this proves, and what it does not
+
+A successful `assembleDebug` proves the app module compiles against the real
+SDK, that resources and the manifest merge, and that Chaquopy's Python
+packages install. It does not prove anything about runtime behaviour: the
+projection consent flow, the VirtualDisplay, the frame encoding and the alarm
+all need a device.
