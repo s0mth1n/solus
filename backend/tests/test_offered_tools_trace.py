@@ -50,8 +50,8 @@ def test_the_trace_names_the_tools_the_model_was_given(tmp_path):
     turn = turns[0]
     assert "set_reminder" in (turn.get("offered") or []), turn.get("offered")
     names = turn.get("offered") or []
-    assert turn.get("offered_n") == 32, turn.get("offered_n")
-    assert len(names) == 32, (len(names), turn["offered_n"])
+    assert turn.get("offered_n") == 30, turn.get("offered_n")
+    assert len(names) == 30, (len(names), turn["offered_n"])
     # the front-only rule still holds on the same line, so one log line
     # answers both questions: what was offered, and whether the turn could
     # hand its ask away

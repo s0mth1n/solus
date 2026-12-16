@@ -20,12 +20,16 @@ def _names():
     return {t["function"]["name"] for t in tools.FRONT_TOOLS}
 
 
-def test_pin_and_review_are_tools_the_model_can_call():
+def test_pin_is_a_tool_and_review_is_a_command():
     names = _names()
     assert "memory_pin" in names, \
         "no tool pins a fact, so 'keep that one' has nothing to call"
-    assert "memory_list" in names, \
-        "no tool lists memory, so 'what do you remember' has nothing to call"
+    # review costs no schema bytes: /memory answers it, and the same renderer
+    # backs the memory_list tool for a turn that switches the group on
+    from solus import tools as _t
+    assert hasattr(_t, "memory_view")
+    from solus.agent import Solus
+    assert any(c[0] == "/memory" for c in Solus.COMMANDS)
 
 
 def test_a_fact_pinned_from_chat_is_kept_in_every_prompt(tmp_path):
@@ -37,7 +41,7 @@ def test_a_fact_pinned_from_chat_is_kept_in_every_prompt(tmp_path):
         ctx = tools.ToolContext(app.cfg, app.store)
         app.store.remember(kind="fact", text="mom's flight lands 6pm sunday",
                            source="owner", trust="owner")
-        listed = tools._IMPLS["memory_list"]({"query": "flight"}, ctx, app)
+        listed = tools.memory_view(app.store, "flight")
         assert "flight" in str(listed)
         out = tools._IMPLS["memory_pin"]({"query": "flight"}, ctx, app)
         assert "kept for good" in str(out).lower(), out
@@ -78,7 +82,7 @@ def test_the_review_lists_pinned_first_and_says_which_are_kept(tmp_path):
         app.store.remember(kind="fact", text="mom's flight lands 6pm sunday",
                            source="owner", trust="owner")
         tools._IMPLS["memory_pin"]({"query": "flight"}, ctx, app)
-        out = tools._IMPLS["memory_list"]({}, ctx, app)
+        out = tools.memory_view(app.store)
         lines = [ln for ln in out.splitlines() if ln.startswith("- [")]
         assert lines, out
         # kept first, and the line says so
@@ -104,7 +108,7 @@ def test_a_pinned_fact_goes_when_he_says_forget(tmp_path):
         ctx.owner_ask = "forget the spare key thing"
         tools._IMPLS["forget"]({"query": "spare key"}, ctx, app)
         assert not any("spare key" in k for k in app.store.pinned_facts())
-        assert "spare key" not in tools._IMPLS["memory_list"]({}, ctx, app)
+        assert "spare key" not in tools.memory_view(app.store)
         # and a later passive write of the same words stays blocked
         app.store.remember(kind="fact", text="the spare key is with Ravi",
                            source="dream", trust="agent")
@@ -136,8 +140,7 @@ def test_a_pin_survives_a_forget_the_owner_never_asked_for(tmp_path):
         tools._IMPLS["forget"]({"query": "spare key"}, ctx, app)
         assert any("spare key" in k for k in app.store.pinned_facts())
         # the reply says it is kept, so he can say the word
-        listed = tools._IMPLS["memory_list"]({}, ctx, app)
-        assert "kept for good" in listed
+        assert "kept for good" in tools.memory_view(app.store)
     finally:
         srv.stop()
 
@@ -175,8 +178,7 @@ def test_a_pin_goes_when_he_says_it_on_a_real_front_turn(tmp_path):
         asyncio.run(app._front_loop_raw("forget the spare key thing", False))
         assert not any("spare key" in k for k in app.store.pinned_facts()), \
             "his own words on a front turn did not release the pin"
-        listed = tools._IMPLS["memory_list"]({}, ctx, app)
-        assert "spare key" not in listed
+        assert "spare key" not in tools.memory_view(app.store)
     finally:
         srv.stop()
 
@@ -198,5 +200,25 @@ def test_pinned_false_as_a_string_releases_instead_of_pinning(tmp_path):
                                    ctx, app)
         assert not any("coffee" in k for k in app.store.pinned_facts()), \
             'pinned="false" pinned it instead of releasing it'
+    finally:
+        srv.stop()
+
+def test_the_memory_command_answers_in_chat(tmp_path):
+    """/memory is how review reaches him: no schema bytes, answered in the
+    same breath as the question."""
+    import asyncio
+    from tests.test_core import make_app
+    from tests.test_file_delivery import _capture_text
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+                                   "memory": [{"content": "NOTHING"}] * 2,
+                                   "quick": [{"content": "ok"}] * 2})
+    try:
+        app.store.remember(kind="fact", text="mom's flight lands 6pm sunday",
+                           source="owner", trust="owner")
+        said = _capture_text(app)
+        asyncio.run(app._command("/memory", {"message_id": 1}))
+        assert said, "no answer"
+        assert "flight" in said[0], said
+        assert any(name == "/memory" for name, *_ in app.COMMANDS)
     finally:
         srv.stop()

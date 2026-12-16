@@ -135,6 +135,179 @@ def _read_args_outside(c: str, data_dir: str) -> bool:
     return False
 
 
+_ROOT_DIRS = _ROOTS | {"/var", "/sbin", "/lib", "/lib64", "/opt", "/srv",
+                       "/boot", "/mnt", "/media", "/proc", "/sys", "/tmp/.."}
+_WRITE_CALL = re.compile(r"open\([^)]*['\"][wa]|writeFile|write_text|"
+                         r"unlink|rmtree|remove\(|rename\(|os\.replace|"
+                         r"shutil\.", re.IGNORECASE)
+_DEV_OK = {"/dev/null", "/dev/zero", "/dev/stdout", "/dev/stderr",
+           "/dev/tty", "/dev/random", "/dev/urandom", "/dev/fd/1",
+           "/dev/fd/2"}
+
+
+def _effective_cwd(cmd: str, data_dir: str) -> str:
+    """The directory the command's own cd/pushd leaves it in.
+
+    A relative target was resolved against the data dir whatever the command
+    did first, so `cd / && rm -rf *` read as clearing his own folder (row 48).
+    """
+    cur = os.path.abspath(data_dir)
+    for toks, _sep in _segments(cmd):
+        head = _after_launchers(toks)
+        if not head:
+            continue
+        if _verb_name(head[0]) not in ("cd", "pushd"):
+            continue
+        arg = str(head[1]).strip("'\"") if len(head) > 1 else "~"
+        if arg in ("-", ""):
+            continue
+        if arg.startswith(("~", "$")):
+            cur = os.path.abspath(os.path.expanduser(arg))
+        elif os.path.isabs(arg):
+            cur = os.path.abspath(arg)
+        else:
+            cur = os.path.abspath(os.path.join(cur, arg))
+    return cur
+
+
+def _relative_wipe(cmd: str, data_dir: str) -> str:
+    """A recursive delete with a relative target, judged from where the
+    command's own cd leaves it: "" when there is none, BLOCK when it lands on
+    a root-like directory, HIGH when it lands outside his folder.
+
+    `cd / && rm -rf *` is a wipe of the root and scored MEDIUM, because the
+    relative `*` was resolved against his folder and looked like scratch
+    (row 48). An absolute target is the token rule's job, not this one's.
+    """
+    import posixpath
+    cwd = ""
+    for toks, _sep in _segments(cmd):
+        head = _after_launchers(toks)
+        if not head:
+            continue
+        verb = _verb_name(head[0])
+        if verb in ("cd", "pushd"):
+            cwd = str(head[1]).strip("'\"") if len(head) > 1 else "~"
+            continue
+        if verb != "rm" or not cwd:
+            continue
+        flags = [a for a in head[1:] if a.startswith("-")]
+        rec = any(a == "--recursive" or (not a.startswith("--")
+                  and re.search(r"[rR]", a)) for a in flags)
+        targets = [a.strip("'\"") for a in head[1:] if not a.startswith("-")]
+        if not rec or not targets:
+            continue
+        if any(t.startswith(("/", "~")) or t in ("$HOME", "${HOME}")
+               for t in targets):
+            continue
+        # RESOLVED, NOT MATCHED AGAINST A LIST OF PREFIXES (row 48). A list
+        # of root-like names blocked `cd /home` and let `cd ..`, `cd ../..`,
+        # `cd ./..` and `cd /tmp` through, so one `cd ..` and a wipe of
+        # everything beside his folder ran with no card. The target is
+        # resolved - absolute, relative, a `..` chain, ~ - and the question
+        # is whether it is inside his folder, whatever it is called.
+        if cwd in ("~", "$HOME", "${HOME}"):
+            return BLOCK
+        full = os.path.abspath(os.path.expanduser(cwd)) \
+            if os.path.isabs(os.path.expanduser(cwd)) \
+            else os.path.abspath(os.path.join(os.path.abspath(data_dir), cwd))
+        _root = os.path.abspath(data_dir)
+        if full == _root or full.startswith(_root + os.sep):
+            continue          # inside his folder: the scratch rule applies
+        if posixpath.normpath(full) in _ROOT_DIRS:
+            return BLOCK
+        return HIGH           # anywhere else outside it, /tmp included
+    return ""
+
+
+def _outside_path(tok: str, base: str, data_dir: str) -> bool:
+    """True when this argument names a path outside his folder and /tmp."""
+    t = str(tok or "").strip("'\"")
+    if not t or t.startswith(("-", "&")) or t in _DEV_OK:
+        return False
+    if not ("/" in t or t.startswith(("~", "$"))):
+        return False
+    if t.startswith(("~", "$")):
+        full = os.path.abspath(os.path.expanduser(t))
+    elif os.path.isabs(t):
+        full = os.path.abspath(t)
+    else:
+        full = os.path.abspath(os.path.join(base, t))
+    return not _scratch(full, data_dir)
+
+
+def _writes_outside(cmd: str, data_dir: str) -> bool:
+    """Does this command write somewhere other than his folder and /tmp?
+
+    A read outside is already MEDIUM; a write outside is the shape that costs
+    him something he cannot get back - his shell rc, authorized_keys,
+    /etc/passwd - and every one of them scored MEDIUM, which runs with no
+    card in smart mode (row 48).
+    """
+    base = _effective_cwd(cmd, data_dir)
+    for m in re.finditer(r"(?<![0-9&<>])>>?\s*([^\s;&|]+)", cmd):
+        if _outside_path(m.group(1), base, data_dir):
+            return True
+    for toks, _sep in _segments(cmd):
+        head = _after_launchers(toks)
+        if not head:
+            continue
+        verb, args = _verb_name(head[0]), head[1:]
+        plain = [a for a in args if not a.startswith("-")]
+        dest: list = []
+        if verb == "tee" or verb in ("truncate", "shred"):
+            dest = plain
+        elif verb in ("cp", "install", "ln", "rsync"):
+            dest = plain[-1:] if len(plain) > 1 else []
+        elif verb == "mv":
+            # a move takes the source out of place, so both ends count
+            dest = plain[-1:] + plain[:1] if len(plain) > 1 else []
+        elif verb == "sed" and any(a.startswith("-i") or a == "--in-place"
+                                   for a in args):
+            dest = plain[1:]
+        elif verb == "dd":
+            dest = [a.split("=", 1)[1] for a in args if a.startswith("of=")]
+        elif verb == "curl":
+            dest = [args[i + 1] for i, a in enumerate(args[:-1])
+                    if a in ("-o", "--output")]
+        elif verb == "wget":
+            dest = [args[i + 1] for i, a in enumerate(args[:-1])
+                    if a in ("-O", "--output-document")]
+        elif verb in ("python", "python3", "node", "perl", "ruby", "php") \
+                and any(a in ("-c", "-e") for a in args):
+            # a write spelled inside an inline script is still a write to
+            # that path: python3 -c "open('/etc/passwd','w')" scored MEDIUM
+            code = " ".join(args)
+            if _WRITE_CALL.search(code):
+                dest = [x for x in _paths_in(code)
+                        if _outside_path(x, base, data_dir)]
+        for d in dest:
+            if _outside_path(d, base, data_dir):
+                return True
+    return False
+
+
+def _kills_every_process(cmd: str) -> bool:
+    """kill of pid 1, or of -1 (every process it can signal)."""
+    for toks, _sep in _segments(cmd):
+        head = _after_launchers(toks)
+        if not head or _verb_name(head[0]) != "kill":
+            continue
+        args = list(head[1:])
+        # the first signal-ish token is the signal, the rest are targets
+        if args and (args[0].startswith("-") and not re.fullmatch(r"-\d{2,}",
+                                                                 args[0])
+                     or args[0] == "-s"):
+            args = args[1:]
+            if args and args[0] in ("-s",):
+                args = args[1:]
+        targets = [a for a in args if not a.startswith("-")] + \
+                  [a for a in args if a == "-1"]
+        if any(t in ("1", "-1") for t in targets):
+            return True
+    return False
+
+
 _INTERP = {"sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3",
            "python2", "node", "perl", "ruby", "php", "lua", "deno", "bun",
            "pwsh", "powershell"}
@@ -579,7 +752,9 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
         if verb in _INTERP and any(a.startswith("<(") for a in args):
             return HIGH
         # bash -c "..." : judge the inner script too
-        if verb in _INTERP and "-c" in args:
+        if verb in _INTERP or verb in ("su", "runuser"):
+            pass
+        if (verb in _INTERP or verb in ("su", "runuser")) and "-c" in args:
             i = args.index("-c")
             if i + 1 < len(args):
                 # WHAT THE INTERPRETER IS HANDED IS THE COMMAND (row 48). A
@@ -775,6 +950,16 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
     _deep_norm = deep_tier(c_norm) if c_norm != c else ""
     if BLOCK in (_deep, _deep_norm):
         return BLOCK
+    # A RELATIVE WIPE AND A WRITE OUTSIDE HIS SPACE (row 48). Both scored
+    # MEDIUM, which runs with no card in smart mode: the wipe because a
+    # relative target was resolved as if it were in his folder, the write
+    # because only READS outside were ever considered.
+    _rw = _relative_wipe(c, data_dir)
+    if _rw == BLOCK:
+        return BLOCK
+    if _rw == HIGH or _writes_outside(c, data_dir) \
+            or _kills_every_process(c):
+        return HIGH
     if any(p.search(c) for p in high_patterns):
         if re.search(r"\brm\s+-", c) and _rm_in_scratch(c, data_dir) \
                 and not any(p.search(c) for p in high_patterns

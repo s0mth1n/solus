@@ -137,8 +137,8 @@ def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
     named test has to go red. A test that stays green with its own subject
     broken is not evidence, and the audit has to say so."""
     line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
-            '<!--claim: row_3 | code=solus/llm.py::def chat | '
-            'test=tests/test_risk.py --> |')
+            '<!--claim: row_3 | code=solus/llm.py::def _turn_digest(turn: '
+            'list) -> str: | test=tests/test_risk.py --> |')
     got = A.prove_row(A.markers_of(line), {})
     assert got["result"] == "vacuous", got
     assert "test_risk.py" in got["detail"]
@@ -149,8 +149,8 @@ def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
 @pytest.mark.timeout(300)
 def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
     line = ('| 48 | x | y | peers | Unknown | Tie | 2 useful. | n | D '
-            '<!--claim: row_48 | code=solus/risk.py::_INTERP | '
-            'test=tests/test_risk.py --> |')
+            '<!--claim: row_48 | code=solus/risk.py::def cannot_see(cmd: '
+            'str, depth: int = 0) -> str: | test=tests/test_risk.py --> |')
     got = A.prove_row(A.markers_of(line), {})
     assert got["result"] == "proven", got
     assert "test_risk.py" in got["detail"]
@@ -751,3 +751,42 @@ def test_every_matrix_row_has_nine_cells():
         if n != 9:
             bad.append((m.group(1), n))
     assert not bad, f"matrix rows that are not nine cells: {bad}"
+
+
+def test_a_marker_literal_may_contain_an_arrow():
+    """A marker can name a Python signature, so its literal can contain `->`.
+
+    The claim body used to stop at the first `>`, so such a marker parsed as
+    no marker at all and the row came back as "no code= marker: the row names
+    no mechanism to find" - a parser limit reported as a bad row. No marker
+    may be silently dropped by a character class (gate 3, 12-17).
+    """
+    line = ("| 1 | f | x | y | z | Tie | 1 minor. | n | "
+            "<!--claim: row_1 \\| code=solus/agent.py::def f(self) -> str: "
+            "\\| test=tests/test_x.py --> |")
+    got = A.markers_of(line)
+    assert got, "a marker with an arrow in its literal parsed as no marker"
+    assert got[0]["code"] == ["solus/agent.py::def f(self) -> str:"], got
+    assert got[0]["test"] == ["tests/test_x.py"], got
+
+
+def test_the_per_row_view_prints_the_line_the_proof_broke():
+    """`broken` is what makes a proof followable: the line the mutation hit.
+
+    A field nothing reads is worse than no field, because it looks
+    implemented (gate 3, 12-17).
+    """
+    import row_evidence as R
+    rec = {"row": "1", "feature": "f", "mechanism": "m",
+           "code": [("solus/agent.py", "def f(self) -> str:", ["at line 9"])],
+           "tests": ["tests/test_x.py"],
+           "proof": {"result": "proven", "detail": "broke it",
+                     "broken": ["solus/agent.py:9: async def f(self) -> str:"]}}
+    out = []
+    import io
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        R.show(rec)
+    out = buf.getvalue()
+    assert "broke solus/agent.py:9" in out, out

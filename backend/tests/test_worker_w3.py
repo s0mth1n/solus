@@ -153,6 +153,19 @@ def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
     touched: filter_tools drops a group's tools entirely and a model cannot
     ask for a group whose tools it has never seen, which is what broke "tell
     Priya X" on 12-16.
+
+    Re-stated 12-17 after the memory surface put it over: memory_list (372B)
+    and memory_pin (337B) arrived, plus 115B of drift in other tools' text,
+    and the tree measured 12848 - 348 over. The placement was fixed rather
+    than the line: memory_list left the schema and review is now /memory, a
+    command that costs no bytes and answers in the same breath as the
+    question; fact_history (596B) moved to FRONT_ADMIN, where a front turn
+    almost never needs it and use_toolsets reaches it; memory_pin stays,
+    because pinning is the action and it has to work in one step. Measured
+    after: 11876 bytes, 31 tools, 624 bytes under the line - the allowance is
+    deliberate headroom for ordinary edits to existing tool text again, not a
+    remainder fitted to the code. If someone needs more than that, the
+    argument is about the 3000-token budget, not about the tree.
     """
     import json
     v = _front_schema()

@@ -142,3 +142,42 @@ def test_a_task_report_at_one_in_the_morning_is_held_then_batched_at_seven(
     assert "the shopping list is written" in said[0]
     assert app.store.held_all() == []             # and nothing left behind
     srv.stop()
+
+
+def test_a_task_result_is_held_inside_the_window_and_goes_outside_it(
+        tmp_path, monkeypatch):
+    """The hold reaches the real delivery path, and only inside the window.
+
+    `_deliver` sends a task result through `_autonomous_say`, which consults
+    the window. Nine tests elsewhere pin the window off so their result is not
+    held, and a pinned test cannot say whether the hold works: this one is the
+    test that keeps it pinned on. Both halves are asserted - held at 03:00
+    (the trace event, nothing sent, a row left in the store for the morning)
+    and sent at 14:00 - and the hour comes from the same seam the product
+    reads, not from the clock on the box.
+    """
+    app, srv = _app(tmp_path, monkeypatch, hour=3)
+    app.cfg.quiet_start, app.cfg.quiet_end = 23, 7
+    traces = []
+    real_trace = app.trace
+    app.trace = lambda ev, **kw: (traces.append(ev), real_trace(ev, **kw))[1]
+
+    tid = app.store.task_create("Notes PDF", "Make a PDF of the notes")
+    _run(app._deliver({"task_id": tid, "ok": True,
+                       "text": "The PDF is done: three tiers, and the note "
+                               "about the annual minimum.", "files": []}))
+    assert "quiet_held" in traces            # held by name, not just silently
+    assert _texts(app) == []                 # and nothing reached him at 03:00
+    assert [h["kind"] for h in app.store.held_all()] == ["task"]
+
+    _set_hour(app, monkeypatch, 14)
+    traces.clear()
+    tid2 = app.store.task_create("Notes PDF 2", "Make another PDF")
+    _run(app._deliver({"task_id": tid2, "ok": True,
+                       "text": "The second PDF is done: the same three tiers.",
+                       "files": []}))
+    said = _texts(app)
+    assert len(said) == 1, said
+    assert "The second PDF is done" in said[0]
+    assert "quiet_held" not in traces        # the window did not touch it
+    srv.stop()

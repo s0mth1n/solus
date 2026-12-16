@@ -2834,7 +2834,9 @@ class Solus:
         ("/update", "/update [now|apply]",
          "What is installed, and update it", False),
         ("/usage", "/usage", "Today's calls and tokens against the cap", False),
-        ("/memory", "/memory", "What the agent remembers", False),
+        ("/memory", "/memory [words]",
+         "What I remember about you, with ids and what is kept for good",
+         False),
         ("/compress", "/compress", "Compress this chat's history now", True),
         ("/goal", "/goal [text] | /goal stop <id>", "Standing goals",
          True),
@@ -17745,9 +17747,14 @@ class Solus:
             await self._say(f"Schedule {sid} cancelled.")
             return True
         if cmd == "/memory":
-            mem = self.store.memory_dump(20)
-            await self._say("What I hold:\n" + "\n".join(mem)
-                               if mem else "Memory is empty.")
+            # THE REVIEW SURFACE (main 12-17): it was a bare dump with no ids
+            # and no idea which facts are kept, so nothing it showed could be
+            # acted on. The same renderer the memory_list tool uses gives him
+            # the id, the words it is stored as and whether it is kept, and a
+            # query narrows it - at no schema cost on every front call.
+            from .tools import memory_view as _memory_view
+            await self._say(_memory_view(self.store,
+                                         text[len("/memory"):].strip()))
             return True
         if cmd == "/watches":
             rows = self.store.watch_list()
@@ -24035,6 +24042,7 @@ class Solus:
             self.trace("light_turn_needs_tools", added=sorted(_added_only)[:6],
                        sched=_sched_turn, words=_tool_words)
         light_retried = False
+        claim_retried = False
         for _ in range(steps):
             try:
                 # a light turn's text is BUFFERED, not streamed: it may be
@@ -24148,19 +24156,32 @@ class Solus:
                 msgs.append({"role": "user", "content": _CUT_NOTE})
                 continue
             if not msg["tool_calls"]:
-                # THE BACKSTOP (12-17): a light turn cannot call a tool, so
-                # an answer from one that says the thing was done is a lie -
-                # and it is the whole class, not the phrasings the predicate
-                # above can see ("forget what I said about the car" names a
-                # base front tool and adds nothing). One re-run on the normal
-                # model, never a loop, and the light text was never streamed,
-                # so nothing is doubled.
-                if light and not light_retried \
+                # THE BACKSTOP (12-17): an answer that says the thing was
+                # done with no tool call behind it is a lie - and it is the
+                # whole class, not the phrasings the predicate above can see
+                # ("forget what I said about the car" names a base front
+                # tool and adds nothing). A light turn cannot call a tool at
+                # all, so its claim is unbacked by definition; a normal turn
+                # that has not called one yet is the same lie with the tools
+                # in hand, which is how his chat learned to answer a
+                # reminder ask by writing the sentence instead of calling
+                # set_reminder. One re-run with the tools in front of it,
+                # never a loop, and nothing was streamed, so nothing is
+                # doubled.
+                if not claim_retried \
+                        and not any(m.get("tool_calls") for m in msgs
+                                    if m.get("role") == "assistant") \
                         and _light_claim(msg.get("content") or ""):
+                    was_light = light
                     light = False
                     light_retried = True
-                    self.trace("light_turn_claim_retry",
+                    claim_retried = True
+                    self.trace("light_turn_claim_retry" if was_light
+                               else "claim_without_call_retry",
                                claim=(msg.get("content") or "")[:80])
+                    msgs.append({"role": "assistant",
+                                 "content": msg["content"]})
+                    msgs.append({"role": "user", "content": _NO_CALL_NOTE})
                     continue
                 if not (msg["content"] or "").strip() \
                         and not getattr(self, "_delegated_this_turn", False) \
@@ -29193,6 +29214,17 @@ def _recurrence_from_turn(turn: str):
     _bare = r"(?:[01]?\d|2[0-3])(?::[0-5]\d)?"
     clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", rest) \
         or re.search(rf"\b({_bare})\s*(am|pm)\b", rest)
+    if not clock:
+        # THE CLOCK BEFORE THE CADENCE (his own phrasing, 12-17): "remind me
+        # to check the box at 12:30 every day" puts the time first, so
+        # reading only what follows "every day" found nothing, the reader
+        # returned None, and set_reminder - with no cadence and no "when" -
+        # refused the call. The rule that follows the cadence word applies
+        # in front of it too: "at" is required for a bare hour, the hour is
+        # bounded, and am/pm stands on its own.
+        head = t[:m.start()]
+        clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", head) \
+            or re.search(rf"\b({_bare})\s*(am|pm)\b", head)
     if not clock:
         return None
     word = " ".join(m.group(1).split())
@@ -34951,6 +34983,8 @@ _LEAD = re.compile(
     r"\s*[:,.\-!]\s*", re.I)
 
 
+_NO_CALL_NOTE = ("You answered without calling any tool. If this ask needs "
+                 "one, call it now: do not describe the outcome instead.")
 _CUT_NOTE = ("Your last reply was cut off by the length limit. Give the "
              "complete answer again, shorter.")
 
