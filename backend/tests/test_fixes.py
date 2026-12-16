@@ -17307,13 +17307,20 @@ def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_p
     news = ["critique the new pricing page for me",
             "make me a fresh critique of the launch doc"]
 
-    for text in edits + news:
+    for n, text in enumerate(edits + news, start=1):
         app, srv = make_app(tmp_path, [{"content": "ok"}])
+        # THE FILE IS REAL AND THE MESSAGE ID IS HIS OWN (12-17). This used to
+        # point at /tmp/critique.pdf, which is not on disk, so the app said so
+        # and the route never ran; and it reused message_id 9 for every ask, so
+        # from the second one on the turn was skipped as a replay and nothing
+        # at all was sent. Both were the test's faults, not the product's.
+        delivered = tmp_path / "critique.pdf"
+        delivered.write_bytes(b"%PDF-1.4\nThe critique of the launch doc.\n")
         tid = app.store.task_create("Critique of the launch doc",
                                     "critique the launch document",
                                     origin_msg=1)
         app.store.task_finish(tid, "done", "The critique is in critique.pdf",
-                              ["/tmp/critique.pdf"])
+                              [str(delivered)])
         calls = []
 
         async def fake_delegate(title, brief, origin=None, **kw):
@@ -17321,23 +17328,22 @@ def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_p
             return tid + 1
 
         app.delegate = fake_delegate
-        run(app.handle({"text": text, "message_id": 9}))
+        run(app.handle({"text": text, "message_id": 100 + n}))
         srv.stop()
         sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
         if text in edits:
             assert calls, f"not routed: {text!r} replied {sent!r}"
             _title, brief = calls[0]
-            # D3: the brief seeds the file at ITS OWN NAME and carries the
-            # target in a Replaces line, so delivery can put the result back
-            # where he keeps it (main 12-12).
+            # the brief seeds the file at ITS OWN NAME and carries the target
+            # in a Replaces line, so the edit lands on the artefact he already
+            # has and the rest of it is left alone rather than rebuilt
             assert "critique.pdf" in brief, brief
-            assert "Replaces: /tmp/critique.pdf" in brief, brief
+            assert f"Replaces: {delivered}" in brief, brief
             assert "-revised" not in brief, brief
             assert text in brief, brief
             assert "in place" in brief and "Do not rebuild" in brief, brief
-            # D3: the reply names the file and says it keeps its name - it
-            # no longer promises the original is left alone, because the
-            # owner's file is the one being changed (main 12-12).
+            assert "Everything else in it stays as it is" in brief, brief
+            # and the reply names the file he already has, at the same name
             assert sent.strip().startswith("Changing critique.pdf"), sent
             assert "keeps the same name" in sent, sent
             assert "original stays as it is" not in sent, sent
@@ -17346,7 +17352,7 @@ def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_p
             # a new ask may still become a task - that is right - but never
             # as an edit of the old file
             assert not [c for c in calls
-                        if "/tmp/critique.pdf" in c[1]
+                        if f"Replaces: {delivered}" in c[1]
                         or "in place" in c[1]], \
                 f"a new ask was routed as an edit: {text!r} {calls}"
 
