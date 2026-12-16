@@ -316,6 +316,11 @@ def test_approval_refused_when_text_too_long():
     from solus.agent import Solus
     a = object.__new__(Solus)
     a.trace = lambda *a_, **k: None
+    # _ask_approval looks for a card for this command before it refuses a
+    # command too long to show (034e793f), so a partial object needs the
+    # registry the real __init__ makes (agent.py:1106). Its sibling test
+    # below already sets it; this one and the denial test were missed.
+    a.pending_approvals = {}
     import pytest
     from solus.agent import ApprovalTooLong
     with pytest.raises(ApprovalTooLong):
@@ -480,6 +485,9 @@ def test_too_long_command_is_not_a_denial(tmp_path):
     a = object.__new__(Solus)
     a.trace = lambda *a_, **k: None
     a._denials = {}
+    # the card lookup _ask_approval now does first needs the registry the
+    # real __init__ makes (agent.py:1106); a partial object does not have it
+    a.pending_approvals = {}
     a.store = SimpleNamespace(rule_allows=lambda k: False,
                               task_finish=lambda *x, **y: (_ for _ in ()
                                                            ).throw(
