@@ -36,6 +36,8 @@ RULES = [
     ("memory", "2000 facts and 4 MB of text; the oldest are compacted into "
                "a monthly digest row, not dropped"),
     ("out", "files older than 14 days, and 200 MB in total"),
+    ("inbox", "files he sent older than 30 days, and 500 MB in total"),
+    ("split", "parts of a split delivery older than 7 days, and 200 MB"),
     ("log", "4 MB per file, 3 files kept (the deployed box also has the "
             "logrotate rule)"),
 ]
@@ -52,6 +54,10 @@ MAX_MEMORY_ROWS = 2000
 MAX_MEMORY_BYTES = 4 * 1024 * 1024
 OUT_MAX_MB = 200
 OUT_MAX_AGE_D = 14
+INBOX_MAX_MB = 500
+INBOX_MAX_AGE_D = 30
+SPLIT_MAX_MB = 200
+SPLIT_MAX_AGE_D = 7
 LOG_MAX_BYTES = 4 * 1024 * 1024
 LOG_KEEP = 3
 
@@ -222,7 +228,8 @@ def enforce(store, data_dir: str, now: float | None = None,
     for name, fn in (("messages", _messages), ("audit", _audit),
                      ("usage", _usage), ("schedule_runs", _runs),
                      ("app_outbox", _outbox), ("memory", _memory),
-                     ("out", _out), ("log", _log)):
+                     ("out", _out), ("inbox", _inbox), ("split", _split),
+                     ("log", _log)):
         if not has_table(store, name):
             continue
         try:
@@ -259,6 +266,12 @@ def _measure_one(store, data_dir: str, name: str):
     if name == "out":
         d = os.path.join(data_dir, "out")
         return f"{len(os.listdir(d)) if os.path.isdir(d) else 0} files"
+    if name == "inbox":
+        d = os.path.join(data_dir, "inbox")
+        return f"{len(os.listdir(d)) if os.path.isdir(d) else 0} files"
+    if name == "split":
+        d = os.path.join(data_dir, "out", "split")
+        return f"{len(os.listdir(d)) if os.path.isdir(d) else 0} parts"
     if name == "log":
         return f"{_size(os.path.join(data_dir, 'log.jsonl')) // 1024} KB"
     return _rows(store, name)
@@ -482,6 +495,117 @@ def _out(store, data_dir, now, dry) -> dict:
     if not dry:
         _rolled(store, "out", rolled)
     return rolled
+
+
+def _note_cleaned(store, names: list, now: float) -> None:
+    """Record what a sweep removed, by name, so a later question about a file
+    gets "it was cleaned up on <date>" instead of "I don't have it".
+
+    A file he sent and was told is in his inbox, or a part of a delivery, is
+    a thing he may come back to. Removing it is allowed; removing it and
+    leaving the sentence he was given standing as though nothing happened is
+    not (12-16)."""
+    if not names:
+        return
+    try:
+        raw = store.kv_get("files_cleaned", "[]")
+        try:
+            kept = json.loads(raw)
+        except ValueError:
+            kept = []
+        if not isinstance(kept, list):
+            kept = []
+        stamp = int(now)
+        kept.extend({"name": n, "at": stamp} for n in names)
+        store.kv_set("files_cleaned", json.dumps(kept[-500:]))
+    except Exception:      # noqa: BLE001 - a bookkeeping row never blocks
+        pass
+
+
+def cleaned_lookup(store, name: str):
+    """When a sweep removed a file with this name, or None.
+
+    A file that is gone and was never swept is a different thing from a file
+    that was cleaned up on a date: the first is a problem, the second is a
+    rule doing its job, and he is owed the difference."""
+    try:
+        kept = json.loads(store.kv_get("files_cleaned", "[]"))
+    except ValueError:
+        return None
+    for row in reversed(kept if isinstance(kept, list) else []):
+        if isinstance(row, dict) and row.get("name") == name:
+            return float(row.get("at") or 0)
+    return None
+
+
+def _sweep_dir(store, d: str, now: float, dry: bool, max_age_d: int,
+               max_mb: int, only=None) -> dict:
+    """The shared shape of a file sweep: age first, then total size, oldest
+    first, and every removed name written down."""
+    if not os.path.isdir(d):
+        return {}
+    cutoff = now - max_age_d * DAY
+    files, gone, freed, names = [], 0, 0, []
+    for name in os.listdir(d):
+        p = os.path.join(d, name)
+        try:
+            if only and not only(name):
+                continue
+            st = os.stat(p)
+        except OSError:
+            continue
+        if not os.path.isfile(p):
+            continue
+        files.append((st.st_mtime, st.st_size, p, name))
+    for mtime, size, p, name in list(files):
+        if mtime >= cutoff:
+            continue
+        if not dry:
+            try:
+                os.remove(p)
+                names.append(name)
+            except OSError:
+                continue
+        files.remove((mtime, size, p, name))
+        gone += 1
+        freed += size
+    total = sum(s for _m, s, _p, _n in files)
+    for mtime, size, p, name in sorted(files):
+        if total <= max_mb * 1024 * 1024:
+            break
+        if not dry:
+            try:
+                os.remove(p)
+                names.append(name)
+            except OSError:
+                continue
+        total -= size
+        gone += 1
+        freed += size
+    if not gone:
+        return {}
+    rolled = {"files": gone, "bytes": freed}
+    if not dry:
+        _note_cleaned(store, names, now)
+        _rolled(store, "inbox" if os.path.basename(d) == "inbox" else "split",
+                rolled)
+    return rolled
+
+
+def _inbox(store, data_dir, now, dry) -> dict:
+    """The files he sent. Bounded, because on a five gigabyte box an inbox
+    that only grows is the disk; and every removal is recorded, so the line
+    that told him where his file was can be answered honestly later."""
+    return _sweep_dir(store, os.path.join(data_dir, "inbox"), now, dry,
+                      INBOX_MAX_AGE_D, INBOX_MAX_MB)
+
+
+def _split(store, data_dir, now, dry) -> dict:
+    """Parts of a split delivery. They are derived from a file that still
+    exists, so they go sooner than anything else."""
+    return _sweep_dir(store, os.path.join(data_dir, "out", "split"), now, dry,
+                      SPLIT_MAX_AGE_D, SPLIT_MAX_MB,
+                      only=lambda n: ".part" in n)
 
 
 def _log(store, data_dir, now, dry) -> dict:

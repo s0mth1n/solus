@@ -47,7 +47,14 @@ def test_health_and_auth(tmp_path):
         await api.start()
         s, b = await req(api, "GET", "/v1/health")
         h = json.loads(b)
-        assert s == 200 and h["ok"] and h["version"] == "1" and h["build"]
+        # the version the box reports is the release number in VERSION, not
+        # a literal: it was "1" until the release number became 1.0.0 on
+        # 12-16 and this assertion did not move with it. Compared against the
+        # file, so the next bump does not turn this red again.
+        from solus import releases
+        assert s == 200 and h["ok"] and h["build"]
+        assert h["version"] == releases.version(), (h["version"],
+                                                    releases.version())
         s, _ = await req(api, "GET", "/v1/health", token=None)
         assert s == 401
         s, _ = await req(api, "GET", "/v1/health", token="nope")
