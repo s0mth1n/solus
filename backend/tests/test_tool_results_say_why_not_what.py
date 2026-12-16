@@ -37,17 +37,26 @@ def _has_type_name(node) -> bool:
 def test_no_return_in_tools_builds_from_a_type_name():
     src = pathlib.Path(tools_mod.__file__).read_text(encoding="utf-8")
     tree = ast.parse(src)
-    # TWO RETURNS ARE ALLOWED AND NAMED: "got dict, not a list of rows" tells
-    # the model what shape IT passed, which is feedback about its own call and
-    # not a class name for him. Everything else is an exception's class.
-    bad = []
+    # TWO RETURNS ARE ALLOWED, AND THE ALLOWANCE IS COUNTED RATHER THAN JUST
+    # MATCHED (main 12-16): "got dict, not a list of rows" tells the model what
+    # shape IT passed, which is feedback about its own call rather than a class
+    # name for him. Exactly two may exist; a third appearing is a decision
+    # somebody made silently, so it fails here and has to be argued for.
+    #
+    # The line named is the return's own line, not the function's: a pointer at
+    # the neighbourhood is not a pointer at the problem.
+    bad, allowed = [], []
     for n in _return_nodes(tree):
         if n.value is None or not _has_type_name(n.value):
             continue
         seg = ast.get_source_segment(src, n) or ""
         if "not a list of rows" in seg:
+            allowed.append(f"line {n.lineno}")
             continue
         bad.append(f"line {n.lineno}")
+    assert len(allowed) == 2, (
+        "the argument-shape allowance is meant to cover exactly two returns, "
+        f"found {len(allowed)}: {allowed}")
     assert not bad, "these returns carry a class name: " + ", ".join(bad)
 
 
