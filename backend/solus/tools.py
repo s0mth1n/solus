@@ -2072,7 +2072,12 @@ def _recall(args, ctx, app):
         rems += ctx.store.reminders_find(w)
     hits += [f"past chat: {h}" for h in dict.fromkeys(past)][:5]
     hits += [f"reminder: {r}" for r in dict.fromkeys(rems)][:5]
-    return "\n".join(f"- {h}" for h in hits[:15]) if hits else "no memory found"
+    # the miss line, not a bare tool phrase: recall_answer never comes back
+    # empty (a miss is [Store.NOTHING] or a question), so this branch is
+    # unreachable today - but if it is ever reached, he reads the same line
+    # the answer surface gives him rather than "no memory found"
+    return ("\n".join(f"- {h}" for h in hits[:15]) if hits
+            else f"- {ctx.store.NOTHING}")
 
 
 def _bounded_preview(text: str, budget: int, app=None,
