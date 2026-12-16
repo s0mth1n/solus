@@ -201,7 +201,7 @@ _KV = re.compile(r"([a-z_]+)\s*=\s*([^|]+)")
 
 
 def markers_of(line: str) -> list:
-    """The claim markers on a row, as {kind: value}.
+    """The claim markers on a row, as {kind: [values]}.
 
     A marker is the row's own evidence and beats a guess read out of the
     prose: `code=path::literal` (the file holds that text),
@@ -214,7 +214,10 @@ def markers_of(line: str) -> list:
         raw = raw.replace("\\|", "|")
         got = {}
         for k, v in _KV.findall(raw):
-            got[k.strip()] = v.strip()
+            # a row may name several artefacts of the same kind (three code
+            # markers, two test files); keeping only the last one checked the
+            # last one and silently dropped the rest
+            got.setdefault(k.strip(), []).append(v.strip())
         if got:
             out.append(got)
     return out
@@ -244,20 +247,19 @@ def _literal_present(path: str, literal: str) -> bool:
 
 
 def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
-    """[] when the marker resolves, else the reasons it does not."""
+    """[] when every marker on the row resolves, else the reasons."""
     bad = []
     if "missing" in m:
         # a behind row names the token whose appearance would close the gap.
         # The claim is that it is NOT there: if it is, the row is out of date
         # and has to be re-scored rather than quietly counted as a gap.
-        spec = m["missing"]
-        path, _, literal = spec.partition("::")
-        if _literal_present(path, literal):
-            bad.append(f"the gap is closed: {path} now has {literal!r}; "
-                       f"re-score this row")
+        for spec in m["missing"]:
+            path, _, literal = spec.partition("::")
+            if _literal_present(path, literal):
+                bad.append(f"the gap is closed: {path} now has {literal!r}; "
+                           f"re-score this row")
         return bad
-    if "code" in m:
-        spec = m["code"]
+    for spec in m.get("code", []):
         path, _, literal = spec.partition("::")
         full = _repo_path(path)
         if full is None:
@@ -270,19 +272,20 @@ def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
             else:
                 if literal not in src:
                     bad.append(f"{path} does not contain {literal!r}")
-    if "file" in m and _repo_path(m["file"]) is None:
-        bad.append(f"{m['file']} is not in the tree")
-    if "route" in m:
-        ok, why = has_route(m["route"])
+    for f in m.get("file", []):
+        if _repo_path(f) is None:
+            bad.append(f"{f} is not in the tree")
+    for route in m.get("route", []):
+        ok, why = has_route(route)
         if not ok:
             bad.append(why)
-    if "config" in m:
-        field, _, default = m["config"].partition("=")
+    for spec in m.get("config", []):
+        field, _, default = spec.partition("=")
         ok, why = has_config(field.strip(), default.strip())
         if not ok:
             bad.append(why)
-    if "test" in m:
-        rel, _, name = m["test"].partition("::")
+    for spec in m.get("test", []):
+        rel, _, name = spec.partition("::")
         if run_tests:
             ok, why = run_test_file(rel, test_cache)
             if not ok:
@@ -290,6 +293,102 @@ def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
         elif _repo_path(rel) is None:
             bad.append(f"{rel} does not exist")
     return bad
+
+
+_MUT = "AUDITMUT"
+
+
+def _mutate(literal: str) -> str:
+    """The literal with one name inside it broken.
+
+    A rename rather than a deletion, so the file still parses: the test has
+    to fail on behaviour the row claims, not on a syntax error that stopped
+    the module before any of it ran.
+    """
+    q = literal[:1]
+    if len(literal) > 1 and q in "\"'" and literal.endswith(q):
+        return literal[:-1] + _MUT + q
+    cut = literal.find("(")
+    if cut > 0:
+        j = cut
+        while j > 0 and (literal[j - 1].isalnum() or literal[j - 1] == "_"):
+            j -= 1
+        if j < cut:
+            return literal[:cut] + _MUT + literal[cut:]
+    return literal + _MUT
+
+
+def prove_row(marks: list, test_cache: dict) -> dict | None:
+    """Can the tests a row names fail on the code that row names?
+
+    A named test proves nothing until it has been seen to fail. So: run it
+    green, break one literal the row names in place, run it again, and put
+    the file back. A test that stays green with the row's own code broken is
+    not evidence for the row, whatever the marker calls it.
+
+    The literal is restored from the text held in memory, in a finally, so a
+    failing or interrupted run still leaves the tree as it found it.
+    """
+    tests = [t for m in marks for t in m.get("test", [])]
+    if not tests:
+        return None
+    lits = []
+    for m in marks:
+        for spec in m.get("code", []):
+            path, _, literal = spec.partition("::")
+            if literal and _repo_path(path):
+                lits.append((path, literal))
+    rec = {"tests": tests, "literals": [f"{p}::{l}" for p, l in lits],
+           "result": "unproven", "detail": ""}
+    if not lits:
+        rec["detail"] = ("the row names no code literal, so there is "
+                         "nothing to break")
+        return rec
+    for t in tests:
+        rel = t.partition("::")[0]
+        ok, why = run_test_file(rel, test_cache)
+        if not ok:
+            rec.update(result="red-baseline", detail=why)
+            return rec
+    reds = []
+    for path, literal in lits:
+        full = _repo_path(path)
+        try:
+            orig = open(full, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        if literal not in orig:
+            continue
+        broken = orig.replace(literal, _mutate(literal), 1)
+        got = []
+        try:
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(broken)
+            for t in tests:
+                rel = t.partition("::")[0]
+                # a fresh cache: the baseline run above cached the green
+                # result for this same file
+                ok, why = run_test_file(rel, {})
+                got.append((rel, ok, why))
+        finally:
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(orig)
+        for rel, ok, why in got:
+            if not ok:
+                # every literal is tried, not just the first: a row that
+                # names two tests needs both shown, and stopping at the
+                # first red would leave the second file unproven
+                reds.append((literal, path, rel))
+    if reds:
+        rec["result"] = "proven"
+        rec["detail"] = "; ".join(f"breaking {lit!r} in {pp} turned {rr} red"
+                                  for lit, pp, rr in reds[:3])
+        return rec
+    rec["result"] = "vacuous"
+    rec["detail"] = ("breaking every literal this row names left "
+                     + ", ".join(t.partition("::")[0] for t in tests)
+                     + " green")
+    return rec
 
 
 def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
@@ -886,7 +985,7 @@ def gap_rows(rows: list, raw: dict | None = None, repo=None,
         out.append({
             "row": r[0], "feature": r[FEATURE], "weight": w,
             "lane": (r[8] or "").split("<!--")[0].strip() or "D",
-            "missing": marks[0]["missing"],
+            "missing": marks[0]["missing"][0],
             "size": info.get("size", "M"),
             "files": info.get("files", []),
             "proof": info.get("proof", ""),
@@ -1049,6 +1148,9 @@ def main() -> int:
                     help="write the audit table as markdown")
     ap.add_argument("--gaps", metavar="PATH",
                     help="write the ranked gap list as markdown")
+    ap.add_argument("--no-prove", action="store_true",
+                    help="do not break each claimed row's code to check that "
+                         "its named test can fail")
     a = ap.parse_args()
     text = open(DOC, encoding="utf-8").read()
     rows = rows_of(text)
@@ -1066,6 +1168,18 @@ def main() -> int:
         # theirs), and a wrong downgrade is worse than no downgrade
         audited[r[0]] = audit_row(r[SOLUS], cache, not a.no_tests,
                                   lines_by_row.get(r[0], ""))
+    proofs, claimed, named = {}, 0, 0
+    for r in rows:
+        line = lines_by_row.get(r[0], "")
+        marks = markers_of(line) if line else []
+        if marks:
+            claimed += 1
+        if any(m.get("test") for m in marks):
+            named += 1
+        if not a.no_prove:
+            got = prove_row(marks, cache)
+            if got:
+                proofs[r[0]] = got
     published = compute(rows, audited, downgrade=False)
     audited_score = compute(rows, audited, downgrade=True)
     moved = []
@@ -1095,6 +1209,7 @@ def main() -> int:
                       "a file, symbol, route or test in the tree that "
                       "implements \"%s\"" % row[FEATURE][:60])})
     out = {"published": published, "audited": audited_score, "moved": moved,
+           "proofs": proofs, "claimed": claimed, "named": named,
            "doubts": doubts(rows),
            "unverified": unverified,
            "states": {k: v["state"] for k, v in audited.items()}}
@@ -1160,11 +1275,18 @@ def _numbers(out: dict, behind: list) -> dict:
     # from the unrounded score, so the two lines of arithmetic agree as read
     hyp = round(p["score"] + 0.5 * wb / p["weight"] * 100.0, 1) \
         if p["weight"] else 0.0
+    proofs = out.get("proofs") or {}
+    by = {"proven": 0, "vacuous": 0, "unproven": 0, "red-baseline": 0}
+    for v in proofs.values():
+        by[v["result"]] = by.get(v["result"], 0) + 1
     return {"score": p["score"], "scored": p["scored"], "weight": p["weight"],
             "ahead": p["counts"]["Solus ahead"], "tie": p["counts"]["Tie"],
             "other": p["counts"]["other ahead"], "got": round(got, 3),
             "behind": len(behind), "behind_w": wb, "hyp": hyp,
-            "delta": round(hyp - p["score"], 1)}
+            "delta": round(hyp - p["score"], 1),
+            "claimed": out.get("claimed", 0), "named": out.get("named", 0),
+            "proven": by["proven"], "vacuous": by["vacuous"],
+            "unproven": by["unproven"], "red_base": by["red-baseline"]}
 
 
 def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
@@ -1208,6 +1330,26 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
                      f"{m['published']} | {m['audited']} | {m['why']} |")
     else:
         L.append("No row moved on this run.")
+    L += ["", "## What each row's named test actually proves", "",
+          f"{n['claimed']} rows carry a claim marker; {n['named']} of them "
+          "name a test. The rest name no test at all, so nothing in the "
+          "repository ties them to one.", "",
+          "A named test is evidence only if it fails when the code it covers "
+          "is broken. Each row below ran green, then a literal from its own "
+          "`code=` marker was broken in place, then the test ran again. "
+          f"{n['proven']} of the {n['named']} go red. {n['vacuous']} stay "
+          f"green with their own code broken and are not evidence for their "
+          f"row. {n['unproven']} name no code literal to break, and "
+          f"{n['red_base']} name a test that already fails here.", "",
+          "| Row | Test the row names | What breaking its code did |",
+          "|---|---|---|"]
+    if out.get("proofs"):
+        for k in sorted(out["proofs"], key=int):
+            v = out["proofs"][k]
+            L.append(f"| {k} | {', '.join(t.partition('::')[0] for t in v['tests'])} "
+                     f"| {v['result']} - {v['detail']} |")
+    else:
+        L.append("| - | - | not run on this pass (--no-prove) |")
     L += ["", "## The rows still behind, with a machine-checked gap", "",
           f"{n['behind']} behind rows carry a `missing=` marker: the token "
           "whose appearance would close the gap. The audit checks that the "
@@ -1268,6 +1410,30 @@ def _verify(text: str, nums: dict) -> list:
     behind_w = one(r"marker, weight (\d+)", "the behind weight", int)
     hyp = one(r"from [\d.]+ to (\d+(?:\.\d+)?)", "the closing figure")
     delta = one(r"add \+(\d+(?:\.\d+)?) points", "the closing delta")
+
+    claim_m = re.search(r"(\d+) rows carry a claim marker; (\d+) of them "
+                        r"name a test", text)
+    proof_rows = re.findall(r"^\| \d+ \| tests/[^|]*\| ([a-z-]+) ",
+                            text, re.M)
+    if claim_m:
+        c_claimed, c_named = int(claim_m.group(1)), int(claim_m.group(2))
+        for got_n, want in ((c_claimed, nums.get("claimed")),
+                            (c_named, nums.get("named"))):
+            if want is not None and got_n != want:
+                bad.append(f"the document says {got_n}, the run computed "
+                           f"{want}")
+        if c_named > c_claimed:
+            bad.append(f"{c_named} rows name a test out of {c_claimed} "
+                       "claimed rows")
+        if proof_rows and len(proof_rows) != c_named:
+            bad.append(f"the prose says {c_named} rows name a test and the "
+                       f"table has {len(proof_rows)}")
+        for word, key in (("proven", "proven"), ("vacuous", "vacuous"),
+                          ("unproven", "unproven"),
+                          ("red-baseline", "red_base")):
+            if proof_rows and proof_rows.count(word) != nums.get(key):
+                bad.append(f"the table has {proof_rows.count(word)} {word} "
+                           f"rows, the run computed {nums.get(key)}")
 
     rows_in_table = len(re.findall(r"^\| \d+ \| \d+ \| `", text, re.M))
     w_in_table = sum(int(x) for x in

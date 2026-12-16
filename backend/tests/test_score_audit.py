@@ -94,9 +94,49 @@ def test_a_claim_marker_is_the_rows_own_evidence():
             'Solus ahead | 2 useful. | note | D <!--claim: row_3 | '
             'code=solus/config.py::burst_debounce --> |')
     marks = A.markers_of(line)
-    assert marks and marks[0]["code"] == "solus/config.py::burst_debounce"
+    assert marks and marks[0]["code"] == ["solus/config.py::burst_debounce"]
     a = A.audit_row("burst merge", {}, False, line)
     assert a["state"] == "backed", a
+
+
+def test_every_artefact_a_marker_names_is_kept_and_checked():
+    """A row may name three files and two tests. Keeping only the last one
+    checked one of them and quietly dropped the rest, which is how a row
+    whose code was gone read as backed."""
+    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+            '<!--claim: row_3 | code=solus/llm.py::def chat | '
+            'code=solus/nothing_xyz.py::nope | test=tests/test_risk.py | '
+            'test=tests/test_nothing_xyz.py --> |')
+    marks = A.markers_of(line)
+    assert marks[0]["code"] == ["solus/llm.py::def chat",
+                                "solus/nothing_xyz.py::nope"]
+    assert marks[0]["test"] == ["tests/test_risk.py",
+                                "tests/test_nothing_xyz.py"]
+    a = A.audit_row("y", {}, False, line)
+    assert a["state"] == "missing"
+    assert any("nothing_xyz.py" in m for m in a["missing"]), a["missing"]
+    assert any("test_nothing_xyz.py" in m for m in a["missing"]), a["missing"]
+
+
+def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
+    """The proof is a mutation: break the literal the row names and the
+    named test has to go red. A test that stays green with its own subject
+    broken is not evidence, and the audit has to say so."""
+    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+            '<!--claim: row_3 | code=solus/llm.py::def chat | '
+            'test=tests/test_risk.py --> |')
+    got = A.prove_row(A.markers_of(line), {})
+    assert got["result"] == "vacuous", got
+    assert "test_risk.py" in got["detail"]
+
+
+def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
+    line = ('| 48 | x | y | peers | Unknown | Tie | 2 useful. | n | D '
+            '<!--claim: row_48 | code=solus/risk.py::_INTERP | '
+            'test=tests/test_risk.py --> |')
+    got = A.prove_row(A.markers_of(line), {})
+    assert got["result"] == "proven", got
+    assert "test_risk.py" in got["detail"]
 
 
 def test_a_marker_naming_code_that_is_not_there_is_missing():

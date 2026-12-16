@@ -24,6 +24,25 @@ When the audited number and the published number disagree, that is a finding and
 
 No row moved on this run.
 
+## What each row's named test actually proves
+
+41 rows carry a claim marker; 10 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
+
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 9 of the 10 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here.
+
+| Row | Test the row names | What breaking its code did |
+|---|---|---|
+| 36 | tests/test_worker_verify.py | proven - breaking 'verify_step' in solus/agent.py turned tests/test_worker_verify.py red |
+| 41 | tests/test_ops_runs.py | proven - breaking 'CREATE TABLE IF NOT EXISTS schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking 'def schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking "deliver TEXT NOT NULL DEFAULT 'chat'" in solus/store.py turned tests/test_ops_runs.py red |
+| 48 | tests/test_risk.py | proven - breaking '_INTERP' in solus/risk.py turned tests/test_risk.py red |
+| 59 | tests/test_tool_egress.py | proven - breaking 'def inspect' in solus/egress.py turned tests/test_tool_egress.py red |
+| 71 | tests/test_code_exec.py | proven - breaking 'def language_of' in solus/codeexec.py turned tests/test_code_exec.py red; breaking '"execute_code"' in solus/tools.py turned tests/test_code_exec.py red |
+| 74 | tests/test_drive_docs_wiring.py | proven - breaking '"mail_search"' in solus/tools.py turned tests/test_drive_docs_wiring.py red; breaking '"drive_read"' in solus/tools.py turned tests/test_drive_docs_wiring.py red; breaking '"docs_read"' in solus/tools.py turned tests/test_drive_docs_wiring.py red |
+| 99 | tests/test_ops_doctor.py | proven - breaking 'repairs = repair(probe, cfg_path) if fix else []' in solus/doctor.py turned tests/test_ops_doctor.py red |
+| 101 | tests/test_update_card.py | proven - breaking 'def state' in backend/solus/update.py turned tests/test_update_card.py red; breaking 'cmd == "/update"' in backend/solus/agent.py turned tests/test_update_card.py red |
+| 115 | tests/test_vision.py, tests/test_modelcaps.py | proven - breaking 'def _png' in solus/vision.py turned tests/test_vision.py red; breaking 'def vision' in solus/modelcaps.py turned tests/test_modelcaps.py red |
+| 120 | tests/test_mail_calendar_wiring.py | unproven - the row names no code literal, so there is nothing to break |
+
 ## The rows still behind, with a machine-checked gap
 
 16 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
