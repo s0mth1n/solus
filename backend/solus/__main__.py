@@ -60,7 +60,8 @@ def check(cfg_path: str) -> int:
     try:
         from . import shellrun
         if not shellrun.bwrap_available():
-            print("note: bubblewrap unavailable, shell runs without the sandbox")
+            print("note: no sandbox in force (" + shellrun.sandbox_reason()
+                  + "), shell runs without it")
             # AN UNSANDBOXED INSTANCE MUST BE VISIBLE (main 12-12, item B):
             # the note used to be the only mention and this exits 0, so a
             # deploy passed. SOLUS_REQUIRE_SANDBOX makes it a hard stop.

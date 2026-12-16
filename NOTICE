@@ -16,3 +16,14 @@ codes, one-hour expiry, three pending, one request per person per ten
 minutes, lockout after five wrong approvals, 0600 storage) follows
 NousResearch/hermes-agent gateway/pairing.py, MIT License, Copyright
 (c) Nous Research. The code is our own implementation.
+
+Shell sandbox launcher, argv and probe (solus/sandbox.py, solus/shellrun.py):
+the launcher resolution (system path only; an explicit launcher must be a
+root-owned executable outside every agent-writable root, in directories that
+are not group- or world-writable), the bwrap argv shape and the canary probe
+that proves the sandbox confines are adapted from HKUDS/nanobot
+(nanobot/execution/sandbox.py, nanobot/security/sandbox_launcher.py,
+nanobot/agent/tools/sandbox_check.py), MIT License, Copyright (c) 2025-present
+Xubin Ren and the nanobot contributors. The macOS seatbelt backend is not
+ported; the bind layout, config and reasons are Solus's own.
+

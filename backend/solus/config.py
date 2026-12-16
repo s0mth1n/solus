@@ -130,6 +130,8 @@ class Config:
     jobs_poll_s: int = 60          # the one scheduler poll loop's cadence
     shell_timeout: int = 120
     shell_sandbox: bool = True         # bubblewrap when the host allows it
+    shell_sandbox_required: bool = False  # true = a command runs only inside a
+                                       # PROVEN sandbox, never unconfined
     shell_mem_mb: int = 256            # RLIMIT_AS per command; keep well under
                                        # the host's RAM so one job's shell can
                                        # never OOM the box (Nano 512: 96-128)
@@ -423,6 +425,7 @@ def load(path: str) -> Config:
         probe_min_rate=float(memsec.get("probe_min_rate", 0.6)),
         shell_timeout=int(limits.get("shell_timeout", 120)),
         shell_sandbox=bool(limits.get("shell_sandbox", True)),
+        shell_sandbox_required=bool(limits.get("shell_sandbox_required", False)),
         shell_mem_mb=int(limits.get("shell_mem_mb", 256)),
         shell_env_pass=tuple(limits.get("shell_env_pass") or ()),
         browser_contexts_max=int(limits.get("browser_contexts_max", 0)),

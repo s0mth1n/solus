@@ -141,19 +141,36 @@ capability of the agent, not only as hosting.
 - Network: off by default for executed code; allow-listed hosts only when
   a task needs it (clone a repo the owner named). Same net policy module
   as the tools.
-- Isolation, as built (solus/shellrun.py): the shell child gets an env
-  allowlist (PATH, HOME, LANG, TZ ... plus limits.shell_env_pass), never
-  the parent environment, so provider and bot keys are not visible to it.
-  rlimits (CPU, address space, file size, open files, processes) and a new
-  session so a timeout kills the whole process group. When `bwrap` works on
-  the host (checked once, never required) the command also sees a
-  read-only system, a writable out dir only, a private /tmp, and no network
+- Isolation, as built (solus/shellrun.py, solus/sandbox.py): the shell
+  child gets an env allowlist (PATH, HOME, LANG, TZ ... plus
+  limits.shell_env_pass), never the parent environment, so provider and bot
+  keys are not visible to it. rlimits (CPU, address space, file size, open
+  files, processes) and a new session so a timeout kills the whole process
+  group. The sandbox launcher and its argv are ported from nanobot
+  (MIT, see PROVENANCE.md), and two of its rules are what make the sandbox
+  an enforcement rather than a promise:
+  * `bwrap` is resolved from the SYSTEM path only (os.defpath), never from
+    PATH, and an explicitly configured launcher is refused unless root owns
+    it, its directories are not group- or world-writable, it is not
+    writable by the agent and it does not live in the workspace. A bwrap
+    the agent can replace is not a sandbox.
+  * the sandbox is PROVEN before it is believed: the real argv runs once
+    against a canary file outside the sandbox - writing inside must work
+    and the outside canary must come back unchanged. A launcher that exits
+    0 while confining nothing fails this probe and is reported as
+    unavailable, never as active.
+  When the probe passes the command sees a read-only system, a writable out
+  dir and his one workspace folder only, a private /tmp, and no network
   unless the command word is a known network tool (curl, git push, pip...).
-  Without bwrap the env, rlimits and group kill still apply; the network
-  block does not. Risk gate: tokenised classifier (risk.deep_tier) rates
-  pipe-to-interpreter, eval of substituted text, base64-to-shell, env or
-  file sent over the network, secret-path reads and destructive
-  python/node one-liners HIGH. No Docker, no paid sandboxes, zero cost.
+  Without a proven sandbox the env, rlimits and group kill still apply, the
+  network block does not, and the run's note says why. With
+  limits.shell_sandbox_required (or SOLUS_REQUIRE_SANDBOX=1, which the
+  deploy check reads too) a command is not run at all in that state: the
+  refusal names the reason and nothing executes. Risk gate: tokenised
+  classifier (risk.deep_tier) rates pipe-to-interpreter, eval of
+  substituted text, base64-to-shell, env or file sent over the network,
+  secret-path reads and destructive python/node one-liners HIGH. No
+  Docker, no paid sandboxes, zero cost.
 - Verified artifacts: sandboxed workers produce artifacts (code, builds,
   files), and a worker's final report requires the verify step: run the
   tests or the check command, and only then report done. This closes the

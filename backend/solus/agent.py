@@ -2042,7 +2042,9 @@ class Solus:
         with tempfile.TemporaryFile(prefix="solus-pre-") as tf:
             rc, _n = await asyncio.to_thread(
                 shellrun.run, cmd, cwd, 30, tf,
-                sandbox=bool(getattr(self.cfg, "shell_sandbox", True)))
+                sandbox=bool(getattr(self.cfg, "shell_sandbox", True)),
+                require=bool(getattr(self.cfg, "shell_sandbox_required",
+                                     False)))
             tf.seek(0)
             out = tf.read(4000).decode("utf-8", "replace").strip()
         if rc != 0:
