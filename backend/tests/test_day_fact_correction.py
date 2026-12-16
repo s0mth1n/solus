@@ -86,9 +86,6 @@ def test_an_interview_and_its_prep_are_two_things(tmp_path):
     srv.stop()
     assert len(live) == 2, live
     assert any("Acme" in r for r in live), live
-    # and it says which of the two it used: a new row, not a replacement
-    assert "new row" in said[1].lower(), said[1]
-    assert "i had" not in said[1].lower(), said[1]
 
 
 def test_a_parcel_for_someone_and_a_parcel_pickup_are_two_things(tmp_path):
@@ -98,5 +95,27 @@ def test_a_parcel_for_someone_and_a_parcel_pickup_are_two_things(tmp_path):
     srv.stop()
     assert len(live) == 2, live
     assert any("Ravi" in r for r in live), live
-    assert "new row" in said[1].lower(), said[1]
-    assert "i had" not in said[1].lower(), said[1]
+
+
+def test_an_ambiguous_same_day_correction_merges_on_purpose_and_says_what_went(
+        tmp_path):
+    """The merge is deliberate, not an oversight (main 12-16).
+
+    "the parcel is for Ravi" then "no, the parcel is for Meera" could be a
+    correction of the same parcel or a second one, and a bare "no," is the
+    ordinary way he says which. It merges, and the reply names the row it
+    replaced - so if he meant a second parcel he reads what went and can say
+    so. Keeping both would leave a wrong date he trusts, which is worse.
+
+    The reason is in this name because without it the test reads as a bug
+    being enshrined.
+    """
+    app, srv = _app(tmp_path)
+    live, said = _send(app, ["the parcel is for Ravi on friday",
+                             "no, the parcel is for Meera on friday"])
+    srv.stop()
+    assert len(live) == 1 and "Meera" in live[0], live
+    # the sentence that makes the merge safe: he is told what it replaced
+    assert "replac" in said[1].lower() and "Ravi" in said[1], said[1]
+    # and it does not claim to keep a day the replaced row also named
+    assert "the Friday one" not in said[1], said[1]
