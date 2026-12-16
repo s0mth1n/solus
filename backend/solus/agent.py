@@ -3753,6 +3753,46 @@ class Solus:
 
     _CHOICES = ("once", "session", "always", "deny")
 
+    def _factor_for(self, text: str) -> tuple:
+        """(does this need a code, the refusal to give when it cannot be asked).
+
+        ONE HOME FOR THE DECISION (row 56). Three paths ask it - a shell
+        command, a code snippet, and the front turn - and each carried its own
+        copy of the import, the enrolment check and the fallback. The fallback
+        is the part that matters: when anything about the factor cannot be
+        established the answer is a REFUSAL, never "no factor needed", and
+        never a NameError where a refusal belongs. A failed import used to
+        leave the name unbound, and the front turn then fell through to no
+        factor at all - the one direction this must not fail in.
+        """
+        try:
+            from . import secondfactor as _sf
+            if not _sf.gates(text, self.cfg.data_dir):
+                return False, ""
+            try:
+                ready = bool(_sf.enrolled())
+            except Exception:              # noqa: BLE001 - cannot tell: refuse
+                ready = False
+            if ready:
+                return True, ""
+            link = ""
+            try:
+                link = _sf.enrol_link(self)
+            except Exception:              # noqa: BLE001 - the line still says it
+                link = ""
+            line = ("denied: this deletes something that cannot be brought "
+                    "back, and I ask for a code from your authenticator "
+                    "before that. No authenticator is set up yet.")
+            line += (f" Set one up here, it takes a minute: {link}"
+                     if link else
+                     " Ask him to set one up, and say plainly that nothing "
+                     "was deleted.")
+            return True, line
+        except Exception:                  # noqa: BLE001 - cannot decide
+            return True, ("denied: this deletes something that cannot be "
+                          "brought back, and the check for the code could "
+                          "not run, so it will not run. Nothing was deleted.")
+
     def _may_grant(self, tid, pend: dict, via: str) -> str:
         """THE ONE PREDICATE EVERY PATH THAT CLEARS A CARD MUST ASK.
 
@@ -24286,22 +24326,9 @@ class Solus:
         # its body, and the same page that asks for the code shows both. He
         # answers one card, and the command does not run until the code is
         # in, network or not.
-        _factor = False
-        try:
-            from . import secondfactor as _sf2
-            _factor = _sf2.gates(cmd, self.cfg.data_dir)
-            if _factor and not _sf2.enrolled():
-                _link = _sf2.enrol_link(self)
-                _line = ("denied: this deletes something that cannot be "
-                         "brought back, and I ask for a code from your "
-                         "authenticator before that. No authenticator is set "
-                         "up yet.")
-                _line += (f" Set one up here, it takes a minute: {_link}"
-                          if _link else
-                          " Tell him to set one up; nothing was deleted.")
-                return _line
-        except Exception:              # noqa: BLE001 - no factor, no run
-            _factor = False
+        _factor, _fline = self._factor_for(cmd)
+        if _fline:
+            return _fline
         if not (net or _factor
                 or risk.needs_ask(tier, self.cfg.approval_mode)):
             return ""
@@ -28730,29 +28757,11 @@ class Solus:
             # THE DELETE THAT CANNOT BE UNDONE NEEDS A CODE (row 56). The
             # factor is decided here, before the card, so the card can say so
             # and a standing "always" rule cannot skip past it.
-            _factor = False
-            _flink = ""
-            if tier != risk.BLOCK:
-                try:
-                    from . import secondfactor as _sf
-                    _factor = _sf.gates(cmd, self.cfg.data_dir)
-                    if _factor and not _sf.enrolled():
-                        _flink = _sf.enrol_link(self)
-                except Exception:      # noqa: BLE001 - no factor, no delete
-                    _factor, _flink = True, ""
-                if _factor and not _sf.enrolled():
-                    _note_not_run(self, ctx, cmd, "refused: no second factor")
-                    _line = ("denied: this deletes something that cannot be "
-                             "brought back, and I ask for a code from your "
-                             "authenticator before that. No authenticator is "
-                             "set up yet.")
-                    if _flink:
-                        _line += (" Set one up here, it takes a minute: "
-                                  + _flink)
-                    else:
-                        _line += (" Ask him to set one up, and say plainly "
-                                  "that nothing was deleted.")
-                    return _line
+            _factor, _fline = (False, "") if tier == risk.BLOCK \
+                else self._factor_for(cmd)
+            if _fline:
+                _note_not_run(self, ctx, cmd, "refused: no second factor")
+                return _fline
             _net = _sr5.wants_network(cmd)
             _no_card = _network_without_a_sandbox(cmd)
             if _no_card:
@@ -28875,30 +28884,12 @@ class Solus:
             # execute_code(language="bash") raised a card a tap cleared, with
             # the same launcher and the same data dir underneath. A second
             # spelling of a command is not a second rule.
-            _factor = False
-            _flink = ""
-            if tier != risk.BLOCK:
-                try:
-                    from . import secondfactor as _sf3
-                    _factor = _sf3.gates(_code, self.cfg.data_dir)
-                    if _factor and not _sf3.enrolled():
-                        _flink = _sf3.enrol_link(self)
-                except Exception:      # noqa: BLE001 - no factor, no delete
-                    _factor, _flink = True, ""
-                if _factor and not _sf3.enrolled():
-                    _note_not_run(self, ctx, f"{_lang}:\n{_code}",
-                                  "refused: no second factor")
-                    _line = ("denied: this deletes something that cannot be "
-                             "brought back, and I ask for a code from your "
-                             "authenticator before that. No authenticator is "
-                             "set up yet.")
-                    if _flink:
-                        _line += (" Set one up here, it takes a minute: "
-                                  + _flink)
-                    else:
-                        _line += (" Ask him to set one up, and say plainly "
-                                  "that nothing was deleted.")
-                    return _line
+            _factor, _fline = (False, "") if tier == risk.BLOCK \
+                else self._factor_for(_code)
+            if _fline:
+                _note_not_run(self, ctx, f"{_lang}:\n{_code}",
+                              "refused: no second factor")
+                return _fline
             if _factor or _prot or risk.needs_ask(tier, self.cfg.approval_mode):
                 _asked = {}
                 try:
