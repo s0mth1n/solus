@@ -156,13 +156,31 @@ def test_an_ordinary_message_is_not_taken_as_a_page_request(tmp_path):
 
 
 def test_a_phrase_with_no_document_behind_it_is_an_ordinary_message(tmp_path):
+    """"pages 31-60" with nothing behind it is an ordinary message. The test
+    watches the read itself: no document was opened, no document state was
+    kept, and the turn went to the model as the words he typed."""
+    from solus import docread
+    opened = []
+    real = docread.read_document
+
+    def spy(path, *a, **k):
+        opened.append(str(path))
+        return real(path, *a, **k)
+
+    docread.read_document = spy
     app, srv = make_app(tmp_path, [{"content": "Which document?"}])
     try:
         run(app.handle({"text": "pages 31-60", "message_id": 1}))
-        asked = str(srv.requests[-1])
+        asked = str(srv.requests[-1]) if srv.requests else ""
     finally:
+        docread.read_document = real
         srv.stop()
-    assert "Which document?" in str(srv.requests) or asked
+    said = [b for k, b in app.tg.sent if k == "text"]
+    assert opened == [], opened                  # nothing was read
+    assert getattr(app, "_read_more", None) is None
+    assert "'pages 31-60'" in asked, asked       # it reached the model
+    assert "[read:" not in asked, asked          # and not as a read
+    assert said == ["Which document?"], said     # the ordinary answer
 
 
 def test_a_document_the_sweep_took_says_cleaned_not_no_more(tmp_path):
