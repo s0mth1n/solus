@@ -11262,6 +11262,8 @@ class Solus:
         subject = re.sub(
             r"(?i)^(?:(?:actually|no,?\s*wait|wait|sorry|correction|and|oh|"
             r"ok(?:ay)?|um|so|well)\b[\s,]*)+", "", subject).strip(" .,'")
+        # the hedge is his uncertainty, never part of the subject
+        subject = _HEDGE.sub("", subject).strip(" .,'")
         day = m.group(2).lower()
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
@@ -11335,9 +11337,11 @@ class Solus:
             else:
                 line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
                         f"{day.title()} {when}")
-        new_id = self.store.remember("fact", line, source="chat",
-                                     log_action=True,
-                                     source_message_id=msg_id)
+        _hedged = bool(_HEDGE.search(q))
+        new_id = self.store.remember(
+            "fact", line, source="chat", log_action=True,
+            source_message_id=msg_id,
+            status="tentative" if _hedged else "confirmed")
         if not new_id:
             return line
         new_key = _subj_key(subject)
@@ -30171,6 +30175,14 @@ _NOTE_CUE = re.compile(
 # priya is on saturday, not friday" says the same thing as "actually"
 # at the front, and the cue list only knew about the front. Without it
 # the friday row stayed live beside the saturday one.
+# A HEDGE MAKES THE FACT TENTATIVE (PARITY C5): "maybe the dinner is
+# on friday" was stored as a confirmed fact, and the cue word was
+# kept as part of the subject - "the maybe the dinner is on Friday".
+# He said it might be so; the row says so and the cue is not a noun.
+_HEDGE = re.compile(
+    r"(?i)^(?:\s*(?:maybe|perhaps|probably|possibly|i think|i reckon|"
+    r"might be|not sure but|could be)\b[\s,]*)+")
+
 _CORR_TAIL = re.compile(
     r"(?i)\bnot\s+(?:on\s+|the\s+)?(?:monday|tuesday|wednesday|"
     r"thursday|friday|saturday|sunday)\b[\s.!]*$")
