@@ -5633,18 +5633,24 @@ class Store:
                  if len(w) > 2 and w not in cls._FORGET_STOP]
         return words[:6]
 
-    def forget(self, query: str) -> int:
+    def forget(self, query: str, include_pinned: bool = False) -> int:
         """Delete facts matching the query ('forget my old address').
-        Returns how many were removed."""
+        Returns how many were removed.
+
+        Pinned rows are protected by default: a passive forget (the dream
+        pass, an import, a rewrite) must not delete what the owner asked to
+        keep. The owner's own instruction does reach them - the chat tool
+        passes include_pinned=True, because "forget that" is him speaking and
+        a pin he cannot revoke is a fact he cannot get rid of."""
         words = self.forget_words(query)
         if not words:
             return 0
         clause = " AND ".join("text LIKE ?" for _ in words)
         params = [f"%{w}%" for w in words]
-        # pinned rows are the owner's: a model-called forget never
-        # removes them (the app's forget flow does, after a preview)
+        if not include_pinned:
+            clause += " AND pinned=0"
         rows = self.db.execute(
-            f"SELECT id FROM memory WHERE {clause} AND pinned=0",
+            f"SELECT id FROM memory WHERE {clause}",
             params).fetchall()
         texts = []
         for r in rows:
@@ -5980,7 +5986,8 @@ class Store:
         return {"ok": True, "topic": topic, "pinned": done,
                 "count": len(done)}
 
-    def forget_now(self, topic: str, purge_history: bool = True) -> dict:
+    def forget_now(self, topic: str, purge_history: bool = True,
+                   include_pinned: bool = False) -> dict:
         """Forget a topic everywhere in one step (the model's forget tool
         and the owner's confirm flow share this): facts, daily notes,
         archived chat lines (blanked, search index too), summaries and
@@ -5992,7 +5999,13 @@ class Store:
         mem_ids, note_ids = self._topic_match(topic)
         pinned = [i for i in mem_ids if self.db.execute(
             "SELECT pinned FROM memory WHERE id=?", (i,)).fetchone()[0]]
-        del_ids = [i for i in mem_ids if i not in pinned]
+        # PINNED FACTS STAY UNLESS HIS OWN WORDS ASK FOR THEM (main 12-17):
+        # the default protects what he asked to keep from a passive writer or
+        # a model that misread the turn; the owner's own message passes
+        # include_pinned=True, because a pin he cannot revoke is a fact he
+        # cannot get rid of.
+        del_ids = list(mem_ids) if include_pinned \
+            else [i for i in mem_ids if i not in pinned]
         removed = {"memories": self._memory_delete_ids(del_ids), "notes": 0,
                    "rules": self.constraint_remove_matching(topic)}
         for nid in note_ids:

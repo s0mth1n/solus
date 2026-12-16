@@ -321,6 +321,15 @@ FRONT_TOOLS = [
     _fn("forget", "Delete facts about the owner. Use when he says to forget "
         "something or that it is no longer true.",
         {"query": {"type": "string"}}, ["query"]),
+    _fn("memory_list", "Show what you remember about the owner, newest and "
+        "kept-for-good first, each with the words it is stored as. Use it "
+        "when he asks what you remember, or before changing one.",
+        {"query": {"type": "string"}, "limit": {"type": "integer"}}, []),
+    _fn("memory_pin", "Keep a fact for good, or let it expire again. A pinned "
+        "fact is in every prompt and never ages out. Match it by the words he "
+        "used.",
+        {"query": {"type": "string"}, "pinned": {"type": "boolean"}},
+        ["query"]),
     _fn("set_reminder", "Remind the owner. Give minutes OR a natural 'when' "
         "like 'in 2 hours', 'tomorrow 9am', '18:30'.",
         {"minutes": {"type": "number"}, "when": {"type": "string"},
@@ -1287,6 +1296,7 @@ TOOLSETS = {
                "memory_age",
                "memory_refresh", "memory_export", "memory_timeline",
                "forget", "memory_update", "memory_file",
+               "memory_list", "memory_pin",
                "commitment", "constraint",
                "history_search"},
     # The schedule group is the FRONT's, not a worker's entitlement:
@@ -2280,9 +2290,98 @@ def _remember(args, ctx, app):
     return "saved"
 
 
+def _as_bool(v) -> bool:
+    """A tool argument may arrive as the string "false" - bool("false") is
+    True, and that pinned a fact the model meant to release."""
+    if isinstance(v, str):
+        return v.strip().lower() not in ("false", "0", "no", "off", "")
+    return bool(v)
+
+
+def _memory_list(args, ctx, app):
+    """Review: what is actually stored, with the id and whether it is kept."""
+    q = str(args.get("query") or "").strip()
+    try:
+        limit = int(args.get("limit") or 20)
+    except (TypeError, ValueError):
+        limit = 20
+    rows = ctx.store.memory_list(query=q or None, limit=limit)
+    if not rows:
+        return ("Nothing stored matches that." if q else
+                "Nothing is stored about him yet.")
+    out = []
+    for r in rows:
+        kept = "kept for good" if r.get("pinned") else r.get("kind", "fact")
+        out.append(f"- [{r['id']}] {r['text']} ({kept})")
+    return f"{len(rows)} remembered:\n" + "\n".join(out)
+
+
+def _memory_pin(args, ctx, app):
+    """Pin or unpin the facts a query matches. A pinned fact is read at
+    prompt build every turn (store.pinned_facts), so it survives compression
+    and never ages out; unpinning hands it back to the normal expiry."""
+    q = str(args.get("query") or "").strip()
+    if not q:
+        return "error: memory_pin needs the words to match"
+    want = _as_bool(args.get("pinned", True))
+    rows = ctx.store.memory_list(query=q, limit=10)
+    if not rows:
+        return f"Nothing stored matches {q!r}, so nothing was {'kept' if want else 'released'}."
+    done, already = [], []
+    for r in rows:
+        if bool(r.get("pinned")) == want:
+            already.append(r["text"])
+            continue
+        if ctx.store.memory_pin(int(r["id"]), want) is None:
+            continue
+        done.append(r["text"])
+    ctx.store.audit_add("model", "memory_pin",
+                        f"{len(done)} {'pinned' if want else 'unpinned'}")
+    if not done:
+        return ("Already " + ("kept for good: " if want else "expiring: ")
+                + "; ".join(already[:3]))
+    head = ("Kept for good (in every prompt from now on): " if want
+            else "Released (it will expire like the rest): ")
+    return head + "; ".join(done[:3])
+
+
+_FORGET_ASK = re.compile(
+    r"(?i)\b(forget|drop|delete|remove|stop keeping|no longer (?:keep|remember))\b")
+
+
+def _owner_asked_to_drop(ctx, query: str) -> bool:
+    """Did HIS OWN WORDS in this turn ask to drop this fact?
+
+    The evidence is ctx.owner_ask - his message, never the model's brief -
+    and it has to carry both a forget instruction and the fact's own words.
+    A model paraphrase, a worker's brief or an empty context is not his
+    instruction, so a pinned fact survives those, which is the protection the
+    store's pinned=0 filter exists for."""
+    said = str(getattr(ctx, "owner_ask", "") or "")
+    if not said or not _FORGET_ASK.search(said):
+        return False
+    words = [w for w in re.findall(r"\w+", (query or "").lower())
+             if len(w) > 2]
+    low = said.lower()
+    return all(w in low for w in words) if words else False
+
+
 def _forget(args, ctx, app):
     q = args["query"]
+    # A PIN IS HIS, AND SO IS THE INSTRUCTION TO DROP IT (main 12-17). The
+    # store keeps pinned rows safe from a model-called forget, which is
+    # right: a model that misreads a turn must not wipe what he asked to
+    # keep. But a pin he cannot revoke is a fact he cannot get rid of, so the
+    # tool decides on EVIDENCE, not on being called: his own words in this
+    # turn (ctx.owner_ask, never our brief) have to ask for it, and the words
+    # have to be the fact's. Without that, the first call says the fact is
+    # kept and asks; the next turn, with him saying it, removes it.
     n = ctx.store.forget(q)
+    _pinned_left = [r for r in ctx.store.memory_list(query=q, limit=10)
+                    if r.get("pinned")]
+    _his_words = _owner_asked_to_drop(ctx, q)
+    if _pinned_left and _his_words:
+        n += ctx.store.forget(q, include_pinned=True)
     # THE REPLY IS CHECKED AGAINST THE STORE, NOT COMPOSED BESIDE IT: a
     # "cleared" that leaves the row behind is worse than a refusal
     rep0 = ctx.store.forget_report(q)
@@ -10963,6 +11062,8 @@ _IMPLS = {
     "commitment": _commitment,
     "constraint": _constraint,
     "forget": _forget,
+    "memory_list": _memory_list,
+    "memory_pin": _memory_pin,
     "recall": _recall,
     "fact_history": _fact_history,
     "people_audit": _people_audit,
