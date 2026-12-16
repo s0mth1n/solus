@@ -30,8 +30,10 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
@@ -162,19 +164,25 @@ def has_config(field: str, default: str):
     return True, ""
 
 
-def run_test_file(rel: str, cache: dict):
-    """(ok, why). One file, serially: this box is shared."""
-    if rel in cache:
-        return cache[rel]
-    path = _repo_path(rel)
+def run_test_file(rel: str, cache: dict, root: str | None = None):
+    """(ok, why). One file, serially: this box is shared.
+
+    `root` runs it against a copy of the tree instead of the working tree.
+    """
+    key = rel if not root or root == REPO else (root, rel)
+    if key in cache:
+        return cache[key]
+    path = _repo_path(rel, root)
     if path is None:
-        cache[rel] = (False, f"{rel} does not exist")
-        return cache[rel]
+        cache[key] = (False, f"{rel} does not exist")
+        return cache[key]
     env = dict(os.environ)
     env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     # the suite's conftest and its `solus` imports resolve from backend/,
     # so the test runs from there with a path relative to it
-    cwd = BACKEND if path.startswith(BACKEND) else REPO
+    base = root or REPO
+    backend = os.path.join(base, "backend")
+    cwd = backend if path.startswith(backend) else base
     rel_path = os.path.relpath(path, cwd)
     try:
         got = subprocess.run(
@@ -182,18 +190,18 @@ def run_test_file(rel: str, cache: dict):
              "no:cacheprovider", "--timeout=180"],
             cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
-        cache[rel] = (False, f"{rel} timed out")
-        return cache[rel]
+        cache[key] = (False, f"{rel} timed out")
+        return cache[key]
     except Exception as e:
-        cache[rel] = (False, f"{rel} could not run ({type(e).__name__})")
-        return cache[rel]
+        cache[key] = (False, f"{rel} could not run ({type(e).__name__})")
+        return cache[key]
     ok = got.returncode == 0
     why = ""
     if not ok:
         tail = (got.stdout or "").strip().splitlines()[-3:]
         why = f"{rel} fails here: " + " / ".join(t.strip() for t in tail)
-    cache[rel] = (ok, why[:300])
-    return cache[rel]
+    cache[key] = (ok, why[:300])
+    return cache[key]
 
 
 _MARK = re.compile(r"<!--\s*claim:\s*([^>]*?)-->", re.S)
@@ -223,9 +231,19 @@ def markers_of(line: str) -> list:
     return out
 
 
-def _repo_path(path: str):
+def _repo_path(path: str, root: str | None = None):
     """A marker names a path the way the tree reads it: solus/x.py is under
-    backend/, tests/y.py too, docs/z.md is at the top."""
+    backend/, tests/y.py too, docs/z.md is at the top.
+
+    `root` resolves the same path inside another copy of the tree, which is
+    where a mutation is made.
+    """
+    if root and root != REPO:
+        for base in (root, os.path.join(root, "backend")):
+            full = os.path.join(base, path)
+            if os.path.exists(full):
+                return full
+        return None
     for base in (REPO, BACKEND):
         full = os.path.join(base, path)
         if os.path.exists(full):
@@ -302,6 +320,36 @@ def resolve_marker(m: dict, test_cache: dict,
     return bad, closed
 
 
+_PROOF_ROOT = None
+
+
+def proof_root() -> str:
+    """A throwaway copy of the tree that mutations are made in.
+
+    The working tree is never written: a mutation is a write, and a write
+    that is interrupted half way leaves source code that was never reviewed
+    in the tree. Copied once per run, without .git or bytecode, so a proof
+    costs a copy rather than the repo.
+    """
+    global _PROOF_ROOT
+    if _PROOF_ROOT is None:
+        dst = tempfile.mkdtemp(prefix="solus-proof-")
+        shutil.copytree(REPO, os.path.join(dst, "tree"),
+                        ignore=shutil.ignore_patterns(
+                            ".git", "__pycache__", "*.pyc", "node_modules",
+                            ".pytest_cache", "*.egg-info"))
+        _PROOF_ROOT = os.path.join(dst, "tree")
+    return _PROOF_ROOT
+
+
+def drop_proof_root() -> None:
+    """Remove the copy. Best effort: a leftover temp dir is not a failure."""
+    global _PROOF_ROOT
+    if _PROOF_ROOT:
+        shutil.rmtree(os.path.dirname(_PROOF_ROOT), ignore_errors=True)
+        _PROOF_ROOT = None
+
+
 _MUT = "AUDITMUT"
 
 
@@ -351,15 +399,16 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
         rec["detail"] = ("the row names no code literal, so there is "
                          "nothing to break")
         return rec
+    root = proof_root()
     for t in tests:
         rel = t.partition("::")[0]
-        ok, why = run_test_file(rel, test_cache)
+        ok, why = run_test_file(rel, test_cache, root)
         if not ok:
             rec.update(result="red-baseline", detail=why)
             return rec
     reds = []
     for path, literal in lits:
-        full = _repo_path(path)
+        full = _repo_path(path, root)
         try:
             orig = open(full, encoding="utf-8", errors="replace").read()
         except OSError:
@@ -368,14 +417,18 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             continue
         broken = orig.replace(literal, _mutate(literal), 1)
         got = []
+        # the file lives in the copy, so an interrupted run leaves the
+        # working tree untouched; the original goes back either way, so the
+        # next literal starts from clean code
         try:
             with open(full, "w", encoding="utf-8") as f:
                 f.write(broken)
             for t in tests:
                 rel = t.partition("::")[0]
                 # a fresh cache: the baseline run above cached the green
-                # result for this same file
-                ok, why = run_test_file(rel, {})
+                # result for this same file, and the cache is keyed by root
+                # and file, not by what the file now says
+                ok, why = run_test_file(rel, {}, root)
                 got.append((rel, ok, why))
         finally:
             with open(full, "w", encoding="utf-8") as f:
@@ -1250,6 +1303,7 @@ def main() -> int:
         for m in moved:
             print(f"  row {m['row']} ({m['w']}): {m['published']} -> "
                   f"{m['audited']} - {m['why']}")
+    drop_proof_root()
     if a.write:
         problems = write_markdown(a.write, out, rows, lines_by_row)
         if problems:

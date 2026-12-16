@@ -163,6 +163,44 @@ def test_a_closed_gap_is_out_of_date_and_not_missing():
     assert b["closed"] == []
 
 
+def test_a_killed_proof_leaves_the_working_tree_byte_identical():
+    """A proof mutates source. If the run is killed mid-mutation, the working
+    tree must be exactly what it was: the mutation is made in a copy, so the
+    tree the run was killed over is never written at all."""
+    import glob
+    import os
+    import subprocess
+    import sys
+    import tempfile
+    import time
+
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    target = os.path.join(repo, "backend", "solus", "risk.py")
+    before = open(target, "rb").read()
+    script = (
+        "import sys; sys.path.insert(0, 'scripts'); import score_audit as A\n"
+        "line = ('<!--claim: row_48 | code=solus/risk.py::_INTERP | "
+        "test=tests/test_risk.py -->')\n"
+        "print(A.prove_row(A.markers_of(line), {}), flush=True)\n")
+    p = subprocess.Popen([sys.executable, "-c", script],
+                         cwd=os.path.join(repo, "backend"),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        # wait for the copy to exist, then give the run time to be inside a
+        # mutation, then kill it without letting any finally block run
+        for _ in range(200):
+            if glob.glob(os.path.join(tempfile.gettempdir(), "solus-proof-*")):
+                break
+            time.sleep(0.05)
+        time.sleep(1.5)
+        p.kill()
+    finally:
+        p.wait(timeout=30)
+    assert open(target, "rb").read() == before, \
+        "a killed proof left source modified in the working tree"
+
+
 def test_a_marker_naming_code_that_is_not_there_is_missing():
     line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
             '<!--claim: row_3 | code=solus/nothing_xyz.py::nope --> |')
