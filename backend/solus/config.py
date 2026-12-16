@@ -78,8 +78,13 @@ class Provider:
 
     def __post_init__(self) -> None:
         # one place, so a provider built from the config, from the app's own
-        # API or from a test all mean the same thing by "off"
+        # API or from a test all mean the same thing by "off". All three
+        # flags, because the mistake was in the boundary and not in the one
+        # field that happened to show it first - and keyless is the sharpest
+        # of them: it says the provider needs no credential at all.
         self.enabled = _flag(self.enabled)
+        self.keyless = _flag(self.keyless, False)
+        self.light = _flag(self.light, False)
 
     def api_key(self) -> str:
         return os.environ.get(self.api_key_env, "")
