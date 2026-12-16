@@ -58,6 +58,8 @@ PORT = 8790
 PATH = "/webhook"
 OUTBOX_CAP = 20    # messages kept for a later retry
 OUTBOX_KEY = "wa_outbox"
+OUTBOX_TRIES = 6   # attempts before a message is marked dead, not retried
+OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt, capped at an hour
 
 MAX_BODY = 2 * 1024 * 1024        # a webhook bigger than this is refused
 MAX_HEADER = 16 * 1024
@@ -671,6 +673,18 @@ class WhatsApp:
         send cannot grow the queue without end."""
         if isinstance(item, str):
             item = {"kind": "text", "text": item}
+        item.setdefault("attempts", 0)
+        item.setdefault("next_at", 0.0)
+        if self.store and not item.get("id"):
+            try:
+                summary = (str(item.get("text") or "")
+                           or str(item.get("name") or "")
+                           or os.path.basename(str(item.get("path") or "")))
+                item["id"] = self.store.delivery_add(
+                    "whatsapp", item.get("kind", "text"),
+                    summary.strip().split("\n")[0][:120] or "(file)")
+            except Exception:      # noqa: BLE001 - the ledger never blocks
+                pass
         self._outbox.append(item)
         if len(self._outbox) > OUTBOX_CAP:
             dropped = len(self._outbox) - OUTBOX_CAP
@@ -691,39 +705,106 @@ class WhatsApp:
         except OSError:
             pass
 
-    async def _flush_outbox(self) -> None:
-        """Send what a failed attempt kept, with one line that says so."""
+    async def _flush_outbox(self, force: bool = False) -> None:
+        """Send what a failed attempt kept, with one line that says so.
+
+        The same rule as the Telegram door: backoff per attempt, and a
+        message marked dead after the last attempt rather than retried
+        forever (12-16)."""
         if self._flushing or not self._outbox:
             return
-        from .msgshape import for_whatsapp
-        from .telegram import outgoing_text
         self._flushing = True
         try:
+            now = time.time()
+            due = [it for it in self._outbox
+                    if force or float(it.get("next_at") or 0) <= now]
+            if not due:
+                return
             mid = await self._send_text(
                 "One message didn't get through earlier. Here it is:")
             if mid is None:
+                await self._after_failure(due[0], "lead-in failed")
                 return
-            while self._outbox:
-                item = self._outbox[0]
-                if item.get("kind") == "doc":
-                    ok = await self._send_document_once(
-                        item.get("path", ""), item.get("caption", ""),
-                        item.get("name") or os.path.basename(
-                            str(item.get("path", ""))))
-                    if not ok:
-                        return          # still down: the file stays queued
-                    self._outbox.pop(0)
-                    self._save_outbox()
-                    self._forget_temp(item.get("path", ""))
+            for item in list(due):
+                if item not in self._outbox:
                     continue
-                mid = await self._send_text(for_whatsapp(
-                    redact_literals(outgoing_text(item.get("text", "")))))
-                if mid is None:
-                    return          # still down: it stays queued
-                self._outbox.pop(0)
-                self._save_outbox()
+                ok = await self._deliver_item(item)
+                if ok:
+                    self._outbox.remove(item)
+                    self._save_outbox()
+                    self._settle_sent(item)
+                    continue
+                await self._after_failure(item, "send failed")
+                return                  # one failure stops the pass
         finally:
             self._flushing = False
+
+    async def _deliver_item(self, item: dict) -> bool:
+        from .msgshape import for_whatsapp
+        from .telegram import outgoing_text
+        if item.get("kind") == "doc":
+            ok = await self._send_document_once(
+                item.get("path", ""), item.get("caption", ""),
+                item.get("name") or os.path.basename(
+                    str(item.get("path", ""))))
+            if ok:
+                self._forget_temp(item.get("path", ""))
+            return ok
+        mid = await self._send_text(for_whatsapp(
+            redact_literals(outgoing_text(item.get("text", "")))))
+        return mid is not None
+
+    async def _after_failure(self, item: dict, error: str) -> None:
+        item["attempts"] = int(item.get("attempts") or 0) + 1
+        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)), 3600.0)
+        item["next_at"] = time.time() + delay
+        self._save_outbox()
+        did = item.get("id")
+        if self.store and did:
+            try:
+                self.store.delivery_attempt(did, error, item["next_at"])
+            except Exception:      # noqa: BLE001
+                pass
+        if item["attempts"] >= OUTBOX_TRIES:
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            await self._mark_dead(item)
+
+    def _settle_sent(self, item: dict) -> None:
+        did = item.get("id")
+        if self.store and did:
+            try:
+                self.store.delivery_sent(did)
+            except Exception:      # noqa: BLE001
+                pass
+
+    async def _mark_dead(self, item: dict) -> None:
+        """A message that never went through is said once, then left."""
+        summary = (str(item.get("text") or "")
+                   or str(item.get("name") or "a file")).strip()
+        summary = summary.split("\n")[0][:80]
+        did = item.get("id")
+        if self.store and did:
+            try:
+                self.store.delivery_dead(did, "gave up after retries")
+            except Exception:      # noqa: BLE001
+                pass
+        try:
+            await self._send_text(
+                f"I couldn't deliver this: {summary}. It is in the delivery "
+                "log, so nothing is lost.")
+        except Exception:          # noqa: BLE001
+            pass
+
+    def deliveries(self, state: str | None = None, limit: int = 20) -> list:
+        """The ledger he can open: what was sent, pending, or failed."""
+        if not self.store:
+            return []
+        try:
+            return self.store.delivery_rows(state, limit)
+        except Exception:          # noqa: BLE001
+            return []
 
     async def _send_text(self, text: str) -> int | None:
         to = self._recipient()

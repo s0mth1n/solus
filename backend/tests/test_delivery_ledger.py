@@ -118,3 +118,77 @@ def test_he_can_open_the_ledger_with_a_command(tmp_path, monkeypatch):
         assert "failed" in said and "a message that died" in said, said
     finally:
         srv.stop()
+
+
+def _wa(app, monkeypatch, script):
+    from test_whatsapp import creds
+    from solus import whatsapp as W
+    ch = W.WhatsApp(creds(), app.store)
+    ch.to = "REDACTED"
+    state = {"calls": 0, "sent": []}
+
+    async def post(payload):
+        state["calls"] += 1
+        if script(state["calls"]) == "fail":
+            raise RuntimeError("graph 500")
+        state["sent"].append(payload["text"]["body"])
+        return {"messages": [{"id": str(state["calls"])}]}
+
+    monkeypatch.setattr(ch, "_post", post)
+    return ch, state
+
+
+def test_a_whatsapp_send_that_fails_then_works_arrives(tmp_path, monkeypatch):
+    app, srv = make_app(tmp_path, {})
+    try:
+        ch, state = _wa(app, monkeypatch,
+                        lambda n: "fail" if n <= 6 else "ok")
+        asyncio.run(ch.send("the answer he waited for"))
+        assert ch.undelivered() == 1, "the words were swallowed"
+        assert ch.deliveries()[0]["state"] == "pending"
+        for _ in range(3):
+            asyncio.run(ch._flush_outbox(force=True))
+            if not ch.undelivered():
+                break
+        assert ch.undelivered() == 0, "it never arrived after the failures"
+        assert ch.deliveries()[0]["state"] == "sent", ch.deliveries()
+        assert any("the answer he waited for" in b.lower()
+                   for b in state["sent"]), state["sent"]
+    finally:
+        srv.stop()
+
+
+def test_a_whatsapp_target_that_never_answers_is_marked_dead(
+        tmp_path, monkeypatch):
+    app, srv = make_app(tmp_path, {})
+    try:
+        from solus import whatsapp as W
+        ch, state = _wa(app, monkeypatch, lambda n: "fail")
+        asyncio.run(ch.send("the answer he waited for"))
+        for _ in range(W.OUTBOX_TRIES + 2):
+            asyncio.run(ch._flush_outbox(force=True))
+        assert ch.undelivered() == 0, "a dead message keeps being retried"
+        rows = ch.deliveries()
+        assert rows[0]["state"] == "dead", rows
+        assert rows[0]["attempts"] >= W.OUTBOX_TRIES, rows
+        calls = state["calls"]
+        asyncio.run(ch._flush_outbox(force=True))
+        assert state["calls"] == calls, "it retried a dead message"
+    finally:
+        srv.stop()
+
+
+def test_both_doors_share_one_ledger(tmp_path, monkeypatch):
+    """A channel that retries on one door and not the other is a bug waiting
+    for the day he uses the other door: both write the same ledger."""
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg, _ = _tg(app, monkeypatch, lambda n: "fail")
+        ch, _s = _wa(app, monkeypatch, lambda n: "fail")
+        asyncio.run(tg.send("from telegram"))
+        asyncio.run(ch.send("from whatsapp"))
+        rows = tg.deliveries()
+        assert {r["transport"] for r in rows} == {"telegram", "whatsapp"}, rows
+        assert len(ch.deliveries()) == 2
+    finally:
+        srv.stop()
