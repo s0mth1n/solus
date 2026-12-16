@@ -708,6 +708,27 @@ def _fold_exe(cmd: str) -> str:
 
     return _EXE_TOKEN.sub(sub, cmd or "")
 
+def _too_expensive_to_scan(cmd: str) -> str:
+    """Why this command cannot be scanned within the lexer's budget, or "".
+
+    A SCAN THAT RUNS OUT OF BUDGET IS CANNOT-SEE, NOT "NOTHING FOUND" (main
+    12-16). A lexer with no bound does not make the classifier wrong, it makes
+    it slow, and slow on the approval path is a denial: the command neither
+    runs nor is refused, and whatever happens at the timeout becomes the real
+    policy. Worse, whoever can make the classifier expensive would also choose
+    what happens when it gives up - so the answer here is the carded one.
+    """
+    try:
+        from . import shelllex
+        for _ in shelllex.scan_shell(cmd, subst="uq", comments=True):
+            pass
+    except shelllex.ScanBudgetExceeded as e:
+        return (f"this command is too expensive to scan ({e}), so what it does "
+                "cannot be read")
+    except Exception:                     # noqa: BLE001 - a lexer fault is cannot-see too
+        return "the command could not be lexed, so what it does cannot be read"
+    return ""
+
 
 def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
                    ) -> str:
@@ -718,6 +739,9 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
     # only where the projection is provable (see its docstring).
     from . import shellshape
     c = shellshape.project(_fold_exe(cmd or ""))
+    # a refusal needs no parse; anything else we cannot afford to read is asked
+    if _too_expensive_to_scan(c):
+        return CONSENT
     # backslash-split words (r\m -rf) are read as the word they spell
     _w = _words(c) if "\\" in c else None
     c_norm = " ".join(_w) if _w else c
