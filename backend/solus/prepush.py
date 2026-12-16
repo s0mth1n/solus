@@ -3,11 +3,17 @@
 He gets the review before the push, not after. The hook reads the refs git
 hands it on stdin, works out which commits are actually going out (not the
 whole branch, not the whole repo), reviews the lines those commits add, and
-blocks only on the three things worth blocking a push for:
+blocks only on the things worth blocking a push for:
 
   - a new swallowed exception
   - a secret in the added lines
   - a test that cannot fail
+  - a doc the tree's own docs gate says the code contradicts
+
+The docs rules are not here. They are backend/scripts/docs_truth.py, the
+marker gate that already exists: this hook decides whether that gate has
+anything to look at in this push, runs it, and blocks on what it says. One
+checker, one copy of the rules, so the two cannot drift apart.
 
 Everything else is printed and does not block, because a hook that stops him
 for a long line is a hook he turns off. It says how long it took, and there
@@ -24,6 +30,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
 
 HOOK = "pre-push"
@@ -31,10 +38,21 @@ OURS = "pre-push.solus"
 LOG = "solus-bypass.log"
 BYPASS_ENV = "SOLUS_SKIP_HOOK"
 
-BLOCKING = ("swallowed exception", "test cannot fail")
+BLOCKING = ("swallowed exception", "test cannot fail", "doc contradiction",
+            "docs check could not run")
 _SECRET = re.compile(
     r"\b(gh[pousr]_[A-Za-z0-9_]{10,}|sk-[A-Za-z0-9_-]{16,}|"
     r"AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b")
+# the docs gate this repo already has, and the code the docs make claims
+# about: a change to either is a reason to run it
+DOC_GATE = os.path.join("backend", "scripts", "docs_truth.py")
+DOC_SUFFIX = ".md"
+EVIDENCE_PREFIX = ("android/", "backend/solus/")
+# what the gate prints for a claim whose backing is gone:
+#   FAIL  docs/DESIGN.md:71  interfaces_as_built  - the file is not there
+FAIL_LINE = re.compile(
+    r"^FAIL\s+(?P<doc>[^:\s]+):(?P<line>\d+)\s+(?P<claim>\S+)"
+    r"\s+-\s+(?P<detail>.+)$")
 
 HOOK_BODY = """#!/bin/sh
 # Installed by Solus. Runs the review, then any hook that was here before.
@@ -158,6 +176,87 @@ def added_lines(root: str, commits: list) -> list:
     return out
 
 
+def _at_ref(root: str, ref: str, path: str) -> bool:
+    """Is that path there at the commit being pushed? A doc the push deletes
+    is not a doc to check."""
+    return bool(_git(root, ["ls-tree", "--name-only", ref, path]).strip())
+
+
+def changed_paths(root: str, commits: list) -> list:
+    """Every path the push touches, including one it deletes."""
+    if not commits:
+        return []
+    oldest = commits[-1]
+    base = _git(root, ["rev-parse", "--verify", "--quiet",
+                       "%s^" % oldest]).strip()
+    if not base:
+        base = _git(root, ["hash-object", "-t", "tree", "/dev/null"]).strip()
+    return _git(root, ["diff", "--name-only", "%s..%s"
+                       % (base, commits[0])]).split()
+
+
+def docs_step(root: str, commits: list, changed: list) -> dict:
+    """Run the docs gate this tree has, when this push gives it work.
+
+    Cheap when there is nothing to check, and it says why it did not run: a
+    gate that goes quiet without saying so is a gate that has been turned
+    off. A tree that does not carry the gate yet says that too, rather than
+    passing the docs unchecked in silence.
+    """
+    started = time.time()
+    got = {"ran": False, "why": "", "ref": commits[0] if commits else "",
+           "findings": [], "docs": 0, "code": 0, "error": "", "note": "",
+           "seconds": 0.0}
+    if not commits:
+        got["why"] = "there is no commit in this push"
+        return got
+    ref = commits[0]
+    docs = [p for p in changed
+            if p.endswith(DOC_SUFFIX) and _at_ref(root, ref, p)]
+    code = [p for p in changed if p.startswith(EVIDENCE_PREFIX)]
+    got["docs"], got["code"] = len(docs), len(code)
+    if not docs and not code:
+        got["why"] = ("this push touches no doc and no code the docs name "
+                      "(%d file%s)"
+                      % (len(changed), "" if len(changed) == 1 else "s"))
+        return got
+    gate = os.path.join(root, DOC_GATE)
+    if not os.path.exists(gate):
+        got["why"] = ("this tree has no docs gate yet (%s is not here), so "
+                      "the docs in this push went unchecked" % DOC_GATE)
+        return got
+    try:
+        res = subprocess.run([sys.executable, gate], cwd=root,
+                             capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as e:
+        got["ran"], got["error"] = True, str(e)
+        got["seconds"] = round(time.time() - started, 2)
+        return got
+    got["ran"] = True
+    for line in (res.stdout or "").splitlines():
+        m = FAIL_LINE.match(line.strip())
+        if m:
+            got["findings"].append({
+                "class": "doc contradiction", "path": m.group("doc"),
+                "line": int(m.group("line")), "severity": "high",
+                "cost": "%s: %s" % (m.group("claim"), m.group("detail"))})
+    if res.returncode not in (0, 1):
+        got["error"] = ("%s exited %d: %s"
+                        % (DOC_GATE, res.returncode,
+                           (res.stderr or res.stdout or "").strip()[:200]))
+    elif res.returncode == 1 and not got["findings"]:
+        got["error"] = ("%s failed and named nothing it could point at"
+                        % DOC_GATE)
+    dirty = _git(root, ["status", "--porcelain", "--", "*.md"]).strip()
+    if dirty:
+        got["note"] = ("the gate reads the working tree, which has "
+                       "uncommitted changes in %d doc%s"
+                       % (len(dirty.splitlines()),
+                          "" if len(dirty.splitlines()) == 1 else "s"))
+    got["seconds"] = round(time.time() - started, 2)
+    return got
+
+
 def review(root: str, stdin_text: str = "", now: float | None = None) -> dict:
     """What this push would add, split into blocking and advisory."""
     started = time.time()
@@ -192,9 +291,16 @@ def review(root: str, stdin_text: str = "", now: float | None = None) -> dict:
                              "severity": "high",
                              "cost": "a credential would be pushed to the "
                                      "remote and stay in its history"})
+    docs = docs_step(root, commits, changed_paths(root, commits))
+    blocking += docs["findings"]
+    if docs["error"]:
+        blocking.append({"class": "docs check could not run", "path": "docs",
+                         "line": 0, "severity": "high",
+                         "cost": docs["error"]})
     took = (now if now is not None else time.time()) - started
     return {"commits": commits, "blocking": blocking, "advisory": advisory,
-            "seconds": round(took, 2), "files": sorted(by_file)}
+            "seconds": round(took, 2), "files": sorted(by_file),
+            "docs": docs}
 
 
 def render(got: dict) -> str:
@@ -207,6 +313,21 @@ def render(got: dict) -> str:
                len(got["files"]), "" if len(got["files"]) == 1 else "s",
                got["seconds"]))
     lines = [head]
+    d = got.get("docs") or {}
+    if d:
+        if not d["ran"]:
+            lines.append("Docs: not checked - %s." % d["why"])
+        elif d["error"]:
+            lines.append("Docs: could not run - %s." % d["error"])
+        else:
+            lines.append("Docs: %s at %s, %d doc%s and %d code path%s in "
+                         "this push, %d contradicted - %.2fs"
+                         % (DOC_GATE, (d["ref"] or "")[:8], d["docs"],
+                            "" if d["docs"] == 1 else "s", d["code"],
+                            "" if d["code"] == 1 else "s",
+                            len(d["findings"]), d["seconds"]))
+        if d.get("note"):
+            lines.append("  note: " + d["note"])
     if got["blocking"]:
         lines.append("")
         lines.append("BLOCKED - fix these, or push with %s=1 to override:"

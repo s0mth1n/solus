@@ -202,3 +202,97 @@ def test_the_tool_is_registered():
     from solus import tools
     src = open(tools.__file__, encoding="utf-8").read()
     assert '"pre_push_review": _pre_push_review' in src
+
+
+# ---- the docs gate is the one the tree has, not a second copy of it -----
+
+GATE_FAIL = """import sys
+print("FAIL  docs/DESIGN.md:71  interfaces_as_built  - "
+      "android/ is not there")
+sys.exit(1)
+"""
+GATE_OK = """import sys
+print("21 claims checked and backed, 0 failed")
+sys.exit(0)
+"""
+GATE_BROKEN = "raise SystemExit(3)\n"
+
+
+def _gate(root, body):
+    _write(root, "backend/scripts/docs_truth.py", body)
+
+
+def test_a_doc_the_gate_contradicts_blocks_the_push(tmp_path):
+    root = _repo(tmp_path)
+    _gate(root, GATE_FAIL)
+    _write(root, "docs/DESIGN.md", "# design\n")
+    sha = _commit(root)
+    got = pp.review(root, _refs(sha))
+    assert "doc contradiction" in [f["class"] for f in got["blocking"]]
+    f = [x for x in got["blocking"] if x["class"] == "doc contradiction"][0]
+    assert f["path"] == "docs/DESIGN.md" and f["line"] == 71
+    out = pp.render(got)
+    assert "DESIGN.md:71  doc contradiction" in out
+    assert "interfaces_as_built" in out
+
+
+def test_a_clean_gate_lets_the_push_through_and_says_it_ran(tmp_path):
+    root = _repo(tmp_path)
+    _gate(root, GATE_OK)
+    _write(root, "docs/DESIGN.md", "# design\n")
+    sha = _commit(root)
+    got = pp.review(root, _refs(sha))
+    assert got["docs"]["ran"] is True and got["docs"]["docs"] == 1
+    assert not got["blocking"]
+    assert "Docs: backend/scripts/docs_truth.py at" in pp.render(got)
+
+
+def test_a_change_to_code_the_docs_name_runs_the_gate(tmp_path):
+    root = _repo(tmp_path)
+    _gate(root, GATE_FAIL)
+    _write(root, "backend/solus/tools.py", "x = 1\n")
+    sha = _commit(root)
+    got = pp.review(root, _refs(sha))
+    assert got["docs"]["ran"] is True and got["docs"]["code"] == 1
+
+
+def test_a_push_that_touches_no_doc_skips_the_gate_and_says_why(tmp_path):
+    root = _repo(tmp_path)
+    _gate(root, GATE_FAIL)
+    _write(root, "front/app.kt", "val x = 1\n")
+    sha = _commit(root)
+    got = pp.review(root, _refs(sha))
+    assert got["docs"]["ran"] is False
+    assert "no doc and no code the docs name" in got["docs"]["why"]
+    assert not got["blocking"]
+    assert "Docs: not checked -" in pp.render(got)
+
+
+def test_a_gate_that_cannot_run_blocks(tmp_path):
+    root = _repo(tmp_path)
+    _gate(root, GATE_BROKEN)
+    _write(root, "docs/DESIGN.md", "# design\n")
+    sha = _commit(root)
+    got = pp.review(root, _refs(sha))
+    assert [f["class"] for f in got["blocking"]] == ["docs check could not run"]
+    assert "Docs: could not run -" in pp.render(got)
+
+
+def test_a_tree_without_the_gate_says_so_instead_of_passing_quietly(tmp_path):
+    root = _repo(tmp_path)
+    _write(root, "docs/DESIGN.md", "# design\n")
+    sha = _commit(root)
+    got = pp.review(root, _refs(sha))
+    assert got["docs"]["ran"] is False
+    assert "no docs gate yet" in got["docs"]["why"]
+    assert "Docs: not checked -" in pp.render(got)
+    # a gate that is not in the tree is not a gate that failed: it is said,
+    # not blocked on, so the hook still works on a branch that predates it
+    assert not got["blocking"]
+
+
+def test_the_hook_calls_the_tree_gate_and_keeps_no_rules_of_its_own():
+    import inspect
+    src = inspect.getsource(pp)
+    assert "docstruth" not in src          # no second checker, ever
+    assert pp.DOC_GATE == os.path.join("backend", "scripts", "docs_truth.py")
