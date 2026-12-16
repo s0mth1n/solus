@@ -985,11 +985,15 @@ class Solus:
                 "loop_heartbeat": self._loop_heartbeat_loop,
                 "turn_reaper": self._turn_reaper_loop,
                 "silence": self._silence_loop,
-                "heartbeat": self._heartbeat_loop}
+                "heartbeat": self._heartbeat_loop,
+                "selfmon": self._selfmon_loop,
+                "budget": self._budget_loop}
         loops = [self._loop_supervisor(name, _fns[name])
                  for name, spec in loopsmod.LOOPS.items()
                  if spec.get("wrapped") and name in _fns
-                 and (name != "heartbeat" or self.cfg.heartbeat_minutes > 0)]
+                 and (name != "heartbeat" or self.cfg.heartbeat_minutes > 0)
+                 and (name != "selfmon" or self.cfg.selfmon_minutes > 0)
+                 and (name != "budget" or self.cfg.budget_minutes > 0)]
         loops.append(self._poll_supervisor())
         loops.append(self._loop_stall_watch())
         if self.appapi is not None:

@@ -31,7 +31,7 @@ No row moved on this run.
 | Row | W | Gap, as a checkable token |
 |---|---|---|
 | 2 | 3 | `solus/agent.py::compact_midturn` - In-turn context fitting (long tool loops) |
-| 8 | 1 | `solus/agent.py::"/compress"` - Slash commands |
+| 8 | 1 | `solus/agent.py::"/retry"` - Slash commands |
 | 11 | 1 | `solus/llm.py::cache_control` - Provider prompt-cache control |
 | 15 | 3 | `solus/store.py::reworded` - Write-time dedupe of reworded repeats |
 | 17 | 3 | `solus/agent.py::extract_facts` - Auto-remember extraction from owner turns, question guard |

@@ -12,7 +12,7 @@ import time
 
 from tests.test_cron_manage import bare_agent, ctx_for
 from tests.test_fixes import run
-from solus import tools
+from solus import backonline, tools
 from solus.store import Store
 
 
@@ -180,8 +180,11 @@ def test_a_fire_that_overlaps_the_previous_run_is_recorded_once(tmp_path):
 
 
 def test_a_slot_missed_while_down_is_recorded_as_missed(tmp_path):
-    # due two hours ago on an hourly job: past the catch-up grace
-    a, st, sid = _agent(tmp_path, every=3600, due=time.time() - 7200)
+    # due past the catch-up window on an hourly job: main 12-16 made a slot
+    # inside backonline.CATCHUP_WINDOW_S run late instead of being given up,
+    # so "missed" now means later than that window, not later than the grace
+    a, st, sid = _agent(tmp_path, every=3600,
+                        due=time.time() - (backonline.CATCHUP_WINDOW_S + 3600))
     _spin(a, st, sid, want=lambda runs: bool(runs), ticks=60)
     r = st.schedule_runs(sid, 1)[0]
     assert r["status"].startswith("missed ")
