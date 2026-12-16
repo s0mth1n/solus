@@ -298,6 +298,11 @@ CREATE TABLE IF NOT EXISTS groups (
   enabled INTEGER NOT NULL DEFAULT 0,
   triggers TEXT NOT NULL DEFAULT '',   -- user ids he let trigger it
   act_granted TEXT NOT NULL DEFAULT '',  -- user ids he let change state here
+  invited_by INTEGER,                  -- who added the bot to this group
+  invited_by_name TEXT NOT NULL DEFAULT '',
+  owner_present INTEGER NOT NULL DEFAULT 0,  -- he added it, or he spoke here
+  told_at REAL,                        -- when he was told about it
+  left_at REAL,                        -- when it was removed
   first_seen REAL,                     -- the first message it saw here
   last_seen REAL,                      -- the last one
   created REAL NOT NULL,
@@ -4932,6 +4937,36 @@ class Store:
         r = self.db.execute("SELECT * FROM groups WHERE chat_id = ?",
                             (int(chat_id),)).fetchone()
         return dict(r) if r else None
+
+    def group_invited(self, chat_id: int, by_id=None, by_name: str = "",
+                      owner_present: bool = False) -> None:
+        """The bot was added to a group: who added it, and whether that was
+        him (which is the only proof it has that he is in it)."""
+        self.db.execute(
+            "UPDATE groups SET invited_by = ?, invited_by_name = ?,"
+            " owner_present = MAX(owner_present, ?), updated = ?"
+            " WHERE chat_id = ?",
+            (int(by_id or 0), str(by_name or ""), 1 if owner_present else 0,
+             time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_owner_here(self, chat_id: int) -> None:
+        """He spoke here: the group is his, whatever it was before."""
+        self.db.execute(
+            "UPDATE groups SET owner_present = 1, updated = ?"
+            " WHERE chat_id = ?", (time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_mark_left(self, chat_id: int) -> None:
+        self.db.execute(
+            "UPDATE groups SET left_at = ?, enabled = 0, updated = ?"
+            " WHERE chat_id = ?", (time.time(), time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_told(self, chat_id: int) -> None:
+        self.db.execute("UPDATE groups SET told_at = ? WHERE chat_id = ?",
+                        (time.time(), int(chat_id)))
+        self.db.commit()
 
     def group_set_act(self, chat_id: int, granted: str) -> None:
         """The named list of members he has allowed to change state here."""

@@ -9775,7 +9775,36 @@ class Solus:
         await self._say(f"Forgotten: {got.get('memory', 0)} note(s) and "
                         f"{got.get('log', 0)} line(s) from {title}.")
 
+    async def _joined_group(self, item: dict) -> None:
+        """It was added to a group: say so once, if it is not his.
+
+        Nothing is done there for anyone until he enables it, and a group he
+        is not in is not even that: it stays silent and keeps nothing.
+        """
+        from . import groups as _grp
+        try:
+            cid = int(item.get("chat_id") or 0)
+        except (TypeError, ValueError):
+            return
+        if not cid:
+            return
+        owner_id = getattr(getattr(self, "tg", None), "owner_id", None)
+        by = item.get("from_id")
+        note = _grp.note_invite(
+            self.store, cid, title=item.get("chat_title") or "",
+            by_id=by, by_name=item.get("from_name") or "",
+            owner_added=(owner_id is not None and by == owner_id))
+        self.trace("group_joined", chat=cid,
+                   his=bool((self.store.group_get(cid) or {})
+                            .get("owner_present")),
+                   told=bool(note.get("tell")))
+        if note.get("tell"):
+            await self._say(note["tell"], owner_only=True)
+
     async def _handle_inner(self, item: dict) -> None:
+        if item.get("event") == "joined_group":
+            await self._joined_group(item)
+            return
         if item.get("event") == "left_group":
             await self._left_group(item)
             return

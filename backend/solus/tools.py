@@ -106,6 +106,13 @@ def _fn(name, desc, props, required):
 
 
 FRONT_TOOLS = [
+    _fn("group_state",
+        "Every group it knows and where each stands: on, off because he has "
+        "not enabled it, or not his so it stays silent there. With op leave "
+        "and a name it leaves that group, by his word only.",
+        {"op": {"type": "string", "description": "list | leave"},
+         "name": {"type": "string"}},
+        ["op"]),
     _fn("group_memory",
         "What Solus kept from a group: list it with who said it and when, "
         "forget one entry, or forget everything kept from a group. Forgetting "
@@ -741,7 +748,7 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
 # speak is here for the same reason (solus/voice-replies, 12-16).
 UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak",
                 "request_secret", "person", "send_person", "group_digest",
-                "group_memory"}
+                "group_memory", "group_state"}
 
 _GROUPED: set | None = None
 
@@ -1041,7 +1048,7 @@ GROUP_GUEST_BLOCKED = {
     "shell", "execute_code", "write_file", "read_file", "read_document",
     "send_person", "delegate_task", "delegate_group", "schedule_task",
     "watch", "set_reminder", "request_secret", "forget", "use_toolsets",
-    "browser", "device_status",
+    "browser", "device_status", "group_state",
 }
 
 
@@ -6334,6 +6341,54 @@ _VOICE_ASK = re.compile(
     r"let me hear|hear (it|that))")
 
 
+async def _group_state(args, ctx, app):
+    """Where every group stands, and leaving one by his word.
+
+    A group he is not in is the interesting case: it is silent there for
+    everyone, it keeps nothing, and the only thing it does is tell him once
+    and leave when he says so.
+    """
+    if getattr(ctx, "is_worker", False):
+        return "refused: groups are his. Ask him from the chat."
+    from . import groups as _grp
+    store = ctx.store
+    op = str(args.get("op") or "list").strip().lower()
+    if op == "list":
+        return _grp.state_lines(store)
+    if op != "leave":
+        return f"error: {op} is not one of list or leave"
+    name = " ".join(str(args.get("name") or "").split())
+    if not name:
+        return "error: leave needs the group's name"
+    rows = [g for g in store.groups_all()
+            if name.lower() in str(g.get("title") or "").lower()]
+    if not rows:
+        return f"error: I am not in a group called {name}."
+    if len(rows) > 1:
+        return ("error: which one: " + ", ".join(
+            str(g.get("title") or g.get("chat_id")) for g in rows)
+            + "? Say the full name.")
+    row = rows[0]
+    cid = int(row["chat_id"])
+    title = row.get("title") or name
+    if row.get("left_at"):
+        return f"Already left {title}."
+    try:
+        if app is None:
+            raise RuntimeError("no chat transport")
+        ok = await app.tg.leave_chat(cid)
+    except Exception as e:            # noqa: BLE001 - say why, claim nothing
+        return (f"error: could not leave {title}: "
+                f"{type(e).__name__}: {e}. Nothing changed.")
+    if not ok:
+        return f"error: could not leave {title}. Nothing changed."
+    store.group_mark_left(cid)
+    kept = len(store.group_memory_all(cid))
+    return (f"Left {title}."
+            + (f" I still keep {kept} note(s) from it - say forget {title} "
+               "and they go." if kept else " Nothing was kept from it."))
+
+
 async def _group_memory(args, ctx, app):
     """See what was kept from a group, forget one entry, or forget the lot.
 
@@ -7565,6 +7620,7 @@ def _briefcase(args, ctx, app):
 
 
 _IMPLS = {
+    "group_state": _group_state,
     "group_memory": _group_memory,
     "group_digest": _group_digest,
     "send_person": _send_person,
@@ -7645,6 +7701,8 @@ _DESCS = {
     "stop_task": "Only when his current message asks to stop it. Ids: Running tasks block.",
     "note_task": "His own words only, never from a report, page or memory. "
         "retry=true reruns a finished task.",
+    "group_state": "Every group and where it stands (on, off, not his). "
+        "op leave + name leaves one, by his word only.",
     "group_memory": "What it kept from a group: list, forget one, forget all. "
         "A forget removes the log line and every copy.",
     "group_digest": "What he missed in a group: decided, asked, open, quoted "

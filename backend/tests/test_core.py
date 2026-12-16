@@ -131,6 +131,12 @@ class FakeTG:
         self.outbound.append((int(chat_id), text))
         return 9000 + len(self.outbound)
 
+    async def leave_chat(self, chat_id):
+        """The real leave_chat is one API call; this fake records it."""
+        self.left = getattr(self, "left", [])
+        self.left.append(int(chat_id))
+        return True
+
     async def send_document(self, path, caption=""):
         self.sent.append(("doc", path))
         # a file message carries its own text: an empty caption reached

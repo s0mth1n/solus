@@ -95,10 +95,20 @@ def gate(store, chat_id, title: str = "", sender_id=None, owner_id=None,
     if row is None:
         # seen for the first time: registered, and off until he enables it
         store.group_upsert(cid, title=title, enabled=False)
-        return {"mode": "off", "line": "", "owner": False}
-    if not row.get("enabled"):
-        return {"mode": "off", "line": "", "owner": False}
+        row = store.group_get(cid) or {}
+    if row.get("left_at"):
+        return {"mode": "off", "line": "", "owner": False, "why": "left"}
     owner = owner_id is not None and sender_id == owner_id
+    if owner and not row.get("owner_present"):
+        # he spoke here: the group is his now (still off until he enables it)
+        store.group_owner_here(cid)
+        row = store.group_get(cid) or row
+    if not is_his(row):
+        # a group he is not in: silence for everyone, whatever is asked
+        return {"mode": "off", "line": "", "owner": False, "why": "not his"}
+    if not row.get("enabled"):
+        return {"mode": "off", "line": "", "owner": False,
+                "why": "not enabled"}
     if not owner and not may_trigger(row, sender_id):
         if addressed(text, mentioned=mentioned, reply_to_bot=reply_to_bot):
             return {"mode": "refuse", "owner": False,
@@ -108,6 +118,65 @@ def gate(store, chat_id, title: str = "", sender_id=None, owner_id=None,
     if not addressed(text, mentioned=mentioned, reply_to_bot=reply_to_bot):
         return {"mode": "silent", "line": "", "owner": False}
     return {"mode": "answer", "line": "", "owner": owner}
+
+
+# ---- a group he is not in ------------------------------------------------
+#
+# Telegram never tells a bot who else is in a group, so "his" is decided from
+# the evidence it has: he added the bot, or he has spoken there. Anything else
+# is a group he is not known to be in, and it does nothing there for anyone -
+# no memory, no notes, no tools, no sends, no answering as him - and tells him
+# once, with the name and who added it.
+
+
+def is_his(row: dict) -> bool:
+    return bool(row and row.get("owner_present"))
+
+
+def state_of(row: dict) -> dict:
+    """Where this group stands for him, and the one line that says why."""
+    if not row:
+        return {"state": "unknown", "line": "Not a group it knows."}
+    title = row.get("title") or "That group"
+    if row.get("left_at"):
+        return {"state": "left", "line": f"Left {title}."}
+    if not is_his(row):
+        who = row.get("invited_by_name") or "someone"
+        return {"state": "not_his",
+                "line": (f"{title}: he is not in it ({who} added me). I stay "
+                         f"silent there - say leave {title} and I will go.")}
+    if not row.get("enabled"):
+        return {"state": "off",
+                "line": (f"{title}: off. He has not enabled it, so I stay "
+                         "silent there.")}
+    return {"state": "on", "line": f"{title}: on."}
+
+
+def state_lines(store) -> str:
+    rows = store.groups_all()
+    if not rows:
+        return "No groups yet."
+    return "\n".join("- " + state_of(r)["line"] for r in rows)
+
+
+def note_invite(store, chat_id: int, title: str = "", by_id=None,
+                by_name: str = "", owner_added: bool = False) -> dict:
+    """The bot was added somewhere. Returns what to tell him, if anything."""
+    store.group_upsert(int(chat_id), title=title, enabled=False)
+    store.group_invited(int(chat_id), by_id=by_id, by_name=by_name,
+                        owner_present=owner_added)
+    row = store.group_get(int(chat_id)) or {}
+    if is_his(row):
+        return {"tell": ""}          # he added it: no notice needed
+    if row.get("told_at"):
+        return {"tell": ""}          # told once, never again
+    store.group_told(int(chat_id))
+    who = by_name or (f"user {by_id}" if by_id else "someone")
+    name = title or "a group"
+    return {"tell": (f'I was added to "{name}" by {who}, and you are not in '
+                     "it. I am staying silent there and will not keep "
+                     f'anything from it. Say "leave {name}" if you want me '
+                     "out.")}
 
 
 def may_trigger(row: dict, sender_id) -> bool:
@@ -127,6 +196,8 @@ def enable(store, chat_id: int, title: str = "", triggers=()) -> dict:
     """He turns a group on, naming it and who may trigger it."""
     who = ",".join(str(int(x)) for x in triggers or [] if str(x).strip())
     store.group_upsert(int(chat_id), title=title, enabled=True, triggers=who)
+    # enabling it himself is also him saying he is in it
+    store.group_owner_here(int(chat_id))
     return store.group_get(int(chat_id)) or {}
 
 

@@ -373,6 +373,18 @@ class Telegram:
                                 "chat_title": _chat.get("title") or "",
                                 "chat_type": _chat.get("type", "group"),
                                 "from_id": _frm.get("id")})
+                elif _new in ("member", "administrator") \
+                        and _chat.get("type") in ("group", "supergroup"):
+                    # it was ADDED somewhere: who did it matters, because
+                    # that is the only evidence it has about whether he is
+                    # in the group (solus/group-uninvited)
+                    out.append({"event": "joined_group",
+                                "chat_id": _chat.get("id"),
+                                "chat_title": _chat.get("title") or "",
+                                "chat_type": _chat.get("type", "group"),
+                                "from_id": _frm.get("id"),
+                                "from_name": (_frm.get("first_name")
+                                              or _frm.get("username") or "")})
                 continue
             m = u.get("message") or u.get("edited_message")
             if not m:
@@ -411,6 +423,18 @@ class Telegram:
                 self._group_log(chat, frm,
                                 m.get("text") or m.get("caption") or "",
                                 m.get("message_id"), when=m.get("date"))
+                if frm.get("id") == self.owner_id and self._store is not None:
+                    # HIS OWN LINE IS PROOF HE IS IN THE GROUP, recorded here
+                    # so the gate knows it even when the message itself is
+                    # only chatter and never reaches the agent
+                    try:
+                        if self._store.group_get(int(chat.get("id"))) is None:
+                            self._store.group_upsert(
+                                int(chat.get("id")),
+                                title=chat.get("title") or "", enabled=False)
+                        self._store.group_owner_here(int(chat.get("id")))
+                    except Exception:      # noqa: BLE001
+                        pass
             text = m.get("text") or ""
             mentioned = False
             replied_to_bot = False
@@ -424,7 +448,10 @@ class Telegram:
                     text = text.replace(mention, "").strip()
                 elif not replied_to_bot:
                     # observe mode: unmentioned group chatter goes to the
-                    # rolling buffer, never to the agent and never to disk
+                    # rolling buffer, never to the agent and never to disk.
+                    # HIS OWN line is the exception: it is how the gate
+                    # learns the group is his (solus/group-uninvited), and
+                    # the gate still answers only what is addressed.
                     if text and chat.get("id") is not None:
                         self._group_buf_note(chat["id"], frm, text)
                     continue
@@ -595,6 +622,11 @@ class Telegram:
             self._last_mid = last_id
             self._last_text = text[:4000]
         return last_id
+
+    async def leave_chat(self, chat_id: int) -> bool:
+        """Leave a group by his word. A failure is reported, never hidden."""
+        res = await self._post("leaveChat", json={"chat_id": int(chat_id)})
+        return bool(res)
 
     async def send_to(self, chat_id: int, text: str) -> int | None:
         """Send words to a chat that is not his own (another person).
