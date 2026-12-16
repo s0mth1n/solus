@@ -14146,6 +14146,30 @@ class Solus:
         self.trace("workspace_ask", target=target[:120])
         return True
 
+    def _corrections_line(self) -> str:
+        """What he has changed his mind about, in the words he would read.
+
+        The store holds every replaced pair; this is the sentence that hands
+        them back as a list rather than one line at a time."""
+        try:
+            pairs = self.store.corrections(limit=6)
+        except Exception as e:  # noqa: BLE001
+            self.trace("corrections_failed", err=str(e)[:120])
+            pairs = []
+        if not pairs:
+            return ("Nothing yet - you have not corrected me on anything "
+                    "I kept.")
+        lines = []
+        for c in pairs:
+            when = ""
+            if c.get("now_ts"):
+                when = " (" + time.strftime(
+                    "%d %b", time.localtime(float(c["now_ts"]))) + ")"
+            lines.append(f"- now: {c['now']}{when}; before: {c['was']}")
+        head = ("One thing you have changed, newest first:" if len(lines) == 1
+                else f"{len(lines)} things you have changed, newest first:")
+        return head + "\n" + "\n".join(lines)
+
     async def _keep_from_plain_command(self, text: str, item: dict) -> bool:
         """A keep said as a command: pin the subject and answer honestly,
         including when there was nothing to pin."""
@@ -14192,6 +14216,18 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="clock")
             self.trace("clock_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _CORRECTIONS_ASK.search(text):
+            # "where have I corrected you" is a question about the store, and
+            # the store can answer it: every replaced pair it holds, newest
+            # first, rather than a worker or a model guess.
+            mid = item.get("message_id")
+            out = self._corrections_line()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="corrections")
+            self.trace("corrections_plain", text=text[:40])
             return True
         if isinstance(text, str) and _PIN_CUE.search(text):
             # "don't ever forget the gate code" is a keep, and it was being
@@ -35206,6 +35242,13 @@ def _pin_split(text: str) -> tuple:
     if len(tail.split()) < 2:
         return q, ""
     return head, tail
+
+
+_CORRECTIONS_ASK = re.compile(
+    r"(?i)\b(?:where|what)\s+(?:have|did|do)\s+i\s+"
+    r"(?:correct|corrected|change|changed)\b"
+    r"|\bwhat\s+have\s+i\s+changed\s+my\s+mind\s+about\b"
+    r"|\bwhere\s+have\s+you\s+had\s+to\s+correct\s+me\b")
 
 
 def _pin_topic(text: str) -> str:
