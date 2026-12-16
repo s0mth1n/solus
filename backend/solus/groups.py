@@ -253,6 +253,28 @@ def render(d: dict, local=None) -> str:
     return "\n".join(lines)
 
 
+def in_group() -> bool:
+    """Is this turn happening inside a group?"""
+    return current() is not None
+
+
+def here() -> int:
+    """The chat id of the group this turn is in, or 0."""
+    g = current() or {}
+    try:
+        return int(g.get("chat_id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def is_this_group(chat_id) -> bool:
+    """A tool asked about a group: is it the one this turn is in?"""
+    try:
+        return bool(here()) and int(chat_id) == here()
+    except (TypeError, ValueError):
+        return False
+
+
 def remember(store, text: str, source: str = "group", from_id=None,
              from_name: str = "", message_id=None, ts=None) -> int:
     """A note from a group goes to that group's memory, never his."""

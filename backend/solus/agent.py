@@ -11998,6 +11998,15 @@ class Solus:
         """
         try:
             from . import people as _ppl
+            from . import groups as _grp
+            if _grp.current():
+                # WHAT A PERSON SAYS IN A GROUP IS NOT A PROFILE. Nothing a
+                # member says there becomes a fact about them in his private
+                # people record, so nothing follows them into another group
+                # or into an answer he gets alone (solus/group-isolation).
+                self.trace("people_skipped_in_group",
+                           chat=(_grp.current() or {}).get("chat_id"))
+                return
             now = time.time()
             for name, words in _ppl.promises_in(text):
                 pid = _ppl.record_promise(self.store, words, name, said_at=now)

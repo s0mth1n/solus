@@ -1045,12 +1045,25 @@ GROUP_GUEST_BLOCKED = {
 }
 
 
+# Nothing that reads HIS private context is available inside a group, for
+# anyone: a group turn is answered in front of other people, and his history,
+# his files and his record of people are not theirs to hear (group-isolation).
+GROUP_PRIVATE_READERS = {
+    "history_search", "memory_file", "self_report", "commitment",
+    "constraint", "briefcase", "person", "forget", "task_status",
+    "list_tasks", "note_task", "stop_task",
+}
+
+
 async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
     try:
         from . import groups as _grp
         _g = _grp.current()
     except Exception:
         _g = None
+    if _g and name in GROUP_PRIVATE_READERS:
+        return ("refused: that is his private record and this is a group. "
+                "Nothing was read. Ask him in his own chat.")
     if _g and not _g.get("owner") and name in GROUP_GUEST_BLOCKED:
         return ("refused: in a group only my owner can have me run, fetch, "
                 "write, schedule or send anything. Nothing was done.")
@@ -6331,6 +6344,9 @@ async def _group_memory(args, ctx, app):
             str(g.get("title") or g.get("chat_id")) for g in rows)
             + "? Say the full name.")
     cid = int(rows[0]["chat_id"])
+    if _grp.in_group() and not _grp.is_this_group(cid):
+        return ("refused: this is a group, and only the group it is in can "
+                "be discussed here. Nothing was read.")
     local = getattr(app, "_local_now", None) if app is not None else None
     if op == "list":
         return _grp.render_memory(store, cid, local=local)
@@ -6390,6 +6406,9 @@ async def _group_digest(args, ctx, app):
             + "? Say the full name.")
     g = rows[0]
     chat_id = int(g["chat_id"])
+    if _grp.in_group() and not _grp.is_this_group(chat_id):
+        return ("refused: this is a group, and only the group it is in can "
+                "be discussed here. Nothing was read.")
     now = time.time()
     try:
         hours = float(args.get("hours") or 0)
