@@ -189,7 +189,13 @@ class Telegram:
         #: same-turn rule said yes and the second answer EDITED the first. A
         #: message id cannot be forgotten by a path that never runs.
         self._last_reply_to = None
-        self._merges_into = None
+        #: the chat the last real send went to. A merge must never cross chats:
+        #: keyed on the message id alone, a follow-up meant for one audience
+        #: EDITED the message another audience was reading and the second chat
+        #: received nothing (gate 12-17). Words written for one person landing
+        #: in front of another is the worst error there is, because he cannot
+        #: see it happen.
+        self._last_chat = None
         # why the last send failed, as the transport said it: a flood wait
         # and a dead target are different failures and a retry policy can
         # only tell them apart if the real error is kept (12-16)
@@ -754,7 +760,7 @@ class Telegram:
         self.sent_this_turn = 0
         self.merged_this_turn = 0
 
-    def _mergeable(self, text: str, reply_to=None) -> bool:
+    def _mergeable(self, text: str, reply_to=None, chat=None) -> bool:
         """Whether this text is a FRAGMENT that belongs on the message before it.
 
         A merge is for a one-line follow-up, and it must be impossible for it to
@@ -769,7 +775,11 @@ class Telegram:
         t = str(text or "").strip()
         if not t or len(t) > MERGE_MAX or "\n" in t:
             return False
-        return reply_to is not None and reply_to == self._last_reply_to
+        if reply_to is None or reply_to != self._last_reply_to:
+            return False
+        # the same chat, not just the same message: two audiences never share a
+        # bubble, and a merge that crossed chats left one of them silent
+        return chat is not None and chat == self._last_chat
 
     async def send(self, text: str, reply_to: int | None = None,
                    buttons: list | None = None,
@@ -791,7 +801,7 @@ class Telegram:
             # 12-10: the pronoun rule held on the delivery path while the
             # status path sent "that, researching")
             if (_points_back(text) and getattr(self, "_last_mid", None)
-                    and self._mergeable(text, _answered)):
+                    and self._mergeable(text, _answered, target)):
                 # a message that opens by pointing at an earlier one only
                 # means anything next to it: append it to the message
                 # already sent rather than sending a fragment alone
@@ -867,6 +877,7 @@ class Telegram:
             self._last_turn = self._turn
             self.sent_this_turn += 1
             self._last_reply_to = _answered
+            self._last_chat = target
         if overflow:
             # past the burst cap the answer is not truncated: the rest is
             # sent as the follow-up it is (12-16)

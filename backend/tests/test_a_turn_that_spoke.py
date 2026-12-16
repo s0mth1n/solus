@@ -157,3 +157,31 @@ def test_a_channel_that_does_not_count_is_left_alone():
     a.tg = TG()
     asyncio.run(a._ensure_the_turn_spoke("an answer", 7))
     assert said == []
+
+
+def test_two_chats_with_the_same_message_id_never_merge():
+    """A follow-up meant for one audience must not edit the message another
+    audience is reading. Keyed on the message id alone, the second chat got
+    SILENCE while the first chat's message was rewritten with text meant for
+    someone else (gate 12-17)."""
+    tg = _tg()
+    tg.begin_turn()
+    asyncio.run(tg.send("Here is the summary for this group.", reply_to=7,
+                        chat_id=111))
+    asyncio.run(tg.send("That is the whole list.", reply_to=7, chat_id=222))
+    assert len(tg.sent) == 2, tg.sent
+    assert tg.edited == [], (
+        "a merge crossed chats and left one audience with nothing: "
+        + repr(tg.edited))
+
+
+def test_two_chats_still_do_not_merge_after_a_real_merge():
+    """And once a merge has happened in one chat, the other chat is untouched."""
+    tg = _tg()
+    tg.begin_turn()
+    asyncio.run(tg.send("Here is the summary for this group.", reply_to=7,
+                        chat_id=111))
+    asyncio.run(tg.send("That is the whole list.", reply_to=7, chat_id=111))
+    assert len(tg.sent) == 1 and tg.merged_this_turn == 1
+    asyncio.run(tg.send("That is the whole list.", reply_to=7, chat_id=222))
+    assert len(tg.sent) == 2, tg.sent
