@@ -140,3 +140,24 @@ def test_an_empty_prompt_is_refused_plainly(tmp_path, monkeypatch):
     srv.stop()
     assert line.startswith("error:"), line
     assert not calls, "it called the provider with no prompt"
+
+
+def test_a_second_image_waits_its_slot(tmp_path, monkeypatch):
+    """The branch that runs when he asks for four images. The slot is the
+    provider's 45 seconds, so it is a setting: here it is one second, and the
+    test proves the spacing happens rather than that a comment says it does."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}],
+                                   "worker": [{"content": "x"}]})
+    app.cfg.image_slot_s = 1
+    calls = _stub(monkeypatch, [_Resp(200, _JPEG), _Resp(200, _JPEG)])
+    ctx = type("C", (), {"data_path": lambda self, p: os.path.join(
+        app.cfg.data_dir, p), "files": []})()
+    import time as _t
+    t0 = _t.monotonic()
+    line = run(T._image_generate({"prompt": "a red fox", "count": 2}, ctx, app))
+    elapsed = _t.monotonic() - t0
+    srv.stop()
+    assert len(calls) == 2, calls
+    assert len([f for f in ctx.files if f.endswith(".jpg")]) == 2, ctx.files
+    assert elapsed >= 1.0, f"the second call did not wait its slot: {elapsed:.2f}s"
+    assert "made " in line and "error" not in line.lower(), line

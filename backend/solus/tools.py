@@ -6864,6 +6864,16 @@ async def _image_generate(args, ctx, app):
     except (TypeError, ValueError):
         count = 1
     count = max(1, min(3, count))
+    # THE SLOT IS THE PROVIDER'S NUMBER, NOT OURS, so it is a setting rather
+    # than a constant: cfg.image_slot_s exists so the spacing can be tested at
+    # a one-second slot instead of costing the suite 45 seconds a call, and so
+    # a provider that changes its free tier is a config edit and not a patch.
+    slot = _IMAGE_SLOT_S
+    try:
+        slot = float(getattr(getattr(app, "cfg", None), "image_slot_s",
+                             _IMAGE_SLOT_S) or _IMAGE_SLOT_S)
+    except (TypeError, ValueError):
+        slot = _IMAGE_SLOT_S
     made, wait_line = [], ""
     for i in range(count):
         url = (_IMAGE_HOST + urllib.parse.quote(prompt)
@@ -6900,8 +6910,10 @@ async def _image_generate(args, ctx, app):
         made.append(os.path.basename(path))
         if i + 1 < count:
             # the next slot: the free tier counts per network, so waiting is
-            # the only way a second image is not refused
-            await asyncio.sleep(_IMAGE_SLOT_S + 1)
+            # the only way a second image is not refused. One second over the
+            # slot, because a call landing exactly on the boundary is a
+            # refused call.
+            await asyncio.sleep(max(0.0, slot) + 1)
     if not made:
         return wait_line or "error: nothing was made."
     line = ("made " + ", ".join(made) + f" ({w}x{h})")

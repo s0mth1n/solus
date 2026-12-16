@@ -221,6 +221,9 @@ class Config:
     worker_mem_mb: int = 384           # RLIMIT_AS for the worker subprocess
     reminder_poll: int = 20
     timezone: str = "Asia/Calcutta"
+    # the free image provider's per-network slot, in seconds: image_generate
+    # spaces a multi-image request by this. The provider's number, not ours.
+    image_slot_s: float = 45.0
     asr: Provider | None = None
     tts: Provider | None = None    # optional keyed /audio/speech (survey 8)
     voice_local_dir: str = ""      # local voice model folder; "" = <data>/tts
@@ -627,6 +630,7 @@ def load(path: str) -> Config:
         worker_mem_mb=int(limits.get("worker_mem_mb", 384)),
         reminder_poll=int(limits.get("reminder_poll", 20)),
         timezone=raw.get("timezone", "Asia/Calcutta"),
+        image_slot_s=float(raw.get("image_slot_s", 45.0) or 45.0),
         asr=(Provider(**raw["asr"]) if raw.get("asr") else None),
         tts=(Provider(**raw["tts"]) if raw.get("tts") else None),
         voice_local_dir=str(raw.get("voice_local_dir") or ""),
