@@ -1302,29 +1302,46 @@ class Telegram:
         kind, _wait = classify_send_error(error)
         if kind != "dead":
             return False
-        self._note_dead_target()
+        self._note_dead_target(error)
         return True
 
-    def _note_dead_target(self) -> None:
+    def _note_dead_target(self, why: str = "") -> None:
         """The target does not accept messages; a record so the next attempt
         does not spend a budget on it, cleared by the next send that works
-        (12-16)."""
+        (12-16).
+
+        The REASON is kept with the mark (row 12): "your chat is marked dead"
+        is not something he can act on, and "403 chat not found" is."""
         if not self._store or self.chat_id is None:
             return
         try:
             self._store.kv_set("tg_dead_target", json.dumps(
-                {"chat_id": str(self.chat_id), "ts": time.time()}))
+                {"chat_id": str(self.chat_id), "ts": time.time(),
+                 "why": str(why or "")[:200]}))
         except Exception:          # noqa: BLE001
             pass
 
-    def target_dead(self) -> bool:
+    def dead_target_info(self) -> dict:
+        """The mark as he would read it: when, and why. {} when not marked.
+
+        ROW 12'S VISIBILITY HALF. The mark stopped the retries on 12-16, and
+        it lived only in a key value: nothing he could open said his address
+        had been marked, so "did anything fail to reach me?" had no answer
+        from the chat. This is what /deliveries prints."""
         if not self._store or self.chat_id is None:
-            return False
+            return {}
         try:
             rec = json.loads(self._store.kv_get("tg_dead_target", "{}") or "{}")
         except Exception:          # noqa: BLE001
-            return False
-        return str(rec.get("chat_id") or "") == str(self.chat_id)
+            return {}
+        if str(rec.get("chat_id") or "") != str(self.chat_id):
+            return {}
+        return {"chat_id": str(self.chat_id),
+                "ts": float(rec.get("ts") or 0.0),
+                "why": str(rec.get("why") or "")}
+
+    def target_dead(self) -> bool:
+        return bool(self.dead_target_info())
 
     def _clear_dead_target(self) -> None:
         if not self._store:

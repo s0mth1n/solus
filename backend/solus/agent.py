@@ -17285,18 +17285,46 @@ class Solus:
                 await self._say(f"Could not restore: {res['why']}")
             return True
         if cmd == "/deliveries":
+            # THE MARK IS THE FIRST LINE, NOT A FOOTNOTE (row 12): if the
+            # address is marked dead then nothing below it is being retried,
+            # and a list of failures without that sentence reads as a channel
+            # that is still trying.
+            head = ""
+            try:
+                info = self.tg.dead_target_info()
+            except Exception:          # noqa: BLE001 - never lose the list
+                info = {}
+            if info:
+                when = (_owner_str(self.cfg, info.get("ts"), "%d %b %H:%M")
+                        if info.get("ts") else "earlier")
+                why = str(info.get("why") or "").strip()
+                head = (f"This chat is marked dead since {when}"
+                        + (f" ({why[:120]})" if why else "")
+                        + ". Nothing is being retried to it, and new "
+                        "messages are not queued for it. The mark clears "
+                        "itself the next time a message gets through.\n\n")
             rows = self.tg.deliveries(limit=15)
             if not rows:
-                await self._say("Nothing queued or sent through the "
+                await self._say(head + "Nothing queued or sent through the "
                                 "delivery log yet.")
                 return True
             marks = {"sent": "sent", "pending": "pending", "dead": "FAILED"}
             lines = []
             for r in rows:
                 t = _owner_str(self.cfg, r["ts"], "%d %b %H:%M")
+                # A DEAD ROW SAYS WHY (row 12). "FAILED" alone reads as a
+                # transient hiccup that is still being retried; the reason is
+                # what tells him the address refused it and nothing will try
+                # again.
+                _why = str(r.get("error") or "").strip()
+                if r["state"] == "dead" and _why:
+                    lines.append(f"{t} {marks.get('dead')}: "
+                                 f"{r['summary'][:50]} - {_why[:70]}")
+                    continue
                 lines.append(f"{t} {marks.get(r['state'], r['state'])}: "
                              f"{r['summary'][:60]}")
-            await self._say("Deliveries (newest first):\n" + "\n".join(lines))
+            await self._say(head + "Deliveries (newest first):\n"
+                            + "\n".join(lines))
             return True
         if cmd == "/audit":
             rows = self.store.audit_list(15)
