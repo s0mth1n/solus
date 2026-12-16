@@ -5066,7 +5066,7 @@ class Store:
         # They are joined here, in the block the model reads, so a question
         # that needs both ("who do I chase about the invoice before the
         # 20th") has both in one place.
-        rows, _via = self._expand_people(rows, limit)
+        rows, _via = self._expand_people(rows, limit, query)
         # A RETRIEVED FACT OLDER THAN A NEWER ONE ON THE SAME SUBJECT IS
         # NEVER PRESENTED AS THE ANSWER (live 12-16): he asks by the value he
         # is thinking of, that word appears in the row he replaced and in no
@@ -5444,7 +5444,8 @@ class Store:
         trust = str(r["trust"] or "").lower()
         return trust == "owner" and src in ("", "chat", "app", "owner")
 
-    def _expand_people(self, rows: list, limit: int) -> tuple:
+    def _expand_people(self, rows: list, limit: int,
+                       query: str = "") -> tuple:
         """One hop: the other live facts about a person the question reached.
 
         A question that needs two facts about one person ("who do I chase
@@ -5458,9 +5459,20 @@ class Store:
             known = [n for n in self.people_names() if n and len(n) > 2]
         except Exception:                              # noqa: BLE001
             known = []
+        # A PERSON THE QUESTION REACHED, NOT EVERY PERSON IN THE STORE
+        # (main 12-18). This seeded its names with people_names() - every
+        # person he has ever recorded - so any known name pulled that person's
+        # facts into every answer: with a people row for Ravi, recall("dentist")
+        # returned "Ravi is my landlord and he fixes the water pump" beside the
+        # dentist fact, and the model has no way to tell padding from a match.
+        # A person is reached when the question names them, or when a retrieved
+        # fact does.
+        ql = (query or "").lower()
+        reached = [n for n in known
+                   if re.search(r"\b" + re.escape(n.lower()) + r"\b", ql)]
         names = list(dict.fromkeys(
-            known + [w for t in texts
-                     for w in re.findall(r"\b[A-Z][a-z]{2,}\b", t)]))
+            reached + [w for t in texts
+                       for w in re.findall(r"\b[A-Z][a-z]{2,}\b", t)]))
         seen = {_recall_id(r) for r in rows}
         extra, via = [], {}
         for n in names:
