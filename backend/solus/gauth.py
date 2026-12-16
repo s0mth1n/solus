@@ -27,6 +27,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+import urllib.parse
+
 import httpx
 
 from . import netpolicy, secrets
@@ -44,6 +46,16 @@ SCOPES = ("https://www.googleapis.com/auth/gmail.modify "
           "https://www.googleapis.com/auth/calendar "
           "https://www.googleapis.com/auth/drive.readonly "
           "https://www.googleapis.com/auth/documents.readonly")
+
+# What a write needs on top of the read grant. documents lets Solus create
+# and edit a Doc; drive.file is the narrow Drive scope - only files Solus
+# creates, or files he opens with it. Nothing wider, ever: a tool that writes
+# must not be able to read his whole Drive.
+WRITE_SCOPES = ("https://www.googleapis.com/auth/documents "
+                "https://www.googleapis.com/auth/drive.file")
+
+AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+
 
 # the secret names, in the order the setup message lists them
 CLIENT_ID = "GOOGLE_CLIENT_ID"
@@ -147,6 +159,56 @@ def setup_hint() -> str:
               "token with offline access), allowed for "
               "oauth2.googleapis.com, gmail.googleapis.com, "
               "www.googleapis.com and docs.googleapis.com. Scopes: " + SCOPES)
+
+
+def granted() -> set:
+    """The scopes the token in hand was actually issued for."""
+    return {x for x in str(last_scope() or "").split() if x}
+
+
+def can_write() -> bool:
+    """True only when the token can honour a Doc write. A tool must ask this
+    before it calls, so he never gets a 403 dressed up as a failure."""
+    return "https://www.googleapis.com/auth/documents" in granted()
+
+
+def consent_url(redirect: str = "http://localhost") -> str:
+    """The link he clicks to grant the write scopes.
+
+    An installed-app client has no redirect host we own, so this lands on
+    localhost and the browser shows a page that will not load: the `code=` in
+    that address bar is what he sends back. Stated plainly in
+    `write_refusal`, because a link whose next step is unexplained is a dead
+    end he has to debug.
+    """
+    try:
+        client_id = _value(CLIENT_ID)
+    except GoogleError:
+        return ""          # nothing to build a link from: the hint says why
+    q = urllib.parse.urlencode({
+        "client_id": client_id,
+        "redirect_uri": redirect,
+        "response_type": "code",
+        "scope": " ".join(WRITE_SCOPES),
+        "access_type": "offline",
+        "prompt": "consent",
+    })
+    return f"{AUTH_URL}?{q}"
+
+
+def write_refusal(what: str = "writing to a Doc") -> str:
+    """The one line a write tool says instead of calling Google on a token
+    that cannot honour it."""
+    if can_write():
+        return ""
+    link = consent_url()
+    if not link:
+        return setup_hint()
+    return (f"{what} needs one more permission from him, and I do not have "
+            f"it: the Google token in hand is read-only for Docs and Drive. "
+            f"Open this link, approve the two scopes, then send me the code "
+            f"from the address bar of the page it lands on (the page itself "
+            f"will not load - that is expected):\n{link}")
 
 
 async def _post_token(client: httpx.AsyncClient) -> dict:

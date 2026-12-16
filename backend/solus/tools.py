@@ -581,6 +581,13 @@ DRIVE_TOOLS = [
 ]
 
 DOCS_TOOLS = [
+    _fn("docs_create",
+        "Create a Google Doc with a title and text in it, and return its "
+        "link. Needs the write permission: if the token in hand cannot create "
+        "one, this says so and gives the link to grant it, rather than "
+        "failing at Google.",
+        {"title": {"type": "string"}, "body": {"type": "string"}},
+        []),
     _fn("docs_read",
         "Read a Google Doc as text, by its id (or its link) from "
         "drive_search: the words in reading order, with each link's "
@@ -610,7 +617,7 @@ _GOOGLE_TIMEOUT_KIND = {
     "mail_draft": "draft", "mail_send": "send",
     "calendar_list": "read", "calendar_manage": "write",
     "drive_search": "read", "drive_read": "read", "drive_list": "read",
-    "docs_read": "read", "docs_structure": "read",
+    "docs_read": "read", "docs_structure": "read", "docs_create": "write",
 }
 
 _GOOGLE_TIMEOUT_WORDS = {
@@ -662,7 +669,7 @@ TOOLSETS = {
     "calendar": {"calendar_list", "calendar_manage"},
     # his Google Drive and Docs, reads only (solus/gdrive.py, gdocs.py)
     "drive": {"drive_search", "drive_read", "drive_list"},
-    "docs": {"docs_read", "docs_structure"},
+    "docs": {"docs_read", "docs_structure", "docs_create"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
               "briefcase", "need_access"},

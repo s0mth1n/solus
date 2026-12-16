@@ -870,6 +870,40 @@ def _header(doc: dict, did: str, what: str) -> list:
             f"Link: https://docs.google.com/document/d/{did}/edit"]
 
 
+async def docs_create(args, ctx, app=None) -> str:
+    """Create a Google Doc with a title and text in it, and return its link.
+
+    The write scopes are checked before the call: a token that is read-only
+    for Docs gets the consent link and one sentence, never a 403 handed to him
+    as a failure.
+    """
+    refusal = gauth.write_refusal("creating a Google Doc")
+    if refusal:
+        return refusal
+    title = str(args.get("title") or "").strip() or "Untitled"
+    body = str(args.get("body") or "")
+    created = await gauth.call("POST", API, json={"title": title})
+    doc_id = str(created.get("documentId") or "")
+    if not doc_id:
+        return ("Google did not return a document id, so I cannot confirm the "
+                "Doc was created.")
+    if body:
+        await gauth.call(
+            "POST", f"{API}/{doc_id}:batchUpdate",
+            json={"requests": [{"insertText": {"location": {"index": 1},
+                                               "text": body}}]})
+    try:
+        got = await gauth.call("GET", f"{API}/{doc_id}")
+    except gauth.GoogleError as e:
+        return (f'created the Doc "{title}" (id {doc_id}) but reading it back '
+                f"failed ({e.msg}); check Drive before relying on it.")
+    text = render_plain_text(got)
+    link = f"https://docs.google.com/document/d/{doc_id}/edit"
+    if body.strip() and body.strip()[:40] not in text:
+        return f'created the Doc "{title}" but its text does not read back: {link}'
+    return f'created "{title}" with {len(body)} characters: {link}'
+
+
 async def docs_read(args, ctx, app=None) -> str:
     gauth.require()
     did, doc = await _fetch(args.get("document_id"))
