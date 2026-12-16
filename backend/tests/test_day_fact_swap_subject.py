@@ -66,4 +66,12 @@ def test_an_ambiguous_subject_asks_instead_of_picking_one(tmp_path):
     srv.stop()
     # nothing moved: both rows are still on the Friday
     assert len(live) == 2 and all(friday in r for r in live), live
-    assert "?" in said[-1] and "changed nothing" in said[-1].lower(), said[-1]
+    # and the question reads like a person asking, not a report about rows:
+    # the day once, the two rows told apart by the words that differ, no
+    # second copy of the date they share
+    line = said[-1]
+    assert line.startswith("Two on Friday:"), line
+    assert "priya" in line.lower() and "sam" in line.lower(), line
+    assert " or " in line and "?" in line, line
+    assert line.endswith("Nothing's changed yet."), line
+    assert friday not in line, line
