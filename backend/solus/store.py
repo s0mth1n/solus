@@ -153,7 +153,8 @@ CREATE TABLE IF NOT EXISTS history_archive (
   session TEXT NOT NULL,
   role TEXT NOT NULL,
   content TEXT NOT NULL,
-  ts REAL NOT NULL
+  ts REAL NOT NULL,
+  origin_id INTEGER             -- messages.id before this row was archived
 );
 CREATE INDEX IF NOT EXISTS idx_archive_session ON history_archive(session, id);
 
@@ -1491,21 +1492,29 @@ class Store:
         with the same key adds only rows it has not archived yet, and an
         owner-set title on the source session carries over."""
         rows = self.db.execute(
-            "SELECT session, role, content, ts FROM messages WHERE session=?",
-            (session,)).fetchall()
+            "SELECT id, session, role, content, ts FROM messages "
+            "WHERE session=?", (session,)).fetchall()
         if not rows or (require_owner
-                        and not any(r[1] == "user" for r in rows)):
+                        and not any(r[2] == "user" for r in rows)):
             return 0                # nothing the owner said: nothing to file
         key = key or session
         have = {(r[0], r[1], r[2]) for r in self.db.execute(
-            "SELECT role, content, ts FROM history_archive WHERE session=?",
-            (key,))}
-        new_rows = [r for r in rows if (r[1], r[2], r[3]) not in have]
+            "SELECT role, content, ts FROM history_archive "
+            "WHERE session=?", (key,))}
+        new_rows = [r for r in rows if (r[2], r[3], r[4]) not in have]
+        # Backfill lineage when an existing archive row is encountered while
+        # its original live message is still available.
+        for r in rows:
+            self.db.execute(
+                "UPDATE history_archive SET origin_id=? WHERE id=(SELECT id "
+                "FROM history_archive WHERE session=? AND role=? AND "
+                "content=? AND ts=? AND origin_id IS NULL ORDER BY id LIMIT 1)",
+                (r[0], key, r[2], r[3], r[4]))
         if new_rows:
             self.db.executemany(
-                "INSERT INTO history_archive(session, role, content, ts)"
-                " VALUES (?,?,?,?)",
-                [(key, r[1], r[2], r[3]) for r in new_rows])
+                "INSERT INTO history_archive(session, role, content, ts, "
+                "origin_id) VALUES (?,?,?,?,?)",
+                [(key, r[2], r[3], r[4], r[0]) for r in new_rows])
         if key != session and (new_rows or not self.db.execute(
                 "SELECT 1 FROM sessions WHERE id=?", (key,)).fetchone()):
             if title is None:
@@ -1513,7 +1522,9 @@ class Store:
                     "SELECT title FROM sessions WHERE id=?",
                     (session,)).fetchone()
                 title = cur[0] if cur else None
-            self._session_meta(key, rows, title)
+            self._session_meta(key,
+                               [(r[1], r[2], r[3], r[4]) for r in rows],
+                               title)
         if commit:
             self.db.commit()
         return len(new_rows)
@@ -1705,7 +1716,7 @@ class Store:
             self.db.commit()
             self.db.execute("BEGIN")
             rows = self.db.execute(
-                "SELECT role, content, ts FROM history_archive"
+                "SELECT role, content, ts, origin_id FROM history_archive"
                 " WHERE session=? ORDER BY id", (key,)).fetchall()
             title_row = self.db.execute(
                 "SELECT title FROM sessions WHERE id=?", (key,)).fetchone()
@@ -1723,7 +1734,7 @@ class Store:
                     "INSERT INTO session_trash"
                     "(id, title, rows_json, deleted) VALUES (?,?,?,?)",
                     (key, title_row[0] if title_row else None,
-                     json.dumps([[r[0], r[1], r[2]] for r in rows],
+                     json.dumps([[r[0], r[1], r[2], r[3]] for r in rows],
                                 ensure_ascii=False), now))
             self.db.execute(
                 "DELETE FROM history_archive WHERE session=?", (key,))
@@ -1758,9 +1769,10 @@ class Store:
             self.db.execute(
                 "DELETE FROM history_archive WHERE session=?", (key,))
             self.db.executemany(
-                "INSERT INTO history_archive(session, role, content, ts)"
-                " VALUES (?,?,?,?)",
-                [(key, r[0], r[1], r[2]) for r in rows])
+                "INSERT INTO history_archive(session, role, content, ts, "
+                "origin_id) VALUES (?,?,?,?,?)",
+                [(key, r[0], r[1], r[2], r[3] if len(r) > 3 else None)
+                 for r in rows])
             if row[0]:
                 self.db.execute(
                     "INSERT INTO sessions(id, title, created)"
@@ -1784,7 +1796,7 @@ class Store:
             self.db.commit()
             self.db.execute("BEGIN")     # reads share the write snapshot
             rows = self.db.execute(
-                "SELECT role, content, ts FROM history_archive"
+                "SELECT role, content, ts, origin_id FROM history_archive"
                 " WHERE session=? ORDER BY id", (key,)).fetchall()
             if not rows:
                 return None
@@ -1792,26 +1804,32 @@ class Store:
                 "SELECT id, title FROM sessions").fetchall())
             title = titles.get(key) or self._title_from(rows)
             current = self.db.execute(
-                "SELECT role, content, ts FROM messages WHERE session=?"
+                "SELECT id, role, content, ts FROM messages WHERE session=?"
                 " ORDER BY id", (live,)).fetchall()
-            if any(r[0] == "user" for r in current):
+            if any(r[1] == "user" for r in current):
                 cur_key = f"{live}-{int(time.time() * 1000)}"
                 # an owner's rename of the live chat carries over (Z7)
                 cur_title = titles.get(live) or self._title_from(current)
                 self.db.executemany(
                     "INSERT INTO history_archive(session, role, content,"
-                    " ts) VALUES (?,?,?,?)",
-                    [(cur_key, r[0], r[1], r[2]) for r in current])
+                    " ts, origin_id) VALUES (?,?,?,?,?)",
+                    [(cur_key, r[1], r[2], r[3], r[0]) for r in current])
                 self._session_meta(cur_key,
-                                   [(cur_key, *r) for r in current],
-                                   cur_title)
+                                   [(cur_key, r[1], r[2], r[3])
+                                    for r in current], cur_title)
                 archived_current = {"id": cur_key, "title": cur_title,
                                     "message_count": len(current)}
             self.db.execute("DELETE FROM messages WHERE session=?", (live,))
-            self.db.executemany(
-                "INSERT INTO messages(session, role, content, ts)"
-                " VALUES (?,?,?,?)",
-                [(live, r[0], r[1], r[2]) for r in rows])
+            for r in rows:
+                if r[3] is None:
+                    self.db.execute(
+                        "INSERT INTO messages(session, role, content, ts) "
+                        "VALUES (?,?,?,?)", (live, r[0], r[1], r[2]))
+                else:
+                    self.db.execute(
+                        "INSERT INTO messages(id, session, role, content, ts) "
+                        "VALUES (?,?,?,?,?)",
+                        (r[3], live, r[0], r[1], r[2]))
             self.db.execute("DELETE FROM history_archive WHERE session=?",
                             (key,))
             self.db.execute("DELETE FROM sessions WHERE id=?", (key,))
@@ -5404,10 +5422,59 @@ class Store:
         row references them, older than a day) are removed. VACUUM only
         when the freelist exceeds 25% of pages."""
         cutoff = time.time() - days * 86400
-        n_msg = self.db.execute(
-            "DELETE FROM messages WHERE ts < ?", (cutoff,)).rowcount
-        n_arc = self.db.execute(
-            "DELETE FROM history_archive WHERE ts < ?", (cutoff,)).rowcount
+        # A message is eligible only after a rolling summary checkpoint has
+        # covered its row id. Otherwise it may be the sole surviving copy of
+        # something said in that chat, so retention fails closed.
+        old_messages = self.db.execute(
+            "SELECT id, session FROM messages WHERE ts < ?", (cutoff,)
+        ).fetchall()
+        eligible_messages = []
+        for row in old_messages:
+            summary = self.chat_summary(row["session"])
+            try:
+                upto = int(summary.get("upto", 0))
+            except (TypeError, ValueError):
+                upto = 0
+            if int(row["id"]) <= upto:
+                eligible_messages.append(int(row["id"]))
+
+        # A live, non-superseded fact keeps its source line, as does a fact
+        # the owner pinned. The archive records the pre-archive message id,
+        # so the same protection follows it through /new and later pruning.
+        protected_sources = {int(r[0]) for r in self.db.execute(
+            "SELECT source_message_id FROM memory WHERE source_message_id "
+            "IS NOT NULL AND (superseded_by IS NULL OR pinned=1)")}
+        n_msg = 0
+        for offset in range(0, len(eligible_messages), 500):
+            batch = eligible_messages[offset:offset + 500]
+            marks = ",".join("?" for _ in batch)
+            params = list(batch)
+            if protected_sources:
+                protected = sorted(protected_sources)
+                marks_keep = ",".join("?" for _ in protected)
+                n_msg += self.db.execute(
+                    f"DELETE FROM messages WHERE id IN ({marks}) "
+                    f"AND id NOT IN ({marks_keep})",
+                    params + protected).rowcount
+            else:
+                n_msg += self.db.execute(
+                    f"DELETE FROM messages WHERE id IN ({marks})", params
+                ).rowcount
+
+        # Old archive rows from before origin ids were recorded are kept:
+        # their provenance cannot be checked safely. New rows can age out,
+        # except when a current or pinned memory fact still cites them.
+        protected = sorted(protected_sources)
+        if protected:
+            marks_keep = ",".join("?" for _ in protected)
+            n_arc = self.db.execute(
+                "DELETE FROM history_archive WHERE ts < ? AND origin_id IS "
+                f"NOT NULL AND origin_id NOT IN ({marks_keep})",
+                [cutoff] + protected).rowcount
+        else:
+            n_arc = self.db.execute(
+                "DELETE FROM history_archive WHERE ts < ? AND origin_id IS "
+                "NOT NULL", (cutoff,)).rowcount
         n_seen = self.db.execute(
             "DELETE FROM seen_messages WHERE ts < ?", (cutoff,)).rowcount
         n_audit = self.db.execute(
