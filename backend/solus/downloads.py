@@ -14,6 +14,7 @@ it.
 import json
 import os
 import shutil
+import tempfile
 import time
 
 SETTLE_S = 2.0                     # a file still growing is not finished
@@ -37,17 +38,30 @@ def copy_into_his_folder(src: str, dest_dir_path: str) -> str:
     os.makedirs(dest_dir_path, exist_ok=True)
     _sr.make_scratch(dest_dir_path)
     dest = os.path.join(dest_dir_path, os.path.basename(src))
-    tmp = dest + ".part-copy"
-    shutil.copyfile(src, tmp)
-    os.chmod(tmp, 0o660)
-    name = _sr.shell_user()
-    if name:
+    # A FIXED TEMPORARY NAME IS A RACE, NOT A GUARD (12-17). `dest +
+    # ".part-copy"` meant two copies of the same filename - a sweep and a turn
+    # sending the same download - wrote into one temporary file, and whichever
+    # renamed second found nothing there to rename. A unique name per copy, in
+    # the destination folder so the rename stays on one filesystem, and the
+    # temporary is removed on every path out.
+    fd, tmp = tempfile.mkstemp(prefix=".part-copy-", dir=dest_dir_path)
+    os.close(fd)
+    try:
+        shutil.copyfile(src, tmp)
+        os.chmod(tmp, 0o660)
+        name = _sr.shell_user()
+        if name:
+            try:
+                import grp
+                os.chown(tmp, -1, grp.getgrnam(name).gr_gid)
+            except (KeyError, OSError):
+                pass
+        os.replace(tmp, dest)
+    finally:
         try:
-            import grp
-            os.chown(tmp, -1, grp.getgrnam(name).gr_gid)
-        except (KeyError, OSError):
+            os.unlink(tmp)
+        except OSError:
             pass
-    os.replace(tmp, dest)
     return dest
 
 
@@ -63,10 +77,18 @@ def _seen(data_dir: str) -> dict:
 def _record(data_dir: str, seen: dict) -> None:
     try:
         path = os.path.join(data_dir, STATE)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(seen, f)
-        os.replace(tmp, path)
+        # the same fixed-name race as the copy above: two sweeps wrote into
+        # one downloads_delivered.json.tmp and one rename found nothing there
+        fd, tmp = tempfile.mkstemp(prefix=".state-", dir=data_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(seen, f)
+            os.replace(tmp, path)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
     except OSError:
         pass
 

@@ -9,6 +9,7 @@ the same time is where a copy-and-mark collides: the copy is written under a
 temporary name and renamed, so no reader ever sees half a file.
 """
 import os
+import shutil
 import threading
 import time
 
@@ -78,15 +79,95 @@ def test_a_turn_copying_at_the_same_time_does_not_collide(tmp_path,
         except Exception as e:      # noqa: BLE001
             errors.append(e)
 
-    threads = [threading.Thread(target=_turn) for _ in range(3)]
-    threads.append(threading.Thread(
-        target=lambda: downloads.sweep(str(tmp_path),
-                                       shellrun.workspace_root())))
-    for t in threads:
+    # five rounds: one pass can get lucky with a shared temporary name
+    for _round in range(5):
+        for name in list(os.listdir(dest)) if os.path.isdir(dest) else []:
+            os.unlink(os.path.join(dest, name))
+        threads = [threading.Thread(target=_turn) for _ in range(3)]
+        threads.append(threading.Thread(
+            target=lambda: downloads.sweep(str(tmp_path),
+                                           shellrun.workspace_root())))
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert errors == [], errors
+        landed = os.path.join(dest, "both.bin")
+        assert os.path.getsize(landed) == 4096
+        assert sorted(os.listdir(dest)) == ["both.bin"], os.listdir(dest)
+
+
+def test_two_copies_never_share_a_temporary_name(tmp_path, monkeypatch):
+    """A fixed temporary name is a race, not a guard.
+
+    12-17: the copy went to `dest + ".part-copy"`, so two copies of the same
+    filename wrote into ONE temporary file and whichever renamed second found
+    nothing to rename. Both copies are held at a barrier between the write and
+    the rename, so the collision is the test's own doing and not luck.
+    """
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
+    dest = downloads.dest_dir(shellrun.workspace_root())
+    a = _download(tmp_path / "a", "same.bin", body=b"a" * 4096, age=10.0)
+    b = _download(tmp_path / "b", "same.bin", body=b"b" * 4096, age=10.0)
+    both = threading.Barrier(2, timeout=10)
+    real = shutil.copyfile
+
+    def _copy_then_wait(src, dst):
+        real(src, dst)
+        both.wait()         # both copies written, neither renamed yet
+
+    monkeypatch.setattr(downloads.shutil, "copyfile", _copy_then_wait)
+    errors = []
+
+    def _one(src):
+        try:
+            downloads.copy_into_his_folder(src, dest)
+        except Exception as e:      # noqa: BLE001
+            errors.append(e)
+
+    ts = [threading.Thread(target=_one, args=(p,)) for p in (a, b)]
+    for t in ts:
         t.start()
-    for t in threads:
+    for t in ts:
         t.join()
     assert errors == [], errors
-    landed = os.path.join(dest, "both.bin")
-    assert os.path.getsize(landed) == 4096
-    assert sorted(os.listdir(dest)) == ["both.bin"], os.listdir(dest)
+    assert os.path.getsize(os.path.join(dest, "same.bin")) == 4096
+    assert [n for n in os.listdir(dest) if n != "same.bin"] == [], \
+        os.listdir(dest)
+
+
+def test_two_state_writes_never_share_a_temporary_name(tmp_path, monkeypatch):
+    """The state file's temporary name had the same defect one line down: a
+    fixed `.tmp`, so two sweeps wrote into one file and the second rename
+    found nothing. A clobbered state file means a download arrives twice or
+    not at all."""
+    data = str(tmp_path / "data")
+    os.makedirs(data, exist_ok=True)
+    seen_names = []
+    both = threading.Barrier(2, timeout=10)
+    real_replace = os.replace
+
+    def _replace(src, dst):
+        seen_names.append(src)
+        both.wait()
+        real_replace(src, dst)
+
+    monkeypatch.setattr(downloads.os, "replace", _replace)
+    errs = []
+
+    def _one(tag):
+        try:
+            downloads._record(data, {tag: 1})
+        except Exception as e:      # noqa: BLE001
+            errs.append(e)
+
+    ts = [threading.Thread(target=_one, args=(t,)) for t in ("a", "b")]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert errs == [], errs
+    assert len(set(seen_names)) == 2, seen_names
+    left = [n for n in os.listdir(data) if n != downloads.STATE]
+    assert left == [], left
+    assert isinstance(downloads._seen(data), dict)
