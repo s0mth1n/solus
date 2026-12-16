@@ -51,7 +51,19 @@ def _hhmmss(ts) -> str:
     not on the structural test's allowlist, which is how it was found.
     """
     try:
-        return dates.owner_str(float(ts), "%H:%M:%S")
+        t = float(ts)
+    except (TypeError, ValueError):
+        return "--:--:--"
+    try:
+        # A RECEIPT CAN BE ABOUT LAST WEEK (main 12-17). The timestamps here are
+        # the records' own times - the turn's ts, the log row's ts, a rule's
+        # created_at - not the moment he asked, so a bare clock time on an old
+        # record reads as today. That is a wrong time on his screen in a
+        # quieter way than the zone bug, so a record from another day says which
+        # day, and today's says nothing extra.
+        if dates.owner_day(t) != dates.owner_day():
+            return dates.owner_str(t, "%a %d %b, %H:%M:%S")
+        return dates.owner_str(t, "%H:%M:%S")
     except (TypeError, ValueError, OSError):
         return "--:--:--"
 
