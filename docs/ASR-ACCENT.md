@@ -142,3 +142,41 @@ Three things follow, and the first is the important one:
    baseline it should be compared against.
 3. The engine question is open again. Sarvam stays the first to try when a key
    is available; nothing here justifies another prompt.
+
+## The same sentence in a second voice: the 13% was the robot
+
+The synthetic baseline above used the local onnx voice. Re-run through
+`edge` with an Indian English voice (`en-IN-NeerjaNeural`), same sentence,
+same service, same hints. Fixture: `tests/fixtures/voice/unseen-indian-tts.ogg`.
+
+| voice and hint | transcript | content |
+|---|---|---|
+| local onnx, neutral hint | Kaal dopa haarteen baashe priyako kopiwa, ufas meen milna hai, in voice leana. | destroyed |
+| edge en-IN, neutral hint | कल दौपहर 3 बजे प्रिया को पूने के ऑफिस में मिलना है, इनवॉयस ले आना. | correct, in Devanagari |
+| edge en-IN, trimmed vocabulary | कल दौपहर तीन बजे प्रिया को पूने के ऑफिस में मिलना है. इनवॉयस ले आना. | correct, in Devanagari |
+| edge en-IN, no hint | कल दोपहर तीन बजे प्रिया को पूने के ओफिस में मिलना है, इनवॉइस ले आना. | correct, in Devanagari |
+| edge en-US, neutral hint | Kaldopahar teen by Apriya Kaopuna Co-Office Main Milna High, Invoice Luana. | mangled |
+
+Read it plainly:
+
+- **The 13% was the robot, not the accent.** The same sentence through a real
+  Indian English voice comes back correct - name, place, time and object all
+  there - with no hint at all. The local onnx voice is the weak link, and the
+  word-accuracy number against it was measuring a synthetic voice that whisper
+  cannot hear, not the accent he speaks in.
+- **The accent changes the script.** With an Indian English voice the answer
+  is Devanagari; with an American voice it is mangled Latin. A Latin-only word
+  metric scores the correct Devanagari transcript at minus 47%, which is why
+  the numbers in this document are only comparable within one voice and one
+  script.
+- **The hint is not doing work any more.** No hint, neutral hint and the
+  vocabulary all produce the same correct content on this voice. That closes
+  the prompt line for good: it mattered when the audio was bad.
+
+What this does not settle: these are two synthetic voices, not his voice. It
+moves the question from "is the engine good enough for the accent" to "does it
+transcribe his own recording as well as it transcribes an Indian English TTS
+voice", which his ten-second recording answers directly. And it raises a new
+one that needs deciding before any of this ships: if the transcript arrives in
+Devanagari, does the turn handle it - the person record, the date parsing and
+the tool arguments are all written for Latin words.
