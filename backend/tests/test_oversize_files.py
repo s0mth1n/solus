@@ -59,8 +59,12 @@ def test_one_byte_over_the_cap_names_the_size_and_the_cap(tmp_path):
     finally:
         srv.stop()
     assert lines, "he was told nothing"
-    assert "50MB" in lines[0] and "up to 50MB" in lines[0], lines[0]
+    # one byte over 50MB rounds to the same "50MB" on both sides, so the line
+    # says which side it is on rather than contradicting itself ("it is 50MB
+    # and this channel takes up to 50MB, so it cannot go as a single file")
+    assert "just over the 50MB" in lines[0], lines[0]
     assert "big-build.apk" in lines[0], lines[0]
+    assert "50MB" in lines[0], lines[0]
 
 
 def test_a_file_over_the_cap_arrives_in_parts_that_fit(tmp_path):
