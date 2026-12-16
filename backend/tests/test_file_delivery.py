@@ -350,6 +350,8 @@ def test_a_delivered_file_states_what_is_not_backed(tmp_path):
     """The file carries the note at its end; he should not have to open it
     to learn that."""
     app, srv = make_app(tmp_path, [])
+    # quiet hours off, as above: the note is asserted, not the hour it is sent.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
     tid = app.store.task_create("model list file",
                                 "make me a file listing the model names")
     d = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
