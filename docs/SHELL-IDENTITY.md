@@ -66,6 +66,11 @@ The same rules read a code snippet before it runs, because a snippet is a
 command line in another form: `open("/etc/solus/solus.env").read()` named
 nothing when only the wrapper command was checked.
 
+**What the list does not cover.** It covers the names the deploy tells the app
+about. A copy of a key file under a name nothing knows is not caught by a name
+rule; the shell-user separation above is what covers that, and on a box where
+bwrap works it is the sandbox. The deny list is one wall, not the only one.
+
 ## What the box report says
 
 `solus-ctl report` has a `shell` line:
