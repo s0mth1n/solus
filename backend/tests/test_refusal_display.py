@@ -61,7 +61,30 @@ def test_the_variable_branch_is_sanitised_end_to_end(tmp_path):
     assert "\\u202e" in out, out
 
 
-def test_an_ordinary_path_is_still_shown_as_it_is(tmp_path):
-    out = _run(tmp_path, "echo x > /etc/passwd")
-    assert "/etc/passwd" in out, out
-    assert "\\u" not in out, out
+def test_an_awkward_real_path_is_shown_as_it_is(tmp_path):
+    """The half of the guarantee that protects HIM: a path with a space, a
+    parenthesis and a non-ASCII letter must come through the sentence exactly
+    as it is. A sanitiser that eats a legitimate filename is not reported as a
+    bug - the file just looks wrong."""
+    path = "/etc/रिपोर्ट (2) final.txt"
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    try:
+        out = asyncio.run(tools.run_tool(
+            "write_file", {"path": path, "content": "x"}, ctx, app))
+    finally:
+        srv.stop()
+    assert path in out, out
+    assert "\\u" not in out and "\\x" not in out, out
+
+
+def test_the_builder_on_its_own(tmp_path):
+    """Both kinds of coverage on purpose: the tool paths prove the door a
+    person goes through is covered, and this proves the builder itself, so a
+    branch no tool can reach is still exercised and a change to the class list
+    shows up here rather than only in a sentence."""
+    from solus.carddisplay import escape_unsafe
+    assert escape_unsafe("/etc/a\u202eb.conf") == "/etc/a\\u202eb.conf"
+    assert escape_unsafe("/etc/a\u2028b") == "/etc/a\\u2028b"
+    assert escape_unsafe("/etc/plain.conf") == "/etc/plain.conf"
+    assert escape_unsafe("") == ""
