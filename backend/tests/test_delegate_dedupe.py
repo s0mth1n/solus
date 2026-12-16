@@ -2022,7 +2022,35 @@ def _live_day_rows(app, word):
         "instr(lower(text), ?) > 0 ORDER BY id", (word,)).fetchall()
 
 
-def _drive(tmp_path, texts, name="case"):
+# THE APP HANDED BACK MUST OWN ITS SERVER (12-17). _drive used to stop the
+# fake model server before returning the app, and the tests here then post more
+# messages to that same app. With a repeated message id the second message is a
+# duplicate and is dropped before any model call, so nothing noticed the server
+# was gone; with a unique id it is a real turn, it calls the model, and the
+# POST goes to a stopped endpoint - which does not fail fast, it hangs until
+# the provider timeout. That is the stall the recall lane's fixture found.
+# Servers are stopped at teardown instead, so the app a test holds still has a
+# model behind it for the whole test.
+_DRIVEN = []
+
+
+@pytest.fixture(autouse=True)
+def _stop_driven_servers():
+    yield
+    while _DRIVEN:
+        _DRIVEN.pop().stop()
+
+
+def _drive(tmp_path, texts, name="case", live=False):
+    """Drive messages through a fresh app.
+
+    `live` says whether the app keeps a model behind it after _drive returns.
+    A test that posts more messages and expects an answer needs live=True: the
+    fake server is stopped at teardown instead of before the return, so the
+    later turn's model call has somewhere to go. A test that asserts on what
+    happens when the model is unreachable keeps the default and gets the
+    stopped server, which is the world it was written for.
+    """
     d = tmp_path / name
     d.mkdir(parents=True, exist_ok=True)
     app, srv = make_app(d, {"front": [{"content": "ok"}] * 12,
@@ -2034,7 +2062,10 @@ def _drive(tmp_path, texts, name="case"):
             await asyncio.sleep(0.05)
 
     run(go())
-    srv.stop()
+    if live:
+        _DRIVEN.append(srv)          # stopped by _stop_driven_servers
+    else:
+        srv.stop()
     return app
 
 
@@ -2085,7 +2116,8 @@ def test_a_reminder_and_a_repeat_do_not_pile_up_rows(tmp_path):
 
 
 def test_an_unrelated_subject_is_never_superseded(tmp_path):
-    app = _drive(tmp_path, ["the tablecraft shoot is on monday"], "unrel")
+    app = _drive(tmp_path, ["the tablecraft shoot is on monday"], "unrel",
+                 live=True)
     app.store.remember("fact", "he flies to delhi on Monday 14 Dec 2026",
                        source="chat", log_action=False)
 
