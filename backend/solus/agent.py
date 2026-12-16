@@ -2001,6 +2001,9 @@ class Solus:
         ("/unschedule", "/unschedule <id>", "Cancel a scheduled job", False),
         ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
         ("/rules", "/rules", "Standing approvals", False),
+        ("/retry", "/retry",
+         "Run the last ask again, or the work I offered to rerun", True),
+        ("/skills", "/skills", "What I know how to do", True),
         ("/update", "/update [now|apply]",
          "What is installed, and update it", False),
         ("/usage", "/usage", "Today's calls and tokens against the cap", False),
@@ -11995,6 +11998,11 @@ class Solus:
         if text.startswith("/"):
             if await self._command(text, item):
                 return
+            if getattr(self, "_retry_text", None):
+                # /retry: the turn it asked for is this one, with his own
+                # words as the ask (a re-send, not a new message from him)
+                text = self._retry_text
+                self._retry_text = None
 
         if item.get("photo_file_id"):
             _toobig = int(item.get("photo_too_big") or 0)
@@ -14158,6 +14166,9 @@ class Solus:
 
     async def _command(self, text: str, item: dict) -> bool:
         cmd = text.split()[0].lower()
+        # /retry hands the turn its own text back (see the caller): never let
+        # a stale one from an earlier turn leak into this one
+        self._retry_text = None
         if item.get("source") == "app" \
                 and cmd in {n for n, _u, _d, m in self.COMMANDS if not m}:
             await self._say(f"{cmd} is not available from the app. "
@@ -14467,6 +14478,86 @@ class Solus:
             await self._say(("Standing approvals:\n" + "\n".join(rules)
                              + "\n\n" + _covers) if rules
                             else ("No standing approvals.\n\n" + _covers))
+            return True
+        if cmd == "/retry":
+            from . import retrycmd as _rc
+            # AN OUTSTANDING OFFER IS WHAT OUR OWN LINES PROMISED ("say retry
+            # and I'll run it again"), so it wins over a re-send: the offer
+            # names work that was cut off, and running it is what he was
+            # told would happen.
+            try:
+                _offer = json.loads(self.store.kv_get("rerun_offer", "[]"))
+            except ValueError:
+                _offer = []
+            if _offer:
+                self.store.kv_set("rerun_offer", "[]")
+                self.store.kv_set("fresh_offer", "null")
+                self.store.kv_set("text_offer", "null")
+                _redone, _already = [], []
+                for _tid in _offer:
+                    _t = self.store.task_get(_tid)
+                    if _t is None:
+                        continue
+                    if str(_t["status"]) in ("done", "completed"):
+                        # A JOB THAT ALREADY FINISHED IS NOT RUN AGAIN
+                        _already.append(str(_t["title"])[:50])
+                        continue
+                    await self.delegate(
+                        _t["title"], _t["brief"] or "",
+                        same_origin_ok=True,
+                        origin=(_t["origin_msg"]
+                                if "origin_msg" in _t.keys()
+                                and _t["origin_msg"] else
+                                item.get("message_id")))
+                    _redone.append(str(_t["title"])[:50])
+                if _redone:
+                    await self._say(
+                        "Rerunning " + ", ".join(f'"{r}"' for r in _redone)
+                        + ".")
+                else:
+                    await self._say(
+                        'That one already finished - "'
+                        + (_already or ["it"])[0]
+                        + '". Nothing was run. Ask me for it again if you '
+                        "want it built from scratch.")
+                self.trace("retry_offer", n=len(_redone))
+                return True
+            # no offer: re-send his last ask, with the ported refusals first
+            _last = _rc.last_user_text(self.store, CHAT_SESSION)
+            if _last is None:
+                await self._say("I have nothing before it to retry: there is "
+                                "no earlier message of yours in this chat. "
+                                "Tell me what you want and I'll run it.")
+                return True
+            try:
+                _again = _rc.retryable_text(_last)
+            except _rc.NotRetryable:
+                await self._say(
+                    "I can't re-send that one: it was an image, a voice note "
+                    "or a file, and I don't keep the file itself, so a "
+                    "re-send would answer a different question than you "
+                    "asked. Send it again and I'll run it fresh.")
+                self.trace("retry_refused_media")
+                return True
+            # hand the turn its own text back: the caller substitutes it and
+            # the normal path answers it, which is what a re-send is
+            self._retry_text = _again
+            self.trace("retry_resend", chars=len(_again))
+            return False
+        if cmd == "/skills":
+            from . import tools as _tl
+            try:
+                _out = await _tl._skills_admin(
+                    {"action": "list"},
+                    _tl.ToolContext(self.cfg, self.store), self)
+            except Exception as e:       # noqa: BLE001 - a list, not state
+                _out = f"error: {type(e).__name__}: {e}"
+            if _out == "no skills":
+                await self._say("No skills yet. I write one when a task takes "
+                                "several steps and works, and you can ask me "
+                                "to write one.")
+            else:
+                await self._say("Skills I can load:\n" + _out)
             return True
         if cmd == "/usage":
             from . import usage as _usage_mod
