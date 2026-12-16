@@ -987,7 +987,14 @@ def test_a_bare_url_in_the_ask_is_fetched_not_searched(tmp_path, monkeypatch):
 
 def test_undo_reaches_back_past_fifteen_minutes_and_says_how_old(tmp_path):
     """Owner ruling (12-09): he comes back to things later, so undo takes
-    the newest un-undone action whatever its age, and says how old."""
+    the newest un-undone action whatever its age, and says how old.
+
+    The WORDING is the one formatter's (main 12-16, gate on 9635fc13):
+    _ago used to divide by hand and say "40 minutes ago" where dates.dur
+    says "40min", so the app and the replies disagreed about the same
+    interval. This asserted the hand-rolled spelling; the product kept the
+    helper, so the assertion moves to "40min ago" and the age is still
+    said."""
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}]})
     rid = app.store.reminder_add(time.time() + 7200, "call the bank")
     app.store.db.execute(
@@ -998,7 +1005,7 @@ def test_undo_reaches_back_past_fifteen_minutes_and_says_how_old(tmp_path):
     out = app.tg.sent[-1][1]
     srv.stop()
     assert "call the bank" in out
-    assert "40 minutes ago" in out
+    assert "40min ago" in out
     assert app.store.db.execute(
         "SELECT 1 FROM reminders WHERE id=?", (rid,)).fetchone() is None
 
