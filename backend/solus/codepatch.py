@@ -142,13 +142,23 @@ def _write(path: str, text: str) -> None:
     os.replace(tmp, path)
 
 
-def apply(path: str, old: str, new: str) -> dict:
+def apply(path: str, old: str, new: str, keep: str = "",
+          root: str = "") -> dict:
     """Make the change. On a syntax failure the original goes back.
 
-    Returns {"ok", "diff", "reverted", "why", "path"}. `ok` is False when
-    the edit was refused or reverted; `why` says which in his words.
+    `keep` is where a copy of the file as it was is put before the write (a
+    data dir); without it nothing is kept, which is what every caller did
+    before there was a way to put a file back (12-16). The result carries the
+    reference as "kept" so a caller can name it later.
+
+    Returns {"ok", "diff", "reverted", "why", "path", "kept"}. `ok` is False
+    when the edit was refused or reverted; `why` says which in his words.
     """
     got = plan(path, old, new)
+    kept = ""
+    if keep:
+        from . import checkpoints
+        kept = checkpoints.snapshot(keep, path, root=root or keep)
     _write(path, got["after"])
     err = syntax_error(path, got["after"])
     if err:
@@ -157,9 +167,9 @@ def apply(path: str, old: str, new: str) -> dict:
                 "why": "that would have left %s not parsing (%s), so I put "
                        "the file back as it was"
                        % (os.path.basename(path), err),
-                "path": path}
+                "path": path, "kept": kept}
     return {"ok": True, "diff": got["diff"], "reverted": False, "why": "",
-            "path": path}
+            "path": path, "kept": kept}
 
 
 def conventions_for(path: str, root: str = "") -> dict:

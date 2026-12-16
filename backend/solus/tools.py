@@ -2599,7 +2599,8 @@ async def _fix_batch(args, ctx, app):
         got = _fb.build(root, str(args.get("branch") or ""),
                         int(args.get("limit") or 5),
                         str(args.get("test") or ""),
-                        sweep=hygiene.sweep(target or root))
+                        sweep=hygiene.sweep(target or root),
+                        keep=str(getattr(app.cfg, "data_dir", "") or ""))
     except _fb.BatchError as e:
         return "error: " + str(e)
     if hasattr(app, "trace"):
