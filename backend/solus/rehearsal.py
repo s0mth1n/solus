@@ -372,6 +372,24 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         before = _messages(datadir)
         rep.check("the exchange is in the store", len(before) >= 2,
                   f"{len(before)} rows in messages")
+        # THE APP'S OWN VIEW, not only our push: a stub can answer the message
+        # that was already queued and then never complete another poll, which
+        # the message count cannot see. agent._note_poll stamps the last
+        # completed round-trip, so a stopped poller is a number that stops.
+        age = _poll_age(datadir)
+        rep.check("the app records its own poll age",
+                  age is not None and age <= POLL_AGE_LIMIT_S,
+                  "no tg_last_poll stamp" if age is None else f"{age:.1f}s")
+        stamp1 = _poll_stamp(datadir)
+        waited = POLL_AGE_LIMIT_S / 2
+        rep.say(f"        waiting {waited:.0f}s for the next poll stamp")
+        time.sleep(waited)
+        stamp2 = _poll_stamp(datadir)
+        rep.check("a new poll round-trip is stamped while it runs",
+                  bool(stamp1 and stamp2 and stamp2 > stamp1),
+                  f"{stamp1} -> {stamp2}")
+        rep.check("the poll age is still inside the limit",
+                  _poll_age_ok(datadir), f"{_poll_age(datadir)}")
 
         # ------------------------------------------------------ 5. reboot
         rep.step(5, 6, "a reboot: the process dies, the box comes back")
@@ -485,6 +503,61 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
         raise RuntimeError("could not make the release commit: " + out[-400:])
     _git(work, "push", "--quiet", "origin", "HEAD:refs/heads/rehearsal-new")
     return bare, "rehearsal-old", "rehearsal-new"
+
+
+#: how old the app's own last-poll stamp may be before the rehearsal calls the
+#: poller stopped. agent._note_poll writes it at most every 20s, and a healthy
+#: poll completes inside the 45s read timeout, so 60s is one throttle window
+#: plus one poll - tight enough to catch a wedge, loose enough not to fire on
+#: a healthy quiet bot.
+POLL_AGE_LIMIT_S = 60.0
+
+
+def _poll_stamp(datadir: str) -> float | None:
+    """The app's own record of its last completed Telegram poll.
+
+    agent._note_poll writes tg_last_poll into the kv table (columns k and v).
+    None means the key is absent, which is not the same as zero: a bot that
+    has never completed a poll is exactly the case this is for.
+    """
+    path = os.path.join(datadir, "solus.db")
+    if not os.path.exists(path):
+        return None
+    row = None
+    for uri in ("file:" + path + "?mode=ro", path):
+        try:
+            conn = sqlite3.connect(uri, uri=uri.startswith("file:"), timeout=5)
+        except sqlite3.Error:
+            continue
+        try:
+            row = conn.execute(
+                "SELECT v FROM kv WHERE k='tg_last_poll'").fetchone()
+            break
+        except sqlite3.Error:
+            row = None
+        finally:
+            conn.close()
+    try:
+        return float(row[0]) if row and row[0] else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _poll_age(datadir: str) -> float | None:
+    """Seconds since the app last completed a poll round-trip."""
+    stamp = _poll_stamp(datadir)
+    return None if stamp is None else max(0.0, time.time() - stamp)
+
+
+def _poll_age_ok(datadir: str, limit: float = POLL_AGE_LIMIT_S) -> bool:
+    """Is the app's own poll age inside the limit?
+
+    The message count alone cannot see a wedge: a stub can answer the push
+    that arrived before the poll stopped and then never complete another
+    round-trip. This reads what the app says about itself.
+    """
+    age = _poll_age(datadir)
+    return age is not None and age <= limit
 
 
 def _count(datadir: str, sql: str) -> int:
