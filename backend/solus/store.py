@@ -921,7 +921,9 @@ def _event_shape(words: list):
 def _value_swap(a: list, b: list) -> bool:
     """One fact restated with a new value (C2: "lands 6pm" -> "lands
     7pm"): the same two or more subject words, each side holds a
-    time/number value, and the values differ. Times lose their am/pm.
+    time/number/date value, and the values differ. A month with a day
+    beside it is part of the date value, so "22 december" to "5 january"
+    is one date corrected rather than a new subject. Times lose their am/pm.
 
     Two, not three (live 12-16): the shortest real subject in this store
     is two words - "mom's flight", "the plumber" - and a three-word floor
@@ -929,7 +931,7 @@ def _value_swap(a: list, b: list) -> bool:
     for. The subset test still keeps "mom's flight 6pm" and "dad's
     flight 9pm" apart, and a bare one-word subject stays out."""
     def shape(ws):
-        vals = _value_tokens(ws)
+        vals = _date_values(ws)
         ent = {w for w in ws if w not in vals and w not in ("am", "pm")
                and w not in _EVENT_SYN and w not in _VAGUE_WORDS
                and w not in _CUE_WORDS}
@@ -948,8 +950,8 @@ def _value_change(new_words: list, old_words: list) -> bool:
     dedupe and the older-row pass, so a correction cannot land through
     one and be missed by the other."""
     nset, rset = set(new_words), set(old_words)
-    nnums = _value_tokens(new_words)
-    rnums = _value_tokens(old_words)
+    nnums = _date_values(new_words)
+    rnums = _date_values(old_words)
     # change verbs and discourse cues say HOW it changed, never what it is
     # about: "moved to 8pm", "no, 8pm" and "is 8pm" are one correction
     n_rest = nset - rset - nnums - _CHANGE_WORDS - _CUE_WORDS
@@ -994,6 +996,23 @@ def _value_tokens(words: list) -> set:
             out.add(w)
         prev = w
     return out
+
+
+def _date_values(words: list) -> set:
+    """The changeable values of a row, with a MONTH counted as a value when
+    the row also carries a number.
+
+    "passport expires 22 december" then "passport expires 5 january" is one
+    expiry date corrected, but the month sat in the subject set, so the two
+    rows failed the subject-subset test and both stayed live (found 12-16
+    while pinning the reworded corrections). A month only counts when a
+    number is there to anchor it: "goa in december" against "goa in january"
+    names two things, not one date changed, and a month with no day stays
+    out of the value set exactly as before."""
+    vals = set(_value_tokens(words))
+    if any(any(c.isdigit() for c in v) for v in vals):
+        vals |= {w for w in words if w in _MONTHS or w in _MONTHS.values()}
+    return vals
 
 
 # WHAT KIND OF VALUE a token is: a time and a price are both numbers, but
