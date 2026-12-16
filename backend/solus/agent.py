@@ -649,9 +649,12 @@ def _retry_after(resp) -> float | None:
     if not raw:
         return None
     try:
-        return max(0.0, float(str(raw).strip()))
+        secs = float(str(raw).strip())
     except (TypeError, ValueError):
         return None                               # an HTTP-date: ignore it
+    if secs != secs or secs in (float("inf"), float("-inf")):
+        return None          # a header that is not a wait: nan, inf (12-16)
+    return max(0.0, secs)
 
 
 def _watch_diff(old: str, new: str, limit: int = 2) -> str:

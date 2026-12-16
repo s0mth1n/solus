@@ -2642,25 +2642,48 @@ def recover_leaked_calls(content: str) -> tuple[str, list]:
     return out.strip(), calls
 
 
+def _finite_secs(raw) -> float | None:
+    """The header's number in seconds, or None when it cannot be a wait.
+
+    A server may send `Retry-After: nan` or `Retry-After: inf`, and float()
+    accepts both: nan because it is a float that compares false against
+    everything, inf because it is a float that compares true. Neither is a
+    wait a server can ask for. inf parks the task for the life of the process;
+    nan becomes a NaN timer, which stops every timer in the process (the
+    paragraph on finite_wait below says how). Every clamp in the tree passed
+    nan through, because min(nan, 20) is nan and max(nan, 0.0) is nan - only
+    the argument order decides, and one site had the lucky order and the other
+    did not (main 12-16)."""
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if v != v or v in (float("inf"), float("-inf")):
+        return None
+    return v
+
+
 def _retry_after_secs(r) -> float:
     """Parse Retry-After (seconds or HTTP-date) and quota-reset headers
     (x-ratelimit-reset-requests / x-ratelimit-reset, epoch or seconds)."""
     ra = r.headers.get("retry-after")
     if ra:
-        try:
-            return max(0.0, float(ra))
-        except ValueError:
-            try:
-                from email.utils import parsedate_to_datetime
-                return max(0.0, parsedate_to_datetime(ra).timestamp()
-                           - time.time())
-            except Exception:
-                pass
+        secs = _finite_secs(ra)
+        if secs is not None:
+            return max(0.0, secs)
+        try:                       # an HTTP-date, the other legal form
+            from email.utils import parsedate_to_datetime
+            return max(0.0, parsedate_to_datetime(ra).timestamp()
+                       - time.time())
+        except Exception:          # noqa: BLE001
+            pass
     for k in ("x-ratelimit-reset-requests", "x-ratelimit-reset"):
         v = r.headers.get(k)
         if v:
             try:
                 f = float(v)
+                if f != f or f in (float("inf"), float("-inf")):
+                    continue
                 return max(0.0, f - time.time()) if f > 1e9 else max(0.0, f)
             except ValueError:
                 pass
