@@ -10985,6 +10985,73 @@ class Solus:
             return pruned
         except Exception:
             return msgs
+
+    async def compact_front_midturn(self, msgs: list, win: int) -> list:
+        """Row 2 for the front turn: a long turn summarises its own middle
+        instead of dropping half of it.
+
+        The front's transcript is not a worker's. Its first user message is
+        the oldest thing in his history, so the worker split protects the
+        wrong half and this turn's ask can be summarised away. Here the
+        system prompt and the ask are the head, the history before the ask
+        and the older tool exchanges after it are what is summarised, and the
+        newest steps stay verbatim (compact.split_turn).
+
+        A failed or unusable summary returns the messages untouched, so the
+        caller falls back to its own trim, which keeps the ask rather than
+        the first half."""
+        # THE WINDOW COMES FROM THE FAILING PROMPT, NOT FROM THE CONFIG (main
+        # 12-17). This is only reached from the _ContextTooLong handler, and
+        # the provider calling the prompt too long is the measurement. Handing
+        # split_turn a window the prompt already fits leaves it no middle to
+        # summarise - the summary never runs and the handler falls through to
+        # the trim - which is the same disagreement as before, one layer down.
+        # Carving to three quarters of the prompt's own size forces a middle
+        # whatever the config says.
+        est = _compact.est_tokens(msgs)
+        win = min(win, max(1, est * 3 // 4)) if win > 0 \
+            else max(1, est * 3 // 4)
+        try:
+            out, did = await _compact.compact_turn(msgs, win,
+                                                   self._summarize_light,
+                                                   tail_max=4)
+            if did:
+                self.trace("front_compact_midturn", summarised=True,
+                           before=len(msgs), after=len(out))
+                return out
+        except Exception as e:      # noqa: BLE001 - a turn never dies here
+            self.trace("front_compact_midturn_error", error=str(e)[:100])
+        return msgs
+
+    @staticmethod
+    def _front_trim(msgs: list) -> list:
+        """The last resort when the middle could not be summarised: drop the
+        older half of the middle, and never the ask.
+
+        The line this replaces was `msgs[:1] + msgs[len(msgs) // 2:]`, which
+        kept the first message and whatever happened to be in the second
+        half, so on a long turn the ask he made was dropped first and the
+        retry carried on working on steps whose question was gone."""
+        if len(msgs) <= 3:
+            return msgs
+        sys_head = 1 if msgs[0].get("role") == "system" else 0
+        ask = None
+        for i in range(len(msgs) - 1, -1, -1):
+            if msgs[i].get("role") == "user":
+                ask = i
+                break
+        keep_head = msgs[:sys_head] + ([msgs[ask]] if ask is not None else [])
+        # EVERYTHING ELSE, by index, not the slice between the head and the
+        # ask: the ask is normally the first non-system message of a front
+        # turn, and that slice is then empty, so a trim built on it drops
+        # nothing exactly where it is needed. Drop the older half of what is
+        # left and keep the newest, which is what a trim is for.
+        rest = [m for i, m in enumerate(msgs)
+                if i >= sys_head and i != ask]
+        kept = rest[len(rest) // 2:]
+        from .llm import _sanitize_tool_pairs
+        return _sanitize_tool_pairs(keep_head + kept)
+
     OPEN_TURN_LINE = "OPEN TURN: "
     # the reaper's own grace past a stale watchdog (_turn_reaper_loop)
     REAPER_GRACE_S = 45.0
@@ -23287,7 +23354,15 @@ class Solus:
                                        "arguments":
                                            json.dumps(salvaged[1])}}]}
             except _ContextTooLong:
-                msgs = msgs[:1] + msgs[len(msgs) // 2:]
+                # the cap is where a long turn is closest to losing the
+                # thread: summarise the middle of THIS turn first, and trim
+                # only if the summary came back unusable - and then a trim
+                # that keeps his ask (row 2)
+                win = self._context_window()
+                before = len(msgs)
+                msgs = await self.compact_front_midturn(msgs, win)
+                if len(msgs) >= before:
+                    msgs = self._front_trim(msgs)
                 continue
             except AllProvidersDown as e:
                 # free models rate-limit in bursts: wait and retry quietly
