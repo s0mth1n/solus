@@ -878,6 +878,19 @@ def sheet_report(path: str, rows: list) -> str:
     cats = category_report(rows)
     if cats:
         out.append(cats)
+    again = [r for r in rows if int(r.get("seen") or 1) > 1]
+    if again:
+        # THE SAME RECEIPT AGAIN IS ONE EXPENSE, AND SAYING SO IS THE POINT
+        # (12-16): the row already said "seen 2 times, counted once" in its
+        # bracket; the sheet now says it in a sentence he can act on, and
+        # names which receipt it was.
+        named = ", ".join(
+            f"{str(r.get('vendor') or '(no vendor)').strip()} "
+            f"{str(r.get('amount') or '').strip()}".strip()
+            for r in again[:4])
+        out.append(
+            f"{len(again)} receipt(s) were sent more than once and are one "
+            f"expense each, counted once: {named}. Nothing was added twice.")
     if marked:
         out.append(f"{len(marked)} row(s) carry a mark: they are in the sheet, "
                    "not skipped, and the note column says what to check.")
