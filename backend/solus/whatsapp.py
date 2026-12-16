@@ -766,7 +766,11 @@ class WhatsApp:
         except Exception:              # noqa: BLE001 - never block a reply
             pass
         if buttons:
-            return await self._send_buttons(text, buttons)
+            try:
+                return await self._send_buttons(text, buttons)
+            except Unconfirmed as e:
+                self._note_unconfirmed(text, str(e))
+                return None
         from .telegram import outgoing_text
         # the same words Telegram gets, in this channel's own markup: **bold**
         # becomes *bold*, a heading loses its hashes, a link keeps its label
@@ -1213,7 +1217,14 @@ class WhatsApp:
             },
         }
         got = await self._retry("send", lambda: self._post(payload))
-        return self._remember(text) if got is not None else None
+        if got is None:
+            return None
+        # an approval card is a send like any other: without a wamid we do
+        # not know it arrived, and a card that silently never showed is a
+        # decision he was never asked for (12-16)
+        if not _wamid(got):
+            raise Unconfirmed("the server answered without an ack")
+        return self._remember(text)
 
     def _remember(self, text: str) -> int:
         """The id of a message we sent, with its words: an edit on this
