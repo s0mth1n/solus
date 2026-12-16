@@ -1,11 +1,12 @@
 """An instruction or an ask that names a day is not a fact.
 
-Three live cases stored malformed sentences: an instruction ("email my
-landlord that I'll pay the rent on friday"), a request ("can you email the
-landlord on friday") and a correction with a prepositional subject ("no, my
-flight is to Delhi on friday"). None of them is a day fact, and when the
-composer cannot build a proper sentence it stores nothing rather than a
-broken one. A reminder with a weekday still works.
+Two live cases stored malformed sentences: an instruction ("email my
+landlord that I'll pay the rent on friday") and a request ("can you email
+the landlord on friday"). Neither is a day fact. A stated fact with a
+prepositional subject ("no, my flight is to Delhi on friday") is a fact and
+is built properly rather than dropped; when the composer cannot build a
+proper sentence at all it stores nothing rather than a broken one. A
+reminder with a weekday still works.
 """
 import asyncio
 import re
@@ -27,6 +28,9 @@ GOOD = [
     ("the dentist appointment is on monday", "dentist"),
     ("the shoot is on tuesday", "shoot"),
     ("the meeting with the landlord is on friday", "landlord"),
+    # a stated fact with a prepositional subject is repaired, not dropped
+    ("my flight is to Delhi on friday", "Delhi"),
+    ("no, my flight is to Delhi on friday", "Delhi"),
 ]
 
 
