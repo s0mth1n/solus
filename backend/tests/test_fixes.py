@@ -4764,10 +4764,16 @@ def test_a_slow_task_gets_a_receipt_then_its_answer(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, script)
     _drive(app, text="what is two plus two slowly")
     texts = [str(b) for k, b in app.tg.sent if k == "text"]
-    receipts = [t for t in texts if "researching" in t]
+    # the receipt is the app's own words now (solus/never-silent, 12-16):
+    # "I'll send you the result when it's done", not a ", researching" tail
+    receipts = [t for t in texts if "send you the result" in t]
     assert len(receipts) == 1, texts
-    assert receipts[0].endswith(", researching"), receipts[0]
+    # the worker's own milestone line is a separate message and is checked
+    # by test_the_front_does_not_say_the_workers_researching_line; what
+    # matters here is that the RECEIPT is the app's words and appears once
     assert sum(1 for t in texts if "four" in t) == 1, texts
+    # and it is still not edited to a state word when the answer lands: the
+    # answer is what resolves it
     assert not any(k == "edit" and str(b).endswith(" - done.")
                    for k, b in app.tg.sent), app.tg.sent
     srv.stop()
@@ -6467,11 +6473,16 @@ def test_a_two_worker_ask_delivers_once(tmp_path):
     assert len(tasks) == 2 and all(t["status"] == "done" for t in tasks), \
         tasks                              # both workers finished
     delivered = [b for k, b in app.tg.sent if k == "text"]
-    # ONE message for the ask, total - not "one answer once the status lines
-    # are filtered out". The looser form stopped constraining the thing that
-    # broke: 9ca5e55 gave a fast task a receipt and then its answer, and the
-    # filtered count still read 1 (main 12-13, gate fail).
-    assert len(delivered) == 1, delivered
+    # THE ANSWER IS DELIVERED ONCE. It is no longer the only text: each ask
+    # carries its own authored ack now (solus/never-silent, 12-16), so the
+    # duplicate this test exists for is the ANSWER appearing twice, not the
+    # ack that precedes it. The looser form it replaced ("one answer once the
+    # status lines are filtered out") was main's 12-13 gate fail, so the
+    # answer count is asserted exactly.
+    answers = [t for t in delivered if "4,999" in t]
+    assert len(answers) == 1, delivered
+    acks = [t for t in delivered if "send you the result" in t]
+    assert len(acks) == len(set(acks)) == 2, delivered   # one per ask, no repeat
 
 
 def test_an_answer_never_states_a_number_its_own_document_lacks():
@@ -15448,7 +15459,10 @@ def test_positive_control_the_marker_detector_can_fire(tmp_path):
     seen = []
     orig = app.trace
     app.trace = lambda _n, **kw: (seen.append((_n, kw)), orig(_n, **kw))
-    run(app.handle({"text": "tidy that folder", "message_id": 7}))
+    # the ask names its target: an unnamed destructive ask is answered by
+    # ask-first's referent question before any model call (12-16), which
+    # would prove nothing about the detector
+    run(app.handle({"text": "tidy my notes folder", "message_id": 7}))
     srv.stop()
     recs = [kw for n, kw in seen if n == "ask_marker"]
     assert recs and recs[-1]["found"] is True, recs
@@ -20384,6 +20398,14 @@ def test_a_tool_refusal_is_what_he_reads_verbatim_not_the_workers_paraphrase(tmp
     Pinned on the worker's composition, not on the helper: the worker calls
     the shell on an out-of-reach path, then says its own paraphrase, and what
     he reads is the product's sentence.
+
+    The rule, made general on 12-16 (main): a refusal reaches him verbatim
+    only when the thing he named was refused. When the target was never
+    named, asking which one is the better answer than a refusal about a
+    thing he did not name, because the refusal would tell him nothing he can
+    act on. So the brief here NAMES the path - that is what makes this a
+    refusal case - and the unnamed case is covered by ask-first's referent
+    question (tests/test_ask_first_referent.py).
     """
     cmd = "rm -rf /home/sandbox/cap/scratch-out"
     paraphrase = ("I cannot delete the folder because it lies outside the "
@@ -20398,8 +20420,10 @@ def test_a_tool_refusal_is_what_he_reads_verbatim_not_the_workers_paraphrase(tmp
                          {"content": paraphrase}],
               "front": []}
     app, srv = make_app(tmp_path, script)
-    tid = app.store.task_create("Delete the folder", "delete it")
-    run(app._worker_run(tid, "Delete the folder", "delete it"))
+    tid = app.store.task_create("Delete the folder",
+                                "delete /home/sandbox/cap/scratch-out")
+    run(app._worker_run(tid, "Delete the folder",
+                        "delete /home/sandbox/cap/scratch-out"))
     row = app.store.db.execute(
         "SELECT result, status FROM tasks WHERE id=?", (tid,)).fetchone()
     # the turn's delivery, as the front would run it
@@ -21452,9 +21476,12 @@ def test_a_researching_line_does_not_outlive_the_run(tmp_path):
     left "researching" standing forever."""
     app, srv, texts, edits = _dogfood_weak_run(tmp_path)
     try:
-        assert any(t.endswith(", researching") for t in texts), texts
-        assert edits, "the milestone line was never closed out"
-        assert not any("researching" in e for e in edits), edits
+        # the line he is left holding is the app's own ack (never-silent,
+        # 12-16), and it is closed by an EDIT of that same message: no
+        # researching line stands, and none outlives the run
+        assert not any("researching" in t.lower() for t in texts), texts
+        assert edits, "the ack was never closed out"
+        assert not any("researching" in e.lower() for e in edits), edits
         assert any("no answer" in e for e in edits), edits
     finally:
         srv.stop()
@@ -21732,13 +21759,16 @@ def test_every_task_in_a_batch_gets_its_own_progress_line(tmp_path,
             delivery.cancel()
     run(asyncio.wait_for(go(), timeout=90))
     try:
+        # the progress line is the app's own ack now (never-silent, 12-16),
+        # not a ", researching" tail; what REG-709 requires is unchanged:
+        # three tasks, three DIFFERENT lines, one per ask, never one repeated
         lines = [b for k, b in app.tg.sent
-                 if k == "text" and str(b).endswith(", researching")]
+                 if k == "text" and "send you the result" in str(b)]
         assert len(lines) == 3, lines
-        names = {str(b).rsplit(", researching", 1)[0] for b in lines}
-        assert len(names) == 3, names
+        assert len(set(map(str, lines))) == 3, lines
         for a in asks:
-            assert any(a[:20] in n for n in names), (a, names)
+            head = a.split(" ")[0].lower()
+            assert any(head in str(n).lower() for n in lines), (a, lines)
     finally:
         srv.stop()
 

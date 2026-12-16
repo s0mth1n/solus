@@ -27224,7 +27224,11 @@ _FLIGHT_SEARCH_INTENT = re.compile(
     r"prices?|fares?|compare|available|availability|tickets?|deals?|send|"
     r"pdf|document|schedule|timings?|nonstop|non-stop|layover|get me|"
     r"give me|looking for|how much)\b"
-    r"|\b(?:what|which|any|some|all)\s+(?:\w+\s+){0,2}flights\b")
+    r"|\b(?:what|which|any|some|all)\s+(?:\w+\s+){0,2}flights\b"
+    # a bare "flights to <place>" is a search ask too: it names the
+    # destination and no origin, so the guard must still ask where from
+    # (12-16: the narrowed gate let "flights to delhi tomorrow?" through)
+    r"|\bflights?\s+(?:to|into)\b")
 
 # A particular flight: his, ours, a named person's, or one already in play.
 _FLIGHT_HELD_REF = re.compile(

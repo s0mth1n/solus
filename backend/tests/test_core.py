@@ -122,8 +122,13 @@ class FakeTG:
         self.sent.append(("text", redact_literals(text)))
         return len(self.sent)
 
-    async def send_document(self, path, caption=""):
+    async def send_document(self, path, caption="", name=None):
+        # the channel contract gained the readable filename (file-delivery,
+        # 12-16); the recorded path stays the on-disk one, and the names the
+        # owner would read are kept beside it
         self.sent.append(("doc", path))
+        self.doc_names = getattr(self, "doc_names", [])
+        self.doc_names.append(name)
         # a file message carries its own text: an empty caption reached
         # the owner as "null" on every delivered file (live 12-09)
         self.captions = getattr(self, "captions", [])
