@@ -31,6 +31,24 @@ A box that was not installed by the installer says that instead of pretending:
 not a git checkout, or no `deploy/install.sh`, is a plain "this box cannot
 update itself" with the reason.
 
+## From the box
+
+The same thing without chat:
+
+```sh
+sudo solus-ctl update          # what is installed, and whether it can update
+sudo solus-ctl update now      # the upgrade, exactly as /update runs it
+```
+
+`solus-ctl report` carries a line too, so "can this box update itself" is on
+the screen the operator already reads:
+
+```
+[ok  ] update: can (1.0.0 on main, runs sudo -n bash /opt/solus/deploy/install.sh --upgrade)
+[BAD ] update: cannot at 1.0.0: the installer needs root, and this account has no
+        sudo rule for it: run the installer once to add /etc/sudoers.d/solus-update
+```
+
 ## The card
 
 `/update now` raises an approval card that quotes the exact command, not a

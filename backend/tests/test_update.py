@@ -215,3 +215,36 @@ def test_the_real_installer_refuses_a_non_root_upgrade(tmp_path):
                        capture_output=True, text=True, timeout=120)
     assert r.returncode != 0
     assert "run as root" in (r.stdout + r.stderr)
+
+
+# ------------------------------------------------------------ the operator
+def test_solus_ctl_hands_the_config_along_and_it_is_not_a_subcommand():
+    """solus-ctl passes the config path to every mode; --update must not read
+    it as a subcommand and print usage instead of the report."""
+    import io
+    from contextlib import redirect_stdout
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = update.main(["/etc/solus/config.yaml"])
+    out = buf.getvalue()
+    assert rc in (0, 1)
+    assert "usage:" not in out
+    assert "Installed:" in out or "cannot update" in out
+
+
+def test_the_report_line_says_whether_the_box_can_update_itself(tmp_path,
+                                                                monkeypatch):
+    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    monkeypatch.setenv("SOLUS_PREFIX", str(tmp_path / "nothing"))
+    from solus import boxreport
+    cfg = tmp_path / "config.yaml"
+    (tmp_path / "data").mkdir()
+    cfg.write_text(f"deployment: x\nservices:\n  app_api: true\n"
+                   f"paths:\n  data: {tmp_path}/data\nproviders:\n"
+                   f"  - name: p\n    base_url: http://127.0.0.1:9/v1\n"
+                   f"    api_key_env: NOPE\n    model: m\n    keyless: true\n")
+    r = boxreport.collect(str(cfg))
+    sec = [s for s in r["sections"] if s["name"] == "update"][0]
+    assert sec["ok"] is False
+    assert sec["line"].startswith("update: ")
+    assert "cannot update" in sec["line"]
