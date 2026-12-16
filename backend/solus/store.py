@@ -6269,11 +6269,15 @@ class Store:
             "AND id>? ORDER BY id", (session, int(upto_id))).fetchall()
 
     def history_search(self, query: str, limit: int = 6,
-                       days: int = 365) -> list:
-        """Archived and live chat lines matching every word, newest first.
-        Bounded to the last `days` days and `limit` rows, LIKE wildcards
-        in the query are escaped, and every hit is capped and wrapped in
-        UNTRUSTED_PRE: the model reads these as data, never orders."""
+                       days: int = 365, *, include_metadata: bool = False,
+                       archived_only: bool = False) -> list:
+        """Search live/archive chat and summary notes through one policy.
+
+        `include_metadata` adds source/session/role/timestamp fields while
+        preserving the same match, age, excerpt and redaction rules.
+        `archived_only` narrows message rows for the archive command; summary
+        notes remain part of the search in either mode.
+        """
         words = [w for w in query.split() if len(w) > 2][:4]
         if not words:
             return []
@@ -6285,22 +6289,36 @@ class Store:
         clause = " AND ".join("content LIKE ? ESCAPE '!'" for _ in words)
         cutoff = time.time() - days * 86400
         params = [f"%{esc(w)}%" for w in words] + [cutoff, limit]
+        if archived_only:
+            message_rows = (
+                "SELECT 'archive' AS source, session, role, content, ts "
+                "FROM history_archive")
+        else:
+            message_rows = (
+                "SELECT 'live' AS source, session, role, content, ts "
+                "FROM messages WHERE session='chat' UNION ALL "
+                "SELECT 'archive' AS source, session, role, content, ts "
+                "FROM history_archive")
         rows = self.db.execute(
-            f"SELECT role, content, ts FROM ("
-            f"  SELECT role, content, ts FROM messages WHERE session='chat'"
-            f"  UNION ALL"
-            f"  SELECT role, content, ts FROM history_archive) "
+            f"SELECT source, session, role, content, ts FROM ({message_rows}) "
             f"WHERE {clause} AND ts >= ? ORDER BY ts DESC LIMIT ?",
             params).fetchall()
         out = []
         for r in rows:
             day = time.strftime("%Y-%m-%d", time.localtime(r["ts"]))
             text = r["content"] if isinstance(r["content"], str) else ""
-            out.append(
-                UNTRUSTED_PRE + f"[{day}] {r['role']}: "
-                f"{neutralize_boundaries(self.redact_text(text[:300]))}")
-        # the rolling summaries outlive the raw messages: search them too,
-        # words in any order, best match first
+            quote = neutralize_boundaries(self.redact_text(text[:300]))
+            if include_metadata:
+                out.append({"source": ("archived conversation"
+                                        if r["source"] == "archive"
+                                        else "live conversation"),
+                            "session": str(r["session"]),
+                            "role": str(r["role"]),
+                            "ts": float(r["ts"]), "quote": quote})
+            else:
+                out.append(UNTRUSTED_PRE + f"[{day}] {r['role']}: " + quote)
+        # The rolling summaries outlive the raw messages: search them too,
+        # words in any order, best match first. These logs belong to `chat`.
         try:
             log = json.loads(self.kv_get("chat_summary_log", "[]"))
         except ValueError:
@@ -6314,9 +6332,15 @@ class Store:
                 scored.append((n, e.get("ts", 0), t))
         for n, ts, t in sorted(scored, reverse=True)[:3]:
             day = time.strftime("%Y-%m-%d", time.localtime(ts))
-            out.append(UNTRUSTED_PRE + f"[summary {day}] "
-                       f"{self.redact_text(t[:600])}")
+            quote = self.redact_text(t[:600])
+            if include_metadata:
+                out.append({"source": "archived note", "session": "chat",
+                            "role": "note", "ts": float(ts or 0),
+                            "quote": quote})
+            else:
+                out.append(UNTRUSTED_PRE + f"[summary {day}] " + quote)
         return out[:limit + 3]
+
 
     @staticmethod
     def redact_text(text: str) -> str:
