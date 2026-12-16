@@ -72,11 +72,22 @@ def test_the_answers_are_byte_identical_to_before_this_row(tmp_path):
     assert any("goes stale" in x for x in priced), priced
 
 
+_OFFER = (" - offer to update it once, and take the new value if he "
+          "gives one")
+
+
+def _without_offer(line: str) -> str:
+    return line.replace(_OFFER, "")
+
+
 def test_the_explanation_is_the_answer_it_explains(tmp_path):
     st = _corpus(tmp_path)
     for q in GOLDEN:
         why = st.recall_why(q, now=NOW)
-        assert why["lines"] == st.recall(q, now=NOW), q
+        # the refresh offer is a once-only annotation (solus/memory-refresh),
+        # so two calls in a row differ by exactly that and nothing else
+        assert ([_without_offer(x) for x in why["lines"]]
+                == [_without_offer(x) for x in st.recall(q, now=NOW)]), q
         assert [p["line"] for p in why["picked"]] == why["lines"], q
 
 

@@ -3035,6 +3035,22 @@ class Store:
             f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
         self.db.commit()
         _older_ids = self._older_versions(rows)
+        # AT MOST ONE STALE FACT IS ASKED ABOUT, AND ONLY WHEN IT IS DUE
+        # (solus/memory-refresh): the bookkeeping lives in refresh.py, so a
+        # fact he declined is never asked about again and one he has been
+        # asked about waits REASK_DAYS.
+        _ask_id = None
+        try:
+            from . import decay as _decay
+            from . import refresh as _refresh
+            _stale = [r for r in rows
+                      if _decay.describe(str(r[1]), float(r["ts"] or 0),
+                                         now).get("stale")]
+            _pick = _refresh.pick(self, _stale, now)
+            if _pick is not None:
+                _ask_id = _recall_id(_pick)
+        except Exception:                              # noqa: BLE001
+            _ask_id = None
         out = []
         for r in rows:
             t = neutralize_boundaries(r[1])
@@ -3051,6 +3067,9 @@ class Store:
                 # A FACT THAT DECAYS SAYS WHEN HE SAID IT, and once it is
                 # past its life it says so and names what would refresh it.
                 # Nothing is deleted: this is the answer's words only.
+                if _recall_id(r) == _ask_id:
+                    _age += (" - offer to update it once, and take the new "
+                             "value if he gives one")
                 t += f" ({_age})"
             if _recall_id(r) in _replaced_on:
                 _when = _replaced_on[_recall_id(r)]
@@ -3063,6 +3082,12 @@ class Store:
                 # holds now, the older one is not offered as an equal
                 t += " (earlier value, replaced by a newer one)"
             out.append(t)
+        if _ask_id is not None:
+            try:
+                from . import refresh as _refresh
+                _refresh.mark_asked(self, _ask_id, now)
+            except Exception:                          # noqa: BLE001
+                pass
         if self._HISTORY_CUE.search(query or ""):
             # a question about the past gets the retired values too, so a
             # correction never erases the history he asked about
@@ -3124,6 +3149,7 @@ class Store:
             d = _detail_for(line)
             row = d["row"] if d else None
             picked.append({
+                "id": (d["id"] if d else None),
                 "line": line,
                 "score": round(d["score"], 3) if d else None,
                 "relevance": round(d["rel"], 3) if d else None,
