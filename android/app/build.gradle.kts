@@ -64,9 +64,51 @@ val copyAgent = tasks.register<Copy>("copyAgent") {
 }
 tasks.matching { it.name.endsWith("PythonSources") || it.name.endsWith("PythonRequirements") }.configureEach { dependsOn(copyAgent) }
 
+// Chaquopy installs the app's Python requirements with a HOST interpreter, and
+// fpdf2 needs 3.11 or newer. The default is whatever `python3` is on PATH, so
+// on a box whose system Python is 3.10 the build dies inside pip with
+//   ERROR: Package 'fpdf2' requires a different Python: 3.10.12 not in '>=3.11'
+// which never says where the interpreter came from. Point SOLUS_BUILD_PYTHON
+// at a 3.11+ interpreter to choose it; a wrong one fails here, with the reason,
+// instead of there with a pip trace. Unset is fine and is what CI does: it
+// keeps the default and prints what that default needs.
+val buildPythonPath = providers.environmentVariable("SOLUS_BUILD_PYTHON").orNull
+val buildPythonChecked: String? = buildPythonPath?.let { path ->
+    if (!file(path).canExecute()) {
+        throw GradleException(
+            "SOLUS_BUILD_PYTHON=$path is not an executable file. Point it at " +
+                "a Python 3.11+ interpreter: Chaquopy runs the build-time pip " +
+                "with it and fpdf2 requires 3.11+.")
+    }
+    // plain ProcessBuilder: Gradle's exec provider will not let a script
+    // capture the output of a command it runs at configuration time
+    val proc = ProcessBuilder(path, "-c",
+        "import sys; print('%d.%d' % sys.version_info[:2])")
+        .redirectErrorStream(true).start()
+    val shown = proc.inputStream.bufferedReader().readText().trim()
+    val rc = proc.waitFor()
+    val major = shown.substringBefore('.').toIntOrNull() ?: 0
+    val minor = shown.substringAfter('.', "").toIntOrNull() ?: 0
+    if (rc != 0 || major < 3 || (major == 3 && minor < 11)) {
+        throw GradleException(
+            "SOLUS_BUILD_PYTHON=$path is Python $shown, and Chaquopy's " +
+                "build-time pip needs 3.11 or newer because fpdf2 requires " +
+                "it. Unset SOLUS_BUILD_PYTHON to use the python3 on PATH, or " +
+                "point it at a 3.11+ interpreter.")
+    }
+    path
+}
+if (buildPythonChecked == null) {
+    logger.lifecycle(
+        "chaquopy: SOLUS_BUILD_PYTHON is unset, so the host pip uses the " +
+            "python3 on PATH. That interpreter must be 3.11+ or newer " +
+            "(fpdf2 requires it); set SOLUS_BUILD_PYTHON to choose one.")
+}
+
 chaquopy {
     defaultConfig {
         version = "3.12"
+        buildPythonChecked?.let { buildPython = listOf(it) }
         pip {
             install("httpx>=0.27")
             install("PyYAML>=6.0")
