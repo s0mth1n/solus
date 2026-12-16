@@ -6181,10 +6181,16 @@ async def _web_fetch(args, ctx, app):
         # downstream counts a refusal as a page it read.
         return "denied: " + e.text
     except (asyncio.TimeoutError, TimeoutError):
+        # WHOSE DEADLINE IT WAS (12-17): "the host is unreachable or too
+        # slow" offered two causes on the far side and left out the one on
+        # this side, our own deadline expiring first, which is at least as
+        # likely and is the only one we can see from here. The fact is that
+        # it did not answer in time; the rest is named as a possibility.
         return (f"error: that page did not answer within "
-                f"{int(_FETCH_DEADLINE)}s - the host is unreachable or too "
-                "slow. Do not retry it; use another source or say plainly "
-                "that you could not check it.")
+                f"{int(_FETCH_DEADLINE)}s. That can be the host being slow "
+                "or unreachable, or my own deadline running out first. Do "
+                "not retry it; use another source or say plainly that you "
+                "could not check it.")
     except _NET_ERRORS as e:
         return ("error: could not reach that page (" + _words(e) + "). "
                 "Do not install anything; try another source or report it.")
