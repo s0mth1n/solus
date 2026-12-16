@@ -18361,6 +18361,15 @@ class Solus:
                 self.trace("date_conflict_asked", old=_dc["old"][:60])
         except Exception as e:
             self.trace("date_conflict_failed", err=str(e)[:200])
+        # A NOTICE WITH NO BODY IS WORSE THAN NO NOTICE (main 12-16): on his
+        # box a second message went out in the same second as the boot
+        # warning with nothing in it at all, which tells him something is
+        # wrong and then refuses to say what. Nothing to say is not a
+        # message, so it stops here rather than at the transport. A card is
+        # allowed an empty caption: its buttons are the message.
+        if not str(text or "").strip() and not kw.get("buttons"):
+            self.trace("empty_message_refused", proactive=bool(proactive))
+            return False
         if proactive and reply_to is None:
             sender = getattr(self.tg, "send_proactive", None)
             if sender is not None:
