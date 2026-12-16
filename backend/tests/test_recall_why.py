@@ -1,0 +1,168 @@
+"""Why that memory came back, and what it beat.
+
+Two things are pinned here. First, the answer does not move: the recall lines
+are the exact ones the code on solus/integ produced, captured before the
+explain sink existed (GOLDEN below). Second, the explanation says where the
+memory came from, when, what put it above the others, and what the runner-up
+lost on - and it never quotes a fact he has forgotten.
+"""
+
+import time
+
+from solus.store import Store, render_recall_why
+
+NOW = 1_800_000_000.0
+
+# Captured from solus/integ before this row touched store.py.
+GOLDEN = {
+    "gym": [
+        "gym visit schedule is mon wed fri [2027-01-14]",
+        "the gym membership costs 1500 rupees a month [2026-06-29] (tentative)",
+    ],
+    "when does mom's flight land": [
+        "mom's flight lands at 6pm on Friday [2027-01-13]",
+    ],
+    "where did we eat last week": [
+        "gym visit schedule is mon wed fri [2027-01-14]",
+        "mom's flight lands at 6pm on Friday [2027-01-13]",
+        "the dentist is Dr Rao, appointment on the 14th [2027-01-12]",
+        "dinner was at Malaka Spice, the Thai place on Lane 7 [2027-01-06]",
+    ],
+    "quantum flux capacitor": [],
+}
+
+
+def _corpus(tmp_path):
+    st = Store(str(tmp_path))
+
+    def add(text, days, trust="owner", source="chat", msg=None):
+        i = st.remember("fact", text, source=source, trust=trust)
+        st.db.execute("UPDATE memory SET ts=?, source_message_id=? WHERE id=?",
+                      (NOW - days * 86400, msg, i))
+        st.db.commit()
+        return i
+    add("the gym membership costs 1500 rupees a month", 200, trust="web",
+        source="tool", msg=41)
+    add("gym visit schedule is mon wed fri", 1, msg=88)
+    add("the dentist is Dr Rao, appointment on the 14th", 3)
+    add("mom's flight lands at 6pm on Friday", 2)
+    add("the car service is due every 10000 km", 40)
+    add("dinner was at Malaka Spice, the Thai place on Lane 7", 9)
+    return st
+
+
+def test_the_answers_are_byte_identical_to_before_this_row(tmp_path):
+    st = _corpus(tmp_path)
+    for q, want in GOLDEN.items():
+        assert st.recall(q, now=NOW) == want, q
+
+
+def test_the_explanation_is_the_answer_it_explains(tmp_path):
+    st = _corpus(tmp_path)
+    for q in GOLDEN:
+        why = st.recall_why(q, now=NOW)
+        assert why["lines"] == st.recall(q, now=NOW), q
+        assert [p["line"] for p in why["picked"]] == why["lines"], q
+
+
+def test_the_reason_names_his_message_and_when(tmp_path):
+    st = _corpus(tmp_path)
+    why = st.recall_why("gym", now=NOW)
+    top = why["picked"][0]
+    assert top["line"].startswith("gym visit schedule")
+    assert top["from_message"] == 88
+    assert top["source"] == "chat"
+    assert top["when"].startswith("2027-01-14")
+    # and the numbers that put it there, not just a rank
+    assert top["score"] == round(0.5 * top["relevance"] + 0.3 * top["recency"]
+                                 + 0.2 * top["trust"], 3)
+    text = render_recall_why(why)
+    assert "message #88" in text and "from chat" in text
+    assert "score 0.993 = relevance 1.0 + recency 0.977 + trust 1.0" in text
+
+
+def test_the_runner_up_is_named_with_what_it_lost_on(tmp_path):
+    st = _corpus(tmp_path)
+    why = st.recall_why("gym", now=NOW)
+    r = why["runner_up"]
+    assert r is not None
+    assert "gym membership" in r["line"]
+    # the terms, in the ranking's own numbers
+    assert "recency 0.01 vs 0.98" in r["why_lost"]
+    assert "trust 0.30 vs 1.00" in r["why_lost"]
+    text = render_recall_why(why)
+    assert "next best (also returned): the gym membership" in text
+    assert ("it lost to the first on relevance 0.97 vs 1.00; "
+            "recency 0.01 vs 0.98") in text
+
+
+def test_a_row_that_did_not_make_the_cut_is_the_runner_up(tmp_path):
+    st = _corpus(tmp_path)
+    why = st.recall_why("the", limit=1, now=NOW)
+    assert len(why["lines"]) == 1
+    r = why["runner_up"]
+    assert r is not None and r["line"] != why["lines"][0]
+    assert not r.get("also_returned")
+    assert "runner-up: " in render_recall_why(why)
+
+
+def test_an_empty_recall_says_what_it_searched_and_what_it_skipped(tmp_path):
+    st = _corpus(tmp_path)
+    why = st.recall_why("quantum flux capacitor", now=NOW)
+    assert why["empty"] is True
+    s = why["searched"]
+    assert s["words"] == ["quantum", "flux", "capacitor"]
+    assert s["content_match"] == 0 and s["candidates"] == 0
+    b = why["not_looked_at"]
+    assert b["messages_by_content"] is False
+    assert b["meaning_lane"] is False
+    assert "superseded" in b
+    text = render_recall_why(why)
+    assert "nothing came back for 'quantum flux capacitor'" in text
+    assert "I looked for: quantum, flux, capacitor" in text
+    assert "not looked at:" in text and "your messages by content" in text
+
+
+def test_a_forgotten_fact_is_never_quoted_by_the_explanation(tmp_path):
+    st = _corpus(tmp_path)
+    old = st.remember("fact", "the gym is closed on Sundays",
+                      source="chat", trust="owner")
+    new = st.remember("fact", "the gym is open every day now",
+                      source="chat", trust="owner")
+    st.db.execute("UPDATE memory SET superseded_by=? WHERE id=?", (new, old))
+    st.db.commit()
+    # the retired row is the closest match for "sundays" and must not appear
+    why = st.recall_why("sundays", now=NOW)
+    blob = render_recall_why(why) + str(why)
+    assert "closed on Sundays" not in blob
+    assert "open every day now" not in blob or why["empty"]
+    if why["empty"]:
+        assert why["not_looked_at"]["superseded"] == 1
+        assert "1 retired facts" in render_recall_why(why)
+
+
+def test_a_remembered_but_superseded_row_still_counts_not_quotes(tmp_path):
+    st = _corpus(tmp_path)
+    a = st.remember("fact", "the wifi password is hunter2", source="chat")
+    b = st.remember("fact", "the wifi password changed on Tuesday",
+                    source="chat")
+    st.db.execute("UPDATE memory SET superseded_by=? WHERE id=?", (b, a))
+    st.db.commit()
+    why = st.recall_why("wifi password", now=NOW)
+    blob = render_recall_why(why)
+    assert "hunter2" not in blob            # the retired value is not quoted
+    assert why["lines"] and "changed on Tuesday" in why["lines"][0]
+
+
+def test_the_tool_answers_with_the_same_explanation(tmp_path):
+    from solus import tools
+
+    class Ctx:
+        store = None
+    st = _corpus(tmp_path)
+    Ctx.store = st
+    out = tools._recall_why({"query": "gym"}, Ctx(), None)
+    assert "why these came back for 'gym'" in out
+    assert "message #88" in out
+    assert "next best (also returned)" in out
+    assert tools._recall_why({"query": ""}, Ctx(), None).startswith("error:")

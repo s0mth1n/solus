@@ -871,6 +871,80 @@ def split_two_facts(fact: str) -> list:
     return [fact]
 
 
+def _lost_why(d: dict, top: dict | None, words: list) -> str:
+    """The terms the runner-up lost on, in the ranking's own numbers."""
+    if top is None:
+        return "nothing ranked above it"
+    parts = []
+    if d["rel"] < top["rel"] - 0.001:
+        parts.append(f"relevance {d['rel']:.2f} vs {top['rel']:.2f}")
+    if d["rec"] < top["rec"] - 0.001:
+        parts.append(f"recency {d['rec']:.2f} vs {top['rec']:.2f}")
+    if d["tw"] < top["tw"] - 0.001:
+        parts.append(f"trust {d['tw']:.2f} vs {top['tw']:.2f}")
+    if d["lane"] != top["lane"]:
+        parts.append(f"came from the {d['lane']} lane, not the "
+                     f"{top['lane']} one")
+    if not parts:
+        parts.append(f"a hair behind on the total "
+                     f"({d['score']:.3f} vs {top['score']:.3f})")
+    return "; ".join(parts)
+
+
+def render_recall_why(res: dict) -> str:
+    """The explanation as he reads it: the memory, where it came from, and
+    the numbers that put it where it is."""
+    if res.get("empty"):
+        s = res.get("searched") or {}
+        out = [f"nothing came back for {res.get('query')!r}."]
+        out.append("I looked for: " + (", ".join(s.get("words") or [])
+                                       or "no usable words")
+                   + (f" (and the numbers {', '.join(s['numbers'])})"
+                      if s.get("numbers") else ""))
+        lanes = [f"{s.get('content_match', 0)} rows matched the words"]
+        lanes.append("the meaning lane ran" if s.get("meaning_match")
+                     else "the meaning lane did not run")
+        if s.get("window"):
+            lanes.append("the time window you named was checked")
+        out.append("; ".join(lanes) + ".")
+        b = res.get("not_looked_at") or {}
+        out.append(f"not looked at: {b.get('superseded', 0)} retired facts "
+                   f"(not quoted here), your messages by content "
+                   f"({'searched' if b.get('messages_by_content') else 'not searched'}), "
+                   f"the meaning lane "
+                   f"({'ran' if b.get('meaning_lane') else 'did not run'}"
+                   + ("" if b.get("meaning_lane_available", True)
+                      else ", no local embedding model") + ")")
+        return "\n".join(out)
+    out = [f"why these came back for {res.get('query')!r}:"]
+    for i, p in enumerate(res.get("picked") or [], 1):
+        where = []
+        if p.get("when"):
+            where.append(p["when"])
+        if p.get("source"):
+            where.append("from " + str(p["source"]))
+        if p.get("from_message"):
+            where.append(f"message #{p['from_message']}")
+        nums = (f"score {p['score']} = relevance {p['relevance']} + recency "
+                f"{p['recency']} + trust {p['trust']}"
+                if p.get("score") is not None else f"came from the {p['lane']}")
+        out.append(f"{i}. {p['line']}")
+        out.append("   " + (", ".join(where) or "no recorded source")
+                   + f"; {nums}"
+                   + (f"; matched {p['matched']} of your words"
+                      if p.get("matched") is not None else ""))
+    r = res.get("runner_up")
+    if r and r.get("also_returned"):
+        out.append(f"next best (also returned): {r['line']} ({r['score']}) - "
+                   f"it lost to the first on {r['why_lost']}")
+    elif r:
+        out.append(f"runner-up: {r['line']} ({r['score']}) - it lost on "
+                   f"{r['why_lost']}")
+    else:
+        out.append("runner-up: none - only one row matched")
+    return "\n".join(out)
+
+
 def _recall_id(r) -> int:
     """A recall row's id, whether it came back as a Row or as a plain
     tuple (the LIKE fallback lane selects no bm25, so its rows are not
@@ -2710,7 +2784,7 @@ class Store:
     _TRUST_WEIGHT = {"owner": 1.0, "agent": 0.6, "peer": 0.4, "web": 0.3}
 
     def _rank_recall(self, rows: list, lexical_n: int, limit: int,
-                     now: float) -> list:
+                     now: float, explain: dict | None = None) -> list:
         """Fuse the lexical and semantic lanes (reciprocal rank, k=60) with
         recency (30 day half-life) and source trust: 0.5 relevance, 0.3
         recency, 0.2 trust (idea: zeroclaw memory rerank + Nod recall
@@ -2769,6 +2843,7 @@ class Store:
         # old_weak_ones, which fails without this line.
         best = max(mags.values()) if mags else 0.0
         scored = []
+        detail = [] if explain is not None else None
         for i, r in enumerate(rows):
             rank = i if i < lexical_n else i - lexical_n
             if best > 0:
@@ -2783,11 +2858,21 @@ class Store:
             if (r["status"] or "") == "tentative":
                 tw = min(tw, 0.3)
             scored.append((0.5 * rel + 0.3 * rec + 0.2 * tw, -i, r))
+            if detail is not None:
+                detail.append({"id": r["id"], "score": 0.5 * rel + 0.3 * rec
+                               + 0.2 * tw, "rel": rel, "rec": rec, "tw": tw,
+                               "lane": "lexical" if i < lexical_n
+                               else "semantic", "rank": rank, "row": r})
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        if detail is not None:
+            # the same order the return value has, with the numbers beside it
+            by_id = {d["id"]: d for d in detail}
+            explain["scored"] = [by_id[r["id"]] for _s, _n, r in scored]
+            explain["best_mag"] = best
         return [r for _, _, r in scored][:limit]
 
     def recall(self, query: str, limit: int | None = None, now: float | None = None,
-               dated: bool = True) -> list:
+               dated: bool = True, explain: dict | None = None) -> list:
         """Facts for a prompt: FTS matches, plus (for a question about a
         time like "last week") facts stored in that window, newest first.
         Superseded facts never come back. Each line carries its date."""
@@ -2868,8 +2953,15 @@ class Store:
                 rows = carried
         n_lex = len(rows)
         rows = self._vec_recall(query or "", rows, limit * 3)
-        rows = self._rank_recall(rows, n_lex, limit, now)
+        if explain is not None:
+            explain.update({"query": query, "words": list(words),
+                            "nums": list(nums), "lexical_n": n_lex,
+                            "candidates": len(rows),
+                            "semantic": len(rows) > n_lex})
+        rows = self._rank_recall(rows, n_lex, limit, now, explain)
         win = self._time_window(query or "", now)
+        if explain is not None:
+            explain["window"] = win
         if win:
             extra = self.db.execute(
                 "SELECT id, text, status, ts, trust FROM memory WHERE ts "
@@ -2916,6 +3008,130 @@ class Store:
             for h in self.fact_history(query or "", limit=2):
                 if h.split(" [")[0] not in _seen:
                     out.append(h)
+        return out
+
+    def recall_why(self, query: str, limit: int | None = None,
+                   now: float | None = None) -> dict:
+        """Why the answer carried these memories.
+
+        The lines are the ones recall() returns - same call, same order - and
+        the numbers beside them are the ones the ranking already computed, so
+        the explanation cannot drift from the answer. The runner-up is named
+        with what it lost on, and a recall that found nothing says what it
+        searched and what it did not look at. A superseded row is never
+        quoted: it counts as "not looked at", nothing more.
+        """
+        now = time.time() if now is None else now
+        ex: dict = {}
+        lines = self.recall(query, limit=limit, now=now, explain=ex)
+        scored = ex.get("scored") or []
+        words = ex.get("words") or []
+
+        def _base(t: str) -> str:
+            return neutralize_boundaries(t or "")
+
+        by_text = {}
+        for d in scored:
+            by_text.setdefault(_base(d["row"]["text"]), d)
+
+        def _detail_for(line: str):
+            for base, d in by_text.items():
+                if line.startswith(base):
+                    return d
+            return None
+
+        def _hits(text: str) -> int:
+            hay = set(re.findall(r"\w+", (text or "").lower()))
+            return sum(1 for w in words if w.lower() in hay)
+
+        # the ranking's rows carry no source columns: one small lookup gives
+        # them back without changing what recall() selects
+        meta = {}
+        _ids = [d["id"] for d in scored]
+        if _ids:
+            try:
+                for r in self.db.execute(
+                        "SELECT id, source, source_message_id, ts, status "
+                        "FROM memory WHERE id IN ("
+                        + ",".join(str(int(i)) for i in _ids) + ")").fetchall():
+                    meta[r[0]] = r
+            except sqlite3.OperationalError:
+                meta = {}
+        picked = []
+        for line in lines:
+            d = _detail_for(line)
+            row = d["row"] if d else None
+            picked.append({
+                "line": line,
+                "score": round(d["score"], 3) if d else None,
+                "relevance": round(d["rel"], 3) if d else None,
+                "recency": round(d["rec"], 3) if d else None,
+                "trust": round(d["tw"], 3) if d else None,
+                "lane": d["lane"] if d else ("time window"
+                                             if ex.get("window")
+                                             else "history"),
+                "matched": _hits(row["text"]) if row else None,
+                "source": (meta.get(d["id"], (0, None))[1] if d else None),
+                "from_message": (meta.get(d["id"], (0, None, None))[2]
+                                 if d else None),
+                "when": (time.strftime("%Y-%m-%d %H:%M",
+                                       time.localtime(row["ts"]))
+                         if row and row["ts"] else None),
+                "status": (row["status"] if row else None),
+            })
+        picked_ids = set()
+        for p in picked:
+            d = _detail_for(p["line"])
+            if d is not None:
+                picked_ids.add(d["id"])
+        rest = [d for d in scored if d["id"] not in picked_ids]
+        runner = None
+        if rest:
+            d = rest[0]
+            top = scored[0] if scored else None
+            runner = {"line": _base(d["row"]["text"]),
+                      "score": round(d["score"], 3),
+                      "why_lost": _lost_why(d, top, words),
+                      "matched": _hits(d["row"]["text"]),
+                      "when": (time.strftime("%Y-%m-%d",
+                                             time.localtime(d["row"]["ts"]))
+                               if d["row"]["ts"] else None)}
+        elif len(picked) > 1 and picked[0]["score"] is not None:
+            d0 = _detail_for(picked[1]["line"])
+            if d0 is not None:
+                runner = {"line": picked[1]["line"],
+                          "score": picked[1]["score"],
+                          "why_lost": _lost_why(d0, scored[0], words),
+                          "matched": picked[1]["matched"],
+                          "when": picked[1]["when"], "also_returned": True}
+        out = {"query": query, "lines": lines, "picked": picked,
+               "runner_up": runner, "empty": not lines,
+               "searched": {"words": words, "numbers": ex.get("nums") or [],
+                            "content_match": ex.get("lexical_n", 0),
+                            "meaning_match": ex.get("semantic", False),
+                            "window": ex.get("window"),
+                            "candidates": ex.get("candidates", 0)}}
+        if not lines:
+            out["not_looked_at"] = self._recall_blind_spots(ex)
+        return out
+
+    def _recall_blind_spots(self, ex: dict) -> dict:
+        """What an empty recall did not look at, in counts, never in text:
+        a retired fact is not quoted back at him by an explanation."""
+        out = {}
+        try:
+            out["superseded"] = int(self.db.execute(
+                "SELECT count(*) FROM memory WHERE superseded_by IS NOT "
+                "NULL").fetchone()[0])
+        except sqlite3.OperationalError:
+            out["superseded"] = 0
+        out["messages_by_content"] = False
+        out["meaning_lane"] = bool(ex.get("semantic"))
+        try:
+            out["meaning_lane_available"] = bool(self._vec_ready())
+        except Exception:                              # noqa: BLE001
+            out["meaning_lane_available"] = False
+        out["words_used"] = list(ex.get("words") or [])
         return out
 
     _HISTORY_CUE = re.compile(

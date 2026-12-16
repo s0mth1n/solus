@@ -187,6 +187,12 @@ FRONT_TOOLS = [
         ["file", "op"]),
     _fn("recall", "Search memory for facts about the owner or past work.",
         {"query": {"type": "string"}}, ["query"]),
+    _fn("recall_why", "Why a memory came back in an answer: run this with "
+        "the same question when he asks 'why that one'. Says which of his "
+        "messages it came from, when, what put it above the others, names "
+        "the runner-up and what it lost on, and for an empty recall says "
+        "what was searched and what was not looked at.",
+        {"query": {"type": "string"}}, ["query"]),
     _fn("forget", "Delete facts about the owner. Use when he says to forget "
         "something or that it is no longer true.",
         {"query": {"type": "string"}}, ["query"]),
@@ -639,7 +645,8 @@ TOOLSETS = {
     "files": {"read_file", "read_document", "write_file", "list_files",
               "pdf", "file_done"},
     "shell": {"shell", "execute_code"},
-    "memory": {"remember", "recall", "forget", "memory_update", "memory_file",
+    "memory": {"remember", "recall", "recall_why", "forget", "memory_update",
+               "memory_file",
                "commitment", "constraint",
                "history_search"},
     "schedule": {"set_reminder", "schedule_task", "list_schedules",
@@ -1413,6 +1420,16 @@ def _forget(args, ctx, app):
             "pinned facts are never removed here"
             if n else "nothing matched (pinned facts are never removed "
             "here; use two or more words to scrub history)")
+
+
+def _recall_why(args, ctx, app):
+    """Why these memories came back: the same recall, with its numbers."""
+    from .store import render_recall_why
+    q = (args.get("query") or "").strip()
+    if not q:
+        return "error: give the question the memory came back for"
+    res = ctx.store.recall_why(q)
+    return render_recall_why(res)
 
 
 def _recall(args, ctx, app):
@@ -7206,6 +7223,7 @@ _IMPLS = {
     "constraint": _constraint,
     "forget": _forget,
     "recall": _recall,
+    "recall_why": _recall_why,
     "shell": _shell,
     "execute_code": _execute_code,
     "read_file": _read_file,
