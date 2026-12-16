@@ -10,6 +10,14 @@ Solus is a single-owner, chat-first agent: one chat, free models only, no hostin
 
 **Rows whose comparison cannot be read.** Rows 33, 116, 118, 120 and 125 are judged against Iva, Bryti, Rook, humux or Mika, which are not repositories this document's checks can open. Their verdicts rest on the reading recorded in the cell, not on a read of the peer's current code, and are marked here so they are not mistaken for the checked ones.
 
+**How a count in this document is measured.** A number in a cell is a measurement with a command behind it, and until 12-16 it was neither. The rules, so the next reader can reproduce one:
+
+- Our own line count is `wc -l` on the named file. Our own file count is `ls backend/tests/*.py | wc -l`.
+- A peer count is the number of files in that peer's repository whose text contains the feature's own token, counted with `grep -rl <token> --include='*.py' <repo> | wc -l` (or `*.ts`, `*.rs` for that project's language), with test directories, `node_modules` and generated files excluded. The token is the one the row's cell names, not a general word: `auth_profile`, not `auth`.
+- Every count says the date it was measured. A peer that has not been cloned is marked "not measured" rather than carrying a number nobody can reproduce.
+
+**A behavioural claim gets re-read when someone tests it; a count never does.** That is why the count rows are the ones that drift, and why a corrected number is not a movement in the score: three counts were corrected on 12-16 and no verdict changed.
+
 ## What to read in the peers
 
 The peers are reference implementations, not only a scoring target. For every row where another agent does the same thing more completely, this is the mechanism to read before writing our own: our row, their implementation, where it lives, and whether it is worth taking. Paths are from shallow clones read on 2026-12-16; Hermes is NousResearch/hermes-agent, OpenClaw is openclaw/openclaw.
