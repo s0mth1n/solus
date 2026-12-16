@@ -210,11 +210,13 @@ def test_numbered_elements_drive_the_page(tmp_path):
         run = lambda n, a: B.run(n, a, b, str(tmp_path))
         await run("browser_open", {"url": base + "/"})
         out = await run("browser_state", {})
-        assert re.search(r'\[\d+\] text "Full name"', out)
-        assert re.search(r'\[\d+\] select .*Small \| Large size', out)
-        assert re.search(r'\[\d+\] checkbox .*\[unchecked\]', out)
+        # the state now comes from Chrome's accessibility tree (browser_ax.py):
+        # one id per control, its role, value and states
+        assert re.search(r'\[\d+\] textbox "Full name"', out)
+        assert re.search(r'\[\d+\] select = .*Small \| Large size', out)
+        assert re.search(r'\[\d+\] checkbox unchecked', out)
         num = lambda pat: int(re.search(r"\[(\d+)\] " + pat, out).group(1))
-        name_id, size_id, box_id = num('text "Full name"'), num("select"), num("checkbox")
+        name_id, size_id, box_id = num('textbox "Full name"'), num("select"), num("checkbox")
         res = await run("browser_fill", {"fields": [
             {"id": name_id, "value": "Numbered"},
             {"id": size_id, "value": "Large"}, {"id": box_id, "value": True}]})
@@ -222,7 +224,7 @@ def test_numbered_elements_drive_the_page(tmp_path):
         assert await b._eval("[n.value,size.value,c1.checked].join()") == "Numbered,l,true"
         await run("browser_type", {"id": name_id, "value": "Again"})
         assert await b._eval("n.value") == "Again"
-        send = num('submit "Send"')
+        send = num('button "Send"')
         assert "got /done?n=Again" in await run("browser_click", {"id": send})
         # a stale number is a clear message, not a wrong click
         assert "browser_state again" in await run("browser_click", {"id": 99})

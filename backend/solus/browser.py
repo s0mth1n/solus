@@ -32,6 +32,7 @@ import httpx
 
 from . import netpolicy, secrets
 from .browser_ops import FormOps
+from .browser_ax import AxError, AxPage, AxTimeout
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9222"
 MAX_TEXT = 12000
@@ -326,6 +327,7 @@ class Browser(FormOps):
         self._cdp: CDP | None = None
         self._target_id: str | None = None
         self._lock = asyncio.Lock()
+        self._ax: AxPage | None = None
 
     # -- lifecycle --
     async def _version(self) -> dict:
@@ -471,6 +473,24 @@ class Browser(FormOps):
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError, OSError):
                 pass
+
+    @property
+    def ax(self) -> AxPage:
+        """The accessibility-tree layer: state, click and type by node id,
+        event-based settle. One per session, rebuilt if the session changes."""
+        if self._ax is None or self._ax._cdp_ref is not self._cdp:
+            self._ax = AxPage(self)
+        return self._ax
+
+    async def reset(self):
+        """Drop a wedged session and its process; the next call relaunches.
+        Used when an action blew its deadline: half-answered CDP calls would
+        otherwise pile up behind the one that never returned."""
+        self._ax = None
+        try:
+            await self.close()
+        except Exception:
+            pass
 
     # -- actions --
     async def _eval(self, expr: str, timeout: float = 15):
@@ -966,6 +986,15 @@ class AutoBrowser:
     def downloads(self):
         return (self._pick or self.cdp).downloads() if self._pick else self.cdp.downloads()
 
+    async def ax_page(self):
+        """The AX layer when Chromium is the backend; the app WebView has no
+        accessibility tree to read, so it keeps the stamped-element path."""
+        b = await self._backend()
+        return b.ax if b is self.cdp else None
+
+    async def reset(self):
+        await self.cdp.reset()
+
     async def close(self):
         await self.cdp.close()
 
@@ -1153,12 +1182,138 @@ class Fail(str):
     string for the model; callers that need a status check the type."""
 
 
-async def run(name: str, args: dict, b: Browser, out_dir: str = ".") -> str:
-    """Execute one browser tool. Never raises; errors come back as text."""
+STEP_TIMEOUT = 90.0   # one tool call: a page that cannot finish in this is wedged
+
+
+async def run(name: str, args: dict, b: Browser, out_dir: str = ".",
+              deadline: float = STEP_TIMEOUT) -> str:
+    """Execute one browser tool under a deadline. Never raises; errors come
+    back as text. A step that blows the deadline is a clean failure and the
+    browser is reset, so the next call never queues behind a CDP call that
+    never returned."""
+    try:
+        return await asyncio.wait_for(
+            _run_inner(name, dict(args or {}), b, out_dir), deadline)
+    except asyncio.TimeoutError:
+        reset = getattr(b, "reset", None)
+        if reset is not None:
+            try:
+                await reset()
+            except Exception:
+                pass
+        return (f"error: the page stopped responding after {deadline:.0f}s. The "
+                "browser was restarted. That step may or may not have reached the "
+                "page, so check before repeating anything that sends or pays.")
+    except AxError as e:
+        return f"error: browser: {e}"
+
+
+async def _ax_for(b):
+    """The accessibility-tree layer for this backend, or None (the app
+    WebView has none, and a stub in tests has neither)."""
+    getter = getattr(b, "ax_page", None)
+    if getter is not None:
+        try:
+            return await getter()
+        except Exception:
+            return None
+    return getattr(b, "ax", None)
+
+
+def _node(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+async def _resolve_ids(ax, args: dict) -> dict:
+    """browser_fill/browser_upload take selectors; a node id from
+    browser_state becomes the element's own selector."""
+    args = dict(args)
+    fields = args.get("fields")
+    if isinstance(fields, list):
+        out = []
+        for f in fields:
+            if isinstance(f, dict) and f.get("id") not in (None, "") and not f.get("selector"):
+                nid = _node(f.get("id"))
+                sel = await ax.selector_for(nid) if nid in ax.last else ""
+                if sel:
+                    f = {k: v for k, v in f.items() if k != "id"}
+                    f["selector"] = sel
+            out.append(f)
+        args["fields"] = out
+    if args.get("id") not in (None, "") and not args.get("selector"):
+        nid = _node(args.get("id"))
+        if nid in ax.last:
+            sel = await ax.selector_for(nid)
+            if sel:
+                args.pop("id", None)
+                args["selector"] = sel
+    return args
+
+
+async def _ax_tool(name: str, args: dict, b, ax, out_dir: str):
+    """One tool on the accessibility-tree path. None means: the older path
+    (a selector or text call, or an id this session never printed)."""
+    if name == "browser_state":
+        if ax.broken:
+            return None
+        try:
+            text = await ax.state()
+            info = await ax._info()
+        except AxError:
+            # a Chrome that cannot answer the accessibility tree keeps the
+            # older stamped-element path rather than failing the look
+            ax.failures += 1
+            ax.broken = ax.failures >= 2
+            return None
+        ax.failures = 0
+        return _wrap(text, info.get("url") or "")
+    if name == "browser_press":
+        line = await ax.press(str(args.get("key") or ""))
+        return _wrap(line + "\n\n" + await _page(b))
+    if ax.broken:
+        return None
+    node = _node(args.get("id"))
+    if node is None or node not in ax.last:
+        return None
+    if name == "browser_click":
+        line = await ax.click(node)
+        return _wrap(line + "\n\n" + await _page(b))
+    if name == "browser_type":
+        if args.get("submit"):
+            return None      # the form filler submits; Enter would not always
+        try:
+            value = secrets.resolve(str(args.get("value", "")),
+                                    (await ax._info()).get("url", ""))
+        except secrets.SecretError as e:
+            return Fail(f"error: {e}")
+        line = await ax.type(node, value, False)
+        return _wrap(line + "\n\n" + await _page(b))
+    return None
+
+
+async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
+    ax = await _ax_for(b)
+    if ax is not None:
+        try:
+            out = await _ax_tool(name, args, b, ax, out_dir)
+        except AxError:
+            raise
+        if out is not None:
+            return out
+        if name in ("browser_fill", "browser_upload", "browser_type"):
+            args = await _resolve_ids(ax, args)
     args = _ids_to_selectors(args)
     try:
         if name == "browser_open":
             info = await b.goto(str(args.get("url", "")))
+            if ax is not None:
+                try:
+                    await ax.settle(cap_ms=3000)   # a script-heavy page is not done at load
+                except AxError:
+                    pass
             return await _page(b, info)
         if name == "browser_click":
             ok = await b.click(str(args.get("selector", "")), str(args.get("text", "")))
@@ -1273,7 +1428,13 @@ async def run(name: str, args: dict, b: Browser, out_dir: str = ".") -> str:
         if name == "browser_screenshot":
             os.makedirs(out_dir, exist_ok=True)
             fn = os.path.join(out_dir, f"shot-{os.urandom(3).hex()}.png")
-            await b.screenshot(fn, bool(args.get("full")))
+            if ax is not None and not ax.broken:
+                try:
+                    await ax.screenshot(fn, bool(args.get("full")))
+                except AxError:
+                    await b.screenshot(fn, bool(args.get("full")))
+            else:
+                await b.screenshot(fn, bool(args.get("full")))
             return os.path.basename(fn)
         return f"error: Unknown browser tool: {name}"
     except BrowserError as e:
