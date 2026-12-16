@@ -1,7 +1,5 @@
 """The agent: one front chat loop, background workers, a result queue.
 
-DOWNLOADS_EVERY_S = 30      # the downloads sweep's cadence
-
 Structure carries the promises the prompt only asks for:
 - chat is always free: workers are asyncio tasks, the front loop never joins them
 - no narration: nothing streams; only final text is ever sent
@@ -21,6 +19,14 @@ _is_yes would be the same class of bug from the other side.
 """
 
 from __future__ import annotations
+
+# A CONSTANT INSIDE THE DOCSTRING IS NOT A CONSTANT (12-17). This line was
+# pasted three lines into the module docstring, so the name was never bound:
+# the downloads sweep raised NameError on every tick, five times, then the
+# loop was marked stuck, and nothing in the suite noticed because no test
+# starts the loop and an import cannot fail on a name that is only ever read
+# at runtime. It lives below the docstring, where a name is a name.
+DOWNLOADS_EVERY_S = 30      # the downloads sweep's cadence
 
 import asyncio
 import contextlib
