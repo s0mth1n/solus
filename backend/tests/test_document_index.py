@@ -166,3 +166,91 @@ def test_each_page_is_cited_as_the_page_it_is_on(tmp_path):
     assert got["packing"][0] == 2, got
     assert got["insurance"][0] == 4, got
     assert "4291" in got["freight"][1]
+
+
+def _inbox(tmp_path):
+    inbox = tmp_path / "data" / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    return inbox
+
+
+def test_backfill_indexes_what_is_already_in_his_folder(tmp_path):
+    app, srv = make_app(tmp_path / "data", [{"content": "ok"}])
+    inbox = _inbox(tmp_path)
+    pdf(inbox / "old-invoice.pdf", ["The freight total is 4291 rupees."])
+    try:
+        got = docindex.backfill(app.store, str(app.cfg.data_dir))
+        hits = app.store.search_documents("freight")
+    finally:
+        srv.stop()
+    assert got["indexed"] == 1, got
+    assert hits and hits[0]["document"] == "old-invoice.pdf", hits
+
+
+def test_a_file_over_the_per_file_cap_is_refused_by_name_not_skipped(tmp_path):
+    app, srv = make_app(tmp_path / "data", [{"content": "ok"}])
+    inbox = _inbox(tmp_path)
+    big = inbox / "huge.txt"
+    with open(big, "wb") as f:
+        f.write(b"x" * (3 * 1024 * 1024))
+    try:
+        got = docindex.backfill(app.store, str(app.cfg.data_dir),
+                                file_mb=1)
+    finally:
+        srv.stop()
+    assert got["indexed"] == 0, got
+    assert got["refused"] and "over the 1 MB" in got["refused"][0]["why"], got
+
+
+def test_the_total_budget_stops_the_pass_and_says_there_is_more(tmp_path):
+    app, srv = make_app(tmp_path / "data", [{"content": "ok"}])
+    inbox = _inbox(tmp_path)
+    for i in range(3):
+        with open(inbox / f"f{i}.txt", "w") as f:
+            f.write(("the freight total is 1000 rupees\n" * 2000))
+    try:
+        got = docindex.backfill(app.store, str(app.cfg.data_dir), total_mb=0)
+    finally:
+        srv.stop()
+    assert got["indexed"] == 0, got
+    assert got["more"] is True, got
+
+
+def test_a_second_pass_does_not_redo_the_first(tmp_path):
+    """Resumable: what was done is written down, so a pass that stops does not
+    start over."""
+    app, srv = make_app(tmp_path / "data", [{"content": "ok"}])
+    inbox = _inbox(tmp_path)
+    for i in range(3):
+        pdf(inbox / f"doc{i}.pdf", [f"The freight total is {1000 + i} rupees."])
+    try:
+        first = docindex.backfill(app.store, str(app.cfg.data_dir),
+                                  seconds=0.0)      # one file, then stop
+        second = docindex.backfill(app.store, str(app.cfg.data_dir))
+        third = docindex.backfill(app.store, str(app.cfg.data_dir))
+        chunks = app.store.db.execute(
+            "SELECT count(*) c FROM document_chunks").fetchone()["c"]
+    finally:
+        srv.stop()
+    assert first["indexed"] == 1 and first["more"] is True, first
+    assert second["indexed"] == 2, second
+    assert third["indexed"] == 0, third
+    assert chunks == 3, chunks
+
+
+def test_docs_backfill_walks_his_existing_folder(tmp_path):
+    """The row: files already there are invisible until something walks them,
+    and the answer says what it did and how much of the budget is used."""
+    app, srv = make_app(tmp_path / "data", [{"content": "ok"}])
+    inbox = _inbox(tmp_path)
+    pdf(inbox / "old-invoice.pdf", ["The freight total is 4291 rupees."])
+    try:
+        run(app.handle({"text": "/docs backfill", "message_id": 1}))
+        said = [b for k, b in app.tg.sent if k == "text"][-1]
+        run(app.handle({"text": "/docs freight", "message_id": 2}))
+        found = [b for k, b in app.tg.sent if k == "text"][-1]
+    finally:
+        srv.stop()
+    assert "indexed 1 files" in said, said
+    assert "MB" in said, said
+    assert "old-invoice.pdf page 1" in found, found

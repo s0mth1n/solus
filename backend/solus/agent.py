@@ -5592,6 +5592,19 @@ class Solus:
         if self._in_quiet_hours():
             self.trace("heartbeat_quiet")
             return
+        # ONE BOUNDED SLICE OF THE DOCUMENT BACKFILL PER BEAT (12-16): his
+        # existing folder is walked over turns rather than in one pass, so a
+        # big folder never blocks a reply, and it resumes from what was
+        # written down if this process stops.
+        try:
+            from . import docindex as _docindex
+            _bf = _docindex.backfill(self.store, str(self.cfg.data_dir))
+            if _bf.get("indexed") or _bf.get("refused"):
+                self.trace("doc_backfill", indexed=_bf["indexed"],
+                           chunks=_bf["chunks"], refused=len(_bf["refused"]),
+                           more=_bf.get("more"), used_mb=_bf.get("used_mb"))
+        except Exception as _e:      # noqa: BLE001 - never blocks a beat
+            self.trace("doc_backfill_error", err=str(_e)[:120])
         try:
             now = time.time()
             lines = []
@@ -8227,6 +8240,12 @@ class Solus:
                 "ORDER BY max(ts) DESC LIMIT 10").fetchall()
         except Exception:      # noqa: BLE001
             rows = []
+        if query.lower() in ("backfill", "index all", "index everything"):
+            got = docindex.backfill(self.store, str(self.cfg.data_dir))
+            lines = [docindex.backfill_summary(got)]
+            for r in (got.get("refused") or [])[:3]:
+                lines.append(f"{os.path.basename(r['path'])}: {r['why']}")
+            return "\n".join(lines)
         if not query:
             if not rows:
                 return ("I have not indexed anything yet. Send me a document "

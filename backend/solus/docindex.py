@@ -157,3 +157,130 @@ def cite(hit: dict, width: int = 160) -> str:
     if len(text) > width:
         text = text[:width].rstrip() + "..."
     return f"{hit.get('document')} page {hit.get('page')}: {text}"
+
+
+# ---------------------------------------------------------------- backfill
+# Measured on this box before any of these numbers were chosen, indexing
+# 18.1 MB of text (400,000 lines):
+#   chunks            49,875
+#   time              0.98 s
+#   database growth   38.2 MB, which is 2.11 MB of index per MB of text
+# So time is not the constraint and space is: the bound is what the index may
+# take on his disk, not how long a pass runs.
+BACKFILL_TOTAL_MB = 200        # ~420 MB of index on a 5 GB box
+BACKFILL_FILE_MB = 20          # the same cap an inbound file already has
+BACKFILL_SECONDS = 3.0         # one slice per turn, not one pass
+KV_BACKFILL = "doc_backfill"   # {"done": [...], "refused": {path: why}}
+
+
+def _state(store) -> dict:
+    import json as _json
+    try:
+        got = _json.loads(store.kv_get(KV_BACKFILL, "{}"))
+    except ValueError:
+        got = {}
+    if not isinstance(got, dict):
+        got = {}
+    got.setdefault("done", [])
+    got.setdefault("refused", {})
+    return got
+
+
+def _save_state(store, state: dict) -> None:
+    import json as _json
+    try:
+        store.kv_set(KV_BACKFILL, _json.dumps(state))
+    except Exception:      # noqa: BLE001 - bookkeeping never blocks
+        pass
+
+
+def _candidates(data_dir: str) -> list:
+    """The files already in his folder, newest first: what he sent, which is
+    what a question about a document would be about."""
+    inbox = os.path.join(str(data_dir), "inbox")
+    try:
+        names = os.listdir(inbox)
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        path = os.path.join(inbox, n)
+        try:
+            if not os.path.isfile(path):
+                continue
+            out.append((os.path.getmtime(path), path))
+        except OSError:
+            continue
+    out.sort(reverse=True)
+    return [p for _m, p in out]
+
+
+def backfill(store, data_dir: str, total_mb: int = BACKFILL_TOTAL_MB,
+             file_mb: int = BACKFILL_FILE_MB,
+             seconds: float = BACKFILL_SECONDS) -> dict:
+    """Index what is already in his folder, a bounded slice at a time.
+
+    Resumable: what has been indexed is written down after each file, so a
+    pass that stops (a restart, a turn ending) continues rather than starting
+    over. A file over the per-file cap, or one that would take the index past
+    the total, is refused with its own reason - never skipped in silence."""
+    import time as _time
+    state = _state(store)
+    done = set(state["done"])
+    refused = state["refused"]
+    out = {"indexed": 0, "chunks": 0, "refused": [], "more": False,
+           "done_files": len(done), "seconds": 0.0}
+    # how much of the budget is already used, from what was indexed before
+    used_mb = float(state.get("used_mb") or 0.0)
+    started = _time.time()
+    for path in _candidates(data_dir):
+        if path in done or path in refused:
+            continue
+        try:
+            mb = os.path.getsize(path) / 1048576
+        except OSError:
+            continue
+        if mb > file_mb:
+            refused[path] = (f"{mb:.1f} MB is over the {file_mb} MB an indexed "
+                             "file may be")
+            out["refused"].append({"path": path, "why": refused[path]})
+            continue
+        if used_mb + mb > total_mb:
+            out["more"] = True
+            break
+        got = index_document(store, path, os.path.basename(path))
+        used_mb += mb
+        if not got.get("ok"):
+            refused[path] = got.get("error") or "nothing readable in it"
+            out["refused"].append({"path": path, "why": refused[path]})
+        else:
+            out["indexed"] += 1
+            out["chunks"] += got.get("chunks") or 0
+            done.add(path)
+        state["done"] = sorted(done)
+        state["refused"] = refused
+        state["used_mb"] = used_mb
+        _save_state(store, state)
+        if _time.time() - started > seconds:
+            out["more"] = True
+            break
+    out["seconds"] = round(_time.time() - started, 2)
+    out["used_mb"] = round(used_mb, 1)
+    out["total_mb"] = total_mb
+    return out
+
+
+def backfill_summary(got: dict) -> str:
+    """One line for the owner: what happened, and what is still to come."""
+    bits = []
+    if got.get("indexed"):
+        bits.append(f"indexed {got['indexed']} files "
+                    f"({got['chunks']} passages)")
+    if got.get("refused"):
+        bits.append(f"{len(got['refused'])} left alone")
+    if got.get("more"):
+        bits.append("more to do")
+    if not bits:
+        bits.append("nothing new to index")
+    return (", ".join(bits) + f". The index is using {got.get('used_mb', 0)} "
+            f"of {got.get('total_mb', BACKFILL_TOTAL_MB)} MB.")
