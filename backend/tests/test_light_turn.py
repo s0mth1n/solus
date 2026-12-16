@@ -31,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus.agent import _effort_tier  # noqa: E402
+from solus.agent import _effort_tier, _light_claim  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -141,3 +141,28 @@ def test_the_re_run_is_bounded_to_one(tmp_path):
     assert len(turns) == 2, [f.get("light") for f in turns]
     retries = [f for e, f in events if e == "light_turn_claim_retry"]
     assert len(retries) == 1, retries
+
+
+def test_the_claim_test_knows_the_reminder_lie():
+    """The branch's own failure was a reminder, and the page verbs do not
+    know its shapes. The test reuses the families already in the tree - the
+    reminder guard's, the schedule guard's, the action-claim table - rather
+    than a second list that would drift from them."""
+    caught = [
+        "Your reminder is set for 12:30 am.",
+        "I've set a reminder for 12:30 am",
+        "Reminder created for 12:30 am",
+        "I have added the reminder",
+        "I sent Priya the invoice.",
+        "Done - forgotten.",
+    ]
+    missed = [t for t in caught if not _light_claim(t)]
+    assert not missed, missed
+
+
+def test_ordinary_chat_is_not_a_claim():
+    """The backstop must not fire on answers that claim nothing, or every
+    light turn would spend a second call."""
+    for t in ["It is 11:50 pm.", "Pretty good. You?", "Two of them.",
+              "It's 24 degrees and clear."]:
+        assert not _light_claim(t), t

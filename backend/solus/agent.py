@@ -22859,7 +22859,7 @@ class Solus:
                 # model, never a loop, and the light text was never streamed,
                 # so nothing is doubled.
                 if light and not light_retried \
-                        and _claims_action_done(msg.get("content") or ""):
+                        and _light_claim(msg.get("content") or ""):
                     light = False
                     light_retried = True
                     self.trace("light_turn_claim_retry",
@@ -28445,6 +28445,22 @@ _ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM)
 
 def _any_action_claim(text: str) -> bool:
     return any(p.search(text or "") for p in _ACTION_PATTERNS)
+
+
+def _light_claim(text: str) -> bool:
+    """Whether a LIGHT turn's answer claims it did something.
+
+    A light turn is the one place a claim has no record behind it at all:
+    the turn made no tool call, so anything it says it did is false by
+    construction. This is the backstop's test, and it reuses the claim
+    families already in the tree - the page verbs, the action-claim table
+    (links, files, messages, saves), and the reminder and schedule patterns
+    the reminder guard owns - rather than growing a second list beside them
+    that would drift.
+    """
+    t = text or ""
+    return bool(_claims_action_done(t) or _any_action_claim(t)
+                or _REMINDER_CLAIM.search(t) or _SCHED_CLAIM.search(t))
 
 
 def _claim_class(sentence: str) -> str:
