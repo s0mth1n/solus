@@ -15,6 +15,8 @@ loop at the exit:
                    dated record's
   5. display       a bidirectional control that could reorder what he reads
                    is shown as its code point instead
+  6. tool_failure  a turn that could not do the thing does not end as though
+                   it did
 
 Two display rules, and they are deliberately not the same. The card is about
 to run something, so every code point matters and it gets the full pass
@@ -240,3 +242,108 @@ register("date_conflict", _date_conflict, kinds=("text",))
 register("claim", _claim, kinds=("text", "card", "caption"))
 register("score", _score, kinds=("text", "card", "caption"))
 register("display", _display, kinds=("text", "caption"))
+
+#: the words that admit a failure. On their own they are not enough: a reply
+#: can admit an unrelated failure ("I couldn't reach your calendar") and still
+#: assert this send worked, which is the mixed turn this guard exists for. So an
+#: admission only counts inside a clause that also carries the person or the
+#: send (see _admits_this).
+_ADMITS_FAILURE = re.compile(
+    r"(?i)\b(couldn'?t|could not|can'?t|failed|did not|didn't|not sent|"
+    r"wasn'?t sent|no message|unable|did not go out|never went out)\b")
+
+#: the words that assert a send DID happen. A reply that claims delivery is the
+#: one case where no admission anywhere may silence the guard (main 12-16).
+_CLAIMS_DELIVERY = re.compile(
+    r"(?i)\b(told|messaged|texted|forwarded)\b|"
+    r"\bsent\s+(?:it|that|this|them|the message|your message)?\s*to\b|"
+    r"\b(?:has|have|got|received)\s+(?:it|the message|your message)\b|"
+    r"\b(?:is|was|went)\s+(?:sent|out|through)\b")
+
+_CLAUSE_SPLIT = re.compile(r"(?<=[.!?;:])\s+|,\s+|\s+(?:but|though|however)\s+")
+
+#: what each must-say tool's failure reads like to him
+_TOOL_FAIL_LINE = {
+    "send_person": ("The message to {who} was not sent.",
+                    "The message was not sent."),
+}
+
+
+def _claims_delivery(text: str, who: str) -> bool:
+    """Does the reply assert that this send happened?
+
+    Scoped to the person when the reply names them: a claim about someone else
+    ("I told your landlord") is not a claim about this failure, and it must not
+    force a line about Priya."""
+    low = str(text or "")
+    if not _CLAIMS_DELIVERY.search(low):
+        return False
+    if not who:
+        return True
+    if who.lower() in low.lower():
+        return True
+    for clause in _CLAUSE_SPLIT.split(low):
+        if _CLAIMS_DELIVERY.search(clause) and who.lower() in clause.lower():
+            return True
+    return False
+
+
+def _admits_this(text: str, who: str) -> bool:
+    """Does the reply admit THIS failure, in the clause that is about it?
+
+    The clause has to carry the person or the send, so an unrelated apology
+    cannot stand in for the one line he needs (main 12-16)."""
+    for clause in _CLAUSE_SPLIT.split(str(text or "")):
+        if not _ADMITS_FAILURE.search(clause):
+            continue
+        low = clause.lower()
+        if who and who.lower() in low:
+            return True
+        if re.search(r"(?i)\b(send|sent|message|told|text|deliver)\w*", clause):
+            return True
+    return False
+
+
+def _tool_failure(text: str, ctx) -> str:
+    """A TURN THAT COULD NOT DO THE THING DOES NOT END AS THOUGH IT DID.
+
+    run_tool hands a failure back to the model as data, which it has to: the
+    model is the thing that can retry or explain. But data is not a line, and
+    a model can answer "I told Priya" after the send failed - the last silence
+    in the tree, and the one with the worst consequence, because the next
+    thing he learns is that Priya never heard from him (main 12-16).
+
+    The failure is recorded by the tool layer and taken here, once per turn.
+    A reply that already admits the failure is left exactly as it is.
+    """
+    app = getattr(ctx, "app", None)
+    taker = getattr(app, "take_tool_failure", None)
+    if taker is None:
+        return text
+    try:
+        fails = taker()
+    except Exception:       # noqa: BLE001 - a broken guard costs no reply
+        return text
+    if not fails:
+        return text
+    lines = []
+    for tool, rec in fails.items():
+        who = str((rec or {}).get("who") or "").strip()
+        # A CLAIM OF DELIVERY OUTRANKS AN ADMISSION (main 12-16). The gate
+        # measured the mixed reply end to end: "I couldn't reach your calendar,
+        # but Priya has the message." admits a failure and asserts this send
+        # worked, and a keyword search over the whole reply silenced the guard
+        # on exactly the turn it exists for.
+        if _claims_delivery(text, who):
+            pass                    # say the line whatever else the reply says
+        elif _admits_this(text, who):
+            continue                # this reply already told him about this
+        said, bare = _TOOL_FAIL_LINE.get(
+            tool, ("That did not happen.", "That did not happen."))
+        lines.append(said.format(who=who) if who else bare)
+    if not lines:
+        return text
+    return (str(text or "").rstrip() + " " + " ".join(lines)).strip()
+
+
+register("tool_failure", _tool_failure)

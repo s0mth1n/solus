@@ -1150,6 +1150,24 @@ class Solus:
             ch = ""
         return ch if ch in ("telegram", "whatsapp") else "telegram"
 
+    def _note_tool_failure(self, tool: str, why: str, who: str = "") -> None:
+        """A tool that could not do the thing, held for the reply path.
+
+        Not every failed tool belongs here: a search that found nothing is not
+        a failure. This is for the ones whose silence changes what he believes
+        happened - a message he thinks was sent (main 12-16)."""
+        self.__dict__.setdefault("_tool_failures", {})[tool] = {
+            "why": why, "who": who}
+
+    def take_tool_failure(self) -> dict:
+        """The failures held since the last reply, and clear them.
+
+        Taken rather than read, so the line is said once: a turn that speaks
+        twice must not warn twice."""
+        fails = self.__dict__.get("_tool_failures") or {}
+        self.__dict__["_tool_failures"] = {}
+        return dict(fails)
+
     def _spawn(self, coro) -> asyncio.Task:
         """Fire-and-forget WITH a strong reference. The loop holds tasks
         only weakly, so an unreferenced create_task can be garbage
@@ -16700,6 +16718,10 @@ class Solus:
         # anything it spawns, which inherits the context - carries the turn
         # it belongs to rather than the moment it landed
         self.store.begin_turn()
+        # A RECORD MUST NOT OUTLIVE ITS TURN (main 12-16): cleared at the start
+        # so a failure from a turn that never spoke cannot land on this one, and
+        # again at the end so nothing is left for the next text that leaves.
+        self.__dict__["_tool_failures"] = {}
         try:
             await self._front_turn_body(text, photo_id, reply_to, _queue)
         finally:
@@ -16708,6 +16730,7 @@ class Solus:
             # that split the message into items or answered it from the
             # conversation never reached the front turn's own step
             await self._settle_memory()
+            self.__dict__["_tool_failures"] = {}
             _TURN_GEN.reset(tok)
 
     async def _settle_memory(self) -> None:
