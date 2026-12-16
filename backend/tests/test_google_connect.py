@@ -110,3 +110,33 @@ def test_a_pasted_code_is_found_and_taken_out_of_what_gets_stored():
     assert gauth.find_code("no code in here") == ""
     assert gauth.strip_code("here: " + CODE) == "here: [code]"
     assert CODE not in gauth.strip_code("code=" + CODE)
+
+
+def test_a_message_that_carries_the_code_and_a_request_keeps_the_request():
+    code, rest = gauth.split_code(
+        "here: " + CODE + " also book me a table at 8")
+    assert code == CODE
+    assert rest == "book me a table at 8"
+    code, rest = gauth.split_code(
+        "pasted: " + CODE + " - now make the doc titled Notes")
+    assert rest == "now make the doc titled Notes"
+
+
+def test_a_message_that_is_only_the_code_leaves_nothing_to_answer():
+    assert gauth.split_code(CODE) == (CODE, "")
+    assert gauth.split_code("here is the code: " + CODE) == (CODE, "")
+    assert gauth.split_code(CODE + " thanks!") == (CODE, "")
+
+
+def test_a_copied_address_bar_leaves_no_query_string_behind():
+    code, rest = gauth.split_code(
+        "code=" + CODE + "&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth"
+        "%2Fdocuments&authuser=0")
+    assert code == CODE
+    assert rest == ""
+    # and the URL-encoded form of the code itself is read the same way
+    assert gauth.find_code("code=4%2F0AX4XfWh_code-only-for-this-test-9f2b") == CODE
+
+
+def test_a_message_with_no_code_is_left_alone():
+    assert gauth.split_code("book me a table") == ("", "book me a table")

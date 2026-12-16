@@ -9469,11 +9469,10 @@ class Solus:
             # registered for redaction, traded here, and never stored - the
             # chat row, history and the model lane see "[code]" instead
             from . import gauth as _gauth
-            _gcode = _gauth.find_code(t)
+            _gcode, _grest = _gauth.split_code(t)
             if _gcode:
                 from . import redact as _redc
                 _redc.register_secret(_gcode)
-                item["text"] = _gauth.strip_code(t)
                 try:
                     _said = await _gauth.exchange_code(_gcode)
                     self.trace("consent_code_exchanged", ok=True)
@@ -9481,7 +9480,14 @@ class Solus:
                     _said = str(_e) or "Google refused that code."
                     self.trace("consent_code_exchanged", ok=False)
                 await self._say(_said, reply_to=item.get("message_id"))
-                return
+                if not _grest:
+                    return      # the message was only the code
+                # the code came with a request: answer the request too, and
+                # say in the turn what happened to the code so it is not
+                # asked for again
+                t = (_grest + "\n[the Google permission code in that message "
+                     "was already used - do not ask for it again]")
+                item["text"] = t
             # a pasted key never reaches storage: the chat row, history,
             # the model lane and memory all see the marker (S8 canary)
             from . import redact as _red

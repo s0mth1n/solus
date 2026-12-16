@@ -231,6 +231,45 @@ def strip_code(text: str) -> str:
     return _CODE_RE.sub("[code]", str(text or "")).strip()
 
 
+# the words that carry no request: a message made only of these, once the
+# code is gone, was only the code
+_FILLER = {"here", "is", "the", "this", "that", "my", "code", "codes", "ok",
+           "okay", "thanks", "thank", "you", "done", "pasted", "paste",
+           "from", "address", "bar", "it", "s", "and", "also", "so", "got",
+           "have", "i", "we", "all", "set", "approved", "granted", "sent"}
+
+
+def _bare(word: str) -> str:
+    return word.strip(" :;,.!?-()[]\"'").lower()
+
+
+def split_code(text: str) -> tuple:
+    """(the code, the rest of the message).
+
+    A message that carries the code and a request keeps the request: only the
+    code, the label in front of it and a copied URL's leftover query string
+    are taken out. If nothing but filler is left, the message was only the
+    code and the rest is "".
+    """
+    text = str(text or "")
+    code = find_code(text)
+    if not code:
+        return "", text
+    rest = _CODE_RE.sub(" ", text)
+    # a pasted address bar leaves the query string behind
+    rest = re.sub(r"[?&#]*(?:scope|authuser|prompt|access_type|hd|"
+                  r"include_granted_scopes)=[^\s&]*", " ", rest, flags=re.I)
+    rest = re.sub(r"\b(?:here(?:'s| is)|this is)?\s*the?\s*codes?\b\s*"
+                  r"[:=]?\s*", " ", rest, flags=re.I)
+    rest = " ".join(rest.split()).strip(" :;,.!?-")
+    words = rest.split()
+    while words and (_bare(words[0]) in _FILLER or not _bare(words[0])):
+        words.pop(0)
+    if not words or all(_bare(w) in _FILLER for w in words):
+        return code, ""
+    return code, " ".join(words)
+
+
 async def _token_post(body: dict) -> tuple:
     """One POST to the token endpoint. The seam a test patches."""
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
