@@ -339,3 +339,39 @@ def test_a_semicolon_ends_the_claim_and_the_tail_survives(tmp_path):
         assert "; the 8:15 PM one is gone." in out, out
     finally:
         srv.stop()
+
+
+def test_a_claim_quoted_twice_leaves_no_empty_quote_pair(tmp_path):
+    """Gate 6: the second copy is removed while the rule keeps the punctuation,
+    so the reply came back with `""` in the middle of it - a visible artefact on
+    his screen. Both copies are our own restatement, so both go, marks and all."""
+    app, srv = _app(tmp_path)
+    try:
+        q = '"' + CLAIM + '"'
+        reply = ("You said " + q + " and then " + q + " again.")
+        out = app._back_reminder_claim(reply)
+        assert "moved your reminder" not in out, out
+        assert '""' not in out, "an empty quote pair was left standing: " + out
+        assert "and then" in out and out.rstrip().endswith("again."), out
+    finally:
+        srv.stop()
+
+
+def test_the_guard_is_on_in_every_negative_fixture(tmp_path):
+    """A test that only asserts nothing happened cannot tell "the mask kept his
+    words" from "the guard is off" (gate 6 turned the guard into a no-op and
+    three of these stayed green). Each negative is paired with the positive on
+    the same input."""
+    app, srv = _app(tmp_path)
+    try:
+        assert app._back_reminder_claim(CLAIM) != CLAIM, "the guard is off"
+        for reply in (
+                OCR,
+                "The email says:\n\n" + CLAIM + "\n\nNothing in it needs "
+                "you to do anything.",
+                "The forwarded note from my landlord is below:\n\n" + CLAIM
+                + "\n\nNothing there needs you to do anything."):
+            assert app._back_reminder_claim(reply) == reply, reply[:60]
+        assert app._back_reminder_claim(CLAIM) != CLAIM, "the guard is off"
+    finally:
+        srv.stop()

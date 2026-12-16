@@ -1091,6 +1091,9 @@ _CLAUSE = re.compile(r"(?=\b(?:i|we|he|she|they)\b(?:\s|'))", re.I)
 #: closing quote and everything after it with them (gate 12-17).
 _CLAIM_STOP = "\"\u201d)]}"
 
+#: the characters that open or close a quotation in our own prose
+_QUOTE_CHARS = "\"'\u201c\u201d\u2018\u2019"
+
 
 def _trim_claim(c: str) -> str:
     """The claim itself, without the sentence furniture around it.
@@ -1217,6 +1220,15 @@ def _correct_claims(text: str, claims, correction: str,
                 # the punctuation belongs to the sentence (a claim in brackets
                 # came back without its closing one when the whole
                 # parenthetical was cut).
+                # A REMOVED COPY TAKES ITS EMPTY QUOTE PAIR WITH IT (gate 6,
+                # 12-17): "You said "<claim>" and then "<claim>" again" came
+                # back with the second quote emptied and its marks left
+                # standing - `""` in the middle of a reply he reads. The pair
+                # is ours, so the pair goes with the words.
+                if not ins and pos > 0 and end < len(ln) \
+                        and ln[pos - 1] in _QUOTE_CHARS \
+                        and ln[end] in _QUOTE_CHARS:
+                    pos, end = pos - 1, end + 1
                 ln = ln[:pos] + ins + ln[end:]
                 corrected = True
             # THE OTHER HALF OF A SPLIT CLAIM: with the state sentence
