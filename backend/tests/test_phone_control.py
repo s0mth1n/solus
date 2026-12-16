@@ -230,3 +230,17 @@ def test_awake_lease_length_is_bounded():
     async def go(pt, app):
         return await pt.call("phone_awake", {"on": True, "minutes": 500})
     assert "lease held for 60 minutes" in with_app(go)
+
+
+def test_launching_a_money_app_from_an_ordinary_screen_is_refused():
+    """The launch target is checked before anything is opened, not only
+    after the blocked app is already in front: the screen here is Settings,
+    so the dispatch guard cannot be what refuses this."""
+    async def go(pt, app):
+        await pt.call("phone_tree")
+        out = await pt.call("phone_launch", {"package": "com.snapwork.hdfc"})
+        return out, [m for m, _ in app.calls]
+    out, calls = with_app(go, tree=PLAIN)
+    assert out.startswith("blocked:"), out
+    assert "banking" in out
+    assert "launch" not in calls
