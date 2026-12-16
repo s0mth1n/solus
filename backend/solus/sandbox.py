@@ -377,7 +377,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                     os.remove(os.path.join(w, "inside"))
                 except OSError:
                     pass
-                return _verdict(_said, _wrote, _canary), _said
+                return _verdict(_said, _wrote, _canary), _said, _rc
 
             # THE COMBINATIONS A BOX MAY NEED, IN ORDER (main 12-16): with
             # /proc, without it, then without the drop, then without both. The
@@ -387,15 +387,16 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
             # measured at all, which is his box exactly.
             use_proc = True
             use_drop = bool(prefix)
-            verdict, said_now = _attempt(use_proc, prefix if use_drop else ())
+            verdict, said_now, rc_now = _attempt(
+                use_proc, prefix if use_drop else ())
             if (verdict == "could_not_run" and use_proc
                     and _NO_PROC in said_now):
                 use_proc = False
-                verdict, said_now = _attempt(use_proc,
-                                             prefix if use_drop else ())
+                verdict, said_now, rc_now = _attempt(
+                    use_proc, prefix if use_drop else ())
             if verdict == "could_not_run" and use_drop:
                 use_drop = False
-                verdict, said_now = _attempt(use_proc, ())
+                verdict, said_now, rc_now = _attempt(use_proc, ())
             if verdict == "confined":
                 detail = ""
                 if not use_drop:
@@ -422,8 +423,8 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                     os.chmod(scratch, 0o777)
                 except OSError:
                     pass
-                v2, said2 = _attempt(use_proc,
-                                     prefix if use_drop else (), scratch)
+                v2, said2, rc2 = _attempt(use_proc,
+                                          prefix if use_drop else (), scratch)
                 if v2 == "leaked":
                     result = (False, "probe_leaked", said2, False)
                 elif v2 == "could_not_run":
@@ -434,9 +435,12 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                     # workspace is not writable by the user the shell runs as
                     result = (False, "probe_workspace_unwritable", said_now,
                               False)
-                elif "did not answer" in said2:
+                elif rc2 == 124 or "did not answer" in said2:
+                    # _probe_run answers 124 with that sentence; both are
+                    # checked so a runner that changes one is not silently
+                    # read as the other
                     result = (False, "probe_timeout", said2, False)
-                elif said2:
+                elif rc2 != 0 and said2:
                     result = (False, "probe_launcher_failed", said2, False)
                 else:
                     result = (False, "probe_no_write", said_now or said2,
