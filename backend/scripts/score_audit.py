@@ -192,10 +192,84 @@ def run_test_file(rel: str, cache: dict):
     return cache[rel]
 
 
-def audit_row(solus_cell: str, test_cache: dict, run_tests: bool) -> dict:
+_MARK = re.compile(r"<!--\s*claim:\s*([^>]*?)-->", re.S)
+_KV = re.compile(r"([a-z_]+)\s*=\s*([^|]+)")
+
+
+def markers_of(line: str) -> list:
+    """The claim markers on a row, as {kind: value}.
+
+    A marker is the row's own evidence and beats a guess read out of the
+    prose: `code=path::literal` (the file holds that text),
+    `test=path::name`, `file=path`, `route=/v1/x`, `config=field=value`.
+    """
+    out = []
+    for raw in _MARK.findall(line or ""):
+        got = {}
+        for k, v in _KV.findall(raw):
+            got[k.strip()] = v.strip()
+        if got:
+            out.append(got)
+    return out
+
+
+def _repo_path(path: str):
+    """A marker names a path the way the tree reads it: solus/x.py is under
+    backend/, tests/y.py too, docs/z.md is at the top."""
+    for base in (REPO, BACKEND):
+        full = os.path.join(base, path)
+        if os.path.exists(full):
+            return full
+    return None
+
+
+def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
+    """[] when the marker resolves, else the reasons it does not."""
+    bad = []
+    if "code" in m:
+        spec = m["code"]
+        path, _, literal = spec.partition("::")
+        full = _repo_path(path)
+        if full is None:
+            bad.append(f"{path} is not in the tree")
+        elif literal:
+            try:
+                src = open(full, encoding="utf-8", errors="replace").read()
+            except OSError:
+                bad.append(f"{path} unreadable")
+            else:
+                if literal not in src:
+                    bad.append(f"{path} does not contain {literal!r}")
+    if "file" in m and _repo_path(m["file"]) is None:
+        bad.append(f"{m['file']} is not in the tree")
+    if "route" in m:
+        ok, why = has_route(m["route"])
+        if not ok:
+            bad.append(why)
+    if "config" in m:
+        field, _, default = m["config"].partition("=")
+        ok, why = has_config(field.strip(), default.strip())
+        if not ok:
+            bad.append(why)
+    if "test" in m:
+        rel, _, name = m["test"].partition("::")
+        if run_tests:
+            ok, why = run_test_file(rel, test_cache)
+            if not ok:
+                bad.append(why)
+        elif _repo_path(rel) is None:
+            bad.append(f"{rel} does not exist")
+    return bad
+
+
+def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
+              line: str = "") -> dict:
     """Does this row's claim stand on this tree?"""
     named = named_in(solus_cell)
     missing = []
+    marks = markers_of(line) if line else []
+    for m in marks:
+        missing += resolve_marker(m, test_cache, run_tests)
     for f in named["files"]:
         if find_file(f) is None:
             missing.append(f"{f} is not in the tree")
@@ -218,8 +292,8 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool) -> dict:
             tests.append({"file": rel, "test": name, "ok": ok, "why": why})
             if not ok:
                 missing.append(why)
-    checkable = bool(named["files"] or named["symbols"] or named["routes"]
-                     or named["config"] or named["tests"])
+    checkable = bool(marks or named["files"] or named["symbols"]
+                     or named["routes"] or named["config"] or named["tests"])
     return {"named": named, "missing": missing, "tests": tests,
             "checkable": checkable,
             "state": ("missing" if missing else
@@ -315,12 +389,18 @@ def main() -> int:
     rows = rows_of(text)
     cache: dict = {}
     audited = {}
+    lines_by_row = {}
+    for line in text.splitlines():
+        c = cells(line)
+        if len(c) == COLS and c[0].isdigit():
+            lines_by_row[c[0]] = line
     for r in rows:
         # only tests the row itself names: a keyword guess at which test
         # belongs to which row pinned one row's failure on another
         # ("turn", "store", "guard" bound rows to tests that were never
         # theirs), and a wrong downgrade is worse than no downgrade
-        audited[r[0]] = audit_row(r[SOLUS], cache, not a.no_tests)
+        audited[r[0]] = audit_row(r[SOLUS], cache, not a.no_tests,
+                                  lines_by_row.get(r[0], ""))
     published = compute(rows, audited, downgrade=False)
     audited_score = compute(rows, audited, downgrade=True)
     moved = []
@@ -334,9 +414,21 @@ def main() -> int:
                           "audited": row["verdict"],
                           "why": "; ".join(
                               audited[row["row"]]["missing"])[:300]})
-    unverified = [{"row": k, "w": weight_of(
-        [r for r in rows if r[0] == k][0][FIT])}
-        for k, v in audited.items() if v["state"] == "unverified"]
+    unverified = []
+    for k, v in audited.items():
+        if v["state"] != "unverified":
+            continue
+        row = [r for r in rows if r[0] == k][0]
+        cell = (row[SOLUS] or "").strip()
+        absent = bool(re.match(r"(?i)(none|nothing|not implemented|no\b)",
+                               cell)) or cell == ""
+        unverified.append({
+            "row": k, "w": weight_of(row[FIT]), "verdict": row[VERDICT],
+            "needs": ("nothing: the cell says the capability is absent, and "
+                      "an absent capability needs no marker"
+                      if absent else
+                      "a file, symbol, route or test in the tree that "
+                      "implements \"%s\"" % row[FEATURE][:60])})
     out = {"published": published, "audited": audited_score, "moved": moved,
            "doubts": doubts(rows),
            "unverified": unverified,
@@ -389,9 +481,15 @@ def write_markdown(path: str, out: dict, rows: list) -> None:
     lines += ["", "## Rows that claim nothing checkable", "",
               "These keep their published verdict. They are not evidence for "
               "the number; they are the part of it this command cannot "
-              "stand behind.", "", "| Row | W |", "|---|---|"]
+              "stand behind. The last column says what would make the row "
+              "checkable: a named artefact for a row that claims something, "
+              "and nothing for a row whose cell already says the capability "
+              "is absent (absence needs no marker; it is scored as behind).",
+              "", "| Row | W | Verdict | What would make it checkable |",
+              "|---|---|---|---|"]
     for u in sorted(out["unverified"], key=lambda x: int(x["row"])):
-        lines.append(f"| {u['row']} | {u['w']} |")
+        lines.append(f"| {u['row']} | {u['w']} | {u['verdict']} | "
+                     f"{u['needs']} |")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 

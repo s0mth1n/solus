@@ -87,3 +87,43 @@ def test_the_matrix_parses_and_one_stray_pipe_does_not_hide_a_row():
     assert "48" in ids and "89" in ids      # both were unreadable once
     for r in rows:
         assert len(r) == 9
+
+
+def test_a_claim_marker_is_the_rows_own_evidence():
+    line = ('| 3 | Fragment stitching | burst merge | peers | Unknown | '
+            'Solus ahead | 2 useful. | note | D <!--claim: row_3 | '
+            'code=solus/config.py::burst_debounce --> |')
+    marks = A.markers_of(line)
+    assert marks and marks[0]["code"] == "solus/config.py::burst_debounce"
+    a = A.audit_row("burst merge", {}, False, line)
+    assert a["state"] == "backed", a
+
+
+def test_a_marker_naming_code_that_is_not_there_is_missing():
+    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+            '<!--claim: row_3 | code=solus/nothing_xyz.py::nope --> |')
+    a = A.audit_row("y", {}, False, line)
+    assert a["state"] == "missing"
+    assert any("nothing_xyz.py" in m for m in a["missing"])
+
+
+def test_a_marker_literal_must_be_in_the_file():
+    line = ('| 3 | x | y | peers | Unknown | Solus ahead | 2 useful. | n | D '
+            '<!--claim: row_3 | code=solus/llm.py::no_such_literal_xyz --> |')
+    a = A.audit_row("y", {}, False, line)
+    assert a["state"] == "missing"
+
+
+def test_every_row_claimed_ahead_carries_its_own_marker():
+    text = open(A.DOC, encoding="utf-8").read()
+    lines = {}
+    for line in text.splitlines():
+        c = A.cells(line)
+        if len(c) == 9 and c[0].isdigit():
+            lines[c[0]] = line
+    ahead = [c[0] for c in A.rows_of(text) if c[5] == "Solus ahead"]
+    assert ahead, "no row claims a lead"
+    for rid in ahead:
+        assert A.markers_of(lines[rid]), f"row {rid} claims ahead with no marker"
+        assert A.audit_row(
+            A.cells(lines[rid])[2], {}, False, lines[rid])["state"] == "backed"
