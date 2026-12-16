@@ -163,3 +163,60 @@ def test_a_phrase_with_no_document_behind_it_is_an_ordinary_message(tmp_path):
     finally:
         srv.stop()
     assert "Which document?" in str(srv.requests) or asked
+
+
+def test_a_document_the_sweep_took_says_cleaned_not_no_more(tmp_path):
+    """"There is no more of it" is false for a swept file: there is more,
+    and it was deleted. The sweep keeps the date, so the date is the answer."""
+    import json
+    import time
+    app, srv = make_app(tmp_path, [{"content": "It says 1000 rupees."},
+                                   {"content": "unused"}])
+    path = pdf(tmp_path / "big.pdf")
+    try:
+        send(app, path, "big.pdf")
+        kept = app._read_more["path"]
+        gone = os.path.basename(kept)
+        os.remove(kept)
+        app.store.kv_set("files_cleaned", json.dumps(
+            [{"name": gone, "at": int(time.time()) - 3 * 86400}]))
+        run(app.handle({"text": "pages 31-60", "message_id": 2}))
+        lines = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    last = lines[-1]
+    assert "cleaned up on" in last, lines
+    assert "big.pdf" in last, lines
+    assert "no more" not in last.lower(), lines
+    assert "isn't in my folder" not in last, lines
+
+
+def test_a_document_that_is_simply_missing_says_that(tmp_path):
+    """Gone and never swept is a different answer from gone by the rule."""
+    app, srv = make_app(tmp_path, [{"content": "It says 1000 rupees."},
+                                   {"content": "unused"}])
+    path = pdf(tmp_path / "big.pdf")
+    try:
+        send(app, path, "big.pdf")
+        os.remove(app._read_more["path"])       # gone, and no sweep behind it
+        run(app.handle({"text": "pages 31-60", "message_id": 2}))
+        lines = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    assert "isn't in my folder any more" in lines[-1], lines
+    assert "cleaned up" not in lines[-1], lines
+
+
+def test_a_document_read_past_its_end_still_says_no_more(tmp_path):
+    """A file that is still there and has ended keeps the plain answer."""
+    app, srv = make_app(tmp_path, [{"content": "It says 1000 rupees."},
+                                   {"content": "unused"}])
+    path = pdf(tmp_path / "small.pdf", pages=40)
+    try:
+        send(app, path, "small.pdf")
+        run(app.handle({"text": "pages 51-60", "message_id": 2}))
+        lines = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    assert any("no more" in t.lower() for t in lines), lines
+    assert not any("cleaned up" in t for t in lines), lines

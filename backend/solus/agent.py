@@ -16942,6 +16942,22 @@ class Solus:
             pass
         return await self._say(text, reply_to=reply_to, **kw)
 
+    def _document_gone_line(self, name: str, path: str) -> str:
+        """Why the rest of a document cannot be read: cleaned up on a date if
+        a sweep took it, otherwise simply not there. The difference is the
+        whole point of the record the cleanup row keeps."""
+        from . import budget as _budget
+        cleaned = _budget.cleaned_lookup(self.store,
+                                         os.path.basename(str(path)))
+        if cleaned:
+            when = _tz_dt(cleaned, self.cfg.timezone).strftime("%d %b")
+            return (f"{name} was cleaned up on {when} - files kept in my "
+                    "folder are removed after a while - so I can't read the "
+                    "rest of it. Send it again and I'll pick up where you "
+                    "want.")
+        return (f"{name} isn't in my folder any more, so I can't read the "
+                "rest of it. Send it again and I'll continue.")
+
     async def _read_more_request(self, text: str, item: dict) -> bool:
         """Continue the document he last sent: "pages 31-60", or "the next
         part" for anything that was cut by characters.
@@ -16963,11 +16979,17 @@ class Solus:
         if not m and not nxt:
             return False
         path = str(note.get("path") or "")
-        if not os.path.isfile(path):
-            self._read_more = None
-            return False
-        meta = note.get("meta") or {}
         name = note.get("name") or "that file"
+        if not os.path.isfile(path):
+            # A DOCUMENT THE SWEEP TOOK IS NOT A DOCUMENT THAT ENDED (12-16).
+            # "There is no more" is false: there is more, and it was deleted.
+            # The cleanup row keeps a record of every file it removed, and
+            # this is the same sentence the delivery path uses.
+            self._read_more = None
+            await self._say(self._document_gone_line(name, path),
+                            reply_to=item.get("message_id"))
+            return True
+        meta = note.get("meta") or {}
         if m:
             want = (int(m.group(1)), int(m.group(2)))
         elif meta.get("kind") == "pages":
@@ -16984,7 +17006,13 @@ class Solus:
                     f.seek(start)
                     chunk = f.read(docread.MAX_CHARS)
             except OSError:
+                # it went between the check above and the read: the same two
+                # answers, from the same record, rather than a silent drop
                 self._read_more = None
+                if not os.path.isfile(path):
+                    await self._say(self._document_gone_line(name, path),
+                                    reply_to=item.get("message_id"))
+                    return True
                 return False
             size = meta.get("size") or 0
             text_out = chunk
@@ -16993,9 +17021,13 @@ class Solus:
                         "more": size > (start + len(chunk)) * 2}
         if not str(text_out or "").strip():
             self._read_more = None
-            await self._say(
-                f"There is no more of {name} past that point - you have the "
-                "whole thing now.", reply_to=item.get("message_id"))
+            if os.path.isfile(path):
+                await self._say(
+                    f"There is no more of {name} past that point - you have "
+                    "the whole thing now.", reply_to=item.get("message_id"))
+            else:
+                await self._say(self._document_gone_line(name, path),
+                                reply_to=item.get("message_id"))
             return True
         self._read_more = {"path": path, "name": name, "meta": new_meta,
                            "reply_to": item.get("message_id"),
