@@ -503,9 +503,21 @@ def test_a_reminder_ask_names_only_the_action_it_stores(tmp_path):
 
 
 def test_the_reminder_line_uses_his_zone_not_the_box_clock(tmp_path):
-    """The two tests above were red on a box in UTC and green on one in IST
-    for exactly this reason: the line is rendered in the owner's zone. This
-    pins it with a zone neither box is likely to be in."""
+    """THE ONLY TEST IN THIS FILE THAT GUARDS THE CLOCK. Treat it as
+    load-bearing, not as one of three similar tests.
+
+    The two tests above are red on a box in UTC and were green on one in
+    IST for exactly this reason: the line is rendered in the owner's zone.
+    But they now build their expectation with the same formatter the
+    product uses (app._clock_hm), so a change to the formatter moves both
+    sides together and they stay green - measured: making _clock_hm read
+    the box clock again reds this test alone, 25 passed.
+
+    That is the right shape for an exact-sentence assertion, since it
+    measures the sentence rather than the zone. It also means those two no
+    longer guard the clock at all: if this test is ever removed or folded
+    into them, nothing does. Keep it, and keep the zone it uses one that
+    neither box is likely to be in."""
     from zoneinfo import ZoneInfo
 
     app, srv = make_app(tmp_path, [])
