@@ -1028,6 +1028,20 @@ class Solus:
             self.approve = self._phone_approve
             phone.register(self)
             self._extra_tools += phone.tools()
+        if cfg.mail_enabled or cfg.calendar_enabled:
+            # the mail and calendar schemas cost a worker ~500 tokens on every
+            # call, so a worker carries them only once the Google credential
+            # is really there. The front still offers them on a matching turn
+            # when it is not, because the tool's own refusal is what tells him
+            # which three secrets to add.
+            try:
+                from . import gauth as _gauth
+                _google_ready = _gauth.ready()
+            except Exception:
+                _google_ready = False
+            if _google_ready:
+                self._extra_tools += tools.google_tools()
+                self.trace("google_tools_on")
 
     # ---------- emergency stop (idea: hermes agent/estop.py, MIT, which
     # ported gastown's estop.go) ----------
@@ -14230,6 +14244,20 @@ class Solus:
             # to delegate_task, so "I don't have access" is never forced
             base_front_tools = list(tools.FRONT_TOOLS) + phone_mod.tools()
             self.trace("phone_turn_in_front")
+        if isinstance(user_content, str) and not page_turn \
+                and (self.cfg.mail_enabled or self.cfg.calendar_enabled) \
+                and _google_ask(user_content):
+            # his mail and calendar, offered on the turn that asks about them
+            # (and even with no credential set up, because the tool's own
+            # refusal names the three secrets to add)
+            _g = [t for t in tools.google_tools()
+                  if (t["function"]["name"].startswith("mail")
+                      and self.cfg.mail_enabled)
+                  or (t["function"]["name"].startswith("calendar")
+                      and self.cfg.calendar_enabled)]
+            if _g:
+                base_front_tools = list(base_front_tools) + _g
+                self.trace("google_turn_in_front", tools=len(_g))
         for _ in range(steps):
             try:
                 msg = await self._chat(msgs, tools=tools.filter_tools(
@@ -14631,6 +14659,11 @@ class Solus:
             self._last_browser_ts = time.time()
             return redact(await self._browser_call(name, args))
 
+        if name in ("mail_send", "calendar_manage"):
+            denied = await self._google_gate(name, args,
+                                             self._new_request_id())
+            if denied:
+                return denied
         if name == "delegate_group":
             return await self._delegate_group(args)
         if name == "delegate_task":
@@ -18041,7 +18074,66 @@ class Solus:
             return tier in (risk.MEDIUM, risk.HIGH, risk.CONSENT)
         if name.startswith("browser_") and hasattr(self, "browser_run"):
             return bool(risk.browser_outward(name, args))
+        if name == "mail_send":
+            return True
+        if name == "calendar_manage" and str(args.get("action", "")).lower() \
+                in ("create", "update", "delete", "respond"):
+            return True
         return False
+
+    async def _google_gate(self, name: str, args: dict, task_id: int) -> str:
+        """Ask him before a send or a calendar write.
+
+        Both reach other people: a send is an email from his address, and an
+        event write can email every guest. A draft does not (it sits in his
+        own mailbox until he sends it), so it is not carded. Returns "" to go
+        ahead, else the text the model sees instead of the action.
+        """
+        if self.cfg.approval_mode == "off":
+            return ""
+        what = ""
+        if name == "mail_send":
+            to = str(args.get("to") or "").strip()
+            subj = str(args.get("subject") or "").strip()
+            body = " ".join(str(args.get("body") or "").split())
+            what = f'Send an email to {to or "the original sender"}'
+            if subj:
+                what += f', subject "{subj}"'
+            if body:
+                what += f":\n{body[:700]}"
+            if str(args.get("reply_to") or "").strip():
+                what += "\n(it answers the message he is replying to)"
+        elif name == "calendar_manage":
+            act = str(args.get("action") or "").strip().lower()
+            if act == "create":
+                who = args.get("attendees") or []
+                what = (f'Create the event "{str(args.get("summary") or "")}" '
+                        f'{args.get("start", "?")} to {args.get("end", "?")}')
+                if who:
+                    what += f", inviting {', '.join(str(w) for w in who)[:200]}"
+            elif act == "update":
+                fields = [k for k in ("summary", "start", "end", "location",
+                                      "attendees", "recurrence")
+                          if args.get(k)]
+                what = (f'Change the event {str(args.get("event_id") or "?")}'
+                        f' ({", ".join(fields) or "nothing named"})')
+            elif act == "delete":
+                what = f'Delete the event {str(args.get("event_id") or "?")}'
+            elif act == "respond":
+                what = (f'Answer the invitation {str(args.get("event_id") or "?")}'
+                        f' as {str(args.get("response") or "?")}')
+        if not what:
+            return ""
+        try:
+            granted = await self._ask_approval(task_id, what, "")
+        except ApprovalTooLong:
+            return ("error: too long to approve in one message, so nothing "
+                    "was sent or changed. Retry with a shorter body.")
+        self.trace("google_gate", task=task_id, tool=name, granted=granted)
+        if granted:
+            return ""
+        return ("denied: he did not approve this, so nothing was sent and "
+                "nothing was changed." + self._deny_why(task_id))
 
     async def _tentative_gate(self, name: str, args: dict, ctx,
                               task_id: int):
@@ -18193,6 +18285,10 @@ class Solus:
                             + self._deny_why(task_id))
                 self._denials[task_id] = 0
             return await mcp.call(name, args)
+        if name in ("mail_send", "calendar_manage"):
+            denied = await self._google_gate(name, args, task_id)
+            if denied:
+                return denied
         if name == "plan_update":
             plan = getattr(ctx, "plan", None)
             n_done = len([i for i in (args.get("done") or [])
@@ -25547,6 +25643,21 @@ _MAIL_READ_ASK = re.compile(
     r"go through)\b[^.\n]{0,40}\b(?:gmail|e-?mail|inbox|mailbox|my mail)\b"
     r"|\b(?:gmail|inbox)\b[^.\n]{0,40}\b(?:invoice|message|receipt|mail)\b")
 
+# A turn that may need the mail or calendar tools. It decides only which
+# schemas ride along on this turn, so a miss costs one delegation and a hit
+# costs a few hundred tokens; it is deliberately wider than _MAIL_READ_ASK.
+_MAIL_TURN = re.compile(
+    r"(?i)\b(?:gmail|inbox|mailbox|e-?mails?|mails?|drafts?)\b")
+_CAL_TURN = re.compile(
+    r"(?i)\b(?:calendar|appointments?|invitations?|invites?|rsvp|"
+    r"meetings?|stand-?up|agenda|free|busy)\b")
+
+
+def _google_ask(text: str) -> bool:
+    """True when his message could be about his mail or his calendar."""
+    t = text or ""
+    return bool(_MAIL_TURN.search(t) or _CAL_TURN.search(t))
+
 
 def _mail_ask_no_inbox(text: str) -> str | None:
     """An ask to read his email when nothing is connected to a mailbox.
@@ -25558,7 +25669,15 @@ def _mail_ask_no_inbox(text: str) -> str | None:
     from . import tools as _t
     names = {n for group in _t.TOOLSETS.values() for n in group}
     if any(re.search(r"(?i)mail|email|imap|gmail", n) for n in names):
-        return None                 # a mailbox tool exists: let it run
+        # the tool is in the surface, but it is only a mailbox once Google is
+        # connected: with no credential it reports the setup steps instead of
+        # reading mail, so the honest refusal stays (REG-631)
+        try:
+            from . import gauth as _ga
+            if _ga.ready():
+                return None             # a mailbox is connected: let it run
+        except Exception:
+            pass
     return ("not delegated: no mailbox is connected to me, so I cannot "
             "read his email. Tell him that plainly and offer what does "
             "work - forward the message, paste the text, or connect the "

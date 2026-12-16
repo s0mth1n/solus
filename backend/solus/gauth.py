@@ -1,0 +1,261 @@
+"""Google account access for the mail and calendar tools.
+
+One OAuth grant covers both: this module owns the credential, the token
+exchange and the HTTP call, so gmail.py and gcal.py never touch Google's
+auth surface themselves.
+
+The credential is three model-blind secrets, written by the app's key entry
+(solus/secrets.py) and read through secrets.resolve, so a value never enters
+a prompt, a tool result, a trace or a log:
+
+    GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET   the OAuth client (Desktop app)
+    GOOGLE_REFRESH_TOKEN                     his consent, offline access
+
+Each secret must allow the hosts it is used on: oauth2.googleapis.com for the
+token exchange, gmail.googleapis.com and www.googleapis.com for the APIs. A
+secret saved for the wrong host is refused here with the reason, instead of
+being sent somewhere it was not allowed.
+
+Ported from taylorwilsdon/google_workspace_mcp (MIT, Copyright (c) Taylor
+Wilsdon), auth/google_auth.py and core/utils.py: the refresh-then-retry shape
+of a call, the one-refresh-on-401 recovery, and the plain refusal wording.
+google-api-python-client and pytz are replaced by httpx and the standard
+library, which this repo already ships.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+
+import httpx
+
+from . import netpolicy, secrets
+
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+GMAIL_API = "https://gmail.googleapis.com/gmail/v1"
+CALENDAR_API = "https://www.googleapis.com/calendar/v3"
+
+# the scopes the tools need; named in the setup message so he grants them once
+SCOPES = ("https://www.googleapis.com/auth/gmail.modify "
+          "https://www.googleapis.com/auth/calendar")
+
+# the secret names, in the order the setup message lists them
+CLIENT_ID = "GOOGLE_CLIENT_ID"
+CLIENT_SECRET = "GOOGLE_CLIENT_SECRET"
+REFRESH_TOKEN = "GOOGLE_REFRESH_TOKEN"
+NAMES = (CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN)
+
+# where each secret is read for; a secret saved for another host is refused
+_HOSTS = {CLIENT_ID: TOKEN_URL, CLIENT_SECRET: TOKEN_URL,
+          REFRESH_TOKEN: TOKEN_URL}
+
+_RETRY_STATUS = (429, 500, 502, 503, 504)
+_TIMEOUT = 30.0
+
+_token: dict = {}          # {"value": str, "expires": float, "scope": str}
+_lock = asyncio.Lock()
+
+
+class GoogleError(Exception):
+    """A refusal that is safe to show the model: no secret, no traceback."""
+
+    def __init__(self, msg: str):
+        super().__init__(msg)
+        self.msg = msg
+
+
+def _stored() -> set:
+    return {str(e.get("name")) for e in secrets.listing()}
+
+
+def missing() -> list:
+    """The secret names that are not stored yet, in setup order."""
+    have = _stored()
+    return [n for n in NAMES if n not in have]
+
+
+def ready() -> bool:
+    return not missing()
+
+
+def _value(name: str) -> str:
+    """One secret's value, or a refusal naming what to add and where."""
+    url = _HOSTS[name]
+    try:
+        out = secrets.resolve("{{secret:%s}}" % name, url)
+    except secrets.SecretError as e:
+        raise GoogleError(
+            f"{e}. Add {name} in the app's key entry, allowed for "
+            f"{netpolicy.host_of(url)}.") from None
+    if not out or out.startswith("{{"):
+        raise GoogleError(
+            f"no secret named {name}. Add it in the app's key entry, "
+            f"allowed for {netpolicy.host_of(url)}.")
+    return out
+
+
+def setup_hint() -> str:
+    """What the owner must add, by name only, for mail and calendar to work."""
+    miss = missing()
+    if not miss:
+        return ""
+    return ("Google is not connected: add " + ", ".join(miss)
+            + " in the app's key entry (Desktop-app OAuth client, refresh "
+              "token with offline access), allowed for "
+              "oauth2.googleapis.com, gmail.googleapis.com and "
+              "www.googleapis.com. Scopes: " + SCOPES)
+
+
+async def _post_token(client: httpx.AsyncClient) -> dict:
+    body = {"client_id": _value(CLIENT_ID),
+            "client_secret": _value(CLIENT_SECRET),
+            "refresh_token": _value(REFRESH_TOKEN),
+            "grant_type": "refresh_token"}
+    r = await client.post(TOKEN_URL, data=body)
+    if r.status_code in (400, 401):
+        # invalid_grant is the one the owner can act on: the consent is gone
+        try:
+            err = (r.json() or {}).get("error", "")
+        except ValueError:
+            err = ""
+        if err == "invalid_grant":
+            raise GoogleError(
+                "Google refused the stored refresh token (invalid_grant): "
+                "the consent was revoked or expired. Re-run the Google "
+                "setup and store a new " + REFRESH_TOKEN + ".")
+        raise GoogleError(
+            f"Google refused the client credential ({r.status_code} "
+            f"{err or 'no error code'}). Check {CLIENT_ID} and "
+            f"{CLIENT_SECRET}.")
+    if r.status_code >= 400:
+        raise GoogleError(f"the Google token endpoint answered "
+                          f"{r.status_code}. Try again in a moment.")
+    try:
+        return r.json() or {}
+    except ValueError:
+        raise GoogleError("the Google token endpoint sent no JSON.") from None
+
+
+async def access_token(force: bool = False) -> str:
+    """A live access token, refreshed only when the cached one is spent."""
+    now = time.time()
+    if not force and _token.get("value") and _token.get("expires", 0) > now:
+        return _token["value"]
+    async with _lock:
+        if not force and _token.get("value") \
+                and _token.get("expires", 0) > time.time():
+            return _token["value"]
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            data = await _post_token(client)
+        tok = str(data.get("access_token") or "")
+        if not tok:
+            raise GoogleError("the Google token endpoint returned no "
+                              "access token.")
+        try:
+            ttl = float(data.get("expires_in") or 0)
+        except (TypeError, ValueError):
+            ttl = 0.0
+        # a minute of slack: a token that expires mid-call is a 401 for a
+        # call that was allowed a moment ago
+        _token.update(value=tok, expires=time.time() + max(ttl - 60, 30),
+                      scope=str(data.get("scope") or ""))
+        return tok
+
+
+def last_scope() -> str:
+    """The scopes the last token was issued for (for the setup check)."""
+    return str(_token.get("scope") or "")
+
+
+def reset() -> None:
+    """Forget the cached token (tests, and after a credential change)."""
+    _token.clear()
+
+
+async def _sleep_for(r: httpx.Response, attempt: int) -> None:
+    wait = 0.0
+    ra = r.headers.get("Retry-After")
+    if ra:
+        try:
+            wait = float(ra)
+        except ValueError:
+            wait = 0.0
+    if not wait:
+        wait = 0.5 * (2 ** attempt)
+    await asyncio.sleep(min(wait, 5.0))
+
+
+async def call(method: str, url: str, *, params: dict | None = None,
+               json: dict | None = None, headers: dict | None = None,
+               expect: tuple = (200, 201, 204)) -> dict:
+    """One Google API call: allow-listed host, bearer token, bounded retries.
+
+    A 401 forces one token refresh and one retry, because a token can be
+    revoked between the exchange and the call. 429 and 5xx are retried with
+    the server's own Retry-After when it sends one; a 4xx is the answer and
+    comes back as a plain refusal.
+    """
+    why = netpolicy.blocked(url)
+    if why:
+        raise GoogleError(f"not called: {why}.")
+    refreshed = False
+    last = ""
+    for attempt in range(3):
+        tok = await access_token(force=refreshed and attempt > 0)
+        hdr = {"Authorization": f"Bearer {tok}"}
+        hdr.update(headers or {})
+        try:
+            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                r = await client.request(method, url, params=params,
+                                         json=json, headers=hdr)
+        except httpx.HTTPError as e:
+            last = f"{type(e).__name__}: {e}"
+            if attempt < 2:
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            raise GoogleError(f"Google could not be reached ({last[:120]})."
+                              ) from None
+        if r.status_code == 401 and not refreshed:
+            refreshed = True
+            continue
+        if r.status_code in _RETRY_STATUS and attempt < 2:
+            last = f"{r.status_code}"
+            await _sleep_for(r, attempt)
+            continue
+        if r.status_code not in expect and r.status_code >= 400:
+            raise GoogleError(_refusal(r))
+        if r.status_code == 204 or not (r.content or b"").strip():
+            return {}
+        try:
+            return r.json() or {}
+        except ValueError:
+            raise GoogleError(
+                f"Google answered {r.status_code} with no JSON.") from None
+    raise GoogleError(f"Google kept failing ({last}); nothing was changed.")
+
+
+def _refusal(r: httpx.Response) -> str:
+    """A 4xx turned into the one line the model (and he) can act on."""
+    code, reason, msg = r.status_code, "", ""
+    try:
+        err = (r.json() or {}).get("error") or {}
+        if isinstance(err, dict):
+            code = int(err.get("code") or code)
+            reason = str(err.get("status") or "")
+            msg = str(err.get("message") or "")
+            errs = err.get("errors") or []
+            if isinstance(errs, list) and errs and isinstance(errs[0], dict):
+                reason = reason or str(errs[0].get("reason") or "")
+    except (ValueError, TypeError):
+        pass
+    tail = (msg or reason or r.reason_phrase or "")[:160]
+    if code == 403 and ("insufficient" in reason.lower()
+                        or "scope" in msg.lower()):
+        return (f"Google refused it (403): this grant does not cover that. "
+                f"The token needs these scopes: {SCOPES}. {tail}").strip()
+    if code == 404:
+        return f"Google has no such item (404). {tail}".strip()
+    if code == 429:
+        return ("Google is rate limiting this account right now (429). "
+                "Try again in a minute.")
+    return f"Google refused it ({code}{' ' + reason if reason else ''}): {tail}"
