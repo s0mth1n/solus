@@ -23167,7 +23167,13 @@ class Solus:
                            content_len=len(msg["content"]),
                            tool_calls=len(msg["tool_calls"]),
                            offered_n=len(_offered),
-                           offered=[t["function"]["name"] for t in _offered],
+                           # CAPPED, because trace() only shrinks string
+                           # values: offered is a list, so a fat MCP server
+                           # would put a multi-kilobyte line in the log on
+                           # every turn. 40 names is more than any turn
+                           # offers before MCP, and offered_n is the total.
+                           offered=[t["function"]["name"]
+                                    for t in _offered][:40],
                            elapsed=round(time.time() - t0, 1))
                 if not msg["tool_calls"] and msg.get("content") \
                         and salvages < 2:
