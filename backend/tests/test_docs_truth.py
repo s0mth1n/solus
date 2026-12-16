@@ -25,6 +25,10 @@ def _doc(tmp_path, body, name="DOC.md"):
     return str(p)
 
 
+NL = "\n"
+ESC = "\\"
+
+
 def _statuses(results):
     return {r["claim"]: r["status"] for r in results}
 
@@ -108,6 +112,54 @@ def test_a_made_up_marker_kind_fails(tmp_path):
     res = list(DT.check([doc]))
     assert res[0]["status"] == "failed"
     assert "unknown marker kind" in res[0]["detail"]
+
+
+def test_a_missing_marker_passes_while_the_thing_is_absent(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: gap | "
+                         "missing=solus/store.py::no_such_symbol_anywhere "
+                         "-->" + NL)
+    res = list(DT.check([doc]))
+    assert _statuses(res) == {"gap": "checked"}
+
+
+def test_a_missing_marker_fails_the_day_the_thing_appears(tmp_path):
+    # the row says a feature is absent; the day the code has it, the claim is
+    # a lie and the row needs a re-score, not a quieter marker
+    doc = _doc(tmp_path, "a line <!--claim: gap | "
+                         "missing=solus/store.py::superseded_by -->" + NL)
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed"
+    assert "re-score" in res[0]["detail"]
+
+
+def test_a_missing_marker_with_no_needle_is_about_the_file_itself(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: gap | "
+                         "missing=solus/store.py:: -->" + NL)
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed"
+    assert "exists now" in res[0]["detail"]
+    doc = _doc(tmp_path, "a line <!--claim: gap | "
+                         "missing=solus/kanban.py:: -->" + NL, name="B.md")
+    assert _statuses(list(DT.check([doc]))) == {"gap": "checked"}
+
+
+def test_a_route_marker_is_printed_as_unverified_never_as_a_pass(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: later | "
+                         "route=a tool that does not exist yet -->" + NL)
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "unverified"
+    assert "a tool that does not exist yet" in res[0]["detail"]
+
+
+def test_a_marker_written_for_a_table_row_parses(tmp_path):
+    # inside a markdown table the marker's own separators are written escaped,
+    # and the needles have to come back whole or every row fails on a stray
+    # backslash that was only ever there to protect the table
+    doc = _doc(tmp_path, "| 9 | x | y | <!--claim: row_9 " + ESC + "| "
+                         "code=solus/store.py::superseded_by " + ESC + "| "
+                         "code=solus/store.py::CREATE TABLE --> |" + NL)
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "checked", res[0]["detail"]
 
 
 def test_the_real_docs_pass_today():
