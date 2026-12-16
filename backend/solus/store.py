@@ -222,6 +222,20 @@ CREATE TABLE IF NOT EXISTS skill_usage (
   ts REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_skill_usage_name ON skill_usage(name);
+-- RAW TURNS WAITING TO BECOME FACTS (COMPARISON row 17): a row is deleted
+-- only when the write succeeded, so a crash or a failed extraction leaves
+-- the turn here instead of losing it, and a failure is a state the
+-- heartbeat can see rather than a bug found later.
+CREATE TABLE IF NOT EXISTS memory_intake (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  msg_id INTEGER,
+  text TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  updated REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2714,6 +2728,36 @@ class Store:
         r"|\d{1,2}/\d{1,2}(?:/\d{2,4})?"
         r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day"
         r"|\d{2,})(?![\w])", re.I)
+
+    def intake_add(self, text: str, msg_id: int | None = None,
+                   now: float | None = None) -> int:
+        """A turn whose facts are about to be extracted: kept until the
+        extraction succeeds, not until it starts."""
+        now = time.time() if now is None else now
+        cur = self.db.execute(
+            "INSERT INTO memory_intake(ts, msg_id, text, state, updated) "
+            "VALUES (?,?,?,'pending',?)", (now, msg_id, str(text), now))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def intake_done(self, rid: int) -> None:
+        """The row is deleted only on success."""
+        self.db.execute("DELETE FROM memory_intake WHERE id=?", (int(rid),))
+        self.db.commit()
+
+    def intake_fail(self, rid: int, why: str = "",
+                    now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        self.db.execute(
+            "UPDATE memory_intake SET state='failed', attempts=attempts+1, "
+            "last_error=?, updated=? WHERE id=?",
+            (str(why)[:200], now, int(rid)))
+        self.db.commit()
+
+    def intake_rows(self, state: str = "failed", limit: int = 20) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM memory_intake WHERE state=? ORDER BY id DESC "
+            "LIMIT ?", (state, int(limit))).fetchall()]
 
     def stated_not_stored(self, text: str,
                           msg_id: int | None = None) -> dict:

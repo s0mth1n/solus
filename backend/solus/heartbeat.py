@@ -97,6 +97,19 @@ def build_state(store, now: float) -> str:
         lines.append("reminder due "
                      + time.strftime("%a %H:%M", time.localtime(r["due"]))
                      + f": {r['text']}")
+    # A WRITE THAT FAILED IS SAID OUT LOUD (COMPARISON row 17): his words are
+    # still in the intake, so the nudge can retry them instead of the loss
+    # being discovered by a wrong answer days later
+    try:
+        failed = store.intake_rows("failed", 3)
+        pending = store.intake_rows("pending", 3)
+    except Exception:                                  # noqa: BLE001
+        failed, pending = [], []
+    if failed:
+        lines.append(f"memory: {len(failed)} write(s) failed and are waiting "
+                     f"- {failed[0]['text'][:60]!r}")
+    elif pending:
+        lines.append(f"memory: {len(pending)} turn(s) waiting to be written")
     return "\n".join(lines) if lines else "No tasks or reminders."
 
 
