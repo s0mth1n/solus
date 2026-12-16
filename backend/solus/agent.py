@@ -11718,6 +11718,19 @@ class Solus:
                     await self._say(_gate.get("line") or "",
                                     chat_id=item.get("chat_id"),
                                     owner_only=True, record=False)
+                    # ACCOUNTED FOR, BUT NOT IN HIS CHAT (main 12-16). The
+                    # funnel would have written this row into CHAT_SESSION,
+                    # where the model reads it back to him; dropping it
+                    # entirely leaves a line that left with nothing to answer
+                    # for it. It belongs to the group it was said in, which is
+                    # also where the conversation it interrupted happened.
+                    try:
+                        self.store.add_message(
+                            f"group:{int(item.get('chat_id'))}",
+                            "assistant", _gate.get("line") or "")
+                    except Exception as e:      # noqa: BLE001
+                        self.trace("group_refusal_unrecorded",
+                                   err=type(e).__name__)
                 except Exception as e:      # noqa: BLE001
                     self.trace("group_refusal_failed", err=str(e)[:120])
                 return
