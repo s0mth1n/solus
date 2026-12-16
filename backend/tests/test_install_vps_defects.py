@@ -523,3 +523,47 @@ def test_a_second_install_cannot_run_while_the_first_is_running(tmp_path):
     assert r.returncode == 1, out
     assert "another install is running" in out, out
     assert "Nothing was changed" in out, out
+
+
+def test_a_box_whose_shell_works_never_says_the_shell_is_unusable(tmp_path):
+    """THE LIE, NOT THE IMPLEMENTATION (main 12-16). The install printed "the
+    agent shell cannot be sandboxed ... the shell is unusable until this is
+    fixed" on a box whose shell was measured working through the product, in
+    the one line of the output most likely to be read. So: a box whose sandbox
+    check answers "proven" must not contain that sentence at all."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    # a working box: the check runs and the sandbox is proven
+    _shim(bin_dir, "systemd-run",
+          "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *sandbox_reason*)"
+          " echo proven; exit 0;; esac; done\necho proven\nexit 0\n")
+    r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
+                       capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "the sandbox is proven" in out, out
+    assert "cannot be sandboxed" not in out, out
+    assert "unusable" not in out, out
+
+
+def test_a_box_whose_shell_really_fails_still_says_so(tmp_path):
+    """The other half: the sentence has to appear when the check really does
+    find no sandbox, or the fix would have removed the alarm rather than the
+    false one."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "systemd-run",
+          "#!/bin/sh\necho 'the sandbox could not start'\nexit 1\n")
+    r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
+                       capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert "cannot be sandboxed" in out, out
+    assert "the sandbox could not start" in out, out
