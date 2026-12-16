@@ -14114,9 +14114,18 @@ class Solus:
             if sid is None:
                 await self._say("Usage: /unschedule <id>")
                 return True
-            ok = self.store.schedule_cancel(sid)
-            await self._say(f"Schedule {sid} cancelled." if ok
-                               else f"No schedule {sid}.")
+            row = self.store.schedule_get(sid)
+            if row is None:
+                await self._say(f"No schedule {sid}.")
+                return True
+            if not row["active"] or not self.store.schedule_cancel(sid):
+                # an UPDATE that matches the row says nothing about whether
+                # anything changed: a job that was already stopped got a
+                # cancellation confirmed for it (12-16)
+                await self._say(f"Schedule {sid} was already stopped. "
+                                "Nothing changed.")
+                return True
+            await self._say(f"Schedule {sid} cancelled.")
             return True
         if cmd == "/memory":
             mem = self.store.memory_dump(20)

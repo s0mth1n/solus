@@ -5945,7 +5945,12 @@ class Store:
         return cur.rowcount > 0
 
     def schedule_cancel(self, sid: int) -> bool:
-        cur = self.db.execute("UPDATE schedules SET active=0 WHERE id=?", (sid,))
+        """Stop a job. False when there was nothing to stop: SQLite counts a
+        row the UPDATE matched even when the value did not change, so
+        without the `active=1` guard an already-stopped job reported a
+        cancellation that never happened (12-16)."""
+        cur = self.db.execute(
+            "UPDATE schedules SET active=0 WHERE id=? AND active=1", (sid,))
         self.db.commit()
         return cur.rowcount > 0
 
