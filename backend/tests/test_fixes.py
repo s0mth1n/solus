@@ -17103,24 +17103,35 @@ def test_a_standing_instruction_is_stored_as_a_rule_and_never_dispatched(tmp_pat
     unrelated question waited behind a job that had nothing to do. The
     title was cut mid-phrase, which is REG-244's fault and not this one;
     what is pinned here is that nothing is dispatched at all, the rule is
-    one owner-trust row carrying his words verbatim, and the reply says
-    which of the two things happened.
+    one owner row carrying his words verbatim, and the reply says which of
+    the two things happened.
+
+    The row lives in store.constraints(), not in memory: main 12-17
+    (55ec6093) gave rules one home, the block the prompt builds its
+    "Standing rules from the owner" section from. This test kept reading
+    the old memory preference row and went red when the product got that
+    right, so it now pins the same claim on the surface he is actually
+    served from - and pins the reason for the move, that the rule is not
+    also left behind in memory where it would outlive its own revocation.
     """
     rule = "from now on always give me times in 24-hour format, never am or pm"
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     run(app.handle({"text": rule, "message_id": 11}))
     srv.stop()
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
-    rows = app.store.db.execute(
-        "SELECT kind, text, source, trust FROM memory").fetchall()
-    assert len(rows) == 1, [tuple(r) for r in rows]
-    assert rows[0]["kind"] == "preference", tuple(rows[0])
-    assert rows[0]["trust"] == "owner", tuple(rows[0])
-    assert rows[0]["text"] == rule, rows[0]["text"]
+    rules = app.store.constraints()
+    assert [(c["text"], c["origin"]) for c in rules] == [(rule, "owner")], rules
+    assert app.store.db.execute(
+        "SELECT count(*) FROM memory WHERE text LIKE '%24-hour%'"
+    ).fetchone()[0] == 0, "the rule was also left in memory: two homes"
     sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     assert "Noted as a rule, not a job" in sent, sent
     assert rule in sent, sent
     assert "researching" not in sent.lower(), sent
+    # and it is in force on the next turn without being restated, which is
+    # the whole reason a rule is not a job
+    system = app._front_messages("what time is the meeting")[0]["content"]
+    assert rule in system, system[-600:]
 
 
 def test_a_clock_question_is_answered_while_a_long_turn_holds_the_front(tmp_path):
