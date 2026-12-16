@@ -7652,16 +7652,27 @@ class Store:
         clause = " AND ".join("content LIKE ? ESCAPE '!'" for _ in words)
         cutoff = time.time() - days * 86400
         params = [f"%{esc(w)}%" for w in words] + [cutoff, limit]
+        # HIS OWN THREADS, NOT ONLY THE MAIN ONE (parity pass 12-17): a
+        # side chat is another thread with him, not another person, and
+        # searching only 'chat' meant a thing he said there came back as
+        # "nothing remembered about that" - a denial of a memory we hold,
+        # which is the wrong answer in the direction that matters. A group
+        # thread is not his private record and stays out of every branch.
+        live_own = "(session='chat' OR session LIKE 'side:%')"
+        # an archive batch carries the name it was filed under, which is
+        # "chat" or a name he gave a resumable session, so the archive is
+        # kept except for a group's thread rather than matched by prefix
+        arch_own = "session NOT LIKE 'group:%'"
         if archived_only:
             message_rows = (
                 "SELECT 'archive' AS source, session, role, content, ts "
-                "FROM history_archive")
+                f"FROM history_archive WHERE {arch_own}")
         else:
             message_rows = (
                 "SELECT 'live' AS source, session, role, content, ts "
-                "FROM messages WHERE session='chat' UNION ALL "
+                f"FROM messages WHERE {live_own} UNION ALL "
                 "SELECT 'archive' AS source, session, role, content, ts "
-                "FROM history_archive")
+                f"FROM history_archive WHERE {arch_own}")
         rows = self.db.execute(
             f"SELECT source, session, role, content, ts FROM ({message_rows}) "
             f"WHERE {clause} AND ts >= ? ORDER BY ts DESC LIMIT ?",
