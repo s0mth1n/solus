@@ -8304,7 +8304,9 @@ class Solus:
         sess = st.SIDE_PRE + sid
         st.side_auto_title(sid, text)     # named even if the model fails
         summ = st.chat_summary(sess)
-        auto = st.recall(text)
+        # the block the reply reads from: facts, or one line saying there
+        # are none, or the nearest fact as a question (solus/recall-nothing)
+        auto = st.recall_answer(text)
         mem = []
         for m in auto + st.memory_dump(15):
             if f"- {m}" not in mem:
@@ -10032,7 +10034,7 @@ class Solus:
             return False
         st = self.store
         mem = []
-        for m in st.recall(t) + st.memory_dump(15):
+        for m in st.recall_answer(t) + st.memory_dump(15):
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         running = [r["title"][:60] for r in st.running_tasks()]
@@ -16099,7 +16101,7 @@ class Solus:
 
     def _front_messages(self, user_content) -> list:
         mem = self.store.memory_dump(15)
-        auto = self.store.recall(
+        auto = self.store.recall_answer(
             user_content if isinstance(user_content, str) else "owner")
         seen, mem_lines = set(), []
         for m in auto + mem:

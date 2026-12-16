@@ -44,6 +44,11 @@ def test_at_most_two_and_newest_first(tmp_path):
     # the store keeps "number 4 about the flat": the writer drops the leading
     # "note", which is not part of the fact
     assert "number 4" in got[0] and "number 3" in got[1]
+    # solus/recall-nothing: the answer surface offers the same two as a
+    # question, newest first, instead of answering with them
+    asked = st.recall_answer("what was that thing again", now=NOW)
+    assert len(asked) == 1 and asked[0].endswith("?"), asked
+    assert asked[0].index("number 4") < asked[0].index("number 3"), asked
 
 
 def test_a_question_that_is_not_a_reference_gets_nothing(tmp_path):
@@ -65,4 +70,8 @@ def test_the_fallback_never_returns_a_retired_row(tmp_path):
 
 def test_an_empty_store_says_nothing_rather_than_inventing(tmp_path):
     st = Store(str(tmp_path))
+    # recall() still hands back no rows; the answer surface is what says so
+    # plainly (solus/recall-nothing, see test_recall_nothing.py)
     assert st.recall("what was that thing again", now=NOW) == []
+    assert st.recall_answer("what was that thing again", now=NOW) \
+        == [Store.NOTHING]

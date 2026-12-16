@@ -1967,8 +1967,13 @@ def _recall(args, ctx, app):
                     "memory is not readable from a group.")
         return "From this group's notes: " + "; ".join(
             str(r.get("text") or "")[:160] for r in rows)
-    hits = list(ctx.store.recall(q))
-    tent = [h for h in hits if h.endswith("(tentative)")]
+    # the answer surface: a question with nothing behind it says so, and a
+    # near miss comes back as a question he can answer (solus/recall-nothing)
+    hits = list(ctx.store.recall_answer(q))
+    # ANYWHERE IN THE LINE, NOT JUST AT ITS END (row 1 put the provenance
+    # note after it, so an endswith check stopped seeing a guessed fact and
+    # a send or a payment resting on one no longer asked him first)
+    tent = [h for h in hits if "(tentative)" in h]
     if tent:
         # a later send / pay / delete resting on these must be approved
         have = list(getattr(ctx, "tentative_facts", None) or [])

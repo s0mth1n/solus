@@ -3169,6 +3169,50 @@ class Store:
             explain["best_mag"] = best
         return [r for _, _, r in scored][:limit]
 
+    # WHEN NOTHING IS REMEMBERED IT SAYS SO, IN ONE LINE (register, this
+    # row): a blank memory block let the answer fill the gap with general
+    # knowledge, which then looked like something he had told me. The line
+    # is the whole answer: no guess, no fact-shaped sentence to lean on.
+    NOTHING = ("nothing remembered about that - I have nothing of yours on "
+               "it, so anything I say would be general knowledge, not "
+               "something you told me")
+
+    def _sources(self, ids) -> dict:
+        """id -> source for rows that carry no source column."""
+        out = {}
+        ids = [i for i in ids if i]
+        if not ids:
+            return out
+        try:
+            for q in self.db.execute(
+                    "SELECT id, source FROM memory WHERE id IN ("
+                    + ",".join(str(int(i)) for i in ids) + ")").fetchall():
+                out[q[0]] = q[1]
+        except sqlite3.OperationalError:
+            return {}
+        return out
+
+    def _where(self, row, source, now: float) -> str:
+        """Where a fact came from, and for one that decays, when he said it."""
+        from . import decay as _decay
+        from . import provenance as _prov
+        who = _prov.words({"source": source,
+                           "trust": row["trust"] if "trust" in row.keys()
+                           else None})
+        return (_decay.note(str(row[1]), float(row["ts"] or 0), now, who)
+                if _decay.classify(str(row[1])) else who)
+
+    def _near_miss(self, rows: list, now: float) -> str:
+        """A fact that shares too little of the question is a question back,
+        not an answer: he can say yes, or name the thing he meant."""
+        src = self._sources([_recall_id(r) for r in rows])
+        bits = []
+        for r in rows:
+            bits.append('"' + neutralize_boundaries(r[1]).strip() + '" ('
+                        + self._where(r, src.get(_recall_id(r)), now) + ")")
+        return ("nothing remembered about that - did you mean "
+                + " or ".join(bits) + "?")
+
     def recall(self, query: str, limit: int | None = None, now: float | None = None,
                dated: bool = True, explain: dict | None = None) -> list:
         """Facts for a prompt: FTS matches, plus (for a question about a
@@ -3285,6 +3329,12 @@ class Store:
                 rows = []
             if rows and explain is not None:
                 explain["vague"] = True
+                # A GUESS IS OFFERED AS A QUESTION, NOT AS THE ANSWER (this
+                # row): the newest facts are what he most likely means, but
+                # he has to confirm it before it counts as remembered. The
+                # question is built here and carried for the answer surface
+                # (recall_answer), so recall() still hands callers the rows.
+                explain["question"] = self._near_miss(rows, now)
         if not rows:
             # derived-index fallback: name match + BM25 over pages,
             # facts and messages, one hop of [[links]] (step 5)
@@ -3295,6 +3345,8 @@ class Store:
                     return hits[:limit]
             except Exception:
                 pass
+            if explain is not None:
+                explain["nothing"] = True
             return []
         # TWO FACTS ABOUT ONE PERSON ARE ONE LINE ABOUT THAT PERSON (register
         # C3): "Priya handles invoices" and "Priya is on leave until the 20th"
@@ -3317,16 +3369,7 @@ class Store:
         rows = self._link_people(rows, _via)
         # the rows carry no source column: one lookup gives each of them the
         # provenance the answer says out loud
-        _src = {}
-        try:
-            _ids = [_recall_id(r) for r in rows]
-            if _ids:
-                for q in self.db.execute(
-                        "SELECT id, source FROM memory WHERE id IN ("
-                        + ",".join(str(int(i)) for i in _ids) + ")").fetchall():
-                    _src[q[0]] = q[1]
-        except sqlite3.OperationalError:
-            _src = {}
+        _src = self._sources([_recall_id(r) for r in rows])
         ids = ",".join(str(int(r["id"])) for r in rows)
         self.db.execute(
             f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
@@ -3356,14 +3399,9 @@ class Store:
             if r[2] == "tentative":
                 t += " (tentative)"
             try:
-                from . import decay as _decay
-                from . import provenance as _prov
-                _who = _prov.words({"source": _src.get(_recall_id(r)),
-                                    "trust": r["trust"]})
                 # EVERY FACT SAYS WHERE IT CAME FROM, in words he can act on:
                 # his own word, a tool, a page, something worked out
-                _age = (_decay.note(str(r[1]), float(r["ts"] or 0), now, _who)
-                        if _decay.classify(str(r[1])) else _who)
+                _age = self._where(r, _src.get(_recall_id(r)), now)
             except Exception:                          # noqa: BLE001
                 _age = ""
             if _age:
@@ -3399,6 +3437,18 @@ class Store:
                 if h.split(" [")[0] not in _seen:
                     out.append(h)
         return out
+
+    def recall_answer(self, query: str, limit: int | None = None,
+                      now: float | None = None) -> list:
+        """What the answer is given for this question: the facts, or one
+        plain line when there are none, or the nearest fact as a question
+        when that is all there is. This is the surface the reply reads from;
+        recall() stays the rows for everything that wants rows."""
+        ex: dict = {}
+        lines = self.recall(query, limit=limit, now=now, explain=ex)
+        if ex.get("question"):
+            return [ex["question"]]
+        return lines or [self.NOTHING]
 
     def recall_why(self, query: str, limit: int | None = None,
                    now: float | None = None) -> dict:
@@ -3532,14 +3582,18 @@ class Store:
                                if _recall_ts(l) else None),
                 "why": c["why"]})
         out = {"query": query, "lines": lines, "picked": picked,
-               "runner_up": runner, "empty": not lines,
+               "runner_up": runner,
+               "nothing": bool(ex.get("nothing")),
+               "empty": bool(ex.get("nothing")) or not lines,
                "conflicts": conflicts,
                "searched": {"words": words, "numbers": ex.get("nums") or [],
                             "content_match": ex.get("lexical_n", 0),
                             "meaning_match": ex.get("semantic", False),
                             "window": ex.get("window"),
                             "candidates": ex.get("candidates", 0)}}
-        if not lines:
+        # the statement line is not an answer, so a recall that only says
+        # "nothing remembered" still reports what it searched and skipped
+        if not lines or ex.get("nothing"):
             out["not_looked_at"] = self._recall_blind_spots(ex)
         return out
 
