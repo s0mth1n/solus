@@ -771,6 +771,10 @@ WORKER_TOOLS = [
         ["title", "kind"]),
     _fn("file_done", "Mark a file you produced for delivery to the owner.",
         {"path": {"type": "string"}}, ["path"]),
+    _fn("react", "Put one emoji reaction on a message the owner can see. "
+        "Use it for acknowledgement, never for an answer.",
+        {"message_id": {"type": "string"},
+         "emoji": {"type": "string"}}, ["message_id", "emoji"]),
     _fn("plan_update", "Declare the plan for a multi-step task (steps, "
         "3-6 short strings) or tick finished steps (done, 1-based indices).",
         {"steps": {"type": "array", "items": {"type": "string"}},
@@ -1234,6 +1238,25 @@ def filter_tools(tools_list: list, ctx) -> list:
 
 # ---------- implementations ----------
 
+def _reaction_refusal(emoji: str) -> str:
+    """Why this emoji cannot be a reaction, or "" when it can.
+
+    A reaction is visible to another person, so an emoji the channel cannot
+    carry must come back as a refusal rather than being dropped: a reaction
+    that silently does nothing looks exactly like one that was never asked
+    for (12-17)."""
+    if not emoji:
+        return ("error: react needs one emoji; an empty one removes a "
+                "reaction, which is a different act")
+    if len(emoji) > 8:
+        return (f"refused: {emoji[:12]!r} is words, not a reaction. One "
+                "emoji, or say it in a message instead")
+    if all(c.isascii() and (c.isalnum() or c in " 	") for c in emoji):
+        return (f"refused: {emoji!r} is text, not an emoji. A reaction is a "
+                "single emoji; words belong in a message")
+    return ""
+
+
 class ToolContext:
     """Per-run state: which store/config, and files the run produced."""
 
@@ -1497,6 +1520,24 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
                     "have me send, run, write, schedule or change anything, "
                     "and nothing was changed. I can answer questions in this "
                     "group; I don't act in it.")
+    if name == "react":
+        # the last link for reactions: the dispatcher already handles a
+        # "react" event (agent.py _relay_worker_event) and the worker's own
+        # tg already emits one (workerd.py LineTG.react), but the model had
+        # no way to ask for it, so the handler was unreachable (12-17)
+        mid = str(args.get("message_id") or "").strip()
+        emoji = str(args.get("emoji") or "").strip()
+        if not mid:
+            return "error: react needs the message_id to react to"
+        why = _reaction_refusal(emoji)
+        if why:
+            return why
+        tg = getattr(app, "tg", None)
+        if tg is not None and hasattr(tg, "react"):
+            await tg.react(mid, emoji)
+            return f"reacted {emoji} to {mid}"
+        return ("error: no channel to react on in this run, so nothing was "
+                "sent")
     if name in READ_ONLY_OFF and getattr(ctx, "read_only_task", False):
         return ("error: this ask only reads something. No plan, PDF or file "
                 "is needed: answer in your final report.")
