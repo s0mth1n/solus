@@ -136,9 +136,31 @@ def add_missing_columns(db, schema: str) -> list:
             continue        # no such table, or the column is already there
         try:
             db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
-        except sqlite3.OperationalError:
-            # very old row sets: NOT NULL columns need a default
-            db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl} DEFAULT ''")
+        except sqlite3.OperationalError as first:
+            # THE RETRY IS FOR ONE CASE, NOT EVERY FAILURE (12-17): a NOT NULL
+            # column declared with no DEFAULT, which a table that already
+            # holds rows cannot take. It used to catch every OperationalError,
+            # so a locked, read-only or corrupt store was tried twice too. The
+            # store counts each failed write, so one real failure arrived as
+            # n=1 then n=2, and the user-facing line fires at n==3, which is a
+            # doubled failure reaching it with half the evidence. And the
+            # second attempt's message could replace the first one's, so the
+            # error he would read was the wrong one. Now only that case
+            # retries, the retry is traced on its own line, and the failure
+            # that is raised is the first one.
+            if "NOT NULL" not in ddl.upper() or "DEFAULT" in ddl.upper():
+                raise
+            trace = getattr(getattr(db, "_store", None), "_log_line", None)
+            if callable(trace):
+                try:
+                    trace("schema_alter_retried", table=table, column=col,
+                          err=str(first)[:120])
+                except Exception:   # noqa: BLE001 - a trace never blocks
+                    pass
+            try:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl} DEFAULT ''")
+            except sqlite3.OperationalError as second:
+                raise first from second
         added.append(f"{table}.{col}")
     return added
 
