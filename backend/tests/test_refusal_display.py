@@ -92,13 +92,13 @@ def test_the_builder_on_its_own(tmp_path):
     assert escape_unsafe("") == ""
 
 
-def test_left_to_right_mark_is_deliberately_not_escaped(tmp_path):
-    """pylint's judgement, kept with the list: they leave U+200E out because it
-    is the default direction for latin text and cannot be used to hide
-    anything (pylint/checkers/unicode.py at c98853a5, BIDI_UNICODE). Porting a
-    list means keeping the decisions in it, not only the characters."""
+def test_left_to_right_mark_is_escaped_in_a_path(tmp_path):
+    """pylint leaves U+200E out because it cannot hide source code. A PATH is a
+    value, not a sentence: /etc/a<LRM>b and /etc/ab are different files that
+    read identically, so the reader has to be able to tell them apart."""
     out = _run(tmp_path, "echo x > /etc/a\u200eb.conf")
-    assert "\u200e" in out, out
+    assert "\u200e" not in out, out
+    assert "\\u200e" in out, out
 
 
 def test_the_other_invisible_non_joiners_are_still_escaped(tmp_path):
@@ -123,3 +123,11 @@ def test_a_joiner_in_a_real_name_survives(tmp_path):
     finally:
         srv.stop()
     assert path in out, out
+
+
+def test_the_prose_path_keeps_left_to_right_mark():
+    """The other side of the decision: in prose LRM is part of the text and RTL
+    scripts use it, so the reply pass leaves it alone while the path pass
+    escapes it. Two rules, both named where they are made."""
+    from solus.carddisplay import sanitize_command_for_display as show
+    assert "\u200e" in show("a\u200eb", prose=True)

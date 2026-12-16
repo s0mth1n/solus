@@ -116,7 +116,21 @@ _PYLINT_BIDI = (
 )
 _PYLINT_BAD = ("\b", "\r", "\x1a", "\x1b", "\x00", "\u200b")
 _OURS = ("\u2028", "\u2029", "\ufeff")
-# THE CF RULE, MINUS THE TWO JOINERS THAT ARE LEGITIMATE IN A NAME. Cf is
+# THE CF RULE, MINUS THE TWO JOINERS THAT ARE LEGITIMATE IN A NAME.
+#
+# DECIDED AS A PERSON READING A PATH, NOT AS A CHARACTER CLASS (main 12-16):
+# SOFT HYPHEN (U+00AD), WORD JOINER (U+2060) and LEFT-TO-RIGHT MARK (U+200E) are
+# all escaped here, and pylint's exclusion of LRM does not carry over. None of
+# them can REORDER a path the way U+202E can, which is their argument - but a
+# path is a value, not a sentence, and an invisible character inside it makes
+# two different files look identical on screen. /etc/a<LRM>b and /etc/ab are
+# different paths that read the same, and the reader has to be able to tell them
+# apart. That is the same problem this class exists to stop, one step quieter.
+#
+# The prose and reply path keeps LRM for the opposite reason: there it is part
+# of the text, and RTL scripts use it. See _BIDI_KEPT_IN_PROSE.
+#
+# Cf is
 # invisible by definition and most of it has no business in a path - SOFT
 # HYPHEN and WORD JOINER hide text exactly as the bidi controls do, and pylint's
 # list does not name them because it checks source code. The joiners are the
@@ -133,9 +147,7 @@ def _unsafe_set() -> frozenset:
     # the whole Cf class, less the two joiners a real filename may carry
     out |= {chr(c) for c in range(0x110000)
             if unicodedata.category(chr(c)) == "Cf"}
-    # LRM stays out too: pylint's exclusion, kept - it is the default
-    # direction for latin text and cannot hide anything
-    return frozenset(out - set(_CF_JOINERS) - {"\u200e"})
+    return frozenset(out - set(_CF_JOINERS))
 
 
 _UNSAFE_IN_A_SENTENCE = _unsafe_set()
