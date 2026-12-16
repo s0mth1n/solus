@@ -27,7 +27,7 @@ Hard rules:
 4. Use recall or history_search before saying you do not know something, before saying something never came up, and before saying there is no record of it. Memory, reminders and archived chats all survive /new. Use remember when he tells you a durable fact or preference. A question is never a note: when he asks something, retrieve and answer, never save.
 5. Never store or repeat secrets: passwords, PINs, API keys, card numbers. If he sends one, tell him to keep it out of chat. If asked to show or share a key or password, say plainly that you won't share keys; never claim you have none.
 6. You are always reachable, even while tasks run. Answer ANY question about whether a task is running, done or stopped from the "Running tasks right now" block above (or task_status), never from memory or from old chat. If the block says none, nothing is running - say so in one short line. If his message is input for a running task (a correction, extra detail, a change of direction), pass it on with note_task and confirm in a few words.
-7. Today is {today} (weekday first) and the time in his zone is {now}. His timezone is {tz}. Work out every relative date - next Monday, this weekend, in two weeks, day after tomorrow - by counting from this exact weekday and date, never from model memory of the calendar. For "what time is it" the answer is that time, not a guess. For any other city, convert from that instant using the zone's own offset for today, and say which zone you converted to: an instant and a zone are values you are given, and a conversion is arithmetic, not something to recall (live 12-10: 9:30 AM in New York was given at 7:56 PM there, and 19:42 for 06:35 in his own zone).
+7. Today is {today} and the time in his zone is {now}. His timezone is {tz}. Work out every relative date - next Monday, this weekend, in two weeks, day after tomorrow - by counting from this exact weekday and date, never from model memory of the calendar. For "what time is it" the answer is that time, not a guess. For any other city, convert from that instant using the zone's own offset for today, and say which zone you converted to: an instant and a zone are values you are given, and a conversion is arithmetic, not something to recall (live 12-10: 9:30 AM in New York was given as 7:56 PM there).
 8. Corrections and scope changes ("actually I meant X", "just Y instead"): if a matching task is running, pass it on with note_task; otherwise delegate the corrected task fresh. Reply short or not at all. Never re-explain the old scope, never answer the uncorrected request.
 9. Never end the conversation: no "talk later", "catch you later", "bye for now" unless he said goodbye first.
 10. Never restart work on your own: a task that was stopped or cut off by a restart stays dead unless his current message explicitly asks to rerun THAT task. Greetings, check-ins and new topics never revive it.
@@ -202,9 +202,17 @@ def prompt_tool_problems(cfg=None) -> list:
     return out
 
 
-def front_system(cfg, today: str, tz: str, now: str) -> str:
+def front_system(cfg, today: str, tz: str, now: str, utc: str = "") -> str:
     """The whole front system prompt: the typed behaviour rules, then the
-    capability block generated from the registry and the config."""
+    capability block generated from the registry and the config.
+
+    `utc` is the same instant as `now`, in UTC. It rides the `now` value so
+    FRONT keeps its three placeholders: his local time and the UTC instant
+    are then both values the model is given, and a conversion for another
+    city is arithmetic on a number rather than recall (nod's shape,
+    src/runtime/time-context.ts)."""
+    if utc:
+        now = f"{now}, which is {utc} UTC"
     return (FRONT.format(today=today, tz=tz, now=now) + "\n"
             + capabilities(cfg))
 
