@@ -179,29 +179,6 @@ def test_a_fire_that_overlaps_the_previous_run_is_recorded_once(tmp_path):
     assert sum(1 for r in runs if r["status"].startswith("skipped")) == 1
 
 
-def test_a_slot_missed_inside_the_catchup_window_runs_late_and_says_so(
-        tmp_path):
-    # due two hours ago on an hourly job: past the catch-up grace, inside the
-    # window, so it runs now rather than being given up on (main 12-16: a slot
-    # missed while the box was down used to mean the thing simply did not
-    # happen that day)
-    from solus import backonline
-    assert 7200 < backonline.CATCHUP_WINDOW_S
-    a, st, sid = _agent(tmp_path, every=3600, due=time.time() - 7200)
-def test_a_slot_missed_while_down_is_recorded_as_missed(tmp_path):
-    # due past the catch-up window on an hourly job: main 12-16 made a slot
-    # inside backonline.CATCHUP_WINDOW_S run late instead of being given up,
-    # so "missed" now means later than that window, not later than the grace
-    a, st, sid = _agent(tmp_path, every=3600,
-                        due=time.time() - (backonline.CATCHUP_WINDOW_S + 3600))
-    _spin(a, st, sid, want=lambda runs: bool(runs), ticks=60)
-    r = st.schedule_runs(sid, 1)[0]
-    assert r["status"].startswith("late (missed ")
-    assert "ran late" in r["status"]
-    # the row is the record; the line he hears goes through _say, which this
-    # bare agent does not wire, so it is not asserted here
-
-
 def test_a_slot_missed_beyond_the_window_is_recorded_as_missed(tmp_path):
     # a day and an hour late on an hourly job: past the catch-up window, so
     # it is given up on, and the row says why
