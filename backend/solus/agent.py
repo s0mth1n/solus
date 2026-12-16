@@ -24162,6 +24162,72 @@ class Solus:
             light = False
             self.trace("light_turn_needs_tools", added=sorted(_added_only)[:6],
                        sched=_sched_turn, words=_tool_words)
+        # A PARSE THAT ALREADY SUCCEEDED DOES NOT NEED THE MODEL'S PERMISSION
+        # (main 12-17). The reader resolves "every day at 12:30" from his own
+        # words, and the same ask on a fresh store calls set_reminder and
+        # writes the row - but in his own chat, whose history already carries
+        # the guard's sentence four or five times, the model answered with a
+        # sentence and made no call at all, with the tool offered and the
+        # normal model in place. History must not be able to veto a parse that
+        # already succeeded, so when his message carries both the reminder cue
+        # and a cadence with a time, the product sets it and says what it set.
+        #
+        # WHAT THIS CANNOT DO: invent one. _recurrence_from_turn returns None
+        # for a bare number ("every day 8 times"), for no time, and for no
+        # cadence, and _reminder_asked is the same cue check the tool itself
+        # runs - so an ask that is not a reminder with a resolved time falls
+        # through to the model exactly as before. The guard stays too: this
+        # branch can only make a true statement, and a turn that claims a
+        # change it did not make is still withdrawn.
+        if not getattr(self, "_delegated_this_turn", False) \
+                and isinstance(user_content, str) and not needs_vision:
+            _det_when = _recurrence_from_turn(user_content)
+            if _det_when and _is_a_reminder_request(user_content):
+                # the OBJECT, not the whole ask: "remind me to check the box
+                # at 12:30 every day" is the sentence, and a reminder whose
+                # text is the sentence reads back to him as his own words
+                # twice over.
+                _obj = re.sub(r"(?i)^\s*(please\s+)?remind me\s+(to\s+)?",
+                              "", user_content).strip()
+                for _w in _det_when.split():
+                    _obj = re.sub(rf"(?i)\b{re.escape(_w)}\b", "", _obj)
+                _obj = re.sub(r"\s{2,}", " ", _obj).strip(" ,.-")
+                if not _obj:
+                    _obj = user_content
+                _det_out = await self._front_tool({
+                    "id": "det_reminder", "type": "function",
+                    "function": {"name": "set_reminder",
+                                 "arguments": json.dumps(
+                                     {"text": _obj,
+                                      "when": _det_when})}})
+                _det_line = str(_det_out or "")
+                if _det_line and not _det_line.lower().startswith("error"):
+                    # THE SENTENCE COMES FROM THE ROW, NOT FROM THE TOOL'S
+                    # RETURN (main 12-17). What set_reminder returns is written
+                    # for the model - "scheduled #1 (cron 30 12 * * *), first
+                    # fire Fri 18 Dec, 12:30 - that is inside your quiet hours,
+                    # so it starts at 07:00 ... reduced tools" - and sending
+                    # that to a person is not an answer. The row holds the time
+                    # that will actually fire, so the sentence is built from it
+                    # and cannot guess the wrong half of the day.
+                    _row = self.store.db.execute(
+                        "SELECT text, next_due FROM schedules "
+                        "ORDER BY id DESC LIMIT 1").fetchone()
+                    if _row is not None:
+                        _det_line = (f"Reminder set: {_row['text']} - "
+                                     f"{_det_when}, first at "
+                                     f"{self._clock_hm(_row['next_due'])}.")
+                    self.trace("deterministic_reminder",
+                               when=_det_when[:40], line=_det_line[:80])
+                    # THE REPLY PATH SAYS THE RETURNED LINE. Saying it here
+                    # too put every reminder on his screen twice - the block
+                    # said it and the outer reply said the same line again,
+                    # and the test missed it because it stubbed _say.
+                    self.store.add_message(CHAT_SESSION, "assistant",
+                                           _det_line)
+                    return _det_line
+                self.trace("deterministic_reminder_fell_through",
+                           when=_det_when[:40], out=_det_line[:120])
         light_retried = False
         claim_retried = False
         for _ in range(steps):
@@ -24172,7 +24238,8 @@ class Solus:
                 _offered = tools.filter_tools(base_front_tools, fc)
                 msg = await self._chat(msgs, tools=_offered,
                                           needs_vision=needs_vision,
-                                          light=light, _stream_app=not light,
+                                          light=light,
+                                          _stream_app=not light,
                                           hedge=True)
                 # the wait is over: a later one in this turn speaks again
                 self._wait_noted = False
@@ -29304,6 +29371,33 @@ _RECURRENCE_TURN = re.compile(
     r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|"
     r"every\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|"
     r"sunday))\b")
+
+
+def _is_a_reminder_request(turn: str) -> bool:
+    """A REQUEST, not a mention (gate 12-17).
+
+    tools._reminder_asked answers "does this message name a reminder" - the
+    right question inside the tool, where the model still decides what to do
+    with the answer. Wired into a deterministic gate it authorised a row for
+    anything that mentioned the word: "what is my reminder at 12:30 every
+    day?", "why didn't my reminder at 12:30 every day fire?", "I already have
+    a reminder at 12:30 every day" all wrote one on a branch that had this
+    test as _reminder_asked alone. So a question is a question, and a
+    statement about a reminder that already exists is not an ask to set one.
+    """
+    t = (turn or "").strip()
+    if not t:
+        return False
+    if "?" in t:
+        return False
+    if re.match(r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
+                r"was|were|can|could|should|would|will|have|has|am)\b", t):
+        return False
+    if re.search(r"(?i)\b(i already|i have|i've|there is|there's|"
+                 r"i had|i got)\b", t):
+        return False
+    from .tools import _reminder_asked as _cue
+    return _cue(t)
 
 
 def _recurrence_from_turn(turn: str):
