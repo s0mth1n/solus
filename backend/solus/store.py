@@ -1063,8 +1063,11 @@ def _added_words(new_text: str, owner_text: str) -> str | None:
 # common question shapes so FTS alone still finds the fact. Free,
 # local, deterministic; grow it from real misses, never wholesale.
 _QUERY_BRIDGE = {
-    "eat": ("dinner", "lunch", "breakfast", "restaurant", "ate", "food",
-            "snack"),
+    # NOT "ate": with tokenize='porter' it is the same token as "at", so the
+    # bridge matched every fact that states a time or a place - "my dentist is
+    # Dr Suresh at Deenanath" came back for "where did i eat" (gate 12-18).
+    # The bridge has to stay words a fact could not contain by accident.
+    "eat": ("dinner", "lunch", "breakfast", "restaurant", "food", "snack"),
     "ate": ("dinner", "lunch", "breakfast", "restaurant", "eat", "food"),
     "food": ("dinner", "lunch", "breakfast", "restaurant", "eat"),
     "restaurant": ("dinner", "lunch", "eat", "food"),
