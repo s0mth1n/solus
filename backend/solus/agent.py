@@ -5314,12 +5314,20 @@ class Solus:
                         # would make a daily 23:30 job run at 07:00 and
                         # again at 23:30 the same day - two runs for one
                         # day, which is a worse answer than one late one.
-                        # Do not "fix" this into a same-day re-fire.
-                        self.store.schedule_defer(sid, self._quiet_end(now))
+                        # Do not "fix" this into a same-day re-fire. The
+                        # mark is what makes that true: without it the next
+                        # slot was recomputed from the moment it ran, so
+                        # only the quiet window stopped the second run, and
+                        # narrowing the window fired the day twice.
+                        _held_to = self._quiet_end(now)
+                        self.store.schedule_defer(sid, _held_to)
+                        self._mark_deferred(sid, _held_to)
                         continue
                     if not self.store.schedule_fired(
                             sid, r["every_seconds"], cron=r["cron"],
-                            tz=self.cfg.timezone):
+                            tz=self.cfg.timezone,
+                            skip_day=self._takes_deferred_fire(
+                                sid, r["next_due"])):
                         # the daily fire cap paused it: a fire that did not
                         # happen still leaves a row saying why
                         self.store.schedule_run_add(
@@ -5981,6 +5989,28 @@ class Solus:
             return end.timestamp()
         except Exception:
             return now + 3600
+
+    def _mark_deferred(self, sid: int, target: float) -> None:
+        """Remember that the fire now due is one quiet hours held, so the
+        day it lands on is spent when it runs (12-17)."""
+        try:
+            self.store.kv_set(f"sched_deferred:{sid}", str(float(target)))
+        except Exception:          # noqa: BLE001 - the mark is not the fire
+            pass
+
+    def _takes_deferred_fire(self, sid: int, due: float) -> bool:
+        """True when the fire now due is the held one, and clears the mark:
+        one held fire, one spent day."""
+        try:
+            raw = self.store.kv_get(f"sched_deferred:{sid}", "")
+            if not raw:
+                return False
+            if abs(float(raw) - float(due)) > 5:
+                return False        # a different slot: not this one
+            self.store.kv_set(f"sched_deferred:{sid}", "")
+            return True
+        except Exception:          # noqa: BLE001
+            return False
 
     def _retryable_ids(self) -> set:
         """Ids whose limits (toolset pin, reduced mark) must survive a
