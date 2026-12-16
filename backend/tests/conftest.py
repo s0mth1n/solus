@@ -92,3 +92,25 @@ def pytest_sessionstart(session):
         raise _pytest.UsageError(
             "missing runtime deps for the tests: " + ", ".join(missing)
             + ". Run: pip install -r requirements.txt pytest pytest-xdist")
+
+
+# ---- which tools does any test actually reach? -------------------------
+# scripts/count_tools.py proves every offered tool has an impl. It cannot see
+# an impl that nothing ever calls, which is how react sat unreachable for a
+# night: the handler existed and no path reached it. This counter closes the
+# other end - every name in _IMPLS that no test reaches shows up in
+# tests/test_zz_impls_reached.py (12-17).
+REACHED_TOOLS: set[str] = set()
+
+
+def pytest_configure(config):
+    from solus import tools as _t
+    if getattr(_t, "_reach_counted", False):
+        return
+    _orig = _t.run_tool
+
+    async def _counting(name, args, ctx, app=None):
+        REACHED_TOOLS.add(str(name))
+        return await _orig(name, args, ctx, app)
+    _t.run_tool = _counting
+    _t._reach_counted = True
