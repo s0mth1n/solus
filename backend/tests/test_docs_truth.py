@@ -34,8 +34,13 @@ def _statuses(results):
 
 
 def test_a_claim_with_its_backing_still_there_passes(tmp_path):
+    # A FIXTURE HAS TO PASS THE RULE IT TESTS (12-17): this one backed its
+    # claim with `superseded_by`, which appears 42 times in store.py, so the
+    # checker's own example failed the checker's own uniqueness rule. A rule
+    # whose examples do not pass it is the least convincing version of it.
     doc = _doc(tmp_path, "a line <!--claim: store | "
-                         "code=solus/store.py::superseded_by -->\n")
+                         "code=solus/store.py::def _owner_merge(self, "
+                         "live_row, new_text: str): -->\n")
     res = list(DT.check([doc]))
     assert _statuses(res) == {"store": "checked"}
 
@@ -159,7 +164,8 @@ def test_a_marker_written_for_a_table_row_parses(tmp_path):
     # backslash that was only ever there to protect the table
     doc = _doc(tmp_path, "| 9 | x | y | <!--claim: row_9 " + ESC + "| "
                          "code=solus/store.py::superseded_by " + ESC + "| "
-                         "code=solus/store.py::CREATE TABLE --> |" + NL)
+                         "code=solus/store.py::def _owner_merge(self, live_row, "
+                         "new_text: str): --> |" + NL)
     res = list(DT.check([doc]))
     assert res[0]["status"] == "checked", res[0]["detail"]
 
