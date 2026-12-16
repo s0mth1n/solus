@@ -23,7 +23,9 @@ def test_the_key_of_two_notes_that_differ_by_a_label_is_two_keys():
 
 def test_the_key_of_a_real_fact_is_not_empty():
     # the exact mutation: return "" and every fact keys to the same thing,
-    # which the dedupe treats as "not a match" and the suite never notices
+    # which the dedupe treats as "not a match". Twelve other tests in the
+    # suite do go red on that mutation; these are the ones that say the key
+    # itself is what moved
     for text in ("the shoot is on friday",
                  "remember my delhi flight is on friday",
                  "note a is filed"):
@@ -47,6 +49,11 @@ def test_a_letter_label_is_not_stripped_as_a_cue():
 
 
 def test_the_agent_path_uses_the_store_strip():
-    # the wrapper the day path calls, not the retired copy beside it
+    # the wrapper the day path calls, not the retired copy beside it.
+    # A plain cue is the wrong input: the two implementations agree on
+    # "remember the plumber comes monday", so it proves nothing about which
+    # one is wired. They part on a letter label, where the retired copy
+    # strips the cue and stores "a is filed".
+    assert agent._strip_imperative("note a is filed") == "note a is filed"
     assert agent._strip_imperative("remember the plumber comes monday") == \
         "the plumber comes monday"

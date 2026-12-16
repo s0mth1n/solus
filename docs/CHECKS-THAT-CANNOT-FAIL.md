@@ -110,14 +110,23 @@ Measured 12-16 with a mutation sample from the gate, not with a red.
 
 `store._fact_key` was made to `return ""` for every fact, so every fact keyed
 to the empty string. The write-side dedupe does not treat an empty key as a
-match, so the whole mechanism was dead and these five outcome tests still
-passed:
+match. These five outcome tests - the ones meant to pin that mechanism - all
+still passed:
 
 - `tests/test_note_label.py::test_two_notes_with_letter_labels_stay_two_facts`
 - `tests/test_fact_dedupe.py::test_tool_and_chat_paths_make_one_row`
 - `tests/test_fact_dedupe.py::test_owner_explicit_save_of_personal_code`
 - `tests/test_fact_dedupe.py::test_auto_remember_scopes_secret_sentence`
 - `tests/test_note_label.py::test_a_real_cue_word_is_still_stripped`
+
+The suite is not blind, and this is the part worth reading carefully: the
+same mutation turns **twelve other existing tests red** - `test_note_label.py`
+1 of 3, `test_fact_dedupe.py` 11 of 27 - and the direct file below goes 2
+failed, 4 passed. So the finding is narrower than "nothing catches it": five
+tests that were supposed to pin the mechanism did not, twelve others did, and
+only the direct tests say the mechanism itself moved rather than an outcome
+somewhere downstream of it. A doc that claimed the suite was blind would send
+the next reader looking for a hole that is not there.
 
 The same sample made `agent._strip_imperative` return its input, and the same
 five passed for a second reason: with nothing stripped both notes keep their
