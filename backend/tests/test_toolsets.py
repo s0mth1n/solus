@@ -219,8 +219,8 @@ def test_reduced_scheduled_task_with_a_web_pin_sees_only_web_tools(tmp_path):
               {"function": {"name": "mcp__srv__read"}}]
     names = {t["function"]["name"] for t in filter_tools(
         tools.worker_catalog(c, extras), c)}
-    assert names - {"use_toolsets", "file_done", "device_status"} == {"web_search",
-                                                      "web_fetch"}
+    assert names - {"use_toolsets", "file_done", "device_status"} == {
+        "web_search", "web_fetch", "web_research"}
 
 
 def test_worker_loop_builds_its_catalog_with_both_filters():

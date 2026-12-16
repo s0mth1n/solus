@@ -160,6 +160,13 @@ class Config:
     web_search_cooldown_s: int = 300          # provider cooldown after a failure
     web_search_budget_s: float = 9.0          # per-call network budget
     web_search_results_max: int = 6
+    # --- web research (solus/research.py): several searches, pages read ---
+    research_queries_max: int = 3       # searches one research call may make
+    research_pages_max: int = 4         # pages it opens
+    research_chars_per_page: int = 3000  # excerpt budget for one page
+    research_chars_total: int = 12000   # excerpt budget for the whole call
+    research_concurrency: int = 3       # pages read at once
+    research_timeout_s: float = 20.0    # per page, whole call
     import_pace_s: float = 2.0         # minimum gap between batches (on top of provider pacing)
     import_retries: int = 3            # tries per batch before the import pauses
     import_facts_per_batch: int = 8
@@ -439,6 +446,7 @@ def load(path: str) -> Config:
     limits = raw.get("limits", {})
     memsec = raw.get("memory", {}) or {}
     websec = raw.get("web_search") or {}
+    res = raw.get("research") or {}
     imp = raw.get("import", {}) or {}
     paths = raw.get("paths", {})
 
@@ -491,6 +499,12 @@ def load(path: str) -> Config:
         web_search_cooldown_s=int(websec.get("cooldown_s", 300)),
         web_search_budget_s=float(websec.get("budget_s", 9.0)),
         web_search_results_max=int(websec.get("results_max", 6)),
+        research_queries_max=int(res.get("queries_max", 3)),
+        research_pages_max=int(res.get("pages_max", 4)),
+        research_chars_per_page=int(res.get("chars_per_page", 3000)),
+        research_chars_total=int(res.get("chars_total", 12000)),
+        research_concurrency=int(res.get("concurrency", 3)),
+        research_timeout_s=float(res.get("timeout_s", 20.0)),
         nightly_dream=bool(memsec.get("nightly_dream", True)),
         nightly_poll_s=int(memsec.get("nightly_poll_s", 1800)),
         jobs_poll_s=int(raw.get("jobs_poll_s", 60)),

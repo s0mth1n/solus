@@ -56,3 +56,18 @@ project's code, moved onto httpx and the standard library (its
 google-api-python-client and pytz dependencies are not used). Each module's
 docstring names the source file it came from, and docs/PROVENANCE.md marks it
 "code reused".
+
+Web reading (solus/webread.py, solus/research.py, 2026-12-16):
+
+- Main-content extraction calls trafilatura (adbar/trafilatura, Apache-2.0,
+  Copyright (c) Adrien Barbaresi) when the package is installed. It is a
+  declared dependency in backend/requirements.txt; no source is vendored.
+- The stdlib fallback (webread._readability_text) ports the block-scoring
+  and sibling-merge rules of Mozilla Readability (mozilla/readability,
+  Apache-2.0, Copyright (c) 2010 Arc90 Inc). The code is our own Python
+  implementation; the algorithm is theirs.
+- The research loop (solus/research.py) follows the shape of
+  gpt-researcher (assafelovic/gpt-researcher, Apache-2.0, Copyright (c)
+  Assaf Elovic): query fan-out, URL dedupe, concurrent page reads, a
+  minimum readable length, per-source citations. Its retrieval stack
+  (LangChain, paid search APIs, embeddings) is not used or ported.

@@ -5,6 +5,9 @@ pypdf>=4.0   # optional: PDF text extraction for read_document / attachments
 ddgs>=9.0    # keyless search (primary provider)
 duckduckgo-search>=6.0   # fallback keyless search (imported lazily in search.py)
 edge-tts>=6.1            # spoken replies (imported lazily in tts.py)
+trafilatura>=2.0         # main-content extraction for web reading
+                         # (webread.py; the stdlib Readability port
+                         # covers a box without it)
 
 # optional: semantic recall lane (B3) - local MiniLM embeddings.
 # config.example.yaml memory.embed_model_path says how to set it up.

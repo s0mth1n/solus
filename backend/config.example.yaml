@@ -294,4 +294,15 @@ import:
   timezone: ""          # IANA zone the export's times are in (Asia/Kolkata); empty = server local
 # one poll loop for every recurring maintenance job (the nightly prune
 # lives here): catch-up after downtime, one coalesced run, overlap-guarded
+# Web research (solus/research.py): one call searches, reads the top pages
+# and returns the passages that answer, each with the URL it came from. The
+# search chain is the keyless one above; nothing here needs an account.
+research:
+  queries_max: 3          # searches one research call may make
+  pages_max: 4            # pages it opens (one per search, round robin)
+  chars_per_page: 3000    # excerpt budget for one page
+  chars_total: 12000      # excerpt budget for the whole call
+  concurrency: 3          # pages read at once
+  timeout_s: 20.0         # per page, whole call
+
 jobs_poll_s: 60
