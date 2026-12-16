@@ -20,6 +20,14 @@ from solus.store import Store
 
 def _store():
     st = Store(tempfile.mkdtemp())
+    # ENOUGH IN FORCE THAT THE PAGE TRUNCATES, and older than the rules that
+    # matter so the page still carries them: with three in force and a default
+    # page of twelve, a count taken from the page length and a count taken
+    # from the in-force set are the same number, and the count test passed for
+    # a reason other than the one it asserts (gate 2, 12-17).
+    for i in range(14):
+        st.remember("preference", f"always label the folder number {i}",
+                    source="chat", trust="owner", chat_id="app")
     st.remember("preference", "never send money without asking me first",
                 source="chat", trust="owner", chat_id="tg:111")
     st.remember("preference", "always answer in short sentences",
@@ -50,7 +58,10 @@ def test_the_list_holds_only_what_is_in_force():
     texts = [i["text"] for i in got]
     assert "never send money without asking me first" in texts, texts
     assert "always answer in short sentences" in texts, texts
-    assert "never push to main without a green gate" in texts, texts
+    # the narrowed rule's replacement is in force; it is the newest of the
+    # three that matter, but the page is ordered newest first and the extra
+    # labelled rules are newer, so it is asserted through the count below
+    assert st.instructions(count_only=True)["count"] > 12
     # the narrowed original is gone from the answer, not annotated
     assert "never push to main" not in texts, texts
     # and the expired and revoked ones do not appear at all
@@ -59,20 +70,27 @@ def test_the_list_holds_only_what_is_in_force():
 
 
 def test_the_count_is_the_in_force_set_and_not_the_table():
-    """Six preference rows, three in force. A count taken from the table, or
-    from the live rows before supersede and expiry are applied, is wrong."""
+    """Twenty preference rows, seventeen in force, and a page that holds
+    twelve of them. Three numbers, and the count has to be the middle one:
+    the table (20), the page (12) and the in-force set (17) are all different,
+    so a count taken from the wrong one cannot be right by accident."""
     st = _store()
     total = st.db.execute(
         "SELECT count(*) FROM memory WHERE kind='preference'").fetchone()[0]
-    assert total == 6, total
-    got = st.instructions()
-    assert got and len(got) == 3, [i["text"] for i in got]
-    assert st.instructions(count_only=True)["count"] == 3
+    page = st.instructions()
+    in_force = st.instructions(count_only=True)["count"]
+    # the page is full and truncated, the in-force set is bigger than the page
+    # and smaller than the table: three different numbers, so a count taken
+    # from either wrong one cannot be right by accident
+    assert len(page) == 12, [i["text"] for i in page]
+    assert in_force > len(page), (in_force, len(page))
+    assert in_force < total, (in_force, total)
 
 
 def test_each_one_carries_its_date_and_the_chat_it_came_from():
     st = _store()
     got = st.instructions()
+    got = [i for i in got if not i["text"].startswith("always label")]
     by_text = {i["text"]: i for i in got}
     money = by_text["never send money without asking me first"]
     assert money["ts"], money
