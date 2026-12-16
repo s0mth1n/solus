@@ -743,6 +743,43 @@ def _rare(words: set, ref_words: dict, limit: int = 4) -> set:
     return out
 
 
+def row_mentions(gaps: list, repo=None) -> dict:
+    """row -> the line in the file the gap names that says it is that row.
+
+    The tree sometimes says the work is there and the marker says it is not:
+    `solus/redact.py` carries "wider set (comparison row 52)" while the gap
+    list was still advertising row 52 as work. A file that names the row is
+    not proof - but it is the cheapest reason to look before starting, and
+    the list has to say so or an agent starts from zero.
+    """
+    repo = repo or REPO
+    out = {}
+    for g in gaps:
+        token = str(g.get("missing") or "")
+        file_part = token.partition("::")[0].lstrip("/")
+        if not file_part:
+            continue
+        full = None
+        for base in (repo, os.path.join(repo, "backend")):
+            cand = os.path.join(base, file_part)
+            if os.path.isfile(cand):
+                full = cand
+                break
+        if not full:
+            continue
+        try:
+            text = open(full, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        rx = re.compile(r"(?i)\brows?\s*#?-?%s\b(?!\d)"
+                        % re.escape(str(g["row"])))
+        for line in text.splitlines():
+            if rx.search(line):
+                out[str(g["row"])] = line.strip()[:140]
+                break
+    return out
+
+
 def gap_rows(rows: list, raw: dict | None = None, repo=None,
              branches: bool = True) -> list:
     """Every behind row that carries a missing= marker, with its record.
@@ -769,6 +806,9 @@ def gap_rows(rows: list, raw: dict | None = None, repo=None,
             "pairs": info.get("pairs", ""),
             "points": round(100.0 * _POINTS_PER_WEIGHT * w / 227.0, 2),
         })
+    says = row_mentions(out, repo)
+    for g in out:
+        g["says"] = says.get(str(g["row"]), "")
     if branches:
         found = branch_map(out, repo)
         for g in out:
@@ -828,6 +868,8 @@ def write_gap_list(path: str, rows: list, raw: dict | None = None,
         proof = g["proof"]
         if g.get("leads"):
             proof += " **check first:** `%s`" % "`, `".join(g["leads"][:2])
+        if g.get("says"):
+            proof += " **the file says:** %s" % g["says"]
         lines.append(
             "| %d | %s %s | %d | %s | %s | +%s | `%s` | %s | %s |" % (
                 i, g["row"], _clip(g["feature"], 44), g["weight"], g["lane"],

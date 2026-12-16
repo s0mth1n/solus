@@ -106,7 +106,10 @@ names a whole file, with no token after it, is answered by a branch that has
 that file. A row whose branch only shares words with its feature is flagged as
 a lead to check first, and stays a gap until someone looks. On 2026-12-16 that
 moved four rows to the queue - 95, 78, 92 and 125, worth +2.0 points once
-merged - and thirteen rows carry a lead.
+merged - and thirteen rows carry a lead. The file a gap names is read for the
+row's own number too: `solus/redact.py` says "comparison row 52" while the list
+was advertising row 52 as work, so a row whose file names it is flagged with
+what the file says.
 
 ## What is still uncheckable
 

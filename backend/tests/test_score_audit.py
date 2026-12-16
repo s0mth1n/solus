@@ -255,3 +255,18 @@ def test_a_marker_that_names_only_a_file_is_answered_by_the_branch_having_it(
                         "missing": "solus/delivery.py::"}], repo)
     assert bm["95"]["exact"] is True
     assert "feat/key-pool" in bm["95"]["branches"]
+
+
+def test_a_file_that_names_the_row_is_flagged_before_anyone_starts(tmp_path):
+    """`solus/redact.py` says "comparison row 52" while the gap list was
+    still advertising row 52 as work. The file's own words are the cheapest
+    reason to look."""
+    p = tmp_path / "backend" / "solus"
+    p.mkdir(parents=True)
+    (p / "x.py").write_text("def f():\n    pass\n"
+                            "# --- wider set (comparison row 52) ---\n")
+    got = A.row_mentions([{"row": "52", "missing": "solus/x.py::PATTERNS"}],
+                         str(tmp_path))
+    assert "52" in got and "row 52" in got["52"]
+    assert A.row_mentions([{"row": "53", "missing": "solus/x.py::P"}],
+                          str(tmp_path)) == {}
