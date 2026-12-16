@@ -150,7 +150,7 @@ def test_a_turn_whose_only_page_load_failed_does_not_report_a_title(tmp_path):
     claim with no receipt. The front turn now refuses it and says what it
     tried, instead of passing on "The page title is Example Domain." after
     "error: page load failed: timeout" (the worker path already did this at
-    agent.py:25138; the front path did not)."""
+    the worker path's load_failed_gate in _worker_run; the front path did not)."""
     script = {"front": [
         {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
         {"content": "The page title is Example Domain."}], "worker": []}
@@ -185,9 +185,12 @@ def test_a_turn_whose_only_page_load_failed_does_not_report_a_title(tmp_path):
 def test_one_failed_load_then_a_good_one_still_answers(tmp_path):
     """The gate is about every load failing, not any load failing: a turn
     that failed once and then read the page answers normally."""
+    # two DIFFERENT urls on purpose: an identical second call is caught as a
+    # repeat (plan.py:39) and would leave by the forced-final exit, which is a
+    # different path. This one has to reach the normal return to test the gate.
     script = {"front": [
         {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
-        {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
+        {"tool_calls": [("browser_open", {"url": "https://example.org"})]},
         {"content": "The page title is Example Domain."}], "worker": []}
     app, srv = make_app(tmp_path, script)
     app.cfg.quiet_start = app.cfg.quiet_end = 0
@@ -216,10 +219,42 @@ def test_one_failed_load_then_a_good_one_still_answers(tmp_path):
     srv.stop()
 
 
+def test_the_forced_final_exit_does_not_report_a_title_either(tmp_path):
+    """The second door. A repeated identical failed call leaves by the
+    repeat break into _front_forced_final, which asks the model to answer
+    with no page-load check of its own, so the gate has to cover that exit
+    too or the same claim ships one step further along."""
+    script = {"front": [
+        {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
+        {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
+        {"content": "The page title is Example Domain."}], "worker": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
+    _record(app)
+
+    async def fake(name, args, out_dir="."):
+        return "error: page load failed: timeout"
+    app.browser_run = fake
+
+    async def go():
+        d = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "open example.com and tell me the title",
+                              "message_id": 7})
+            assert await _until(lambda: bool(app.replies))
+            await asyncio.sleep(0.3)
+        finally:
+            d.cancel()
+    run(asyncio.wait_for(go(), 60))
+    said = " ".join(t for t, _ in app.replies)
+    assert "Example Domain" not in said, f"the forced exit shipped it: {said}"
+    srv.stop()
+
+
 def test_a_worker_is_refused_the_browser_tool():
     """The other half of the same contract: page work belongs to the main
     run, so a worker that tries browser_open is refused by the tool gate
-    rather than running it (agent.py:26315 gives the refusal message)."""
+    rather than running it (the tool_allowed refusal in the worker branch of _front_tool)."""
     from solus import tools as TL
     worker = types.SimpleNamespace(offered={"delegate_task"}, enabled_toolsets=None)
     assert TL.tool_allowed("browser_open", worker) is False

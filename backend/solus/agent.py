@@ -22102,17 +22102,9 @@ class Solus:
                         continue
                     return ("I couldn't get that done on the page. "
                             "Say it again?")
-                if page_loads and (msg["content"] or "").strip() \
-                        and not any(ok for _u, ok, _w in page_loads):
-                    # EVERY page load this turn failed, so an answer about the
-                    # page is a claim with no receipt: say what was tried and
-                    # why it failed rather than report a title never read.
-                    # One failed load followed by a good one is not this case.
+                if page_loads and not any(ok for _u, ok, _w in page_loads):
                     self.trace("front_load_failed_gate", n=len(page_loads))
-                    return _finish_notice(
-                        _load_failure_text(page_loads[0][0],
-                                           page_loads[-1][2]))
-                return msg["content"]
+                return _front_page_gate(page_loads, msg["content"])
             msgs.append({"role": "assistant", "content": msg["content"],
                          "tool_calls": msg["tool_calls"]})
             repeated = False
@@ -22155,8 +22147,10 @@ class Solus:
             if repeated:
                 # stuck repeating: answer now from what the tools returned
                 self.trace("front_repeat_break")
-                return await self._front_forced_final(msgs)
-        return await self._front_forced_final(msgs)
+                return _front_page_gate(
+                    page_loads, await self._front_forced_final(msgs))
+        return _front_page_gate(
+            page_loads, await self._front_forced_final(msgs))
 
     async def _acquire_lease(self, wait: float) -> bool:
         """Take the browser lease, waiting up to `wait` seconds. Never
@@ -32248,6 +32242,20 @@ _FAIL_SAY = re.compile(
     r"were unable|unable to|failed to|that address (?:doesn'?t|does not)|"
     r"(?:the|that) (?:site|page|domain|address) (?:doesn'?t|does not|"
     r"isn'?t|is not|won'?t)|no such (?:site|page|domain))\b", re.I)
+
+
+def _front_page_gate(loads: list, content: str) -> str:
+    """The answer, unless every page load this turn failed.
+
+    A front turn that ran out of steps after a failed load used to leave by
+    _front_forced_final, which is a second door past the same check: an answer
+    about a page nobody loaded is a claim with no receipt whichever exit it
+    takes. One failed load and a later good one is not this case.
+    """
+    if loads and (content or "").strip() \
+            and not any(ok for _u, ok, _w in loads):
+        return _finish_notice(_load_failure_text(loads[0][0], loads[-1][2]))
+    return content
 
 
 def _load_failure_text(url: str, out: str) -> str:
