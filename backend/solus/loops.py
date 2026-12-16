@@ -60,6 +60,13 @@ LOOPS = {
         "label": "the card sweep",
         "does": "expires a card whose window has closed and closes it",
         "stale_s": 300, "period_s": 20, "wrapped": True},
+    # the process watch (solus/procs.py, row 71): a background command that
+    # ends or dies is a line he reads, not a row nobody looks at. Unregistered,
+    # it would be a feature that silently never runs - the phantom-hang class.
+    "processes": {
+        "label": "the process watch",
+        "does": "says when a background process ends or dies",
+        "stale_s": 120, "period_s": 10, "wrapped": True},
     "loop_heartbeat": {
         "label": "the loop pulse",
         "does": "proves the event loop is still scheduling",

@@ -5,7 +5,7 @@ Original implementation in `solus/telegram.py` + `solus/agent.py` (no code copie
 
 Done:
 - Inline-keyboard approvals: worker approval cards get ✅/❌ buttons (`ap:<tid>` / `ap:<tid>:always` / `deny:<tid>`); "always" writes a standing rule and confirms by editing the card ("never asking again").
-- Bot command menu via `setMyCommands` at startup (`/model`, `/stop`, `/tasks`, `/new`, /memory etc.).
+- Bot command menu via `setMyCommands` at startup (`/model`, `/stop`, `/ps` (background processes and how they ended), `/tasks`, `/new`, /memory etc.).
 - Instant 👀 reaction on inbound messages; typing keepalive loop during work (fire-and-forget like Hermes).
 - Album (media group) debounce 1.5s so a multi-photo message is handled once with all photos.
 - Burst-text merging 1.2s: rapid consecutive texts are merged into one turn instead of spawning multiple.
