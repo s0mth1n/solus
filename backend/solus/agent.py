@@ -16860,6 +16860,31 @@ class Solus:
                 self._toolsets_rt_clear(task_id)
                 self._reduced_set(task_id, False)
 
+    async def _stop_after_denials(self, task_id: int) -> None:
+        """Three refusals in a row end the task, and he is told.
+
+        A cancelled row is outside the silence sweep (that speaks for
+        interrupted, failed and done rows), so without this line a task he
+        kept refusing stopped and said nothing at all (main 12-16)."""
+        try:
+            self.store.task_finish(task_id, "cancelled",
+                                   "stopped after three denied commands", [])
+        except Exception:  # noqa: BLE001 - the stop stands either way
+            pass
+        line = ("I stopped that task after three refusals in a row, so "
+                "nothing else is running. Say retry if you want me to try "
+                "it again.")
+        try:
+            origin = self._origin(task_id)
+            await self._say(line, reply_to=origin)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            self.store.task_mark_delivered(task_id, [])
+            self.trace("denials_stopped_spoke", id=task_id)
+        except Exception as e:  # noqa: BLE001
+            self.trace("denials_stopped_silent", id=task_id,
+                       err=type(e).__name__)
+        raise asyncio.CancelledError()
+
     async def _speak_for_stopped_worker(self, task_id: int, title: str,
                                         why: str = "") -> bool:
         """The worker is gone and never put a result: the owner still gets
@@ -19350,10 +19375,7 @@ class Solus:
                     n = self._denials[task_id] = self._denials.get(
                         task_id, 0) + 1
                     if n >= 3:
-                        self.store.task_finish(
-                            task_id, "cancelled",
-                            "stopped after three denied commands", [])
-                        raise asyncio.CancelledError()
+                        await self._stop_after_denials(task_id)
                     return ("denied: the owner did not approve this call."
                             + self._deny_why(task_id))
                 self._denials[task_id] = 0
@@ -19530,10 +19552,7 @@ class Solus:
                         task_id, 0) + 1
                     if n >= 3:
                         # M: three refusals in a row end the worker
-                        self.store.task_finish(
-                            task_id, "cancelled",
-                            "stopped after three denied commands", [])
-                        raise asyncio.CancelledError()
+                        await self._stop_after_denials(task_id)
                     return ("denied: the owner did not approve this "
                             "command." + self._deny_why(task_id))
                 self._denials[task_id] = 0
@@ -19578,10 +19597,7 @@ class Solus:
                     n = self._denials[task_id] = self._denials.get(
                         task_id, 0) + 1
                     if n >= 3:
-                        self.store.task_finish(
-                            task_id, "cancelled",
-                            "stopped after three denied commands", [])
-                        raise asyncio.CancelledError()
+                        await self._stop_after_denials(task_id)
                     return ("denied: the owner did not approve this code."
                             + self._deny_why(task_id))
                 self._denials[task_id] = 0
