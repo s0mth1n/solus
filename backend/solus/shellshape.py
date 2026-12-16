@@ -196,3 +196,20 @@ def mask_heredoc_bodies(cmd: str) -> str:
 def project(cmd: str) -> str:
     """What the shell will actually see, as far as we can tell it."""
     return mask_heredoc_bodies(decode_ansi_c(cmd))
+
+def _is_shell_comment_start(command: str, index: int) -> bool:
+    """Whether the ``#`` at *index* starts a comment: it must begin a word. An escaped separator
+    (``echo \\ #``) is part of the previous word, so its ``#`` is literal and what follows runs.
+
+    Added with the shellheredoc port: shellheredoc asks this of a line it is
+    about to mask, and it belongs next to the lexer that already decides it.
+    """
+    if command[index] != "#" or index == 0:
+        return command[index] == "#"
+    prev = command[index - 1]
+    if not (prev.isspace() or prev in ";&|()<>"):
+        return False
+    j = index - 2
+    while j >= 0 and command[j] == "\\":
+        j -= 1
+    return (index - 2 - j) % 2 == 0
