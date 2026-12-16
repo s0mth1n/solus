@@ -63,7 +63,7 @@ Two gaps the day-fact pass turned up that no matrix row covers. They are hand-ad
 
 | # | Row | W | Lane | Size | +points | What is missing | Files | How it is proved |
 |---|---|---|---|---|---|---|---|---|
-| D1 | A clock time with no weekday is not stored | 2 | C | S | +0.00 | `solus/agent.py::_day_fact_time_only` | `solus/agent.py`, `solus/store.py` | "the flight from pune is at 6pm" (no weekday) stores "the flight from pune is at 6pm"; today it stores nothing and the model answers; a chat test |
+| ~~D1 A clock time with no weekday is not stored~~ **closed 12-16, measured** | 2 | C | S | +0.00 | **not a gap**: "the flight from pune is at 6pm" is stored confirmed as "the flight from pune is at 6pm" | `solus/agent.py::_day_fact` | the claim was that it stores nothing; it stores the row, and `tests/test_documented_day_claims.py::test_every_sentence_in_the_doc_behaves_as_the_doc_says` runs that sentence against the path every time |
 | D2 | A correction with no cue is not caught when it names more | 1 | C | S | +0.00 | `solus/agent.py::_CORRECTION_CUE` | `solus/agent.py` | "dinner with sam and priya is on saturday, not friday" retires the friday row; today both rows stay live because the trailing negation is not a cue; a chat test |
 
 | D3 | A named branch is not checked against main | 2 | D+C | S | +0.00 | `backend/scripts/score_audit.py::named_branch_landed` | `backend/scripts/score_audit.py` | a row whose branch has already landed on main leaves the merge queue; today the list sends a lane to read a branch whose work is on main (recall fusion, 12-16: `origin/fix/recall-content-magnitude` named, its relevance/recency/trust fusion already in `_rank_recall`); a script test with two branches, one landed and one not |
