@@ -1119,8 +1119,12 @@ class Telegram:
         item["attempts"] = int(item.get("attempts") or 0) + 1
         if kind == "flood":
             # the platform already decided how long to wait; a second
-            # backoff on top of it guesses against a number it just gave us
-            delay = max(float(wait), 1.0) + FLOOD_SLACK
+            # backoff on top of it guesses against a number it just gave us.
+            # The wait is capped because our stale deadline is an hour: an
+            # uncapped "retry after 3600" parks the retry past the deadline
+            # and the message is pruned before it is ever retried once
+            # (12-16, Hermes' flood_retry_delay).
+            delay = min(max(float(wait), 0.0), FLOOD_CAP) + FLOOD_SLACK
         elif kind == "reconnect":
             delay = 0.0          # only the adapter can fix it, not a timer
         else:
@@ -1675,7 +1679,8 @@ OUTBOX_STALE = 3600     # seconds after which a queued message is not sent at al
 OUTBOX_NOTICE_AGE = 24 * 3600   # a notice is kept this long, then dropped
 OUTBOX_RETRY_MAX = 600          # the longest gap between attempts
 OUTBOX_ABANDON = 7 * 24 * 3600  # a stale row is abandoned only after this
-FLOOD_SLACK = 5.0               # land just after the platform's own deadline
+FLOOD_SLACK = 2.0               # land just after the platform's own deadline
+FLOOD_CAP = 15 * 60.0           # the longest a flood wait may park a retry
 FLOOD_WAIT = _re.compile(
     r"(?:retry|flood)[ _-]*(?:after|in|wait)[ :]*([0-9]+(?:\.[0-9]+)?)",
     _re.I)
