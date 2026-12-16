@@ -8,12 +8,21 @@ Type=simple
 User=solus
 WorkingDirectory=/opt/solus/backend
 EnvironmentFile=/etc/solus/solus.env
+# python buffers stdout when it is not a tty: journald would show nothing
+# until the buffer flushed, which on a quiet bot is minutes
+Environment=PYTHONUNBUFFERED=1
+# the preflight systemd runs before every start: config parses, the token and
+# at least one provider key are set, the data dir is writable, the allowlist
+# is not empty. A broken config stops here instead of crash-looping.
 ExecStartPre=/opt/solus/venv/bin/python -m solus --check /etc/solus/config.yaml
 ExecStart=/opt/solus/venv/bin/python -m solus /etc/solus/config.yaml
 Restart=always
 RestartSec=5
+# a shutdown parks running tasks and aborts the long poll; give it room
+TimeoutStopSec=30
 # Nano host (one core / 512 MB): keep the agent from taking the whole
-# box; the 1 GB swapfile in DEPLOY-VPS.md absorbs the spikes
+# box; the 1 GB swapfile in DEPLOY-VPS.md (created by install.sh on a small
+# host) absorbs the spikes
 MemoryMax=350M
 TasksMax=256
 # hardening that does not get in the way of the bwrap shell

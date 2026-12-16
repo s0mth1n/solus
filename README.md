@@ -1,10 +1,16 @@
 # solus
 
 Solus: a personal agent. Pure chat: Telegram is the only interface.
-Runs always-on on a headless Linux VPS (1 core / 2 GB design envelope);
-run steps are in docs/DEPLOY-VPS.md. Free model providers only (NVIDIA NIM,
-OpenRouter free tiers), zero cost, everything configurable in
-config.yaml.
+Runs always-on on a headless Linux VPS (1 core / 2 GB design envelope).
+Deploy is one command: `deploy/install.sh`, documented in **DEPLOY.md**.
+Free model providers only (NVIDIA NIM, OpenRouter free tiers), zero cost,
+everything configurable in config.yaml.
+
+Health, preflight and the first-run smoke test ship with it:
+
+    solus-ctl health    # up? which providers have keys? is Telegram live?
+    solus-ctl check     # the preflight systemd runs before every start
+    solus-ctl smoke     # fake token, mocked model: message in, reply out
 
 ## Layout
 

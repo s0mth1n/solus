@@ -48,6 +48,14 @@ def check(cfg_path: str) -> int:
         problems.append(f"missing env {cfg.telegram_token_env} (Telegram token)")
     if not cfg.telegram_on:
         problems.append("telegram is off: set telegram.enabled or SOLUS_TG_ENABLED=1")
+    if cfg.telegram_on and not cfg.allowed_users \
+            and cfg.telegram_unknown_senders == "silent":
+        # a deploy answers one person: with no id and strangers ignored,
+        # the bot is running and unreachable, which is the worst state to
+        # discover later
+        problems.append("telegram.allowed_users is empty and unknown senders "
+                        "are ignored: set your numeric Telegram user id "
+                        "(SOLUS_TG_ALLOWED_USERS=123456789)")
     if not cfg.any_usable():
         problems.append("no provider has its key in the environment")
     try:
@@ -126,12 +134,18 @@ async def amain() -> None:
     # one process per data dir: a second solus against the same db corrupts
     # state and double-answers messages (seen during a deploy restart)
     lock_fd = acquire_lock(cfg.data_dir)  # noqa: F841 (held for life)
+    try:                       # health reads it; the lock is the real proof
+        with open(os.path.join(cfg.data_dir, "solus.pid"), "w") as f:
+            f.write(str(os.getpid()))
+    except OSError:
+        pass
 
     store = Store(cfg.data_dir)
     llm = LLM(cfg)
     if cfg.telegram_enabled:
         tg = Telegram(cfg.telegram_token, cfg.allowed_users, store,
-                      pairing=Pairing(os.path.join(cfg.data_dir, "telegram_pairing.json")))
+                      pairing=Pairing(os.path.join(cfg.data_dir, "telegram_pairing.json")),
+                      unknown=cfg.telegram_unknown_senders)
     else:
         from .telegram import NullTG
         tg = NullTG()
@@ -169,4 +183,14 @@ if __name__ == "__main__":
     if "--check" in sys.argv:
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(check(_a[0] if _a else "config.yaml"))
+    if "--health" in sys.argv:
+        # is it up, which providers are configured, is Telegram live
+        from . import health as health_mod
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(health_mod.main(_a[0] if _a else "config.yaml",
+                                 as_json="--json" in sys.argv))
+    if "--smoke" in sys.argv:
+        # the deploy path end to end with a fake token and a mocked model
+        from . import smoke as smoke_mod
+        sys.exit(smoke_mod.main())
     asyncio.run(amain())

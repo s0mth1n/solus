@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# One command from a fresh Linux VPS to a running Solus.
+#
+#   sudo SOLUS_GIT_TOKEN=<pat> SOLUS_TG_TOKEN=<token> SOLUS_TG_USER_ID=<id> \
+#        bash deploy/install.sh
+#
+# It installs the host packages, creates the solus system user, puts the code
+# in /opt/solus, builds the venv, writes /etc/solus/config.yaml and
+# /etc/solus/solus.env, installs and starts the systemd unit, then runs the
+# preflight and the health check. Re-running it is the update path: the code
+# is refreshed, the venv topped up, config and keys left as they are, and the
+# service restarted only if the preflight passes.
+#
+# Everything it needs comes from these environment variables (all optional,
+# the ones without a value are reported as the next thing to do):
+#   SOLUS_GIT_TOKEN    GitHub PAT, for cloning the private repo and updating
+#   SOLUS_TG_TOKEN     the BotFather bot token
+#   SOLUS_TG_USER_ID   the owner's numeric Telegram user id (the allowlist)
+#   SOLUS_BRANCH       branch to deploy (default main)
+#   OPENROUTER_API_KEY / NVIDIA_API_KEY / NVIDIA_API_KEY_2 / GROQ_API_KEY /
+#   ZAI_API_KEY        model provider keys, written to the env file
+#   SOLUS_DRY_RUN=1    print the steps, change nothing (used by the tests)
+#
+# Paths are fixed and the systemd unit in deploy/solus.service assumes them:
+#   /opt/solus  code + venv      /etc/solus  config.yaml + solus.env
+#   /var/lib/solus  the data dir (the agent's memory, database, backups)
+set -euo pipefail
+
+PREFIX="${SOLUS_PREFIX:-/opt/solus}"
+ETC="${SOLUS_ETC:-/etc/solus}"
+DATA="${SOLUS_DATA:-/var/lib/solus}"
+USER_NAME="${SOLUS_USER:-solus}"
+# the branch deployed defaults to the one this script is running from, so
+# running it out of a checkout installs that checkout's branch, not main
+BRANCH="${SOLUS_BRANCH:-}"
+REPO="${SOLUS_REPO:-https://github.com/s0mth1n/solus.git}"
+DRY="${SOLUS_DRY_RUN:-0}"
+
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "$BRANCH" ]; then
+  BRANCH=$(git -C "$SRC_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  BRANCH="${BRANCH:-main}"
+fi
+
+say()  { printf '\n== %s\n' "$*"; }
+step() { printf '[%s] %s\n' "$1" "$2"; }
+run()  {
+  if [ "$DRY" = "1" ]; then printf '  would run: %s\n' "$*"; return 0; fi
+  "$@"
+}
+
+die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------- 0. checks
+# a dry run changes nothing, so it needs no root
+[ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] \
+  || die "run as root: sudo SOLUS_GIT_TOKEN=... bash $0"
+
+say "Solus install: $REPO ($BRANCH) -> $PREFIX"
+printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
+
+# ------------------------------------------------------------ 1. host packages
+step 1/9 "host packages"
+if command -v apt-get >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  run apt-get update -qq
+  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap ca-certificates
+elif command -v dnf >/dev/null 2>&1; then
+  run dnf install -y -q python3 python3-pip git bubblewrap ca-certificates
+elif command -v apk >/dev/null 2>&1; then
+  run apk add --no-cache python3 py3-pip git bubblewrap ca-certificates
+else
+  die "no apt-get, dnf or apk: install python3, python3-venv, git and bubblewrap, then re-run"
+fi
+
+# ------------------------------------------------------------- 2. swap, if small
+step 2/9 "swap for a small host"
+mem_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
+if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e /swapfile ]; then
+  step 2/9 "1 GB swapfile (${mem_mb} MB RAM, no swap yet)"
+  run fallocate -l 1G /swapfile
+  run chmod 600 /swapfile
+  run mkswap /swapfile
+  run swapon /swapfile
+  if [ "$DRY" != "1" ] && ! grep -q '^/swapfile ' /etc/fstab; then
+    printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
+  fi
+else
+  printf '  %s MB RAM, swap %s: nothing to do\n' "${mem_mb:-?}" \
+    "$([ -e /swapfile ] && echo present || echo absent)"
+fi
+
+# --------------------------------------------------------------- 3. the user
+step 3/9 "system user $USER_NAME"
+if id -u "$USER_NAME" >/dev/null 2>&1; then
+  printf '  exists\n'
+else
+  nologin=$(command -v nologin || echo /bin/false)
+  run useradd --system --create-home --home-dir "$DATA" --shell "$nologin" "$USER_NAME"
+fi
+run install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$DATA"
+run install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$DATA/data"
+
+# --------------------------------------------------------------- 4. the code
+step 4/9 "code in $PREFIX"
+if [ "$DRY" != "1" ]; then
+  ASKPASS=""
+  if [ -n "${SOLUS_GIT_TOKEN:-}" ]; then
+    # the token goes in a 0600 helper, never in argv: `ps` is world-readable
+    ASKPASS=$(mktemp)
+    chmod 700 "$ASKPASS"
+    printf '#!/bin/sh\ncase "$1" in *sername*) echo x-access-token ;; *) echo "%s" ;; esac\n' \
+      "$SOLUS_GIT_TOKEN" > "$ASKPASS"
+    export GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0
+  fi
+  cleanup() { [ -n "${ASKPASS:-}" ] && rm -f "$ASKPASS"; }
+  trap cleanup EXIT
+
+  if [ -d "$PREFIX/.git" ]; then
+    printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
+    git -C "$PREFIX" fetch --quiet origin "$BRANCH"
+    git -C "$PREFIX" checkout --quiet -f -B "$BRANCH" "origin/$BRANCH"
+    git -C "$PREFIX" reset --hard --quiet "origin/$BRANCH"
+  else
+    printf '  cloning %s (%s)\n' "$REPO" "$BRANCH"
+    rm -rf "$PREFIX"
+    git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
+  fi
+  cleanup
+  trap - EXIT
+else
+  printf '  would fetch %s (%s) into %s\n' "$REPO" "$BRANCH" "$PREFIX"
+fi
+
+# --------------------------------------------------------------- 5. the venv
+step 5/9 "python venv + dependencies"
+if [ ! -x "$PREFIX/venv/bin/python" ]; then
+  run python3 -m venv "$PREFIX/venv"
+fi
+run "$PREFIX/venv/bin/pip" install --quiet --upgrade pip
+run "$PREFIX/venv/bin/pip" install --quiet -r "$PREFIX/backend/requirements.txt"
+
+# ------------------------------------------------------------- 6. config file
+step 6/9 "config $ETC/config.yaml"
+run install -d -m 0755 "$ETC"
+if [ -f "$ETC/config.yaml" ]; then
+  printf '  exists: left as it is (edit it and restart solus)\n'
+elif [ "$DRY" = "1" ]; then
+  printf '  would write it from config.example.yaml with the deploy overrides\n'
+else
+  cp "$PREFIX/backend/config.example.yaml" "$ETC/config.yaml"
+  # targeted line edits keep the example's comments readable
+  sed -i \
+    -e 's|^deployment: .*|deployment: "the owner'"'"'s VPS (systemd)"|' \
+    -e '/^telegram:/,/^[a-z]/{s|^  enabled: .*|  enabled: true|}' \
+    -e '/^telegram:/,/^[a-z]/{s|^  allowed_users: .*|  allowed_users: []|}' \
+    -e '/^paths:/,/^[a-z]/{s|^  data: .*|  data: '"$DATA"'/data|}' \
+    -e '/^limits:/,/^[a-z]/{s|^  workers: .*|  workers: 2|}' \
+    -e '/^services:/,/^[a-z]/{s|^  app_api: .*|  app_api: false|}' \
+    "$ETC/config.yaml"
+  # the allowlist is the one line that must not be guessed: set it here
+  if [ -n "${SOLUS_TG_USER_ID:-}" ]; then
+    sed -i -E "s|^  allowed_users: .*|  allowed_users: [${SOLUS_TG_USER_ID}]|" \
+      "$ETC/config.yaml"
+  fi
+  # the edits above are the deploy: prove they landed before starting anything
+  "$PREFIX/venv/bin/python" - "$ETC/config.yaml" "$DATA" <<'PY' || die "config rewrite failed"
+import sys, yaml
+path, data = sys.argv[1], sys.argv[2]
+doc = yaml.safe_load(open(path))
+tg = doc.get("telegram") or {}
+want = {"telegram.enabled": tg.get("enabled") is True,
+        "paths.data": (doc.get("paths") or {}).get("data") == data + "/data",
+        "services.app_api": (doc.get("services") or {}).get("app_api") is False}
+bad = [k for k, ok in want.items() if not ok]
+if bad:
+    print("not applied: " + ", ".join(bad))
+    sys.exit(1)
+print("  overrides applied: telegram on, data %s/data, app api off" % data)
+PY
+  chown root:"$USER_NAME" "$ETC/config.yaml"
+  chmod 0640 "$ETC/config.yaml"
+fi
+
+# ----------------------------------------------------------- 7. the env file
+step 7/9 "keys in $ETC/solus.env"
+envfile="$ETC/solus.env"
+if [ "$DRY" = "1" ]; then
+  printf '  would write %s (0600, owner %s) with the keys from the environment\n' "$envfile" "$USER_NAME"
+else
+  touch "$envfile"; chmod 600 "$envfile"; chown "$USER_NAME" "$envfile"
+  set_kv() {   # set_kv NAME VALUE - replace the line or append it; no echo
+    local name="$1" value="$2"
+    [ -z "$value" ] && return 0
+    if grep -q "^$name=" "$envfile"; then
+      python3 - "$envfile" "$name" "$value" <<'PY'
+import sys
+path, name, value = sys.argv[1:4]
+lines = open(path).read().splitlines()
+lines = [f"{name}={value}" if l.startswith(name + "=") else l for l in lines]
+open(path, "w").write("\n".join(lines) + "\n")
+PY
+    else
+      printf '%s=%s\n' "$name" "$value" >> "$envfile"
+    fi
+  }
+  set_kv SOLUS_TG_TOKEN "${SOLUS_TG_TOKEN:-}"
+  set_kv SOLUS_TG_ENABLED 1
+  set_kv SOLUS_TG_ALLOWED_USERS "${SOLUS_TG_USER_ID:-}"
+  for k in OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY ZAI_API_KEY; do
+    set_kv "$k" "${!k:-}"
+  done
+  if "$PREFIX/venv/bin/python" -c 'from solus import shellrun; raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>/dev/null; then
+    set_kv SOLUS_REQUIRE_SANDBOX 1
+  fi
+  if ! grep -q '^SOLUS_TG_TOKEN=.\+' "$envfile"; then
+    printf '  no bot token yet: SOLUS_TG_TOKEN is empty, so the preflight will stop here.\n'
+    printf '  Create a bot with @BotFather, then run:\n'
+    printf '    sudo SOLUS_TG_TOKEN=<token> SOLUS_TG_USER_ID=<your numeric id> bash %s\n' "$0"
+  fi
+  if ! grep -q '^SOLUS_TG_ALLOWED_USERS=.\+' "$envfile"; then
+    printf '  no allowlist yet: SOLUS_TG_ALLOWED_USERS is empty (unknown senders are ignored).\n'
+  fi
+fi
+
+# -------------------------------------------------------------- 8. the unit
+step 8/9 "systemd unit + operator command"
+run install -m 0644 "$PREFIX/deploy/solus.service" /etc/systemd/system/solus.service
+if [ "$DRY" != "1" ]; then
+  cat > /usr/local/bin/solus-ctl <<'SH'
+#!/bin/sh
+# Solus operator commands: solus-ctl health | check | smoke | logs | restart
+set -e
+cfg=/etc/solus/config.yaml
+as_solus() {
+  set -a; . /etc/solus/solus.env; set +a
+  if command -v runuser >/dev/null 2>&1; then
+    exec runuser -u solus -- /opt/solus/venv/bin/python -m solus "$@" "$cfg"
+  fi
+  exec sudo -u solus /opt/solus/venv/bin/python -m solus "$@" "$cfg"
+}
+case "${1:-health}" in
+  health)  shift 0; as_solus --health ;;
+  check)   shift 0; as_solus --check ;;
+  smoke)   shift 0; as_solus --smoke ;;
+  logs)    exec journalctl -u solus -f --no-pager ;;
+  restart|start|stop|status) exec systemctl "$1" solus ;;
+  *) echo "usage: solus-ctl health|check|smoke|logs|restart|status" >&2; exit 2 ;;
+esac
+SH
+  chmod 0755 /usr/local/bin/solus-ctl
+fi
+run systemctl daemon-reload
+run systemctl enable solus
+
+# ------------------------------------------------- 9. preflight, start, health
+step 9/9 "preflight, start, health"
+if [ "$DRY" = "1" ]; then
+  printf '  would run --check, then systemctl restart solus, then --health\n'
+  printf '\ninstall: dry run finished, nothing changed\n'
+  exit 0
+fi
+
+# the preflight runs exactly as the unit will: same user, same env file
+set -a; . "$envfile"; set +a
+if ! runuser -u "$USER_NAME" -- "$PREFIX/venv/bin/python" -m solus \
+      --check "$ETC/config.yaml"; then
+  printf '\ninstall: the preflight failed (above). Nothing was started.\n'
+  printf 'Fix %s or %s, then re-run this script.\n' "$ETC/config.yaml" "$envfile"
+  exit 1
+fi
+
+systemctl restart solus
+printf '  started; waiting for the long poll\n'
+up=0
+for _ in $(seq 1 60); do
+  if journalctl -u solus --no-pager -n 200 2>/dev/null | grep -q 'solus up'; then
+    up=1; break
+  fi
+  if ! systemctl is-active --quiet solus; then break; fi
+  sleep 1
+done
+if [ "$up" != "1" ]; then
+  printf '\ninstall: the service did not reach "solus up". Last lines:\n\n'
+  journalctl -u solus --no-pager -n 40 || true
+  exit 1
+fi
+
+printf '\n== Solus is running\n'
+"$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
+cat <<EOF
+
+Next:
+  logs     solus-ctl logs
+  health   solus-ctl health
+  smoke    solus-ctl smoke        (fake token, mocked model: proves the path)
+  restart  solus-ctl restart
+  update   sudo SOLUS_GIT_TOKEN=<pat> bash $PREFIX/deploy/install.sh
+
+Message the bot on Telegram from the allowed account to use it.
+EOF
