@@ -354,6 +354,58 @@ WORKER_TOOLS = [
         "he then wants it run, offer it and use the shell tool, which cards "
         "it as usual.",
         {"command": {"type": "string"}}, ["command"]),
+    _fn("export_patch",
+        "Turn a change into a patch file he can apply himself, without "
+        "touching his repo. Give every file with the exact text to replace "
+        "(old) and what should replace it (new), the same way edit_code_set "
+        "works. You get back the files, the number of changed lines, the "
+        "exact git apply command and where the patch is. The patch is proven "
+        "first: it is applied to a clean copy of those files and the result "
+        "compared with the planned change, so a patch that would not apply is "
+        "never handed over. It refuses a patch carrying a secret, an absolute "
+        "path or a temp path, and it writes nothing into the repo - no "
+        "staging, no commit.",
+        {"edits": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"path": {"type": "string"},
+                           "old": {"type": "string"},
+                           "new": {"type": "string"}},
+            "required": ["path", "old", "new"]}},
+         "name": {"type": "string"}},
+        ["edits"]),
+    _fn("edit_code_set",
+        "Change several files as one change. Give every file and the exact "
+        "text to replace in it (old) and what should replace it (new); the "
+        "whole set is checked first and shown on ONE card as a combined diff "
+        "with a section per file, headed by how many files and how many lines "
+        "change. Every file uses the same exact-match rule as edit_code: if "
+        "any region is missing or ambiguous nothing is written. The set is "
+        "applied all-or-none - a syntax failure in any file puts every file "
+        "back - and the test command runs once at the end for the whole set. "
+        "At most 12 files; a bigger set is refused with the number. It never "
+        "commits, stages or pushes.",
+        {"edits": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"path": {"type": "string"},
+                           "old": {"type": "string"},
+                           "new": {"type": "string"}},
+            "required": ["path", "old", "new"]}},
+         "test": {"type": "string"}},
+        ["edits"]),
+    _fn("edit_code",
+        "Change part of an existing code file, safely, one file at a time. "
+        "Give the exact text you expect to find (old) and what should replace "
+        "it (new): the change is refused if that text is not in the file or "
+        "is there more than once, so nothing is ever overwritten blind. He "
+        "sees the diff on a card before it is written. After writing, the "
+        "file is syntax-checked and put back if it no longer parses, and a "
+        "test command (yours, or the nearest project's) runs and is reported. "
+        "It never commits, stages or pushes: that is his call. A request that "
+        "touches several files is refused - do them one at a time, one card "
+        "each.",
+        {"path": {"type": "string"}, "old": {"type": "string"},
+         "new": {"type": "string"}, "test": {"type": "string"}},
+        ["path", "old", "new"]),
     _fn("command_history",
         "What commands have been run for him lately, in his words, with what "
         "each did and whether it ran - including the ones he refused or that "
@@ -1927,6 +1979,131 @@ def _script_path(ctx, raw: str) -> str:
 
 def _script_note_key(path: str) -> str:
     return "script_note:" + os.path.abspath(str(path or ""))
+
+
+async def _export_patch(args, ctx, app):
+    """A change as a patch file, proven to apply, with nothing written to the
+    repo."""
+    from . import patchfile as _pf
+    from . import repo as _repo
+    root = _bg_data_dir(ctx)
+    raw = args.get("edits") or []
+    if not isinstance(raw, list) or not raw:
+        return "error: give me at least one {path, old, new} to put in the patch"
+    edits = []
+    for e in raw:
+        if not isinstance(e, dict):
+            return "error: each edit is {path, old, new}"
+        path = str(e.get("path") or "").strip()
+        if not path:
+            return "error: one of the edits has no path"
+        if not os.path.isabs(path):
+            path = os.path.join(root, path)
+        edits.append({"path": path, "old": str(e.get("old") or ""),
+                      "new": str(e.get("new") or "")})
+    name = str(args.get("name") or "").strip()
+    if not name:
+        name = "solus-%s.patch" % time.strftime("%Y%m%d-%H%M%S")
+    if not name.endswith(".patch"):
+        name += ".patch"
+    name = os.path.basename(name)          # never a path of his choosing
+    out_dir = ctx.data_path("out/patches")
+    project = _repo.find_root(edits[0]["path"])
+    try:
+        got = _pf.export(edits, project, os.path.join(out_dir, name))
+    except _pf.PatchError as e:
+        return "error: " + str(e)
+    if hasattr(app, "trace"):
+        app.trace("patch_exported", files=len(got["files"]),
+                  changed=got["changed_lines"])
+    return _pf.render(got, project)
+
+
+async def _edit_code_set(args, ctx, app):
+    """Several files as one change: one plan, one card, all-or-none."""
+    from . import editset as _es
+    root = _bg_data_dir(ctx)
+    raw = args.get("edits") or []
+    if not isinstance(raw, list):
+        return "error: edits has to be a list of {path, old, new} objects"
+    edits = []
+    for e in raw:
+        if not isinstance(e, dict):
+            return "error: each edit is {path, old, new}"
+        path = str(e.get("path") or "").strip()
+        if not path:
+            return "error: one of the edits has no path"
+        if not os.path.isabs(path):
+            path = os.path.join(root, path)
+        edits.append({"path": path, "old": str(e.get("old") or ""),
+                      "new": str(e.get("new") or "")})
+    try:
+        got = _es.plan(edits, root)
+    except _es.SetError as e:
+        return "error: " + str(e)
+    if app is not None and hasattr(app, "_ask_request"):
+        from .agent import ApprovalTooLong
+        card = "Change these files?\n" + _es.render(got)
+        try:
+            granted = await app._ask_request(card)
+        except ApprovalTooLong:
+            return ("error: that set is too long to approve in one message, "
+                    "so nothing was written. Split it into smaller sets.")
+        if not granted:
+            return ("denied: he did not approve this set. Nothing was "
+                    "written.")
+    said = _es.edit_set(edits, str(args.get("test") or ""), root)
+    if hasattr(app, "trace"):
+        app.trace("code_edited_set", files=len(got["files"]),
+                  changed=got["changed_lines"], applied=said["applied"],
+                  reverted=said["reverted"])
+    return _es.render_result(said)
+
+
+async def _edit_code(args, ctx, app):
+    """One file, one change, shown first and checked after.
+
+    The card carries the diff, so what he approves is what gets written. The
+    path is resolved inside his folder and nowhere else.
+    """
+    from . import codepatch as _cp
+    for other in ("paths", "files", "path_list", "targets"):
+        if args.get(other):
+            return ("error: one file at a time. Give me a single path: a "
+                    "change across several files goes one at a time, with a "
+                    "card for each, so you can see each one.")
+    raw = str(args.get("path") or "").strip()
+    if not raw:
+        return "error: which file? Give me one path."
+    if ("," in raw or " " in raw) and not os.path.exists(
+            os.path.join(_bg_data_dir(ctx), raw)):
+        return ("error: that looks like more than one file. One file at a "
+                "time, one card each.")
+    path = raw if os.path.isabs(raw) else os.path.join(_bg_data_dir(ctx), raw)
+    old = str(args.get("old") or "")
+    new = str(args.get("new") or "")
+    try:
+        got = _cp.plan(path, old, new)
+    except _cp.EditError as e:
+        return "error: " + str(e)
+    if app is not None and hasattr(app, "_ask_request"):
+        from .agent import ApprovalTooLong
+        card = "Change %s?\n%s" % (os.path.basename(path), got["diff"])
+        try:
+            granted = await app._ask_request(card)
+        except ApprovalTooLong:
+            return ("error: that diff is too long to approve in one message, "
+                    "so nothing was written")
+        if not granted:
+            return ("denied: he did not approve this change. Nothing was "
+                    "written.")
+    said = _cp.edit(path, old, new, str(args.get("test") or ""))
+    if hasattr(app, "trace"):
+        app.trace("code_edited", path=os.path.basename(path),
+                  applied=said["applied"], reverted=said["reverted"],
+                  tests_ran=bool((said.get("tests") or {}).get("ran")),
+                  tests_ok=bool((said.get("tests") or {}).get("ok")))
+    return _cp.render(said)
 
 
 async def _command_history(args, ctx, app):
@@ -7654,6 +7831,9 @@ _IMPLS = {
     "stop_command": _stop_command,
     "verify_code": _verify_code,
     "explain_command": _explain_command,
+    "edit_code": _edit_code,
+    "edit_code_set": _edit_code_set,
+    "export_patch": _export_patch,
     "command_history": _command_history,
     "repeat_command": _repeat_command,
     "read_file": _read_file,
