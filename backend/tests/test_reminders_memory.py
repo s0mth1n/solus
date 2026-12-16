@@ -113,8 +113,19 @@ def test_recall_ranks_and_survives_punctuation(tmp_path):
     st.remember("fact", "Owner's dentist is Dr. Rao in Pune")
     st.remember("fact", "Owner likes filter coffee")
     st.remember("preference", "No basic economy flights, aisle seat")
-    assert st.recall("who is my dentist?")[0].startswith("Owner's dentist")
-    assert st.recall('coffee: "filter" (strong)', dated=False) == ["Owner likes filter coffee"]
+    # the dentist fact is ranked first, and it may arrive joined to the
+    # other fact about him ("Owner: ...; likes filter coffee",
+    # solus/recall-combine), so the assertion is about the fact, not the
+    # prefix
+    assert "Owner's dentist is Dr. Rao" in st.recall("who is my dentist?")[0]
+    # since solus/recall-source a line says where it came from, and since
+    # solus/recall-combine two facts about one person arrive joined; this
+    # row was written straight into the store, so it has no source to name
+    got = st.recall('coffee: "filter" (strong)', dated=False)
+    assert len(got) == 1 and "likes filter coffee" in got[0], got
+    # a joined line now ends by saying how many facts it holds
+    # (solus/recall-merge-count), so the note is pinned where it sits
+    assert "(I am not sure where I got it)" in got[0], got
     assert st.recall("a b") == []
     assert st.recall("zebra") == []
 

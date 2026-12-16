@@ -3245,7 +3245,8 @@ class Store:
                 + " or ".join(bits) + "?")
 
     def recall(self, query: str, limit: int | None = None, now: float | None = None,
-               dated: bool = True, explain: dict | None = None) -> list:
+               dated: bool = True, explain: dict | None = None,
+               merge: bool = True) -> list:
         """Facts for a prompt: FTS matches, plus (for a question about a
         time like "last week") facts stored in that window, newest first.
         Superseded facts never come back. Each line carries its date."""
@@ -3416,7 +3417,7 @@ class Store:
                     + [r for r in rows if _recall_id(r) not in _wins])
         _replaced_on = {_recall_id(w): _recall_ts(l)
                         for w, l, _why in _conf.values()}
-        rows = self._link_people(rows, _via)
+        rows = self._link_people(rows, _via) if merge else rows
         # the rows carry no source column: one lookup gives each of them the
         # provenance the answer says out loud
         _src = self._sources([_recall_id(r) for r in rows])
@@ -3468,6 +3469,14 @@ class Store:
                       + (" he has, from " + time.strftime(
                           "%Y-%m-%d", time.localtime(_when))
                          if _when else "") + ")")
+            _folded = r.get("folded") if hasattr(r, "get") else None
+            if _folded and _folded > 1:
+                # A JOINED LINE SAYS HOW MANY FACTS IT HOLDS (this row): one
+                # line about a person can be four facts, and an answer that
+                # hides the count hides how much it merged. It can be listed
+                # one by one on request.
+                t += (f" (one line holding {_folded} facts - ask me to list "
+                      f"them one by one)")
             if _recall_id(r) in _older_ids:
                 # two live rows for one subject: the newer one is what he
                 # holds now, the older one is not offered as an equal
@@ -3494,7 +3503,7 @@ class Store:
     RECALL_LINES = 8
 
     def recall_answer(self, query: str, limit: int | None = None,
-                      now: float | None = None) -> list:
+                      now: float | None = None, full: bool = False) -> list:
         """What the answer is given for this question: the facts, or one
         plain line when there are none, or the nearest fact as a question
         when that is all there is. This is the surface the reply reads from;
@@ -3502,7 +3511,9 @@ class Store:
         cap = limit or self.RECALL_LINES
         ex: dict = {}
         # one more than the cap, so "there is more" is a fact and not a guess
-        lines = self.recall(query, limit=cap + 1, now=now, explain=ex)
+        # full: the same facts, one line each, for "show me the rest"
+        lines = self.recall(query, limit=cap + 1, now=now, explain=ex,
+                            merge=not full)
         if ex.get("question"):
             return [ex["question"]]
         if not lines:
@@ -3852,7 +3863,8 @@ class Store:
             merged = name + ": " + "; ".join(parts)
             out.append(_Merged(id=r["id"], text=merged,
                                status=r["status"], ts=r["ts"],
-                               trust=r["trust"], b=None))
+                               trust=r["trust"], b=None,
+                               folded=len(parts)))
         return out
 
     def _conflicts(self, rows: list) -> dict:

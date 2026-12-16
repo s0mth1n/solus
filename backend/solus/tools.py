@@ -252,8 +252,10 @@ FRONT_TOOLS = [
          "op": {"type": "string", "enum": ["add", "replace", "remove"]},
          "text": {"type": "string"}, "find": {"type": "string"}},
         ["file", "op"]),
-    _fn("recall", "Search memory for facts about the owner or past work.",
-        {"query": {"type": "string"}}, ["query"]),
+    _fn("recall", "Search memory for facts about the owner or past work. "
+        "Set all=true to list a joined line's facts one by one.",
+        {"query": {"type": "string"}, "all": {"type": "boolean"}},
+        ["query"]),
     _fn("recall_why", "Why a memory came back in an answer: run this with "
         "the same question when he asks 'why that one'. Says which of his "
         "messages it came from, when, what put it above the others, names "
@@ -730,7 +732,10 @@ WORKER_TOOLS = [
     _fn("remember", "Save a durable fact learned during the task. Never secrets.",
         {"kind": {"type": "string", "enum": ["fact", "preference", "project", "note"]},
          "text": {"type": "string"}}, ["kind", "text"]),
-    _fn("recall", "Search memory.", {"query": {"type": "string"}}, ["query"]),
+    _fn("recall", "Search memory. all=true lists a joined line's facts "
+        "one by one.",
+        {"query": {"type": "string"}, "all": {"type": "boolean"}},
+        ["query"]),
     _fn("skill_read", "Load a task guide by name before starting a matching flow.",
         {"name": {"type": "string"}}, ["name"]),
     _fn("skill_save", "Save a learned procedure after a task that took several "
@@ -1969,7 +1974,9 @@ def _recall(args, ctx, app):
             str(r.get("text") or "")[:160] for r in rows)
     # the answer surface: a question with nothing behind it says so, and a
     # near miss comes back as a question he can answer (solus/recall-nothing)
-    hits = list(ctx.store.recall_answer(q))
+    # all=true unfolds a joined line: the answer says "ask me to list them
+    # one by one", and this is how it does that
+    hits = list(ctx.store.recall_answer(q, full=bool(args.get("all"))))
     # ANYWHERE IN THE LINE, NOT JUST AT ITS END (row 1 put the provenance
     # note after it, so an endswith check stopped seeing a guessed fact and
     # a send or a payment resting on one no longer asked him first)
