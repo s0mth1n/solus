@@ -109,3 +109,42 @@ def test_a_running_task_still_holds_the_turn_open_with_a_string_origin(
         srv.stop()
     assert "turn_end" in seen, seen
     assert not app._open_turns
+
+
+# ---------- the sweep: whoever finished the task ----------
+
+def test_the_sweep_closes_a_turn_whose_task_finished_elsewhere(tmp_path):
+    """The child-process shape: the task row is finished and the parent's hook
+    never ran, so the only thing left that knows the turn is over is the row."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = _events(app)
+    try:
+        tid = app.store.task_create("a job", "brief", origin_msg=144)
+        app._open_turns = {}
+        app._end_turn(144, time.time() - 5)
+        assert app._open_turns, "the turn did not defer"
+        # finished by the child: the row says so, this process was never told
+        app.store.db.execute(
+            "UPDATE tasks SET status='blocked', finished=? WHERE id=?",
+            (time.time(), tid))
+        app.store.db.commit()
+        assert "turn_end" not in seen
+        app._sweep_open_turns()
+        assert "turn_end" in seen, "the sweep left a finished turn open"
+        assert not app._open_turns
+    finally:
+        srv.stop()
+
+
+def test_the_sweep_leaves_a_turn_whose_task_is_still_running(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = _events(app)
+    try:
+        app.store.task_create("a job", "brief", origin_msg=145)
+        app._open_turns = {}
+        app._end_turn(145, time.time() - 5)
+        app._sweep_open_turns()
+        assert "turn_end" not in seen, "the sweep ended a turn with work running"
+        assert app._open_turns
+    finally:
+        srv.stop()
