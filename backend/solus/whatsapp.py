@@ -916,17 +916,26 @@ class WhatsApp:
     async def edit_message(self, message_id, text: str,
                            verbatim: bool = False) -> int | None:
         """The same rule the other door follows, in the shape this channel
-        has: a milestone line that closes, or a card that resolves, is
-        rewritten for him. Cloud API has no edit, so the corrected line is
-        sent when its words actually changed - never a duplicate of what he
-        already has."""
+        has. Cloud API has no edit - one operation, POST /messages, and no
+        way to change a message already sent - so a closeout is said in the
+        shortest honest way: the words the line gained, not the whole line
+        again (12-16). A line that gained nothing says nothing."""
         text = str(text or "").strip()
         if not text:
             return None
-        if self._out.get(message_id) == text:
+        old = self._out.get(message_id)
+        if old == text:
             return None                  # already says this: nothing to send
         if verbatim:
             return await self._send_text(text)
+        if old and text.startswith(old):
+            tail = text[len(old):].strip(" \t-\u2013\u2014:.,")
+            if not tail:
+                return None              # the edit changed nothing to say
+            line = tail[0].upper() + tail[1:]
+            if not line.endswith("."):
+                line += "."
+            return await self._send_text(line)
         return await self.send(text)
 
     async def setup(self) -> None:
