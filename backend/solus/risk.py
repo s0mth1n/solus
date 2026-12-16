@@ -607,7 +607,13 @@ def _unknown_verb(cmd: str, depth: int = 0) -> bool:
 
 def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
                    ) -> str:
-    c = cmd or ""
+    # SCORE WHAT THE SHELL SEES, NOT WHAT WAS TYPED (main 12-16). Two shapes
+    # made the tiers read text the shell does not read: $'\x72\x6d' is `rm`
+    # and was scored as `$` plus a quoted string, and a heredoc body handed to
+    # `cat` is data and was scored as commands. shellshape projects both, and
+    # only where the projection is provable (see its docstring).
+    from . import shellshape
+    c = shellshape.project(cmd or "")
     # backslash-split words (r\m -rf) are read as the word they spell
     _w = _words(c) if "\\" in c else None
     c_norm = " ".join(_w) if _w else c

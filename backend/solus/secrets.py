@@ -5,12 +5,17 @@ tool results, traces or logs: results are scrubbed of them.
 
 At rest (12-16): data/secrets.json is a Fernet envelope, not a dict of
 values, encrypted with data/secrets.key (0600, 32 random bytes, created on
-first use). A disk snapshot, a backup or a copied data dir then holds no
-readable credential. A legacy plaintext file is encrypted and replaced the
-first time it is read, and no plaintext copy is left behind. If the
-`cryptography` dependency is missing the store falls back to the 0600
-plaintext file it always had, and `encrypted()` says which one is live so
-nobody has to guess.
+first use). What that buys is narrower than it looks, and the key file is why:
+secrets.key sits in the same directory as the envelope, so a snapshot, a
+backup or a copy of the data dir that takes the whole directory carries the key
+with it and the values are readable to whoever holds it. What the envelope does
+buy is that a copy holding only secrets.json is useless, and the file is not
+readable in place without the key beside it. Keeping the key outside the data
+dir is the obvious improvement and it is a migration, not a fix. A legacy
+plaintext file is encrypted and replaced the first time it is read, and no
+plaintext copy is left behind. If the `cryptography` dependency is missing the
+store falls back to the 0600 plaintext file it always had, and `encrypted()`
+says which one is live so nobody has to guess.
 
 data/secrets.json (mode 0600): {"v": 2, "alg": "fernet", "data": "<token>"}
 with the plain dict inside. The plaintext form was {"NAME": {"value": ...,
