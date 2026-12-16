@@ -1843,6 +1843,12 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         fn = _IMPLS[name]
     except KeyError:
         if getattr(ctx, "offered", None) is not None:
+            # ONE IMPLEMENTATION, WHERE THE MODEL'S CALLS ARE GATED (12-17):
+            # the hand-back lives in agent.Solus._run_tool_inner, which is
+            # the path every worker tool call takes. A second copy here was
+            # never reached by a test, so a divergence between the two would
+            # have been silent. A caller that is not the model's tool loop
+            # (a recipe step) gets the plain refusal, which is true of it.
             return (f"error: {name} is not a tool a worker can use: nothing "
                     "ran. Do this piece with the tools you have and report "
                     "it.")
@@ -10892,6 +10898,9 @@ def _briefcase(args, ctx, app):
 # added to FRONT_TOOLS and not to WORKER_TOOLS joins this set the moment it
 # is defined, which is what makes the rule impossible to forget.
 WORKER_NAMES = frozenset(w["function"]["name"] for w in WORKER_TOOLS)
+# never handed back: the front running one of these would start a task from
+# inside a delivery, which is the loop the hand-back exists to avoid
+_NO_HANDBACK = frozenset({"delegate_task", "delegate_group"})
 FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
                        if t["function"]["name"] not in WORKER_NAMES)
 # WHAT IS STILL OPEN IN THIS CLASS, measured 12-17 by driving one ask per
@@ -10903,13 +10912,27 @@ FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
 # ends in the worker's refusal and the model's own claim:
 #   set_setting (quiet hours, model, cap, allowlist), memory_update, forget,
 #   watch, watch_stop, speak, recipe_save, recipe_run, recipe_list,
-#   skills_admin, messaging_admin, send_person, commitment, project_score,
+#   skills_admin, messaging_admin, commitment, project_score,
 #   agent_settings, need_access, history_search, use_toolsets, and the three
 #   lookups weather, convert and date_math.
+# send_person is not on that list any more: the same measurement gives
+# "tell Suresh I will be late tomorrow" 35 tools and no delegate_task, so the
+# plain ask is closed. It is not closed for every phrasing - "tell Priya I
+# will be late, and confirm it went" still offers delegation, because the
+# second half of that ask is not a front-only shape - so it is the mixed ask
+# below, not a gap in this list.
+# THE MIXED ASK IS THE SHAPE TO WATCH, accepted for now (main 12-17): "check
+# my email for the invoice and research the best standing desks" is offered
+# 49 tools and no delegate_task, because mail_* is front-only. The research
+# half then runs on the front turn, where web_fetch and web_research are
+# worker-only, so it degrades from reading pages to search snippets.
+# Delegation is decided per turn, not per ask.
 # Closing them one phrasing at a time is the thing that failed twice today;
 # the shape that would close them all is a worker that can hand a front-only
-# call back to the front, or a delegation that refuses an ask it cannot
-# serve. Neither is built.
+# call back to the front. That is built: run_tool records the call against
+# the task and agent.Solus._run_handbacks performs it with the front's own
+# tools before the result is delivered, so the ask is kept instead of
+# refused.
 
 
 _IMPLS = {
