@@ -13463,12 +13463,23 @@ class Solus:
         await self.tg.answer_callback(item["callback_id"], label)
         what = pend.get("summary") if pend.get("label") == "Request" \
             else None
+        # THE TAP NAMES THE CARD TOO (12-16). This edit replaces the card,
+        # which quoted the command, with one line; "Task: Approved." left the
+        # record with no idea which of the cards it had been. The name is the
+        # same phrase the ask used for this card.
+        name = self._card_name(pend)
+        if what:
+            line = f"{what}: {label}."
+        elif name:
+            line = (f"{label}. The card to {name}."
+                    if approve else
+                    f"{label}. The card to {name} will not run.")
+        else:
+            line = f"Task: {label}."
         # verbatim: the summary is the command he just approved, and it
         # must read as it ran (see Telegram.edit_message)
-        await self.tg.edit_message(
-            item["message_id"],
-            f"{what}: {label}." if what else f"Task: {label}.",
-            verbatim=bool(what))
+        await self.tg.edit_message(item["message_id"], line,
+                                   verbatim=bool(what))
         pend["event"].set()
 
     def _save_inbound(self, name: str, data: bytes) -> str:
@@ -14346,13 +14357,25 @@ class Solus:
             pass
         return "the job waiting"
 
+    def _card_name(self, pend: dict) -> str:
+        """What a card is about, in the words the ask already used for it.
+
+        The ask names each live card so a numbered pick means something; the
+        answer has to name it in the same words, or the confirmation reads
+        identically whichever card he picked (measured 12-16: two cards open,
+        "yes 1" answered "Approved by your reply. Running it."). Collapsed to
+        one line because a card's summary is a command, newlines and all."""
+        raw = str((pend or {}).get("summary")
+                  or (pend or {}).get("label") or "")
+        return " ".join(raw.split())[:50]
+
     def _two_waiting_line(self, live, kind: str) -> str:
         """One line naming every live card and the offer, so a yes that
         would otherwise approve the wrong thing is a question instead."""
         parts = []
         for i, (_tid, p) in enumerate(live, 1):
-            what = str(p.get("summary") or p.get("label") or "a command")[:50]
-            parts.append(f"{i}) the card to {what}")
+            parts.append(f"{i}) the card to "
+                         f"{self._card_name(p) or 'a command'}")
         n = len(live) + 1
         parts.append(f"{n}) {self._offer_phrase(kind)}")
         return ("Two things are waiting: " + "; ".join(parts)
@@ -14535,7 +14558,7 @@ class Solus:
                             reply_to=mid)
             return True
         elif len(live) > 1:
-            lines = [f"{i}) {str(p.get('summary') or 'card')[:60]}"
+            lines = [f"{i}) {self._card_name(p) or 'card'}"
                      for i, (_, p) in enumerate(live, 1)]
             self._remember_ask("cards", len(live))
             await self._say("Which one? " + "; ".join(lines)
@@ -14569,8 +14592,16 @@ class Solus:
                                        bool(granted), choice=via)
         except Exception:
             pass
-        line = ("Approved by your reply. Running it." if granted
-                else "Denied by your reply. Nothing runs.")
+        # THE ANSWER NAMES THE CARD (12-16). The ask spells out which card is
+        # which number; a confirmation that reads the same whichever one he
+        # picked makes him re-read the question to know what he just ran.
+        name = self._card_name(pend)
+        if granted:
+            line = (f"Approved by your reply. Running the card to {name}."
+                    if name else "Approved by your reply. Running it.")
+        else:
+            line = (f"Denied by your reply. The card to {name} will not run."
+                    if name else "Denied by your reply. Nothing runs.")
         if pend.get("mid"):
             try:
                 await self.tg.edit_message(pend["mid"], line)
