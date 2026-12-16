@@ -12818,7 +12818,20 @@ class Solus:
             self._voice_lang, self._voice_want = "", {}
         self._record_transcript(item["message_id"], text)
         await self._echo_transcript(text)
-        await self._front_turn(text, reply_to=item["message_id"])
+        # DEVANAGARI IN, LATIN OUT (docs/ASR-ACCENT.md): an Indian accent comes
+        # back in Devanagari, and everything behind the turn - the people
+        # record, the date words, the tool arguments - is written for Latin.
+        # The echo above already showed him what was actually said.
+        turn_text = text
+        try:
+            from . import translit as _translit
+            turn_text = _translit.to_latin(text)
+            if turn_text != text:
+                self.trace("transcript_transliterated",
+                           chars=len(text), kept_latin=len(turn_text))
+        except Exception:
+            turn_text = text      # a transliterator must never cost the turn
+        await self._front_turn(turn_text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
         """Reply in the way he spoke. True when the voice note carried the

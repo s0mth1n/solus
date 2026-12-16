@@ -1,0 +1,62 @@
+"""Devanagari to Latin, borrowed rather than written.
+
+Whisper returns Hinglish in Devanagari when the speaker has an Indian accent
+(docs/ASR-ACCENT.md), and the whole pipeline behind the turn - the people
+record, the date words, the tool arguments - is written for Latin. Teaching
+every parser a second script is a much bigger surface than converting once, on
+the way in.
+
+The mapping is `indic-transliteration` (MIT), the maintained Sanskrit/Hindi
+transliterator: it does the script work, this module does the two things it
+does not - strip the diacritics a Latin pipeline cannot use, and leave text
+that is already Latin exactly as it was. The original Devanagari is never
+thrown away: the caller keeps it for the line it shows him.
+"""
+from __future__ import annotations
+
+import re
+
+_DEVANAGARI = re.compile(r"[\u0900-\u097F]")
+
+# diacritics a Latin pipeline cannot carry, and what they become
+_FOLD = str.maketrans({
+    "ā": "a", "ī": "i", "ū": "u", "ṛ": "ri", "ṝ": "ri", "ḷ": "l",
+    "ē": "e", "ō": "o", "ṃ": "n", "ṁ": "n", "ḥ": "h", "ñ": "n",
+    "ṅ": "n", "ṭ": "t", "ḍ": "d", "ṇ": "n", "ś": "sh", "ṣ": "sh",
+    "Ā": "A", "Ī": "I", "Ū": "U", "Ṃ": "N", "Ś": "Sh", "Ṣ": "Sh",
+})
+
+
+def has_devanagari(text: str) -> bool:
+    return bool(_DEVANAGARI.search(str(text or "")))
+
+
+def to_latin(text: str) -> str:
+    """The Latin form of a transcript, or the text unchanged when it already
+    is Latin. Never raises: a transliterator that fails must not cost him the
+    turn, so the original comes back and the caller can say so."""
+    text = str(text or "")
+    if not has_devanagari(text):
+        return text
+    try:
+        from indic_transliteration import sanscript
+        from indic_transliteration.sanscript import transliterate
+        latin = transliterate(text, sanscript.DEVANAGARI, sanscript.IAST)
+    except Exception:
+        return text
+    latin = latin.translate(_FOLD)
+    # their output keeps Devanagari punctuation and stray marks
+    latin = latin.replace("।", ".").replace("ऽ", "'")
+    latin = re.sub(r"[\u0900-\u097F]", "", latin)
+    return re.sub(r"\s+", " ", latin).strip()
+
+
+def both_forms(text: str) -> tuple[str, str]:
+    """(what the turn reads, what he is shown). The shown form keeps the
+    Devanagari when there was any, and the Latin beside it, so a name that
+    transliterated oddly is visible rather than silent."""
+    original = str(text or "").strip()
+    latin = to_latin(original)
+    if latin == original:
+        return original, original
+    return latin, f"{original} ({latin})"
