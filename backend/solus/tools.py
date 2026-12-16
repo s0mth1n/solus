@@ -10598,7 +10598,7 @@ async def _watch_add(args, ctx, app):
         try:
             granted = await app._ask_request(
                 f"when {url} fires, run a task: {action[:200]}\n"
-                + REDUCED_NOTE, card_out=card)
+                + REDUCED_NOTE, outcome=card)
         except ApprovalTooLong:
             # not the owner's refusal: the card could not fit one message
             return ("error: the watch action is too long to approve in "

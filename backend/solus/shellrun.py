@@ -62,6 +62,41 @@ def wants_network(cmd: str) -> bool:
     return False
 
 
+# THE COMMANDS RUNNING RIGHT NOW (12-17). A command runs in a thread, and
+# cancelling the task that asked for it does not interrupt a thread: the
+# subprocess kept going until its own timeout after the owner said stop. The
+# registry is what lets a stop reach the process itself.
+_LIVE: dict = {}
+
+
+def running() -> list:
+    """The pids of the commands this process is running now."""
+    return sorted(_LIVE)
+
+
+def kill_running() -> int:
+    """Stop every command that is running now. The owner said stop.
+
+    One process group each (the child calls setsid), TERM then KILL, the same
+    ladder the timeout uses. Returns how many were running."""
+    n = 0
+    for pid, p in list(_LIVE.items()):
+        if p.poll() is not None:
+            continue
+        n += 1
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                break
+            try:
+                p.wait(timeout=2)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    return n
+
+
 _STATE: dict = {}
 
 
@@ -1289,6 +1324,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
                                  else err_file),
                          stdin=subprocess.DEVNULL,
                          preexec_fn=pre, **kw)
+    _LIVE[p.pid] = p
     try:
         p.wait(timeout=timeout)
         return p.returncode, note
@@ -1304,3 +1340,5 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             except subprocess.TimeoutExpired:
                 continue
         return 124, f" (timed out after {timeout}s, process group killed)"
+    finally:
+        _LIVE.pop(p.pid, None)
