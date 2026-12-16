@@ -321,3 +321,24 @@ def test_the_inverted_answer_shapes_are_claims_too():
 def test_the_inverted_arms_do_not_fire_on_chat():
     for t in CHAT_REPLIES:
         assert not _light_claim(t), t
+
+
+#: the subjectless shapes a terse model produces - no subject, so every arm
+#: that wants a first person misses them
+SUBJECTLESS_CLAIMS = [
+    "Moved to Thursday, that one.",
+    "Moved.",
+    "The 5pm is now at 6.",
+    "Set for 8:15.",
+    "Put on the list.",
+]
+
+
+def test_the_subjectless_claims_are_caught():
+    missed = [t for t in SUBJECTLESS_CLAIMS if not _light_claim(t)]
+    assert not missed, missed
+
+
+def test_the_subjectless_arm_does_not_fire_on_chat():
+    for t in CHAT_REPLIES:
+        assert not _light_claim(t), t
