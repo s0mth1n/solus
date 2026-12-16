@@ -166,7 +166,10 @@ def test_the_last_migration_can_be_undone_and_no_further(tmp_path):
         assert M.version(store.db) == M.CURRENT
         res = M.downgrade(store.db, path, data)
         assert res["from"] == M.CURRENT and res["to"] == M.CURRENT - 1
-        assert res["undone"] == "tasks.ack_sent"
+        # the newest migration is the one that comes back off, whatever it is
+        # (this said "tasks.ack_sent" while that was the newest; migration 4
+        # made it stale, and the name is now read from the list)
+        assert res["undone"] == M.MIGRATIONS[-1].name
         assert os.path.exists(res["backup"])
         assert M.version(store.db) == M.CURRENT - 1
         # one more step needs a restore, and says so
