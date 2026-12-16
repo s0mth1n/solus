@@ -83,7 +83,8 @@ def test_a_launcher_that_confines_nothing_fails_the_probe():
         # this launcher is not a sandbox and nothing may believe it is
         assert ok is False
         assert why in ("probe_leaked", "probe_no_write", "probe_failed",
-                       "probe_launcher_failed", "probe_workspace_unwritable"), \
+                       "probe_launcher_failed", "probe_workspace_unwritable",
+                       "probe_could_not_run"), \
             (why, detail)
 
 
@@ -257,7 +258,10 @@ def test_any_other_failure_is_never_retried_without_flags(monkeypatch, tmp_path)
     ok, why, detail, no_proc = sandbox.probe(str(ws), "/bin/bwrap",
                                              use_cache=False)
     assert ok is False and no_proc is False
-    assert why == "probe_launcher_failed", (why, detail)
+    # a sandbox that cannot start says so as unknown, not as a leak: the
+    # reason names the sandbox as the thing that did not run, which is what
+    # his box needed to hear instead of "the confinement did not hold"
+    assert why in ("probe_launcher_failed", "probe_could_not_run"), (why, detail)
     assert not any("--proc" not in c for c in calls), calls
 
 

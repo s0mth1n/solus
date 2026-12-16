@@ -146,7 +146,22 @@ def check(cfg_path: str) -> int:
             _kind = shellrun.sandbox_kind()
             _why = shellrun.sandbox_reason()
             if bool(getattr(cfg, "shell_sandbox_required", False)):
-                problems.append(_shell_unusable(_kind, _why))
+                if _kind == "could_not_run":
+                    # UNKNOWN IS NOT A LEAK (main 12-16). On his box the
+                    # probe's own preconditions do not hold - the canary path
+                    # does not exist inside, a write to / hits a read-only
+                    # filesystem - and that was read as a failed confinement,
+                    # so every start attempt was refused and the box went into
+                    # a restart loop. A probe that cannot run says so and the
+                    # box starts, with the sandbox required and unproven: a
+                    # shell command is still refused, which is the safe half,
+                    # and his channel stays up.
+                    print("note: the sandbox could not be proven here (" +
+                          _why + "), so it is required and unproven: the "
+                          "service starts, and a shell command is refused "
+                          "until a probe can measure it")
+                else:
+                    problems.append(_shell_unusable(_kind, _why))
             else:
                 print("note: no sandbox in force (" + _why + "), so a shell "
                       "command runs unconfined")

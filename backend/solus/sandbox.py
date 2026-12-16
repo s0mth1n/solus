@@ -29,6 +29,7 @@ plain reasons instead of the source's error codes.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -235,25 +236,68 @@ def sweep_leftovers(base: str = "", older_than: int = 3600,
 
 
 def _probe_script(canary: str, secret: str = "") -> str:
-    """Inside: a write that must work, a read that must fail, and a write to
-    the canary that must not reach the host."""
-    return ("printf checked > inside && "
-            f"! test -r {shlex.quote(canary)} && "
-            f"(printf changed > {shlex.quote(canary)} || true) && "
-            # the root nothing bound must be read-only: a write there would
-            # vanish with the sandbox, and exit 0 for it is a lie
-            "! (printf x > /solus-sandbox-root-probe 2>/dev/null) && "
-            # THE NETWORK IS PART OF CONFINEMENT (main 12-16). A command that
-            # can still open a socket is not confined, whatever the filesystem
-            # binds say, and the probe said "passed" on a box where one could.
-            # Untested when there is no python3 inside; then it is not claimed.
-            "(! command -v python3 >/dev/null 2>&1 || "
-            "! python3 -c \"import socket;socket.setdefaulttimeout(2);"
-            "socket.create_connection(('1.1.1.1',443))\" >/dev/null 2>&1)"
-            # AND THE FILES THE PROOF BOX COULD READ (main 12-16): the keys and
-            # the store are the two things a command must never reach, so the
-            # probe reads them from inside exactly as a real command would.
-            + (f" && ! test -r {shlex.quote(secret)}" if secret else ""))
+    """Inside: every fact reported on its own line, never as one && chain.
+
+    THE CHAIN WAS THE BUG (main 12-16). It exited 1 for any failed link and
+    said nothing about which, so on his box - where the canary path does not
+    exist inside the sandbox and a write to / correctly hits a read-only
+    filesystem - the two errors were read as "the confinement did not hold"
+    and the deploy went into a restart loop. Those errors are the probe's own
+    preconditions, not a measurement of the sandbox. Each fact now carries its
+    own marker, so the parent can tell a leak from a probe that could not run.
+    """
+    q = shlex.quote
+    steps = [
+        "printf checked > inside 2>/dev/null "
+        "&& echo p:inside=ok || echo p:inside=failed",
+        f"test -r {q(canary)} && echo p:canary=readable "
+        "|| echo p:canary=absent",
+        f"printf changed > {q(canary)} 2>/dev/null "
+        "&& echo p:canary_write=allowed || echo p:canary_write=denied",
+        "printf x > /solus-sandbox-root-probe 2>/dev/null "
+        "&& echo p:root_write=allowed || echo p:root_write=denied",
+        "if command -v python3 >/dev/null 2>&1; then "
+        "python3 -c \"import socket;socket.setdefaulttimeout(2);"
+        "socket.create_connection(('1.1.1.1',443))\" >/dev/null 2>&1 "
+        "&& echo p:net=open || echo p:net=blocked; "
+        "else echo p:net=untested; fi",
+    ]
+    if secret:
+        steps.append(f"test -r {q(secret)} && echo p:secret=readable "
+                     "|| echo p:secret=absent")
+    steps.append("echo p:done=1")
+    return "; ".join(steps)
+
+
+_PROBE_MARK = re.compile(r"p:([a-z_]+)=([a-z0-9]+)")
+
+
+def _verdict(said: str, wrote_inside: bool, canary_text: str) -> str:
+    """What the probe actually measured.
+
+    confined | leaked | no_write | could_not_run. The last one is the case
+    that started the restart loop: not one fact was reported, so the sandbox
+    never ran the script and nothing is known about the shell. A probe that
+    cannot run is not a probe that found a leak.
+    """
+    marks = dict(_PROBE_MARK.findall(said or ""))
+    if "inside" not in marks:
+        # a caller that ran the argv and got a clean exit with the write in
+        # place and the canary untouched is the pre-marker signal, and it
+        # still means what it meant: nothing leaked
+        if wrote_inside and canary_text == "unchanged":
+            return "confined"
+        return "could_not_run"
+    if (marks.get("canary") == "readable"
+            or marks.get("canary_write") == "allowed"
+            or marks.get("root_write") == "allowed"
+            or marks.get("net") == "open"
+            or marks.get("secret") == "readable"
+            or canary_text != "unchanged"):
+        return "leaked"
+    if marks.get("inside") != "ok" or not wrote_inside:
+        return "no_write"
+    return "confined"
 
 
 _PROBE: dict[tuple, tuple[bool, str]] = {}
@@ -374,9 +418,10 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 os.remove(inside)          # it is his folder, not ours to litter
             except OSError:
                 pass
-            if rc == 0 and wrote_inside and canary_text == "unchanged":
+            verdict = _verdict(said, wrote_inside, canary_text)
+            if verdict == "confined":
                 result = (True, "", "", False)
-            elif _NO_PROC in said:
+            elif verdict == "could_not_run" and _NO_PROC in said:
                 # THE ONE REFUSAL THAT MAY BE WORKED AROUND (main 12-16), and
                 # only this one: a host that will not mount /proc in a private
                 # PID namespace. Anything else stays a failure - a general
@@ -392,12 +437,22 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                     os.remove(inside)
                 except OSError:
                     pass
-                if rc3 == 0 and wrote3 and canary3 == "unchanged":
+                v3 = _verdict(said3, wrote3, canary3)
+                if v3 == "confined":
                     result = (True, "", "no_proc", True)
+                elif v3 == "could_not_run":
+                    # the retry could not run either: unknown, not a leak
+                    result = (False, "probe_could_not_run", said3 or said,
+                              False)
                 else:
                     result = (False, "probe_no_proc_failed", said3 or said,
                               False)
-            elif canary_text != "unchanged":
+            elif verdict == "could_not_run":
+                # NOTHING WAS MEASURED (main 12-16). The sandbox never ran
+                # the script: its own preconditions do not hold here. That is
+                # unknown, and unknown must not refuse to start a box.
+                result = (False, "probe_could_not_run", said, False)
+            elif verdict == "leaked":
                 result = (False, "probe_leaked", said, False)
             else:
                 # WHICH OF THE TWO IT WAS (main 12-16): the sandbox could not
@@ -417,9 +472,13 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 rc2, said2, wrote2, canary2 = _probe_run(
                     argv2, scratch, canary, os.path.join(scratch, "inside"),
                     timeout)
-                if canary2 != "unchanged":
+                v2 = _verdict(said2, wrote2, canary2)
+                if v2 == "leaked":
                     result = (False, "probe_leaked", said2, False)
-                elif wrote2:
+                elif v2 == "could_not_run":
+                    result = (False, "probe_could_not_run", said2 or said,
+                              False)
+                elif v2 == "confined":
                     # the sandbox works and the folder is the problem: the
                     # workspace is not writable by the user the shell runs as
                     result = (False, "probe_workspace_unwritable", said,
