@@ -50,6 +50,17 @@ if [ -z "$BRANCH" ]; then
   BRANCH=$(git -C "$SRC_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
   BRANCH="${BRANCH:-main}"
 fi
+# A COMMIT IS NOT A BRANCH (main 12-16). Every path below resolved
+# "origin/$BRANCH", which does not exist for a sha, so a deploy that named a
+# commit either failed at the fetch or fell back to a branch and installed its
+# tip - and nobody could say which code was on the box. A hex ref of 7 or more
+# characters is treated as a commit: fetched as itself, checked out detached,
+# and verified against HEAD before anything is started.
+REF_SHA=""
+case "$BRANCH" in
+  *[!0-9a-f]*) : ;;
+  *) [ ${#BRANCH} -ge 7 ] && REF_SHA="$BRANCH" ;;
+esac
 
 say()  { printf '\n== %s\n' "$*"; }
 
@@ -356,6 +367,9 @@ UNIT_BEFORE=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || t
 ENV_BEFORE=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
 say "Solus install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
+if [ -n "$REF_SHA" ]; then
+  printf '  pinned to the commit %s: what lands will be checked against it\n' "$REF_SHA"
+fi
 
 # ------------------------------------------------------------ 1. host packages
 step 1/9 "host packages"
@@ -566,9 +580,17 @@ if [ "$DRY" != "1" ]; then
   trap cleanup EXIT
 
   if [ -d "$PREFIX/.git" ]; then
-    git -C "$PREFIX" fetch --quiet origin "$BRANCH"
-    old_rev=$(git -C "$PREFIX" rev-parse HEAD)
-    new_rev=$(git -C "$PREFIX" rev-parse "origin/$BRANCH")
+    if [ -n "$REF_SHA" ]; then
+      # every ref, because a commit is not advertised by name
+      git -C "$PREFIX" fetch --quiet origin
+      old_rev=$(git -C "$PREFIX" rev-parse HEAD)
+      new_rev=$(git -C "$PREFIX" rev-parse --verify --quiet "$REF_SHA^{commit}")
+      [ -n "$new_rev" ] || die "the commit $REF_SHA is not on this box's remote. Nothing was changed."
+    else
+      git -C "$PREFIX" fetch --quiet origin "$BRANCH"
+      old_rev=$(git -C "$PREFIX" rev-parse HEAD)
+      new_rev=$(git -C "$PREFIX" rev-parse "origin/$BRANCH")
+    fi
     if [ "$old_rev" = "$new_rev" ]; then
       # the code needs nothing, but "nothing to do" is only true if the box is
       # actually running it. A stopped service stayed stopped here, and the
@@ -600,7 +622,11 @@ if [ "$DRY" != "1" ]; then
       CODE_CURRENT=1
     fi
     if [ "${CODE_CURRENT:-0}" != "1" ]; then
-    printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
+    if [ -n "$REF_SHA" ]; then
+      printf '  updating the existing checkout to the commit %s\n' "$REF_SHA"
+    else
+      printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
+    fi
 
     # BEFORE anything changes: would the new build's migrations run on his
     # data? They are run on a copy, so a failure costs nothing and the old
@@ -609,7 +635,7 @@ if [ "$DRY" != "1" ]; then
       step 4b/9 "upgrade preflight"
       wt=$(mktemp -d)
       if git -C "$PREFIX" worktree add --detach --quiet "$wt" \
-          "origin/$BRANCH" 2>/dev/null; then
+          "${REF_SHA:-origin/$BRANCH}" 2>/dev/null; then
         # run it from the worktree: `-m solus` imports from the working
         # directory first, and the working directory here is not that tree
         if ! ( cd "$wt/backend" && PYTHONPATH="$wt/backend" "$(solus_py)" \
@@ -642,8 +668,16 @@ with open(os.path.join(data, ".previous-version"), "w") as f:
               indent=2)
 print("  recorded the version being replaced:", i["version"], "(" + i["build"] + ")")
 PYEOF
-    git -C "$PREFIX" checkout --quiet -f -B "$BRANCH" "origin/$BRANCH"
-    git -C "$PREFIX" reset --hard --quiet "origin/$BRANCH"
+    if [ -n "$REF_SHA" ]; then
+      git -C "$PREFIX" checkout --quiet -f --detach "$REF_SHA"
+    else
+      git -C "$PREFIX" checkout --quiet -f -B "$BRANCH" "origin/$BRANCH"
+    fi
+    if [ -n "$REF_SHA" ]; then
+      git -C "$PREFIX" reset --hard --quiet "$REF_SHA"
+    else
+      git -C "$PREFIX" reset --hard --quiet "origin/$BRANCH"
+    fi
 
     # the code is new now, so bring his data up to it here rather than
     # leaving it to the first start: an upgrade either finishes migrated or
@@ -659,7 +693,14 @@ PYEOF
   else
     printf '  cloning %s (%s)\n' "$REPO" "$BRANCH"
     rm -rf "$PREFIX"
-    git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
+    if [ -n "$REF_SHA" ]; then
+      git clone --quiet "$REPO" "$PREFIX"
+      git -C "$PREFIX" fetch --quiet origin
+      git -C "$PREFIX" checkout --quiet --detach "$REF_SHA" \
+        || die "the commit $REF_SHA is not in $REPO. Nothing was installed."
+    else
+      git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
+    fi
   fi
   record "$PREFIX"
   cleanup
@@ -669,6 +710,19 @@ else
 fi
 
 # --------------------------------------------------------------- 5. the venv
+# WHAT LANDED, SAID OUT LOUD AND CHECKED (main 12-16). A deploy that
+# silently installs something other than what was asked for is worse than a
+# failed one, so the commit on disk is compared with the commit requested
+# before a single thing is started.
+_head_now=$(git -C "$PREFIX" rev-parse HEAD 2>/dev/null || echo "")
+if [ -n "$REF_SHA" ]; then
+  _want_now=$(git -C "$PREFIX" rev-parse --verify --quiet "$REF_SHA^{commit}" 2>/dev/null || echo "")
+  if [ -n "$_want_now" ] && [ "$_head_now" != "$_want_now" ]; then
+    die "the code in $PREFIX is ${_head_now:0:12}, not the commit that was asked for ($REF_SHA). Nothing was started."
+  fi
+fi
+printf '  code: %s\n' "${_head_now:0:12}"
+
 step 5/9 "python venv + dependencies"
 if [ "${SOLUS_TEST_FAST:-0}" = "1" ] && [ "$DRY" != "1" ]; then
   printf '  test run: venv and pip skipped\n'
