@@ -106,6 +106,27 @@ def apply(text: str, ctx: Ctx | None = None, kind: str | None = None):
 
 # ---------- the guards, in the order they run ----------
 
+_ID_TABLES = ("schedules", "watches", "tasks", "reminders")
+
+
+def _owns_number(store, number: int) -> bool:
+    """Does this box own a row with that id?
+
+    Only a number the box can point at is bookkeeping worth hiding; anything
+    else is his own reference number and goes through. A lookup that cannot
+    answer says no, because the scrub fails open for cosmetic ids - see
+    visible.scrub_ids."""
+    for table in _ID_TABLES:
+        try:
+            row = store.db.execute(
+                f"SELECT 1 FROM {table} WHERE id=?", (number,)).fetchone()
+        except Exception:      # noqa: BLE001 - an unknown id is not ours
+            return False
+        if row:
+            return True
+    return False
+
+
 def _ids(text: str, ctx) -> str:
     """'#34', 'task #34' and the host path under the data dir never leave.
 
