@@ -20506,6 +20506,17 @@ class Solus:
                 "smaller copy, or a screenshot of the part that matters, and "
                 "I'll read that.")
 
+    def _vision_too_large_line(self, size: int = 0) -> str:
+        """He gets this when the picture was too big to send, not when the
+        reader failed on it (12-17). Above the practical limit the provider
+        drops the connection without a status, and the old path said "the
+        image reader failed on it" - a size rejection wearing the model's
+        name, and the one thing he cannot act on."""
+        mb = f"{size / 1048576:.0f} MB" if size else "too big"
+        return (f"I couldn't send that picture - it was {mb} and the image "
+                "reader won't take one that size. Send a smaller copy, or a "
+                "screenshot of the part that matters, and I'll read that.")
+
     def _vision_failed_line(self) -> str:
         """What he is told when the reader failed on a photo that was fine.
 
@@ -21267,7 +21278,8 @@ class Solus:
                             # a stall is not a flake: asking again buys the
                             # same twenty seconds, not a second chance
                             raise
-                        if type(_ve).__name__ == "VisionRefused":
+                        if type(_ve).__name__ in ("VisionRefused",
+                                                  "VisionTooLarge"):
                             # the provider refused the request itself: the
                             # same call cannot succeed a second time, and
                             # retrying only turns a fast failure into a slow
@@ -21354,9 +21366,14 @@ class Solus:
                            final_error=str(getattr(_ve_last, "provider", "")
                                            or "")[:60],
                            **_vision_failure(_ve_first or _ve_last))
-                _vf = (self._vision_refused_line()
-                       if type(_ve_first or _ve_last).__name__ == "VisionRefused"
-                       else self._vision_failed_line())
+                _final = _ve_first or _ve_last
+                if type(_final).__name__ == "VisionTooLarge":
+                    _vf = self._vision_too_large_line(
+                        int(getattr(_final, "sent", 0) or 0))
+                elif type(_final).__name__ == "VisionRefused":
+                    _vf = self._vision_refused_line()
+                else:
+                    _vf = self._vision_failed_line()
                 self.store.add_message(CHAT_SESSION, "assistant", _vf)
                 await self._say(_vf, reply_to=reply_to)
                 return

@@ -14,15 +14,25 @@ the model can take.
 """
 
 import io
+import json
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(__file__))
 
 import pytest  # noqa: E402
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
 from PIL import Image  # noqa: E402
 
+from test_core import FakeTG, make_cfg, wait_for_text  # noqa: E402
+
+from solus import llm as llm_mod  # noqa: E402
 from solus import vision  # noqa: E402
+from solus.agent import Solus  # noqa: E402
+from solus.config import Provider  # noqa: E402
+from solus.llm import LLM  # noqa: E402
+from solus.store import Store  # noqa: E402
 
 # the one number in this file that came from the provider: a 400
 # "payload below 26214400 bytes" at 36 MB, measured on nim-vision 12-16
@@ -61,16 +71,16 @@ def test_a_photo_above_our_old_cap_is_sent_because_the_provider_takes_it():
     assert out.get("shrunk") is True
 
 
-def test_a_photo_over_the_providers_ceiling_is_refused_in_its_terms():
+def test_a_photo_over_the_old_ceiling_is_shrunk_rather_than_refused():
+    """There is no byte refusal any more (12-17): the 26,214,400 figure came
+    from one response, could not be reproduced, and a sentence may only name
+    a number we can stand behind. _shrink brings a 32 MB picture under a
+    megabyte, so the gate was never doing the work."""
     data = _jpeg(4800, 3600, quality=100, noise=True)
-    if len(data) <= PROVIDER_MAX:          # the fixture must actually be over
-        pytest.skip("fixture came out under the provider ceiling")
-    with pytest.raises(vision.ImageRefused) as e:
-        vision.read(data)
-    why = e.value.why
-    assert "25 MB" in why or "26214400" in why, why
-    assert "model takes" not in why, why
-    assert e.value.hint, "a refusal he cannot act on is a dead end"
+    assert len(data) > PROVIDER_MAX, len(data)
+    out = vision.read(data)
+    assert out.get("shrunk") is True
+    assert out["size"] <= vision.MAX_SEND_BYTES, out["size"]
 
 
 def test_no_refusal_blames_the_model_for_our_own_pixel_ceiling():
@@ -80,3 +90,124 @@ def test_no_refusal_blames_the_model_for_our_own_pixel_ceiling():
     src = inspect.getsource(vision)
     assert "larger than the model takes" not in src, (
         "the pixel refusal still names the model for our own ceiling")
+
+
+class _DroppingServer:
+    """A provider that closes the connection when the body is over a limit.
+
+    Measured against the hosted API on 12-17: a 25.3 MB body produced a
+    ReadError with no status at all, not a 4xx we could read. This is that
+    shape, at a size a test can afford."""
+
+    def __init__(self, limit: int):
+        self.limit = int(limit)
+        self.sizes = []
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", 0) or 0)
+                outer.sizes.append(n)
+                if n > outer.limit:
+                    try:
+                        self.connection.close()
+                    except Exception:                      # noqa: BLE001
+                        pass
+                    self.close_connection = True
+                    return
+                body = json.dumps({"choices": [{
+                    "message": {"role": "assistant", "content": "seen"},
+                    "finish_reason": "stop"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}/v1"
+
+    def stop(self):
+        try:
+            self.httpd.shutdown()
+        except Exception:                                  # noqa: BLE001
+            pass
+
+
+def _app_on(srv_url, tmp_path):
+    os.environ["K1"] = "test"
+    prov = Provider(name="p1", base_url=srv_url, api_key_env="K1",
+                    model="m1", vision=True, timeout=10)
+    cfg = make_cfg(tmp_path, [prov])
+    cfg.require_search = False
+    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    for p in app.cfg.providers:
+        p.vision = True
+    app.llm._eyes = {p.name: True for p in app.cfg.providers}
+    app._extra_tools = []
+    app._wire_modules()
+    return app
+
+
+def _photo_turn(app, data):
+    import asyncio
+
+    async def file_bytes(fid):
+        return data
+
+    app.tg.file_bytes = file_bytes
+
+    async def go():
+        await app._route({"photo_file_id": "p1", "text": "what is this?",
+                          "message_id": 1})
+        return await wait_for_text(app, wait=25.0)
+
+    got = asyncio.run(go())
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    return got, (texts[-1] if texts else "")
+
+
+def test_a_dropped_connection_on_a_big_picture_names_the_picture(
+        tmp_path, monkeypatch):
+    """The failure the row is about: above the practical limit the provider
+    drops the connection and there is no status to read, so the old path said
+    "the image reader failed on it" - a size rejection wearing the model's
+    name."""
+    monkeypatch.setattr(llm_mod, "VISION_DROP_BYTES", 100_000)
+    srv = _DroppingServer(limit=50_000)
+    try:
+        app = _app_on(srv.url, tmp_path)
+        data = _jpeg(900, 700, quality=95, noise=True)
+        got, reply = _photo_turn(app, data)
+        assert got, "no reply"
+        assert srv.sizes, "nothing was even sent"
+        assert "couldn't send that picture" in reply, reply
+        assert "MB" in reply, reply
+        assert "reader failed" not in reply, reply
+    finally:
+        srv.stop()
+
+
+def test_a_dropped_connection_on_a_small_picture_is_still_a_failure(
+        tmp_path, monkeypatch):
+    """The control, so the sentence cannot become a way of blaming the picture
+    for every network drop: under the threshold a drop stays a plain failure."""
+    monkeypatch.setattr(llm_mod, "VISION_DROP_BYTES", 24 * 1024 * 1024)
+    srv = _DroppingServer(limit=50_000)
+    try:
+        app = _app_on(srv.url, tmp_path)
+        data = _jpeg(900, 700, quality=95, noise=True)
+        got, reply = _photo_turn(app, data)
+        assert got, "no reply"
+        assert "reader failed" in reply, reply
+        assert "couldn't send that picture" not in reply, reply
+    finally:
+        srv.stop()

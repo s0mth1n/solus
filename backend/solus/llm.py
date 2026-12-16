@@ -406,7 +406,74 @@ class VisionRefused(VisionUnavailable):
         self.args = (f"the provider refused the image ({status})",)
 
 
-def vision_failure(provider: str, err: Exception) -> VisionUnavailable:
+class VisionTooLarge(VisionRefused):
+    """The connection died while a big picture was going up, and the picture
+    was big enough that its size is the likely cause (12-17).
+
+    Measured against the hosted API: a 22.7 MB body went through and a 25.3 MB
+    body dropped the connection with a ReadError and no status at all. Without
+    this class that drop came out as VisionUnavailable and the turn said "the
+    image reader failed on it" - a size rejection wearing the model's name,
+    which is the failure this lane exists to stop."""
+
+    def __init__(self, provider: str = "", sent: int = 0):
+        super().__init__(provider, status=0, detail="")
+        self.sent = int(sent or 0)
+        self.args = (f"the picture was too big to send "
+                     f"({self.sent / 1048576:.1f} MB)",)
+
+
+# ABOVE THIS MUCH IMAGE DATA, A DROPPED CONNECTION IS READ AS A SIZE PROBLEM
+# rather than a broken reader. Measured 12-17 on the hosted API: 22.7 MB of
+# body went through, 25.3 MB dropped. This sits between them, and a drop below
+# it stays a plain failure - a small request that dies is the network or the
+# provider, and blaming the picture would be the same mistake in reverse.
+VISION_DROP_BYTES = 24 * 1024 * 1024
+
+
+def image_payload_bytes(messages: list) -> int:
+    """How much image data one request carries, in the bytes that go on the
+    wire: the base64 behind each data URL."""
+    total = 0
+    for m in messages or []:
+        content = m.get("content") if isinstance(m, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "image_url":
+                continue
+            url = (part.get("image_url") or {}).get("url") or ""
+            if isinstance(url, str) and url.startswith("data:"):
+                comma = url.find(",")
+                if comma > 0:
+                    total += len(url) - comma - 1
+    return total
+
+
+_DROP_NAMES = ("ReadError", "WriteError", "RemoteProtocolError",
+               "ConnectError", "ConnectionError", "ConnectionResetError",
+               "BrokenPipeError", "IncompleteRead")
+_TIMEOUT_NAMES = ("ReadTimeout", "ConnectTimeout", "WriteTimeout",
+                  "PoolTimeout", "TimeoutException", "TimeoutError")
+
+
+def _connection_drop(err) -> bool:
+    """True when the failure is the connection going away rather than the
+    server answering. A timeout is not a drop: it has its own handling."""
+    seen = 0
+    while err is not None and seen < 8:
+        name = type(err).__name__
+        if name in _TIMEOUT_NAMES:
+            return False
+        if name in _DROP_NAMES:
+            return True
+        err = getattr(err, "__cause__", None) or getattr(err, "__context__", None)
+        seen += 1
+    return False
+
+
+def vision_failure(provider: str, err: Exception,
+                   sent_bytes: int = 0) -> VisionUnavailable:
     """The right exception for a failed vision call, from the provider's own
     answer.
 
@@ -449,6 +516,8 @@ def vision_failure(provider: str, err: Exception) -> VisionUnavailable:
     if 400 <= status <= 499:
         return VisionRefused(provider, status=status,
                              detail=str(getattr(err, "body", "") or err))
+    if sent_bytes >= VISION_DROP_BYTES and _connection_drop(err):
+        return VisionTooLarge(provider, sent_bytes)
     return VisionUnavailable(provider)
 
 
@@ -1544,7 +1613,8 @@ class LLM:
             # every provider that could have read the image failed at it. A
             # cooldown would park the turn on a wait that is not the reason,
             # and he would get silence (live 12-11, nim-vision 503).
-            _vf = vision_failure(providers[0].name, last_err)
+            _vf = vision_failure(providers[0].name, last_err,
+                                 sent_bytes=image_payload_bytes(messages))
             # EVERY provider's answer, not only the last one: the exception
             # the chain raises is the final provider's failure, so with one
             # 503 and then a 400 the informative one is invisible. The reason

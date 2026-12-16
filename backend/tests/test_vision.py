@@ -182,18 +182,20 @@ def test_a_13_mb_picture_is_shrunk_not_refused(tmp_path):
     srv.stop()
 
 
-def test_a_picture_over_the_providers_measured_ceiling_is_refused(tmp_path):
-    """The one byte refusal that came from the provider, named in its terms."""
-    app, srv = _wired(tmp_path, [{"content": "should never be asked"}])
+def test_a_30_mb_picture_is_shrunk_and_sent(tmp_path):
+    """NO BYTE REFUSAL IS LEFT (12-17). The 26,214,400-byte ceiling came from
+    a single provider response and could not be reproduced when it was checked
+    (the API took a 22.7 MB body and dropped a 25.3 MB one with no status), so
+    it is not a number a sentence may name. _shrink brings a 30 MB file under
+    a megabyte, which is the work the gate was standing in front of."""
+    app, srv = _wired(tmp_path, [{"content": "a small picture"}])
     _eyes(app)
     p = tmp_path / "enormous.png"
     p.write_bytes(_tiny_png(64, 64) + b"\x00" * (30 * 1024 * 1024))
     _ask_photo(app, p)
     said = _texts(app)[-1]
-    assert "can't read that image" in said and "30.0 MB" in said, said
-    assert "25 MB" in said, said
-    assert "12 MB" not in said, said
-    assert srv.requests == []
+    assert "can't read that image" not in said, said
+    assert srv.requests, "the picture never reached the provider"
     srv.stop()
 
 
