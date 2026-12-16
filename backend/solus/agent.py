@@ -15920,6 +15920,22 @@ class Solus:
             self.trace("keep_compound", rest=_tail[:40],
                        n=int(lp.get("count") or 0))
             return False
+        if not changed and not _KEEP_MEMORY_WORD.search(text):
+            # A STEER IN THE CLOTHES OF A KEEP (main 12-17). "keep it to one
+            # page" amends the PDF being made; the leading "keep" claimed it
+            # for this path first, nothing was pinnable, and he was told "there
+            # was nothing stored about that to keep" while the steer was
+            # dropped on the floor - the task ran on without it. When nothing
+            # pinned, a task is running, and the sentence carries no memory
+            # word ("forever", "remember"), the steer judge decides instead of
+            # this path answering for it.
+            try:
+                _running = bool(self.store.running_tasks())
+            except Exception:          # noqa: BLE001 - never lose the message
+                _running = False
+            if _running:
+                self.trace("keep_falls_to_steer", text=text[:40])
+                return False
         if changed:
             out = (getattr(self, "_keep_line", "") or
                    "Kept - I will not let that go.")
@@ -39077,6 +39093,14 @@ _FORGET_CUE = re.compile(
     r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
     r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
     r"(?:forget|delete|erase|drop)\b(?!\s+(?:it|this|that)\s*$)")
+
+
+# A keep that says it is a memory ("keep the flat deposit forever") is a pin
+# even while work is running; a bare "keep it to one page" is an amendment to
+# what is being made (main 12-17).
+_KEEP_MEMORY_WORD = re.compile(
+    r"(?i)\b(?:forever|always|remember|never\s+forget|don'?t\s+forget|"
+    r"do\s+not\s+forget|for\s+good|permanently)\b")
 
 
 _PIN_CUE = re.compile(
