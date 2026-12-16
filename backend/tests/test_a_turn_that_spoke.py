@@ -24,8 +24,8 @@ from solus.agent import Solus  # noqa: E402
 from solus.telegram import Telegram  # noqa: E402
 
 # the box's line, verbatim in shape: it points back and it is an answer
-HIS_LINE = ("That reminder change did not go through - your reminders are "
-            "unchanged. The reminder you asked about is still set for "
+HIS_LINE = ("I did not change your reminders: nothing was written, so "
+            "nothing changed. The reminder you asked about is still set for "
             "tomorrow at 8:15 PM, and nothing else was touched.")
 
 
