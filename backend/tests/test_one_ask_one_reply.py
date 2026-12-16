@@ -2,15 +2,16 @@
 
 Driven, not read: a reminder ask produces two messages on the box - the
 tool's own ack ("Reminder set for Fri 18 Dec, 8:15 PM: call the bank") and
-then the model's line as a second message. Measured here in four shapes, and
-in one of them the second line contradicts the first: the reminder exists and
+then the model's line as a second message. Two shapes are pinned here, and in
+one of them the second line contradicts the first: the reminder exists and
 the model says "I wasn't able to set that reminder."
 
 The third message comes from the same place: anything that makes the model's
 line longer than one message (a chunked answer) adds a send on top of the
 ack, so one ask lands as three.
 
-This file pins the shape as it is, so the fix has something to turn red.
+Both tests were red on main and are green with the fix: the ack and the model's
+line leave as one message, and a line that contradicts the ack does not go out.
 """
 
 import asyncio
@@ -57,3 +58,17 @@ def test_the_second_line_cannot_contradict_the_first(tmp_path):
     sent = _drive(tmp_path, "I wasn't able to set that reminder.")
     assert len(sent) == 1, ("one ask produced %d messages: %r"
                             % (len(sent), sent))
+    # A COUNT IS NOT THE CONTRACT (gate 6, 12-17): with the contradiction check
+    # removed the denial shipped and the ack was lost, and len()==1 still held.
+    # The message has to be the true one.
+    assert "Reminder set for" in sent[0], sent[0]
+    assert "wasn't able to" not in sent[0], sent[0]
+
+
+def test_a_long_answer_does_not_add_a_third_message(tmp_path):
+    """The chunked-answer case: an answer too long for one message used to add a
+    send on top of the ack, so one ask landed as three. The ack rides with the
+    answer, and no line denies the reminder."""
+    sent = _drive(tmp_path, "x" * 9000)
+    assert "Reminder set for" in sent[0], sent[0][:80]
+    assert not any("wasn't able" in m for m in sent), sent[:2]
