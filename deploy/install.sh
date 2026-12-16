@@ -639,6 +639,18 @@ if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ] \
   printf '  runs as %s, the user that holds the keys. Install util-linux.\n' \
     "$USER_NAME"
 fi
+if [ "$SHELL_OK" != "1" ] && [ -z "$ROOT" ]; then
+  # THE FOLDER IS MADE WHETHER OR NOT THE SHELL USER CHECK PASSED (main
+  # 12-16). It was created inside that branch, so on a box where the check
+  # failed the env file named a path that did not exist: ensure_workspace()
+  # then tried to makedirs it as the app user, could not create under
+  # root-owned /var/lib, returned "", and every shell command was refused -
+  # the same symptom as before, on a new path.
+  install -d -m 2770 -o "$USER_NAME" -g "$USER_NAME" "$SHELL_WORK" \
+    && record "$SHELL_WORK" \
+    && printf '  %s made for the shell (the shell user is not in use yet)\n' \
+      "$SHELL_WORK"
+fi
 if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
   # the folder a command may write in: his user owns it, the shell user's
   # group writes it (setgid so new files keep the group), and neither group
@@ -1094,11 +1106,14 @@ PY
   fi
   if [ "$SHELL_OK" = "1" ]; then
     set_kv SOLUS_SHELL_USER "$SHELL_USER"
-    # his folder is where a command may write; only set it when the config
-    # does not name one already
-    if ! grep -q '^ *workspace_root:' "$ETC/config.yaml" 2>/dev/null; then
-      set_kv SOLUS_WORKSPACE_ROOT "$SHELL_WORK"
-    fi
+  fi
+  # THE WORKSPACE IS A HOST PATH, AND IT IS NAMED WHETHER OR NOT THE SHELL
+  # USER WORKS (main 12-16). This was inside the SHELL_OK branch, so on a box
+  # where the shell user check failed the variable was never written, and the
+  # app fell back to its default - which used to be the Android shared-storage
+  # path. The install creates the folder either way, so the setting follows.
+  if ! grep -q '^ *workspace_root:' "$ETC/config.yaml" 2>/dev/null; then
+    set_kv SOLUS_WORKSPACE_ROOT "$SHELL_WORK"
   fi
   if ! grep -q '^SOLUS_TG_TOKEN=.\+' "$envfile"; then
     printf '  no bot token yet: SOLUS_TG_TOKEN is empty, so the preflight will stop here.\n'

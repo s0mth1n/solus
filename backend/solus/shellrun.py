@@ -187,7 +187,36 @@ _SEEN_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc",
 # against a path that is wrong but approved.
 # The root is a SETTING so the name is a value and not a rebuild.
 WORKSPACE_MOUNT = "/workspace"
-WORKSPACE_DEFAULT = "/storage/emulated/0/Solus"
+# THE PHONE PATH IS THE PHONE'S (main 12-16). This was the default everywhere,
+# and nothing on a Linux host sets SOLUS_WORKSPACE_ROOT - so on the VPS the
+# app's workspace WAS /storage/emulated/0/Solus, created by the install as
+# root:root and unwritable by the app or the shell user. The default follows
+# the platform now: shared storage on Android, the work folder a Linux install
+# creates on anything else.
+WORKSPACE_DEFAULT_ANDROID = "/storage/emulated/0/Solus"
+WORKSPACE_DEFAULT_HOST = "/var/lib/solus-work"
+WORKSPACE_DEFAULT = WORKSPACE_DEFAULT_HOST
+
+
+def _is_android() -> bool:
+    """Whether this is an Android device, by the platform's own markers.
+
+    ANDROID_ROOT alone is not one (main 12-16): it is a plain environment
+    variable, and a Linux host that happens to export it would be handed the
+    phone's shared-storage path - the dangerous direction, since that path is
+    what the app cannot write. Android also has the platform's own files, so
+    the check asks for one of those.
+    """
+    if not os.environ.get("ANDROID_ROOT"):
+        return False
+    for marker in ("/system/build.prop", "/system/bin/app_process",
+                   "/system/bin/sh"):
+        try:
+            if os.path.exists(marker):
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def _this_user() -> str:
@@ -385,9 +414,11 @@ def allow_traverse(path: str) -> None:
 
 
 def workspace_root() -> str:
-    """Where his folder is. A setting, defaulted to the folder main named."""
-    p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or WORKSPACE_DEFAULT).strip()
-    return os.path.abspath(p) if p else WORKSPACE_DEFAULT
+    """Where his folder is. A setting, defaulted by platform."""
+    default = (WORKSPACE_DEFAULT_ANDROID if _is_android()
+               else WORKSPACE_DEFAULT_HOST)
+    p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or default).strip()
+    return os.path.abspath(p) if p else default
 
 
 def workspace_root_ok() -> bool:
@@ -1019,6 +1050,17 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
     new = re.sub(r"(?<![\w./=~*-])(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)",
                  _sub, cmd)
     return new, moved
+
+
+def network_needs_a_sandbox() -> bool:
+    """Would a network command be refused here because the box cannot prove
+    its sandbox? The one question the card path has to ask before it offers an
+    approval: a card is not enough when confinement cannot be proven."""
+    try:
+        st = sandbox_state()
+    except Exception:      # noqa: BLE001 - an unmeasurable box is not proven
+        return not network_when_unsandboxed()
+    return st.get("state") != "passed" and not network_when_unsandboxed()
 
 
 def network_when_unsandboxed() -> bool:

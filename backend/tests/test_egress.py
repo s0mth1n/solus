@@ -251,3 +251,39 @@ def test_a_watch_whose_page_redirects_off_host_does_not_fire(tmp_path):
     assert after["failures"] == 1
     assert not [b for k, b in app.tg.sent if "Watch fired" in b]
     page.stop()
+
+
+def test_the_card_sites_ask_before_they_card(monkeypatch):
+    """The question belongs where the card is built, not where it runs.
+
+    An approved card sets ctx.network_ok, so asking inside _shell only covers
+    the path where no card was approved - which is the test's path, not his.
+    Both card sites call the one helper, and this drives that helper.
+    """
+    from solus import agent as agent_mod, shellrun
+
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "unavailable",
+                                 "reason": "launcher_missing", "launcher": ""})
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    line = agent_mod._network_without_a_sandbox("curl -s https://example.com")
+    assert line.startswith("I didn't run that"), line
+    assert "cannot prove its sandbox" in line and "web_fetch" in line
+    # a command that needs no network is untouched by it
+    assert agent_mod._network_without_a_sandbox("echo hi") == ""
+    # and when the sandbox IS proven, the card stands
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "passed", "reason": "",
+                                 "launcher": "/usr/bin/bwrap"})
+    assert agent_mod._network_without_a_sandbox(
+        "curl -s https://example.com") == ""
+
+
+def test_both_card_sites_use_the_helper():
+    """A source check, because the two sites are deep inside the turn loops:
+    if either builds its own sentence again, one of them will drift."""
+    import inspect
+    from solus import agent as agent_mod
+    src = inspect.getsource(agent_mod)
+    assert src.count("_network_without_a_sandbox(") >= 3, \
+        "the helper and its two call sites"
