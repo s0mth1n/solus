@@ -669,16 +669,46 @@ def test_hash_and_servers_come_from_the_same_bytes(tmp_path):
 
 def test_example_config_parses():
     """The shipped example has to be a config the app would actually load:
-    one stdio server named weather, the open-meteo package, no env needed."""
+    the weather server as it always was, plus the four the gap list names -
+    calendar, gmail, gdrive and an image generator - every one a stdio npx
+    entry with no env needed (row 62: the client exists, this is the wiring)."""
     import pathlib
     p = pathlib.Path(__file__).resolve().parent.parent / "mcp.example.json"
     servers, problems = mcp.load_config(str(p))
     assert problems == []
-    assert [s.name for s in servers] == ["weather"]
+    assert [s.name for s in servers] == ["weather", "calendar", "gmail",
+                                         "gdrive", "image"]
     s = servers[0]
     assert s.transport == "stdio" and s.command == "npx"
     assert any("open-meteo" in a for a in s.args)
     assert s.enabled and s.env == {} and s.url == ""
+
+
+def test_every_example_server_is_pinned_to_an_exact_version():
+    """A floating tag in the example is a server that changes under him: the
+    app spawns whatever npx resolves that day, and nothing records what ran.
+    Every package the example names carries @x.y.z, and each of the four
+    gap-list families names its own package rather than reusing one."""
+    import json
+    import pathlib
+    import re
+    p = (pathlib.Path(__file__).resolve().parent.parent
+         / "mcp.example.json")
+    raw = json.loads(p.read_text(encoding="utf-8"))["servers"]
+    assert set(raw) == {"weather", "calendar", "gmail", "gdrive", "image"}
+    for name, entry in raw.items():
+        assert entry["transport"] == "stdio", name
+        assert entry["command"] == "npx", name
+        args = entry["args"]
+        assert args[:1] == ["-y"], (name, args)
+        pkg = args[1]
+        assert re.search(r"@\d+\.\d+\.\d+$", pkg), (name, pkg)
+    fam = {name: raw[name]["args"][1].rsplit("@", 1)[0] for name in raw}
+    assert fam["gdrive"] == "@modelcontextprotocol/server-gdrive"
+    assert fam["calendar"] == "@cocal/google-calendar-mcp"
+    assert fam["gmail"] == "gmail-mcp"
+    assert fam["image"] == "mcp-image-generator"
+    assert len(set(fam.values())) == 5
 
 
 def test_close_kills_the_whole_process_group(tmp_path):

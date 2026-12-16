@@ -22220,6 +22220,29 @@ class Solus:
             if _g:
                 base_front_tools = list(base_front_tools) + _g
                 self.trace("google_turn_in_front", tools=len(_g))
+        if isinstance(user_content, str) and not page_turn \
+                and getattr(self, "mcp", None):
+            # A CONFIGURED SERVER'S TOOLS ARE OFFERED ON THE TURN THAT NAMES
+            # IT (row 62, 12-17). The worker has carried mcp tools for a
+            # while; the front - the turn a person actually talks to - never
+            # saw one, so "what is on my calendar" had no tool even with the
+            # server running and configured. Offered by server name, in the
+            # same shape as the phone and google turns above, because the
+            # front schema has a byte budget and every tool costs it.
+            _low = user_content.lower()
+
+            def _names_a_family(tool_name: str) -> bool:
+                parts = str(tool_name).split("__")
+                if len(parts) < 3:
+                    return False
+                words = _MCP_FAMILY.get(parts[1]) or (parts[1],)
+                return any(w and w in _low for w in words)
+
+            _mcp = [t for t in self.mcp.tools()
+                    if _names_a_family(t["function"]["name"])]
+            if _mcp:
+                base_front_tools = list(base_front_tools) + _mcp
+                self.trace("mcp_turn_in_front", tools=len(_mcp))
         for _ in range(steps):
             try:
                 msg = await self._chat(msgs, tools=tools.filter_tools(
@@ -22707,6 +22730,20 @@ class Solus:
             _gate = await self._front_command_gate(name, args)
             if _gate:
                 return _gate
+        if name.startswith("mcp__") and getattr(self, "mcp", None):
+            # THE FRONT HAS TO BE ABLE TO CALL WHAT IT OFFERS (row 62, 12-17).
+            # Offering the tool in the schema without a dispatch branch made
+            # the call come back "error: unknown tool mcp__files__echo" - a
+            # tool the model can see and cannot use, which is worse than one
+            # it never saw. The worker has had this branch; the front had the
+            # egress check below and nothing to run.
+            try:
+                return await self.mcp.call(name, args)
+            except Exception as e:      # noqa: BLE001 - say it, do not raise
+                self.trace("front_mcp_failed", tool=name,
+                           err=f"{type(e).__name__}: {e}"[:120])
+                return (f"error: the {name.split('__')[1]} server could not "
+                        f"answer ({type(e).__name__}). Nothing was changed.")
         bad = self._phone_web_misroute(name, args)
         if bad:
             return bad
@@ -33823,6 +33860,19 @@ _BUNDLE_NOTE = (
     "EVERY one before you end the turn: each question answered, each "
     "reminder or note confirmed, each task started. Never answer only "
     "one and drop the rest.]")
+
+# WHAT A FAMILY IS CALLED IN A SENTENCE, not what the server is called in
+# the config (row 62, 12-17): "send the photos to my drive" names the drive
+# family and never says "gdrive", so matching the identifier alone offered
+# nothing on the one phrasing a person actually uses. Keys are the config
+# server names the example ships; a server with no entry here still offers
+# its tools when its own name is in the message.
+_MCP_FAMILY = {
+    "gdrive": ("drive", "gdrive"),
+    "gmail": ("gmail", "mail", "email", "inbox"),
+    "calendar": ("calendar", "cal", "diary"),
+    "image": ("image", "picture", "photo", "pic"),
+}
 
 _BUNDLE_ONE_THOUGHT_NOTE = (
     "[system note: the last bubble is ONE thought of his, sent in %s "
