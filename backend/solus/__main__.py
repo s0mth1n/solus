@@ -418,4 +418,12 @@ if __name__ == "__main__":
         if isinstance(e, migrations.TooNew):
             print(str(e))
             sys.exit(1)
+        # WHY IT DIED, WRITTEN WHERE THE NEXT BOOT CAN READ IT (main 12-16):
+        # systemd restarts this process five seconds later, so a crash is a
+        # gap the owner never sees and never hears explained.
+        try:
+            from . import crashnote
+            crashnote.write(sys.argv[1:], e)
+        except Exception:       # noqa: BLE001 - never mask the real error
+            pass
         raise

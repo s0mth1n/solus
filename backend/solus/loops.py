@@ -97,10 +97,27 @@ NOT_A_BACKGROUND_LOOP = {"_typing_loop", "_front_loop",
 
 
 def beat(agent, name: str) -> None:
-    """One heartbeat: this loop is still turning."""
+    """One heartbeat: this loop is still turning.
+
+    The wait it just left is cleared with the beat: a stale "waiting on"
+    from three turns ago would be worse than none."""
     try:
         agent.__dict__.setdefault("_loop_beats", {})[name] = time.time()
+        (agent.__dict__.setdefault("_loop_doing", {})).pop(name, None)
     except Exception:  # noqa: BLE001 - a beat never breaks the loop
+        pass
+
+
+def waiting(agent, name: str, doing: str) -> None:
+    """This loop is about to block on something; say what.
+
+    A stall line that only says what a loop is FOR ("it fires the schedules
+    he set") leaves the question it was meant to answer - what was it doing
+    when it stopped - unanswered. This is the live half of that answer
+    (main 12-16)."""
+    try:
+        agent.__dict__.setdefault("_loop_doing", {})[name] = str(doing)[:80]
+    except Exception:  # noqa: BLE001
         pass
 
 
@@ -124,6 +141,8 @@ def state(agent, now: float | None = None) -> list[dict]:
         out.append({"name": name, "label": spec["label"],
                     "does": spec["does"], "age_s": int(age),
                     "stale_s": int(limit),
+                    "doing": (agent.__dict__.get("_loop_doing") or {}
+                              ).get(name, ""),
                     "state": ("stuck" if limit and age > limit else "alive")})
     return out
 

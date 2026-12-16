@@ -3010,6 +3010,67 @@ class Solus:
         self._import_task = asyncio.ensure_future(waimport.drive(
             self.store, chat, self.cfg, emit=self._emit_app))
 
+    async def _say_why_it_restarted(self, prev_exit: str, last: float) -> None:
+        """One line for a restart the owner did not ask for.
+
+        A quick restart used to say nothing at all: the downtime line needs
+        a five-minute gap, and systemd comes back in five seconds, so a
+        crash loop churned in total silence. A clean stop is a deploy and
+        says nothing; anything else names the reason when the process left
+        one behind, and counts a streak (main 12-16)."""
+        if prev_exit != "killed":
+            return
+        from . import crashnote
+        now = time.time()
+        note = crashnote.read(self.cfg.data_dir)
+        crashnote.clear(self.cfg.data_dir)
+        if not note and last and (now - float(last)) >= 300:
+            # a long outage has its own line, and that line already says the
+            # host killed it: two messages about one restart is the noise
+            # this row exists to remove
+            self.trace("restart_left_to_downtime_line",
+                       down_s=round(now - float(last)))
+            return
+        try:
+            stamps = [float(x) for x in
+                      json.loads(self.store.kv_get("restart_ts", "[]"))]
+        except (TypeError, ValueError):
+            stamps = []
+        stamps = [t for t in stamps if now - t < 86400] + [now]
+        try:
+            self.store.kv_set("restart_ts", json.dumps(stamps[-50:]))
+        except Exception:       # noqa: BLE001
+            pass
+        hour = [t for t in stamps if now - t < 3600]
+        # one line per quarter hour: a crash loop is worth one explanation,
+        # not twelve, and the streak count is inside the line when it is
+        # still climbing
+        try:
+            said_at = float(self.store.kv_get("restart_said_ts", "0") or 0)
+        except (TypeError, ValueError):
+            said_at = 0.0
+        if said_at and now - said_at < 900 and len(hour) < 3:
+            self.trace("restart_silent", in_hour=len(hour))
+            return
+        if note and float(note.get("ts") or 0) >= float(last or 0) - 1:
+            text = crashnote.line(note, len(hour))
+        else:
+            text = ("I restarted because I was stopped without warning - "
+                    "the host took me down, not anything you asked for.")
+            if len(hour) >= 3:
+                text += (f" That is {len(hour)} restarts in the last hour, "
+                         f"so something is wrong with me rather than with "
+                         f"the box.")
+        try:
+            if await self._say(text, proactive=True):
+                self.store.add_message(CHAT_SESSION, "assistant", text)
+                self.store.kv_set("restart_said_ts", str(now))
+                self._restart_explained = True
+                self.trace("restart_explained", in_hour=len(hour),
+                           crashed=bool(note))
+        except Exception as e:  # noqa: BLE001 - boot never dies on a line
+            self.trace("restart_line_failed", err=type(e).__name__)
+
     async def _boot_recovery(self) -> None:
         """Tasks left running by a restart are parked and announced once,
         never silently lost and never auto-revived into the queue. The
@@ -3141,6 +3202,7 @@ class Solus:
         self.trace("boot", interrupted=len(lost), rss_mb=_rss_mb(),
                    prev_exit=prev_exit,
                    down_s=(round(time.time() - last) if last else None))
+        await self._say_why_it_restarted(prev_exit, last)
         for t in lost:
             ck = self.store.kv_get(f"task_ckpt_{t['id']}")
             if ck:
@@ -3236,7 +3298,8 @@ class Solus:
             text += ("" if (dropped and not lost) else ("Say the word and I'll rerun it." if len(lost) == 1
                      else "Say the word and I'll rerun them.") if lost else
                      "Send it again if you still want it.")
-            if prev_exit == "killed":
+            if prev_exit == "killed" and not getattr(
+                    self, "_restart_explained", False):
                 # survey 16: say whose fault the restart was
                 text += ("\nI was killed and restarted by the host, not "
                          "you; anything cut off is listed above.")
@@ -3367,6 +3430,7 @@ class Solus:
         goes to _poll_supervisor, which is the part that decides whether to
         retry, what to say, and when to stop trying (main 12-16)."""
         while not self._stopping:
+            self._loop_waiting("poll", "Telegram to answer the long poll")
             self._poll_task = asyncio.ensure_future(self.tg.poll())
             try:
                 await asyncio.wait({self._poll_task})
@@ -3443,6 +3507,8 @@ class Solus:
                     return
                 wait = self.POLL_BACKOFF[min(fails,
                                              len(self.POLL_BACKOFF)) - 1]
+                self._loop_waiting("poll", "the next retry after a death, "
+                                      + str(int(wait)) + "s out")
                 self.store.kv_set("poll_backoff", str(int(wait)))
                 if fails == 1:
                     self.store.kv_set("poll_down", "1")
@@ -3460,6 +3526,14 @@ class Solus:
     LOOP_MAX_FAILS = 5
     #: the wait before each restart, in seconds
     LOOP_BACKOFF = (5, 15, 45, 120, 300)
+
+    def _loop_waiting(self, name: str, doing: str) -> None:
+        """Say what a loop is about to block on, for a stall report.
+
+        Not _waiting: that name is already the set of task ids parked on the
+        worker cap, and shadowing it made every poll die with "a set is not
+        callable"."""
+        loopsmod.waiting(self, name, doing)
 
     def _beat(self, name: str) -> None:
         """This loop is still turning, and if it was reported down or
@@ -3579,7 +3653,10 @@ class Solus:
                 (row["label"][0].upper() + row["label"][1:]) +
                 " is still running but has done nothing for " +
                 str(row["age_s"] // 60 or 1) + " minutes (it " +
-                row["does"] + "). Everything else keeps running; "
+                row["does"] +
+                (", and the last thing it was waiting on was "
+                 + row["doing"] if row.get("doing") else "") +
+                "). Everything else keeps running; "
                 "if it stays quiet, restart me.")
 
     async def _loop_stall_watch(self) -> None:
@@ -4197,6 +4274,7 @@ class Solus:
                 wait = self.store.next_job_in(now)
             except Exception as e:
                 print(f"[schedule] {e}", flush=True)
+            self._loop_waiting("schedule", f"the next due time, {int(wait)}s out")
             await asyncio.sleep(wait)
 
     async def _offline_turn(self, text: str, reply_to) -> None:
@@ -4254,6 +4332,7 @@ class Solus:
                     self.trace("brief_failed", err=str(e)[:120])
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
+            self._loop_waiting("watch", "the next check, 20s out")
             await asyncio.sleep(20)
 
     async def _delegate_fresh(self, title: str, brief: str, **kw):
@@ -4561,6 +4640,9 @@ class Solus:
                         await g.tick()
             except Exception as e:
                 self.trace("heartbeat_error", err=str(e)[:100])
+            self._loop_waiting("heartbeat",
+                          f"the next check-in, "
+                          f"{self.cfg.heartbeat_minutes} minutes out")
             await asyncio.sleep(self.cfg.heartbeat_minutes * 60)
 
     async def _selfmon_loop(self) -> None:
@@ -5207,6 +5289,7 @@ class Solus:
     async def _delivery_loop_inner(self) -> None:
         while not self._stopping:
             self._beat("delivery")
+            self._loop_waiting("delivery", "the next finished task")
             res = await self.results.get()
             # the get side is traced as well as the put: a put with no get
             # and a get with no put look the same in a log that has only
