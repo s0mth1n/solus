@@ -5,9 +5,10 @@ carrying an error body - all returned a message id and were remembered as
 delivered, so the caller could not tell a delivery from a silence.
 
 The discipline is Baileys' (WhiskeySockets/Baileys, packages/baileys/src/
-Socket/messages-send.ts at 20e78d4: the awaitServerAck option resolves only
-after the server acknowledged, rejects on an error ack, and waitForAck times
-out rather than assuming). A response with no wamid is unconfirmed: it may
+Socket/messages-send.ts at 20e78d4, read here: awaitServerAck at 987/1000
+and used at 1839; waitForAck defined at 1901, called at 1936 and 1996,
+throwing "Server rejected the message" on an error ack and timing out on
+config.defaultQueryTimeoutMs). A response with no wamid is unconfirmed: it may
 have gone, which is not the same as "it did not go", and neither may be
 reported as sent (12-16).
 """
@@ -81,6 +82,10 @@ def test_a_socket_that_never_answers_times_out_rather_than_succeeding(
     ch = _ch(tmp_path, asyncio.TimeoutError())
     assert _send(ch) is None
     assert not ch._outbox, "an unanswered send was queued for retry"
+    # and it must say which send is in doubt: a timeout that left the send
+    # looking confirmed is a check that cannot fail (12-16)
+    assert ch.unconfirmed, "an unanswered send was not reported at all"
+    assert "the answer" in ch.unconfirmed[0]["text"].lower(), ch.unconfirmed
 
 
 def test_a_send_with_an_ack_is_not_queued(tmp_path):

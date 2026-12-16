@@ -267,6 +267,10 @@ class WhatsApp:
         self.port = int(port)
         self.path = path or PATH
         self._client = httpx.AsyncClient(
+            # 30s is the budget that decides unconfirmed vs failed. Do not
+            # "fix" a slow-but-working API by retrying: a duplicate to a real
+            # person is worse than a delay, so the trade is a trickle of
+            # in-doubt records instead of two identical messages (12-16)
             timeout=httpx.Timeout(30.0, connect=15.0))
         self._server = None
         self._stopping = False
