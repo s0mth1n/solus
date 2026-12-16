@@ -1372,6 +1372,23 @@ class Store:
         # log and every index built from it clean, and nothing downstream has
         # to remember to.
         content = self.redact_text(content)
+        # ONE LINE, ONE ROW (main 12-16): the send funnel records every line
+        # that leaves, and about a hundred call sites already record theirs
+        # by hand. Without this, routing the funnel through the record would
+        # write each of those twice. An identical assistant line in the same
+        # session, seconds apart, is the same line: the window is short
+        # because "Done." twice a minute apart is two things he was told.
+        if role == "assistant":
+            try:
+                last = self.db.execute(
+                    "SELECT role, content, ts FROM messages WHERE session=?"
+                    " ORDER BY id DESC LIMIT 1", (session,)).fetchone()
+                if (last and last[0] == "assistant"
+                        and str(last[1]) == content
+                        and time.time() - float(last[2]) < 5):
+                    return
+            except Exception:       # noqa: BLE001 - a dedupe never blocks
+                pass
         try:
             cur = self.db.execute(
                 "INSERT INTO messages(session, role, content, ts) "

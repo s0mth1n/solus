@@ -178,7 +178,12 @@ def register(app) -> Heartbeat:
         return m.get("content") or ""
 
     async def send(text):
-        await app.tg.send(text)
+        # THROUGH THE FUNNEL (main 12-16): the check-in is a line he reads,
+        # so it takes the guards every other line takes and leaves the row
+        # every other line leaves. It went out of tg.send directly, which is
+        # why a heartbeat could reach him and nothing in the store could say
+        # what it was.
+        await app._say(text, proactive=True)
         api = getattr(app, "appapi", None)
         if api is not None:
             api.emit("proactive", text=text)
