@@ -13392,7 +13392,9 @@ class Solus:
             # newest copy and the ctl could check it, but from chat there was
             # no way to see the list or pick one, so a copy he had was a line
             # in a report he could not act on.
-            await self._say(self._backups_text())
+            await self._say(self._backups_text(
+                show_all=text[len("/backups"):].strip().lower() in
+                ("all", "a")))
             return True
         if cmd == "/restore":
             await self._say(self._restore_text(text[len("/restore"):].strip()))
@@ -17303,10 +17305,13 @@ class Solus:
         return (f"{name} isn't in my folder any more, so I can't read the "
                 "rest of it. Send it again and I'll continue.")
 
-    def _backups_text(self) -> str:
-        """The restore points he has: what each is, when it was taken, what is
-        in it, and whether it opens. A copy that will not open is listed as
-        one that does not restore - not hidden, and never offered."""
+    def _backups_text(self, show_all: bool = False) -> str:
+        """The restore points he has: every copy by name, what it is, when it
+        was taken and how big it is, with the contents and whether it opens
+        for the newest five. A copy further back is listed as not checked
+        rather than left out - the restore checks it before it touches
+        anything, so he can still pick one - and a copy that will not open is
+        listed as one that does not restore, never hidden."""
         from . import backupcheck
         data = str(self.cfg.data_dir)
         points = backupcheck.restore_points(data)
@@ -17314,44 +17319,75 @@ class Solus:
             return ("There is no copy to go back to yet. The weekly job makes "
                     "the first one, and a data migration takes one before it "
                     "runs.")
+        shown = points if show_all else points[:12]
         rows = []
-        for r in points[:5]:
+        for i, r in enumerate(shown):
             when = _tz_dt(r["at"] or 0, self.cfg.timezone).strftime(
                 "%d %b %H:%M")
             what = ("a copy taken before a migration" if r["kind"]
                     == "pre-migration" else "a weekly snapshot")
-            v = backupcheck.verify(data, r["path"])
-            if v["ok"]:
-                rows.append(
-                    f"{r['name']} - {what}, {when}, "
-                    f"{v['size_mb']} MB, schema {v['rows'].get('schema')}, "
-                    f"{v['rows'].get('messages', 0)} messages, "
-                    f"{v['rows'].get('memory', 0)} facts, opens")
+            try:
+                mb = f"{os.path.getsize(r['path']) / 1048576:.1f} MB"
+            except OSError:
+                mb = "size unknown"
+            if i < 5:
+                v = backupcheck.verify(data, r["path"])
+                if v["ok"]:
+                    detail = (f"schema {v['rows'].get('schema')}, "
+                              f"{v['rows'].get('messages', 0)} messages, "
+                              f"{v['rows'].get('memory', 0)} facts, opens")
+                else:
+                    detail = ("does not restore "
+                              f"({v.get('error') or 'it did not verify'})")
             else:
-                rows.append(f"{r['name']} - {what}, {when}, does not restore "
-                            f"({v.get('error') or 'it did not verify'})")
-        older = ("" if len(points) <= 5
-                 else f"\nAnd {len(points) - 5} older.")
-        return ("Restore points, newest first:\n" + "\n".join(rows) + older
-                + "\n/restore <name> puts one back.")
+                detail = ("not checked here; a restore checks it before it "
+                          "changes anything")
+            rows.append(f"{r['name']} - {what}, {when}, {mb}, {detail}")
+        older = len(points) - len(shown)
+        tail = ""
+        if older > 0:
+            oldest = _tz_dt(points[-1]["at"] or 0, self.cfg.timezone)
+            tail = (f"\nAnd {older} older, back to "
+                    f"{oldest.strftime('%d %b')} - /backups all lists them.")
+        return ("Restore points, newest first:\n" + "\n".join(rows) + tail
+                + "\n/restore <name> puts one back; a date or the start of "
+                  "the name is enough if it picks only one.")
 
     def _restore_text(self, arg: str) -> str:
         """Put a named copy back. Restoring throws away everything written
         since that copy was taken, so it takes the name and nothing else: no
-        default, no bare yes."""
+        default, no bare yes. A date or the start of a name is accepted when
+        it picks exactly one copy, and when it picks several he is shown them
+        instead of a guess."""
         from . import backupcheck
         data = str(self.cfg.data_dir)
         points = backupcheck.restore_points(data)
         if not points:
             return "There is nothing to restore from yet."
-        if not arg:
+        wanted = (arg or "").strip()
+        if not wanted:
             names = ", ".join(p["name"] for p in points[:5])
             return (f"Restoring puts a copy back over everything written since "
                     f"it was taken. Name the one you want: {names}.")
-        got = self.store.restore_from_point(arg)
+        exact = [p for p in points if p["name"].lower() == wanted.lower()]
+        if exact:
+            matches = exact
+        else:
+            low = wanted.lower()
+            matches = [p for p in points
+                       if p["name"].lower().startswith(low)
+                       or low in p["name"].lower()]
+        if not matches:
+            return (f"There is no copy called {wanted}. /backups lists what "
+                    "there is.")
+        if len(matches) > 1:
+            names = ", ".join(p["name"] for p in matches[:5])
+            return (f"{wanted} picks {len(matches)} copies: {names}. Say a "
+                    "longer piece of the name.")
+        got = self.store.restore_from_point(matches[0]["name"])
         if not got.get("ok"):
-            return (f"I can't restore from {arg}: {got.get('error')}. "
-                    f"/backups lists what is there.")
+            return (f"I can't restore from {matches[0]['name']}: "
+                    f"{got.get('error')}. /backups lists what is there.")
         return (f"Restored {got['from']}: schema {got['schema']}, "
                 f"{got['messages']} messages, {got['facts']} facts. What was "
                 f"here before is kept as {got['safety']}.")

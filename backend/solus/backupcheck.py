@@ -143,7 +143,10 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     out["age_days"] = round((time.time() - born) / DAY, 1)
     out["size_mb"] = round(st.st_size / (1024 * 1024), 2)
     try:
-        con = sqlite3.connect(f"file:{snap}?mode=ro", uri=True, timeout=5.0)
+        # one second, not five: the answer is "it is being written" the
+        # moment the lock is contended, and waiting longer only makes the
+        # listing slower - per copy, so five copies would be five waits
+        con = sqlite3.connect(f"file:{snap}?mode=ro", uri=True, timeout=1.0)
         try:
             check = con.execute("PRAGMA integrity_check").fetchone()[0]
         finally:
