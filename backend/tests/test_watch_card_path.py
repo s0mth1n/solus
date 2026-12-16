@@ -166,3 +166,29 @@ def test_a_denied_card_leaves_no_watch_behind(tmp_path):
         assert got["watches"] == []
     finally:
         srv.stop()
+
+
+def test_a_bare_pronoun_says_where_to_look(tmp_path):
+    """He set a watch from a card and says "stop it".
+
+    The row's claim is that a bare pronoun refuses AND says where to look.
+    Driven on main: the refusal was "error: give a watch_id or words from
+    the watch" with no pointer anywhere, while the no-match branch does name
+    /watches - so the one case with nothing to match on was the one that did
+    not say how to find the id he was given on the card.
+    """
+    app, srv = _app(tmp_path)
+    try:
+        _card_approved(app)
+        ctx = ToolContext(app.cfg, app.store)
+        run(run_tool("watch", {"url": "https://example.com/p?x=1",
+                               "mode": "changed",
+                               "action": "run the task and tell him",
+                               "every_minutes": 60}, ctx, app=app))
+        out = run(run_tool("watch_stop", {"query": "stop it"}, ctx, app=app))
+        assert out.startswith("error"), out
+        assert "/watches" in out, out
+        # a refusal stops nothing: the watch he could not name is still there
+        assert len(app.store.watch_list()) == 1, app.store.watch_list()
+    finally:
+        srv.stop()
