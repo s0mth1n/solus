@@ -309,10 +309,14 @@ def test_a_part_of_day_uses_a_sensible_hour_and_says_which(tmp_path):
     assert (due.hour, due.minute) == (9, 0), due
 
 
-def test_no_time_reminder_gets_the_default_not_a_borrowed_time(tmp_path):
-    """Live m6 12-09: 'remind me to buy milk' (no time) borrowed a parked
-    card's 'tomorrow evening' as 1440 minutes. No time in his words ->
-    the 60-minute default, said aloud."""
+def test_no_time_reminder_gets_no_row_and_not_a_borrowed_time(tmp_path):
+    """REVERSED ON PURPOSE (owner ruling 12-17). Live m6 12-09: "remind me to
+    buy milk" (no time) borrowed a parked card's "tomorrow evening" as 1440
+    minutes, and the fix then was the 60-minute default. The ruling now is
+    that the default is the same fault in the other direction - a time nobody
+    chose - so the tool writes nothing for an untimed ask and asks. What the
+    old assertion protected against (a borrowed time) is still protected: no
+    row at all."""
     import solus.agent as ag
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
@@ -324,9 +328,10 @@ def test_no_time_reminder_gets_the_default_not_a_borrowed_time(tmp_path):
                                  ctx, app=app))
     finally:
         ag._TURN_TEXT.reset(tok)
-    r = app.store.reminders_upcoming(5)[0]
-    assert abs(r["due"] - now - 3600) < 120, out
-    assert "60-minute default" in out
+    assert out.startswith("error"), out
+    assert "no time" in out.lower(), out
+    assert app.store.reminders_upcoming(5) == [], [
+        dict(r) for r in app.store.reminders_upcoming(5)]
     # a day word with no hour is a question, not the model's value: the
     # old pin here asserted the opposite (1440 minutes from the model) and
     # the owner ruled it wrong on 12-11 - "remind me tomorrow" asks what
@@ -339,7 +344,10 @@ def test_no_time_reminder_gets_the_default_not_a_borrowed_time(tmp_path):
     finally:
         ag._TURN_TEXT.reset(tok)
     assert out2.startswith("error") and "what time" in out2, out2
-    assert len(app.store.reminders_upcoming(5)) == 1, out2
+    # and it wrote nothing either: "remind me tomorrow" with no hour is a
+    # question (REG-610), and since 12-17 a question is all it is
+    assert app.store.reminders_upcoming(5) == [], [
+        dict(r) for r in app.store.reminders_upcoming(5)]
     tok = ag._TURN_TEXT.set("remind me in 20 minutes to check the oven")
     try:
         run(tools.run_tool("set_reminder",
@@ -481,27 +489,31 @@ def test_a_plain_reply_is_never_touched_by_the_claim_guard(tmp_path):
     srv.stop()
 
 
-def test_no_time_reminder_is_set_even_when_the_model_asks(tmp_path):
-    """Live 12-10 (441e47e): "remind me to buy milk" came back as a
-    question and no reminder existed. The default has to hold even when
-    the model asks instead of calling the tool, because the model's
-    choice is not the gate."""
+def test_no_time_reminder_writes_no_row_and_asks_when(tmp_path):
+    """REVERSED ON PURPOSE (owner ruling 12-17). This used to assert the
+    opposite - live 12-10 (441e47e): "remind me to buy milk" came back as a
+    question with no row, and the fix then was to force the sixty-minute
+    default whatever the model did. The ruling now is that the default is the
+    same fault in the other direction: a reminder at a time nobody chose fires
+    too early or misses, and asking is one turn. What the default protected
+    against - the model inventing a cadence - is handled now by the request
+    shape and the cadence guard, so the row must not exist.
+
+    The old assertion is not loosened here; it is the opposite assertion, and
+    it is the owner's call that changed."""
     app, srv = make_app(tmp_path, [
         {"content": "When should I remind you - in how many minutes?"}])
-    before = time.time()
     run(app.handle({"text": "remind me to buy milk", "message_id": 1}))
     rows = app.store.reminders_upcoming(5)
-    assert len(rows) == 1, rows
-    assert abs(rows[0]["due"] - before - 3600) < 120
-    assert "milk" in rows[0]["text"].lower()
+    assert rows == [], [dict(r) for r in rows]
+    sent = [str(b) for _k, b in app.tg.sent if _k == "text"]
+    assert sent and "Set for" not in sent[-1], sent
     sent = app.tg.sent[-1][1]
-    # the time and nothing about defaults (main 12-11): "the 60-minute
-    # default" is our framing in his sentence, not something a person says
-    # the time and nothing about defaults (main 12-11): "the 60-minute
-    # default" is our framing in his sentence, not something a person says
+    # it ASKS, and it says nothing was set - the two things the old default
+    # could not do (the old assertions here were the hour-out sentence)
+    assert "?" in sent, sent
+    assert "not set anything" in sent, sent
     assert "default" not in sent.lower(), sent
-    assert "Set for " in sent and "Say the word and I'll move it." in sent, sent
-    assert not sent.strip().endswith("?"), sent
     srv.stop()
 
 
@@ -538,8 +550,8 @@ def test_a_reminder_ask_names_only_the_action_it_stores(tmp_path):
     fires at 23:15 - not a fragment cut from the middle of his sentence, and
     not starting with "again"."""
     app, srv = make_app(tmp_path, [{"content": "Sure."}])
-    run(app.handle({"text": "remind me again to call Deepa about the visa",
-                    "message_id": 1}))
+    run(app.handle({"text": "remind me again at 11:15pm to call Deepa "
+                            "about the visa", "message_id": 1}))
     rows = app.store.reminders_upcoming(5)
     assert len(rows) == 1, [dict(r) for r in rows]
     assert rows[0]["text"] == "call Deepa about the visa", rows[0]["text"]
@@ -583,3 +595,25 @@ def test_the_reminder_line_uses_his_zone_not_the_box_clock(tmp_path):
     assert sent and want in sent[0], (sent, want)
     if box != want:                # on a box that happens to be NZ too
         assert box not in sent[0], sent
+
+
+def test_the_tool_itself_writes_no_row_for_an_untimed_ask(tmp_path):
+    """THE WRITER THAT MATTERS MOST (gate 12-17). The row pin in the turn
+    tests covers the reply path; the tool is what the model calls, and its own
+    no-time default wrote a row an hour out for "remind me to check the box"
+    even after the reply path stopped doing it. Driven directly, with his turn
+    text in place, the tool must write nothing and ask for the time."""
+    from solus import agent as _ag
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = _ag._TURN_TEXT.set("remind me to check the box")
+    try:
+        out = run(tools.run_tool("set_reminder", {"text": "check the box"},
+                                 ctx, app=app))
+    finally:
+        _ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert out.startswith("error"), out
+    assert "no time" in out.lower(), out
+    assert app.store.reminders_upcoming(5) == [], [
+        dict(r) for r in app.store.reminders_upcoming(5)]
