@@ -23,7 +23,7 @@ import re
 import sqlite3
 import time
 
-CURRENT = 3          # the schema version this build writes
+CURRENT = 4          # the schema version this build writes
 
 
 class MigrationError(Exception):
@@ -268,6 +268,38 @@ def _ack_sent_down(db, schema: str = "") -> None:
         db.execute("UPDATE tasks SET ack_sent=0")
 
 
+# ----------------------------------------------------------------- migration 4
+def _memory_chat(db, schema: str = "") -> None:
+    """memory.chat_id and memory.words: the chat a fact was said in and his
+    own words as he said them.
+
+    A database that does not exist yet gets both from the schema text. An
+    existing one does not: the schema is only read when the table is created,
+    and a store already at version 3 has a memory table without these
+    columns. That is what makes this a numbered migration rather than a line
+    in CREATE TABLE - the schema text alone reaches no store that has ever
+    been opened before."""
+    have = _columns(db, "memory")
+    if not have:
+        return
+    for col, ddl in (("chat_id", "chat_id TEXT"), ("words", "words TEXT")):
+        if col not in have:
+            db.execute(f"ALTER TABLE memory ADD COLUMN {ddl}")
+
+
+def _memory_chat_down(db, schema: str = "") -> None:
+    """Undoing 4 drops the two columns and the attribution with them. The
+    facts themselves are untouched: what is lost is where each one was said,
+    which is what the columns held."""
+    have = _columns(db, "memory")
+    for col in ("words", "chat_id"):
+        if col in have:
+            try:
+                db.execute(f"ALTER TABLE memory DROP COLUMN {col}")
+            except sqlite3.Error:
+                pass
+
+
 # ------------------------------------------------------------------- the list
 class Migration:
     def __init__(self, version: int, name: str, up, *, data: bool = False,
@@ -290,6 +322,10 @@ MIGRATIONS = [
     Migration(3, "tasks.ack_sent", _ack_sent, data=True, down=_ack_sent_down,
               what="mark pre-upgrade tasks as acked, so a boot is not a "
                    "burst of announcements"),
+    Migration(4, "memory.chat_id", _memory_chat, data=False,
+              down=_memory_chat_down, what=(
+                  "give every stored fact the chat it was said in and his own "
+                  "words, so an answer can say where a fact came from")),
 ]
 
 
@@ -353,6 +389,13 @@ def downgrade(db, db_path: str, data_dir: str) -> dict:
     found = version(db)
     if found == 0:
         raise NeedRestore(0, newest_backup(data_dir))
+    if found < CURRENT:
+        # ONLY THE NEWEST STEP IS REVERSIBLE. A second undo would walk a
+        # schema the migrations below it were never written to walk back
+        # through, so it says so instead: that is a restore, and the message
+        # names the backup. (Migration 3 keeps its own down path for the
+        # build where it was the newest, but no downgrade reaches it here.)
+        raise NeedRestore(found - 1, newest_backup(data_dir))
     m = _by_version().get(found)
     if m is None or m.down is None:
         raise NeedRestore(found - 1, newest_backup(data_dir))

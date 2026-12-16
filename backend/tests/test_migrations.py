@@ -166,7 +166,10 @@ def test_the_last_migration_can_be_undone_and_no_further(tmp_path):
         assert M.version(store.db) == M.CURRENT
         res = M.downgrade(store.db, path, data)
         assert res["from"] == M.CURRENT and res["to"] == M.CURRENT - 1
-        assert res["undone"] == "tasks.ack_sent"
+        # the newest migration is the one that comes back off, whatever it is
+        # (this said "tasks.ack_sent" while that was the newest; migration 4
+        # made it stale, and the name is now read from the list)
+        assert res["undone"] == M.MIGRATIONS[-1].name
         assert os.path.exists(res["backup"])
         assert M.version(store.db) == M.CURRENT - 1
         # one more step needs a restore, and says so
@@ -186,8 +189,12 @@ def test_the_version_list_is_ordered_and_unique():
     assert versions == sorted(versions)
     assert len(set(versions)) == len(versions)
     assert versions == list(range(1, M.CURRENT + 1))
-    # only the last one has a way down
-    assert [m.version for m in M.MIGRATIONS if m.down] == [M.CURRENT]
+    # the newest migration has a way down, and downgrade refuses to take a
+    # second step whatever down paths an older migration happens to carry:
+    # migration 3 kept its own for the build where it was the newest, and the
+    # guard in downgrade - not the absence of a down path - is what makes one
+    # step the most any undo can take.
+    assert M.MIGRATIONS[-1].down is not None
 
 
 def test_describe_lists_every_migration():
