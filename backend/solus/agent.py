@@ -1639,6 +1639,8 @@ class Solus:
         ("/pause", "/pause", "Pause new automatic work", True),
         ("/resume", "/resume", "Resume automatic work", False),
         ("/status", "/status", "Agent status", True),
+        ("/archives", "/archives [page|restore <id>]",
+         "View or restore an archived conversation", True),
         ("/tasks", "/tasks [all]", "Running tasks, or recent ones", True),
         ("/history", "/history", "Recent tasks", True),
         ("/wyd", "/wyd", "What the agent is doing", True),
@@ -7813,12 +7815,16 @@ class Solus:
 
     # ---------- incoming ----------
 
-    def app_session_resume(self, sid: str) -> str | None:
-        """AppAPI pre-check for /v1/sessions/resume: refuse while a front
-        turn, a parked rate-limit retry or a task is in flight, so the
-        swap never lands under running work. Returns the 409 reason or
-        None to proceed."""
-        if self._front_tasks:
+    def app_session_resume(self, sid: str,
+                           allow_current: bool = False) -> str | None:
+        """Pre-check a session swap, refusing while other work is in flight.
+
+        A direct archive-restore command may ignore its own front turn, but
+        never another reply, queued retry, worker, or pending approval.
+        """
+        front = self._front_tasks
+        if front and not (allow_current and
+                          front <= {asyncio.current_task()}):
             return "a reply is being written; try again when it lands"
         if self._queued:
             return ("a rate-limited message is still queued; try again "
@@ -13716,6 +13722,108 @@ class Solus:
                 line = "Idle, just chatting with you."
             await self._say(line)
             return True
+        if cmd == "/archives":
+            parts = text.split()
+            sessions = [s for s in self.store.list_sessions()["sessions"]
+                        if not s.get("live")]
+
+            def display(value, cap=120):
+                value = self.store.redact_text(" ".join(str(value or "").split()))
+                value = re.sub(r"https?://\S+", "[link]", value)
+                value = re.sub(r"[<>&*_`~\[\]()]+", " ", value)
+                return " ".join(value.split())[:cap]
+
+            def span(entry):
+                lo, hi = entry.get("created"), entry.get("last_ts")
+                if lo is None or hi is None:
+                    return "date unknown"
+                start = time.strftime("%Y-%m-%d", time.localtime(float(lo)))
+                end = time.strftime("%Y-%m-%d", time.localtime(float(hi)))
+                return start if start == end else f"{start} to {end}"
+
+            def preview_for(sid):
+                row = self.store.db.execute(
+                    "SELECT content FROM history_archive WHERE session=? "
+                    "AND role='user' ORDER BY id LIMIT 1", (sid,)).fetchone()
+                return display(row[0], 100) if row else ""
+
+            if len(parts) >= 2 and parts[1].lower() == "restore":
+                if len(parts) != 3:
+                    await self._say("Use: /archives restore <id>")
+                    return True
+                sid = parts[2]
+                entry = next((s for s in sessions if s.get("id") == sid), None)
+                if entry is None:
+                    await self._say(
+                        "I couldn't find that archived conversation. Use "
+                        "/archives to see the IDs you can restore.")
+                    return True
+                preview = preview_for(sid)
+                busy = self.app_session_resume(sid, allow_current=True)
+                if busy:
+                    await self._say("I can't restore that while " + busy + ".")
+                    return True
+                restored = self.store.resume_session(sid)
+                if restored is None:
+                    await self._say(
+                        "That archived conversation is no longer available. "
+                        "Use /archives to see the current list.")
+                    return True
+                self.app_session_resumed(sid)
+                detail = restored["resumed"]
+                count = int(detail.get("message_count", 0))
+                msg = (f"Restored {display(entry.get('title'), 100)}: "
+                       f"{count} messages, {span(entry)}.")
+                if preview:
+                    msg += f" It was about: {preview.rstrip(' .')}."
+                current = restored.get("archived_current")
+                if current:
+                    msg += (f" I saved the previous live chat as {current['id']} "
+                            f"({current['message_count']} messages).")
+                await self._say(msg)
+                return True
+
+            if not sessions:
+                await self._say("There are no archived conversations.")
+                return True
+            page = 1
+            if len(parts) > 1:
+                if len(parts) != 2 or not parts[1].isdigit():
+                    await self._say("Use: /archives [page] or /archives restore <id>")
+                    return True
+                page = int(parts[1])
+                if page < 1:
+                    await self._say("Archive pages start at 1. Use /archives 1.")
+                    return True
+            per_page = 12
+            page_count = max(1, (len(sessions) + per_page - 1) // per_page)
+            if page > page_count:
+                await self._say(
+                    f"There are {page_count} archive page(s). "
+                    f"Use /archives {page_count} for the last page.")
+                return True
+            start = (page - 1) * per_page
+            shown = sessions[start:start + per_page]
+            lines = [
+                f"Archived conversations ({len(sessions)}), "
+                f"page {page}/{page_count}. Each line includes a restore command."]
+            for entry in shown:
+                sid = str(entry.get("id") or "")
+                title = display(entry.get("title") or "Archived conversation", 100)
+                line = (f"{sid} | {title} | "
+                        f"{int(entry.get('message_count') or 0)} messages | "
+                        f"{span(entry)}")
+                preview = preview_for(sid)
+                if preview:
+                    line += f" | Preview: {preview}"
+                line += f" | Restore: /archives restore {sid}"
+                lines.append(line)
+            if page > 1:
+                lines.append(f"Previous page: /archives {page - 1}.")
+            if page < page_count:
+                lines.append(f"Next page: /archives {page + 1}.")
+            await self._say("\n".join(lines))
+            return True
         if cmd == "/status":
             # Y: pure local health, no model call
             up = int(time.time() - self._boot_ts)
@@ -13748,7 +13856,7 @@ class Solus:
             await self._say("\n".join(lines))
             return True
         if cmd == "/help":
-            await self._say("/new /stop /pause /resume /status /tasks /wyd /model /schedules "
+            await self._say("/new /stop /pause /resume /status /archives [page] /tasks /wyd /model /schedules "
                                "/watches /rules /memory /goal /compress "
                                "/audit /style "
                                "/approve <id> [always] /deny <id>")
