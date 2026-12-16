@@ -870,6 +870,17 @@ PHOTO_WAIT_NOTE = 15.0
 # No time is promised: "still reading it" is true, "almost done" is not.
 PHOTO_WAIT_LINE = "Still reading it."
 
+# HOW LONG A PHOTO TURN MAY SPEND BEING READ (12-16). Twenty clean reads of
+# one receipt on nim-vision: min 2.3s, median 3.7s, max 10.0s. Twenty seconds
+# is twice the slowest clean read, so a working provider never reaches it.
+# Without a bound, a provider that stalls on the vision call holds the turn
+# for forty seconds and then tells him the image could not be read - measured
+# 12-16: a receipt with no total line, asked for its total, 39.9s, one retry
+# with a one-second wait in between, then "I couldn't read that image just
+# now". The time is spent inside the provider call, so the bound has to be
+# around the call, and it has to fail into a sentence, not into a hang.
+VISION_ANSWER_S = 20.0
+
 # THREE PHOTOS IN A ROW, MEASURED (12-16), production merge windows
 # (burst_debounce 5.0, album_debounce 1.5), real provider, one process:
 #
@@ -8548,9 +8559,7 @@ class Solus:
             return
         except VisionUnavailable:
             self.trace("queued_retry_vision_failed")
-            _vf = ("I couldn't read that image just now - the model that "
-                   "reads images returned an error. Describe it and I'll "
-                   "work with that.")
+            _vf = self._vision_failed_line()
             self.store.add_message(CHAT_SESSION, "assistant", _vf)
             await self._say(_vf, reply_to=reply_to)
             return
@@ -16772,6 +16781,36 @@ class Solus:
             self._spawn(self._front_turn(text, photo_id, reply_to,
                                          _queue=False))
 
+    async def _vision_answer(self, user_content, needs_vision: bool):
+        """One vision attempt, bounded by VISION_ANSWER_S.
+
+        A turn that is not reading pixels takes the old path untouched: the
+        bound exists for the image call, where a stalled provider is the
+        difference between an answer and forty seconds of nothing.
+        """
+        if not needs_vision:
+            return await self._front_loop(user_content, needs_vision)
+        try:
+            return await asyncio.wait_for(
+                self._front_loop(user_content, needs_vision), VISION_ANSWER_S)
+        except asyncio.TimeoutError:
+            _te = VisionUnavailable(
+                f"no answer inside {VISION_ANSWER_S:.0f}s")
+            _te.timed_out = True
+            raise _te from None
+
+    def _vision_failed_line(self) -> str:
+        """What he is told when the reader failed on a photo that was fine.
+
+        The old sentence named the model and told him to describe the image,
+        which was wrong twice: the provider failed, not the model, and the
+        photo was fine. This one says the read failed, says the photo is not
+        the problem, and gives him something to do.
+        """
+        return ("I couldn't read that image this time. It's not your photo - "
+                "the image reader failed on it. Send it again, or tell me "
+                "what it says and I'll work from that.")
+
     async def _photo_wait_note(self) -> None:
         """ONE LINE IF THE PHOTO IS SLOW, ONCE PER TURN (measured 12-16).
 
@@ -17158,7 +17197,7 @@ class Solus:
                 with (vision_budget(2) if photo_id
                       else contextlib.nullcontext()):
                     try:
-                        reply = direct or await self._front_loop(
+                        reply = direct or await self._vision_answer(
                             user_content, needs_vision)
                     except BudgetPaused:
                         raise
@@ -17172,11 +17211,15 @@ class Solus:
                         # loop, inside the same two-call budget.
                         if not photo_id:
                             raise
+                        if getattr(_ve, "timed_out", False):
+                            # a stall is not a flake: asking again buys the
+                            # same twenty seconds, not a second chance
+                            raise
                         _w = min(max(float(getattr(_ve, "wait", 0) or 0),
                                      1.0), 8.0)
                         self.trace("turn_vision_retry", wait=round(_w, 1))
                         await asyncio.sleep(_w)
-                        reply = direct or await self._front_loop(
+                        reply = direct or await self._vision_answer(
                             user_content, needs_vision)
             except BudgetPaused:
                 raise
@@ -17231,9 +17274,7 @@ class Solus:
                 # cooling events, no reply at all)
                 self.trace("turn_vision_failed", photo=bool(photo_id),
                            retried=bool(photo_id))
-                _vf = ("I couldn't read that image just now - the model that "
-                       "reads images returned an error. Describe it and "
-                       "I'll work with that.")
+                _vf = self._vision_failed_line()
                 self.store.add_message(CHAT_SESSION, "assistant", _vf)
                 await self._say(_vf, reply_to=reply_to)
                 return

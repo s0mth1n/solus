@@ -74,10 +74,13 @@ def test_two_failures_give_the_plain_line_and_stop(tmp_path):
         tmp_path, lambda n: httpx.Response(500, text="boom"))
     _photo_turn(app, tmp_path)
     said = " ".join(_texts(app)).lower()
-    assert "couldn't read that image just now" in said, said
-    # the invented wait is gone (no-time-promises, 12-16): the line names
-    # what failed and offers the way through, and claims no interval
-    assert "describe it and i'll work with that" in said, said
+    assert "couldn't read that image this time" in said, said
+    # the sentence has to be true (12-16): the provider failed, not the model,
+    # and the photo was fine - the old line named the model and told him to
+    # describe an image that was fine, and it claimed no interval either way
+    assert "not your photo" in said, said
+    assert "model" not in said, said
+    assert "send it again" in said, said
     assert "try again in a few minutes" not in said, said
     # TWO CALLS PER PHOTO, TOTAL, across the turn's retry and the chain's own
     # in-place round: the cap is spent where the request is made, so the two

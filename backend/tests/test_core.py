@@ -236,6 +236,21 @@ def run(coro):
     return asyncio.run(coro)
 
 
+async def wait_for_text(app, wait=40.0):
+    """Wait for a text to be sent, INSIDE the event loop (measured 12-16).
+
+    A test that polls with time.sleep after run() has returned stops the
+    clock: the turn and the flush tasks never run. That reads as a silent
+    product and is not one. Every wait for a reply belongs here.
+    """
+    deadline = asyncio.get_running_loop().time() + wait
+    while asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.1)
+        if any(k == "text" for k, _b in app.tg.sent):
+            return True
+    return False
+
+
 def ordered_workers(app):
     """Scripted replies are consumed in call order: make a worker wait for
     the front turn that started it, so the script order is deterministic."""
