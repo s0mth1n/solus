@@ -251,6 +251,10 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   origin_msg INTEGER,
+  -- how deep in a task tree this row sits: the owner's turn starts depth 1,
+  -- a task that task starts is 2, and agent.MAX_TASK_DEPTH is the ceiling
+  -- (row 37, 12-16). Existing databases gain the column in migrations.
+  depth INTEGER NOT NULL DEFAULT 0,
   title TEXT NOT NULL,
   brief TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'running',   -- running | done | failed | cancelled
@@ -2314,11 +2318,12 @@ class Store:
                         (ts, name))
         self.db.commit()
 
-    def task_create(self, title: str, brief: str, origin_msg=None) -> int:
+    def task_create(self, title: str, brief: str, origin_msg=None,
+                    depth: int = 0) -> int:
         cur = self.db.execute(
-            "INSERT INTO tasks(origin_msg, title, brief, created) "
-            "VALUES (?,?,?,?)",
-            (origin_msg, title, brief, time.time()),
+            "INSERT INTO tasks(origin_msg, depth, title, brief, created) "
+            "VALUES (?,?,?,?,?)",
+            (origin_msg, int(depth or 0), title, brief, time.time()),
         )
         self.db.commit()
         return int(cur.lastrowid)
@@ -2554,8 +2559,8 @@ class Store:
 
     def task_get(self, task_id: int):
         return self.db.execute(
-            "SELECT id, title, brief, status, created, origin_msg, delivered"
-            " FROM tasks WHERE id=?",
+            "SELECT id, title, brief, status, created, origin_msg, delivered,"
+            " depth FROM tasks WHERE id=?",
             (task_id,),
         ).fetchone()
 
