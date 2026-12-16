@@ -5658,7 +5658,8 @@ class Solus:
         if parsed is None:
             if re.fullmatch(
                     r"(?:next\s+)?(monday|tuesday|wednesday|thursday|"
-                    r"friday|saturday|sunday)", when.strip().lower()):
+                    r"friday|saturday|sunday|today|tonight|tomorrow)",
+                    when.strip().lower()):
                 # a day with no time is a question, not a default: a
                 # wrong reminder time is worse than asking
                 return ("error: no time given - ask him what time, "
@@ -24335,8 +24336,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         r"(morning|afternoon|evening|night|tonight|noon|midday|lunchtime)\b",
         w)
     if m:
-        return None, _mk(1 if m.group(1) == "tomorrow" else 0,
-                         _PART_OF_DAY_H[m.group(2)], 0), None
+        part = m.group(2)
+        due = _mk(1 if m.group(1) == "tomorrow" else 0,
+                  _PART_OF_DAY_H[part], 0)
+        if m.group(1) == "today" and due <= _now:
+            # this rule had no past check at all, so "today morning" said at
+            # 6pm scheduled 09:00 - a fire time nine hours gone, named in the
+            # reply as if it were ahead. Say it has passed instead.
+            raise _WhenError(
+                f"today's {part} has passed - did you mean tomorrow {part}?")
+        return None, due, None
     # one-off weekday: 'friday 8am', 'next friday 8:30pm' -> the nearest
     # future weekday at that time (today counts if the time is ahead)
     m = re.match(
@@ -24379,6 +24388,10 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             due = _mk(0, hh % 12 + 12, 0)
             if due > _now:
                 return None, due, None
+            # the hour read fine; its pm is simply behind us. This used to
+            # return None, and the caller told him he was unintelligible.
+            raise _WhenError(
+                f"{hh}pm today has passed - did you mean tomorrow?")
         return None
     m = re.match(r"daily\s+(\d{1,2})[:.h](\d{2})?", w)
     if m:

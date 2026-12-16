@@ -228,3 +228,55 @@ def test_the_counter_sees_a_call_through_another_name():
         "    return app._parse_when(w, tz)\n")
     calls, missed = _parse_when_calls(src)
     assert missed == [2], (calls, missed)
+
+
+# --- the other three phrase-time sites with the same defect -----------------
+
+def test_today_morning_at_6pm_never_schedules_a_past_due(tmp_path):
+    """This rule had no past check at all: "today morning" said at 6pm
+    scheduled 09:00, a fire time nine hours gone, and the reply named it
+    as if it were ahead."""
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        for phrase, part in (("today morning", "morning"),
+                             ("today afternoon", "afternoon")):
+            out = app.schedule_from_text(phrase, "call suresh")
+            assert out.startswith("error:"), (phrase, out)
+            assert "has passed" in out and part in out, (phrase, out)
+            assert "tomorrow" in out, (phrase, out)
+            assert _due(app) is None, f"{phrase} queued a past fire time"
+    finally:
+        srv.stop()
+
+
+def test_a_bare_hour_that_has_passed_is_not_unintelligible(tmp_path):
+    """"at 4" at 6pm returned None, so he was told he was unreadable."""
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        out = app.schedule_from_text("at 4", "call suresh")
+        assert "could not read the time" not in out, out
+        assert "4pm today has passed" in out, out
+        assert "tomorrow" in out, out
+        assert _due(app) is None
+        # and a bare hour still ahead is untouched
+        assert app.schedule_from_text("at 11", "call suresh").startswith(
+            "scheduled")
+    finally:
+        srv.stop()
+
+
+def test_a_bare_day_word_asks_for_the_time(tmp_path):
+    """A clear day with no clock is a question, the same answer the bare
+    weekday already gave - not the usage line."""
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        for phrase in ("tonight", "today", "tomorrow", "friday"):
+            out = app.schedule_from_text(phrase, "call suresh")
+            assert out.startswith("error:"), (phrase, out)
+            assert "no time given" in out, (phrase, out)
+            assert "could not read the time" not in out, (phrase, out)
+    finally:
+        srv.stop()
