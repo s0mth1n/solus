@@ -43,6 +43,12 @@ def test_a_reminder_ask_does_not_send_the_model_line_as_a_second_message(
     sent = _drive(tmp_path, "MODEL ANSWER")
     assert len(sent) == 1, ("one ask produced %d messages: %r"
                             % (len(sent), sent))
+    # ONE MESSAGE, AND IT SAYS WHAT WAS SET. Without this the test passes when
+    # the ack is simply dropped and only the model's line goes out - which is
+    # a lost ack, not a merged one (found by mutation: removing the merge left
+    # this test green).
+    assert "Reminder set for" in sent[0], sent[0]
+    assert "MODEL ANSWER" in sent[0], sent[0]
 
 
 def test_the_second_line_cannot_contradict_the_first(tmp_path):
