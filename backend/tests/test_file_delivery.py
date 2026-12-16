@@ -395,3 +395,53 @@ def test_the_worker_process_emits_the_name(capsys):
     line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert line["kind"] == "doc"
     assert line["name"] == "Bose vs Sony.pdf"
+
+
+# ---------- the wrong party named (inventory row 10, 12-17) ----------
+
+def test_our_own_size_error_does_not_blame_telegram():
+    """_TOO_BIG was searched over any exception's text, so an error of ours
+    whose wording contains "too big" told him Telegram refused the file."""
+    line = _attach_failed_line(
+        "pi.pdf", RuntimeError("file too big for one message: 9 MB"))
+    assert "Telegram" not in line, line
+    assert "didn't go out" in line
+    assert "still have the file" in line
+
+
+def test_a_send_that_did_not_land_names_no_party_it_did_not_hear_from():
+    """send_photo and send_album return False both when the channel refused
+    and when there was no channel at all, so "Telegram wouldn't take it" was
+    an attribution the return value never carried."""
+    from solus.agent import _attach_not_sent
+
+    class NoChannel:
+        chat_id = None
+
+    class Channel:
+        chat_id = 42
+
+    one = _attach_not_sent("a.jpg", NoChannel(), one=True)
+    assert "no channel is connected" in one and "Telegram" not in one
+    two = _attach_not_sent("a.jpg, b.jpg", Channel())
+    assert "the send did not go through" in two and "Telegram" not in two
+
+
+def test_a_photo_the_client_would_not_take_does_not_blame_it(tmp_path):
+    a, sent = _unit_app()
+
+    class TG(NameTG):
+        chat_id = None
+
+        async def send_photo(self, path, caption="", reply_to=None):
+            return False
+
+    a.tg = TG()
+    p = tmp_path / "out" / "w3" / "pic.jpg"
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"\xff\xd8\xff tiny jpeg")
+    run(a._deliver_files([str(p)], None, title="Pic"))
+    (msg,) = sent
+    assert "Telegram" not in msg, msg
+    assert "no channel is connected" in msg
+    assert "didn't go out" in msg
