@@ -192,15 +192,21 @@ def _save_test_cache(key, value) -> None:
         pass
 
 
-def run_test_file(rel: str, cache: dict, root: str | None = None):
+def run_test_file(rel: str, cache: dict, root: str | None = None,
+                  disk: bool = True):
     """(ok, why). One file, serially: this box is shared.
 
     `root` runs it against a copy of the tree instead of the working tree.
+    `disk` lets the run read and write the shared --test-cache. A proof passes
+    False for the run against broken code: the disk cache is keyed by commit
+    and file, not by what the file now says, so a cached green from the
+    baseline would answer for the mutation and every row would come back
+    vacuous.
     """
     key = rel if not root or root == REPO else (root, rel)
     if key in cache:
         return cache[key]
-    if _TEST_CACHE_FILE:
+    if _TEST_CACHE_FILE and disk:
         # a test file's result belongs to the tree it ran against, so the
         # cache is keyed by commit as well: a pass that times out can be
         # re-run and pick up where it stopped, which is the difference
@@ -218,7 +224,8 @@ def run_test_file(rel: str, cache: dict, root: str | None = None):
     path = _repo_path(rel, root)
     if path is None:
         cache[key] = (False, f"{rel} does not exist")
-        _save_test_cache(key, cache[key])
+        if disk:
+            _save_test_cache(key, cache[key])
         return cache[key]
     env = dict(os.environ)
     if not root or root == REPO:
@@ -249,7 +256,8 @@ def run_test_file(rel: str, cache: dict, root: str | None = None):
         tail = (got.stdout or "").strip().splitlines()[-3:]
         why = f"{rel} fails here: " + " / ".join(t.strip() for t in tail)
     cache[key] = (ok, why[:300])
-    _save_test_cache(key, cache[key])
+    if disk:
+        _save_test_cache(key, cache[key])
     return cache[key]
 
 
@@ -505,10 +513,10 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                 f.write(broken)
             for t in tests:
                 rel = t.partition("::")[0]
-                # a fresh cache: the baseline run above cached the green
-                # result for this same file, and the cache is keyed by root
-                # and file, not by what the file now says
-                ok, why = run_test_file(rel, {}, root)
+                # a fresh cache and no disk cache: the baseline run above
+                # cached the green result for this same file, and the cache
+                # is keyed by root and file, not by what the file now says
+                ok, why = run_test_file(rel, {}, root, disk=False)
                 got.append((rel, ok, why))
         finally:
             with open(full, "w", encoding="utf-8") as f:
