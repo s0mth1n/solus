@@ -124,3 +124,39 @@ def test_a_guard_line_longer_than_the_cap_says_it_was_cut(tmp_path):
     out = _keep_guard_line(guard, 200)
     assert len(out) <= 200, len(out)
     assert out.endswith(GUARD_CUT_MARK), out[-60:]
+
+
+def test_the_guard_marker_has_a_space_before_it(tmp_path):
+    from solus.agent import GUARD_CUT_MARK, _keep_guard_line
+    guard = "Kept exactly: " + ", ".join(f"QX{i:04d}" for i in range(60))
+    out = _keep_guard_line(guard, 200)
+    assert out.endswith(" " + GUARD_CUT_MARK), repr(out[-50:])
+
+
+def test_the_digest_head_does_not_open_mid_word(tmp_path):
+    from solus.agent import _digest_rows
+    prev = ("alpha bravo charlie delta echo foxtrot golf hotel india juliet "
+            "kilo lima mike november oscar papa quebec")
+    rows = [{"id": 1, "role": "user", "content": "one of his lines"}]
+    for cap in (40, 44, 48, 52, 56, 60, 64):
+        out = _digest_rows(prev, rows, cap=cap)
+        first = out.splitlines()[0]
+        assert first.split()[0] in prev.split(), \
+            f"at cap {cap} the head opens mid-word: {first!r}"
+
+
+def test_a_head_whose_first_space_is_past_half_way_is_left_whole(tmp_path):
+    """The deliberate exception, pinned so it cannot be turned off by
+    accident: the opening is trimmed forward to a word boundary only when
+    that boundary is inside the first half. On a head that is one very long
+    token, trimming would gut it, so it is left as it is and may still open
+    mid-word - the guard against a worse outcome, not an oversight."""
+    from solus.agent import _digest_rows
+    prev = "a" * 40 + " tail word here"      # first space is past half way
+    rows = [{"id": 1, "role": "user", "content": "his line"}]
+    out = _digest_rows(prev, rows, cap=60)
+    first = out.splitlines()[0]
+    # left whole: the slice was not trimmed forward, because the only
+    # boundary it could trim to is past half way and trimming there would
+    # gut the head
+    assert first == prev[-30:], repr(first)
