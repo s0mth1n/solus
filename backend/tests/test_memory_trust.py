@@ -33,7 +33,9 @@ def test_recall_lines_carry_a_date(tmp_path):
     _age(st, rid, 3)
     out = st.recall("dentist")[0]
     want = time.strftime("%Y-%m-%d", time.localtime(time.time() - 3 * DAY))
-    assert out.endswith(f"[{want}]")
+    # a line now says where it came from after the date (solus/recall-source,
+    # 12-16): "dentist is Dr Rao [2026-12-13] (you told me)"
+    assert f"[{want}]" in out and out.startswith("dentist is Dr Rao")
 
 
 def test_time_aware_recall_finds_by_window_not_words(tmp_path):
@@ -57,7 +59,9 @@ def test_supersede_hides_but_keeps_and_pins_are_safe(tmp_path):
     a = st.remember("fact", "lives in Pune", source="app")
     b = st.remember("fact", "lives in Goa", source="app")
     assert st.supersede(a, b) and not st.supersede(a, b)
-    assert [x for x in st.recall("lives", dated=False)] == ["lives in Goa"]
+    # the fact is what this test is about; the attribution rides along now
+    assert [x.split(" (")[0] for x in st.recall("lives", dated=False)] \
+        == ["lives in Goa"]
     assert st.db.execute("SELECT COUNT(*) FROM memory").fetchone()[0] == 2
     st.db.execute("UPDATE memory SET pinned=1 WHERE id=?", (b,))
     assert not st.supersede(b)
@@ -90,7 +94,8 @@ def test_old_db_gets_new_columns(tmp_path):
     c.execute("INSERT INTO memory(kind,text,ts) VALUES ('fact','old fact here',1)")
     c.commit(); c.close()
     st = Store(str(tmp_path))
-    assert st.recall("old fact", dated=False) == ["old fact here"]
+    assert [x.split(" (")[0] for x in st.recall("old fact", dated=False)] \
+        == ["old fact here"]
     st.remember("fact", "new one", source="app")
 
 
