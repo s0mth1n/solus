@@ -53,7 +53,12 @@ def test_a_waiting_piece_with_no_end_is_said_once(tmp_path):
         srv.stop()
     assert len(said) == 1, said
     assert "did not finish" in said[0], said
-    assert "never went through" in said[0], said
+    # THE OUTCOME IS NOT OBSERVED (main 12-17): a completion whose line was
+    # lost in the crash reads exactly like a tap that never landed, so the
+    # line may not say which it was. This assertion used to pin "never went
+    # through", a claim the scan cannot back.
+    assert "never went through" not in said[0], said
+    assert "can't tell whether it did" in said[0], said
 
 
 def test_a_piece_that_finished_is_not_an_orphan(tmp_path):

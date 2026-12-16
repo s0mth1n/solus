@@ -8543,7 +8543,8 @@ class Solus:
         # second when it might be the first.
         if len(fresh) == 1:
             line = ("One thing did not finish: it was waiting for your tap "
-                    "when I restarted, so it never went through.")
+                    "before the restart and nothing says it went through, so "
+                    "I can't tell whether it did.")
         else:
             line = (f"{len(fresh)} things did not finish: they were waiting "
                     "for your tap before the restart and nothing says they "
