@@ -61,6 +61,7 @@ _MB = 1024 * 1024
 # (read 12-16): image 5MB, audio 16MB, video 16MB, document 100MB, animated
 # sticker 500KB. They differ, so each is declared rather than one number
 # standing for all of them.
+DEAD_KEY = "wa_dead_target"      # the shared dead-mark record, one per number
 MEDIA_LIMITS = {"image": 5 * _MB, "audio": 16 * _MB, "video": 16 * _MB,
                 "document": 100 * _MB, "sticker": 500 * 1024}
 
@@ -836,7 +837,7 @@ class WhatsApp:
                 # a number that cannot receive: queueing it would be a
                 # message that can never arrive, counted as pending. Say it
                 # once and record it dead with the reason (12-17)
-                self._note_dead_target()
+                self._note_dead_target(self._last_send_error)
                 item = {"kind": "text", "text": str(text),
                         "queued_at": time.time()}
                 self._queue(item)
@@ -1133,7 +1134,7 @@ class WhatsApp:
             if item in self._outbox:
                 self._outbox.remove(item)
             self._save_outbox()
-            self._note_dead_target()
+            self._note_dead_target(error)
             await self._mark_dead(item, why=f"dead target: {error}"[:200])
             return
         delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
@@ -1176,37 +1177,27 @@ class WhatsApp:
             except Exception:      # noqa: BLE001
                 pass
 
-    def _note_dead_target(self) -> None:
-        """The number will never take a message; a record so the next send
-        does not spend a retry budget on it, cleared by the next send that
-        works (12-17)."""
-        to = self._recipient()
-        if not self.store or not to:
-            return
-        try:
-            self.store.kv_set("wa_dead_target", json.dumps(
-                {"to": str(to), "ts": time.time()}))
-        except Exception:          # noqa: BLE001
-            pass
+    def _note_dead_target(self, why: str = "") -> None:
+        """The number will never take a message: one record, the same one the
+        Telegram door uses (solus/deadmark.py).
+
+        This was a copy - its own key, no reason, rewritten on every failure -
+        which is how two copies of one rule drift apart. Written once per
+        address, with the reason, so the line he reads says what happened and
+        "since" means since."""
+        from . import deadmark as _dm
+        _dm.mark(self.store, DEAD_KEY, self._recipient(), why)
+
+    def dead_target_info(self) -> dict:
+        from . import deadmark as _dm
+        return _dm.info(self.store, DEAD_KEY, self._recipient())
 
     def target_dead(self) -> bool:
-        to = self._recipient()
-        if not self.store or not to:
-            return False
-        try:
-            rec = json.loads(self.store.kv_get("wa_dead_target", "{}") or "{}")
-        except Exception:          # noqa: BLE001
-            return False
-        return str(rec.get("to") or "") == str(to)
+        return bool(self.dead_target_info())
 
     def _clear_dead_target(self) -> None:
-        if not self.store:
-            return
-        try:
-            if self.target_dead():
-                self.store.kv_set("wa_dead_target", "{}")
-        except Exception:          # noqa: BLE001
-            pass
+        from . import deadmark as _dm
+        _dm.clear(self.store, DEAD_KEY, self._recipient())
 
     async def _mark_dead(self, item: dict, why: str = "gave up after retries",
                          age: float = 0.0,

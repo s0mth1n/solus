@@ -1321,73 +1321,34 @@ class Telegram:
             return False
         if self.dead_target_info():
             # ALREADY MARKED, SO NOTHING IS WRITTEN AND NOTHING IS RECORDED
-            # AGAIN (row 12): the first death is the one that stands, and a
-            # second call here would only move the timestamp he reads.
+            # AGAIN (row 12): the first death is the one that stands. The
+            # shared record refuses the rewrite too, so this early return
+            # saves the call and that is the backstop behind it.
             return True
         self._note_dead_target(error)
         return True
 
     def _note_dead_target(self, why: str = "") -> None:
-        """The target does not accept messages; a record so the next attempt
-        does not spend a budget on it, cleared by the next send that works
-        (12-16).
+        """The target does not accept messages: one record, shared with every
+        other door (solus/deadmark.py), so the rule cannot drift into copies.
 
-        THE FIRST DEATH IS THE ONE RECORDED (row 12). This used to write on
-        every failed attempt, so the timestamp moved with each send and the
-        line he reads - "marked dead since <when>" - could only mean "as of
-        the last attempt". A mark that is rewritten on every failure is not a
-        mark, it is a counter with a timestamp on it. A deliberate re-check
-        after a cleared mark still writes, because the mark is gone by then.
-
-        The REASON is kept with the mark: "your chat is marked dead" is not
-        something he can act on, and "403 chat not found" is."""
-        if not self._store or self.chat_id is None:
-            return
-        try:
-            rec = json.loads(
-                self._store.kv_get("tg_dead_target", "{}") or "{}")
-        except Exception:          # noqa: BLE001 - an unreadable mark is no mark
-            rec = {}
-        if str(rec.get("chat_id") or "") == str(self.chat_id) \
-                and float(rec.get("ts") or 0):
-            return                 # already marked: keep the first death
-        try:
-            self._store.kv_set("tg_dead_target", json.dumps(
-                {"chat_id": str(self.chat_id), "ts": time.time(),
-                 "why": str(why or "")[:200]}))
-        except Exception:          # noqa: BLE001
-            pass
+        Written ONCE per address - the first death is the one recorded, so the
+        timestamp he reads keeps its meaning - and the REASON is part of it,
+        because "your chat is marked dead" is not something he can act on."""
+        from . import deadmark as _dm
+        _dm.mark(self._store, DEAD_KEY, self.chat_id, why)
 
     def dead_target_info(self) -> dict:
-        """The mark as he would read it: when, and why. {} when not marked.
-
-        ROW 12'S VISIBILITY HALF. The mark stopped the retries on 12-16, and
-        it lived only in a key value: nothing he could open said his address
-        had been marked, so "did anything fail to reach me?" had no answer
-        from the chat. This is what /deliveries prints."""
-        if not self._store or self.chat_id is None:
-            return {}
-        try:
-            rec = json.loads(self._store.kv_get("tg_dead_target", "{}") or "{}")
-        except Exception:          # noqa: BLE001
-            return {}
-        if str(rec.get("chat_id") or "") != str(self.chat_id):
-            return {}
-        return {"chat_id": str(self.chat_id),
-                "ts": float(rec.get("ts") or 0.0),
-                "why": str(rec.get("why") or "")}
+        """The mark as he would read it: when, and why. {} when not marked."""
+        from . import deadmark as _dm
+        return _dm.info(self._store, DEAD_KEY, self.chat_id)
 
     def target_dead(self) -> bool:
         return bool(self.dead_target_info())
 
     def _clear_dead_target(self) -> None:
-        if not self._store:
-            return
-        try:
-            if self.target_dead():
-                self._store.kv_set("tg_dead_target", "{}")
-        except Exception:          # noqa: BLE001
-            pass
+        from . import deadmark as _dm
+        _dm.clear(self._store, DEAD_KEY, self.chat_id)
 
     def _settle_sent(self, item: dict) -> None:
         self._clear_dead_target()
@@ -2071,6 +2032,7 @@ FLOOD_WAIT = _re.compile(
 RECONNECT_SIGNS = ("reconnect", "connection reset", "broken pipe",
                    "server disconnected", "connection aborted",
                    "remote protocol error", "eof occurred")
+DEAD_KEY = "tg_dead_target"       # the shared dead-mark record, one per address
 DEAD_SIGNS = ("chat not found", "bot was blocked", "blocked by the user",
               "user is deactivated", "peer_id_invalid", "chat_id is empty",
               "forbidden", "not enough rights", "403")

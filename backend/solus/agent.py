@@ -17520,19 +17520,28 @@ class Solus:
             # and a list of failures without that sentence reads as a channel
             # that is still trying.
             head = ""
-            try:
-                info = self.tg.dead_target_info()
-            except Exception:          # noqa: BLE001 - never lose the list
-                info = {}
-            if info:
+            # EVERY DOOR THAT CAN BE MARKED SAYS SO HERE (row 12): the mark
+            # is one record shared by Telegram and WhatsApp (solus/deadmark.py),
+            # and a mark he cannot see is a mark that does not exist from his
+            # side of the chat.
+            for _chan, _name in ((getattr(self, "tg", None), "This chat"),
+                                 (getattr(self, "wa", None), "WhatsApp")):
+                if _chan is None or not hasattr(_chan, "dead_target_info"):
+                    continue
+                try:
+                    info = _chan.dead_target_info()
+                except Exception:      # noqa: BLE001 - never lose the list
+                    info = {}
+                if not info:
+                    continue
                 when = (_owner_str(self.cfg, info.get("ts"), "%d %b %H:%M")
                         if info.get("ts") else "earlier")
                 why = str(info.get("why") or "").strip()
-                head = (f"This chat is marked dead since {when}"
-                        + (f" ({why[:120]})" if why else "")
-                        + ". Nothing is being retried to it, and new "
-                        "messages are not queued for it. The mark clears "
-                        "itself the next time a message gets through.\n\n")
+                head += (f"{_name} is marked dead since {when}"
+                         + (f" ({why[:120]})" if why else "")
+                         + ". Nothing is being retried to it, and new "
+                         "messages are not queued for it. The mark clears "
+                         "itself the next time a message gets through.\n\n")
             rows = self.tg.deliveries(limit=15)
             if not rows:
                 await self._say(head + "Nothing queued or sent through the "
