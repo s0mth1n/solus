@@ -49,11 +49,19 @@ def test_a_key_from_the_environment_is_registered_for_redaction(tmp_path, monkey
     assert OLD not in redact.redact(f"key is {OLD}"), "an env key was never registered"
 
 
-def test_an_unrotated_saved_key_still_loses_to_the_environment(tmp_path, monkeypatch):
-    """The rule that was there before is deliberate: a key in the real
-    environment is the deployment's, and the app does not overrule it."""
+def test_a_saved_key_from_before_this_change_still_loses_to_the_environment(
+        tmp_path, monkeypatch):
+    """The old rule stays for old stores.
+
+    A store written before rotations were recorded carries no marker, and the
+    deployment's key still wins for it - that is the behaviour every existing
+    install has, and changing it silently would swap a working credential for
+    one nobody chose. Only a value the app set from now on carries the marker.
+    """
     d = str(tmp_path)
-    providerenv.ProviderEnv(d).set(NAME, NEW)
+    with open(_env_path(d), "w") as f:
+        json.dump({NAME: NEW}, f)
     monkeypatch.setenv(NAME, OLD)
     providerenv.ProviderEnv(d).load_into_env()
     assert os.environ[NAME] == OLD
+    assert NEW not in redact.redact(f"key is {NEW}"), "a saved key is still scrubbed"
