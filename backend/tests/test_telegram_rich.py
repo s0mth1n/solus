@@ -410,9 +410,21 @@ def test_approval_card_quotes_a_fence_spoofing_command(tmp_path):
     assert run(go()) is True
     (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
     lines = payload["text"].split("\n")
-    body = lines[lines.index("exact command:") + 1:]
-    assert body and all(ln.startswith("> ") for ln in body)
-    assert "> ```" in body        # the spoof line is quoted, not a fence
+    body = "\n".join(lines[lines.index("exact command:") + 1:])
+    # THE QUOTE IS THE COMMAND AND NOTHING ELSE (12-16). The card can carry a
+    # note after the quote - "I ask about this one every time: ..." - and that
+    # note is not part of the command, so the two are asserted separately
+    # rather than by loosening what a quoted line is. The quoted block is
+    # compared exactly, which is stricter than the old "every line starts
+    # with > ": a blank line inside the command can no longer end the block
+    # early and let the rest go unchecked.
+    quoted, _sep, note = body.partition("\n\n")
+    assert quoted == "\n".join(f"> {ln}" for ln in cmd.split("\n")), quoted
+    assert "> ```" in quoted      # the spoof line is quoted, not a fence
+    assert "```" not in payload["text"].replace("> ```", "")
+    # the note reaches him, and it is outside the quote
+    assert note.startswith("I ask about this one every time:"), note
+    assert all(not ln.startswith("> ") for ln in note.split("\n")), note
     run(tg.close())
 
 
