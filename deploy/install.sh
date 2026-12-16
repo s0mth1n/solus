@@ -83,6 +83,20 @@ solus_py() {
   else echo python3; fi
 }
 step() { printf '[%s] %s\n' "$1" "$2"; }
+
+# What this install created, one entry per line, written as each thing is made.
+# Uninstall reads it and removes exactly those, instead of guessing at a list
+# and leaving the rest behind. Entries: a path, `user:<name>`, `group:<name>`,
+# `fstab:<line>`, `logrotate:<file>`.
+MANIFEST="$ETC/install-manifest.txt"
+record() {
+  [ "$DRY" = "1" ] && return 0
+  mkdir -p "$(dirname "$MANIFEST")" 2>/dev/null || true
+  if [ -f "$MANIFEST" ] && grep -qxF "$1" "$MANIFEST" 2>/dev/null; then
+    return 0
+  fi
+  printf '%s\n' "$1" >> "$MANIFEST" 2>/dev/null || true
+}
 run()  {
   if [ "$DRY" = "1" ]; then printf '  would run: %s\n' "$*"; return 0; fi
   "$@"
@@ -122,18 +136,57 @@ if [ "$MODE" = "uninstall" ]; then
   fi
   systemctl stop solus 2>/dev/null || true
   systemctl disable solus 2>/dev/null || true
-  rm -f "$UNIT_DIR/solus.service"
+  manifest="$ETC/install-manifest.txt"
+  removed=""
+  if [ -f "$manifest" ]; then
+    while IFS= read -r entry; do
+      case "$entry" in
+        "") continue ;;
+        user:*)
+          u="${entry#user:}"
+          if id -u "$u" >/dev/null 2>&1; then
+            userdel "$u" 2>/dev/null && removed="$removed user $u"
+          fi ;;
+        group:*)
+          g="${entry#group:}"
+          if getent group "$g" >/dev/null 2>&1; then
+            groupdel "$g" 2>/dev/null && removed="$removed group $g"
+          fi ;;
+        fstab:*)
+          line="${entry#fstab:}"
+          if [ -f "$fstab" ] && grep -q "^$line " "$fstab"; then
+            grep -v "^$line " "$fstab" > "$fstab.tmp" && mv "$fstab.tmp" "$fstab"
+            removed="$removed fstab-line $line"
+          fi ;;
+        logrotate:*)
+          f="${entry#logrotate:}"
+          [ -e "$f" ] && rm -f "$f" && removed="$removed $f" ;;
+        *)
+          if [ -e "$entry" ]; then
+            rm -rf "$entry" && removed="$removed $entry"
+          fi ;;
+      esac
+    done < "$manifest"
+  else
+    # an install from before the manifest: the paths the doc names, and say so
+    printf '  no install manifest: removing the paths this script has always made\n'
+    rm -f "$UNIT_DIR/solus.service" "$BIN_DIR/solus-ctl" \
+      "$LOGROTATE_DIR/solus" 2>/dev/null || true
+    rm -rf "$PREFIX"
+    removed=" unit, solus-ctl, the code"
+  fi
   systemctl daemon-reload 2>/dev/null || true
-  rm -f "$BIN_DIR/solus-ctl"
-  rm -rf "$PREFIX"
+  printf '  removed:%s\n' "${removed:- nothing (it was already gone)}"
+  kept=""
   if [ "${PURGE:-0}" = "1" ]; then
     rm -rf "$DATA" "$ETC"
-    printf '  removed code, unit, %s and %s (--purge)\n' "$DATA" "$ETC"
+    printf '  removed: %s and %s (--purge)\n' "$DATA" "$ETC"
   else
-    printf '  removed the code and the unit; %s and %s are untouched\n' \
-      "$DATA" "$ETC"
-    printf '  (run again with --purge to remove them too)\n'
+    [ -d "$DATA" ] && kept="$kept $DATA"
+    [ -d "$ETC" ] && kept="$kept $ETC"
+    printf '  kept:%s (his data and config; --purge removes them too)\n' "$kept"
   fi
+  printf '  nothing else was touched: everything above is a path this install made\n'
   exit 0
 fi
 
@@ -224,8 +277,10 @@ if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e "$swapfile" ]; then
         && mkswap "$swapfile" >/dev/null \
         && swapon "$swapfile"; } 2>&1 ); then
     printf '  1 GB swapfile on\n'
+    record "$swapfile"
     if [ -f "$fstab" ] && ! grep -q "^$swapfile " "$fstab"; then
       printf '%s none swap sw 0 0\n' "$swapfile" >> "$fstab"
+      record "fstab:$swapfile"
     fi
   else
     rm -f "$swapfile"
@@ -295,6 +350,7 @@ if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
   # group writes it (setgid so new files keep the group), and neither group
   # is the one that reads the config
   install -d -m 2770 -o "$USER_NAME" -g "$SHELL_USER" "$SHELL_WORK"
+  record "$SHELL_WORK"
   usermod -aG "$SHELL_USER" "$USER_NAME" 2>/dev/null \
     && printf '  %s may write %s too\n' "$USER_NAME" "$SHELL_WORK"
   # a folder he set himself gets the same treatment, never a move: shared with
@@ -408,6 +464,7 @@ PYEOF
     rm -rf "$PREFIX"
     git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
   fi
+  record "$PREFIX"
   cleanup
   trap - EXIT
 else
@@ -563,6 +620,7 @@ step 7/9 "log rotation"
 if [ -f "$PREFIX/deploy/solus.logrotate" ]; then
   run install -d -m 0755 "$LOGROTATE_DIR"
   run install -m 0644 "$PREFIX/deploy/solus.logrotate" "$LOGROTATE_DIR/solus"
+  record "logrotate:$LOGROTATE_DIR/solus"
   printf '  installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)\n'
 fi
 
@@ -570,6 +628,7 @@ fi
 step 8/9 "systemd unit + operator command"
 run install -d -m 0755 "$UNIT_DIR"
 run install -m 0644 "$PREFIX/deploy/solus.service" "$UNIT_DIR/solus.service"
+record "$UNIT_DIR/solus.service"
 if [ "$DRY" != "1" ]; then
   install -d -m 0755 "$BIN_DIR"
   cat > "$BIN_DIR/solus-ctl" <<'SH'
@@ -600,6 +659,7 @@ case "${1:-health}" in
 esac
 SH
   chmod 0755 "$BIN_DIR/solus-ctl"
+  record "$BIN_DIR/solus-ctl"
 fi
 if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   # a rehearsal box has no systemd and no root: the unit file is installed

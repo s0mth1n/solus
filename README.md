@@ -169,6 +169,7 @@ them.
 | [docs/CLOCK.md](docs/CLOCK.md) | a wrong clock holds the schedules instead of misfiring them |
 | [docs/REHEARSAL.md](docs/REHEARSAL.md) | the whole deploy, and an upgrade, rehearsed on a box that has never had it |
 | [docs/SHELL-IDENTITY.md](docs/SHELL-IDENTITY.md) | which user a shell command runs as, and what it cannot read |
+| [docs/UNINSTALL.md](docs/UNINSTALL.md) | what an uninstall removes, and what it keeps |
 | [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | every capability with the code that backs it |
 | [docs/DESIGN.md](docs/DESIGN.md) | the design, behaviour and parity notes |
 | [docs/HOSTING.md](docs/HOSTING.md) | hosting, backups and restore |

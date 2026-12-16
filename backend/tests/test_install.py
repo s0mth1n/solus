@@ -197,7 +197,7 @@ def test_uninstall_keeps_his_data_unless_he_asks(tmp_path):
     # his data and config are untouched
     assert (root / "var/lib/solus/data/solus.db").read_text() == "his memory"
     assert (root / "etc/solus/config.yaml").exists()
-    assert "untouched" in r.stdout
+    assert "kept:" in r.stdout and "var/lib/solus" in r.stdout
 
 
 def test_uninstall_with_purge_removes_them_too(tmp_path):

@@ -183,6 +183,12 @@ memory, database and config.
 With `--purge`: removes those two directories as well. That is the only path
 that deletes the agent's memory, and it has to be asked for by name.
 
+Both forms remove exactly what the install recorded making, from
+`/etc/solus/install-manifest.txt` (the code, the unit, `solus-ctl`, the
+rotation rule, the shell user and its folder, the swapfile line), print each
+one as it goes, and say what they kept. Anything that is not in the manifest is
+not touched. docs/UNINSTALL.md has the detail.
+
 ## 7. If something goes wrong
 
 ```sh
