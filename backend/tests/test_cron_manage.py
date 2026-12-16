@@ -811,11 +811,16 @@ def test_pending_one_shot_refires_once_on_boot(tmp_path):
     assert st.schedule_refire_pending(now) == 0
 
 
-def test_recurring_missed_beyond_grace_skips_with_one_note(tmp_path):
+def test_recurring_missed_beyond_grace_runs_once_late_with_one_note(
+        tmp_path):
+    """A slot missed by more than the grace window now runs once, late, and
+    says so (main 12-16, solus/back-online). It used to be skipped with a
+    note, so a thing he set simply did not happen that day. The pin below
+    was rewritten deliberately with that change."""
     app, srv = make_app(tmp_path, [])
     now = time.time()
     # a 5-minute job whose last slot was an hour ago: beyond the
-    # clamp(period/2, 2m, 2h) catch-up grace
+    # clamp(period/2, 2m, 2h) catch-up grace, inside the 24h catch-up window
     sid = app.store.schedule_add(300, now - 3600, "stretch the legs")
 
     async def go():
@@ -825,11 +830,13 @@ def test_recurring_missed_beyond_grace_skips_with_one_note(tmp_path):
         await asyncio.gather(t, return_exceptions=True)
     run(go())
     row = app.store.schedule_get(sid)
-    assert "missed" in (row["last_status"] or "")
-    assert row["next_due"] > now + 200      # skipped ahead, not run stale
+    # it ran, late, and the row says so
+    assert "late" in (row["last_status"] or ""), row["last_status"]
+    assert row["next_due"] > now + 200      # and the period moved on
     notes = [b for k, b in app.tg.sent
-             if k == "text" and "Missed the" in b]
+             if k == "text" and "was due while I was down" in b]
     assert len(notes) == 1 and "stretch the legs" in notes[0]
+    assert "running it now, late" in notes[0]
     srv.stop()
 
 

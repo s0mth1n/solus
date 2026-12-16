@@ -2884,6 +2884,7 @@ class Solus:
             origin = t["origin_msg"] if "origin_msg" in t.keys() else None
             self._react_stopped(origin)
         dropped = self._pending("get")
+        _pend_seen = list(dropped.values())     # before the clear below
         self._pending("clear")
         try:
             # cards whose waiter died with the last process: resolve them
@@ -2964,6 +2965,29 @@ class Solus:
                 # survey 16: say whose fault the restart was
                 text += ("\nI was killed and restarted by the host, not "
                          "you; anything cut off is listed above.")
+            if last and (time.time() - last) >= 300:
+                # HOW LONG IT WAS AWAY, in the same line that says what was
+                # cut off: one message about coming back, not two. A long
+                # outage leads with the summary - counts, not a replay -
+                # and the itemised part below only ever names three
+                # (main 12-16).
+                try:
+                    from . import backonline as _bo
+                    _gap = time.time() - last
+                    if _gap >= _bo.LONG_OUTAGE_S:
+                        text = _bo.boot_line(
+                            _gap,
+                            messages=_pend_seen,
+                            schedules=[str(r["text"] or "")[:60] for r in
+                                       self.store.schedules_due(
+                                           time.time())],
+                            tasks=[str(t["title"] or "") for t in lost]
+                        ) + "\n" + text
+                    else:
+                        text += ("\nI was down for "
+                                 + _bo.phrase(_gap) + ".")
+                except Exception:  # noqa: BLE001
+                    pass
             sent = None
             for attempt in range(5):
                 sent = await self._say(text)
@@ -2988,6 +3012,28 @@ class Solus:
                         self.store.task_mark_delivered(t["id"])
                     except Exception:
                         pass
+
+        # NOTHING WAS CUT OFF, BUT IT WAS STILL AWAY (main 12-16): the gap
+        # gets one line of its own, with what came in while it was down.
+        try:                    # `last` is a message text by this point
+            _alive = float(self.store.kv_get("alive_ts") or 0)
+        except (TypeError, ValueError):
+            _alive = 0.0
+        down_s = (time.time() - _alive) if _alive else 0.0
+        if _alive and down_s >= 300 and not (lost or dropped):
+            try:
+                from . import backonline
+                _scheds = [str(r["text"] or "")[:60]
+                           for r in self.store.schedules_due(time.time())]
+                _line = backonline.boot_line(
+                    down_s, messages=_pend_seen,
+                    schedules=_scheds)
+                if await self._say(_line):
+                    self.store.add_message(CHAT_SESSION, "assistant", _line)
+                self.trace("boot_downtime_said", down_s=int(down_s),
+                           schedules=len(_scheds))
+            except Exception as e:  # noqa: BLE001 - boot never dies on a line
+                self.trace("boot_downtime_failed", err=type(e).__name__)
                 self.store.kv_set("text_offer", "null")
                 self.store.kv_set("rerun_offer",
                                   json.dumps([t["id"] for t in lost[:5]]))
@@ -3676,23 +3722,37 @@ class Solus:
                                              "%H:%M", time.localtime(due))
                                          + ", ran late)")
                         if late_by > grace:
+                            from . import backonline
                             missed = time.strftime(
                                 "%H:%M", time.localtime(due))
                             nxt = (cron_next(r["cron"], now,
                                              tz=self.cfg.timezone)
                                    if r["cron"]
                                    else now + r["every_seconds"])
-                            self.store.schedule_missed(sid, nxt, missed)
-                            self.store.schedule_run_add(
-                                sid, f"missed {missed} (down)")
-                            self.trace("schedule_missed", id=sid,
-                                       missed=missed)
-                            await self._say(
-                                f"Missed the {missed} run of "
-                                f"\"{r['text'][:60]}\" while I was "
-                                "down; next at "
-                                f"{time.strftime('%H:%M', time.localtime(nxt))}.")
-                            continue
+                            if late_by <= backonline.CATCHUP_WINDOW_S:
+                                # IT RAN, LATE, AND SAYS SO (main 12-16): a
+                                # slot missed while the box was down used to
+                                # be given up on, so a thing he set simply
+                                # did not happen that day
+                                self.store.schedule_missed(sid, nxt, missed)
+                                self.trace("schedule_late", id=sid,
+                                           missed=missed)
+                                await self._say(backonline.late_line(
+                                    r["text"], missed))
+                                late_note = ("late (missed " + missed
+                                             + ", ran late)")
+                                # fall through: it fires now, once
+                            else:
+                                self.store.schedule_missed(sid, nxt, missed)
+                                self.store.schedule_run_add(
+                                    sid, f"missed {missed} (down)")
+                                self.trace("schedule_missed", id=sid,
+                                           missed=missed)
+                                await self._say(backonline.missed_line(
+                                    r["text"], missed,
+                                    time.strftime("%H:%M",
+                                                  time.localtime(nxt))))
+                                continue
                     if not _is_reminder_text(r["text"]) \
                             and self._in_quiet_hours():
                         # job starts hold for quiet hours; reminders fire
