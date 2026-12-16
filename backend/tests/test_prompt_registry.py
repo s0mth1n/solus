@@ -1,0 +1,131 @@
+"""The front prompt describes the build it is running in (12-16).
+
+The tool, group and switch sentences are generated from the live registry
+(solus/tools.py) and the Config; the typed rules are behaviour only. These
+tests are the guard: they fail when the typed text names a tool this build
+does not have, when a tool exists that the config switches off, and when
+the capability block stops matching the schema the model is actually given.
+"""
+import re
+
+from solus import prompts, tools
+from solus.config import Config, Provider
+
+
+def _cfg(**kw):
+    p = Provider(name="p1", base_url="https://example.invalid/v1",
+                 api_key_env="K1", model="m1")
+    base = dict(telegram_token_env="T", allowed_users=[1], providers=[p],
+                app_api=True, shell_enabled=True, browser_enabled=False,
+                phone_enabled=False, mail_enabled=True, calendar_enabled=True)
+    base.update(kw)
+    return Config(**base)
+
+
+def _block(cfg):
+    return prompts.capabilities(cfg)
+
+
+def _names(text):
+    """Tool-shaped names in a sentence: lowercase words with underscores."""
+    return {w for w in re.findall(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", text)}
+
+
+# ---- the guard, both directions -----------------------------------------
+
+def test_the_typed_rules_name_no_tool_this_build_lacks():
+    assert prompts.prompt_tool_problems(_cfg()) == []
+    assert prompts.prompt_tool_problems(_cfg(shell_enabled=False)) == []
+
+
+def test_a_planted_missing_tool_is_reported(monkeypatch):
+    """The guard is not a no-op: a name the registry does not have fails."""
+    planted = set(prompts.PROMPT_TOOLS) | {"invent_feature"}
+    monkeypatch.setattr(prompts, "PROMPT_TOOLS", frozenset(planted))
+    problems = prompts.prompt_tool_problems(_cfg())
+    assert problems and "invent_feature" in problems[0]
+
+
+def test_a_tool_the_config_switches_off_is_reported(monkeypatch):
+    """The other direction: a typed rule naming shell while the config has
+    the shell off is a claim the build cannot keep."""
+    planted = set(prompts.PROMPT_TOOLS) | {"shell"}
+    monkeypatch.setattr(prompts, "PROMPT_TOOLS", frozenset(planted))
+    assert prompts.prompt_tool_problems(_cfg()) == []      # shell is on
+    problems = prompts.prompt_tool_problems(_cfg(shell_enabled=False))
+    assert problems and "shell" in problems[0] and "switches off" in problems[0]
+
+
+# ---- the block is the live registry ------------------------------------
+
+def test_the_block_lists_exactly_the_tools_the_schema_shows():
+    cfg = _cfg()
+    block = _block(cfg)
+    shown = {t["function"]["name"] for t in prompts._front_view(cfg)}
+    groups = set(tools.TOOLSETS) | {"ungrouped"}
+    listed = set()
+    for line in block.splitlines():
+        if not line.startswith("- ") or ": " not in line:
+            continue
+        key, _, rest = line[2:].partition(": ")
+        if key in groups:                    # a group line, not a switch
+            listed |= {w.strip() for w in rest.split(",")}
+    assert listed == shown
+    # and every tool name in the block is one the build really has
+    assert _names(block) <= prompts._known_tools()
+
+
+def test_a_tool_that_is_off_is_described_as_off_not_invited():
+    block = _block(_cfg())
+    assert "Off until you ask with use_toolsets" in block
+    assert "settings" in block and "admin" in block
+    # the admin tools are named there, and none of them is in the live list
+    assert "list_schedules" in block
+    assert "list_schedules" not in {
+        t["function"]["name"] for t in prompts._front_view(_cfg())}
+
+
+def test_the_switches_follow_the_config_both_ways():
+    off = _block(_cfg(shell_enabled=False, browser_enabled=False,
+                      phone_enabled=False))
+    assert "Shell is off" in off and "Browser is off" in off
+    assert "Phone is off" in off
+    assert "shell" not in {
+        t["function"]["name"] for t in prompts._front_view(
+            _cfg(shell_enabled=False))}
+    on = _block(_cfg(shell_enabled=True, browser_enabled=True,
+                     phone_enabled=True))
+    assert "Shell is on" in on and "Browser is on" in on
+    assert "Phone is on" in on
+
+
+def test_the_prompt_is_the_rules_plus_the_generated_block():
+    cfg = _cfg()
+    system = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta", "11:00")
+    rules = prompts.FRONT.format(today="2026-12-16", tz="Asia/Calcutta",
+                                 now="11:00")
+    assert system.startswith(rules)              # the cacheable prefix holds
+    assert system[len(rules):].lstrip("\n") == _block(cfg)
+
+
+def test_the_prompt_stays_within_its_budget():
+    """The front prompt is paid on every turn. 17000 chars is the ceiling
+    this change lands under (15879 typed + 1034 generated)."""
+    cfg = _cfg()
+    system = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta", "11:00")
+    assert len(system) < 17000
+    # the generated part is small next to the typed rules
+    assert len(_block(cfg)) < 1400
+
+
+def test_the_block_is_byte_stable_for_the_same_config():
+    """A prompt that shifts between turns breaks provider prefix caching."""
+    assert _block(_cfg()) == _block(_cfg())
+
+
+def test_the_moved_tools_are_named_where_the_front_can_find_them():
+    """delegate_group and history_search left the front block for the byte
+    budget; the prompt must still tell the front where they are."""
+    block = _block(_cfg())
+    assert "delegate_group" in block and "history_search" in block
+    assert "admin" in block and "use_toolsets" in block

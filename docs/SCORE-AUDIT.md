@@ -6,8 +6,8 @@ reproduced from the matrix.
 
 ## What the number is now
 
-**44.5** over 108 scored rows carrying weight 227: Solus ahead 9, tie 70,
-another agent ahead 29. Reproduce it with:
+**44.7** over 108 scored rows carrying weight 227: Solus ahead 9, tie 74,
+another agent ahead 25. Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
@@ -30,7 +30,7 @@ left alone. A reply that states a score no run produced is corrected in
 | Rows carrying a claim the audit can resolve | 10 | **62** |
 | Rows that name nothing checkable | 98 | **67** |
 | Rows claimed ahead with their own evidence | 0 of 9 | **9 of 9** |
-| Rows claimed behind whose gap is machine-checked | 0 | **22** |
+| Rows claimed behind whose gap is machine-checked | 0 | **21** |
 
 ## Verdicts that moved, and what each rests on
 
@@ -50,7 +50,7 @@ Nine rows, 21 weight, from zero to half: 38.3 -> **43.0**.
 
 ## The rows still behind, now work items
 
-22 behind rows carry a `missing=` marker: the token whose appearance would
+21 behind rows carry a `missing=` marker: the token whose appearance would
 close the gap. The audit checks that the token really is absent, so a row that
 claims a gap it does not have is caught - that is how rows 48 and 76 surfaced.
 Each row's note now reads "Work item: closing it means ...", so the sentence is
@@ -78,7 +78,6 @@ a task rather than an opinion:
 | 89 | `providerenv.py::def rotate` - a key pool |
 | 92 | `whatsapp.py::` - the Cloud API adapter |
 | 95 | `delivery.py::` - a delivery ledger |
-| 101 | `agent.py::"/update"` - self-update behind a card |
 | 102 | `telemetry.py::` - OpenTelemetry export |
 | 107 | `backend/evals/behaviour.py::` - the PARITY checks as scenarios |
 | 108 | `agent.py::reply_language` - reply in his language |
@@ -96,7 +95,7 @@ drift apart:
 
     cd backend && python3 scripts/score_audit.py --gaps ../docs/GAP-LIST.md
 
-Closing all 22 would move the score by +8.4 points, from 44.5 to 52.9. Three rows left this list on 2026-12-16 because their `missing=` markers named artefacts that never existed while the work was on the tree: 52, 58 and 89 are ties, and the score moved from 43.0 to 44.5 because of it.
+Closing all 21 would move the score by +8.2 points, from 44.7 to 52.9. Three rows left this list on 2026-12-16 because their `missing=` markers named artefacts that never existed while the work was on the tree: 52, 58 and 89 are ties, and the score moved from 43.0 to 44.5 because of it.
 
 The list also asks git, because a list that only reads the tree repeats work:
 a row whose `missing=` token is present in some branch's version of the file

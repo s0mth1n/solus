@@ -1,0 +1,153 @@
+"""Are the backups any good? A backup nobody has restored is a hope, so this
+opens the newest snapshot in a temp dir with a real sqlite connection and
+says what is in it.
+"""
+import os
+import sqlite3
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from solus import backupcheck as B
+from solus.store import Store
+
+
+class Store_:
+    def __init__(self):
+        self.kv = {}
+
+    def kv_get(self, k, default=""):
+        return self.kv.get(k, default)
+
+    def kv_set(self, k, v):
+        self.kv[k] = v
+
+
+def _live(tmp_path, messages=5, facts=3):
+    """A real store with rows, which the backup is taken from."""
+    data = tmp_path / "data"
+    os.makedirs(data / "backups")
+    s = Store(str(data))
+    try:
+        for i in range(messages):
+            s.add_message("main", "user", f"message {i}")
+        for i in range(facts):
+            s.remember("fact", "confirmed", f"fact {i}", source="chat",
+                       trust="owner")
+    finally:
+        s.close()
+    return str(data)
+
+
+def _backup(data, *, age_days=1, name="solus-20261216-000000.db", truncate=0):
+    """A snapshot taken the way the weekly job takes it."""
+    live = os.path.join(data, "solus.db")
+    dst = os.path.join(data, "backups", name)
+    src = sqlite3.connect(live)
+    try:
+        out = sqlite3.connect(dst)
+        try:
+            src.backup(out)
+        finally:
+            out.close()
+    finally:
+        src.close()
+    if truncate:
+        size = os.path.getsize(dst)
+        with open(dst, "r+b") as f:
+            f.truncate(max(0, size - truncate))
+    when = time.time() - age_days * 86400
+    os.utime(dst, (when, when))
+    return dst
+
+
+def test_a_real_snapshot_restores_and_says_what_is_in_it(tmp_path):
+    data = _live(tmp_path)
+    _backup(data)
+    r = B.verify(data)
+    assert r["ok"] is True
+    assert r["rows"]["messages"] == 5
+    assert r["rows"]["memory"] >= 1
+    assert r["rows"]["schema"] >= 1
+    assert r["age_days"] >= 0.9
+    line = B.line(r)
+    assert line.startswith("backup: newest solus-")
+    assert "restores cleanly" in line
+    assert "5 messages" in line and "facts" in line
+    assert "\n" not in line
+
+
+def test_the_live_data_is_not_touched_by_a_check(tmp_path):
+    data = _live(tmp_path)
+    _backup(data)
+    before = os.path.getsize(os.path.join(data, "solus.db"))
+    B.verify(data)
+    assert os.path.getsize(os.path.join(data, "solus.db")) == before
+    # and nothing new is left behind in the data dir
+    assert not any(f.startswith("restored") or f.startswith("solus-backup")
+                   for f in os.listdir(data))
+
+
+def test_a_truncated_snapshot_is_caught(tmp_path):
+    data = _live(tmp_path)
+    snap = _backup(data)
+    half = os.path.getsize(snap) // 2
+    with open(snap, "r+b") as f:
+        f.truncate(half)
+    r = B.verify(data)
+    assert r["ok"] is False
+    assert r["error"]
+    line = B.line(r)
+    assert "does not restore" in line
+    assert r["error"][:20] in line
+
+
+def test_no_backup_at_all_says_so(tmp_path):
+    data = _live(tmp_path)
+    r = B.verify(data)
+    assert r["ok"] is False
+    assert "no backup has been taken yet" in r["error"]
+    assert "none has been taken yet" in B.line(r)
+
+
+def test_a_late_backup_is_worth_a_line(tmp_path):
+    data = _live(tmp_path)
+    _backup(data, age_days=1)
+    fresh = B.verify(data)
+    assert B.late(fresh) is False
+    old = _backup(data, age_days=10, name="solus-20261206-000000.db")
+    r = B.verify(data, old)
+    assert r["ok"] is True
+    assert B.late(r) is True
+    # newest wins when nothing is named
+    assert B.newest(data).endswith("20261216-000000.db")
+
+
+def test_the_boot_line_is_said_once_a_day(tmp_path):
+    data = _live(tmp_path)
+    _backup(data, age_days=10)
+    store = Store_()
+    first = B.boot_line(store, data)
+    assert first.startswith("backup: newest")
+    assert B.boot_line(store, data) == ""      # same day, not again
+
+
+def test_a_fresh_backup_means_no_boot_line(tmp_path):
+    data = _live(tmp_path)
+    _backup(data, age_days=0)
+    assert B.boot_line(Store_(), data) == ""
+
+
+def test_memory_files_belonging_to_the_snapshot_are_counted(tmp_path):
+    data = _live(tmp_path)
+    snap = _backup(data)
+    stem = os.path.basename(snap)[len("solus-"):-len(".db")]
+    with open(os.path.join(data, "backups", f"{stem}-MEMORY.md"), "w") as f:
+        f.write("memory")
+    r = B.verify(data)
+    assert r["ok"] is True
+    assert r["memory_files"] == 1
+    assert "1 memory files" in B.line(r)

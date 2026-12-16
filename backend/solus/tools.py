@@ -251,6 +251,14 @@ FRONT_TOOLS = [
         "paused state, last status, and each job's last two runs (when it "
         "fired, how it ended, why not, what it said). This is the record "
         "to answer 'did my morning check run?' - never guess.", {}, []),
+    _fn("set_setting", "Change a setting in one sentence: quiet_hours, "
+        "voice, model, cap, shell, browser, allowlist. undo reverts the "
+        "last one.",
+        {"action": {"type": "string",
+                    "enum": ["set", "undo", "list"]},
+         "key": {"type": "string"},
+         "value": {"type": "string"}},
+        ["action"]),
     _fn("manage_schedule", "Pause, resume or delete a scheduled job by id "
         "(see list_schedules).",
         {"schedule_id": {"type": "integer"},
@@ -7606,6 +7614,43 @@ def _messaging_admin(args, ctx, app):
                        "missing": v["missing"], "enabled": v["enabled"]})
 
 
+async def _set_setting(args, ctx, app):
+    """One setting, in his words, written where it lives. The card is asked
+    here (the tool has the app); the write and the undo live in
+    solus/settings.py so the file and the answer cannot disagree."""
+    from . import settings as S
+    act = str(args.get("action") or "set").lower()
+    if act == "list":
+        return S.describe(ctx.cfg, ctx.store)
+    if act == "undo":
+        res = S.undo(ctx.cfg, ctx.store)
+        return res.get("line") or ("error: " + res.get("error", "could not "
+                                                             "undo that"))
+    if act != "set":
+        return "error: action must be set, undo or list"
+    key = str(args.get("key") or "").strip().lower()
+    if key not in S.SPECS:
+        return (f"error: unknown setting {key!r}; I can change: "
+                + ", ".join(sorted(S.SPECS)))
+    before = S.current(ctx.cfg, ctx.store, key)
+    ok, new, err = S.parse(ctx.cfg, key, args.get("value"))
+    if not ok:
+        return "error: " + err
+    card = S.card_for(key, before, new)
+    if card and app is not None:
+        from .agent import ApprovalTooLong
+        try:
+            granted = await app._ask_request(card)
+        except ApprovalTooLong:
+            return "denied: that card was too long to show"
+        if not granted:
+            return "denied: he said no, nothing changed"
+    res = S.apply(ctx.cfg, ctx.store, key, args.get("value"))
+    if not res.get("ok"):
+        return "error: " + str(res.get("error"))
+    return res["line"]
+
+
 async def _service_set(args, ctx, app):
     svc, on = args.get("service"), args.get("enabled")
     if svc not in ("shell", "browser", "phone") or not isinstance(on, bool):
@@ -8279,6 +8324,7 @@ _IMPLS = {
     "service_set": _service_set,
     "messaging_admin": _messaging_admin,
     "manage_schedule": _manage_schedule,
+    "set_setting": _set_setting,
     "watch": _watch_add,
     "watch_stop": _watch_stop,
     "memory_update": _memory_update,

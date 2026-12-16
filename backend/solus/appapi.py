@@ -33,7 +33,9 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import buildinfo
 from .visible import scrub_ids
 
-VERSION = "1"
+from . import releases as _releases
+
+VERSION = _releases.version()      # the release number in VERSION, not a literal
 HOST = "127.0.0.1"
 PORT = 8787
 
@@ -199,7 +201,9 @@ def _consent_page(title: str, body: str) -> bytes:
             "<meta name=\"robots\" content=\"noindex,nofollow\">"
             f"<title>{_h.escape(title)}</title>"
             f"<style>{_CONSENT_CSS}</style></head><body>"
-            f"<h1>{_h.escape(title)}</h1>{body}"
+            f"<h1>{_h.escape(title)}</h1>"
+            f"<p class=\"muted\">solus {_h.escape(_releases.version())}"
+            f" ({_h.escape(buildinfo.sha())})</p>{body}"
             "<p class=\"muted\">This page works once.</p>"
             "</body></html>").encode()
 

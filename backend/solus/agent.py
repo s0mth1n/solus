@@ -651,6 +651,9 @@ class Solus:
         self.results: asyncio.Queue = asyncio.Queue()
         self.workers: dict[int, asyncio.Task] = {}
         self._boot_ts = time.time()        # Y: /status uptime
+        # memory pressure: the gate every heavy job asks before it starts
+        from .mempressure import Guard as _MemGuard
+        self.memguard = _MemGuard(self.store, cfg)
         self.n_workers = effective_workers(cfg)
         self.semaphore = _sem(self.n_workers)
         self._waiting: set[int] = set()      # task ids parked on the worker cap
@@ -948,9 +951,26 @@ class Solus:
             self.trace("pdf_renderer_check_failed", err=type(e).__name__)
         await self._boot_recovery()
         self._validate_skills()
+        # a fresh box says so, and asks the first question, without waiting
+        # for him to guess (solus/firstrun.py)
+        try:
+            from . import firstrun as _firstrun
+            if _firstrun.active(self):
+                greet = _firstrun.opening(self)
+                if greet:
+                    self.store.add_message(CHAT_SESSION, "assistant", greet)
+                    await self._say(greet)
+        except Exception as e:      # noqa: BLE001
+            self.trace("firstrun_open_failed", err=type(e).__name__)
+        # the doctor runs at boot too, in the background: it must never
+        # delay the first turn, and a failure is worth a line in the trace
+        # (and one message when it is new) rather than a silent pass
+        self._spawn(self._doctor_boot())
         from . import modelcaps
         self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
         self._spawn(self._probe_model_caps())
+        self._spawn(self._say_boot_disk())
+        self._spawn(self._say_boot_backup())
         self._loop = asyncio.get_running_loop()
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
@@ -965,11 +985,16 @@ class Solus:
                 "loop_heartbeat": self._loop_heartbeat_loop,
                 "turn_reaper": self._turn_reaper_loop,
                 "silence": self._silence_loop,
-                "heartbeat": self._heartbeat_loop}
+                "heartbeat": self._heartbeat_loop,
+                "selfmon": self._selfmon_loop,
+                "budget": self._budget_loop}
+        _gate = {"heartbeat": self.cfg.heartbeat_minutes,
+                 "selfmon": getattr(self.cfg, "selfmon_minutes", 0),
+                 "budget": getattr(self.cfg, "budget_minutes", 0)}
         loops = [self._loop_supervisor(name, _fns[name])
                  for name, spec in loopsmod.LOOPS.items()
                  if spec.get("wrapped") and name in _fns
-                 and (name != "heartbeat" or self.cfg.heartbeat_minutes > 0)]
+                 and (not spec.get("optional") or _gate.get(name, 0) > 0)]
         loops.append(self._poll_supervisor())
         loops.append(self._loop_stall_watch())
         if self.appapi is not None:
@@ -1209,10 +1234,32 @@ class Solus:
     def _wire_modules(self) -> None:
         """Attach the optional modules the services toggles turn on."""
         from . import (appapi, browser, dream, goals, heartbeat,
-                       mirror, phone)
+                       mirror, phone, watch)
         cfg = self.cfg
         dream.register(self)
         heartbeat.register(self)
+        # a backup that is missing, broken or late is worth one line at
+        # boot, once a day: it is the one thing he cannot rebuild
+        try:
+            from . import backupcheck
+            bl = backupcheck.boot_line(self.store, cfg.data_dir)
+            if bl:
+                self._boot_backup_line = bl
+                self.trace("backup_boot", line=bl[:200])
+        except Exception as e:      # noqa: BLE001
+            self.trace("backup_boot_error", err=str(e)[:100])
+        # a box that is already nearly full says so once at boot, before it
+        # has to find out the hard way
+        try:
+            from . import diskguard
+            line = diskguard.boot_line(self.store, cfg.data_dir,
+                                       getattr(cfg, "disk_warn_percent", 85))
+            if line:
+                self._boot_disk_line = line
+                self.trace("disk_boot", line=line[:200])
+        except Exception as e:      # noqa: BLE001
+            self.trace("disk_boot_error", err=str(e)[:100])
+        watch.register(self)
         goals.register(self)
         self.mcp = None
         mcp_path = cfg.mcp_config or os.path.join(cfg.data_dir, "mcp.json")
@@ -1470,6 +1517,9 @@ class Solus:
         ("/unschedule", "/unschedule <id>", "Delete a scheduled job", False),
         ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
         ("/rules", "/rules", "Standing approvals", False),
+        ("/update", "/update [now]", "Is there a newer build, and update to it",
+         False),
+        ("/usage", "/usage", "Today's calls and tokens against the cap", False),
         ("/memory", "/memory", "What the agent remembers", False),
         ("/memory-log", "/memory-log", "Memory change history", False),
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
@@ -2591,6 +2641,17 @@ class Solus:
         self.store.job_upsert("weekly_backup", cron="30 3 * * 0",
                               grace_s=86400)
 
+    def _clock_ok(self, now: float) -> tuple[bool, str]:
+        """A wrong clock must not misfire a schedule: the scheduler asks this
+        before it fires anything, and a jump or a drift holds it."""
+        from . import clockskew
+        try:
+            return clockskew.allows_run(self.store, now=now)
+        except Exception as e:      # noqa: BLE001
+            self.trace("clock_check_error", err=str(e)[:100])
+            return True, ""         # a check that cannot run does not stop
+                                    # the schedule; the self-monitor says it
+
     def _job_due(self, job: dict, now: float) -> bool:
         """Interval jobs: due when now - last_run >= interval. Cron jobs:
         due when the slot after last_run has passed and is still inside
@@ -2650,6 +2711,11 @@ class Solus:
                 if self.store.kv_get(flag):
                     continue                # previous run still in flight
                 if not self._job_due(job, now):
+                    continue
+                ok_clock, why_clock = self._clock_ok(now)
+                if not ok_clock:
+                    self.trace("job_held_clock", job=job["name"],
+                               why=why_clock[:120])
                     continue
                 self.store.kv_set(flag, str(now))
                 self.store.job_mark(job["name"], now)
@@ -3940,6 +4006,44 @@ class Solus:
                 print(f"[schedule] {e}", flush=True)
             await asyncio.sleep(wait)
 
+    async def _offline_turn(self, text: str, reply_to) -> None:
+        """No provider reachable: answer from local state, or say what is
+        unavailable in one line and hold the ask for when a model is back.
+        One attempt, no retry loop: the outage is detected once."""
+        from . import offline
+        handled, reply = offline.answer(self, text)
+        if not handled:
+            reply = offline.refusal(self, text)
+        self.trace("offline_turn", handled=bool(handled), text=text[:60])
+        self.store.add_message(CHAT_SESSION, "user", text)
+        self.store.add_message(CHAT_SESSION, "assistant", reply)
+        await self._say(reply, reply_to=reply_to)
+
+    async def _doctor_boot(self) -> None:
+        """One doctor pass at boot, off the critical path. Traces the
+        failures, tells him once when the set of failures is new, and never
+        repairs anything by itself: a boot that silently changes files is
+        worse than one that says what is wrong."""
+        try:
+            from . import doctor as _doctor
+            rep = await asyncio.to_thread(_doctor.doctor, self)
+            bad = [c for c in rep["checks"] if c["level"] == "fail"]
+            self.trace("doctor_boot", fails=len(bad),
+                       warns=rep["summary"]["warn"],
+                       skips=rep["summary"].get("skip", 0))
+            sig = "|".join(sorted(c["id"] for c in bad))
+            if bad and self.store.kv_get("doctor_fails") != sig:
+                self.store.kv_set("doctor_fails", sig)
+                lines = "\n".join(f"- {c['message']} {c['fix']}".strip()
+                                   for c in bad[:3])
+                if await self._say("A self-check failed at boot:\n" + lines):
+                    self.store.add_message(CHAT_SESSION, "assistant",
+                                           "A self-check failed at boot.")
+            elif not bad and self.store.kv_get("doctor_fails"):
+                self.store.kv_set("doctor_fails", "")
+        except Exception as e:      # noqa: BLE001 - never breaks a boot
+            self.trace("doctor_boot_failed", err=type(e).__name__)
+
     async def _watch_loop(self) -> None:
         """URL watches (idea: OpenFuse Goals & Tracking): rule-based checks,
         no model calls; dedup alerts, failure backoff, one-shot contains."""
@@ -4256,6 +4360,63 @@ class Solus:
             except Exception as e:
                 self.trace("heartbeat_error", err=str(e)[:100])
             await asyncio.sleep(self.cfg.heartbeat_minutes * 60)
+
+    async def _selfmon_loop(self) -> None:
+        """Watch the box's own health and say something only when the answer
+        changes (12-16). No model call and no network, so it cannot slow a
+        turn; the first pass waits one interval so a fresh start is quiet."""
+        await asyncio.sleep(min(60, self.cfg.selfmon_minutes * 60))
+        while not self._stopping:
+            try:
+                if not self.paused:
+                    await self.watch.tick()
+            except Exception as e:      # noqa: BLE001
+                self.trace("selfmon_error", err=str(e)[:100])
+            await asyncio.sleep(self.cfg.selfmon_minutes * 60)
+
+    async def _say_boot_backup(self) -> None:
+        """The one boot line about a backup that is missing, broken or late."""
+        line = getattr(self, "_boot_backup_line", "")
+        if not line:
+            return
+        self._boot_backup_line = ""
+        try:
+            await self.tg.send(line)
+        except Exception:       # noqa: BLE001
+            pass
+
+    async def _say_boot_disk(self) -> None:
+        """The one boot line about a disk that is already nearly full. Said
+        once, and not again on the next restart while it is still over."""
+        line = getattr(self, "_boot_disk_line", "")
+        if not line:
+            return
+        self._boot_disk_line = ""
+        try:
+            await self.tg.send(line)
+        except Exception:       # noqa: BLE001
+            pass
+
+    async def _budget_loop(self) -> None:
+        """Hold every store that grows to its bound (12-16). Counting is
+        cheap and runs off the turn path; a delete only happens when a store
+        is over its rule, and what goes is recorded in kv first."""
+        from . import budget as budget_mod
+        await asyncio.sleep(min(300, self.cfg.budget_minutes * 60))
+        while not self._stopping:
+            try:
+                if not self.paused:
+                    for d in budget_mod.enforce(self.store, self.cfg.data_dir):
+                        if d.get("error"):
+                            self.trace("budget_error", store=d["store"],
+                                       err=str(d["error"])[:80])
+                        else:
+                            self.trace("budget", store=d["store"],
+                                       before=str(d["before"])[:20],
+                                       after=str(d["after"])[:20])
+            except Exception as e:      # noqa: BLE001
+                self.trace("budget_error", err=str(e)[:100])
+            await asyncio.sleep(self.cfg.budget_minutes * 60)
 
     def _quiet_end(self, now: float) -> float:
         """Epoch when quiet hours next end (job starts defer to it)."""
@@ -7941,9 +8102,10 @@ class Solus:
         for m in auto + st.memory_dump(15):
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
-        system = prompts.FRONT.format(
-            today=self._today_str(), tz=self.cfg.timezone,
-            now=self._local_now().strftime("%H:%M"))
+        # behaviour rules + the capability block built from the registry
+        system = prompts.front_system(
+            self.cfg, self._today_str(), self.cfg.timezone,
+            self._local_now().strftime("%H:%M"))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -9661,9 +9823,9 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         running = [r["title"][:60] for r in st.running_tasks()]
-        system = prompts.FRONT.format(today=self._today_str(),
-                                      tz=self.cfg.timezone,
-                                      now=self._local_now().strftime("%H:%M"))
+        system = prompts.front_system(
+            self.cfg, self._today_str(), self.cfg.timezone,
+            self._local_now().strftime("%H:%M"))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -9902,8 +10064,44 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
-        self.trace("inbound", text=t[:60], cb=bool(item.get("callback_id")),
+        try:
+            from . import firstrun as _firstrun_chk
+            _in_setup = _firstrun_chk.active(self)
+        except Exception:      # noqa: BLE001
+            _in_setup = False
+        # during setup the text may BE a key: the trace never carries it
+        self.trace("inbound", text=("[setup]" if _in_setup else t[:60]),
+                   cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"))
+        # first run: the box is not set up yet, so every message is an
+        # answer to the next setup question (solus/firstrun.py)
+        if t and not item.get("callback_id"):
+            try:
+                from . import firstrun as _firstrun
+                if _firstrun.active(self):
+                    reply = _firstrun.turn(self, t)
+                    self.trace("firstrun_turn", step=_firstrun.question(
+                        _firstrun.load(self.cfg.data_dir))[:40])
+                    self.store.add_message(CHAT_SESSION, "user", t)
+                    self.store.add_message(CHAT_SESSION, "assistant", reply)
+                    await self._say(reply, reply_to=item.get("message_id"))
+                    return
+            except Exception as e:      # noqa: BLE001
+                self.trace("firstrun_failed", err=type(e).__name__)
+        # every provider down: answer what local state can answer, and say
+        # plainly what needs a model (solus/offline.py). Commands are left
+        # alone - /status and /schedules never needed a model.
+        if t and not item.get("callback_id") and not t.startswith("/"):
+            try:
+                from . import offline as _offline
+                if _offline.every_provider_down(self):
+                    await self._offline_turn(t, item.get("message_id"))
+                    return
+                note = _offline.returned_line(self.store)
+                if note:
+                    await self._say(note)
+            except Exception as e:      # noqa: BLE001 - never blocks a turn
+                self.trace("offline_hook_failed", err=type(e).__name__)
         try:
             # the boundary for "what was I handed since I last spoke" is the
             # last user row at the moment the turn opened: the ask this turn
@@ -12241,6 +12439,33 @@ class Solus:
             await self._say("Standing approvals:\n" + "\n".join(rules)
                                if rules else "No standing approvals.")
             return True
+        if cmd == "/usage":
+            from . import usage as _usage_mod
+            await self._say(_usage_mod.report(self.store, self.cfg))
+            return True
+        if cmd == "/update":
+            from . import update as update_mod
+            st = update_mod.state()
+            want = text.split()[1].lower() if len(text.split()) > 1 else ""
+            if want not in ("now", "apply"):
+                await self._say(update_mod.report(st))
+                return True
+            if not st["managed"] or not st["can_run"]:
+                await self._say(update_mod.report(st))
+                return True
+            # the card quotes the exact command, and nothing runs until he
+            # says yes: an update replaces the code that is answering him
+            ok = await self._ask_approval(
+                item.get("message_id") or 0, st["command"], "update",
+                label="Update", kind="update")
+            if not ok:
+                await self._say("Not updating. Nothing was changed.")
+                return True
+            await self._say("Updating. I will report when it is done; the box "
+                            "restarts, so a short silence is expected.")
+            result = await asyncio.to_thread(update_mod.run)
+            await self._say(update_mod.summary(result))
+            return True
         if cmd == "/schedules":
             rows = self.store.schedules()
             if not rows:
@@ -14472,6 +14697,13 @@ class Solus:
         note = act.get("note") or ""
         line = "I could not undo that one."
         try:
+            if kind == "setting":
+                # a setting changed from chat: settings.py knows its home
+                # and puts the old value back in the same file
+                from . import settings as _settings
+                res = _settings.undo_action(self.cfg, self.store, act)
+                return res.get("line") or ("I could not undo that one: "
+                                           + str(res.get("error", "")))
             if kind == "constraint":
                 row = self.store.constraint_get(ref) or {}
                 self.store.constraint_remove(ref, owner=True)
@@ -14917,9 +15149,10 @@ class Solus:
                 seen.add(m)
                 mem_lines.append(f"- {m}")
         core = self.store.kv_get("core_memory", "")
-        system = prompts.FRONT.format(
-            today=self._today_str(), tz=self.cfg.timezone,
-            now=self._local_now().strftime("%H:%M"))
+        # behaviour rules + the capability block built from the registry
+        system = prompts.front_system(
+            self.cfg, self._today_str(), self.cfg.timezone,
+            self._local_now().strftime("%H:%M"))
         # BC-22 (captest15): the small front model cannot count weekdays
         # ahead ("Dec 18, 2026 is a Friday" - it is not). Hand it the
         # next two weeks outright.
@@ -17477,6 +17710,21 @@ class Solus:
         except Exception:
             _usage.CTX.set((task_id, True))
         try:
+            ok, why = self.memguard.allows("a new job")
+            if not ok:
+                # do not start it and die: say why, and leave the task
+                # queued so it runs when the pressure clears
+                self._waiting.discard(task_id)
+                self.trace("task_held_memory", task=task_id, why=why[:120])
+                try:
+                    await self.tg.send(why)
+                except Exception:       # noqa: BLE001
+                    pass
+                self.store.db.execute(
+                    "UPDATE tasks SET status='queued' WHERE id=? AND "
+                    "status='running'", (task_id,))
+                self.store.db.commit()
+                return
             self._waiting.add(task_id)
             if self.semaphore.locked():
                 try:
@@ -17490,6 +17738,7 @@ class Solus:
                     pass               # a notice never blocks the task
             async with self.semaphore:          # extras queue, never fail
                 self._waiting.discard(task_id)
+                self.memguard.note_finished("a new job")
                 # backstop past the in-loop deadline: leaves room for the
                 # forced final report, scaled so small caps stay small
                 grace = min(_TIMEOUT_GRACE, max(1.0, cap / 4))

@@ -905,6 +905,8 @@ class Store:
         self.loop_warnings: list = []
         self.recovered_from = None        # set when a damaged db was set aside
         self.restored_backup = None       # snapshot name the restore came from
+        self.migration = None             # what migrations.apply did on open
+        self.upgrade_notice = ""          # what a pending migration will do
         self.data_dir = data_dir
         path = os.path.join(data_dir, "solus.db")
         try:
@@ -983,6 +985,25 @@ class Store:
             return snap
         return None
 
+    def _log_line(self, event: str, **fields) -> None:
+        """One JSON line in data/log.jsonl, the same shape the agent writes.
+        The store needs this before the agent exists (a migration notice on
+        open), so it is a small local writer, not a dependency on agent.py.
+        A trace never breaks the thing it traces."""
+        import json as _json
+        path = os.path.join(self.data_dir, "log.jsonl")
+        try:
+            try:
+                if os.path.getsize(path) > 4 * 1024 * 1024:
+                    os.replace(path, path + ".1")
+            except OSError:
+                pass
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(_json.dumps({"ts": time.time(), "event": event,
+                                     **fields})[:1400] + "\n")
+        except OSError:
+            pass
+
     def _open(self, path: str) -> None:
         raw = sqlite3.connect(path, check_same_thread=False)
         raw.row_factory = sqlite3.Row
@@ -998,47 +1019,39 @@ class Store:
         self.db.executescript(SCHEMA)
 
     def _migrate(self) -> None:
-        """Upgrade old databases in place: any column the current schema
-        declares but the stored table lacks is added with its declared DDL.
-        CREATE TABLE IF NOT EXISTS covers new tables; this covers new
-        columns on existing tables, so an old solus.db never breaks an
-        upgrade."""
-        for block in re.findall(
-            r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);", SCHEMA,
-                re.S):
-            table, body = block
-            have = {r["name"] for r in
-                    self.db.execute(f"PRAGMA table_info({table})")}
-            if not have:
-                continue  # fresh table, just created from SCHEMA
-            for line in body.splitlines():
-                ddl = line.split("--")[0].strip().rstrip(",").strip()
-                if not ddl:
-                    continue
-                col = ddl.split()[0]
-                if col.upper() in ("PRIMARY", "FOREIGN", "UNIQUE", "CHECK"):
-                    continue
-                if col not in have:
-                    try:
-                        self.db.execute(
-                            f"ALTER TABLE {table} ADD COLUMN {ddl}")
-                        if table == "tasks" and col == "delivered":
-                            # pre-upgrade done tasks were delivered by the
-                            # old inline path: never re-deliver them
-                            self.db.execute(
-                                "UPDATE tasks SET delivered=1"
-                                " WHERE status='done'")
-                        elif table == "tasks" and col == "ack_sent":
-                            # pre-upgrade tasks were never acked through this
-                            # path: announcing them at boot would be a burst
-                            # of lines for work he asked for hours ago
-                            self.db.execute("UPDATE tasks SET ack_sent=1")
-                    except sqlite3.OperationalError:
-                        # very old row sets: NOT NULL columns need a default
-                        self.db.execute(
-                            f"ALTER TABLE {table} ADD COLUMN {ddl} DEFAULT ''")
-        # backfill the FTS index for rows that predate it
-        self.db.execute("INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
+        """Bring an old database forward through the numbered migrations in
+        migrations.py: one at a time, in order, each in its own transaction,
+        with the version recorded in the database. A migration that fails
+        rolls back and leaves the store where it was; a store written by a
+        newer build refuses to open (TooNew) rather than being mangled by
+        this one. `self.migration` carries what happened, including the
+        backup a data migration took."""
+        from . import migrations, releases
+        path = os.path.join(self.data_dir, "solus.db")
+        # before anything runs: say which migrations are needed and what
+        # they will do to his data, so the log holds the notice even when the
+        # migration then fails
+        found = migrations.version(self.db)
+        todo = migrations.pending(found)
+        # a brand-new store needs no notice: there is nothing of his in it
+        if todo and (found > 0 or migrations.has_data(self.db)):
+            self.upgrade_notice = releases.upgrade_notice(todo)
+        if self.upgrade_notice:
+            self._log_line("migration", notice=self.upgrade_notice,
+                           to=[m.version for m in todo])
+        try:
+            self.migration = migrations.apply(self.db, path, self.data_dir,
+                                              SCHEMA)
+        except migrations.TooNew:
+            raise
+        except migrations.MigrationError as e:
+            self.migration = {"from": migrations.version(self.db),
+                              "to": migrations.version(self.db),
+                              "applied": [], "backup": "",
+                              "failed": {"version": e.version,
+                                         "name": e.name,
+                                         "error": e.error}}
+            raise
 
     # ---- chat history ----
 
@@ -1062,11 +1075,23 @@ class Store:
             return                  # straggler from before /new
         if not isinstance(content, str):
             content = json.dumps(content)
-        cur = self.db.execute(
-            "INSERT INTO messages(session, role, content, ts) VALUES (?,?,?,?)",
-            (session, role, content, time.time()),
-        )
-        self.db.commit()
+        try:
+            cur = self.db.execute(
+                "INSERT INTO messages(session, role, content, ts) "
+                "VALUES (?,?,?,?)",
+                (session, role, content, time.time()),
+            )
+            self.db.commit()
+        except sqlite3.OperationalError as e:
+            # the disk is full: the transaction rolled back, so nothing is
+            # half-written, and the message is held rather than lost
+            from . import diskfull
+            if not diskfull.is_full(e):
+                raise
+            diskfull.spill(self, "message",
+                           {"session": session, "role": role,
+                            "content": content, "ts": time.time()})
+            return
         self.vault_fts_add("message", str(cur.lastrowid), content)
         if role == "user":
             self.clear_snooze(session)      # an inbound message wakes it
