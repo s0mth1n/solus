@@ -3518,6 +3518,10 @@ class Solus:
                 self.trace("poll_retry_in", n=fails, seconds=int(wait))
                 await asyncio.sleep(wait)
 
+    #: how long a loop that has already been reported stays quiet: a notice
+    #: that arrives five times a day is not information any more
+    LOOP_NOTICE_WINDOW_S = 6 * 3600
+
     #: how often a live delivery loop pulses, in seconds. Below the loop's
     #: stale limit in loops.LOOPS (120 s), so an idle loop is visibly alive
     #: and a dead one still shows up as stale.
@@ -3665,7 +3669,25 @@ class Solus:
                            age=row["age_s"], why="it beat again")
                 continue
             row = still[0]
+            # ONE PAGE PER LOOP PER WINDOW (main 12-16): his box sent seven
+            # watchdog notices in a day, five of them about the delivery
+            # loop. A notice that arrives that often stops being
+            # information, and it trains him to ignore the sixth, which is
+            # the one that matters. The window is per loop, so one sick loop
+            # cannot mask another, and a repeat is recorded rather than sent.
+            try:
+                _last = float(self.store.kv_get(
+                    f"loop_stuck_said:{row['name']}", "0") or 0)
+            except (TypeError, ValueError):
+                _last = 0.0
+            if _last and time.time() - _last < self.LOOP_NOTICE_WINDOW_S:
+                self.trace("loop_stall_repeat", loop=row["name"],
+                           age=row["age_s"],
+                           since_last=int(time.time() - _last))
+                continue
             self.store.kv_set(key, "1")
+            self.store.kv_set(f"loop_stuck_said:{row['name']}",
+                              str(time.time()))
             self.trace("loop_stuck", loop=row["name"], age=row["age_s"])
             # AND NEVER "RESTART ME": if a restart is needed the app can do
             # it, and if it cannot, asking him to is asking for the one thing

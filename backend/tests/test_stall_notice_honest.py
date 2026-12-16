@@ -104,3 +104,69 @@ def test_a_live_stall_is_still_reported_and_asks_him_for_nothing(tmp_path):
     assert "schedule runner" in line, line
     assert "restart me" not in line.lower(), line
     assert "nothing for you to do" in line, line
+
+
+def _drive_again(app):
+    """Run one more stall pass on the same app."""
+    said = []
+
+    async def _capture(line):
+        said.append(line)
+
+    app._poll_say = _capture
+
+    async def go():
+        await app._loop_stall_pass()
+        await asyncio.sleep(0.05)
+
+    run(go())
+    return app, said
+
+
+def test_the_same_loop_is_not_paged_twice_in_the_window(tmp_path):
+    # seven notices in a day, five about one loop: a notice that arrives
+    # that often stops being information and teaches him to ignore the one
+    # that matters (main 12-16)
+    def _setup(app):
+        app._boot_ts = time.time() - 5000
+        for n in loops.LOOPS:
+            app.__dict__.setdefault("_loop_beats", {})[n] = time.time() - 5
+        app.__dict__["_loop_beats"]["schedule"] = time.time() - 400
+
+    app, said = _drive(tmp_path, _setup)
+    assert len(said) == 1, said
+    # the same loop, still stuck, a minute later: recorded, not sent
+    app.__dict__["_loop_beats"]["schedule"] = time.time() - 400
+    app.store.kv_set("loop_stuck:schedule", "")      # the once-per-stall flag
+    _app, said2 = _drive_again(app)
+    assert said2 == [], said2
+    log = open(app._log_path).read()
+    assert "loop_stall_repeat" in log
+
+
+def test_another_loop_is_still_reported_inside_the_window(tmp_path):
+    # the window is per loop: one sick loop cannot mask another
+    def _setup(app):
+        app._boot_ts = time.time() - 5000
+        for n in loops.LOOPS:
+            app.__dict__.setdefault("_loop_beats", {})[n] = time.time() - 5
+        app.store.kv_set("loop_stuck_said:schedule", str(time.time() - 60))
+        app.__dict__["_loop_beats"]["watch"] = time.time() - 400
+
+    _app, said = _drive(tmp_path, _setup)
+    assert said, "a different loop inside the window was suppressed"
+    assert "watch loop" in said[-1], said[-1]
+
+
+def test_the_same_loop_speaks_again_after_the_window(tmp_path):
+    def _setup(app):
+        app._boot_ts = time.time() - 5000
+        for n in loops.LOOPS:
+            app.__dict__.setdefault("_loop_beats", {})[n] = time.time() - 5
+        app.store.kv_set("loop_stuck_said:schedule",
+                         str(time.time() - 7 * 3600))
+        app.__dict__["_loop_beats"]["schedule"] = time.time() - 400
+
+    _app, said = _drive(tmp_path, _setup)
+    assert said, "nothing was said after the window had passed"
+    assert "schedule runner" in said[-1], said[-1]
