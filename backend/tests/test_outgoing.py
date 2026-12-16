@@ -15,7 +15,15 @@ import pytest
 from solus import outgoing, scoreline
 from test_core import make_app, run
 
-EXPECTED = ["ids", "date_conflict", "claim", "score", "display"]
+#: The stated order, rewritten deliberately when the funnel gained a sixth
+#: guard (main 12-16): tool_failure runs last, after every guard that edits the
+#: text, because it is the one that appends a sentence about what the turn
+#: could not do - and it must read the text those guards produced, not the one
+#: the model wrote. It is also the only guard that consumes state (the turn's
+#: recorded tool failures), which is why it belongs at the end where a later
+#: guard cannot rewrite the line it just added.
+EXPECTED = ["ids", "date_conflict", "claim", "score", "display",
+            "tool_failure"]
 
 
 def _score() -> str:

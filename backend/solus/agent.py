@@ -1142,6 +1142,24 @@ class Solus:
             ch = ""
         return ch if ch in ("telegram", "whatsapp") else "telegram"
 
+    def _note_tool_failure(self, tool: str, why: str, who: str = "") -> None:
+        """A tool that could not do the thing, held for the reply path.
+
+        Not every failed tool belongs here: a search that found nothing is not
+        a failure. This is for the ones whose silence changes what he believes
+        happened - a message he thinks was sent (main 12-16)."""
+        self.__dict__.setdefault("_tool_failures", {})[tool] = {
+            "why": why, "who": who}
+
+    def take_tool_failure(self) -> dict:
+        """The failures held since the last reply, and clear them.
+
+        Taken rather than read, so the line is said once: a turn that speaks
+        twice must not warn twice."""
+        fails = self.__dict__.get("_tool_failures") or {}
+        self.__dict__["_tool_failures"] = {}
+        return dict(fails)
+
     def _spawn(self, coro) -> asyncio.Task:
         """Fire-and-forget WITH a strong reference. The loop holds tasks
         only weakly, so an unreferenced create_task can be garbage

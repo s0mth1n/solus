@@ -1,0 +1,130 @@
+"""A tool that could not do the thing must not be covered by the model's answer.
+
+run_tool hands a failure back to the model as data, which it has to: the model
+is what can retry or explain. But data is not a line. A model can answer "I
+told Priya" after the send failed, and the next thing he learns is that Priya
+never heard from him - the last silence in the tree, and the one with the worst
+consequence (main 12-16).
+
+The shape: the tool layer records the failure, and the reply funnel refuses to
+let the turn end on it without a line. A reply that already admits the failure
+is left exactly as it is, or every honest answer grows a second sentence.
+"""
+
+import asyncio
+
+from test_core import make_app, run
+from solus import tools as tools_mod
+
+
+def _texts(app):
+    return [b for k, b in app.tg.sent if k == "text"]
+
+
+def _turn(tmp_path, calls, answer):
+    """A front turn with every toolset on.
+
+    send_person lives in the people group, which a front turn does not offer by
+    default (tools.front_default_toolsets excludes it), so the tool would be
+    refused as disabled before it ever ran. The row is about a tool that ran
+    and could not do the thing, so the test turns the group on."""
+    script = {"front": [{"tool_calls": calls}, {"content": answer}],
+              "memory": [], "supersede": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.burst_debounce = 0.0
+    return app, srv
+
+
+def test_a_failed_send_is_said_even_when_the_model_says_it_worked(tmp_path):
+    app, srv = _turn(tmp_path,
+                     [("send_person", {"name": "Priya", "words": "on my way"})],
+                     "Done, I told Priya you are on your way.")
+    original = tools_mod._IMPLS["send_person"]
+    original_sets = tools_mod.front_default_toolsets
+    tools_mod.front_default_toolsets = lambda: set(tools_mod.TOOLSETS)
+
+    def boom(args, ctx, app=None):
+        raise RuntimeError("the channel is down")
+
+    tools_mod._IMPLS["send_person"] = boom
+    try:
+        run(asyncio.wait_for(
+            app._front_turn("tell priya I am on my way", None, 1), timeout=25))
+    finally:
+        tools_mod._IMPLS["send_person"] = original
+        tools_mod.front_default_toolsets = original_sets
+        srv.stop()
+    texts = _texts(app)
+    assert any("The message to Priya was not sent." in t for t in texts), texts
+
+
+def test_a_send_that_refuses_is_said_too(tmp_path):
+    """A refusal is not an exception, and it is the same silence: the tool
+    declined to send and the model is free to answer as though it went."""
+    app, srv = _turn(tmp_path,
+                     [("send_person", {"name": "Priya", "words": "on my way"})],
+                     "All set, Priya has it.")
+    original = tools_mod._IMPLS["send_person"]
+    original_sets = tools_mod.front_default_toolsets
+    tools_mod.front_default_toolsets = lambda: set(tools_mod.TOOLSETS)
+
+    def refuse(args, ctx, app=None):
+        return "error: which one: Priya Sharma, Priya Nair? Nothing was sent."
+
+    tools_mod._IMPLS["send_person"] = refuse
+    try:
+        run(asyncio.wait_for(
+            app._front_turn("tell priya I am on my way", None, 1), timeout=25))
+    finally:
+        tools_mod._IMPLS["send_person"] = original
+        tools_mod.front_default_toolsets = original_sets
+        srv.stop()
+    texts = _texts(app)
+    assert any("The message to Priya was not sent." in t for t in texts), texts
+
+
+def test_an_answer_that_already_admits_the_failure_is_left_alone(tmp_path):
+    app, srv = _turn(tmp_path,
+                     [("send_person", {"name": "Priya", "words": "on my way"})],
+                     "I couldn't send that to Priya, the channel is down.")
+    original = tools_mod._IMPLS["send_person"]
+    original_sets = tools_mod.front_default_toolsets
+    tools_mod.front_default_toolsets = lambda: set(tools_mod.TOOLSETS)
+
+    def boom(args, ctx, app=None):
+        raise RuntimeError("the channel is down")
+
+    tools_mod._IMPLS["send_person"] = boom
+    try:
+        run(asyncio.wait_for(
+            app._front_turn("tell priya I am on my way", None, 1), timeout=25))
+    finally:
+        tools_mod._IMPLS["send_person"] = original
+        tools_mod.front_default_toolsets = original_sets
+        srv.stop()
+    texts = _texts(app)
+    assert not any("was not sent" in t for t in texts), texts
+
+
+def test_an_ordinary_tool_failure_does_not_earn_a_warning(tmp_path):
+    """A search that found nothing is not a failure of the thing he asked
+    for, and warning about it would teach him to ignore the warning."""
+    app, srv = _turn(tmp_path, [("web_search", {"query": "priya"})],
+                     "I looked and there is nothing to report.")
+    original = tools_mod._IMPLS["web_search"]
+    original_sets = tools_mod.front_default_toolsets
+    tools_mod.front_default_toolsets = lambda: set(tools_mod.TOOLSETS)
+
+    def boom(args, ctx, app=None):
+        raise RuntimeError("search is down")
+
+    tools_mod._IMPLS["web_search"] = boom
+    try:
+        run(asyncio.wait_for(app._front_turn("find priya", None, 1),
+                             timeout=25))
+    finally:
+        tools_mod._IMPLS["web_search"] = original
+        tools_mod.front_default_toolsets = original_sets
+        srv.stop()
+    texts = _texts(app)
+    assert not any("not sent" in t for t in texts), texts

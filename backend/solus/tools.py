@@ -1530,6 +1530,33 @@ _MUTATING = {"shell", "write_file", "edit_file", "append_file",
              "execute_code", "apply_patch"}
 
 
+#: A tool whose failure must not stay between the model and him (main 12-16).
+#: send_person is the one picked, and the reason is the consequence: the model
+#: can say "I told Priya" after the send failed, and the next thing he knows
+#: is Priya asking why he never wrote. The rest of the tools can be retried or
+#: re-read; words that were never sent cannot be unsaid.
+MUST_SAY_TOOLS = {"send_person"}
+
+
+def _note_failure(app, name: str, args, out) -> str:
+    """Record a tool that could not do the thing, and return the text as it was.
+
+    The result still goes back to the model as data - it has to, or it cannot
+    retry or explain - but the failure is also written where the reply path
+    reads it, so a turn cannot end as though it worked (main 12-16)."""
+    if name not in MUST_SAY_TOOLS or app is None:
+        return out
+    low = str(out or "").lstrip().lower()
+    if not low.startswith(("error:", "refused:", "could not")):
+        return out
+    try:
+        who = str((args or {}).get("name") or "")[:60]
+        app._note_tool_failure(name, str(out)[:200], who=who)
+    except Exception:       # noqa: BLE001 - the note never costs the result
+        pass
+    return out
+
+
 async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
     try:
         from . import groups as _grp
@@ -1663,7 +1690,7 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         if name == "file_done" and out == "error: no such file":
             return ("hint: no file was produced, so there is nothing to "
                     "deliver. Put the answer in your final report instead.")
-        return out
+        return _note_failure(app, name, args, out)
     except Exception as e:  # tool errors go back to the model as data
         # A Google refusal is already a sentence for him - a missing secret
         # names what to add and where - and a stalled call has its own words.
@@ -1685,7 +1712,8 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
             if name == "list_files" or re.match(
                     r"(?i)/(sdcard|storage)\b", str((args or {}).get("path", ""))):
                 return f"hint: {e}"
-        return _tool_refusal(name, args, e, ctx)
+        return _note_failure(app, name, args,
+                             _tool_refusal(name, args, e, ctx))
 
 
 _FACT_STOP = frozenset(

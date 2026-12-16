@@ -15,6 +15,8 @@ loop at the exit:
                    dated record's
   5. display       a bidirectional control that could reorder what he reads
                    is shown as its code point instead
+  6. tool_failure  a turn that could not do the thing does not end as though
+                   it did
 
 Two display rules, and they are deliberately not the same. The card is about
 to run something, so every code point matters and it gets the full pass
@@ -240,3 +242,54 @@ register("date_conflict", _date_conflict, kinds=("text",))
 register("claim", _claim, kinds=("text", "card", "caption"))
 register("score", _score, kinds=("text", "card", "caption"))
 register("display", _display, kinds=("text", "caption"))
+
+#: the words that already admit a failure. If the reply says one of these the
+#: guard stays quiet: a turn that already told him must not also be warned, or
+#: every honest answer carries a second sentence saying the same thing.
+_ADMITS_FAILURE = re.compile(
+    r"(?i)\b(couldn'?t|could not|can'?t|failed|did not|didn't|not sent|"
+    r"wasn'?t sent|no message|unable|did not go out|never went out)\b")
+
+#: what each must-say tool's failure reads like to him
+_TOOL_FAIL_LINE = {
+    "send_person": ("The message to {who} was not sent.",
+                    "The message was not sent."),
+}
+
+
+def _tool_failure(text: str, ctx) -> str:
+    """A TURN THAT COULD NOT DO THE THING DOES NOT END AS THOUGH IT DID.
+
+    run_tool hands a failure back to the model as data, which it has to: the
+    model is the thing that can retry or explain. But data is not a line, and
+    a model can answer "I told Priya" after the send failed - the last silence
+    in the tree, and the one with the worst consequence, because the next
+    thing he learns is that Priya never heard from him (main 12-16).
+
+    The failure is recorded by the tool layer and taken here, once per turn.
+    A reply that already admits the failure is left exactly as it is.
+    """
+    app = getattr(ctx, "app", None)
+    taker = getattr(app, "take_tool_failure", None)
+    if taker is None:
+        return text
+    try:
+        fails = taker()
+    except Exception:       # noqa: BLE001 - a broken guard costs no reply
+        return text
+    if not fails:
+        return text
+    if _ADMITS_FAILURE.search(str(text or "")):
+        return text
+    lines = []
+    for tool, rec in fails.items():
+        who = str((rec or {}).get("who") or "").strip()
+        said, bare = _TOOL_FAIL_LINE.get(
+            tool, ("That did not happen.", "That did not happen."))
+        lines.append(said.format(who=who) if who else bare)
+    if not lines:
+        return text
+    return (str(text or "").rstrip() + " " + " ".join(lines)).strip()
+
+
+register("tool_failure", _tool_failure)
