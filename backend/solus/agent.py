@@ -25,7 +25,7 @@ import time
 import types
 
 from . import (docread, lookup, memfiles, prompts, reacts, risk,
-               rows as rowsmod, summ, tools)
+               rows as rowsmod, summ, tools, vision)
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
                   VisionUnavailable, _ContextTooLong, is_void_text)
@@ -2984,6 +2984,11 @@ class Solus:
         first["text"] = (first.get("text") or "") + \
             f" [album of {len(items)} photo(s)]" if len(items) > 1 \
             else first.get("text", "")
+        _pids = [i["photo_file_id"] for i in items if i.get("photo_file_id")]
+        if len(_pids) > 1:
+            # every frame of the album goes to the vision model, in the
+            # order he sent them (the count line above stays as his record)
+            first["photo_file_ids"] = _pids
         self._spawn(self._safe_handle(first))
 
     async def _flush_burst(self, delay: float | None = None) -> None:
@@ -9361,12 +9366,25 @@ class Solus:
             # the capability lookup is already wired (agent.py:746); this is
             # only the routing. docread still owns every real document.
             _ap = str(atts[0].get("path") or "")
-            _is_img = _ap.lower().endswith((".png", ".jpg", ".jpeg", ".webp",
-                                            ".gif", ".bmp", ".heic", ".heif"))
+            _an = str(atts[0].get("name") or "")
+            _am = str(atts[0].get("mime") or "")
+            # the name AND the first bytes: a .jpg that is really a PDF is a
+            # document, and an iPhone photo named .HEIC is a picture the
+            # vision lane has to refuse by name rather than call "unsupported
+            # file type" (vision.read() gives the reason he can act on)
+            _head = b""
+            try:
+                with open(_ap, "rb") as _f:
+                    _head = _f.read(64)
+            except OSError:
+                pass
+            _is_img = (_am.startswith("image/")
+                       or vision.looks_like_image(_an, _head)
+                       or vision.looks_like_image(_ap, _head))
             item = dict(item,
                         **({"photo_file_id": "app:" + _ap} if _is_img
                            else {"document_file_id": "app:" + _ap}),
-                        document_name=atts[0].get("name", "file"))
+                        document_name=_an or "file")
 
         if item.get("voice_file_id"):
             self._mark(item, "voice")
@@ -9475,10 +9493,26 @@ class Solus:
                 return
 
         if item.get("photo_file_id"):
+            _toobig = int(item.get("photo_too_big") or 0)
+            if _toobig:
+                # the Bot API never hands a bot a file over 20 MB: name the
+                # size and the way round it instead of a failed download
+                _line = (f"That file is {_toobig / 1048576:.0f} MB and "
+                         f"Telegram won't hand anything over 20 MB to me. "
+                         f"Send a smaller copy, or a screenshot of it.")
+                self.store.add_message(CHAT_SESSION, "assistant", _line)
+                await self._say(_line, reply_to=item.get("message_id"))
+                return
             self.tg.typing_start()
             try:
+                # AN ALBUM IS EVERY FRAME, NOT THE FIRST (12-16). An album of
+                # ten screenshots used to ride as one image with the words
+                # "[album of 10 photo(s)]" in the text, so nine of them were
+                # never looked at and the answer covered a tenth of what he
+                # sent. The ids travel as a list; vision.fit() bounds them.
                 await self._front_turn(text or "What is in this photo?",
-                                       photo_id=item["photo_file_id"],
+                                       photo_id=(item.get("photo_file_ids")
+                                                 or item["photo_file_id"]),
                                        reply_to=item["message_id"])
             finally:
                 await self.tg.typing_stop()
@@ -12345,6 +12379,47 @@ class Solus:
                 self.trace("decoration_error", error=str(e)[:200])
             await asyncio.sleep(4)
 
+    async def _photo_bytes(self, pid: str) -> bytes:
+        """The bytes behind a photo reference.
+
+        An app attachment arrives as a path ("app:/home/solus/work/shot.png")
+        and is read from disk; a Telegram photo is a file id and is fetched.
+        The app path used to go straight to Telegram's getFile, which failed
+        and left the turn text-only - an app screenshot was never read."""
+        if pid.startswith("app:"):
+            path = pid[4:]
+            return await asyncio.to_thread(_read_bytes, path)
+        return await self.tg.file_bytes(pid)
+
+    async def _probe_eyes(self) -> None:
+        """Ask the vision entries whether they can actually see, once per
+        process (lifted: smixs/iva-agent ADR-0012).
+
+        A gateway can drop the image from the body and answer 200 from the
+        text alone; a model that never saw the picture then describes it from
+        imagination. One solid red square and a question about its colour
+        settles it. A failed probe (network, 5xx, 429, a thinking model that
+        spent its cap) is not a verdict: the entry stays in the chain and is
+        asked again in a minute."""
+        eyes = getattr(self.llm, "_eyes", None)
+        if eyes is None:
+            return
+        retry = getattr(self, "_eye_retry", None)
+        if retry is None:
+            retry = self._eye_retry = {}
+        now = time.time()
+        for p in self.cfg.providers:
+            if not self.llm._sees_images_config(p):
+                continue
+            if p.name in eyes or now < retry.get(p.name, 0):
+                continue
+            verdict = await self.llm.probe_vision(p)
+            if verdict is None:
+                retry[p.name] = now + 60
+                continue
+            eyes[p.name] = verdict
+            self.trace("vision_probe", provider=p.name, sees=verdict)
+
     async def _front_turn_inner(self, text, photo_id, reply_to,
                                 _queue: bool = True) -> None:
         if True:
@@ -12548,17 +12623,43 @@ class Solus:
             user_content: object = model_text
             needs_vision = False
             if photo_id:
+                # ANSWERED FROM THE PIXELS OR NOT AT ALL (12-16). This used to
+                # fetch the bytes in a try that printed the error and carried
+                # on with the text alone, so a photo that could not be read
+                # was answered from imagination about a picture the model
+                # never saw - and every image went up labelled image/jpeg
+                # whatever it was. vision.read() names the real format and
+                # refuses a file it cannot show, with a reason he can act on.
+                _pids = ([photo_id] if isinstance(photo_id, str)
+                         else [p for p in photo_id if p])
                 try:
-                    data = await self.tg.file_bytes(photo_id)
-                    b64 = base64.b64encode(data).decode()
-                    user_content = [
-                        {"type": "text", "text": text},
-                        {"type": "image_url",
-                         "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-                    ]
+                    await self._probe_eyes()
+                    _got = [vision.read(await self._photo_bytes(_pid))
+                            for _pid in _pids]
+                    _imgs, _left = vision.fit(_got)
+                    user_content = vision.parts(_imgs, text, _left)
                     needs_vision = True
+                    self.trace("turn_photo", n=len(_imgs), left=_left,
+                               fmt=_imgs[0]["fmt"] if _imgs else "",
+                               px=(f"{_imgs[0]['width']}x{_imgs[0]['height']}"
+                                   if _imgs else ""))
+                except vision.ImageRefused as e:
+                    # a picture no model can be shown: say why, spend nothing
+                    self.trace("turn_image_refused", reason=e.why[:120])
+                    _bad = e.line()
+                    self.store.add_message(CHAT_SESSION, "assistant", _bad)
+                    await self._say(_bad, reply_to=reply_to)
+                    return
                 except Exception as e:
+                    # no bytes at all (Telegram over 20 MB, a dead path, a
+                    # failed download): the same honesty, never a guess
                     print(f"[photo] {e}", flush=True)
+                    self.trace("turn_image_unfetched", error=type(e).__name__)
+                    _bad = ("I couldn't pull that image in - the download "
+                            "failed. Send it again and I'll look.")
+                    self.store.add_message(CHAT_SESSION, "assistant", _bad)
+                    await self._say(_bad, reply_to=reply_to)
+                    return
 
             direct = ""
             if isinstance(text, str) and not photo_id:
@@ -26131,6 +26232,12 @@ def _emoji_only(text: str) -> bool:
         return False
     return bool(t) and len(t) <= 16 and not re.search(r"[A-Za-z0-9]", t) \
         and not t.startswith("/")
+
+
+def _read_bytes(path: str) -> bytes:
+    """One file, whole, for a photo attachment (off the event loop)."""
+    with open(path, "rb") as f:
+        return f.read()
 
 
 def _first_line(text: str, limit: int = 300) -> str:

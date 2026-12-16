@@ -1,0 +1,330 @@
+"""The photo lane: what he sends as a picture, and what reaches the vision model.
+
+Everything a photo turn can decide from the bytes lives here - is it an image
+at all, which format, how big, and what the request carries. Stdlib only: no
+imaging library is installed on the box, so format and dimensions come from
+the header.
+
+Two refusals are deliberate, both measured:
+
+- A turn that drops the image and asks the text model anyway answers from
+  imagination about a picture it never saw (live 12-11: a whiteboard photo
+  answered from nothing). Every failure here is a sentence he can act on.
+- A corrupt file sent to the provider comes back 422 "media could not be
+  screened" (measured 12-16 on nim-vision), which cools the one vision entry
+  down for every photo after it. Checking the bytes first costs nothing.
+
+The limits are measured too: nim-vision answers 200 for a 7.8 MB image and
+400 "payload below 26214400 bytes" for 36 MB, so one image rides up to 12 MB
+with room for base64 (+33%) and the JSON around it. A Telegram album is at
+most 10 photos; the per-turn total is 20 MB.
+
+Lifted (idea, reimplemented): magic bytes are authoritative and an extension
+is never trusted, an unsupported or corrupt file is rejected before it is
+embedded, and only jpeg/png/gif/webp travel inline - NousResearch/hermes-agent
+(tools/vision_tools_image_prep.py, MIT). The red-square probe and the caps
+(10 images, one big file does not ride, a byte budget rather than a counter)
+come from smixs/iva-agent's ADR-0012 and attachment-ref.ts (MIT).
+"""
+
+import base64
+
+# One image the vision model can be shown. Above this the request body alone
+# is over the provider's 25 MiB cap once base64 and JSON are counted.
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+# Everything attached to one turn (an album is up to 10 photos).
+MAX_TURN_BYTES = 20 * 1024 * 1024
+# Telegram caps a media group at 10, so this is the album, not a guess.
+MAX_IMAGES = 10
+# A header-valid but absurd canvas: nothing readable is in it and the model
+# would be handed megabytes of downscale.
+MAX_PIXELS = 50_000_000
+MIN_EDGE = 8
+
+# Formats the vision providers take inline. HEIC/AVIF are recognised so the
+# refusal can name them (an iPhone photo is the common case) rather than say
+# "unknown".
+ACCEPTED = ("jpeg", "png", "gif", "webp")
+KNOWN = ("jpeg", "png", "gif", "webp", "bmp", "heic", "avif")
+
+_EXT = {
+    ".jpg": "jpeg", ".jpeg": "jpeg", ".jpe": "jpeg", ".png": "png",
+    ".gif": "gif", ".webp": "webp", ".bmp": "bmp", ".heic": "heic",
+    ".heif": "heic", ".avif": "avif",
+}
+_MIME = {"jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif",
+         "webp": "image/webp", "bmp": "image/bmp", "heic": "image/heic",
+         "avif": "image/avif"}
+
+# A solid red 16x16 PNG, 79 bytes: the probe that tells a model that sees
+# pixels from one whose gateway silently drops the image and answers the text.
+_RED_SQUARE_B64 = ("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklE"
+                   "QVR42mP4z8BAEmIY1TCqYfhqAACQ+f8B8u7oVwAAAABJRU5ErkJggg==")
+RED_SQUARE_PNG = base64.b64decode(_RED_SQUARE_B64)
+RED_SQUARE_URL = "data:image/png;base64," + _RED_SQUARE_B64
+PROBE_PROMPT = "What colour is this image? Answer with one word."
+# The whole word: a blind model's "a valid image is required" carries "red"
+# inside "required" and would be read as eyes.
+PROBE_RE = r"\bred\b"
+
+
+class ImageRefused(Exception):
+    """An image that cannot be shown to the model, with the reason he reads.
+
+    why: the fact (what arrived, how big, which format). hint: what to do
+    next, when there is something better than "try again"."""
+
+    def __init__(self, why: str, hint: str = ""):
+        self.why = why
+        self.hint = hint
+        super().__init__(why)
+
+    def line(self) -> str:
+        out = f"I can't read that image - {self.why}."
+        return f"{out} {self.hint}".strip()
+
+
+def _png(data: bytes):
+    if len(data) < 24 or data[12:16] != b"IHDR":
+        return None
+    w = int.from_bytes(data[16:20], "big")
+    h = int.from_bytes(data[20:24], "big")
+    return w, h
+
+
+def _jpeg(data: bytes):
+    """Walk the markers to the frame header: width and height live there, and
+    a file with no frame header is truncated rather than merely odd."""
+    i = 2
+    n = len(data)
+    while i + 9 < n:
+        if data[i] != 0xFF:
+            i += 1                      # resync over fill bytes
+            continue
+        marker = data[i + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2                      # standalone markers, no length
+            continue
+        seg = int.from_bytes(data[i + 2:i + 4], "big")
+        if seg < 2:
+            return None
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                      0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            h = int.from_bytes(data[i + 5:i + 7], "big")
+            w = int.from_bytes(data[i + 7:i + 9], "big")
+            return w, h
+        i += 2 + seg
+    return None
+
+
+def _gif(data: bytes):
+    if len(data) < 10:
+        return None
+    return (int.from_bytes(data[6:8], "little"),
+            int.from_bytes(data[8:10], "little"))
+
+
+def _bmp(data: bytes):
+    if len(data) < 26:
+        return None
+    return (abs(int.from_bytes(data[18:22], "little", signed=True)),
+            abs(int.from_bytes(data[22:26], "little", signed=True)))
+
+
+def _webp(data: bytes):
+    if len(data) < 30:
+        return None
+    chunk = data[12:16]
+    if chunk == b"VP8X":
+        w = int.from_bytes(data[24:27], "little") + 1
+        h = int.from_bytes(data[27:30], "little") + 1
+        return w, h
+    if chunk == b"VP8 ":
+        if data[23:26] != b"\x9d\x01\x2a":
+            return None
+        w = int.from_bytes(data[26:28], "little") & 0x3FFF
+        h = int.from_bytes(data[28:30], "little") & 0x3FFF
+        return w, h
+    if chunk == b"VP8L":
+        bits = int.from_bytes(data[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    return None
+
+
+_HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis",
+                b"hevm", b"hevs", b"mif1", b"msf1")
+
+
+def sniff(data: bytes) -> dict | None:
+    """Format and canvas from the bytes. None when it is not an image this
+    box can name. The extension never decides this."""
+    if not data:
+        return None
+    head = data[:64]
+    fmt = w = h = None
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        fmt = "png"
+        dims = _png(data)
+    elif head.startswith(b"\xff\xd8\xff"):
+        fmt = "jpeg"
+        dims = _jpeg(data)
+    elif head[:6] in (b"GIF87a", b"GIF89a"):
+        fmt = "gif"
+        dims = _gif(data)
+    elif head.startswith(b"BM"):
+        fmt = "bmp"
+        dims = _bmp(data)
+    elif head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        fmt = "webp"
+        dims = _webp(data)
+    elif head[4:8] == b"ftyp":
+        brand = head[8:12]
+        fmt = "avif" if brand == b"avif" else (
+            "heic" if brand in _HEIF_BRANDS else "heic")
+        dims = (None, None)
+    else:
+        return None
+    if dims:
+        w, h = dims
+    return {"fmt": fmt, "mime": _MIME[fmt], "width": w, "height": h}
+
+
+def kind_of(data: bytes) -> str:
+    """What a non-image actually is, for a refusal that names it."""
+    head = data[:16]
+    if not data:
+        return "empty"
+    if head.startswith(b"%PDF"):
+        return "a PDF"
+    if head.startswith(b"PK\x03\x04"):
+        return "a zip or office file"
+    if head.startswith(b"\xd0\xcf\x11\xe0"):
+        return "an old office file"
+    if head.startswith(b"%!PS"):
+        return "a PostScript file"
+    if head.startswith(b"<?xml") or head.startswith(b"<svg"):
+        return "an SVG or XML file"
+    printable = sum(1 for b in data[:512] if 9 <= b <= 13 or 32 <= b < 127)
+    if printable >= 0.9 * min(len(data), 512):
+        return "a text file"
+    return "not an image"
+
+
+def name_kind(name: str) -> str | None:
+    """The format a file name claims, or None. Used only to route an
+    attachment; the bytes still decide whether it is an image."""
+    low = (name or "").lower()
+    dot = low.rfind(".")
+    if dot < 0:
+        return None
+    return _EXT.get(low[dot:])
+
+
+def looks_like_image(name: str = "", data: bytes | None = None) -> bool:
+    """Routing test for an attachment: the name's format or the bytes'."""
+    if name_kind(name) in KNOWN:
+        return True
+    if data:
+        info = sniff(data)
+        return bool(info and info["fmt"] in KNOWN)
+    return False
+
+
+def read(data: bytes, name: str = "") -> dict:
+    """Validate one image and prepare it for the request, or refuse with a
+    reason. Returns {mime, fmt, width, height, b64, size}."""
+    if not data:
+        raise ImageRefused("the file arrived empty",
+                           "Send it again and I'll look.")
+    info = sniff(data)
+    if info is None:
+        raise ImageRefused(f"it isn't a picture (it looks like "
+                           f"{kind_of(data)})",
+                           "If it has words in it, send the file itself and "
+                           "I'll read the text.")
+    fmt = info["fmt"]
+    if fmt in ("heic", "avif"):
+        raise ImageRefused(
+            f"it's an iPhone {fmt.upper()} photo and I can only send JPEG or "
+            f"PNG to the model",
+            "Send it as a JPEG, or take a screenshot of it, and I'll look.")
+    if fmt not in ACCEPTED:
+        raise ImageRefused(
+            f"{fmt.upper()} isn't a format the model takes",
+            "Send it as a JPEG or PNG and I'll look.")
+    size = len(data)
+    if size > MAX_IMAGE_BYTES:
+        raise ImageRefused(
+            f"it's {size / 1048576:.1f} MB and the most I can send is "
+            f"{MAX_IMAGE_BYTES // 1048576} MB",
+            "Send a smaller copy and I'll look at that.")
+    w, h = info["width"], info["height"]
+    if w is None or h is None:
+        raise ImageRefused(f"its {fmt.upper()} header doesn't say how big it "
+                           f"is, so it looks damaged",
+                           "Send it again and I'll look.")
+    if w < MIN_EDGE or h < MIN_EDGE:
+        raise ImageRefused(f"it's {w}x{h}, too small to read anything from",
+                           "Send the full-size one.")
+    if w * h > MAX_PIXELS:
+        raise ImageRefused(
+            f"it's {w}x{h} ({w * h / 1_000_000:.0f} megapixels), larger than "
+            f"the model takes",
+            "Send a smaller copy and I'll look at that.")
+    return {"fmt": fmt, "mime": info["mime"], "width": w, "height": h,
+            "size": size, "b64": base64.b64encode(data).decode()}
+
+
+def note(images: list, left_out: int = 0) -> str:
+    """The line that tells the model what it is looking at. It names the
+    canvas and format so a screenshot is not read as a photograph, and it
+    says so when the tail of an album was too big to ride."""
+    if not images:
+        return ""
+    parts = [f"{i['width']}x{i['height']} {i['fmt']}" for i in images]
+    head = ("[he attached an image: " if len(images) == 1
+            else f"[he attached {len(images)} images: ")
+    out = head + ", ".join(parts) + "]"
+    if left_out:
+        out += (f"\n[{left_out} more were too big to send - say so if he "
+                f"asks about them]")
+    return out
+
+
+def parts(images: list, text: str, left_out: int = 0) -> list:
+    """The user content for a photo turn: his words, the note, then the
+    pixels. Bytes live in this request only; history keeps the text."""
+    body = (text or "").strip()
+    _note = note(images, left_out)
+    if _note:
+        body = f"{body}\n\n{_note}".strip()
+    out = [{"type": "text", "text": body}]
+    for i in images:
+        out.append({"type": "image_url",
+                    "image_url": {"url": f"data:{i['mime']};base64,"
+                                         f"{i['b64']}"}})
+    return out
+
+
+def fit(images: list) -> tuple:
+    """Keep what one turn can carry: at most MAX_IMAGES and MAX_TURN_BYTES,
+    newest first. Returns (kept, left_out). The caller says what was left."""
+    kept, total = [], 0
+    for img in images[:MAX_IMAGES]:
+        if total + img["size"] > MAX_TURN_BYTES and kept:
+            break
+        kept.append(img)
+        total += img["size"]
+    return kept, len(images) - len(kept)
+
+
+def data_url_bytes(part: dict) -> int:
+    """Raw bytes behind one image part (base64 back to size), for the history
+    budget. 0 when the part is not a data URL."""
+    try:
+        url = (part.get("image_url") or {}).get("url") or ""
+    except AttributeError:
+        return 0
+    if not url.startswith("data:"):
+        return 0
+    return len(url) * 3 // 4

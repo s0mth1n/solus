@@ -90,6 +90,27 @@ class MockLLMServer:
         self.httpd.shutdown()
 
 
+def _tiny_png(w: int = 64, h: int = 64) -> bytes:
+    """A real PNG, zlib and struct only (the box has no imaging library)."""
+    import struct
+    import zlib
+    raw = b""
+    for y in range(h):
+        raw += b"\x00" + bytes(200 if (x // 8 + y // 8) % 2 else 40
+                                for x in range(w))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6))
+            + chunk(b"IEND", b""))
+
+
+TINY_PNG = _tiny_png()
+
+
 class FakeTG:
     def __init__(self):
         self.sent = []          # ("text", body) / ("doc", path) / ("photo", path)
@@ -130,7 +151,10 @@ class FakeTG:
         pass
 
     async def file_bytes(self, fid):
-        return b"\xff\xd8\xff"  # fake jpeg
+        # A REAL, VALID IMAGE (12-16). A photo turn now refuses bytes it
+        # cannot show the model (three fake jpeg bytes came back as "that
+        # image looks damaged"), so the stand-in returns a small real PNG.
+        return TINY_PNG
 
 
 def make_cfg(tmp_path, providers, **kw):
