@@ -1345,6 +1345,60 @@ def _value_slot(text: str, tok: str) -> bool:
     return i > 0 and words[i - 1] in _VALUE_CUE
 
 
+# A CORRECTION THAT DOES NOT USE HIS WORDS (this row): "my flat number is
+# 302" and "I moved to flat 405" are one subject with two values, and none of
+# the pairing passes in _conflicts could see it - a bare integer never becomes
+# a value, so the entity keeps it and no key can match. These two shapes are
+# how a person actually says it, and the second is the strongest correction
+# signal there is: an explicit change verb with the new value after "to".
+_CHANGE_VERBS = frozenset("changed change moved move updated update switched "
+                          "switch replaced replace now".split())
+
+
+def _statement_value(text: str) -> tuple:
+    """(subject words, value) for a statement shaped "... is V".
+
+    Only the copula form: a word after a copula is the value of the thing the
+    sentence is about, which is the distinction _value_slot already draws."""
+    words = re.findall(r"[a-z0-9']+", (text or "").lower())
+    for i, w in enumerate(words[:-1]):
+        if w in _VALUE_CUE:
+            subj = [x for x in words[:i]
+                    if x not in _CUE_WORDS and x not in _CHANGE_WORDS]
+            if subj:
+                return subj, words[i + 1]
+    return [], ""
+
+
+def _change_value(text: str) -> tuple:
+    """(subject words, value) for an explicit change: "... changed ... to V".
+
+    The verb is what makes this safe: a change verb with a value after "to" is
+    a deliberate statement about a change, not an inference from two numbers
+    that happen to sit near each other."""
+    words = re.findall(r"[a-z0-9']+", (text or "").lower())
+    if not any(w in _CHANGE_VERBS for w in words):
+        return [], ""
+    for i, w in enumerate(words[:-1]):
+        if w == "to" and i:
+            subj = [x for x in words[:i]
+                    if x not in _CUE_WORDS and x not in _CHANGE_WORDS]
+            if subj:
+                return subj, words[i + 1]
+    return [], ""
+
+
+def _same_value_kind(a: str, b: str) -> bool:
+    """Two values of one kind and not the same one: 302 against 405, 6pm
+    against 9pm. Never a number against a word."""
+    if not a or not b or a == b:
+        return False
+    if a.isdigit() and b.isdigit():
+        return True
+    ka, kb = _value_class(a), _value_class(b)
+    return ka is not None and ka == kb
+
+
 def _singular(w: str) -> str:
     """A word with a plural's s off, so "costs" and "cost" are one noun."""
     w = (w or "").lower()
@@ -5783,6 +5837,56 @@ class Store:
                     # appointment whose date changed
                     continue
                 key = ("~subject", small)
+                groups.setdefault(key, []).append(a)
+                groups.setdefault(key, []).append(b)
+                _paired |= {ia, ib}
+        # A CORRECTION IN DIFFERENT WORDS IS STILL A CORRECTION (this row):
+        # "my flat number is 302" and "I moved to flat 405" share one word,
+        # neither entity contains the other, and a bare integer never becomes
+        # a value - so all three passes above decline and the old row goes on
+        # being served first, because it matches the question's words better.
+        # Two shapes pair here, and only these two:
+        #   a statement "... is V1" with a MENTION where one of the statement's
+        #     own subject words is immediately followed by a different value of
+        #     the same kind ("flat 405");
+        #   a statement with an EXPLICIT CHANGE whose value after "to" differs
+        #     and whose subject words overlap ("I changed the gate code to
+        #     4418").
+        # What it refuses, on purpose, because a wrong pair is worse than a
+        # miss: two mentions with no copula ("file 39" and "file 40" are two
+        # files), a different predicate ("the flat costs 12000" - 12000
+        # follows "costs", not "flat"), and two numbers that merely sit near
+        # each other in unrelated sentences.
+        stated = {_recall_id(r): _statement_value(str(r[1])) for r in rows}
+        for a in rows:
+            ia = _recall_id(a)
+            if ia in _paired:
+                continue
+            subj_a, v1 = stated[ia]
+            if not subj_a or not v1:
+                continue
+            # EVERY OTHER ROW, not only the ones ranked below it (this row):
+            # the statement and the mention arrive in either order - the newer
+            # row often ranks first - and a forward-only scan paired them only
+            # when the older one happened to be above.
+            for b in rows:
+                ib = _recall_id(b)
+                if ib == ia or ib in _paired:
+                    continue
+                text_b = str(b[1])
+                words_b = re.findall(r"[a-z0-9']+", text_b.lower())
+                v2 = ""
+                for j in range(len(words_b) - 1):
+                    if words_b[j] in subj_a and _same_value_kind(
+                            v1, words_b[j + 1]):
+                        v2 = words_b[j + 1]
+                        break
+                if not v2:
+                    subj_b, v2 = _change_value(text_b)
+                    if not v2 or not (set(subj_a) & set(subj_b)) or \
+                            not _same_value_kind(v1, v2):
+                        continue
+                key = ("~correction", frozenset(set(subj_a) & set(words_b)))
                 groups.setdefault(key, []).append(a)
                 groups.setdefault(key, []).append(b)
                 _paired |= {ia, ib}
