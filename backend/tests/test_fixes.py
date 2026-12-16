@@ -11723,6 +11723,63 @@ def test_one_repair_attempt_before_the_lock(tmp_path):
     assert tools._rows_repair_allowed(C()) is False
 
 
+def test_a_repair_whose_counter_cannot_be_written_is_refused(tmp_path,
+                                                             monkeypatch):
+    """B-12 (main 12-16): the attempt was granted and the write that records
+    it was swallowed, so the next call read 0 and the one-repair limit never
+    held. A counter that cannot be written is not a repair granted, and the
+    trace says which half failed instead of the run going quiet."""
+    from solus import tools
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+
+    class C:
+        store = st
+        task_id = tid
+        notes = []
+
+        def trace(self, name, **kw):
+            self.notes.append((name, kw))
+
+    def boom(*a, **k):
+        raise OSError("the counter store is not writable")
+
+    c = C()
+    monkeypatch.setattr(st, "kv_set", boom)
+    assert tools._rows_repair_allowed(c) is False
+    assert c.notes and c.notes[0][0] == "rows_repair_refused", c.notes
+    assert c.notes[0][1].get("half") == "unwritable", c.notes
+    # and it really was not recorded: with the store working again the
+    # attempt is still the first one, not a second
+    monkeypatch.undo()
+    assert tools._rows_repair_allowed(c) is True
+    assert tools._rows_repair_allowed(c) is False
+
+
+def test_a_counter_that_cannot_be_read_is_not_zero(tmp_path, monkeypatch):
+    """The other half of the same limit: a read that raises used to become
+    used = 0, which made every call look like the first one."""
+    from solus import tools
+    st = Store(str(tmp_path))
+    tid = st.task_create("Flights", "flights as a pdf")
+
+    class C:
+        store = st
+        task_id = tid
+        notes = []
+
+        def trace(self, name, **kw):
+            self.notes.append((name, kw))
+
+    def boom(*a, **k):
+        raise OSError("the counter store is not readable")
+
+    c = C()
+    monkeypatch.setattr(st, "kv_get", boom)
+    assert tools._rows_repair_allowed(c) is False
+    assert c.notes and c.notes[0][1].get("half") == "unreadable", c.notes
+
+
 def test_a_composed_result_is_not_cut_to_a_prefix(tmp_path):
     """B-13 (REG-167): an 807-character result carrying the reason and the
     data reached him as the first sentence, cut mid-flow, with no full stop
