@@ -3516,6 +3516,10 @@ class Solus:
     #: the wait before each restart, in seconds
     LOOP_BACKOFF = (5, 15, 45, 120, 300)
 
+    def _waiting(self, name: str, doing: str) -> None:
+        """Say what a loop is about to block on, for a stall report."""
+        loopsmod.waiting(self, name, doing)
+
     def _beat(self, name: str) -> None:
         """This loop is still turning, and if it was reported down or
         stuck, say once that it is back (main 12-16)."""
@@ -3634,7 +3638,10 @@ class Solus:
                 (row["label"][0].upper() + row["label"][1:]) +
                 " is still running but has done nothing for " +
                 str(row["age_s"] // 60 or 1) + " minutes (it " +
-                row["does"] + "). Everything else keeps running; "
+                row["does"] +
+                (", and the last thing it was waiting on was "
+                 + row["doing"] if row.get("doing") else "") +
+                "). Everything else keeps running; "
                 "if it stays quiet, restart me.")
 
     async def _loop_stall_watch(self) -> None:
@@ -4252,6 +4259,7 @@ class Solus:
                 wait = self.store.next_job_in(now)
             except Exception as e:
                 print(f"[schedule] {e}", flush=True)
+            self._waiting("schedule", f"the next due time, {int(wait)}s out")
             await asyncio.sleep(wait)
 
     async def _offline_turn(self, text: str, reply_to) -> None:
@@ -4309,6 +4317,7 @@ class Solus:
                     self.trace("brief_failed", err=str(e)[:120])
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
+            self._waiting("watch", "the next check, 20s out")
             await asyncio.sleep(20)
 
     async def _delegate_fresh(self, title: str, brief: str, **kw):
@@ -5262,6 +5271,7 @@ class Solus:
     async def _delivery_loop_inner(self) -> None:
         while not self._stopping:
             self._beat("delivery")
+            self._waiting("delivery", "the next finished task")
             res = await self.results.get()
             # the get side is traced as well as the put: a put with no get
             # and a get with no put look the same in a log that has only

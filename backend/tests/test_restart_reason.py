@@ -96,3 +96,30 @@ def test_the_note_round_trips_and_is_cleared(tmp_path):
     assert "no memguard" in note["msg"]
     crashnote.clear(os.path.dirname(path))
     assert crashnote.read(os.path.dirname(path)) is None
+
+
+def test_a_stalled_loop_says_what_it_was_waiting_on(tmp_path):
+    # THE LIVE HALF OF THE ANSWER: "it fires the schedules he set" says what
+    # the loop is FOR, not what it was doing when it stopped. The wait the
+    # loop recorded goes in the same sentence, and is cleared by the next
+    # beat so a stale one is never reported (main 12-16).
+    import asyncio as _a
+    from solus import loops
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        app.__dict__.setdefault("_loop_beats", {})["schedule"] = (
+            time.time() - 400)
+        loops.waiting(app, "schedule", "the next due time")
+
+        async def go():
+            await app._loop_stall_pass()
+            await _a.sleep(0.1)
+        run(go())
+        said = [b for k, b in app.tg.sent if k == "text"]
+        assert said and "the last thing it was waiting on was the next due " \
+                        "time" in said[-1], said
+        # a beat clears it: the next stall report cannot cite an old wait
+        app._beat("schedule")
+        assert not (app.__dict__.get("_loop_doing") or {}).get("schedule")
+    finally:
+        srv.stop()
