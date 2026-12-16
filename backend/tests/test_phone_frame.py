@@ -93,9 +93,15 @@ def test_an_empty_frame_is_an_error_rather_than_a_blank_success():
 def test_something_that_is_not_a_picture_says_so():
     out, _ = frame({"png": base64.b64encode(b"not a png at all").decode()})
     assert out.startswith("error:"), out
+    # the specific failure: the bytes decoded, and were not an image
     assert "readable image" in out, out
+    assert "not valid base64" not in out, out
 
 
 def test_bad_base64_is_an_error_not_a_crash():
     out, _ = frame({"png": "!!!! not base64 !!!!"})
     assert out.startswith("error:"), out
+    # and it says which failure: an error raised for the wrong reason would
+    # pass an assertion that only checks for "error:"
+    assert "not valid base64" in out, out
+    assert "readable image" not in out, out

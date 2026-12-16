@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import dev.solus.app.Prefs
 import dev.solus.app.SecureStore
+import dev.solus.core.ProjectionPlan
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -90,6 +91,27 @@ class SolusAccessibilityService : AccessibilityService() {
             put("armed", JsonPrimitive(got != null))
             if (got != null) put("at", JsonPrimitive(got))
         }
+        "display" -> buildJsonObject {
+            // what the capture session is doing, and the words for why it
+            // cannot be used when it cannot: the agent says those, not this
+            for ((k, v) in Projection.report()) any(k, v)
+        }
+        "display_ask" -> {
+            // the prompt is his to answer; this only puts it in front of him
+            Projection.askForCapture(this)
+            buildJsonObject {
+                put("refusal", JsonPrimitive(
+                    ProjectionPlan.refusal(ProjectionPlan.ASKED, false)))
+            }
+        }
+        "frame" -> buildJsonObject { for ((k, v) in Projection.frame(this@SolusAccessibilityService)) any(k, v) }
+        "display_tap" -> {
+            val why = Projection.tap(this, p.dbl("x").toFloat(), p.dbl("y").toFloat())
+            buildJsonObject {
+                put("done", JsonPrimitive(why.isEmpty()))
+                if (why.isNotEmpty()) put("reason", JsonPrimitive(why))
+            }
+        }
         "tree" -> buildJsonObject { put("elements", tree()); put("package", JsonPrimitive(foreground())) }
         "tap" -> done(tap(p.dbl("x"), p.dbl("y"), p.lng("ms", 50)))
         "swipe" -> done(swipe(p.dbl("x1"), p.dbl("y1"), p.dbl("x2"), p.dbl("y2"), p.lng("ms", 300)))
@@ -115,6 +137,16 @@ class SolusAccessibilityService : AccessibilityService() {
     }
 
     private fun done(ok: Boolean) = buildJsonObject { put("done", JsonPrimitive(ok)) }
+
+    /** Put a value whose type is only known at runtime into a reply. */
+    private fun kotlinx.serialization.json.JsonObjectBuilder.any(k: String, v: Any) {
+        when (v) {
+            is Int -> put(k, JsonPrimitive(v))
+            is Boolean -> put(k, JsonPrimitive(v))
+            is Long -> put(k, JsonPrimitive(v))
+            else -> put(k, JsonPrimitive(v.toString()))
+        }
+    }
 
     private fun foreground(): String = rootInActiveWindow?.packageName?.toString() ?: ""
 
