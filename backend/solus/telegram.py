@@ -155,6 +155,7 @@ class Telegram:
         self._store = store
         self._offset = int(store.kv_get("tg_offset", "0")) if store else 0
         self._fails = 0
+        self._last_poll_ok = 0.0      # wall clock of the last answered poll
         # words a failed send kept: they go out again as soon as the
         # channel answers, with a line that says what happened (12-16).
         # Kept in the store, not in memory: a restart is exactly when an
@@ -423,6 +424,7 @@ class Telegram:
             await asyncio.sleep(min(5 * self._fails, 60))
             return []
         self._fails = 0
+        self._last_poll_ok = time.time()   # a dump states the poll's age
         self._note_poll()
 
         out = []

@@ -4163,6 +4163,9 @@ class Solus:
             self.trace("poll_notice_failed", err=type(e).__name__)
 
     async def _route(self, item: dict) -> None:
+        # THE LOOP A TELEGRAM HANDLER RUNS ON, kept so a dump written from
+        # the watchdog thread can say whether it inspected the same object
+        self._handler_loop_id = id(asyncio.get_running_loop())
         # forum topics: this turn's sends answer in the inbound topic
         self.tg.thread_id = item.get("thread_id")
         # one Telegram message, at most one turn: ids are remembered on disk,
@@ -4467,26 +4470,7 @@ class Solus:
                 # written FROM the thread: scheduling the dump on the
                 # loop (run9) is useless if the loop never runs those
                 # callbacks
-                try:
-                    with open(path, "a", encoding="utf-8") as f:
-                        f.write(f"\n=== {why} at "
-                                f"{time.strftime('%Y-%m-%d %H:%M:%S')}"
-                                f" ===\n")
-                        loop = getattr(self, "_loop", None)
-                        tasks = asyncio.all_tasks(loop) if loop else []
-                        for t in tasks:
-                            f.write(f"\n--- {t.get_name()} "
-                                    f"done={t.done()} ---\n")
-                            try:
-                                frames = t.get_stack(limit=12)
-                                for fr in frames:
-                                    traceback.print_stack(fr, file=f)
-                            except Exception as e:
-                                f.write(f"(no stack: {e})\n")
-                        f.write("\n=== threads ===\n")
-                        faulthandler.dump_traceback(file=f)
-                except OSError:
-                    pass
+                self._dump_tasks(why)
 
             if not hb and now - boot > 30:
                 # the heartbeat task never ran a single step (run9 dcb:
@@ -4511,6 +4495,111 @@ class Solus:
             last_dump = now
             self.trace("loop_lag", lag_s=round(hb_age))
             _dump_tasks_direct(f"loop stalled {hb_age:.0f}s")
+
+    def _awaiting(self, task) -> str:
+        """What a task is sitting on, innermost await named."""
+        try:
+            cur = task.get_coro()
+        except Exception:                                  # noqa: BLE001
+            return "?"
+        names, n = [], 0
+        while cur is not None and n < 20:
+            n += 1
+            name = getattr(getattr(cur, "cr_code", None), "co_name", None) \
+                or getattr(getattr(cur, "gi_code", None), "co_name", None) \
+                or type(cur).__name__
+            names.append(name)
+            nxt = getattr(cur, "cr_await", None)
+            if nxt is None:
+                nxt = getattr(cur, "gi_yieldfrom", None)
+            if nxt is None:
+                done = getattr(cur, "done", None)
+                names[-1] = names[-1] + ("" if done is None
+                                         else (" (done)" if done()
+                                               else " (not done)"))
+                break
+            cur = nxt
+        return " -> ".join(names) or "?"
+
+    def _dump_tasks(self, why: str, loop=None) -> str:
+        """The loop, stated as facts instead of inferred from outside.
+
+        Which loop object this is and which thread is writing it, the three
+        clocks side by side, each supervised loop's beat age against its own
+        period, the age of the last answered Telegram poll, and what every
+        task is awaiting. Three deploys were diagnosed from a dump that named
+        none of those, so the numbers could not be told apart.
+        """
+        import io
+        import traceback
+        path = os.path.join(self.cfg.data_dir, "loopdump.log")
+        loop = getattr(self, "_loop", None) if loop is None else loop
+        wall, mono = time.time(), time.monotonic()
+        out = [f"\n=== {why} at {time.strftime('%Y-%m-%d %H:%M:%S')} ===",
+               f"written by thread ident={threading.get_ident()}"]
+        loop_time = "?"
+        if loop is not None:
+            try:
+                loop_time = "%.3f" % loop.time()
+            except Exception:                              # noqa: BLE001
+                loop_time = "?"
+            out.append(f"loop: id={id(loop)}")
+        hid = getattr(self, "_handler_loop_id", 0)
+        out.append(f"telegram handler loop id={hid or 'none yet'}  "
+                   "same_object="
+                   f"{bool(hid) and loop is not None and id(loop) == hid}")
+        # the clocks, side by side: a due-time computed on one and compared
+        # with another is how a dump prints a contradiction that is not there
+        out.append("clocks: time.time()=%.3f time.monotonic()=%.3f "
+                   "loop.time()=%s" % (wall, mono, loop_time))
+        tg = getattr(self, "tg", None)
+        ok = float(getattr(tg, "_last_poll_ok", 0) or 0)
+        out.append("telegram poll: " + (f"answered {wall - ok:.1f}s ago"
+                                        if ok else "no answered poll yet"))
+        beats = loopsmod.beats(self)
+        doing = getattr(self, "_loop_doing", {}) or {}
+        for name, spec in loopsmod.LOOPS.items():
+            beat = beats.get(name)
+            try:
+                per = loopsmod.period_s(self, spec)
+            except Exception:                              # noqa: BLE001
+                per = None
+            if beat is None:
+                out.append(f"loop {name}: no beat yet (period {per}s)")
+                continue
+            age = wall - beat
+            overdue = "  OVERDUE past its own period" \
+                if per and age > float(per) * 2 else ""
+            tail = f", waiting on {doing[name]}" if name in doing else ""
+            out.append(f"loop {name}: beat {age:.1f}s ago, period {per}s, "
+                       f"stale_s {spec.get('stale_s')}{overdue}{tail}")
+        tasks = []
+        try:
+            if loop is not None:
+                tasks = list(asyncio.all_tasks(loop))
+        except Exception as e:                             # noqa: BLE001
+            out.append(f"tasks: unreadable ({type(e).__name__}: {e})")
+        for t in tasks:
+            out.append(f"\n--- {t.get_name()} done={t.done()} "
+                       f"awaiting: {self._awaiting(t)} ---")
+            buf = io.StringIO()
+            try:
+                for fr in t.get_stack(limit=12):
+                    traceback.print_stack(fr, file=buf)
+            except Exception as e:                         # noqa: BLE001
+                buf.write(f"(no stack: {e})\n")
+            out.append(buf.getvalue().rstrip("\n"))
+        out.append("\n=== threads ===")
+        text = "\n".join(out) + "\n"
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(text)
+                # faulthandler wants a real file descriptor: a StringIO has
+                # no fileno, which is why this used to say "(no thread dump)"
+                faulthandler.dump_traceback(file=f)
+        except OSError:
+            pass
+        return text
 
     async def _turn_reaper_loop(self) -> None:
         """The watchdog's watchdog, spawned at boot and held for the
