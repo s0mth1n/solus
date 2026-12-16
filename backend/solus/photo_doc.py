@@ -1,0 +1,306 @@
+"""A photo of a page becomes a file he can open and edit.
+
+He photographs a form, a bill or a page of notes and says "put this in a doc".
+A description is not that: he wants the page as a file he can edit and send
+on. So the page is read into structure - headings, paragraphs, and a table
+with the columns it actually had - and written out as a real .docx (or a PDF
+when he asked for one).
+
+Two things are stated rather than smoothed over, because a document built from
+a photograph is a transcription and not the original:
+
+- the file says on its first line that it was read from a photo, so nobody
+  mistakes it for the source;
+- a word the model could not read with confidence is written as [?word?] in
+  the output and listed at the end. A guessed digit in a bill is worse than a
+  visible gap.
+
+The file is named for the document, never "output".
+"""
+
+import json
+import os
+import re
+import zipfile
+
+# The ask. A make verb near a document word, or "type this up": "what does
+# this document say" is a question about a page, not a request for a file.
+_MAKE = re.compile(
+    r"(?i)\b(?:put|type|write|turn|make|save|convert|get|give|create|"
+    r"transcribe)\b[^\n]{0,60}?\b(docx|doc|document|word|pdf)\b"
+    r"|\btype (?:this|it) up\b|\b(?:docx|pdf) (?:of|version of|copy of) "
+    r"(?:this|it)\b")
+_PDF = re.compile(r"(?i)\bpdf\b")
+
+UNREADABLE = "[?"
+
+PROMPT = """Read the photograph of a document and return its content as JSON.
+
+Return ONLY this object, no prose and no code fence:
+{"title": "the document's own title if it has one, otherwise a short name "
+          "from its content, in the page's own words",
+ "blocks": [ ... in the order they appear on the page ... ],
+ "unclear": ["every word or number you could not read with confidence"]}
+
+A block is exactly one of:
+{"type": "heading", "text": "..."}
+{"type": "paragraph", "text": "..."}
+{"type": "table", "columns": ["...", "..."], "rows": [["...", "..."], ...]}
+
+Rules that matter:
+- Transcribe what is on the page, nothing else. No commentary, no summary, no
+  "here is the document".
+- A table keeps its own columns and its header row. Never merge or invent a
+  column, and never reorder the rows.
+- A word or number you cannot read with confidence is written as [?word?] in
+  the text (use ? for the characters you cannot see) AND listed in "unclear".
+  Never guess a digit or a name: a visible gap is checkable, a guess is not.
+- A field that is there but illegible keeps its label and gets a marked value:
+  "Stamp: [?illegible?]", never a blank that reads as an empty field.
+- Keep the page's own order."""
+
+
+def wants_document(text: str) -> str | None:
+    """'docx' for a document he can edit, 'pdf' when he named a PDF, else
+    None. A question about a document is not an ask for one."""
+    t = (text or "").strip()
+    if not t or len(t) > 300:
+        return None
+    if re.search(r"(?i)\bwhat(?:'s| is| does| do)\b.*\b(?:document|page|"
+                 r"photo|say|says|read)\b", t) and not _MAKE.search(t):
+        return None
+    if not _MAKE.search(t):
+        return None
+    return "pdf" if _PDF.search(t) else "docx"
+
+
+def parse(reply: str) -> dict | None:
+    """The model's JSON, or None when it did not give one."""
+    raw = (reply or "").strip()
+    raw = re.sub(r"(?s)^```(?:json)?\s*|\s*```$", "", raw).strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start:end + 1])
+    except ValueError:
+        return None
+    blocks = []
+    for b in (data.get("blocks") or []):
+        if not isinstance(b, dict):
+            continue
+        kind = str(b.get("type") or "").lower()
+        if kind in ("heading", "paragraph"):
+            text = str(b.get("text") or "").strip()
+            if text:
+                blocks.append({"type": kind, "text": text})
+        elif kind == "table":
+            cols = [str(c or "").strip() for c in (b.get("columns") or [])]
+            rows = []
+            for r in (b.get("rows") or []):
+                if not isinstance(r, list):
+                    continue
+                row = [str(c if c is not None else "").strip() for c in r]
+                if len(row) < len(cols):
+                    row += [""] * (len(cols) - len(row))
+                rows.append(row[:len(cols)] if cols else row)
+            if cols or rows:
+                blocks.append({"type": "table",
+                               "columns": cols or [f"Column {i + 1}"
+                                                   for i in range(
+                                                       max((len(r) for r in
+                                                            rows), default=0))],
+                               "rows": rows})
+    if not blocks:
+        return None
+    title = str(data.get("title") or "").strip()
+    unclear = [str(u).strip() for u in (data.get("unclear") or [])
+               if str(u).strip()]
+    return {"title": title, "blocks": blocks, "unclear": unclear}
+
+
+def first_heading(blocks: list) -> str:
+    """The page's own first heading, for a filename when the model gave no
+    title of its own."""
+    for b in blocks or []:
+        if b.get("type") == "heading" and (b.get("text") or "").strip():
+            return b["text"].strip()
+    for b in blocks or []:
+        if b.get("type") == "paragraph" and (b.get("text") or "").strip():
+            return b["text"].strip().split("\n")[0][:60]
+    return ""
+
+
+def _text_of(blocks: list) -> str:
+    out = []
+    for b in blocks:
+        if b["type"] == "table":
+            out.extend(b.get("columns") or [])
+            for row in b.get("rows") or []:
+                out.extend(row)
+        else:
+            out.append(b.get("text") or "")
+    return "\n".join(out)
+
+
+def words(blocks: list) -> int:
+    return len(re.findall(r"\S+", _text_of(blocks)))
+
+
+def marks(blocks: list, unclear: list) -> int:
+    """How many places in the output are marked as not read with
+    confidence. The marker in the text is what a reader sees, so it is
+    counted; the model's own list is a floor for a page where it forgot the
+    inline mark."""
+    inline = _text_of(blocks).count(UNREADABLE)
+    return max(inline, len(unclear))
+
+
+def slug(title: str, fallback: str = "photo-document") -> str:
+    """The document's own name, not "output": lowercase words, hyphens,
+    nothing a filesystem or a chat client will mangle."""
+    s = re.sub(r"[^\w\s-]+", " ", (title or "").lower(), flags=re.UNICODE)
+    s = re.sub(r"\s+", "-", s.strip())
+    s = re.sub(r"-{2,}", "-", s)[:60].strip("-")
+    return s or fallback
+
+
+def provenance(source: str = "") -> str:
+    where = f"a photo ({source})" if source else "a photo he sent"
+    return (f"Read from {where}. This file is a transcription, not the "
+            f"original: check anything marked {UNREADABLE}like this?] "
+            f"against the photo before you rely on it.")
+
+
+# ---------- .docx, stdlib only ----------
+
+_CT = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"""
+
+_RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"""
+
+
+def _x(text: str) -> str:
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def _run(text: str, bold: bool = False, italic: bool = False,
+         size: int | None = None) -> str:
+    props = ""
+    if bold:
+        props += "<w:b/>"
+    if italic:
+        props += "<w:i/>"
+    if size:
+        props += f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
+    rpr = f"<w:rPr>{props}</w:rPr>" if props else ""
+    return (f'<w:r>{rpr}<w:t xml:space="preserve">{_x(text)}</w:t></w:r>')
+
+
+def _para(text: str, bold: bool = False, italic: bool = False,
+          size: int | None = None, after: int = 120) -> str:
+    return (f'<w:p><w:pPr><w:spacing w:after="{after}"/></w:pPr>'
+            f"{_run(text, bold, italic, size)}</w:p>")
+
+
+def _cell(text: str, width: int, bold: bool = False) -> str:
+    return (f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>'
+            f"{_para(text, bold=bold, after=40)}</w:tc>")
+
+
+def _table(cols: list, rows: list) -> str:
+    n = max(1, len(cols))
+    width = max(1200, 9000 // n)
+    grid = "".join(f'<w:gridCol w:w="{width}"/>' for _ in range(n))
+    border = "".join(
+        f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV"))
+    out = [f'<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>'
+           f"<w:tblBorders>{border}</w:tblBorders></w:tblPr>"
+           f"<w:tblGrid>{grid}</w:tblGrid>"]
+    out.append("<w:tr>" + "".join(_cell(c, width, bold=True) for c in cols)
+               + "</w:tr>")
+    for row in rows:
+        out.append("<w:tr>" + "".join(_cell(c, width) for c in row)
+                   + "</w:tr>")
+    out.append("</w:tbl>")
+    # Word wants a paragraph between a table and whatever follows it
+    out.append('<w:p><w:pPr><w:spacing w:after="80"/></w:pPr></w:p>')
+    return "".join(out)
+
+
+def build_docx(title: str, blocks: list, out_path: str,
+               source: str = "", unclear: list | None = None) -> str:
+    body = [_para(title or "Document", bold=True, size=32, after=80)]
+    body.append(_para(provenance(source), italic=True, size=18, after=200))
+    for b in blocks:
+        if b["type"] == "heading":
+            body.append(_para(b["text"], bold=True, size=26, after=100))
+        elif b["type"] == "table":
+            body.append(_table(b.get("columns") or [], b.get("rows") or []))
+        else:
+            body.append(_para(b["text"]))
+    unclear = unclear or []
+    if unclear:
+        body.append(_para("Not read with confidence", bold=True, size=24,
+                          after=60))
+        body.append(_para("These are the places marked " + UNREADABLE +
+                          "in the text above, as they appear on the page:",
+                          italic=True, size=18, after=60))
+        for u in unclear:
+            body.append(_para("- " + u, after=40))
+    xml = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+           '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+           'wordprocessingml/2006/main"><w:body>' + "".join(body) +
+           '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+           '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" '
+           'w:left="1134"/></w:sectPr></w:body></w:document>')
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", _CT)
+        z.writestr("_rels/.rels", _RELS)
+        z.writestr("word/document.xml", xml)
+    return out_path
+
+
+def build_pdf(title: str, blocks: list, out_path: str,
+              source: str = "", unclear: list | None = None,
+              data_dir: str | None = None) -> str | None:
+    """A PDF through the same renderer every other document uses. None when
+    this box has no renderer (the caller says so rather than shipping a
+    markdown file under a .pdf name)."""
+    from . import docgen
+    if not docgen.available():
+        return None
+    lines = [f"*{provenance(source)}*", ""]
+    for b in blocks:
+        if b["type"] == "heading":
+            lines += [f"## {b['text']}", ""]
+        elif b["type"] == "table":
+            cols = b.get("columns") or []
+            if cols:
+                lines.append("| " + " | ".join(cols) + " |")
+                lines.append("|" + "|".join("---" for _ in cols) + "|")
+                for row in b.get("rows") or []:
+                    lines.append("| " + " | ".join(row) + " |")
+                lines.append("")
+        else:
+            lines += [b["text"], ""]
+    unclear = unclear or []
+    if unclear:
+        lines += ["## Not read with confidence",
+                  "These are the places marked " + UNREADABLE +
+                  "in the text above:", ""]
+        lines += [f"- {u}" for u in unclear]
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    docgen.build_pdf(title or "Document", "\n".join(lines), out_path,
+                     data_dir=data_dir, log=lambda *a: None)
+    return out_path
