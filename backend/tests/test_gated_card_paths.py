@@ -267,3 +267,40 @@ def test_a_snippet_with_nothing_enrolled_is_refused_not_carded(tmp_path,
         assert asked == [], "a card was offered with no factor enrolled"
     finally:
         srv.stop()
+
+
+def test_a_broken_import_is_a_refusal_not_a_crash(tmp_path, monkeypatch):
+    """The fallback is the part that matters.
+
+    The decision used to import the module inside a try and then read the name
+    outside it, so a failed import produced a NameError where the refusal
+    belonged. It fails closed either way, but an error is the wrong failure for
+    a security path: nothing tells him why, and nothing tells him the delete
+    did not happen.
+    """
+    import sys
+    from solus import tools
+    app, srv = make_app(tmp_path, [])
+    # THE IMPORT ITSELF FAILS, which is the case that produced a NameError:
+    # the name was bound inside the try and read outside it
+    saved = sys.modules.get("solus.secondfactor")
+    sys.modules["solus.secondfactor"] = None
+    try:
+        ctx = tools.ToolContext(app.cfg, app.store)
+        call = {"function": {"name": "execute_code", "arguments": json.dumps(
+            {"language": "bash", "code": "rm -rf /home/sandbox/data/notes"})}}
+        out = run(app._worker_tool_inner(call, ctx, 1))
+        assert out.startswith("denied"), out[:200]
+        assert "Nothing was deleted" in out or "nothing was deleted" in out
+        # and the same on the front turn, which used to fall through to "no
+        # factor needed" when the import failed
+        out2 = run(app._front_tool_inner({"function": {
+            "name": "shell", "arguments": json.dumps(
+                {"command": "rm -rf /home/sandbox/data/notes"})}}))
+        assert out2.startswith("denied"), out2[:200]
+    finally:
+        if saved is not None:
+            sys.modules["solus.secondfactor"] = saved
+        else:
+            sys.modules.pop("solus.secondfactor", None)
+        srv.stop()
