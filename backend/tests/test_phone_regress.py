@@ -150,7 +150,7 @@ def test_a_turn_whose_only_page_load_failed_does_not_report_a_title(tmp_path):
     claim with no receipt. The front turn now refuses it and says what it
     tried, instead of passing on "The page title is Example Domain." after
     "error: page load failed: timeout" (the worker path already did this at
-    agent.py:25115; the front path did not)."""
+    agent.py:25138; the front path did not)."""
     script = {"front": [
         {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
         {"content": "The page title is Example Domain."}], "worker": []}
@@ -219,7 +219,7 @@ def test_one_failed_load_then_a_good_one_still_answers(tmp_path):
 def test_a_worker_is_refused_the_browser_tool():
     """The other half of the same contract: page work belongs to the main
     run, so a worker that tries browser_open is refused by the tool gate
-    rather than running it (agent.py:26289 gives the refusal message)."""
+    rather than running it (agent.py:26315 gives the refusal message)."""
     from solus import tools as TL
     worker = types.SimpleNamespace(offered={"delegate_task"}, enabled_toolsets=None)
     assert TL.tool_allowed("browser_open", worker) is False
