@@ -3622,6 +3622,10 @@ class Solus:
         no model calls; dedup alerts, failure backoff, one-shot contains."""
         while not self._stopping:
             if not self.paused:
+                try:
+                    await self._flush_held()
+                except Exception as e:      # noqa: BLE001
+                    self.trace("quiet_flush_failed", err=str(e)[:120])
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
             await asyncio.sleep(20)
@@ -3789,9 +3793,9 @@ class Solus:
                 next_due=now + every)
             self.store.watch_fired(w["id"], now)
             ev = str(verdict.get("evidence") or "")[:160]
-            await self._say(
+            await self._autonomous_say(
                 f"Watch fired: {w['pattern']} "
-                f"({w['url']})" + (f". {ev}" if ev else ""))
+                f"({w['url']})" + (f". {ev}" if ev else ""), kind="watch")
             return
         self.store.watch_update(w["id"], state=f"{1 if met else 0}|{value}",
                                 next_due=now + every)
@@ -3975,6 +3979,48 @@ class Solus:
         return datetime.fromtimestamp(ts if ts is not None else time.time(),
                                       tz).astimezone(tz) if tz else \
             datetime.fromtimestamp(ts if ts is not None else time.time())
+
+    async def _autonomous_say(self, text: str, reply_to=None,
+                             kind: str = "") -> None:
+        """A message Solus starts, sent now or held for the start of his day.
+
+        Quiet hours exist because a 3am ping about a changed page is the
+        first thing that makes an agent tiring. solus/quiet.py owns the rule:
+        a reminder he set for a time is never held, an urgent message is
+        never held (and says why it did not wait), everything else is held
+        and batched.
+        """
+        from . import quiet as _quiet
+        win = _quiet.window(self.cfg)
+        hour = _quiet.local_hour(self)
+        verdict = _quiet.hold(text, kind, hour, win)
+        if verdict == "send":
+            if _quiet.in_window(hour, win) \
+                    and (kind or "").lower() not in _quiet.NEVER_HELD:
+                text = f"{text}\n{_quiet.why_now(text, kind)}"
+            await self._say(text, reply_to=reply_to)
+            return
+        self.store.held_add(text, reply_to=reply_to, kind=kind)
+        self.trace("quiet_held", kind=kind, chars=len(text or ""), hour=hour)
+
+    async def _flush_held(self) -> bool:
+        """Send what was held overnight, once, in order, at the start of day."""
+        from . import quiet as _quiet
+        held = self.store.held_all()
+        if not held:
+            return False
+        win = _quiet.window(self.cfg)
+        if _quiet.in_window(_quiet.local_hour(self), win):
+            return False            # still his night: nothing to do yet
+        line = _quiet.morning_line(held)
+        # one thread where they all share it, so a held answer still answers
+        threads = {h.get("reply_to") for h in held}
+        reply_to = threads.pop() if len(threads) == 1 else None
+        await self._say(line, reply_to=reply_to)
+        # only after the send: a failed send leaves them held, never dropped
+        self.store.held_drop([h["id"] for h in held])
+        self.trace("quiet_flushed", n=len(held), reply_to=reply_to)
+        return True
 
     def _in_quiet_hours(self) -> bool:
         h = self._local_now().hour
@@ -5504,8 +5550,14 @@ class Solus:
             # reply in the way he spoke: a result for a voice note is spoken
             # when it lands, once, with the text beside it only when the words
             # carry a link, a number or a file
+            _failed = bool(res.get("failed") or res.get("error")
+                           or str(res.get("status") or "") in
+                           ("failed", "error"))
             if not await self._speak_reply(line, origin, files=files):
-                _mid = await self._say(line, reply_to=origin)
+                await self._autonomous_say(
+                    line, reply_to=origin,
+                    kind="failure" if _failed else "task")
+                _mid = None
             else:
                 _mid = None
             # what the ask already said, so a second worker's result can be

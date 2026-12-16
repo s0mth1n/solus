@@ -182,6 +182,14 @@ CREATE TABLE IF NOT EXISTS seen_messages (
   ts REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS held_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  text TEXT NOT NULL,
+  reply_to INTEGER,
+  kind TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
@@ -4230,6 +4238,29 @@ class Store:
     def kv_get(self, k: str, default=None):
         r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
         return r[0] if r else default
+
+    def held_add(self, text: str, reply_to=None, kind: str = "") -> int:
+        """Hold a message for the start of his day (quiet hours)."""
+        cur = self.db.execute(
+            "INSERT INTO held_messages(ts, text, reply_to, kind)"
+            " VALUES (?,?,?,?)", (time.time(), text, reply_to, kind or ""))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def held_all(self) -> list:
+        """Everything held, oldest first: the order he would have got it."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT id, ts, text, reply_to, kind FROM held_messages"
+            " ORDER BY id").fetchall()]
+
+    def held_drop(self, ids) -> None:
+        ids = [int(i) for i in (ids or ())]
+        if not ids:
+            return
+        self.db.execute(
+            "DELETE FROM held_messages WHERE id IN (%s)"
+            % ",".join("?" * len(ids)), ids)
+        self.db.commit()
 
     def kv_set(self, k: str, v: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)", (k, v))
