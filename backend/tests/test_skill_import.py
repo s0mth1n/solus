@@ -404,6 +404,7 @@ def test_bom_is_stripped_and_github_blob_urls_get_a_hint(tmp_path):
     assert "raw" in str(e.value).lower()
 
 
+@pytest.mark.live   # needs the public internet: see docs/TESTING.md
 def test_live_raw_githubusercontent_import(tmp_path):
     """One real import through the real resolver, pinned-IP TLS and
     redirect path. Skipped when the machine is offline."""

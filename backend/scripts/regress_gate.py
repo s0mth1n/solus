@@ -253,6 +253,10 @@ def run_suite(shard: str = "", files: list | None = None,
     _has_to = _TIMEOUT_PLUGIN
     cmd = [sys.executable, "-m", "pytest", *files, "-q", *_xdist(n),
            "-p", "no:cacheprovider", "-rf",
+           # a test that needs the public internet is not part of what this
+           # gate measures: a provider or a CDN being down must not read as
+           # our bug. GATE_LIVE=1 runs them on purpose.
+           *(() if os.environ.get("GATE_LIVE") else ("-m", "not live")),
            *(("--timeout", to) if _has_to else ()),
            *_deselect()]
     t0 = time.time()
