@@ -1684,7 +1684,7 @@ class Solus:
     # call: harmless to run from the app (no pairing, approvals, secrets,
     # audit or rule edits, which belong on the owner's own chat).
     COMMANDS = (
-        ("/new", "/new", "Start a fresh conversation", False),
+        ("/new", "/new", "Mark a new topic in this chat", False),
         ("/stop", "/stop", "Stop everything that is running", True),
         ("/pause", "/pause", "Pause new automatic work", True),
         ("/resume", "/resume", "Resume automatic work", False),
