@@ -1710,13 +1710,13 @@ class Solus:
         ("/wyd", "/wyd", "What the agent is doing", True),
         ("/model", "/model", "Provider and model status", True),
         ("/schedules", "/schedules", "Scheduled jobs", True),
-        ("/watches", "/watches", "URL watches", True),
+        ("/watches", "/watches", "Page and topic watches", True),
         ("/help", "/help", "List commands", True),
         ("/unschedule", "/unschedule <id>", "Cancel a scheduled job", False),
         ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
         ("/rules", "/rules", "Standing approvals", False),
-        ("/update", "/update [now]", "Is there a newer build, and update to it",
-         False),
+        ("/update", "/update [now|apply]",
+         "What is installed, and update it", False),
         ("/usage", "/usage", "Today's calls and tokens against the cap", False),
         ("/memory", "/memory", "What the agent remembers", False),
         ("/compress", "/compress", "Compress this chat's history now", True),
@@ -1735,7 +1735,7 @@ class Solus:
         # the daily brief (solus/brief.py): a command the front door handles,
         # so the catalog has to list it or the app cannot show it (12-16)
         ("/brief", "/brief on|off|<HH:MM>", "The daily brief", True),
-        ("/pair", "/pair <code>", "Pair a Telegram account", False),
+        ("/pair", "/pair [code]", "Pair a Telegram account", False),
         ("/approve", "/approve <id> [always]", "Approve a pending gate",
          False),
         ("/deny", "/deny <id>", "Deny a pending gate", False),
@@ -13981,6 +13981,10 @@ class Solus:
                     return True
                 sid = parts[2]
                 entry = next((s for s in sessions if s.get("id") == sid), None)
+                if self.store.session_is_live(sid):
+                    await self._say(
+                        "That conversation is already live, so I didn't restore it again.")
+                    return True
                 if entry is None:
                     await self._say(
                         "I couldn't find that archived conversation. Use "
@@ -14093,12 +14097,8 @@ class Solus:
             await self._say("\n".join(lines))
             return True
         if cmd == "/help":
-            await self._say(
-                "/new /stop /pause /resume /status "
-                "/archives [page|restore <id>|search <words>] "
-                "/tasks /wyd /model /schedules /watches /rules "
-                "/memory /goal /compress /audit /style "
-                "/approve <id> [always] /deny <id>")
+            # the catalog the app reads, so the two cannot disagree (12-16)
+            await self._say(" ".join(u for _n, u, _d, _m in self.COMMANDS))
             return True
         return False
 
