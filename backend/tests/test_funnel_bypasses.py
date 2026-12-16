@@ -93,3 +93,38 @@ def test_a_watch_firing_is_recorded_like_every_other_send(tmp_path):
         assert _rows(app) == sent, (_rows(app), sent)
     finally:
         srv.stop()
+
+
+# ---- tools.py::_speak, the voice note ----
+
+def test_the_voice_note_goes_through_the_voice_funnel(tmp_path, monkeypatch):
+    """The voice note called the transport itself. It carries no caption
+    today, so nothing visible changes - what changes is that the only way in
+    is the funnel, so a caption added there later is guarded and a second
+    door cannot appear unnoticed."""
+    from solus import agent as _ag, tts as _tts
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        monkeypatch.setattr(_tts, "engine", lambda cfg: "piper")
+        async def _synth(text, cfg, trace=None):
+            return (b"OggS-fake", "ogg")
+        monkeypatch.setattr(_tts, "synthesize", _synth)
+        _ag._TURN_TEXT.set("say this out loud please")
+        seen = []
+        real = app._say_voice
+        async def spy(audio, ext, caption="", **kw):
+            seen.append((audio, ext, caption))
+            return await real(audio, ext, caption=caption, **kw)
+        app._say_voice = spy
+        sent = []
+
+        async def _voice(audio, ext, caption="", **kw):
+            sent.append((audio, ext, caption))
+            return 42
+        app.tg.send_voice = _voice
+        run(tools._speak({"text": "hello there"}, _ctx(app.store), app))
+        assert sent, "no voice note went out at all"
+        assert seen, "the voice note went round the funnel"
+    finally:
+        _ag._TURN_TEXT.set("")
+        srv.stop()
