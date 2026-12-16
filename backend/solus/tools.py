@@ -354,6 +354,91 @@ WORKER_TOOLS = [
         "he then wants it run, offer it and use the shell tool, which cards "
         "it as usual.",
         {"command": {"type": "string"}}, ["command"]),
+    _fn("fix_batch",
+        "Turn the top findings from the sweep into a branch with ONE COMMIT "
+        "PER FINDING, so he can take some and drop the rest. Each commit is "
+        "made only after the project's tests pass at that commit, and its "
+        "message names the finding, the file and what it costs him. A finding "
+        "that cannot be fixed mechanically, or whose fix breaks the tests, is "
+        "left out and listed with the reason. Only files that had a finding "
+        "are staged; nothing is merged or pushed. The tree must be clean "
+        "before it starts.",
+        {"branch": {"type": "string"}, "limit": {"type": "integer"},
+         "path": {"type": "string"}, "test": {"type": "string"}},
+        []),
+    _fn("hygiene_gate",
+        "Judge a change against the debt that was already there: the same "
+        "per-file checks run over the files as they are and as the base had "
+        "them, and the counts are compared. You get what this change added "
+        "(with the count before and after), what it removed, and what was "
+        "already there and untouched - the change's own findings first, so "
+        "old debt in the same file cannot bury the new one. It says what it "
+        "could not compare: dead code needs a whole-repo sweep, and a file "
+        "with no base version is not counted as all-new. Read-only.",
+        {"base": {"type": "string"}, "staged": {"type": "boolean"}},
+        []),
+    _fn("hygiene_sweep",
+        "Sweep a repo for the things that will cost him later: a function "
+        "nothing calls, a helper defined in two files, a test that cannot "
+        "fail, an except that hides a real failure, a TODO naming a decision "
+        "nobody recorded. Every finding names the file, the line and why it "
+        "costs him, ranked worst first. It says which functions it refused to "
+        "judge as dead (referenced by name in a string, reached by getattr, "
+        "exported, decorated, a test) so the list is honest. Read-only.",
+        {"path": {"type": "string"}}, []),
+    _fn("hygiene_fix",
+        "Fix one finding from hygiene_sweep, by its number or class. It goes "
+        "through the same fix path as everything else: the diff is shown on a "
+        "card, the change is proven by re-running the sweep, and the project's "
+        "tests run. A dead function, a duplicate or a TODO says what the "
+        "change would be rather than guessing at one.",
+        {"path": {"type": "string"}, "which": {"type": "string"},
+         "test": {"type": "string"}},
+        []),
+    _fn("review_change",
+        "Review a change rather than a whole file: the uncommitted change, "
+        "the staged change, or this branch against a base branch. Findings "
+        "are about what the change did - introduced, made worse, or left a "
+        "now-unused thing behind - each with the line in the NEW version, a "
+        "class and one sentence of cost. It also says when a change removes "
+        "the last caller of something, and when a new function duplicates one "
+        "that already exists, naming where the original is. Read-only: no git "
+        "write, nothing edited.",
+        {"base": {"type": "string"}, "staged": {"type": "boolean"}},
+        []),
+    _fn("fix_change_finding",
+        "Fix one finding from review_change. Say which by its number or class. "
+        "The change is made through the normal edit path with its diff card, "
+        "then the change is read again to prove the rest of it is intact: the "
+        "other files and hunks unchanged, and the updated patch still applying "
+        "cleanly to a clean copy of the base.",
+        {"base": {"type": "string"}, "which": {"type": "string"},
+         "test": {"type": "string"}},
+        []),
+    _fn("fix_finding",
+        "Fix one finding from review_code, and prove it is fixed. Say which "
+        "by its number in the ranked list (1 is the worst) or its class name. "
+        "The change is made through the normal edit path, so he sees the diff "
+        "on a card first, and only the lines the finding named change. After "
+        "the change the review is run again on the file: if the finding is "
+        "still there the file goes back and it is reported as not fixed, and "
+        "if the project's tests fail the change is put back too. A finding "
+        "whose fix would be a guess says so and describes the change instead "
+        "of making one.",
+        {"target": {"type": "string"}, "which": {"type": "string"},
+         "test": {"type": "string"}},
+        ["target"]),
+    _fn("review_code",
+        "Review code he asked about and report what would actually bite him, "
+        "worst first. Give a file, a folder, an exported .patch, or the diff "
+        "text itself. Each finding names the file, the line, the failure "
+        "class (unhandled path, swallowed exception, unsupported claim, a "
+        "test that cannot fail, resource leak, race) and one sentence of what "
+        "it would cost. It is a report only: it changes nothing, and a fix is "
+        "edit_code's job. If nothing is worth fixing it says so rather than "
+        "inventing findings, and it says what it did not read.",
+        {"target": {"type": "string"}, "diff": {"type": "string"}},
+        []),
     _fn("export_patch",
         "Turn a change into a patch file he can apply himself, without "
         "touching his repo. Give every file with the exact text to replace "
@@ -1979,6 +2064,252 @@ def _script_path(ctx, raw: str) -> str:
 
 def _script_note_key(path: str) -> str:
     return "script_note:" + os.path.abspath(str(path or ""))
+
+
+async def _fix_batch(args, ctx, app):
+    """One commit per finding, on its own branch, tests at each commit."""
+    from . import fixbatch as _fb
+    from . import diffreview as _dr
+    from . import hygiene
+    root = _dr.git_root(_bg_data_dir(ctx))
+    target = str(args.get("path") or "").strip()
+    if target and not os.path.isabs(target):
+        target = os.path.join(root, target)
+    try:
+        got = _fb.build(root, str(args.get("branch") or ""),
+                        int(args.get("limit") or 5),
+                        str(args.get("test") or ""),
+                        sweep=hygiene.sweep(target or root))
+    except _fb.BatchError as e:
+        return "error: " + str(e)
+    if hasattr(app, "trace"):
+        app.trace("fix_batch", branch=got["branch"],
+                  commits=len(got["commits"]), left=len(got["left"]))
+    return got["text"]
+
+
+async def _hygiene_gate(args, ctx, app):
+    """What this change adds to the debt, against its own base."""
+    from . import hygienegate as _hg
+    from . import diffreview as _dr
+    root = _dr.git_root(_bg_data_dir(ctx))
+    try:
+        got = _hg.score(root, bool(args.get("staged")),
+                        str(args.get("base") or ""))
+    except _hg.GateError as e:
+        return "error: " + str(e)
+    if hasattr(app, "trace"):
+        app.trace("hygiene_gate", added=len(got["added"]),
+                  removed=len(got["removed"]))
+    return got["text"]
+
+
+async def _hygiene_sweep(args, ctx, app):
+    """The whole repo, swept, ranked."""
+    from . import hygiene as _hg
+    target = str(args.get("path") or "").strip() or _bg_data_dir(ctx)
+    if not os.path.isabs(target):
+        target = os.path.join(_bg_data_dir(ctx), target)
+    got = _hg.sweep(target)
+    if hasattr(app, "trace"):
+        app.trace("hygiene_swept", files=got["files"],
+                  findings=got.get("total", 0))
+    return got["text"]
+
+
+async def _hygiene_fix(args, ctx, app):
+    """One hygiene finding, through the fix path, proven by the sweep."""
+    from . import hygiene as _hg
+    from . import reviewfix as _rf
+    from . import codepatch as _cp
+    target = str(args.get("path") or "").strip() or _bg_data_dir(ctx)
+    if not os.path.isabs(target):
+        target = os.path.join(_bg_data_dir(ctx), target)
+    got = _hg.sweep(target)
+    try:
+        finding = _rf.pick(got.get("findings") or [],
+                           str(args.get("which") or ""))
+    except _rf.FixError as e:
+        return "error: " + str(e)
+    try:
+        change = _rf.propose(finding, open(finding["path"], encoding="utf-8",
+                                           newline="").read())
+    except _rf.FixError as e:
+        return ("error: " + str(e) + "\n\nThe finding: %s - %s:%d - %s"
+                % (finding["severity"].upper(),
+                   os.path.basename(finding["path"]), finding["line"],
+                   finding["cost"]))
+    try:
+        diff = _cp.plan(finding["path"], change["old"], change["new"])["diff"]
+    except Exception as e:                      # noqa: BLE001 - refusal text
+        return "error: " + str(e)
+    if app is not None and hasattr(app, "_ask_request"):
+        from .agent import ApprovalTooLong
+        try:
+            granted = await app._ask_request("Fix this?\n%s\n\n%s"
+                                             % (diff, change["why"]))
+        except ApprovalTooLong:
+            return ("error: that diff is too long to approve in one message, "
+                    "so nothing was written")
+        if not granted:
+            return "denied: he did not approve this fix. Nothing was written."
+    said = _rf.fix(finding, finding["path"], str(args.get("test") or ""))
+    if hasattr(app, "trace"):
+        app.trace("hygiene_fixed", cls=finding["class"],
+                  applied=said["applied"], reverted=said["reverted"])
+    return _rf.render(said, finding)
+
+
+async def _review_change(args, ctx, app):
+    """The findings about a change, and nothing else."""
+    from . import diffreview as _dr
+    root = _dr.git_root(_bg_data_dir(ctx))
+    try:
+        got = _dr.review_change(root, bool(args.get("staged")),
+                                str(args.get("base") or ""))
+    except _dr.DiffError as e:
+        return "error: " + str(e)
+    if hasattr(app, "trace"):
+        app.trace("change_reviewed", files=len(got.get("files") or []),
+                  findings=len(got.get("findings") or []))
+    return got["text"]
+
+
+async def _fix_change_finding(args, ctx, app):
+    """Fix one finding in a change, then prove the rest of it is intact."""
+    from . import diffreview as _dr
+    from . import reviewfix as _rf
+    root = _dr.git_root(_bg_data_dir(ctx))
+    base = str(args.get("base") or "")
+    staged = bool(args.get("staged"))
+    try:
+        got = _dr.review_change(root, staged, base)
+    except _dr.DiffError as e:
+        return "error: " + str(e)
+    try:
+        finding = _rf.pick(got.get("findings") or [],
+                           str(args.get("which") or ""))
+    except _rf.FixError as e:
+        return "error: " + str(e)
+    path = finding["path"]
+    if not os.path.isabs(path):
+        path = os.path.join(root, path)
+    finding = dict(finding, path=path)
+    before_patch = got["patch"]
+    others = [f for f in got["findings"] if f is not finding]
+    try:
+        change = _rf.propose(finding, open(path, encoding="utf-8",
+                                           newline="").read())
+    except _rf.FixError as e:
+        return ("error: " + str(e) + "\n\nThe finding: %s - %s:%d - %s"
+                % (finding["severity"].upper(),
+                   os.path.basename(path), finding["line"], finding["cost"]))
+    if app is not None and hasattr(app, "_ask_request"):
+        from .agent import ApprovalTooLong
+        from . import codepatch as _cp
+        try:
+            diff = _cp.plan(path, change["old"], change["new"])["diff"]
+        except Exception as e:                  # noqa: BLE001 - refusal text
+            return "error: " + str(e)
+        try:
+            granted = await app._ask_request("Fix this in the change?\n%s\n\n%s"
+                                             % (diff, change["why"]))
+        except ApprovalTooLong:
+            return ("error: that diff is too long to approve in one message, "
+                    "so nothing was written")
+        if not granted:
+            return "denied: he did not approve this fix. Nothing was written."
+    said = _rf.fix(finding, path, str(args.get("test") or ""))
+    out = [_rf.render(said, finding)]
+    if not said.get("applied"):
+        return "\n".join(out)
+    # THE REST OF THE CHANGE MUST BE INTACT
+    try:
+        after = _dr.review_change(root, staged, base)
+    except _dr.DiffError as e:
+        return "\n".join(out + ["", "I could not read the change again: %s"
+                                 % e])
+    left = [f for f in after["findings"]
+            if f["class"] == finding["class"]
+            and os.path.abspath(os.path.join(root, f["path"])) == path]
+    same_files = sorted(after["files"]) == sorted(got["files"])
+    out.append("")
+    out.append("The rest of the change is intact: %d file%s still in it, and "
+               "the other %d finding%s unchanged."
+               % (len(after["files"]), "" if len(after["files"]) == 1 else "s",
+                  len(others), "" if len(others) == 1 else "s")
+               if same_files else
+               "The change now touches %d files where it touched %d before, "
+               "so I am not calling the rest of it intact."
+               % (len(after["files"]), len(got["files"])))
+    out.append("This finding is %s in the change now."
+               % ("still" if left else "gone"))
+    return "\n".join(out)
+
+
+async def _fix_finding(args, ctx, app):
+    """One finding, one change, re-reviewed, then the tests."""
+    from . import review as _rv
+    from . import reviewfix as _rf
+    target = str(args.get("target") or "").strip()
+    if target and not os.path.isabs(target):
+        cand = os.path.join(_bg_data_dir(ctx), target)
+        if os.path.exists(cand):
+            target = cand
+    got = _rv.review(target)
+    try:
+        finding = _rf.pick(got.get("findings") or [],
+                           str(args.get("which") or ""))
+    except _rf.FixError as e:
+        return "error: " + str(e)
+    try:
+        change = _rf.propose(finding, open(finding["path"], encoding="utf-8",
+                                           newline="").read())
+    except _rf.FixError as e:
+        return ("error: " + str(e) + "\n\nThe finding: %s - %s:%d - %s"
+                % (finding["severity"].upper(),
+                   os.path.basename(finding["path"]), finding["line"],
+                   finding["cost"]))
+    try:
+        diff = _cp_plan(finding["path"], change["old"], change["new"])
+    except Exception as e:                      # noqa: BLE001 - refusal text
+        return "error: " + str(e)
+    if app is not None and hasattr(app, "_ask_request"):
+        from .agent import ApprovalTooLong
+        card = "Fix this?\n%s\n\n%s" % (diff, change["why"])
+        try:
+            granted = await app._ask_request(card)
+        except ApprovalTooLong:
+            return ("error: that diff is too long to approve in one message, "
+                    "so nothing was written")
+        if not granted:
+            return "denied: he did not approve this fix. Nothing was written."
+    said = _rf.fix(finding, finding["path"], str(args.get("test") or ""))
+    if hasattr(app, "trace"):
+        app.trace("finding_fixed", cls=finding["class"],
+                  applied=said["applied"], reverted=said["reverted"],
+                  gone=said["finding_gone"])
+    return _rf.render(said, finding)
+
+
+def _cp_plan(path, old, new):
+    from . import codepatch as _cp
+    return _cp.plan(path, old, new)["diff"]
+
+
+async def _review_code(args, ctx, app):
+    """Read the code and report. Nothing here writes or runs anything."""
+    from . import review as _rv
+    target = str(args.get("target") or "").strip()
+    if target and not os.path.isabs(target):
+        cand = os.path.join(_bg_data_dir(ctx), target)
+        if os.path.exists(cand):
+            target = cand
+    got = _rv.review(target, str(args.get("diff") or ""))
+    if hasattr(app, "trace"):
+        app.trace("code_reviewed", files=len(got.get("files") or []),
+                  findings=len(got.get("findings") or []))
+    return got["text"]
 
 
 async def _export_patch(args, ctx, app):
@@ -7834,6 +8165,14 @@ _IMPLS = {
     "edit_code": _edit_code,
     "edit_code_set": _edit_code_set,
     "export_patch": _export_patch,
+    "review_code": _review_code,
+    "fix_finding": _fix_finding,
+    "review_change": _review_change,
+    "hygiene_sweep": _hygiene_sweep,
+    "hygiene_gate": _hygiene_gate,
+    "fix_batch": _fix_batch,
+    "hygiene_fix": _hygiene_fix,
+    "fix_change_finding": _fix_change_finding,
     "command_history": _command_history,
     "repeat_command": _repeat_command,
     "read_file": _read_file,
