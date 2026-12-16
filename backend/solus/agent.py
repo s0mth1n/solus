@@ -1721,7 +1721,7 @@ class Solus:
         # the daily brief (solus/brief.py): a command the front door handles,
         # so the catalog has to list it or the app cannot show it (12-16)
         ("/brief", "/brief on|off|<HH:MM>", "The daily brief", True),
-        ("/pair", "/pair <code>", "Pair a Telegram account", False),
+        ("/pair", "/pair [code]", "Pair a Telegram account", False),
         ("/approve", "/approve <id> [always]", "Approve a pending gate",
          False),
         ("/deny", "/deny <id>", "Deny a pending gate", False),
