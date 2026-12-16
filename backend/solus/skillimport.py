@@ -258,17 +258,22 @@ async def import_skill(data_dir: str, url: str, name: str = "",
     text = await _fetch(url, resolve, send)
     sname, desc, body, foreign = _validate(text, name)
     dd = curator.drafts_dir(data_dir)
-    if curator._locate(data_dir, sname) or sname in curator._bundled_names():
-        raise _bad("a skill with that name already exists", 409)
-    if len(curator._names(dd)) >= curator.MAX_DRAFTS:
-        raise _bad("too many drafts; delete or approve some first", 409)
-    _twin = skilllint.duplicate_of(body, _existing_bodies(data_dir))
-    if _twin:
-        raise _bad("that guide is already here as " + _twin, 409)
     host, path = check_url(url)
     origin = f"{host}{urlsplit(url).path}"[:200]
-    curator._write(f"{dd}/{sname}.md", sname, desc, _tags(foreign),
-                   "import", body, origin=origin)
+    # the checks and the write are one hold: two imports of the same pack
+    # both passed the checks before either wrote, and the loser still said
+    # "draft ready" for a file the winner had replaced
+    with curator.writing(data_dir, f"the skill {sname}"):
+        if (curator._locate(data_dir, sname)
+                or sname in curator._bundled_names()):
+            raise _bad("a skill with that name already exists", 409)
+        if len(curator._names(dd)) >= curator.MAX_DRAFTS:
+            raise _bad("too many drafts; delete or approve some first", 409)
+        _twin = skilllint.duplicate_of(body, _existing_bodies(data_dir))
+        if _twin:
+            raise _bad("that guide is already here as " + _twin, 409)
+        curator._write(f"{dd}/{sname}.md", sname, desc, _tags(foreign),
+                       "import", body, origin=origin)
     return {"name": sname, "state": "draft", "origin": origin}
 
 
@@ -294,13 +299,14 @@ async def update_skill(data_dir: str, name: str, resolve=resolve_public,
         return {"name": name, "state": "approved", "changed": False,
                 "origin": sk["origin"]}
     dd = curator.drafts_dir(data_dir)
-    if sk["state"] == "approved":
-        curator._write(f"{dd}/{name}.md", name, desc, _tags(foreign),
-                       "import", body, origin=sk["origin"],
-                       update_of=name)
-        return {"name": name, "state": "draft", "changed": True,
-                "update_of": name, "origin": sk["origin"]}
-    curator._write(f"{dd}/{name}.md", name, desc, _tags(foreign), "import",
-                   body, origin=sk["origin"])
+    with curator.writing(data_dir, f"the skill {name}"):
+        if sk["state"] == "approved":
+            curator._write(f"{dd}/{name}.md", name, desc, _tags(foreign),
+                           "import", body, origin=sk["origin"],
+                           update_of=name)
+            return {"name": name, "state": "draft", "changed": True,
+                    "update_of": name, "origin": sk["origin"]}
+        curator._write(f"{dd}/{name}.md", name, desc, _tags(foreign), "import",
+                       body, origin=sk["origin"])
     return {"name": name, "state": "draft", "changed": True,
             "origin": sk["origin"]}
