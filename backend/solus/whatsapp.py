@@ -202,8 +202,12 @@ UNCONFIRMED_QUIET = 180.0        # how long to wait before saying it out loud
 
 class Unconfirmed(Exception):
     """The send left and the server never said it landed: not sent, and not
-    known to have failed either. It is queued with that reason rather than
-    remembered as delivered (12-16)."""
+    known to have failed either.
+
+    It is recorded as unconfirmed with the reason and named for a later
+    check, and it is NEVER queued for a retry: a message that did land must
+    not be sent twice to a real person. A delivery receipt may resolve it,
+    but only when exactly one unconfirmed send fits (12-16)."""
 
 
 def _wamid(res) -> str:
