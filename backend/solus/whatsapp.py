@@ -373,6 +373,10 @@ class WhatsApp:
         (the same keys the Telegram poller sets)."""
         kind = str(msg.get("type") or "")
         wamid = str(msg.get("id") or "")
+        # the wamid is the identity, and a redelivery is assumed to carry the
+        # same content under it: a seen id is dropped whatever its body says
+        # (12-16). Meta only ever redelivers the identical body, so this
+        # assumes what it actually sends rather than a case that cannot occur.
         fresh = bool(wamid) and wamid not in self._seen
         item = {"text": "", "message_id": self.message_id_for(wamid),
                 "source": "whatsapp", "wa_id": number,
@@ -745,9 +749,9 @@ class WhatsApp:
             # answer reads as the product being confused about the time
             # (12-16)
             for item in list(due):
-                age = (time.time()
-                       - float(item.get("queued_at") or time.time()))
-                if age > OUTBOX_STALE and not item.get("notice"):
+                age = self._age_of(item)
+                if (age is not None and age > OUTBOX_STALE
+                        and not item.get("notice")):
                     self._outbox.remove(item)
                     self._save_outbox()
                     await self._mark_dead(item, why="too old", age=age)
@@ -765,8 +769,10 @@ class WhatsApp:
             for item in list(due):
                 if item not in self._outbox:
                     continue
-                if age > OUTBOX_LATE and not item.get("notice"):
-                    await self._say_late(age)
+                mine = self._age_of(item)
+                if (not item.get("notice")
+                        and (mine is None or mine > OUTBOX_LATE)):
+                    await self._say_late(mine)
                 ok = await self._deliver_item(item)
                 if ok:
                     self._outbox.remove(item)
@@ -777,6 +783,22 @@ class WhatsApp:
                 return                  # one failure stops the pass
         finally:
             self._flushing = False
+
+    @staticmethod
+    def _age_of(item: dict):
+        """How old a queued item is, measured from when it was queued.
+
+        Never from a timestamp the work carried: a job that ran for ninety
+        minutes produces a result that is new the moment it is queued, and
+        measuring from the work's own clock would drop his answer as too old
+        the second it existed (12-16). None means the age is unknown - an
+        item saved by a build before queued_at existed - and an unknown age
+        is said out loud, never guessed into a drop.
+        """
+        q = item.get("queued_at")
+        if q is None:
+            return None
+        return time.time() - float(q)
 
     async def _deliver_item(self, item: dict) -> bool:
         from .msgshape import for_whatsapp
@@ -823,8 +845,12 @@ class WhatsApp:
         return mid is not None
 
     async def _say_late(self, age: float) -> None:
-        mins = int(age // 60)
-        when = f"{mins} minutes" if mins < 90 else f"{round(mins / 60)} hours"
+        if age is None:
+            when = "earlier"
+        else:
+            mins = int(age // 60)
+            when = (f"{mins} minutes" if mins < 90
+                    else f"{round(mins / 60)} hours")
         await self._send_text(f"This was ready {when} ago, so it may be out "
                               "of date.")
 
@@ -841,8 +867,8 @@ class WhatsApp:
             except Exception:      # noqa: BLE001
                 pass
         if not item.get("notice"):
-            age = time.time() - float(item.get("queued_at") or time.time())
-            if age > OUTBOX_STALE:
+            age = self._age_of(item)
+            if age is not None and age > OUTBOX_STALE:
                 # the deadline is an age, not a count of attempts, and it
                 # holds on every path, including a failed lead-in (12-16)
                 if item in self._outbox:
@@ -851,8 +877,8 @@ class WhatsApp:
                 await self._mark_dead(item, why="too old", age=age)
                 return
         if item.get("notice"):
-            age = time.time() - float(item.get("queued_at") or time.time())
-            if age > OUTBOX_NOTICE_AGE:
+            age = self._age_of(item)
+            if age is not None and age > OUTBOX_NOTICE_AGE:
                 if item in self._outbox:
                     self._outbox.remove(item)
                 self._save_outbox()
