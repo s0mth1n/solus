@@ -7879,10 +7879,11 @@ class Solus:
             if corr:
                 # his own "no wait, 7pm not 6" corrects the nearest prior
                 # fact whoever wrote the new row (the model reworded it)
-                from .store import _fact_key as _fk, _value_swap
-                nk = _fk(fact).split()
+                from .store import _value_swap, _value_words
+                nk = _value_words(fact)
                 hit = next((c for c in cands
-                            if _value_swap(nk, _fk(c["text"]).split())), None)
+                            if _value_swap(nk, _value_words(c["text"]))),
+                           None)
                 if hit and self.store.supersede(hit["id"], new_id):
                     self.trace("supersede_correction", old=hit["id"],
                                new=new_id)
