@@ -110,9 +110,15 @@ def test_the_prompt_is_the_rules_plus_the_generated_block():
 
 def test_the_prompt_stays_within_its_budget():
     """The front prompt is paid on every turn. 17000 chars is the ceiling
-    this change lands under (15879 typed + 1034 generated)."""
+    this change lands under (15879 typed + 1034 generated).
+
+    Measured on the call the app actually makes, UTC instant included: a
+    budget test that leaves out a value every real turn passes is a check
+    that cannot fire (12-16: the UTC clause took the shipped prompt to
+    17007 while this test read 16976)."""
     cfg = _cfg()
-    system = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta", "11:00")
+    system = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta", "11:00",
+                                  "2026-12-16 05:30")
     assert len(system) < 17000
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400

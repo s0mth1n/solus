@@ -8903,9 +8903,10 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         # behaviour rules + the capability block built from the registry
+        _lt = self._local_now()
         system = prompts.front_system(
             self.cfg, self._today_str(), self.cfg.timezone,
-            self._local_now().strftime("%H:%M"))
+            _lt.strftime("%H:%M"), _utc_stamp(_lt))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -10634,9 +10635,10 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         running = [r["title"][:60] for r in st.running_tasks()]
+        _lt = self._local_now()
         system = prompts.front_system(
             self.cfg, self._today_str(), self.cfg.timezone,
-            self._local_now().strftime("%H:%M"))
+            _lt.strftime("%H:%M"), _utc_stamp(_lt))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -17383,9 +17385,10 @@ class Solus:
                 mem_lines.append(f"- {m}")
         core = self.store.kv_get("core_memory", "")
         # behaviour rules + the capability block built from the registry
+        _lt = self._local_now()
         system = prompts.front_system(
             self.cfg, self._today_str(), self.cfg.timezone,
-            self._local_now().strftime("%H:%M"))
+            _lt.strftime("%H:%M"), _utc_stamp(_lt))
         # BC-22 (captest15): the small front model cannot count weekdays
         # ahead ("Dec 18, 2026 is a Friday" - it is not). Hand it the
         # next two weeks outright.
@@ -31369,6 +31372,21 @@ def _day_answer(row: str) -> str:
     body = re.sub(r"(?i)^my\b", "your", body)
     body = body[0].upper() + body[1:]
     return body + "."
+
+
+def _utc_stamp(local) -> str:
+    """`local` (an aware datetime in his zone) as "YYYY-MM-DD HH:MM" UTC.
+
+    nod's shape (src/runtime/time-context.ts): his local time and the UTC
+    instant are both values the model is GIVEN, so converting for another city
+    is arithmetic on a number it was handed, never recall. Measured 12-16: the
+    prompt gave "the time in his zone is 00:30" and nothing else, so a
+    conversion to another zone started from a wall clock with no absolute
+    anchor."""
+    import datetime as _dtm
+    if local.tzinfo is None:
+        local = local.astimezone()          # naive: the process zone
+    return local.astimezone(_dtm.timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
 def _day_fact_duplicate(store, fact: str) -> bool:

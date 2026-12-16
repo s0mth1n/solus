@@ -54,3 +54,18 @@ def test_a_correction_is_checked_against_his_date_not_the_boxs(tmp_path):
     got = [v for v in vals if v[0].startswith("saturday")]
     assert got, vals
     assert (sat + _dt.timedelta(days=7)).isoformat() in str(got[0]), (got, sat)
+
+
+def test_the_prompt_states_the_utc_instant_beside_his_time(tmp_path):
+    """nod's shape: his local time AND the UTC instant, both given, so a
+    conversion for another city is arithmetic on a value, never recall."""
+    from test_core import run
+    app, srv = _app(tmp_path)
+    his = _dt.datetime(2026, 12, 19, 0, 30, tzinfo=IST)   # 19:00 UTC on the 18th
+    _pin_his_clock(app, his)
+    run(app.handle({"text": "what's on today", "message_id": 940}))
+    srv.stop()
+    system = str((srv.requests[0].get("messages") or [{}])[0].get("content", ""))
+    assert "the time in his zone is 00:30, which is 2026-12-18 19:00 UTC" \
+        in system, system[:400]
+    assert "Asia/Calcutta" in system, system[:400]
