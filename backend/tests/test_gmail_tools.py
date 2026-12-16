@@ -327,7 +327,8 @@ def test_a_send_that_is_not_in_sent_says_so(rec):
     assert "not in Sent" in out and "check Gmail" in out
 
 
-def test_a_send_whose_read_back_fails_is_not_called_verified(rec):
+def test_a_send_whose_read_back_fails_is_not_called_verified(
+        rec, monkeypatch):
     class Boom:
         def __init__(self, first):
             self.first = first
@@ -338,7 +339,7 @@ def test_a_send_whose_read_back_fails_is_not_called_verified(rec):
             if self.n == 1:
                 return self.first
             raise gmail.gauth.GoogleError("backend said no")
-    gmail.gauth.call = Boom({"id": "m9"})
+    monkeypatch.setattr(gmail.gauth, "call", Boom({"id": "m9"}))
     out = run(gmail.mail_send({"to": "a@b.com", "subject": "s",
                                "body": "b"}, Ctx()))
     assert "reading it back failed" in out and "check Sent" in out

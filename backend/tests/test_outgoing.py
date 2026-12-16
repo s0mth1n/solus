@@ -17,6 +17,12 @@ from test_core import make_app, run
 EXPECTED = ["ids", "date_conflict", "claim", "score"]
 
 
+def _score() -> str:
+    """The matrix's own figure: the score moves when a row is fixed, so no
+    test pins it."""
+    return f'{scoreline.stored()["score"]:.1f}'
+
+
 def _app(tmp_path):
     return make_app(tmp_path, {"front": [], "worker": []})
 
@@ -106,7 +112,7 @@ def test_one_text_trips_two_guards_and_both_are_applied(tmp_path):
         srv.stop()
     text = _last(app)
     assert "#42" not in text and "your task" in text.lower(), text   # ids
-    assert "52 out of 100" not in text and "43.0 out of 100" in text, text
+    assert "52 out of 100" not in text and f"{_score()} out of 100" in text, text
     assert "not fresh" in text, text                                  # score
 
 
@@ -118,7 +124,7 @@ def test_a_caption_goes_through_the_same_funnel(tmp_path):
         run(app._say_document(str(f), caption="The score is 52 out of 100."))
     finally:
         srv.stop()
-    assert "43.0 out of 100" in app.tg.captions[-1]
+    assert f"{_score()} out of 100" in app.tg.captions[-1]
 
 
 def test_a_card_goes_through_the_same_funnel(tmp_path):
@@ -127,7 +133,7 @@ def test_a_card_goes_through_the_same_funnel(tmp_path):
         run(app._say("Project score: 52 out of 100.", buttons=[("Ok", "a")]))
     finally:
         srv.stop()
-    assert "43.0 out of 100" in _last(app)
+    assert f"{_score()} out of 100" in _last(app)
 
 
 # ---------- nobody goes around it ----------
@@ -370,4 +376,4 @@ def test_a_caption_with_no_turn_behind_it_gets_the_recordless_guards_only(
     # no turn to read, so the claim is left alone and nothing is added
     assert rec.captions[0] == "Saved that to memory."
     # the guard that needs no record still runs
-    assert "43.0 out of 100" in rec.captions[1]
+    assert f"{_score()} out of 100" in rec.captions[1]

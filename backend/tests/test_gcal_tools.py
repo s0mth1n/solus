@@ -305,7 +305,8 @@ def test_a_change_that_reads_back_different_names_the_difference(rec):
     assert "reads back different" in out and "other clinic" in out
 
 
-def test_a_change_that_cannot_be_read_back_is_not_called_verified(rec):
+def test_a_change_that_cannot_be_read_back_is_not_called_verified(
+        rec, monkeypatch):
     class Boom:
         def __init__(self):
             self.n = 0
@@ -315,7 +316,7 @@ def test_a_change_that_cannot_be_read_back_is_not_called_verified(rec):
             if self.n == 1:
                 return ev(summary="Dentist")
             raise gcal.gauth.GoogleError("backend said no")
-    gcal.gauth.call = Boom()
+    monkeypatch.setattr(gcal.gauth, "call", Boom())
     out = run(gcal.calendar_manage(
         {"action": "create", "summary": "Dentist",
          "start": "2026-12-17T15:00", "end": "2026-12-17T16:00"}, Ctx()))
