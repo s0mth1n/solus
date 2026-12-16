@@ -1701,7 +1701,26 @@ class Solus:
                     running[n] = float(starts.get(n) or 0.0)
             state = {"at": time.time(), "running": running,
                      "ended": dict(self.__dict__.get("_loop_ends") or {})}
-            self.store.kv_set("loops_state", json.dumps(state)[:8000])
+            # A STATE THAT WILL NOT FIT IS SAID, NOT CUT (gate 12-17): json
+            # sliced at a byte offset is not json, so a state that outgrew the
+            # key was stored unreadable and health answered "no registry yet"
+            # rather than saying the registry was too big. The ended list is
+            # capped instead, oldest first, and if even the running set does
+            # not fit the key says so.
+            cap = int(getattr(self, "LOOPS_STATE_MAX", 8000) or 8000)
+            payload = json.dumps(state)
+            if len(payload) > cap:
+                ends = state["ended"]
+                while ends and len(payload) > cap:
+                    ends.pop(next(iter(ends)))
+                    state["dropped"] = int(state.get("dropped") or 0) + 1
+                    payload = json.dumps(state)
+                if len(payload) > cap:
+                    state = {"at": state["at"], "running": {}, "ended": {},
+                             "dropped": int(state.get("dropped") or 0),
+                             "overflow": len(payload)}
+                    payload = json.dumps(state)
+            self.store.kv_set("loops_state", payload)
         except Exception as e:  # noqa: BLE001 - the health line never breaks a loop
             try:
                 self.trace("loops_state_unsaved", err=type(e).__name__)
@@ -1715,6 +1734,20 @@ class Solus:
         task that raised, and a task that returned while the app is still
         running, are both a feature that stopped, and neither is visible
         anywhere unless this line is written (main 12-17)."""
+        # A REPLACEMENT IS NOT THIS TASK'S END (gate 12-17): a loop that is
+        # restarted through _hold_task before its old task finishes would have
+        # the old task's callback pop the NEW task out of the registry and
+        # write an end for the name, so the loop was reported STOPPED while
+        # its replacement ran and the replacement was no longer held against
+        # collection. An end only counts when the registry still points at
+        # this task; anything else is superseded and says so.
+        current = self.__dict__.get("_named_tasks", {}).get(name)
+        if current is not None and current is not task:
+            try:
+                self.trace("task_stopped_superseded", task=name)
+            except Exception:   # noqa: BLE001 - a trace never breaks a callback
+                pass
+            return
         try:
             self.__dict__.get("_named_tasks", {}).pop(name, None)
         except Exception:       # noqa: BLE001 - a registry is never load-bearing
@@ -1742,6 +1775,9 @@ class Solus:
         self.__dict__.setdefault("_loop_ends", {})[name] = {
             "at": time.time(), "how": how, "err": err}
         self._loops_state_write()
+
+    #: how many bytes of loop registry health can read back
+    LOOPS_STATE_MAX = 8000
 
     #: how often one kind of background failure may be said, in seconds
     BG_FAIL_SAY_S = 600

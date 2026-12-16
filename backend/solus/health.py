@@ -312,6 +312,8 @@ def _loops(cfg, data_dir: str) -> dict:
                     "err": str(end.get("err") or "")[:120]}
             out["ended"] = ended
             out["at"] = state.get("at")
+            out["dropped"] = int(state.get("dropped") or 0)
+            out["overflow"] = int(state.get("overflow") or 0)
             out["known"] = True
     except Exception:            # noqa: BLE001 - health never raises
         out = {"known": False, "running": {}, "ended": {}, "stuck": {},
@@ -339,7 +341,13 @@ def _ended_words(end: dict) -> str:
 
 def _loop_word(name: str, loops: dict) -> str:
     label = name.split(":", 1)[-1]
-    if name in loops.get("stuck") or {}:
+    # THE FLAG IS KEYED BY THE BARE NAME (gate 12-17): the stall watch writes
+    # `loop_stuck:<name>` with the name it knows, and _kv_prefix strips the
+    # prefix, so its keys are "schedule" while the registry's are
+    # "loop:schedule". Comparing them raw meant STUCK never rendered: a stuck
+    # loop read as running and the only sign was a raw flag value on a detail
+    # line.
+    if label in (loops.get("stuck") or {}):
         return label + " STUCK"
     if name in (loops.get("ended") or {}):
         return label + " STOPPED"
@@ -389,6 +397,11 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     # and nothing said which loop had stopped. Only a stopped loop while the
     # process is up is a problem; before the first boot there is no registry
     # and that is not a failure.
+    if up and loops.get("overflow"):
+        problems.append(
+            "the loop registry was too big to write "
+            f"({loops['overflow']} bytes), so health cannot say which loops "
+            "are running")
     if up and loops["known"]:
         for name, end in sorted(loops["ended"].items()):
             label = name.split(":", 1)[-1]
@@ -426,12 +439,17 @@ def _loop_lines(loops: dict) -> list:
     that is the sentence the person reading a broken box needs."""
     if not loops:
         return []
+    if loops.get("overflow"):
+        return ["loops:     the loop registry was too big to write "
+                f"({loops['overflow']} bytes), so no loop state is recorded"]
     if not loops.get("known"):
         return ["loops:     no loop registry yet (this process has not "
                 "started its loops)"]
     names = sorted(set(loops.get("running") or {})
                    | set(loops.get("ended") or {}))
-    out = ["loops:     " + ", ".join(_loop_word(n, loops) for n in names)]
+    out = ["loops:     " + ", ".join(_loop_word(n, loops) for n in names)
+           + (f" ({loops['dropped']} older ends dropped)"
+              if loops.get("dropped") else "")]
     for name, end in sorted((loops.get("ended") or {}).items()):
         label = name.split(":", 1)[-1]
         ago = (f", {_ago(end['age_s'])}" if end.get("age_s") is not None
@@ -439,8 +457,8 @@ def _loop_lines(loops: dict) -> list:
         out.append(f"loop:      {label} stopped at {end['at_str']}{ago} "
                    f"({_ended_words(end)})")
     for name, why in sorted((loops.get("stuck") or {}).items()):
-        out.append(f"loop:      {name.split(':', 1)[-1]} stuck: "
-                   f"{str(why)[:80]}")
+        label = name.split(":", 1)[-1]
+        out.append(f"loop:      {label} stuck: {str(why)[:80]}")
     return out
 
 

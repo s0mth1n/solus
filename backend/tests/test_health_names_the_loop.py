@@ -152,6 +152,7 @@ def _stub(store):
     stub._loops_state_write = lambda: Solus._loops_state_write(stub)
     stub._task_stopped = lambda name, task: Solus._task_stopped(
         stub, name, task)
+    stub.LOOPS_STATE_MAX = Solus.LOOPS_STATE_MAX
     return stub
 
 
@@ -196,3 +197,132 @@ def test_a_task_that_returns_is_recorded_as_returned(tmp_path):
     state = json.loads(st.kv_get("loops_state"))
     assert state["ended"]["loop:poll"]["how"] == "returned"
     assert state["ended"]["loop:poll"]["at"] > 0
+
+
+# ---- the states the gate proved were unheld
+
+def test_a_stuck_loop_is_named_from_the_flag_the_agent_writes(tmp_path):
+    """The stall watch writes `loop_stuck:<bare name>`; the registry names
+    the loop `loop:<name>`. Comparing them raw meant STUCK never rendered."""
+    now = 1797460000.0
+    data = _data(tmp_path, {"at": now, "running": {"loop:schedule": now},
+                            "ended": {}})
+    con = sqlite3.connect(data / "solus.db")
+    con.execute("INSERT INTO kv(k, v) VALUES ('loop_stuck:schedule', ?)",
+                ("no turn for 300s",))
+    con.commit()
+    con.close()
+    h = H.health(_cfg(tmp_path, data), probe_telegram=False)
+    text = H.render(h)
+    line = [ln for ln in text.splitlines() if ln.startswith("loops:")][0]
+    assert "schedule STUCK" in line, text
+    assert "loop:      schedule stuck: no turn for 300s" in text
+
+
+def test_a_stopped_loop_is_not_a_problem_when_the_process_is_down(tmp_path):
+    """The process is down: there are no loops to be stopped, so the line
+    says what the last run recorded and no problem is raised for it."""
+    now = 1797460000.0
+    data = _data(tmp_path, {"at": now, "running": {},
+                            "ended": {"loop:poll": {"at": now,
+                                                    "how": "returned",
+                                                    "err": ""}}})
+    h = H.health(_cfg(tmp_path, data), probe_telegram=False)
+    assert h["process"]["state"] == "down"
+    assert not [p for p in h["problems"] if "loop" in p]
+    assert "poll STOPPED" in H.render(h)
+
+
+def test_a_replacement_started_before_the_old_task_ends_keeps_it_running(tmp_path):
+    """Start a new task for a name before the old one has finished: the old
+    task's end must not pop the replacement or write an end for the name, or
+    health says STOPPED about a loop that is running."""
+    st = Store(str(tmp_path))
+    stub = _stub(st)
+    stub.LOOPS_STATE_MAX = Solus.LOOPS_STATE_MAX
+
+    async def scenario():
+        old = Solus._hold_task(stub, "loop:watch", _forever())
+        new = Solus._hold_task(stub, "loop:watch", _forever())
+        old.cancel()
+        try:
+            await old
+        except asyncio.CancelledError:
+            pass
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        # read it while the replacement is still running: asyncio.run cancels
+        # whatever is left when the loop closes, and that end is real
+        state = json.loads(st.kv_get("loops_state"))
+        assert "loop:watch" in state["running"]
+        assert "loop:watch" not in state["ended"]
+        assert stub.__dict__["_named_tasks"]["loop:watch"] is new
+        new.cancel()
+        try:
+            await new
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(scenario())
+
+
+def test_an_end_that_lands_before_a_restart_is_cleared_by_the_start(tmp_path):
+    st = Store(str(tmp_path))
+    stub = _stub(st)
+    stub.LOOPS_STATE_MAX = Solus.LOOPS_STATE_MAX
+
+    async def scenario():
+        old = Solus._hold_task(stub, "loop:watch", _forever())
+        old.cancel()
+        try:
+            await old
+        except asyncio.CancelledError:
+            pass
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert "loop:watch" in json.loads(st.kv_get("loops_state"))["ended"]
+        new = Solus._hold_task(stub, "loop:watch", _forever())
+        state = json.loads(st.kv_get("loops_state"))
+        assert "loop:watch" in state["running"]
+        assert "loop:watch" not in state["ended"]
+        new.cancel()
+        try:
+            await new
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(scenario())
+
+
+def test_the_write_guard_swallows_a_store_that_raises_anything(tmp_path):
+    """The guard is for every failure, not one class of it: a store that
+    raises must not be able to stop a loop."""
+    st = Store(str(tmp_path))
+    stub = _stub(st)
+    traced = []
+    stub.trace = lambda event, **kw: traced.append((event, kw))
+
+    def boom(*a, **k):
+        raise RuntimeError("the store is gone")
+
+    st.kv_set = boom
+    Solus._loops_state_write(stub)          # must not raise
+    assert [e for e, _ in traced] == ["loops_state_unsaved"]
+    assert traced[0][1]["err"] == "RuntimeError"
+
+
+def test_a_state_that_will_not_fit_is_said_not_cut(tmp_path):
+    """Slicing json at a byte offset stores something that cannot be read
+    back, and health would answer "no registry yet" instead of saying the
+    registry was too big to write."""
+    st = Store(str(tmp_path))
+    stub = _stub(st)
+    stub.LOOPS_STATE_MAX = 60
+    stub.__dict__["_loop_ends"] = {
+        "loop:l%02d" % i: {"at": 1797460000.0 + i, "how": "returned",
+                           "err": ""} for i in range(30)}
+    Solus._loops_state_write(stub)
+    state = json.loads(st.kv_get("loops_state"))     # it is still json
+    assert state.get("overflow")
+    h = H.health(_cfg(tmp_path, tmp_path), probe_telegram=False)
+    assert "too big to write" in H.render(h)
