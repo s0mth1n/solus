@@ -16794,6 +16794,10 @@ def test_isolation_wall_reaches_delivery_with_the_read_result(tmp_path, basis):
 @pytest.mark.parametrize("scope", ["shared", "prior", "private"])
 def test_out_empty_claim_needs_a_listing_from_this_run(tmp_path, scope):
     app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    # the claim rewrite is what this test is about; the quiet-hours hold is a
+    # different guard and would swallow the line between 23:00 and 07:00, so
+    # this read as three reds at night and green at noon. Pinned off here.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
     try:
         t = "I finished checking the requested files. The out/ folder is empty."
         prior = app.store.task_create("Earlier task", "Check output")
