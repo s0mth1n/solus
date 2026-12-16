@@ -1,0 +1,98 @@
+"""An instruction or an ask that names a day is not a fact.
+
+Two live cases stored malformed sentences: an instruction ("email my
+landlord that I'll pay the rent on friday") and a request ("can you email
+the landlord on friday"). Neither is a day fact. A stated fact with a
+prepositional subject ("no, my flight is to Delhi on friday") is a fact and
+is built properly rather than dropped; when the composer cannot build a
+proper sentence at all it stores nothing rather than a broken one. A
+reminder with a weekday still works.
+"""
+import asyncio
+import re
+from datetime import date
+
+from test_core import make_app, run
+from solus.agent import _next_weekday_on
+
+BAD = [
+    "email my landlord that I'll pay the rent on friday",
+    "can you email the landlord on friday",
+    # answered by the flight-search route, which asks for a city and
+    # stores nothing: kept here as a no-store case
+    "the flight to delhi is on friday",
+]
+GOOD = [
+    ("the plumber is coming on friday", "plumber"),
+    ("the dentist appointment is on monday", "dentist"),
+    ("the shoot is on tuesday", "shoot"),
+    ("the meeting with the landlord is on friday", "landlord"),
+    # a stated fact with a prepositional subject is repaired, not dropped
+    ("my flight is to Delhi on friday", "Delhi"),
+    ("no, my flight is to Delhi on friday", "Delhi"),
+]
+
+
+def _app(tmp_path, front):
+    return make_app(tmp_path, {"front": front,
+                               "memory": [{"content": "NOTHING"}] * 8,
+                               "quick": [{"content": "ok"}] * 6})
+
+
+def _send(app, text, mid):
+    async def go():
+        await app.handle({"text": text, "message_id": mid, "chat_id": 555})
+        await asyncio.sleep(0.2)
+
+    run(go())
+
+
+def _facts(app):
+    return [r[0] for r in app.store.db.execute(
+        "SELECT text FROM memory ORDER BY id")]
+
+
+def test_an_instruction_or_ask_naming_a_day_stores_nothing(
+        tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, [{"content": "MODEL ANSWER"}] * 20)
+    for i, text in enumerate(BAD, 1):
+        _send(app, text, i)
+    srv.stop()
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    for t in texts:
+        assert "is on" not in t.lower(), texts      # no malformed sentence
+        assert not t.lower().startswith("noted"), texts
+    assert _facts(app) == [], _facts(app)
+
+
+def test_a_real_fact_with_a_day_is_stored_well_formed(tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, [{"content": "MODEL ANSWER"}] * 20)
+    for i, (text, word) in enumerate(GOOD, 1):
+        _send(app, text, i)
+        facts = _facts(app)
+        assert any(word in f for f in facts), (text, facts)
+        mine = [f for f in facts if word in f]
+        assert all(f.count(" is ") <= 1 for f in mine), mine
+        day = re.search(r"on (\w+day) (\d{1,2} \w{3} \d{4})", mine[0])
+        assert day, mine
+    srv.stop()
+
+
+def test_a_reminder_with_a_weekday_still_works(tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, [{"tool_calls": [("set_reminder",
+                                                {"text": "call the plumber",
+                                                 "when": "friday at 9am"})]},
+                               {"content": "Reminder set."}])
+    _send(app, "remind me to call the plumber on friday at 9am", 1)
+    srv.stop()
+    rows = app.store.db.execute(
+        "SELECT text, due FROM reminders").fetchall()
+    assert rows, "the reminder was not set"
+    text, due = rows[0][0], rows[0][1]
+    assert "plumber" in text.lower(), text
+    import time as _t
+    got = _t.strftime("%Y-%m-%d %H:%M", _t.localtime(due))
+    from datetime import datetime as _dt
+    want_day = _dt.strptime(str(_next_weekday_on("friday", date.today())),
+                            "%d %b %Y").date().isoformat()
+    assert got == want_day + " 09:00", (got, want_day)   # the coming Friday
