@@ -99,6 +99,10 @@ These are the rules worth applying by hand, in the order they paid off today.
    Ask of the outcome test: if the function I just changed returned its input,
    would this still pass? If yes, it is not the test for that change. The
    evidence for this one is below.
+7. **Redundancy is good for him and bad for the evidence.** Where two guards
+   refuse the same thing, the tests pass through whichever door is still open,
+   so removing one leaves greens that look like coverage. The repair is the
+   same as rule 6: one test that calls the guard directly. Measured below.
 
 ## A mechanism can die and the green stays green
 
@@ -146,6 +150,30 @@ one of them fails.
 That is rule 6 of the checklist above, and it is the one rule here that the
 scan cannot reach: no syntax makes an outcome test wrong, it is only aimed one
 layer too high.
+
+### The same shape when the fix is redundant
+
+Measured the same way on 12-16, on `llm._finite_secs`: injecting
+`return float(raw)` ahead of its nan/inf guard leaves **five of the seven**
+tests in `tests/test_retry_after_finite.py` green - 2 failed, 5 passed.
+
+The two that go red are the ones that call `_retry_after_secs` and assert the
+number it hands back. The other five pass through a second door that is still
+open: `llm.finite_wait`, the sleep boundary, and the timer test refuse nan
+independently and are tested at their own layer, so they keep passing while
+the guard under test is gone. Five greens, one dead guard.
+
+Redundancy is right for him - two guards on the same failure is how a NaN
+timer stops being able to hang the process - and it is bad for the evidence,
+because the suite cannot tell which door it went through. Where the fix is a
+single guard in one function the tests are properly pinned: the display
+sanitiser, the silent-task handler and the store cancel guard all go red when
+their guard is removed.
+
+So rule 7 is rule 6 applied to a fix with a twin: one test that calls the
+guard directly, not more tests of the outcome. The five that survive are not
+waste - they prove the second door holds - but none of them is evidence about
+the first.
 
 ## What this scan cannot see
 
