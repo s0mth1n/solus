@@ -254,7 +254,10 @@ class CDP:
             raise BrowserError(f"{method} timed out")
 
     def expect(self, method: str) -> asyncio.Future:
-        fut = asyncio.get_event_loop().create_future()
+        # called from an awaiting coroutine (goto): get_running_loop fails
+        # loudly if that ever stops being true, where get_event_loop would
+        # quietly hand back a loop nothing is running
+        fut = asyncio.get_running_loop().create_future()
         self._waiters.append((method, fut))
         return fut
 

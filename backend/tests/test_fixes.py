@@ -16983,7 +16983,7 @@ def test_a_clock_question_is_answered_while_a_long_turn_holds_the_front(tmp_path
     app, srv = make_app(tmp_path, [{"content": "working"}])
 
     async def scenario():
-        app._turn_started = asyncio.get_event_loop().time() - 30
+        app._turn_started = asyncio.get_running_loop().time() - 30
         await app._handle_lock.acquire()
         app._live_turn_text = "from now on always give me times in 24-hour format"
         app.store.task_create("a job that never finishes", "x")

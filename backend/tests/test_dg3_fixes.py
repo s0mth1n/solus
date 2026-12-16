@@ -282,7 +282,7 @@ def test_work_request_never_waits_behind_a_long_turn(tmp_path):
     async def go():
         await app.handle({"text": ESSAY, "message_id": 1})
         await asyncio.sleep(3)
-        t0 = asyncio.get_event_loop().time()
+        t0 = asyncio.get_running_loop().time()
         await app.handle({"text": "download my hdfc bank statement pdf",
                           "message_id": 2})
         # a fragment-shaped work request probes briefly for the rest of
@@ -295,7 +295,7 @@ def test_work_request_never_waits_behind_a_long_turn(tmp_path):
                         "SELECT title FROM tasks").fetchall()):
                 break
             await asyncio.sleep(0.05)
-        dt = asyncio.get_event_loop().time() - t0
+        dt = asyncio.get_running_loop().time() - t0
         assert dt < 8, dt      # delegated in seconds, not after the essay
     run(asyncio.wait_for(go(), timeout=40))
     srv.stop()

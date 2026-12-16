@@ -9955,7 +9955,10 @@ class Solus:
         started = getattr(self, "_turn_started", None)
         if started is None or not self._handle_lock.locked():
             return False
-        if asyncio.get_event_loop().time() - started < float(
+        # get_running_loop, not get_event_loop: these run inside handle(),
+        # and a sync caller would silently get a fresh loop instead of
+        # failing at the line that is wrong
+        if asyncio.get_running_loop().time() - started < float(
                 getattr(self.cfg, "quick_lane_after", 2)) \
                 and not getattr(self, "_queued_turns", None):
             return False     # too young: the burst window ages it in,
@@ -10020,7 +10023,10 @@ class Solus:
         started = getattr(self, "_turn_started", None)
         if started is None or not self._handle_lock.locked():
             return False
-        if asyncio.get_event_loop().time() - started < float(
+        # get_running_loop, not get_event_loop: these run inside handle(),
+        # and a sync caller would silently get a fresh loop instead of
+        # failing at the line that is wrong
+        if asyncio.get_running_loop().time() - started < float(
                 getattr(self.cfg, "quick_lane_after", 2)) \
                 and not getattr(self, "_queued_turns", None):
             return False
