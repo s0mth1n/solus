@@ -98,7 +98,9 @@ def test_every_command_in_the_readme_runs_as_written():
             continue          # needs root and a host; parsed above
         if "/etc/" in cmd or "/var/" in cmd:
             continue          # names a path that only exists on a box
-        r = subprocess.run(["bash", "-c", cmd], cwd=BACKEND,
+        # a command that names scripts/ or deploy/ is repo-root relative
+        where = ROOT if ("scripts/" in cmd or "deploy/" in cmd) else BACKEND
+        r = subprocess.run(["bash", "-c", cmd], cwd=where,
                            capture_output=True, text=True, timeout=120,
                            env={**os.environ, "PYTHONPATH": BACKEND})
         assert r.returncode == 0, f"failed: {cmd}\n{r.stdout}\n{r.stderr}"

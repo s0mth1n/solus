@@ -43,6 +43,13 @@ Re-running it is the upgrade; `--rollback` and `--uninstall` are the other
 two modes. Full detail, including what a rollback does and what uninstall
 keeps: [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
 
+Prove the whole path in about ten seconds, including the failures a fresh
+box hits and what each one prints:
+
+```sh
+python3 scripts/quickstart.py
+```
+
 Check it came up:
 
 ```sh
@@ -69,11 +76,16 @@ accounts, or tell it to do something and it will report back when it is done.
 Commands, if you would rather ask the box than the bot:
 
 ```sh
-python -m solus --version
-python -m solus --whats-new
-sudo solus-ctl budget
-sudo solus-ctl logs
+sudo solus-ctl version          # what this build is
+sudo solus-ctl whats-new        # what changed since you last asked
+sudo solus-ctl budget           # rows, disk, memory, CPU against their bounds
+sudo solus-ctl logs             # follow the log
 ```
+
+From a checkout instead, `cd backend` first and use `python -m solus
+--version` or `--whats-new`: the package is imported from the working
+directory, so it has to be the one that holds `solus/`. On a box the
+`solus-ctl` forms above work from anywhere.
 
 Useful things to say:
 
@@ -146,6 +158,7 @@ them.
 | [docs/BUDGET.md](docs/BUDGET.md) | every store's bound, the rollups, the measured idle cost |
 | [docs/MIGRATIONS.md](docs/MIGRATIONS.md) | the schema versions, the backup, the one way back |
 | [docs/RELEASES.md](docs/RELEASES.md) | the version, the changelog, the release command |
+| [docs/QUICKSTART.md](docs/QUICKSTART.md) | the timed end-to-end run, and the failures a fresh box hits |
 | [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | every capability with the code that backs it |
 | [docs/DESIGN.md](docs/DESIGN.md) | the design, behaviour and parity notes |
 | [docs/HOSTING.md](docs/HOSTING.md) | hosting, backups and restore |
