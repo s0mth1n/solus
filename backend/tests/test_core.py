@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1849,12 +1850,18 @@ def test_forget_removes_facts(tmp_path):
 
 
 def test_forget_tool_via_front(tmp_path):
+    """The rule: going through the tool, a forgotten fact is gone from recall
+    and the reply says how many went. The wording of that reply is not the
+    rule - it was reworded in 38753d88 ("forgotten: removed 1 fact(s) about
+    ...") - so this asserts the count and the topic, never the phrase."""
     from solus import tools
     app, srv = make_app(tmp_path, [])
     app.store.remember("pref", "Old address in Delhi")
     ctx = tools.ToolContext(app.cfg, app.store)
     out = run(tools.run_tool("forget", {"query": "Delhi"}, ctx, app=app))
-    assert "forgot 1" in out and not app.store.recall("Delhi")
+    assert re.search(r"\b1 (fact|item)", out), out
+    assert "delhi" in out.lower(), out
+    assert not app.store.recall("Delhi")
     srv.stop()
 
 
