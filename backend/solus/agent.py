@@ -15799,22 +15799,23 @@ class Solus:
         # old order fell through to the inventory and told him "I don't have
         # a file called test-note.txt" - blaming him for a file that exists,
         # in the one case where the folder is the whole point.
-        # THE DEVICE FOLDER IS THE SAME FOLDER ON EVERY PLATFORM (main 12-17).
-        # WORKSPACE_DEFAULT is the host path, so on a box that is not his
-        # phone an ask naming /storage/emulated/0/Solus matched no root at
-        # all: the storage guard never fired and the ask fell through to the
-        # inventory, to a chat-line delete, or to a worker. The Android
-        # default is one of the folders he can mean wherever this runs.
-        _roots = (shellrun.workspace_root(), shellrun.WORKSPACE_DEFAULT,
-                  shellrun.WORKSPACE_DEFAULT_ANDROID,
-                  shellrun.WORKSPACE_MOUNT)
+        # ONE PLACE KNOWS WHERE THE FOLDER CAN BE (main 12-17). This guard
+        # used to carry its own list and the list held the HOST default, so
+        # an ask naming /storage/emulated/0/Solus matched no root off the
+        # phone and fell through - to the inventory, to a chat-line delete,
+        # to a worker. shellrun.folder_roots() is that list in one place and
+        # carries the Android default, the host default, the mount and the
+        # live root, so this guard and every other one ask it rather than
+        # each keeping a copy that can drift.
+        _roots = shellrun.folder_roots()
         named = []
         for _p in re.findall(r"(/[^\s'\"|;&<>()]+)", text):
             try:
                 _rp = os.path.realpath(_p)
             except OSError:
                 _rp = _p
-            if any(_rp == r or _rp.startswith(r + os.sep) for r in _roots):
+            if (any(_rp == r or _rp.startswith(r + os.sep) for r in _roots)
+                    or shellrun.is_folder_path(_p)):
                 named.append(_p)
         says = re.search(r"(?i)\b(?:my |the )?solus folder\b", text)
         if not says and not named:
@@ -15868,9 +15869,11 @@ class Solus:
                                         path="workspace_ask_failed")
             return True
         self.store.add_message(CHAT_SESSION, "user", text)
-        await self._send_and_record(
-            "On it: " + os.path.basename(target) + " in your Solus folder.",
-            reply_to=mid, path="workspace_ask_started")
+        # ONE ASK, ONE REPLY (main 12-17): delegate() already answered with
+        # its own working line, which names the same file. This used to add a
+        # second line - "On it: <file> in your Solus folder." - so a single
+        # ask got two acknowledgements, and the second read as though another
+        # handler had taken the ask.
         self.trace("workspace_ask", target=target[:120])
         return True
 
