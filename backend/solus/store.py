@@ -4005,8 +4005,20 @@ class Store:
         for i, r in enumerate(rows):
             rank = i if i < lexical_n else i - lexical_n
             _m = mags.get(r["id"])
-            lex = min(1.0, _m / best) if (best > 0 and _m is not None) \
-                else 0.0
+            if best > 0 and _m is not None:
+                lex = min(1.0, _m / best)
+            elif i < lexical_n and _m is None:
+                # A LEXICAL ROW WITH NO bm25 IS NOT THE WORST MATCH (live
+                # 12-16): the LIKE fallback lane carries no bm25 at all, and
+                # the lane-share rewrite left every such row at relevance 0,
+                # so it scored the same floor however well it matched and
+                # lost to any row with even a poor bm25. The midpoint the
+                # older code gave it is reachable again - for this lane only,
+                # because a semantic row's cosine is what carries it. Pinned
+                # by test_recall_no_bm25.py.
+                lex = self._MAG_MISSING_REL
+            else:
+                lex = 0.0
             _c = coss.get(int(r["id"]))
             # the share of the best cosine, scaled by the cosine itself: a
             # semantic row's absolute closeness is what a share of the best
