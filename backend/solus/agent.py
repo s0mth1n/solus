@@ -4665,7 +4665,10 @@ class Solus:
             return
         self._boot_backup_line = ""
         try:
-            await self.tg.send(line)
+            # through the funnel like every other line: a boot notice that
+            # skipped it skipped the claim guard, the id guard and the fan-out
+            # to every chat he has (main 12-16)
+            await self._say(line, proactive=True)
         except Exception:       # noqa: BLE001
             pass
 
@@ -4677,7 +4680,7 @@ class Solus:
             return
         self._boot_disk_line = ""
         try:
-            await self.tg.send(line)
+            await self._say(line, proactive=True)
         except Exception:       # noqa: BLE001
             pass
 
@@ -10746,8 +10749,12 @@ class Solus:
             if _gate.get("mode") == "refuse":
                 self.trace("group_stranger_refused", chat=item.get("chat_id"))
                 try:
-                    await self.tg.send(_gate.get("line") or "",
-                                       chat_id=item.get("chat_id"))
+                    # to the group that asked, and only that chat: the
+                    # funnel would otherwise route it to whatever group this
+                    # process last saw (main 12-16)
+                    await self._say(_gate.get("line") or "",
+                                    chat_id=item.get("chat_id"),
+                                    owner_only=True)
                 except Exception as e:      # noqa: BLE001
                     self.trace("group_refusal_failed", err=str(e)[:120])
                 return
@@ -17151,7 +17158,11 @@ class Solus:
         # in the pipeline above with the ids, the date conflict and the score.
         # Calling it here as well ran it twice per text, which the once-per-
         # text test caught (12-16).
-        _owner_only = kw.pop("owner_only", False)
+        # owner_only is a named parameter AND was read back out of kw, which
+        # meant the parameter did nothing and a caller asking for it still
+        # had its chat overridden by the group this turn came from
+        # (main 12-16)
+        _owner_only = bool(owner_only or kw.pop("owner_only", False))
         if not _owner_only:
             try:
                 from . import groups as _grp
@@ -19204,7 +19215,7 @@ class Solus:
                 self._waiting.discard(task_id)
                 self.trace("task_held_memory", task=task_id, why=why[:120])
                 try:
-                    await self.tg.send(why)
+                    await self._say(why, proactive=True)
                 except Exception:       # noqa: BLE001
                     pass
                 self.store.db.execute(
