@@ -4024,19 +4024,69 @@ class Store:
             (next_due, f"missed {missed_hhmm} (down)", sid))
         self.db.commit()
 
-    def schedule_run_add(self, sid: int, status: str, note: str = "",
-                         ms: int = 0) -> None:
-        """One row per fire: what happened and what it said. Pruned to
-        the newest 50 per schedule."""
+    SCHEDULE_RUNS_KEPT = 50      # newest rows kept per schedule
+    SCHEDULE_RUNS_TOTAL = 500    # newest rows kept across every schedule
+    SCHEDULE_RUNS_DAYS = 90      # and no row older than this (prune())
+
+    def _prune_runs(self, sid: int | None = None) -> None:
+        """Retention for the run log: the newest SCHEDULE_RUNS_KEPT per
+        schedule and SCHEDULE_RUNS_TOTAL overall, so a job that fires
+        every five minutes can never grow the database."""
+        if sid is not None:
+            self.db.execute(
+                "DELETE FROM schedule_runs WHERE schedule_id=? AND id NOT IN"
+                " (SELECT id FROM schedule_runs WHERE schedule_id=?"
+                " ORDER BY id DESC LIMIT ?)",
+                (sid, sid, self.SCHEDULE_RUNS_KEPT))
         self.db.execute(
+            "DELETE FROM schedule_runs WHERE id NOT IN"
+            " (SELECT id FROM schedule_runs ORDER BY id DESC LIMIT ?)",
+            (self.SCHEDULE_RUNS_TOTAL,))
+
+    def schedule_run_add(self, sid: int, status: str, note: str = "",
+                         ms: int = 0) -> int:
+        """One row per fire that is over when it is written (a skip, a
+        missed slot, a reminder). ts is now. Returns the row id."""
+        cur = self.db.execute(
             "INSERT INTO schedule_runs(schedule_id, ts, status, ms, note)"
             " VALUES (?,?,?,?,?)", (sid, time.time(), status, ms,
                                     (note or "")[:300]))
-        self.db.execute(
-            "DELETE FROM schedule_runs WHERE schedule_id=? AND id NOT IN"
-            " (SELECT id FROM schedule_runs WHERE schedule_id=?"
-            " ORDER BY id DESC LIMIT 50)", (sid, sid))
+        self._prune_runs(sid)
         self.db.commit()
+        return int(cur.lastrowid)
+
+    def schedule_run_start(self, sid: int) -> int:
+        """A fire, recorded the moment it starts, so ts is the fire time
+        even when the run takes ten minutes. schedule_run_finish closes
+        it; a row still 'running' after a restart is turned into
+        'interrupted' by schedule_run_sweep."""
+        cur = self.db.execute(
+            "INSERT INTO schedule_runs(schedule_id, ts, status, ms, note)"
+            " VALUES (?,?,'running',0,'')", (sid, time.time()))
+        run_id = int(cur.lastrowid)
+        self._prune_runs(sid)
+        self.db.commit()
+        return run_id
+
+    def schedule_run_finish(self, run_id: int, status: str, note: str = "",
+                            ms: int = 0) -> None:
+        """Close a fire's row: whether it worked, why not, and how long
+        it took."""
+        if not run_id:
+            return
+        self.db.execute(
+            "UPDATE schedule_runs SET status=?, ms=?, note=? WHERE id=?",
+            (status, int(ms), (note or "")[:300], run_id))
+        self.db.commit()
+
+    def schedule_run_sweep(self) -> int:
+        """A row still 'running' at boot belongs to a process that died
+        mid-run: say that instead of leaving a run that never ends."""
+        n = self.db.execute(
+            "UPDATE schedule_runs SET status='interrupted',"
+            " note='restart during the run' WHERE status='running'").rowcount
+        self.db.commit()
+        return n
 
     def schedule_runs(self, sid: int, n: int = 5) -> list:
         return [dict(r) for r in self.db.execute(
@@ -4137,6 +4187,10 @@ class Store:
             "DELETE FROM seen_messages WHERE ts < ?", (cutoff,)).rowcount
         n_audit = self.db.execute(
             "DELETE FROM audit WHERE ts < ?", (cutoff,)).rowcount
+        n_runs = self.db.execute(
+            "DELETE FROM schedule_runs WHERE ts < ?",
+            (time.time() - self.SCHEDULE_RUNS_DAYS * 86400,)).rowcount
+        self._prune_runs()
         n_trash = self._purge_trash()
         self.db.commit()
         pages = self.db.execute("PRAGMA page_count").fetchone()[0]
@@ -4163,7 +4217,8 @@ class Store:
                 except OSError:
                     pass
         return {"messages": n_msg, "archive": n_arc, "seen": n_seen,
-                "audit": n_audit, "session_trash": n_trash, "orphan_pdfs": orphans,
+                "audit": n_audit, "schedule_runs": n_runs,
+                "session_trash": n_trash, "orphan_pdfs": orphans,
                 "vacuumed": vacuumed}
 
     def kv_get(self, k: str, default=None):

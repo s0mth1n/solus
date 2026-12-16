@@ -86,9 +86,12 @@ def _loop_agent(tmp_path, precheck, delegated):
 
     async def go():
         t = asyncio.create_task(a._schedule_loop())
-        for _ in range(60):
+        for _ in range(120):
             await asyncio.sleep(0.05)
-            if st.schedule_runs(sid, 1):
+            runs = st.schedule_runs(sid, 1)
+            # a fire's row exists from the moment it starts ('running');
+            # wait for the finished one
+            if runs and runs[0]["status"] != "running":
                 break
         a._stopping = True
         t.cancel()

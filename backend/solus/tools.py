@@ -242,7 +242,9 @@ FRONT_TOOLS = [
         "somewhere else: it comes back already converted, so never convert "
         "a time yourself.", {"zone": {"type": "string"}}, []),
     _fn("list_schedules", "List scheduled jobs: id, cadence, next run, "
-        "paused state, last status.", {}, []),
+        "paused state, last status, and each job's last two runs (when it "
+        "fired, how it ended, why not, what it said). This is the record "
+        "to answer 'did my morning check run?' - never guess.", {}, []),
     _fn("manage_schedule", "Pause, resume or delete a scheduled job by id "
         "(see list_schedules).",
         {"schedule_id": {"type": "integer"},
@@ -6617,6 +6619,18 @@ def _device_status(args, ctx, app):
     return "; ".join(out)
 
 
+def _run_line(x: dict) -> str:
+    """One recorded fire: when it started, how it ended, why not, and
+    what it said - the answer to "did my morning check run?"."""
+    when = time.strftime("%a %d %b %H:%M", time.localtime(x["ts"]))
+    line = f"{when} {x['status']}"
+    if x.get("ms"):
+        line += f" ({x['ms'] // 1000}s)"
+    if x.get("note"):
+        line += f": {x['note'][:70]}"
+    return line
+
+
 def _list_schedules(args, ctx, app):
     rows = ctx.store.schedules_all()
     if not rows:
@@ -6634,6 +6648,13 @@ def _list_schedules(args, ctx, app):
         src = "" if r["creator"] == "owner" else f" [from {r['creator']}]"
         out.append(f"#{r['id']} {kind}, next {when}{state}{last}{src}: "
                    f"{r['text'][:50]}")
+        runs = ctx.store.schedule_runs(r["id"], 2)
+        if runs:
+            out.append("   last run " + _run_line(runs[0]))
+            if len(runs) > 1:
+                out.append("   before that " + _run_line(runs[1]))
+        else:
+            out.append("   never run yet")
     return "\n".join(out)
 
 

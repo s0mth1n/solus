@@ -1,4 +1,8 @@
-"""Entry point: python -m solus [config path]"""
+"""Entry point: python -m solus [config path]
+
+Also: python -m solus doctor [config] [--fix] [--json] for the self-check
+and its safe repairs, --check for the deploy preflight, --health for the
+deploy health line, --smoke for the end-to-end deploy path."""
 
 from __future__ import annotations
 
@@ -188,6 +192,15 @@ async def amain() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["doctor"] or "--doctor" in sys.argv:
+        # solus doctor [config] [--fix] [--json]: the checks, and the safe
+        # repairs. Never starts the agent.
+        from . import doctor as doctor_mod
+        _a = [a for a in sys.argv[1:]
+              if not a.startswith("--") and a != "doctor"]
+        sys.exit(doctor_mod.main(_a[0] if _a else "config.yaml",
+                                 fix="--fix" in sys.argv,
+                                 as_json="--json" in sys.argv))
     if "--check" in sys.argv:
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(check(_a[0] if _a else "config.yaml"))

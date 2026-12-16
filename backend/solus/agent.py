@@ -626,6 +626,14 @@ class Solus:
                     self.trace("tasks_swept_stale", n=stale)
             except Exception:
                 pass
+            try:
+                # same for a schedule fire cut off by the restart: its run
+                # row says 'interrupted' instead of running forever
+                swept = self.store.schedule_run_sweep()
+                if swept:
+                    self.trace("schedule_runs_swept", n=swept)
+            except Exception:
+                pass
         self._worker_child = bool(worker_child)
         self._handle_lock = asyncio.Lock()
         self._extra_tools: list = []
@@ -3271,7 +3279,14 @@ class Solus:
                 for r in ([] if self.paused else self.store.schedules_due(now)):
                     sid = r["id"]
                     if sid in self._schedule_runs:
-                        # a recurring fire never overlaps its own previous run
+                        # a recurring fire never overlaps its own previous
+                        # run; say so once per overlap, so "did the 8:00
+                        # check run?" has an answer instead of a silence
+                        prev = self.store.schedule_runs(sid, 1)
+                        if not prev or not prev[0]["status"].startswith(
+                                "skipped (previous run"):
+                            self.store.schedule_run_add(
+                                sid, "skipped (previous run still going)")
                         continue
                     late_note = ""
                     if r["cron"] or r["every_seconds"]:
@@ -3298,6 +3313,8 @@ class Solus:
                                    if r["cron"]
                                    else now + r["every_seconds"])
                             self.store.schedule_missed(sid, nxt, missed)
+                            self.store.schedule_run_add(
+                                sid, f"missed {missed} (down)")
                             self.trace("schedule_missed", id=sid,
                                        missed=missed)
                             await self._say(
@@ -3314,10 +3331,19 @@ class Solus:
                     if not self.store.schedule_fired(
                             sid, r["every_seconds"], cron=r["cron"],
                             tz=self.cfg.timezone):
-                        continue     # daily fire cap: paused by the store
+                        # the daily fire cap paused it: a fire that did not
+                        # happen still leaves a row saying why
+                        self.store.schedule_run_add(
+                            sid, "paused: daily fire cap")
+                        continue
                     self._schedule_runs.add(sid)
+                    try:
+                        run_id = self.store.schedule_run_start(sid)
+                    except Exception:
+                        run_id = 0
                     self.trace("schedule_fire", id=sid)
-                    async def _run(r=r, sid=sid, late_note=late_note):
+                    async def _run(r=r, sid=sid, late_note=late_note,
+                                   run_id=run_id):
                         status = late_note or "ok"
                         note, t0, tid = "", time.time(), 0
                         try:
@@ -3390,6 +3416,7 @@ class Solus:
                                             tid)
                         except Exception as e:
                             status = "error"
+                            note = redact(f"{type(e).__name__}: {e}")[:200]
                             self.trace("schedule_error", id=sid,
                                        error=str(e)[:120])
                         finally:
@@ -3403,8 +3430,14 @@ class Solus:
                                     note = _first_line(_clean_visible(
                                         (res_t[0] if res_t else "") or "",
                                         self._search))
-                                self.store.schedule_run_add(
-                                    sid, status, note,
+                            except Exception:
+                                note = ""
+                            try:
+                                # the row is closed even when the note
+                                # lookup above failed: a fire that ended
+                                # must never sit at 'running'
+                                self.store.schedule_run_finish(
+                                    run_id, status, note,
                                     int((time.time() - t0) * 1000))
                             except Exception:
                                 pass
@@ -11252,11 +11285,13 @@ class Solus:
             except (IndexError, ValueError):
                 await self._say("Usage: /runs <schedule id>")
                 return True
-            runs = self.store.schedule_runs(sid, 5)
+            runs = self.store.schedule_runs(sid, 8)
             await self._say("\n".join(
                 f"{time.strftime('%a %d %b %H:%M', time.localtime(x['ts']))}"
-                f" {x['status']}" + (f": {x['note'][:80]}" if x['note']
-                                     else "") for x in runs)
+                f" {x['status']}"
+                + (f" ({x['ms'] // 1000}s)" if x['ms'] else "")
+                + (f": {x['note'][:80]}" if x['note'] else "")
+                for x in runs)
                 if runs else f"No runs recorded for #{sid}.")
             return True
         if cmd == "/unschedule":
