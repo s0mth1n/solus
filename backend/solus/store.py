@@ -1963,15 +1963,32 @@ class Store:
         # later count or quote of his words saw the same text four times. The
         # key is the inbound message id, not the text - "ok" twice is two
         # things he said, and only the id tells the two apart.
+        # THE KEY IS COERCED ONCE, HERE, AND SAID OUT LOUD IF IT WILL NOT
+        # COERCE (main 12-16). int(msg_id) used to sit inside the lookup's own
+        # try/except, so a non-integer id turned the dedupe off without a word:
+        # a failure inside a dedupe that silently stops deduping is the same
+        # shape as the duplicate rows it was added to prevent. Every real
+        # caller passes an int today; this is here so that the day one does
+        # not, the log says which message lost its key instead of the history
+        # quietly growing.
+        if msg_id is not None:
+            try:
+                msg_id = int(msg_id)
+            except (TypeError, ValueError):
+                self._log_line("message_msg_id_uncoercible",
+                               msg_id=repr(msg_id)[:40])
+                msg_id = None
         if role == "user" and msg_id is not None:
             try:
                 have = self.db.execute(
                     "SELECT id FROM messages WHERE session=? AND role='user'"
                     " AND msg_id=? ORDER BY id LIMIT 1",
-                    (session, int(msg_id))).fetchone()
+                    (session, msg_id)).fetchone()
                 if have:
                     return int(have[0])
-            except Exception:       # noqa: BLE001 - a dedupe never blocks a row
+            except sqlite3.Error as e:
+                # a dedupe never blocks a row, but a broken one is not silent
+                self._log_line("message_dedupe_failed", err=str(e)[:120])
                 pass
         try:
             cur = self.db.execute(
