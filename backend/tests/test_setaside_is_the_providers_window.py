@@ -101,3 +101,38 @@ def test_the_line_he_reads_names_the_clock_time(tmp_path):
     line = llm.pool_line()
     assert "out until about" in line, line
     assert "30 minutes" not in line, line
+
+
+def test_three_refusals_then_an_answer_on_the_next_attempt(tmp_path):
+    """End to end, through real calls: a provider that 429s three times and
+    then answers must be out for about a minute, not half an hour, and the
+    next attempt after that window has to answer.
+
+    The window is moved forward by hand rather than slept, because what this
+    measures is which number the set-aside used, not the wall clock: the old
+    code's number was 1800 and it fails here before the fourth call is made.
+    """
+    import pytest as _pytest
+    from test_core import make_app, run
+    from solus.llm import AllProvidersDown
+
+    app, srv = make_app(tmp_path, [
+        {"status": 429, "headers": {"Retry-After": "60"}},
+        {"status": 429, "headers": {"Retry-After": "60"}},
+        {"status": 429, "headers": {"Retry-After": "60"}},
+        {"content": "answered after the window"}])
+    try:
+        for _ in range(3):
+            with _pytest.raises((AllProvidersDown, Exception)):
+                run(app.llm.chat([{"role": "user", "content": "hi"}]))
+        wait = app.llm._setaside.get("p1", 0) - time.time()
+        assert wait > 0, "three refusals left the key usable at once"
+        assert 55 <= wait <= 65, (
+            f"three refusals set the key aside for {round(wait)}s")
+        # the window passes, as it would on a real clock
+        app.llm._setaside["p1"] = time.time() - 1
+        app.llm._down_until["p1"] = time.time() - 1
+        msg = run(app.llm.chat([{"role": "user", "content": "hi"}]))
+        assert msg["content"] == "answered after the window", msg
+    finally:
+        srv.stop()
