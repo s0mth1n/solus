@@ -1698,7 +1698,7 @@ class Solus:
         ("/schedules", "/schedules", "Scheduled jobs", True),
         ("/watches", "/watches", "URL watches", True),
         ("/help", "/help", "List commands", True),
-        ("/unschedule", "/unschedule <id>", "Delete a scheduled job", False),
+        ("/unschedule", "/unschedule <id>", "Cancel a scheduled job", False),
         ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
         ("/rules", "/rules", "Standing approvals", False),
         ("/update", "/update [now]", "Is there a newer build, and update to it",
