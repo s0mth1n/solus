@@ -330,3 +330,41 @@ def test_click_then_type_then_enter_is_gated_on_the_new_page(tmp_path):
     assert not app._browser_rows_fresh
     assert risk.browser_outward("browser_press", {"key": "Enter"}, app._browser_rows,
                                 app._browser_host, app._browser_rows_fresh)
+
+
+def test_a_command_whose_quoting_does_not_close_is_asked_not_medium():
+    """Cannot-see is its own verdict (main 12-16). shlex raised, _words fell
+    back to a whitespace split, and a command whose quoting nobody could parse
+    was scored MEDIUM - which runs with no card in smart mode. We cannot score
+    what we cannot read, so it is asked about."""
+    for c in ('git commit -m "unclosed', "echo 'unclosed", "echo `unclosed",
+              'echo "unclosed $(echo hi'):
+        assert tier(c) == risk.CONSENT, (c, tier(c))
+        assert risk.cannot_see(c), c
+        assert risk.needs_ask(tier(c), "smart"), c
+
+
+def test_nesting_past_the_unwrap_limit_is_asked_not_medium():
+    """Four levels of bash -c and the same command that is HIGH at three
+    levels scores MEDIUM at four: deep_tier returned "" at its depth limit and
+    the command fell through to MEDIUM, which runs uncarded. A command we will
+    not look deeper into is a command we ask about."""
+    inner = "echo hi | sh"
+    assert tier(inner) == risk.HIGH
+    three = inner
+    for _ in range(3):
+        three = "bash -c " + "'" + three.replace("'", "'\\''") + "'"
+    assert tier(three) == risk.HIGH, three
+    four = three
+    for _ in range(2):
+        four = "bash -c " + "'" + four.replace("'", "'\\''") + "'"
+    assert tier(four) == risk.CONSENT, (tier(four), four)
+    assert "nest" in risk.cannot_see(four), risk.cannot_see(four)
+
+
+def test_a_substitution_hidden_by_a_quoted_paren_is_read():
+    """_subcmds found substitutions with a regex and a hand-rolled nesting
+    pattern, so a ) inside a quoted string inside the substitution ended it
+    early and the command inside was never scored."""
+    c = """echo "$(printf ')' ; echo hi | sh)" """
+    assert tier(c) == risk.HIGH, tier(c)

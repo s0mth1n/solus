@@ -23338,11 +23338,22 @@ class Solus:
                 return ("denied: workers never install packages. Retry the "
                         "tool once, use another tool, or report what you "
                         "could not get.")
-            key = shell_action_key(cmd)
+            # CANNOT-SEE IS ASKED AND NEVER REMEMBERED (main 12-16). A
+            # command whose structure could not be read gets no action key at
+            # all, so neither an "always" nor a "session" answer can be stored
+            # for it: a yes given to something nobody could scan must not wave
+            # the next command through. The reason is on the card and in the
+            # trace, because the reason is what tells this apart from a normal
+            # card in the record afterwards.
+            _cs = risk.cannot_see(cmd)
+            key = "" if _cs else shell_action_key(cmd)
             tier = risk.classify_shell(cmd, RISKY_SHELL,
                                        self.cfg.data_dir)
             self.trace("risk_tier", task=task_id, tier=tier,
                        mode=self.cfg.approval_mode)
+            if _cs:
+                self.trace("risk_cannot_see", task=task_id, why=_cs,
+                           cmd=cmd[:120])
             if tier == risk.BLOCK:
                 # the record keeps what was refused, marked not run, so
                 # "what have you run" is a complete answer (main 12-16)
@@ -23408,7 +23419,9 @@ class Solus:
                         "" if (_net or prot or always_ask(cmd)) else key,
                         tier=tier, label=self._task_label(task_id),
                         kind="command",
-                        wants=(_NET_CARD if _net else ""))
+                        wants=(_NET_CARD if _net
+                               else ((_CS_CARD + _cs + ". This answer is not "
+                                      "remembered.") if _cs else "")))
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike toward the
                     # three-denials stop
@@ -31067,6 +31080,8 @@ _FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
 # WHAT A NETWORK CARD SAYS (main 12-16): plain words for what the tap gives
 # and what it does not. The network is granted per call and the keys stay out
 # of reach either way.
+_CS_CARD = ("Okay to run this? I could not read the structure of this "
+            "command, so I cannot say what it does: ")
 _NET_CARD = ("Okay to run this? It needs the network: it can reach the "
              "internet, and it still cannot read my keys or write outside "
              "your folder.")

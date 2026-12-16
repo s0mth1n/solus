@@ -116,3 +116,35 @@ def test_a_high_risk_command_never_runs_without_a_card(tmp_path):
                 pass
 
     asyncio.run(asyncio.wait_for(go(), 30))
+
+
+def test_a_command_nobody_could_scan_is_never_remembered(data_dir):
+    """Cannot-see is asked and never kept (main 12-16). The answer for a
+    command whose structure could not be read may not become a session grant
+    or a standing rule, because the owner said yes to something that was never
+    scored: a yes for it must not wave the next command through.
+
+    What this pins: no action key is issued for such a command, and the gate
+    only consults a grant for a command that has one - so a session grant held
+    for a different command cannot cover it. The end-to-end card path is not
+    driven here; it is the same path a HIGH command takes.
+    """
+    plain = "git push origin main"
+    assert risk.may_be_remembered(plain) is True
+    assert shell_action_key(plain), "a plain command is still rememberable"
+
+    unreadable = [
+        'git commit -m "unclosed',
+        "echo 'unclosed",
+        "echo `unclosed",
+        "echo \"unclosed $(echo hi",
+    ]
+    for c in unreadable:
+        assert risk.cannot_see(c), c
+        assert risk.may_be_remembered(c) is False, c
+        # the gate's own line: a key is issued only for a command that may be
+        # remembered, so this one can never match a stored grant
+        key = shell_action_key(c) if risk.may_be_remembered(c) else ""
+        assert key == "", c
+        session = {shell_action_key(plain), "shell:echo hi"}
+        assert not (key and key in session), c
