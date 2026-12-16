@@ -144,3 +144,25 @@ def test_docs_with_no_query_lists_the_files_he_sent(tmp_path):
     assert "not indexed anything yet" in empty, empty
     assert "invoice.pdf" in listed, listed
     assert "/docs <words>" in listed, listed
+
+
+def test_each_page_is_cited_as_the_page_it_is_on(tmp_path):
+    """Not "page 1 for everything": three different phrases, three different
+    pages, on a six-page document."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = pdf(tmp_path / "invoice.pdf",
+                   ["Cover page.", "Packing list for the Pune shipment.",
+                    "Terms and conditions.", "Insurance details.",
+                    "The freight total is 4291 rupees.", "Signatures."])
+        docindex.index_document(app.store, path, "invoice.pdf")
+        got = {}
+        for q, page in (("freight", 5), ("packing", 2), ("insurance", 4)):
+            hits = app.store.search_documents(q)
+            got[q] = (hits[0]["page"], hits[0]["text"])
+    finally:
+        srv.stop()
+    assert got["freight"][0] == 5, got
+    assert got["packing"][0] == 2, got
+    assert got["insurance"][0] == 4, got
+    assert "4291" in got["freight"][1]
