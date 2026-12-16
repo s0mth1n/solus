@@ -970,13 +970,68 @@ _MD_PATTERNS = [
     (_re.compile(r"(?m)^#{1,3}\s+"), ""),
 ]
 
+# a fence line is ``` or ```lang and nothing else; an inline span is a run
+# in backticks on one line
+_FENCE_LINE = _re.compile(r"^[ \t]*```[A-Za-z0-9_+.#-]*[ \t]*$")
+_INLINE_SPAN = _re.compile(r"`[^`\n]+`")
+
+
+def _outside_code(text: str, fn, code_fn=None) -> str:
+    """Apply `fn` to the parts of a text that are not code.
+
+    A fence and a span in backticks are code, not markup: `**kwargs` is a
+    call, `2**8` is 256, `__init__` is a name and a `#` at column zero is a
+    comment. Stripping emphasis over them handed him `def __init__(self,
+    kwargs)` and "That is 28 = 256 bytes" on every channel (12-16).
+    `code_fn`, when given, is applied to an inline span as a whole, so a
+    channel with no inline code can drop the backticks without the rules
+    ever seeing what is inside."""
+    def prose(part: str) -> str:
+        out, last = [], 0
+        for m in _INLINE_SPAN.finditer(part):
+            out.append(fn(part[last:m.start()]))
+            span = m.group(0)
+            out.append(code_fn(span) if code_fn else span)
+            last = m.end()
+        out.append(fn(part[last:]))
+        return "".join(out)
+
+    lines = str(text or "").split("\n")
+    out: list[str] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        if buf:
+            out.append(prose("\n".join(buf)))
+            buf.clear()
+
+    i, n = 0, len(lines)
+    while i < n:
+        if not _FENCE_LINE.match(lines[i]):
+            buf.append(lines[i])
+            i += 1
+            continue
+        close = next((j for j in range(i + 1, n)
+                      if _FENCE_LINE.match(lines[j])), n)
+        flush()
+        out.append("\n".join(lines[i:close + 1]))
+        i = close + 1
+    flush()
+    return "\n".join(out)
+
 
 def _plain(text: str) -> str:
     """Outgoing text renders raw: strip markdown markers (worker reports
-    and model replies sometimes carry **bold** or ## headings)."""
-    for pat, rep in _MD_PATTERNS:
-        text = pat.sub(rep, text)
-    return scrub_ids(text)
+    and model replies sometimes carry **bold** or ## headings). Code is
+    left exactly as written - a fallback send must not hand him code that
+    will not run (12-16)."""
+    def inline(t: str) -> str:
+        for pat, rep in _MD_PATTERNS:
+            t = pat.sub(rep, t)
+        return t
+
+    return scrub_ids(_outside_code(text, inline,
+                                   code_fn=lambda s: s[1:-1]))
 
 
 def _split(text: str, limit: int = 4000) -> list[str]:

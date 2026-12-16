@@ -23287,8 +23287,11 @@ def _clean_visible(text: str, rec=None) -> str:
         _second_person(strip_placeholders(text).rstrip())))
     # markdown emphasis is markup for a renderer he does not have: a
     # header built as "**Compiled ...**" reaches him as literal stars, and
-    # an empty pair reads "****" (live 12-09)
-    text = re.sub(r"\*{2,}", "", text)
+    # an empty pair reads "****" (live 12-09). Never inside code: there
+    # "**kwargs" is a call and "2**8" is 256, and stripping the pair handed
+    # him "kwargs" and "28" on every channel (12-16)
+    from .telegram import _outside_code
+    text = _outside_code(text, lambda t: re.sub(r"\*{2,}", "", t))
     # a pasted "Task: ..." echo is the worker's brief, not a result
     text = re.sub(r"(?im)^\s*task:[^\n]*\n+", "", text)
     # "PostgreSQL PostgreSQL is ..." - a word said twice in a row
