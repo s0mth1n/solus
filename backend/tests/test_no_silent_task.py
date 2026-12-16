@@ -86,3 +86,29 @@ def test_one_kind_of_failure_is_not_repeated_in_a_stream(tmp_path):
     finally:
         srv.stop()
     assert len(said) == 1, said
+
+
+def test_a_scheduled_job_that_fails_is_said_not_only_traced(tmp_path):
+    """Traced and not said is still silent. The weekly backup is the one that
+    matters: a failure there leaves a box with no backup and no word about it,
+    and the job fires weekly, so one line is not noise (main 12-16)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    said = _said(app)
+
+    async def boom(_job):
+        raise OSError("disk full while copying the store")
+
+    async def go():
+        await app._job_run({"name": "weekly_backup"}, boom,
+                           "job_inflight:weekly_backup")
+        await asyncio.sleep(0.05)
+
+    try:
+        run(go())
+    finally:
+        srv.stop()
+    assert _trace(app, "job_error"), "the job failure was not traced"
+    assert any("weekly backup" in line.lower() and "disk full" in line
+               for line in said), said
+    # the in-flight flag is still cleared, or the job never runs again
+    assert app.store.kv_get("job_inflight:weekly_backup") == ""

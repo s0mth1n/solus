@@ -3389,11 +3389,27 @@ class Solus:
             return True                     # never ran: fire once now
         return now - last >= float(job["interval_s"] or 0)
 
+    #: what he calls each scheduled job, when it fails
+    JOB_LABELS = {"nightly_prune": "Nightly housekeeping",
+                  "weekly_backup": "The weekly backup"}
+
     async def _job_run(self, job: dict, fn, flag: str) -> None:
+        """One scheduled job, and its failure said rather than only traced.
+
+        TRACED AND NOT SAID IS STILL SILENT (main 12-16). The log had the
+        error and he had nothing, which for the weekly backup means a box with
+        no backup and no word about it. The job fires on its own cadence, not
+        on his messages, so one line per failure is not a stream."""
         try:
             await fn(job)
-        except Exception as e:
+        except Exception as e:      # noqa: BLE001 - a job death is a result
+            err = f"{type(e).__name__}: {e}"[:160]
             self.trace("job_error", job=job["name"], err=str(e)[:120])
+            label = self.JOB_LABELS.get(job["name"],
+                                        job.get("name") or "A scheduled job")
+            self._say_soon(label + " failed (" + err + "). Nothing else was "
+                           "affected, and it runs again on its usual "
+                           "schedule.")
         finally:
             self.store.kv_set(flag, "")
 
