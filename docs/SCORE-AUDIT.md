@@ -81,6 +81,15 @@ Two tokens are coarse on purpose: `image_generate` stands for tool breadth and
 `def rotate` for a key pool. Each is the smallest artefact whose appearance
 would make the row's gap false, and the row's note carries the full sentence.
 
+The same 25 rows are in `docs/GAP-LIST.md`, ranked by the weight closing them
+moves and then by the size of the change, with the files each would touch and
+how it would be proved. It is generated from these markers, so the two cannot
+drift apart:
+
+    cd backend && python3 scripts/score_audit.py --gaps ../docs/GAP-LIST.md
+
+Closing all 25 would move the score by +9.9 points, from 43.0 to 52.9.
+
 ## What is still uncheckable
 
 67 rows name nothing this command can resolve. They are listed at the end with

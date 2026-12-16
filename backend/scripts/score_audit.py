@@ -407,6 +407,204 @@ def compute(rows: list, audited: dict, downgrade: bool) -> dict:
             "counts": counts, "per_weight": per_w, "rows": scored}
 
 
+# ---- the gap list -----------------------------------------------------
+#
+# One record per behind row: what is missing, what would close it, the files
+# it would touch, how it would be proved, and its size. The lane comes from
+# the row's own tag column, so the list is handed to the right agent without
+# a second read. `split` says a row is several changes; `pairs` says one
+# change closes two rows.
+GAP_INFO = {
+ "2":  {"size": "M", "files": ["solus/compact.py", "solus/agent.py"],
+        "proof": "a worker loop that hits the context cap summarises mid-turn "
+                 "and still finishes; test asserts the run completes",
+        "split": "", "pairs": ""},
+ "15": {"size": "M", "files": ["solus/store.py"],
+        "proof": "two reworded facts ('expires 22nd dec' / 'expires on 22nd "
+                 "december') resolve to one row; a store test",
+        "split": "", "pairs": ""},
+ "89": {"size": "M", "files": ["solus/providerenv.py", "solus/llm.py",
+                               "solus/config.py"],
+        "proof": "two keys for one provider, a 429 on the first, the next "
+                 "call uses the second; a test with a fake provider",
+        "split": "", "pairs": ""},
+ "62": {"size": "L", "files": ["solus/tools.py"],
+        "proof": "each added tool has its own test; the row moves when the "
+                 "named tools exist",
+        "split": "several tools: image generation, a few Google writes and "
+                 "messaging-app tools. Closing one of them does not close the "
+                 "row - split it before working on it", "pairs": ""},
+ "92": {"size": "L", "files": ["solus/whatsapp.py", "solus/agent.py",
+                               "solus/config.py"],
+        "proof": "a signature-verified webhook test, a media message and a "
+                 "reply-to round trip",
+        "split": "webhook, media and reply-to are one adapter, not three rows",
+        "pairs": "125 - the same adapter puts both channels in one agent, so "
+                 "one change moves two rows"},
+ "125": {"size": "L", "files": ["solus/whatsapp.py", "solus/agent.py"],
+        "proof": "the same adapter test as 92, plus a message on each channel "
+                 "reaching the same conversation",
+        "split": "", "pairs": "92 - same adapter; do not schedule this twice"},
+ "17": {"size": "M", "files": ["solus/agent.py", "solus/store.py"],
+        "proof": "the message \"mom's flight lands 6pm sunday\" is remembered "
+                 "and recalled; a chat test",
+        "split": "", "pairs": ""},
+ "18": {"size": "M", "files": ["solus/store.py"],
+        "proof": "recall returns a fused ranking; a test with two lanes and a "
+                 "known best answer",
+        "split": "", "pairs": ""},
+ "52": {"size": "S", "files": ["solus/redact.py"],
+        "proof": "new patterns caught in a redaction test, none of the old "
+                 "ones lost",
+        "split": "", "pairs": ""},
+ "58": {"size": "S", "files": ["solus/deny.py", "solus/shellrun.py"],
+        "proof": "a shell command touching ~/.ssh or data/*.db is refused; a "
+                 "deny test",
+        "split": "", "pairs": ""},
+ "72": {"size": "M", "files": ["solus/tools.py", "solus/llm.py"],
+        "proof": "an image_generate tool returning a real file on a free "
+                 "provider; a tool test",
+        "split": "", "pairs": ""},
+ "95": {"size": "M", "files": ["solus/delivery.py", "solus/agent.py"],
+        "proof": "a send that fails is retried on the same row and a "
+                 "confirmed one is not sent twice",
+        "split": "", "pairs": ""},
+ "107": {"size": "M", "files": ["backend/evals/", "backend/scripts/"],
+         "proof": "the PARITY checks run as scenarios and print a pass count",
+         "split": "", "pairs": ""},
+ "8":  {"size": "S", "files": ["solus/agent.py", "solus/appapi.py"],
+        "proof": "each added command answered in chat; a command test",
+        "split": "five commands: /branch, /retry, /usage, /compress, /goal. "
+                 "Each is small; they are five pieces of work, not one",
+        "pairs": ""},
+ "11": {"size": "S", "files": ["solus/llm.py"],
+        "proof": "cache_control fields sent where the provider prices them; a "
+                 "request-shape test",
+        "split": "", "pairs": ""},
+ "60": {"size": "L", "files": ["solus/providerenv.py", "deploy/"],
+        "proof": "a key that never enters the agent process; a test asserting "
+                 "the env has no key",
+        "split": "", "pairs": ""},
+ "63": {"size": "M", "files": ["solus/mcp.py"],
+        "proof": "an OAuth MCP server connects; an elicitation request is "
+                 "handled; an mcp test",
+        "split": "", "pairs": ""},
+ "68": {"size": "M", "files": ["solus/store.py", "solus/tools.py"],
+        "proof": "a skill run writes a usage row and the row is readable; a "
+                 "store test",
+        "split": "", "pairs": ""},
+ "77": {"size": "M", "files": ["solus/appapi.py", "solus/agent.py"],
+        "proof": "a board view over the task rows; an app API test",
+        "split": "", "pairs": ""},
+ "78": {"size": "M", "files": ["solus/index.py", "solus/search.py"],
+        "proof": "a query finds a passage in a chunked file and cites the "
+                 "page; an index test",
+        "split": "", "pairs": ""},
+ "87": {"size": "L", "files": ["solus/llm.py"],
+        "proof": "one native adapter (Anthropic or Gemini) answers a turn; a "
+                 "provider test",
+        "split": "", "pairs": ""},
+ "101": {"size": "S", "files": ["solus/agent.py", "deploy/"],
+         "proof": "an /update behind an approval card that pulls and "
+                  "restarts; a card test",
+         "split": "", "pairs": ""},
+ "102": {"size": "S", "files": ["solus/agent.py"],
+         "proof": "a trace exported over OTLP; a config-gated test",
+         "split": "", "pairs": ""},
+ "108": {"size": "S", "files": ["solus/agent.py", "solus/prompts.py"],
+         "proof": "a reply in his language to a message in that language; a "
+                  "prompt test",
+         "split": "", "pairs": ""},
+ "112": {"size": "M", "files": ["solus/store.py", "solus/agent.py"],
+         "proof": "a person fact with a last-contact date surfaced when it is "
+                  "due; a store test",
+         "split": "", "pairs": ""},
+}
+
+def _clip(text: str, n: int) -> str:
+    """Trim to n characters on a word boundary - a row name cut mid-word
+    reads as a typo."""
+    if len(text) <= n:
+        return text
+    return text[:n].rsplit(" ", 1)[0] + "..."
+
+
+_SIZE_ORDER = {"S": 0, "M": 1, "L": 2}
+_POINTS_PER_WEIGHT = 0.5
+
+
+def gap_rows(rows: list, raw: dict | None = None) -> list:
+    """Every behind row that carries a missing= marker, with its record.
+
+    The marker lives in the row's HTML comment, which `cells()` strips, so
+    the raw line is what carries it.
+    """
+    out = []
+    for r in rows:
+        line = (raw or {}).get(r[0], "")
+        marks = [m for m in markers_of(line) if "missing" in m]
+        if not marks:
+            continue
+        info = GAP_INFO.get(r[0], {})
+        w = weight_of(r[FIT]) or 0
+        out.append({
+            "row": r[0], "feature": r[FEATURE], "weight": w,
+            "lane": (r[8] or "").split("<!--")[0].strip() or "D",
+            "missing": marks[0]["missing"],
+            "size": info.get("size", "M"),
+            "files": info.get("files", []),
+            "proof": info.get("proof", ""),
+            "split": info.get("split", ""),
+            "pairs": info.get("pairs", ""),
+            "points": round(100.0 * _POINTS_PER_WEIGHT * w / 227.0, 2),
+        })
+    # the cheapest thing that moves the most weight comes first
+    out.sort(key=lambda g: (-g["weight"], _SIZE_ORDER.get(g["size"], 1),
+                            int(g["row"])))
+    return out
+
+
+def write_gap_list(path: str, rows: list, raw: dict | None = None) -> int:
+    gaps = gap_rows(rows, raw)
+    lines = ["# The gap list, ranked",
+             "",
+             "Generated from the `missing=` markers in `docs/COMPARISON.md` by "
+             "`backend/scripts/score_audit.py --gaps`. One line per behind row: "
+             "what is missing, what would close it, the files it would touch, "
+             "how it would be proved, and the lane it belongs to.",
+             "",
+             "Ranked by the weight closing it moves (a weight-3 row at a tie is "
+             "worth 1.5 points), then by the size of the change, so the cheap "
+             "wins come first. `points` is what the score gains if the row "
+             "reaches a tie.",
+             "",
+             "| # | Row | W | Lane | Size | +points | What is missing | "
+             "Files | How it is proved |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for i, g in enumerate(gaps, start=1):
+        files = ", ".join("`%s`" % f for f in g["files"]) or "not named yet"
+        lines.append(
+            "| %d | %s %s | %d | %s | %s | +%s | `%s` | %s | %s |" % (
+                i, g["row"], _clip(g["feature"], 44), g["weight"], g["lane"],
+                g["size"], g["points"], g["missing"], files, g["proof"]))
+    lines += ["", "## Rows that split, and rows that pair", ""]
+    for g in gaps:
+        if g["split"]:
+            lines.append("- **Row %s splits**: %s." % (g["row"], g["split"]))
+        if g["pairs"]:
+            lines.append("- **Row %s pairs**: %s." % (g["row"], g["pairs"]))
+    small = sum(1 for g in gaps if g["size"] == "S")
+    med = sum(1 for g in gaps if g["size"] == "M")
+    big = sum(1 for g in gaps if g["size"] == "L")
+    total = round(sum(g["points"] for g in gaps), 1)
+    lines += ["", "%d gaps: %d small, %d medium, %d large. Closing all of them "
+                  "would move the score by +%s points." % (
+                      len(gaps), small, med, big, total), ""]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return len(gaps)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-tests", action="store_true",
@@ -414,6 +612,8 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--write", metavar="PATH",
                     help="write the audit table as markdown")
+    ap.add_argument("--gaps", metavar="PATH",
+                    help="write the ranked gap list as markdown")
     a = ap.parse_args()
     text = open(DOC, encoding="utf-8").read()
     rows = rows_of(text)
@@ -481,6 +681,9 @@ def main() -> int:
                   f"{m['audited']} - {m['why']}")
     if a.write:
         write_markdown(a.write, out, rows)
+    if a.gaps:
+        n = write_gap_list(a.gaps, rows, lines_by_row)
+        print(f"gap list: {n} gaps written to {a.gaps}")
     return 0
 
 

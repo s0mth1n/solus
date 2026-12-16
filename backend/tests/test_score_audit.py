@@ -142,3 +142,22 @@ def test_a_missing_marker_asserts_absence_and_fails_when_the_gap_closes():
     a = A.audit_row("x", {}, False, closed)
     assert a["state"] == "missing"
     assert any("gap is closed" in m for m in a["missing"])
+
+
+def test_every_behind_row_is_in_the_gap_list_with_a_record():
+    text = open(A.DOC, encoding="utf-8").read()
+    rows, raw = A.rows_of(text), {}
+    for line in text.splitlines():
+        c = A.cells(line)
+        if len(c) == 9 and c[0].isdigit():
+            raw[c[0]] = line
+    behind = [r[0] for r in rows
+              if any("missing" in m for m in A.markers_of(raw[r[0]]))]
+    gaps = A.gap_rows(rows, raw)
+    assert sorted(g["row"] for g in gaps) == sorted(behind)
+    for g in gaps:
+        assert g["files"] and g["proof"], g["row"]
+        assert g["size"] in ("S", "M", "L")
+        assert g["lane"]
+    order = [(-g["weight"], {"S": 0, "M": 1, "L": 2}[g["size"]]) for g in gaps]
+    assert order == sorted(order)
