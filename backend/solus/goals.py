@@ -111,7 +111,7 @@ class Goals:
                  quiet_start: int = 23, quiet_end: int = 7,
                  max_steps: int = DEFAULT_STEPS,
                  max_minutes: int = DEFAULT_MINUTES,
-                 heartbeat_on: bool = True, now=time.time):
+                 heartbeat_on: bool = True, now=time.time, tz: str = ""):
         self.store = store
         self.start_run = start_run
         self.cancel_run = cancel_run
@@ -122,6 +122,7 @@ class Goals:
         self.max_secs = max_minutes * 60.0
         self.heartbeat_on = heartbeat_on
         self._now = now
+        self.tz = tz
         for stmt in SCHEMA_SQL:
             self.store.db.execute(stmt)
         try:                     # existing databases gain the column
@@ -184,7 +185,8 @@ class Goals:
     # ---- heartbeat revisit ----
 
     def _quiet(self) -> bool:
-        h = time.localtime(self._now()).tm_hour
+        from . import quiet as _q
+        h = _q.hour_in(getattr(self, "tz", ""), self._now())
         start, end = self.quiet_start, self.quiet_end
         if start == end:
             return False
@@ -349,6 +351,7 @@ def register(app) -> Goals:
                   cfg.quiet_start, cfg.quiet_end,
                   getattr(cfg, "goal_max_steps", DEFAULT_STEPS),
                   getattr(cfg, "goal_max_minutes", DEFAULT_MINUTES),
-                  heartbeat_on=getattr(cfg, "heartbeat_minutes", 0) > 0)
+                  heartbeat_on=getattr(cfg, "heartbeat_minutes", 0) > 0,
+                  tz=getattr(cfg, "timezone", "") or "")
     app.goals = goals
     return goals

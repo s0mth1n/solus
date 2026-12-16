@@ -114,6 +114,24 @@ def morning_line(held: list) -> str:
     return "\n".join(lines)
 
 
+def hour_in(tz: str, ts: float | None = None) -> int:
+    """The hour of the day in his zone, from a zone name.
+
+    Three quiet-hour paths read time.localtime(now).tm_hour and so read the
+    BOX's hour: on a UTC box his 23:00-07:00 window became 05:30-13:30 his
+    time, which is silent through his working day and awake all night (main
+    12-16). They have no app to ask, so the zone name is the argument."""
+    from datetime import datetime
+    zone = None
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(str(tz)) if tz else None
+    except Exception:          # noqa: BLE001 - an unknown zone is the box's
+        zone = None
+    return int(datetime.fromtimestamp(
+        time.time() if ts is None else float(ts), zone).hour)
+
+
 def local_hour(app, now: float | None = None) -> int:
     """His local hour, through the app's own clock (tests move it)."""
     try:
