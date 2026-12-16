@@ -146,6 +146,20 @@ def _graph_err(r) -> str:
 DEAD_SIGNS = ("131026", "undeliverable", "not a whatsapp user",
               "no whatsapp account", "not a valid whatsapp number",
               "invalid whatsapp number")
+# A rate limit is the platform asking for time, and it is not the same as a
+# busy moment: coming back in thirty seconds spends the retry inside the
+# window that got us refused, which is what gets an account flagged (12-17).
+FLOOD_SIGNS = ("130429", "131056", "rate limit", "too many requests", "429")
+FLOOD_FLOOR = 60.0     # never come back sooner than this after a refusal
+FLOOD_CAP = 900.0      # and never park the retry past the stale deadline
+FLOOD_SLACK = 2.0      # land after the window, not on it
+
+
+def is_flood_error(error: str) -> bool:
+    low = str(error or "").lower()
+    return any(sign in low for sign in FLOOD_SIGNS)
+
+
 # Transient: the platform is busy, the pair is throttled, or the answer
 # never came. None of these says anything about the address.
 TRANSIENT_SIGNS = ("130429", "131048", "131056", "rate limit", "too many",
@@ -1137,8 +1151,15 @@ class WhatsApp:
             self._note_dead_target(error)
             await self._mark_dead(item, why=f"dead target: {error}"[:200])
             return
-        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
-                    OUTBOX_RETRY_MAX)
+        if is_flood_error(error):
+            # honour the refusal: a floor well above the generic backoff, and
+            # a cap so the retry still lands inside our own stale deadline
+            delay = min(max(FLOOD_FLOOR,
+                            OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1))),
+                        FLOOD_CAP) + FLOOD_SLACK
+        else:
+            delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
+                        OUTBOX_RETRY_MAX)
         item["next_at"] = time.time() + delay
         self._save_outbox()
         did = item.get("id")
