@@ -720,3 +720,34 @@ def test_every_row_in_the_gap_list_is_a_matrix_row():
     missing = sorted(listed - matrix, key=int)
     assert not missing, (
         f"gap list names rows the matrix does not score: {missing}")
+
+
+def test_every_matrix_row_has_nine_cells():
+    """A matrix row that gains or loses a cell changed shape silently.
+
+    Measured with the tool's own parser (A.cells), not a raw count of pipes: a
+    marker carrying two or three code= entries contains escaped separators, and
+    a raw split reads those as cell boundaries - which is how row 70 was called
+    malformed at 13 pipes when it had nine cells all along. Only the block under
+    the matrix heading is checked, so the peer and gap tables are left alone.
+    """
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "docs",
+                        "COMPARISON.md")
+    doc = open(path, encoding="utf-8").read()
+    block, inside = [], False
+    for line in doc.splitlines():
+        if line.startswith("## "):
+            inside = line.strip().lower() == "## matrix"
+            continue
+        if inside:
+            block.append(line)
+    assert block, "no matrix block found: the check is measuring nothing"
+    bad = []
+    for line in block:
+        m = re.match(r"^\| (\d+) \|", line)
+        if not m:
+            continue
+        n = len(A.cells(line))
+        if n != 9:
+            bad.append((m.group(1), n))
+    assert not bad, f"matrix rows that are not nine cells: {bad}"
