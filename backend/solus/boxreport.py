@@ -59,6 +59,16 @@ def collect(cfg_path: str) -> dict:
                     "it can reach anything this user can")
         return {"ok": False, "line": f"sandbox: NOT in force ({why}), {tail}"}
 
+    def _shell():
+        # which identity a shell command runs as, and whether that identity
+        # can read what holds the keys. A box where it runs as the key-holding
+        # user says so here rather than leaving him to find out.
+        ident = shellrun.shell_identity(cfg.data_dir, cfg_path)
+        line = f"shell: runs as {ident['effective']}"
+        if ident["runs_as_shell_user"]:
+            return {"ok": True, "line": line}
+        return {"ok": False, "line": line + "; " + ident["why"]}
+
     def _disk():
         m = diskguard.measure(cfg.data_dir)
         pct = int(getattr(cfg, "disk_warn_percent", 85))
@@ -93,6 +103,7 @@ def collect(cfg_path: str) -> dict:
 
     add("health", _safe(_health, "health"))
     add("sandbox", _safe(_sandbox, "sandbox"))
+    add("shell", _safe(_shell, "shell"))
     add("disk", _safe(_disk, "disk"))
     add("memory", _safe(_memory, "memory"))
     add("backup", _safe(_backup, "backup"))

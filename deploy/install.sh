@@ -38,6 +38,7 @@ UNIT_DIR="${ROOT}/etc/systemd/system"
 BIN_DIR="${ROOT}/usr/local/bin"
 LOGROTATE_DIR="${ROOT}/etc/logrotate.d"
 USER_NAME="${SOLUS_USER:-solus}"
+SHELL_USER="${SOLUS_SHELL_USER_NAME:-solus-shell}"   # runs shell commands
 # the branch deployed defaults to the one this script is running from, so
 # running it out of a checkout installs that checkout's branch, not main
 BRANCH="${SOLUS_BRANCH:-}"
@@ -258,6 +259,46 @@ run install -d $OWNER -m 0750 "$DATA"
 # shellcheck disable=SC2086
 run install -d $OWNER -m 0750 "$DATA/data"
 
+# ------------------------------------------- 3b. a separate shell identity
+# The service runs as $USER_NAME, and that user holds the keys: the env file,
+# the config, the store and the vault pages are all readable by it. A shell
+# command that runs as the same user can read every one of them. So it runs as
+# its own user, which is in no group that reaches any of it.
+step 3/9 "shell user ${SHELL_USER}"
+SHELL_WORK="${ROOT}/var/lib/solus-work"
+SHELL_OK=0
+if [ -n "$ROOT" ]; then
+  printf '  test root: no shell user\n'
+elif id -u "$SHELL_USER" >/dev/null 2>&1; then
+  printf '  %s exists\n' "$SHELL_USER"
+  SHELL_OK=1
+else
+  nologin=$(command -v nologin || echo /bin/false)
+  if getent group "$SHELL_USER" >/dev/null 2>&1 \
+      || groupadd --system "$SHELL_USER" 2>/dev/null; then
+    if useradd --system --no-create-home --home-dir "$SHELL_WORK" \
+        --shell "$nologin" --gid "$SHELL_USER" "$SHELL_USER" 2>/dev/null; then
+      printf '  created %s (a system user with no login and no home)\n' \
+        "$SHELL_USER"
+      SHELL_OK=1
+    else
+      printf '  could not create %s: shell commands will run as %s\n' \
+        "$SHELL_USER" "$USER_NAME"
+    fi
+  else
+    printf '  could not create the group %s: shell commands will run as %s\n' \
+      "$SHELL_USER" "$USER_NAME"
+  fi
+fi
+if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
+  # the folder a command may write in: his user owns it, the shell user's
+  # group writes it (setgid so new files keep the group), and neither group
+  # is the one that reads the config
+  install -d -m 2770 -o "$USER_NAME" -g "$SHELL_USER" "$SHELL_WORK"
+  usermod -aG "$SHELL_USER" "$USER_NAME" 2>/dev/null \
+    && printf '  %s may write %s too\n' "$USER_NAME" "$SHELL_WORK"
+fi
+
 # --------------------------------------------------------------- 4. the code
 step 4/9 "code in $PREFIX"
 if [ "$DRY" != "1" ]; then
@@ -438,6 +479,14 @@ PY
   if "$PREFIX/venv/bin/python" -c 'from solus import shellrun; raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>/dev/null; then
     set_kv SOLUS_REQUIRE_SANDBOX 1
   fi
+  if [ "$SHELL_OK" = "1" ]; then
+    set_kv SOLUS_SHELL_USER "$SHELL_USER"
+    # his folder is where a command may write; only set it when the config
+    # does not name one already
+    if ! grep -q '^ *workspace_root:' "$ETC/config.yaml" 2>/dev/null; then
+      set_kv SOLUS_WORKSPACE_ROOT "$SHELL_WORK"
+    fi
+  fi
   if ! grep -q '^SOLUS_TG_TOKEN=.\+' "$envfile"; then
     printf '  no bot token yet: SOLUS_TG_TOKEN is empty, so the preflight will stop here.\n'
     printf '  Create a bot with @BotFather, then run:\n'
@@ -445,6 +494,44 @@ PY
   fi
   if ! grep -q '^SOLUS_TG_ALLOWED_USERS=.\+' "$envfile"; then
     printf '  no allowlist yet: SOLUS_TG_ALLOWED_USERS is empty (unknown senders are ignored).\n'
+  fi
+fi
+
+# ------------------------------------- 7a. prove the separation is real
+# Done here, as root, once: a claim that a user cannot read the keys is worth
+# exactly as much as the check behind it.
+if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ] && command -v runuser >/dev/null 2>&1; then
+  step 7/9 "the shell user cannot read what holds the keys"
+  leak=""
+  for p in "$envfile" "$ETC/config.yaml"; do
+    [ -e "$p" ] || continue
+    if runuser -u "$SHELL_USER" -- cat "$p" >/dev/null 2>&1; then
+      leak="$p"
+      break
+    fi
+  done
+  if [ -z "$leak" ] && runuser -u "$SHELL_USER" -- ls "$DATADIR" \
+      >/dev/null 2>&1; then
+    leak="$DATADIR"
+  fi
+  if [ -n "$leak" ]; then
+    printf '  FAIL: %s can read %s, so the separation is not real.\n' \
+      "$SHELL_USER" "$leak"
+    printf '  shell commands will run as %s, the user that holds the keys.\n' \
+      "$USER_NAME"
+    SHELL_OK=0
+    sed -i '/^SOLUS_SHELL_USER=/d' "$envfile"
+  else
+    printf '  %s cannot read the env file, the config or the data dir\n' \
+      "$SHELL_USER"
+    if runuser -u "$SHELL_USER" -- sh -c "printf ok > '$SHELL_WORK/.probe'" \
+        2>/dev/null && [ "$(cat "$SHELL_WORK/.probe" 2>/dev/null)" = "ok" ]; then
+      printf '  and it can write in its own folder %s\n' "$SHELL_WORK"
+      rm -f "$SHELL_WORK/.probe"
+    else
+      printf '  but it cannot write %s: a command that needs to write will fail\n' \
+        "$SHELL_WORK"
+    fi
   fi
 fi
 

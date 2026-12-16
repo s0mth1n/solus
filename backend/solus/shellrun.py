@@ -127,6 +127,91 @@ WORKSPACE_MOUNT = "/workspace"
 WORKSPACE_DEFAULT = "/storage/emulated/0/Solus"
 
 
+def _this_user() -> str:
+    import pwd
+    try:
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except (KeyError, OSError):
+        return f"uid {os.geteuid()}"
+
+
+def shell_user() -> str:
+    """The user shell commands run as, when this box sets one.
+
+    The service runs as the user that holds the keys: the env file with the
+    provider keys, the config, the store and the vault pages are all readable
+    by it. A command that runs as that same user can read every one of them,
+    so on a box without a proven sandbox the shell runs as a separate user
+    that holds none of it. The installer writes SOLUS_SHELL_USER; nothing here
+    invents a user that is not on the box.
+    """
+    return (os.environ.get("SOLUS_SHELL_USER") or "").strip()
+
+
+def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
+    """Who a shell command runs as, and whether that identity reaches the
+    things it must not: the config, the env file and the data dir.
+
+    Unset is an answer, not a gap: it means the shell runs as this process,
+    which is the user holding the keys, and the caller must say so plainly
+    rather than imply an isolation that is not there.
+    """
+    import grp
+    import pwd
+    name = shell_user()
+    out = {"user": name, "uid": None, "gid": None, "set": bool(name),
+           "can_drop": False, "reaches_secrets": True, "why": "",
+           "effective": _this_user(), "runs_as_shell_user": False}
+    if not name:
+        out["why"] = ("no separate shell user is set, so a command runs as "
+                      "the user that holds the keys and can read the store")
+        return out
+    try:
+        pw = pwd.getpwnam(name)
+    except KeyError:
+        out["why"] = f"the shell user {name} is not on this box"
+        return out
+    out["uid"], out["gid"] = pw.pw_uid, pw.pw_gid
+    out["can_drop"] = (os.geteuid() == 0
+                       and shutil.which("setpriv") is not None
+                       and pw.pw_uid != os.geteuid())
+    out["effective"] = name if out["can_drop"] else _this_user()
+    # what that uid can actually read, checked the way the kernel would
+    groups = {pw.pw_gid}
+    try:
+        groups |= {g.gr_gid for g in grp.getgrall() if name in g.gr_mem}
+    except OSError:
+        pass
+    reaches = []
+    for path in (cfg_path, data_dir):
+        if not path or not os.path.exists(path):
+            continue
+        st = os.stat(path)
+        if pw.pw_uid == 0:
+            reaches.append(path)
+        elif st.st_uid == pw.pw_uid:
+            reaches.append(path)
+        elif st.st_gid in groups and (st.st_mode & 0o040):
+            reaches.append(path)
+        elif (st.st_mode & 0o004):
+            reaches.append(path)
+        if st.st_uid == pw.pw_uid or st.st_gid in groups:
+            # and the folder above it decides whether it is reachable at all
+            pass
+    out["reaches_secrets"] = bool(reaches)
+    out["runs_as_shell_user"] = out["can_drop"] and not reaches
+    if reaches:
+        out["why"] = (f"{name} can still read "
+                      + ", ".join(reaches) + " - the isolation is not real")
+    elif not out["can_drop"]:
+        out["why"] = (f"{name} cannot read them, but this process cannot "
+                      "drop to it (not root, or setpriv is missing)")
+    else:
+        out["why"] = (f"a shell command runs as {name}, which cannot read the "
+                      "config, the env file or the data dir")
+    return out
+
+
 def workspace_root() -> str:
     """Where his folder is. A setting, defaulted to the folder main named."""
     p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or WORKSPACE_DEFAULT).strip()
@@ -783,6 +868,17 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         kw = {"cwd": cwd}
         if sandbox:
             note = " (no sandbox: " + sandbox_reason() + ")"
+        # no proven sandbox: do not run the command as the user that holds the
+        # keys. setpriv drops to the shell user before the shell starts, so
+        # nothing of the app's identity is left to inherit.
+        ident = shell_identity()
+        if ident["can_drop"]:
+            argv = ["setpriv", f"--reuid={ident['uid']}",
+                    f"--regid={ident['gid']}", "--clear-groups",
+                    "--"] + argv
+            note += f" (runs as {ident['user']})"
+        elif ident["set"]:
+            note += " (NOT " + str(ident["why"]) + ")"
     if moved:
         note += " (absolute paths land in your scratch instead: " \
             + "; ".join(f"{a} is {b}" for a, b in moved[:3]) \
