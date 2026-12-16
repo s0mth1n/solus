@@ -10171,7 +10171,7 @@ class Solus:
             return line
         new_key = _subj_key(subject)
         cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
-                   or _MOVE_DAY.search(q))
+                   or _MOVE_DAY.search(q) or _CORR_TAIL.search(q))
         rows = self.store.db.execute(
             "SELECT id, text FROM memory WHERE superseded_by IS NULL"
             " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
@@ -10184,8 +10184,15 @@ class Solus:
                 # "the board meeting". A shortened subject retires it
                 # only when he said so ("move", "instead of", "actually").
                 same = old_key == new_key
+                _new_w = set(new_key.split())
+                _old_w = set(old_key.split())
+                # a cue replaces a row whether the new subject is the
+                # shorter one ("move the board meeting") or the fuller
+                # one ("dinner with sam and priya ..., not friday"):
+                # both are him correcting the row he had, and only a cue
+                # opens it (main 12-16)
                 short = bool(cue) and old_key != new_key and \
-                    set(new_key.split()) < set(old_key.split())
+                    (_new_w < _old_w or _old_w < _new_w)
             else:
                 words = set(re.findall(r"[a-z0-9]+", low))
                 same = bool(new_key) and all(
@@ -28096,6 +28103,14 @@ _RULE_CUE = re.compile(
 _NOTE_CUE = re.compile(
     r"(?i)\b(?:note that|note down|make a note(?: that)?|jot down|"
     r"write down|remember that)\b")
+# A NEGATION AT THE END IS A CUE TOO (gap D2): "dinner with sam and
+# priya is on saturday, not friday" says the same thing as "actually"
+# at the front, and the cue list only knew about the front. Without it
+# the friday row stayed live beside the saturday one.
+_CORR_TAIL = re.compile(
+    r"(?i)\bnot\s+(?:on\s+|the\s+)?(?:monday|tuesday|wednesday|"
+    r"thursday|friday|saturday|sunday)\b[\s.!]*$")
+
 _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"
