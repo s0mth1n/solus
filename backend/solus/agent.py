@@ -722,6 +722,27 @@ class Solus:
         self._boot_retry = 1.0
         self._stale_tries: dict = {}
 
+    def _note_channel(self, channel) -> None:
+        """Which door he came through last (12-16). One conversation with one
+        memory, two transports: a worker result, a reminder or an approval
+        card goes to the door he is on now, not to the one the ask used."""
+        ch = channel if channel in ("telegram", "whatsapp") else "telegram"
+        self._channel = ch
+        try:
+            self.store.kv_set("last_channel", ch)
+        except Exception:          # noqa: BLE001 - routing never blocks a turn
+            pass
+
+    def _channel_now(self) -> str:
+        ch = getattr(self, "_channel", "")
+        if ch in ("telegram", "whatsapp"):
+            return ch
+        try:
+            ch = str(self.store.kv_get("last_channel", "") or "")
+        except Exception:          # noqa: BLE001
+            ch = ""
+        return ch if ch in ("telegram", "whatsapp") else "telegram"
+
     def _spawn(self, coro) -> asyncio.Task:
         """Fire-and-forget WITH a strong reference. The loop holds tasks
         only weakly, so an unreferenced create_task can be garbage
@@ -1188,7 +1209,8 @@ class Solus:
                 self.tg = _wa.ChannelTG(
                     self.tg, self.wa,
                     default=("telegram" if cfg.telegram_enabled
-                             else "whatsapp"))
+                             else "whatsapp"),
+                    default_of=self._channel_now)
         self.appapi = None
         if cfg.app_api and not getattr(self, "_worker_child", False):
             self.app_approval = self._app_approval
@@ -9425,8 +9447,12 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        # the door he just came through: every interface lands here, so this
+        # is the one place that knows it
+        self._note_channel(item.get("source") or "telegram")
         self.trace("inbound", text=t[:60], cb=bool(item.get("callback_id")),
-                   mid=item.get("message_id"))
+                   mid=item.get("message_id"),
+                   channel=self._channel_now())
         try:
             # the boundary for "what was I handed since I last spoke" is the
             # last user row at the moment the turn opened: the ask this turn

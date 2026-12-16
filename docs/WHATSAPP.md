@@ -79,6 +79,34 @@ never the text - the same shape as Telegram's stranger line.
   and anything beyond is paid. That is his call, not the code's; the channel
   is zero-cost only inside the free tier.
 
+## One conversation, two doors
+
+Both channels are one conversation with one memory: every message, whichever
+door it came in through, is stored under the same chat session and answered by
+the same front door. The channel a reply leaves on is decided at send time:
+
+- a turn is answered on the door it came in through;
+- a worker result, a reminder or an approval card raised while a turn runs
+  goes to the door he used most recently (`last_channel` in the store, set by
+  the front door itself), not to the door the ask used;
+- a result is delivered once - the task row marks it delivered, so a second
+  door never gets a copy;
+- an approval card raised on one door is answered on the other: a WhatsApp
+  button tap takes the same callback path a Telegram tap takes, and the
+  approval latches on first answer. A repeated tap cannot grant twice; on
+  WhatsApp it is silent, because there is no toast and the card already reads
+  Approved;
+- the ack/result/edit rules are the same: both transports run every string
+  through `outgoing_text` and the redaction pass. WhatsApp cannot rewrite a
+  message, so an edit (a milestone line closing, a card resolving) is sent as
+  its own message, once, and only when the words actually changed.
+- with WhatsApp off - the default - none of this is installed and Telegram is
+  exactly as it was.
+
+Ids do not collide: a WhatsApp message id lives above 2,000,000,000, so it can
+never look like the Telegram message with the same number, and redelivery is
+deduped on Meta's `wamid` instead of Telegram's id table.
+
 ## How it runs
 
 ```
