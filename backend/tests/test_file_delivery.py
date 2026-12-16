@@ -115,6 +115,9 @@ def test_the_delivered_document_is_named_for_him(tmp_path):
     """End to end through _deliver: the caption he sees is the readable
     name, not the worker's scratch name."""
     app, srv = make_app(tmp_path, [])
+    # quiet hours off: this asserts what arrives, and a run inside his quiet
+    # window (23 to 7) holds a non-urgent task report instead of sending it.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
     tid = app.store.task_create("Bose vs Sony", "compare them, send a pdf")
     d = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
     os.makedirs(d, exist_ok=True)
