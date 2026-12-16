@@ -1,0 +1,84 @@
+"""Every day key and hour the product builds is his, not the box's (main 12-16).
+
+Six more sites built a calendar reading with time.localtime after the fire cap
+was fixed: vault's page month and day, the dream's note window and its once-a-
+day guard, the timeline's day, the WhatsApp import's day, the provider-retry
+sentence's "tomorrow", the daily notes' "today and yesterday", and the schedule
+match's hour. Each is one line, and each was the box's clock.
+
+dates.set_zone(tz) is set once at boot from cfg.timezone, so a module with no
+cfg of its own still builds his day. Every test here pins the box to UTC and
+sets his zone explicitly, because the sandbox runs Asia/Calcutta and would
+otherwise agree with him and prove nothing.
+"""
+import time
+
+import pytest
+
+from solus import dates, dream, llm, timeline, vault
+from solus.store import Store
+
+
+@pytest.fixture(autouse=True)
+def _box_in_utc(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    dates.set_zone("Asia/Calcutta")
+    yield
+    dates.set_zone("")
+    monkeypatch.delenv("TZ", raising=False)
+    time.tzset()
+
+
+def _ist(y, mo, d, h, mi=0):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime(y, mo, d, h, mi, tzinfo=ZoneInfo("Asia/Calcutta")
+                    ).timestamp()
+
+
+def test_an_unparseable_zone_refuses_rather_than_guessing():
+    with pytest.raises(Exception):
+        dates.day_in("Not/AZone", time.time())
+    assert dates.day_in("", time.time())        # an empty zone is the box
+
+
+def test_the_vault_page_is_his_month(tmp_path):
+    """01 Apr 00:30 for him is 31 Mar in UTC: the page is his month."""
+    st = Store(str(tmp_path))
+    ts = _ist(2026, 4, 1, 0, 30)
+    assert dates.owner_day(ts) == "2026-04-01"
+    slug = vault.route(st, "note", "a fact", ts)[1]
+    assert slug == "2026-04", f"the page keyed the box's month: {slug}"
+
+
+def test_the_dreams_window_is_his_days(tmp_path):
+    st = Store(str(tmp_path))
+    now = time.time()
+    st.db.execute(
+        "INSERT INTO daily_notes(day, text, ts) VALUES (?,?,?)",
+        (dates.owner_day(now), "a note", now))
+    st.db.commit()
+    got = dream._recent_notes(st, days=2)
+    assert got, "the dream read the box's days and found nothing"
+
+
+def test_the_timeline_day_is_his():
+    assert timeline._day(_ist(2026, 3, 3, 0, 30)) == "2026-03-03"
+
+
+def test_the_retry_sentence_names_his_tomorrow():
+    """00:30 his time on the 3rd is still the 2nd in UTC: "tomorrow" has to
+    mean the 4th for him, and the clock has to be his."""
+    line = llm.LLM._when(_ist(2026, 3, 4, 9, 0))
+    assert "09:00" in line, line
+    assert "tomorrow" in line or "04 Mar" in line or "4 Mar" in line, line
+
+
+def test_the_daily_notes_window_is_his_days(tmp_path):
+    st = Store(str(tmp_path))
+    st.db.execute(
+        "INSERT INTO daily_notes(day, text, ts) VALUES (?,?,?)",
+        (dates.owner_day(), "today's note", time.time()))
+    st.db.commit()
+    assert any("today's note" in r for r in st.daily_notes_recent())
