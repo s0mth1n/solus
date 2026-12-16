@@ -282,9 +282,17 @@ def test_a_real_credential_is_still_refused_and_the_refusal_is_spoken(tmp_path):
         await asyncio.sleep(0.9)
     run(go())
     assert not app.store.db.execute("SELECT text FROM memory").fetchall()
-    said = " ".join(str(m.get("content")) for r in srv.requests
-                    for m in (r.get("messages") or []))
-    assert "not stored" in said and "Say so plainly" in said
+    # WHAT HE IS TOLD, NOT WHAT THE MODEL WAS TOLD (12-16). The product answers
+    # a secret-looking statement itself: agent.py sets _day_decline, sends it,
+    # and returns before any model call, so srv.requests is empty because the
+    # model was correctly never asked. This used to assert a model-facing tool
+    # result ("not stored", "Say so plainly"), which is a route and not the
+    # promise. The promise is that the refusal is never silent: he is told
+    # plainly, and nothing is stored - which the line above already checks.
+    # Only the part that would be missing if the refusal went silent is
+    # asserted, not the whole sentence, so a wording change does not red this.
+    told = " ".join(str(t) for k, t in app.tg.sent if k == "text").lower()
+    assert "won't store" in told, told
     srv.stop()
 
 
