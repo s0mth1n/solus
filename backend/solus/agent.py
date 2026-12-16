@@ -10091,7 +10091,11 @@ class Solus:
             return None         # a recurring ask, not a fact about a date
         m = _MOVE_DAY.search(q) or _DAY_STATEMENT.search(q)
         if not m:
-            return None
+            # A TIME WITH NO WEEKDAY IS STILL A FACT HE STATED (gap
+            # D1): "the flight from pune is at 6pm" used to reach the
+            # model and store nothing, so the row he trusts never
+            # carried the time.
+            return self._time_fact(q, msg_id)
         subject = re.sub(r"(?i)\s+(?:is|was|are|will be|scheduled|set|"
                          r"moved|pushed|now)$", "",
                          " ".join(m.group(1).split())).strip(" .,'")
@@ -10211,6 +10215,63 @@ class Solus:
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         self.trace("day_fact", text=line[:60])
+        return line
+
+    def _time_fact(self, text: str, msg_id=None):
+        """A stated time on its own: "<subject> is at <time>". The same
+        guard as the day composer - an ask or an instruction naming a time
+        is not a fact - and the same store, so a restated time is a
+        correction rather than a second row (gap D1)."""
+        q = (text or "").strip()
+        if self._day_fact_refuse(q):
+            self.trace("time_fact_refused", why="ask_or_instruction",
+                       text=q[:60])
+            return None
+        if re.search(r"(?i)\bevery\b|\beach\b", q):
+            return None         # a recurring ask, not a fact
+        if re.search(r"(?i)\bremind\b", q):
+            return None         # the reminder is a schedule, not a fact
+        if _DAY_ANY.search(q):
+            return None         # the day composer owns this one
+        m = _TIME_ONLY.match(q)
+        if not m:
+            return None
+        subject = " ".join(m.group(1).split()).strip(" .,'")
+        if not subject or subject.split()[0].lower() in (
+                "he", "she", "i", "they", "we", "you", "it", "there"):
+            return None
+        if self._subject_refuses(subject):
+            self.trace("time_fact_refused", why="subject",
+                       text=subject[:60])
+            return None
+        _ct = re.sub(r"(?i)\s*(a|p)\.m\.", r"\1m", m.group(2))
+        _ct = re.sub(r"\s+", "", _ct).lower()
+        _qdet = re.sub(
+            r"(?i)^(?:(?:no|nah|nope|actually|wait|sorry|ok|okay|so|and|"
+            r"but|also|then|now|just)[\s,]+)+", "", q).strip()
+        _dm = re.match(r"(?i)^(the|this|that|my|his|her|their|our|your)\s+",
+                       _qdet)
+        if _dm and not re.match(
+                r"(?i)^(?:my|his|her|their|our|your|the|this|that|a|an)\b",
+                subject):
+            subject = _dm.group(1).lower() + " " + subject
+        _first = (subject.split() or [""])[0].lower()
+        _has_det = bool(re.match(
+            r"(?i)^(?:the|a|an|my|his|her|their|our|your)\b", subject)) \
+            or _first.endswith("'s") or _first.endswith("s'")
+        _art = "" if _has_det else "the "
+        _toks = [w for w in subject.split()
+                 if w.lower() not in ("the", "a", "an", "my", "his", "her",
+                                      "their", "our", "your", "its")]
+        _prep = re.search(r"(?i)\b(?:of|to|for|about|with|from|in|at)\b",
+                          subject)
+        _head = (_toks[0] if (_prep and _toks) else
+                 (subject.split() or [""])[-1]).lower()
+        _plural = _head.endswith("s") and not _head.endswith("ss")
+        line = (f"{_art}{subject} {'are' if _plural else 'is'} at {_ct}")
+        self.store.remember("fact", line, source="chat", log_action=True,
+                            source_message_id=msg_id)
+        self.trace("time_fact", text=line[:60])
         return line
 
     def _find_local_file(self, name: str) -> str:
@@ -27451,6 +27512,13 @@ _DAY_STATEMENT = re.compile(
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+_TIME_ONLY = re.compile(
+    r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+|your\s+)?"
+    r"([a-z0-9][\w' -]{2,40}?)\s+"
+    r"(?:is|are|was|starts|begins|happens)?\s*"
+    r"(?:at|by|around|about)\s+"
+    r"(\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.))"
+    r"\s*[.!]?$")
 _ROW_SUBJ = re.compile(
     r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|a\s+|an\s+)?"
     r"(.+?)\s+(?:is|are|was|were)\s+(?:on|set for|scheduled for)\s+")
@@ -27492,7 +27560,8 @@ def _pure_day_statement(text: str) -> bool:
     t = (text or "").strip()
     if not t or "?" in t or len(t.split()) > 12:
         return False
-    return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t))
+    return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t)
+                or _TIME_ONLY.match(t))
 
 
 _INSTRUCTION_START = re.compile(
