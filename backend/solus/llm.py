@@ -1674,8 +1674,6 @@ class LLM:
         self.__dict__.setdefault("_bg_down_until", {})[p.name] = \
             time.time() + min(120 * n, 900)
 
-    def _others_can_serve(self, p: Provider) -> bool:
-        """Whether another configured entry could take this turn right now."""
     def _spend_vision(self, needs_vision: bool) -> None:
         """One provider call against the photo budget, or the end of it.
 
