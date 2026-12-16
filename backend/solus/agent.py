@@ -332,6 +332,14 @@ class ApprovalSuperseded(Exception):
     turn re-issues the request."""
 
 
+# a typed answer to a card: the word, and which card when he names one
+_CARD_YES = frozenset({"yes", "yeah", "yep", "ok", "okay", "sure", "go ahead",
+                       "do it", "haan", "ha", "proceed", "approve"})
+_CARD_ANSWER = re.compile(
+    r"(?i)^(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|ha|proceed|approve|"
+    r"no|nope|don'?t|do not|stop|nahi|na|deny)(?:\s+(\d{1,2}))?\s*[.!]*$")
+
+
 class ApprovalTooLong(Exception):
     """The command is too long to show in one approval message."""
 
@@ -923,7 +931,8 @@ class Solus:
                          name="loop-watchdog").start()
         loops = [self._alive_loop(), self._poll_loop(),
                  self._delivery_loop(), self._schedule_loop(),
-                 self._watch_loop(), self._jobs_loop(),
+                 self._approval_loop(), self._watch_loop(),
+                 self._jobs_loop(),
                  self._loop_heartbeat_loop(), self._turn_reaper_loop(),
                  self._silence_loop()]
         if self.cfg.heartbeat_minutes > 0:
@@ -3635,10 +3644,6 @@ class Solus:
                     await self._flush_held()
                 except Exception as e:      # noqa: BLE001
                     self.trace("quiet_flush_failed", err=str(e)[:120])
-                try:
-                    await self._expire_cards()
-                except Exception as e:      # noqa: BLE001
-                    self.trace("approval_expire_failed", err=str(e)[:120])
                 try:
                     if self._brief_due():
                         await self._send_brief()
@@ -9742,6 +9747,9 @@ class Solus:
                 and await self._plain_command(text, item):
             self._mark(item, "plain_command")
             return
+        if not item.get("edited") and text \
+                and await self._typed_approval(text, item):
+            return
         if not item.get("edited") and text:
             group = reacts.classify(text)
             if group is not None and reacts.is_thanks_only(text):
@@ -11884,6 +11892,90 @@ class Solus:
                                         label="Request",
                                         park_front=park_front)
 
+    async def _typed_approval(self, text: str, item: dict) -> bool:
+        """Answer a card by typing, not only by tapping.
+
+        "yes", "go ahead", "no", "don't" in the thread a card was raised in
+        answers that card, once, through the same record a tap makes. With no
+        card open it says so instead of guessing; with two open it asks which
+        one rather than picking.
+        """
+        m = _CARD_ANSWER.match(" ".join((text or "").split()))
+        if not m:
+            return False
+        verdict = m.group(1).lower() in _CARD_YES
+        which = m.group(2)
+        mid = item.get("message_id")
+        live = [(tid, p) for tid, p in self.pending_approvals.items()
+                if not p.get("answered") and not p.get("granted")
+                and not self._approval_expired(p)]
+        if not live:
+            await self._say("There is no card waiting on an answer right now.",
+                            reply_to=mid)
+            return True
+        if which:
+            idx = int(which) - 1
+            if not (0 <= idx < len(live)):
+                await self._say(f"There are only {len(live)} card"
+                                f"{'' if len(live) == 1 else 's'} open.",
+                                reply_to=mid)
+                return True
+            tid, _ = live[idx]
+        elif len(live) > 1:
+            lines = [f"{i}) {str(p.get('summary') or 'card')[:60]}"
+                     for i, (_, p) in enumerate(live, 1)]
+            await self._say("Which one? " + "; ".join(lines)
+                            + ". Say 'yes 1' or 'no 2'.", reply_to=mid)
+            return True
+        else:
+            tid, _ = live[0]
+        await self._resolve_card(tid, verdict, mid, via="typed")
+        return True
+
+    async def _resolve_card(self, tid, granted: bool, mid,
+                            via: str = "tap") -> bool:
+        """One answer, once, recorded the same way whatever the channel."""
+        pend = self.pending_approvals.get(tid)
+        if not pend:
+            return False
+        if pend.get("answered"):
+            await self._say("That card is already answered.", reply_to=mid)
+            return True
+        pend["answered"] = True
+        pend["granted"] = bool(granted)
+        try:
+            ev = pend.get("event")
+            if ev is not None and not ev.is_set():
+                ev.set()
+        except Exception:
+            pass
+        try:
+            self.store.approval_answer(pend.get("card", {}).get("id", ""),
+                                       bool(granted), choice=via)
+        except Exception:
+            pass
+        line = ("Approved by your reply. Running it." if granted
+                else "Denied by your reply. Nothing runs.")
+        if pend.get("mid"):
+            try:
+                await self.tg.edit_message(pend["mid"], line)
+            except Exception:
+                pass
+        await self._say(line, reply_to=mid)
+        self.trace("approval_answered", card=tid, via=via, granted=granted)
+        return True
+
+    def _task_label(self, task_id) -> str:
+        """The worker's own task title, so its card names the work rather
+        than a generic action. A worker cannot hand over a sentence it never
+        wrote, so this is what the card can honestly say."""
+        try:
+            row = self.store.task_get(task_id)
+            title = str((row or {}).get("title") or "").strip()
+            return title[:80] or "a background task"
+        except Exception:
+            return "a background task"
+
     def _approval_expired(self, pend: dict) -> str:
         """The line a card shows when its window has closed, else ""."""
         try:
@@ -11909,6 +12001,20 @@ class Solus:
                                       "expired")
         except Exception:
             pass
+
+    async def _approval_loop(self) -> None:
+        """Card expiry on its own clock.
+
+        It used to ride the watch loop, so pausing watches left a card
+        tappable for as long as the pause lasted. Expiry is a property of the
+        card, not of another feature being on.
+        """
+        while not getattr(self, "_stopping", False):
+            try:
+                await self._expire_cards()
+            except Exception as e:          # noqa: BLE001
+                self.trace("approval_expire_failed", err=str(e)[:120])
+            await asyncio.sleep(20)
 
     async def _expire_cards(self) -> int:
         """Close the cards whose window has passed, once each."""
@@ -19536,7 +19642,8 @@ class Solus:
                             "Retry with shorter arguments.")
                 try:
                     granted = await self._ask_approval(
-                        task_id, card, "", limit=1500)
+                        task_id, card, "", limit=1500,
+                        label=self._task_label(task_id), kind="command")
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike, the call is not made
                     return ("error: the approval card is too long for one "
@@ -19716,7 +19823,8 @@ class Solus:
                     granted = await self._ask_approval(
                         task_id, cmd,
                         "" if (prot or always_ask(cmd)) else key,
-                        tier=tier)
+                        tier=tier, label=self._task_label(task_id),
+                        kind="command")
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike toward the
                     # three-denials stop
