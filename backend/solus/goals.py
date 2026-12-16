@@ -20,6 +20,8 @@ import math
 import re
 import time
 
+from . import migrations as _migrations
+
 SCHEMA_SQL = [
     """CREATE TABLE IF NOT EXISTS goals (
          id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -32,8 +34,8 @@ SCHEMA_SQL = [
          task_id INTEGER,
          run_started REAL,
          note TEXT,
-         full_tools INTEGER NOT NULL DEFAULT 0)""",
-    "CREATE INDEX IF NOT EXISTS idx_goals_status ON goals(status)",
+         full_tools INTEGER NOT NULL DEFAULT 0);""",
+    "CREATE INDEX IF NOT EXISTS idx_goals_status ON goals(status);",
 ]
 
 DEFAULT_STEPS = 40           # worker steps, total across all passes
@@ -125,12 +127,20 @@ class Goals:
         self.tz = tz
         for stmt in SCHEMA_SQL:
             self.store.db.execute(stmt)
-        try:                     # existing databases gain the column
-            self.store.db.execute(
-                "ALTER TABLE goals ADD COLUMN full_tools"
-                " INTEGER NOT NULL DEFAULT 0")
-        except Exception:
-            pass
+        # THE COLUMN ARRIVES THE IDEMPOTENT WAY (12-17). SCHEMA_SQL above
+        # already declares full_tools, so the blind ALTER that used to sit
+        # here threw "duplicate column name: full_tools" on every boot, a
+        # fresh store included, and its `except Exception: pass` dropped it.
+        # The store counts a failed write before re-raising, so every clean
+        # boot traced store_write_failed n=1 and then store_write_recovered,
+        # and because the trace prints only at n==1 and n==3 a genuine first
+        # failure in that same window was numbered 2 and never printed.
+        # add_missing_columns asks PRAGMA table_info what the table actually
+        # has: a store from before the column still gains it, a store that
+        # has it is left alone, and a real failure is counted and raised
+        # instead of swallowed.
+        _migrations.add_missing_columns(self.store.db,
+                                        "\n".join(SCHEMA_SQL))
         self.store.db.commit()
 
     # ---- owner-facing operations ----
