@@ -82,17 +82,54 @@ def test_an_unknown_window_backs_off_short_and_owns_itself(tmp_path):
     assert "until about" in reason, reason
 
 
-def test_a_spent_daily_cap_names_the_day_not_just_a_clock(tmp_path):
+def _pin_clock(monkeypatch, hour, minute=0):
+    """Pin llm's clock and his zone, so the sentence is judged at a known
+    hour rather than at whatever hour the suite runs.
+
+    THE UNPINNED VERSION WAS RED ONLY BETWEEN 05:00 AND 05:30 IST (12-17):
+    the daily cap resets at UTC midnight, which is 05:30 in his zone, so for
+    those thirty minutes the reset is TODAY and "about 05:30" is the honest
+    sentence with no day in it. The test demanded a day word anyway. Both
+    sides are pinned here so neither can drift with the clock again."""
+    from datetime import datetime, timedelta, timezone
+    from solus import dates, llm as llm_mod
+    IST = timezone(timedelta(hours=5, minutes=30))
+    pinned = datetime(2026, 12, 17, hour, minute, tzinfo=IST).timestamp()
+    monkeypatch.setattr(llm_mod.time, "time", lambda: pinned)
+    dates.set_zone("Asia/Calcutta")
+    return pinned
+
+
+def test_a_spent_daily_cap_names_the_day_not_just_a_clock(tmp_path,
+                                                          monkeypatch):
     """A daily window can be a day out: "until about 18:30" would read as
-    tonight when it means tomorrow."""
+    tonight when it means tomorrow. At noon his time the UTC-midnight reset
+    is tomorrow, so the day has to be named."""
+    _pin_clock(monkeypatch, 12)
     llm, p = _llm(tmp_path, rpd=5)
     llm._win_day["p1"] = [(time.time(), 1)] * 5
     _n_429s(llm, p, 60)
     reason = llm._setaside_reason["p1"]
     assert "daily" in reason, reason
-    assert ("tomorrow" in reason or " on " in reason), (
+    # at noon his time the reset is exactly tomorrow, so the sentence says so
+    assert "tomorrow" in reason, (
         "the day is missing from a wait that crosses midnight: " + reason)
     assert _wait(llm) > 60, "a daily cap is not a minute"
+
+
+def test_a_daily_cap_that_resets_within_the_hour_names_no_day(tmp_path,
+                                                              monkeypatch):
+    """The other half, and the half that was missing: just before 05:30 his
+    time the reset is today, minutes away, and naming a day there would be
+    the same defect from the other side."""
+    _pin_clock(monkeypatch, 5, 6)
+    llm, p = _llm(tmp_path, rpd=5)
+    llm._win_day["p1"] = [(time.time(), 1)] * 5
+    _n_429s(llm, p, 60)
+    reason = llm._setaside_reason["p1"]
+    # and nothing more: the sentence ends at the clock, with no day word
+    assert reason.endswith("out until about 05:30"), reason
+    assert "tomorrow" not in reason and " on " not in reason, reason
 
 
 def test_the_line_he_reads_names_the_clock_time(tmp_path):
