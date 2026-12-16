@@ -68,3 +68,19 @@ def test_a_tapped_button_comes_back_as_the_decision(tmp_path):
     assert len(items) == 1, items
     assert items[0]["callback_id"] == "yes", items[0]
     assert items[0]["data"] == "yes", items[0]
+
+
+def test_a_card_too_long_to_be_buttons_still_reaches_him_as_text(tmp_path):
+    """The docstring says a card is never silently dropped. Pin it: a title
+    over the limit must arrive as text naming the labels, and this reds if
+    the fallback returns None instead."""
+    ch, sent = _ch(tmp_path, {"messages": [{"id": "wamid.X"}]})
+    long_label = "Yes, run the migration on the production database now"
+    assert len(long_label) > W.BUTTON_TITLE
+    assert asyncio.run(ch.send("run the migration?",
+                               buttons=[(long_label, "yes")])) is not None
+    assert sent, "nothing was sent at all"
+    assert sent[0].get("type") != "interactive", sent[0]
+    body = sent[0]["text"]["body"]
+    assert long_label in body, body
+    assert "run the migration?" in body, body
