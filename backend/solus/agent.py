@@ -4901,6 +4901,23 @@ class Solus:
             # internal filter and the stub check all happen here once
             res = dict(res)
             res["files"] = self._assemble_deliverables(tid, res)
+            # files held at a text bounce belong to this answer (12-16)
+            try:
+                _held = self.store.kv_get(f"files_bounce:{tid}")
+            except Exception:
+                _held = None
+            if _held:
+                try:
+                    _held_list = [str(x) for x in json.loads(_held)]
+                except Exception:
+                    _held_list = []
+                if _held_list:
+                    _have = {str(x) for x in (res.get("files") or [])}
+                    res["files"] = list(res.get("files") or []) + [
+                        f for f in _held_list if f not in _have]
+                    self.store.kv_set(f"files_bounce:{tid}", "")
+                    self.trace("files_bounce_carried", id=tid,
+                               files=len(_held_list))
             res = self._apply_replacement(tid, res)
             name = res.get("ambiguous_artifact")
             if name:
@@ -5274,6 +5291,18 @@ class Solus:
                     f"files_text_bounce:{tid}"):
                 self.store.kv_set(f"files_text_bounce:{tid}", "1")
                 self.trace("files_text_bounce", id=tid)
+                # THE FILE IS HELD, NOT DROPPED: the bounce asks for the
+                # answer that belongs beside this file, so the file travels
+                # with that answer. Without this the re-run delivered its
+                # text, marked the task delivered, and the file was never
+                # sent while the record said it was (12-16).
+                try:
+                    if files:
+                        self.store.kv_set(
+                            f"files_bounce:{tid}",
+                            json.dumps([str(f) for f in files]))
+                except Exception:
+                    pass
                 self.workers[tid] = asyncio.create_task(
                     self._worker_run(
                         tid, row1["title"],

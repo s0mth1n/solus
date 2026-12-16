@@ -4705,8 +4705,10 @@ def test_progress_message_edited_at_milestones(tmp_path):
     # one progress message, in the app's own words (never-silent, 12-16),
     # edited in place to the PDF line rather than a second message
     assert sum(1 for b in texts if "send you the result" in str(b)) == 1, texts
-    assert any(k == "edit" and "writing the PDF" in b
-               for k, b in app.tg.sent)
+    # the milestone line is an EDIT of the progress message, in the app's
+    # own words now ("Writing the PDF now", never-silent 12-16)
+    assert any(k == "edit" and "writing the pdf" in str(b).lower()
+               for k, b in app.tg.sent), app.tg.sent
     # delivery is a fresh message, not an edit of the progress message
     assert kinds[-1] == "doc" or ("doc" in kinds and
                                   kinds.index("doc") > kinds.index("edit"))
@@ -4838,7 +4840,14 @@ def test_prune_drops_old_history_keeps_memory(tmp_path):
     app, srv = make_app(tmp_path, [])
     old = time.time() - 400 * 86400
     app.store.add_message(CHAT_SESSION, "user", "old chat")
+    old_id = app.store.db.execute(
+        "SELECT max(id) AS i FROM messages").fetchone()["i"]
     app.store.db.execute("UPDATE messages SET ts=?", (old,))
+    # the rule this test checks is "a prune drops old history and keeps
+    # memory", not "a prune drops messages no checkpoint covers": the prune
+    # report refuses to delete uncovered messages (solus/ops, 12-16), so the
+    # old message needs the checkpoint a real prune would have
+    app.store.chat_summary_set("old chat", old_id)
     app.store.remember("fact", "he likes short answers")
     app.store.db.execute("UPDATE memory SET ts=?", (old,))
     app.store.db.commit()
