@@ -470,3 +470,79 @@ def test_too_long_command_is_not_a_denial(tmp_path):
         out = run(a._worker_tool_inner(call, ctx, 9))
         assert "too long to approve" in out and "denied" not in out
     assert a._denials == {}
+
+
+# ---- tables and checklists, built into the same render --------------------
+
+TABLE = ("Here are the plans.\n\n"
+         "| Plan | Price |\n"
+         "| --- | --- |\n"
+         "| Free | 0 |\n"
+         "| Team | 8 |\n")
+
+
+def test_a_two_column_table_reads_as_label_and_value():
+    h = _md_to_html(TABLE)
+    assert "<b>Free</b>: 0" in h and "<b>Team</b>: 8" in h
+    assert "|" not in h and "---" not in h
+    assert tags_balanced(h)
+
+
+def test_a_wide_table_names_each_column():
+    t = ("| Plan | Price | Seats |\n| --- | --- | --- |\n"
+         "| Free | 0 | 1 |\n")
+    h = _md_to_html(t)
+    assert "<b>Free</b>: Price: 0 · Seats: 1" in h
+
+
+def test_a_checklist_becomes_boxes():
+    h = _md_to_html("- [ ] ask about the invoice\n- [x] send the deck")
+    assert "☐ ask about the invoice" in h
+    assert "☑ send the deck" in h
+    assert "[ ]" not in h and "[x]" not in h
+    # the list marker stays, so the splitter still sees a list item
+    assert "- ☐" in h
+
+
+def test_a_table_inside_a_fence_is_left_alone():
+    h = _md_to_html("```\n| a | b |\n| - | - |\n| 1 | 2 |\n```")
+    assert "| a | b |" in h
+    assert "<b>" not in h
+
+
+def test_the_plain_fallback_carries_the_same_rows():
+    p = _plain(TABLE + "\n- [ ] chase the invoice\n")
+    assert "Free: 0" in p and "Team: 8" in p
+    assert "☐ chase the invoice" in p
+    assert "|" not in p and "<b>" not in p and "[ ]" not in p
+
+
+def test_structure_is_idempotent():
+    from solus.telegram import _structure
+    once = _structure(TABLE)
+    assert _structure(once) == once
+
+
+def test_a_table_arrives_as_rows_in_the_message_telegram_gets():
+    # the text read back off the wire, not the text we handed in
+    tg, calls = _tg_with_script(lambda m, kw: {"message_id": 9})
+    run(tg.send(TABLE + "\n- [ ] chase the invoice\n"))
+    (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
+    assert payload["parse_mode"] == "HTML"
+    text = payload["text"]
+    assert "<b>Free</b>: 0" in text and "<b>Team</b>: 8" in text
+    assert "☐ chase the invoice" in text
+    assert "|" not in text and "---" not in text
+    assert tags_balanced(text)
+    run(tg.close())
+
+
+def test_an_edit_carries_the_same_rows():
+    tg, calls = _tg_with_script(lambda m, kw: {"message_id": 5})
+    run(tg.edit_message(5, TABLE))
+    (payload,) = [kw["json"] for m, kw in calls
+                  if m == "editMessageText"]
+    assert "parse_mode" not in payload
+    assert "Free: 0" in payload["text"] and "Team: 8" in payload["text"]
+    assert "|" not in payload["text"] and "<b>" not in payload["text"]
+    run(tg.close())
