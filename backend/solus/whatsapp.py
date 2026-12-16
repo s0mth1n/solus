@@ -1500,7 +1500,27 @@ class WhatsApp:
     # ---- the rest of the transport surface: no-ops, never errors ----
 
     async def react(self, message_id, emoji="\U0001f440") -> None:
-        return None
+        """Put a reaction on a message. Cloud API does support this - one
+        POST /messages with type "reaction" - so the old no-op here was a
+        capability gap described as an API limit (12-17). An empty emoji
+        removes the reaction, which is the same call."""
+        to = self._recipient()
+        if not to or not message_id:
+            return
+        payload = {"messaging_product": "whatsapp", "recipient_type":
+                   "individual", "to": to, "type": "reaction",
+                   "reaction": {"message_id": str(message_id),
+                                "emoji": str(emoji or "")}}
+        try:
+            got = await self._retry("react", lambda: self._post(payload))
+        except Exception as e:         # noqa: BLE001
+            print(f"[whatsapp] react failed: {type(e).__name__}: {e}",
+                  flush=True)
+            return
+        if got is None or not _wamid(got):
+            # cosmetic, but an invisible failure hid a completion-reaction
+            # bug on the other door once: say it rather than swallow it
+            print(f"[whatsapp] react on {message_id} unconfirmed", flush=True)
 
     async def typing(self) -> None:
         return None
@@ -1616,7 +1636,7 @@ class ChannelTG:
 
     async def react(self, message_id, emoji="\U0001f440"):
         if self._wa_turn():
-            return None               # Cloud API has no tapback here
+            return await self._wa.react(message_id, emoji)
         return await self._real.react(message_id, emoji)
 
     async def typing(self):
