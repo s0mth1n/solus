@@ -553,7 +553,10 @@ def test_the_headline_agrees_with_the_table():
 # markers named a token that now exists on main, which is a marker going
 # stale rather than a claim to keep. It went 38 to 35 when rows 60,
 # 62, 72 and 76 lost their `missing=` markers on 12-16 for the same reason.
-MARKER_COUNT = 38
+# It went 38 to 39 on 12-17 when row 70 gained one on solus/row70-cell: the
+# marker names code that is on that branch and not yet in main, so the audit
+# resolves it against the tree it is run on and the row keeps its verdict.
+MARKER_COUNT = 39
 
 
 def test_no_row_lost_its_claim_marker():
