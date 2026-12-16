@@ -107,13 +107,12 @@ def test_a_real_failure_is_counted_and_raised_not_swallowed(tmp_path):
     with pytest.raises(sqlite3.OperationalError) as caught:
         goals_over(st, fails)
     assert "readonly" in str(caught.value)
-    # counted as the first failure and raised, not dropped on the floor.
-    # add_missing_columns retries once with a DEFAULT clause, so the same
-    # error is counted twice before it propagates; the line that matters is
-    # the first one, numbered 1, which is the n the trace prints.
-    assert fails[0] == ("OperationalError",
-                        "attempt to write a readonly database", 1)
-    assert [n for _e, _m, n in fails] == [1, 2]
+    # counted as the first failure and raised, not dropped on the floor, and
+    # counted once: add_missing_columns retries only a NOT NULL column with
+    # no default, so a real failure of this ALTER is one attempt numbered 1,
+    # which is the n the trace prints and the first of the three that speak.
+    assert fails == [("OperationalError",
+                      "attempt to write a readonly database", 1)]
     # and the store really is still missing the column, so nothing pretends
     # the upgrade happened
     assert "full_tools" not in columns(st, "goals")
