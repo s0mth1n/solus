@@ -14,7 +14,7 @@ import pytest
 from solus import outgoing, scoreline
 from test_core import make_app, run
 
-EXPECTED = ["ids", "date_conflict", "claim", "score"]
+EXPECTED = ["ids", "date_conflict", "claim", "score", "display"]
 
 
 def _score() -> str:

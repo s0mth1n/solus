@@ -70,3 +70,19 @@ def sanitize_command_for_display(text: str | None, *, prose: bool = False) -> st
     out = _APPROVAL_NON_ASCII_RE.sub(lambda m: _escape_approval_run(m.group(), prose), text)
     out = _APPROVAL_BLANK_RE.sub(lambda m: f"\n⟨+{m.group().count(chr(10)) - 1} blank lines⟩\n", out)
     return _APPROVAL_PAD_RE.sub(lambda m: f" ⟨+{len(m.group())} whitespace chars⟩ ", out)
+
+def escape_bidi(text: str | None) -> str:
+    """Escape only the bidirectional embeddings, overrides and isolates.
+
+    The output path is not the card. The card is about to run something, so
+    every code point matters and the full pass applies. Output has already
+    run: the risk is misreading, not misexecution, and the text may be copied,
+    so an escaped ZWJ or variation selector would no longer be the literal
+    thing that came back. A bidi control has no legitimate presence in shell
+    output and can reverse the order of everything after it, so it is the one
+    class escaped here."""
+    if not text:
+        return ""
+    return "".join(
+        ch.encode("unicode_escape").decode("ascii") if ch in _PROSE_BIDI_CONTROLS else ch
+        for ch in text)
