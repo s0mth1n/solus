@@ -15,9 +15,13 @@ Two refusals are deliberate, both measured:
   down for every photo after it. Checking the bytes first costs nothing.
 
 The limits are measured too: nim-vision answers 200 for a 7.8 MB image and
-400 "payload below 26214400 bytes" for 36 MB, so one image rides up to 12 MB
-with room for base64 (+33%) and the JSON around it. A Telegram album is at
-most 10 photos; the per-turn total is 20 MB.
+400 "payload below 26214400 bytes" for 36 MB, so that number is the one
+refusal we can honestly make about size, and it is the only byte limit here
+that came from the provider. Everything smaller is shrunk to fit (MAX_SIDE
+long edge, MAX_SEND_BYTES as the target) rather than refused: 12 MB used to be
+our own gate, and a 19 MB photo was told the most we could send was 12 MB
+while the provider would have taken it. A Telegram album is at most 10
+photos; the per-turn total is 20 MB.
 
 WHAT IT SAYS ABOUT A PICTURE WITH NOTHING IN IT, AND WHETHER IT INVENTS.
 Measured 12-16, one fresh process per image, each asked the question a photo
@@ -83,7 +87,13 @@ import base64
 
 # One image the vision model can be shown. Above this the request body alone
 # is over the provider's 25 MiB cap once base64 and JSON are counted.
-MAX_IMAGE_BYTES = 12 * 1024 * 1024
+# THE ONLY BYTE LIMIT THAT CAME FROM THE PROVIDER (measured 12-16 on
+# nim-vision: a 400 "payload below 26214400 bytes" at 36 MB, and a 200 at
+# 7.8 MB). A picture above it is refused in those terms. A picture below it is
+# shrunk to fit rather than refused: 12 MB used to be our own gate, so a 19 MB
+# photo was told the most we could send was 12 MB while the provider would
+# have taken it, and shrinking is what we do with it anyway.
+PROVIDER_MAX_BYTES = 26_214_400
 # Everything attached to one turn (an album is up to 10 photos).
 MAX_TURN_BYTES = 20 * 1024 * 1024
 # Telegram caps a media group at 10, so this is the album, not a guess.
@@ -506,10 +516,10 @@ def read(data: bytes, name: str = "") -> dict:
             f"{fmt.upper()} isn't a format the model takes",
             "Send it as a JPEG or PNG and I'll look.")
     size = len(data)
-    if size > MAX_IMAGE_BYTES:
+    if size > PROVIDER_MAX_BYTES:
         raise ImageRefused(
-            f"it's {size / 1048576:.1f} MB and the most I can send is "
-            f"{MAX_IMAGE_BYTES // 1048576} MB",
+            f"it's {size / 1048576:.1f} MB and the provider takes at most "
+            f"{PROVIDER_MAX_BYTES / 1048576:.0f} MB per picture",
             "Send a smaller copy and I'll look at that.")
     w, h = info["width"], info["height"]
     if w is None or h is None:
@@ -519,14 +529,24 @@ def read(data: bytes, name: str = "") -> dict:
     if w < MIN_EDGE or h < MIN_EDGE:
         raise ImageRefused(f"it's {w}x{h}, too small to read anything from",
                            "Send the full-size one.")
-    if w * h > MAX_PIXELS:
-        raise ImageRefused(
-            f"it's {w}x{h} ({w * h / 1_000_000:.0f} megapixels), larger than "
-            f"the model takes",
-            "Send a smaller copy and I'll look at that.")
     img = {"fmt": fmt, "mime": info["mime"], "width": w, "height": h,
            "size": size, "b64": base64.b64encode(data).decode()}
     out = _shrink(img, data)
+    # PIXELS ARE CHECKED AFTER THE SHRINK DECISION, NOT BEFORE (12-17). The
+    # model never sees more than MAX_SIDE px of any picture, so refusing a 56
+    # or 108 megapixel frame before shrinking it refused something we would
+    # have brought into spec ourselves - and said "larger than the model
+    # takes" while doing it, which is our number wearing the provider's
+    # authority. What is left here is the case _shrink could not handle at all
+    # (no Pillow, or a decoder that gave up): the picture is still far bigger
+    # than the side we send, and the sentence names our own limit.
+    if (max(out["width"], out["height"]) > MAX_SIDE
+            and out["width"] * out["height"] > MAX_PIXELS):
+        raise ImageRefused(
+            f"it's {out['width']}x{out['height']} and I couldn't make a "
+            f"smaller copy of it",
+            "Send a smaller copy, or a screenshot of the part that matters, "
+            "and I'll look at that.")
     # THE STRIP LANDS ON WHAT IS ACTUALLY SENT, not on what came in: _shrink
     # may hand back a re-encoded copy (and applies a phone photo's EXIF
     # rotation while it does), so the metadata is cut from the final bytes,
@@ -582,6 +602,12 @@ def _shrink(img: dict, data: bytes) -> dict:
     plan = ((1.0, 85), (1.0, 75), (1.0, 65), (0.75, 70), (0.5, 70))
     try:
         with Image.open(io.BytesIO(data)) as im:
+            # A 108 MEGAPIXEL FRAME IS A PHONE, NOT AN ATTACK (12-17). A JPEG
+            # decoder can decode at a reduced scale directly, so the full
+            # frame is never materialised: 12000x9000 cost 1.3 GB resident
+            # before this and decodes at a quarter scale now.
+            if img["fmt"] == "jpeg":
+                im.draft("RGB", (MAX_SIDE, MAX_SIDE))
             im = ImageOps.exif_transpose(im)
             if im.mode not in ("RGB", "L"):
                 im = im.convert("RGB")
