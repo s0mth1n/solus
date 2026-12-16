@@ -131,20 +131,14 @@ def test_d1_retry_never_resends_the_same_milestone(tmp_path):
             delivery.cancel()
     run(asyncio.wait_for(go(), timeout=90))
 
-    lines = [b for k, b in app.tg.sent
-             if k == "text" and "researching" in b]
-    # the title is only the vehicle for this test: what D1 pins is that a
-    # bounce never resends a milestone. The fast path delegates before the
-    # front model runs, so the title is the one derived from his words with
-    # the trailing output constraint dropped (see
-    # test_a_trailing_output_constraint_is_not_the_title), and
-    # _canonical_title singularises the last word by design.
-    # the line shows his own words now (main's ruling 12-12: a synthesized
-    # title cut mid-phrase is replaced by the ask's words, clipped at a
-    # clause boundary), and D1's point is unchanged: exactly one line, never
-    # a second on the bounce
-    assert lines == ["compare free LLM providers, short text please, "
-                     "researching"], lines
+    lines = [b for k, b in app.tg.sent if k == "text"
+             and b.endswith("I'll send you the result when it's done.")]
+    # the line is the ack delegate() sends, in our own words for the work
+    # (main 12-16: it used to be his ask handed back with ", researching"
+    # on the end), and D1's point is unchanged: exactly one line, never a
+    # second on the bounce
+    assert lines == ["Comparing that now. I'll send you the result when "
+                     "it's done."], lines
     srv.stop()
 
 
