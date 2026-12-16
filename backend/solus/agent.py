@@ -18148,7 +18148,8 @@ class Solus:
                 self.store.kv_set("text_offer", "null")
                 await self._say("Got it.",
                                    reply_to=self._current_msg_id)
-                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
                 self.store.add_message(CHAT_SESSION, "assistant", "Got it.")
                 self._dup_silence = True
                 self._delegated_this_turn = True
@@ -18158,7 +18159,8 @@ class Solus:
                     and not fresh and not offer:
                 # a bare ok acknowledges what landed: 👌 and nothing else
                 self._react_pick(self._current_msg_id, ["👌"])
-                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
                 self._dup_silence = True
                 self._delegated_this_turn = True
                 return
@@ -18197,7 +18199,8 @@ class Solus:
                 self._dup_silence = True
                 self._react_pick(self._current_msg_id,
                                  reacts.work_group(fresh["title"]))
-                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
                 self.trace("fresh_rerun", title=fresh["title"][:60])
                 return
             if not fresh and not offer and isinstance(text, str) \
@@ -18242,7 +18245,8 @@ class Solus:
                         "want it built from scratch.", reply_to=self._current_msg_id)
                     self._dup_silence = True
                     self._delegated_this_turn = True
-                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
                     self.trace("rerun_already_done", n=len(already))
                     return
                 if redone:
@@ -18267,14 +18271,16 @@ class Solus:
                                        reply_to=self._current_msg_id)
                     self._dup_silence = True
                     self._delegated_this_turn = True
-                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
                     return
                 if last:
                     # "do it" means the thing I just proposed
                     model_text = (f"{text}\n[he is confirming my last "
                                   f"message: \"{last[:250]}\"]")
                     self.trace("affirmative_resolved")
-            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
             if isinstance(text, str) and not photo_id and _emoji_only(text):
                 # a bare emoji is a conversational ack, never a command
                 self.trace("emoji_ack", text=text[:10])
@@ -18290,7 +18296,8 @@ class Solus:
                     _day_line = None
             _decline = getattr(self, "_day_decline", "") or ""
             if _decline and not _day_line:
-                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
                 self.store.add_message(CHAT_SESSION, "assistant", _decline)
                 await self._say(_decline, reply_to=reply_to)
                 self.trace("secret_refused_plain")
@@ -18301,7 +18308,8 @@ class Solus:
                 # dates it thinks it kept
                 out = ("Noted - " + _day_line + "."
                        + (getattr(self, "_day_note", "") or ""))
-                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
                 self.store.add_message(CHAT_SESSION, "assistant", out)
                 await self._say(out, reply_to=reply_to)
                 self.trace("day_statement_plain", text=_day_line[:60])
