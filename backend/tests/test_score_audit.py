@@ -9,6 +9,7 @@ it downgrades a row for something that is there.
 """
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -510,3 +511,69 @@ def test_a_tie_and_a_lead_are_worth_half_and_all_of_their_weight():
     p = out["published"]
     assert p["scored"] == 3 and p["weight"] == 6
     assert p["score"] == round(100.0 * (1 + 0.5 * 2) / 6, 1)
+
+def test_the_headline_agrees_with_the_table():
+    """The headline is the only part most people read, and at 6c7fe32d it
+    read 101.5 of 227 while the same document's table already scored 106.5
+    of 225. Nothing failed for days, because nothing compared the two: the
+    header is written by a full audit pass and every lane after that edits
+    the table. So compare them here, where every run sees it."""
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "docs", "COMPARISON.md")
+    doc = open(path, encoding="utf-8").read()
+    head = re.search(r"\*\*(\d+(?:\.\d+)?) points of a possible (\d+), "
+                     r"across (\d+) scored rows\*\* \(score (\d+(?:\.\d+)?) "
+                     r"out of 100", doc)
+    assert head, "the headline line is missing or changed shape"
+    rows = A.rows_of(doc)
+    out = A.compute(rows, {r[0]: {"state": "backed"} for r in rows},
+                    downgrade=False)
+    points = round(sum(r["w"] * r["points"] for r in out["rows"]), 1)
+    assert float(head.group(1)) == points, (
+        f"headline says {head.group(1)} points, the table scores {points}")
+    assert int(head.group(2)) == out["weight"], (
+        f"headline says weight {head.group(2)}, the table carries "
+        f"{out['weight']}")
+    assert int(head.group(3)) == out["scored"], (
+        f"headline says {head.group(3)} scored rows, the table has "
+        f"{out['scored']}")
+    want = out["score"]
+    assert float(head.group(4)) == want, (
+        f"headline says {head.group(4)} out of 100, the arithmetic gives "
+        f"{want}")
+
+# the number of rows in docs/COMPARISON.md that carry a claim marker. A cell
+# rewrite that rebuilds a row drops the HTML comment at the end of its line
+# and nothing else notices: the score does not move, the row keeps its
+# verdict, and the row silently stops being claimed. Row 74 lost its marker
+# that way on 12-16 and only a hand count caught it. Adding a marker raises
+# this number on purpose, in the same commit that adds it.
+MARKER_COUNT = 40
+
+
+def test_no_row_lost_its_claim_marker():
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "docs", "COMPARISON.md")
+    doc = open(path, encoding="utf-8").read()
+    got = doc.count("<!--claim:")
+    assert got == MARKER_COUNT, (
+        f"{got} claim markers in the document, {MARKER_COUNT} expected: a "
+        "rewrite dropped one, or one was added without updating this number")
+
+def test_no_row_number_appears_twice_in_the_matrix():
+    """A row number is only an identifier if it is unique where it is used.
+
+    The document has a master agent list, the capability matrix and a port
+    table, and all three used to key on the same bare number: "| 63 |" was
+    on three lines, so an edit that matched the number rewrote the wrong
+    table and turned a list entry into a scored row (row count 106 to 107,
+    weight 225 to 226). The port table now keys on P1..Pn and the master
+    list has its own shape, so the collision cannot happen; this test says
+    so out loud and fails if a ninth-cell row ever repeats a number.
+    """
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "docs", "COMPARISON.md")
+    rows = A.rows_of(open(path, encoding="utf-8").read())
+    seen = [r[0] for r in rows]
+    dupes = sorted({n for n in seen if seen.count(n) > 1})
+    assert not dupes, f"row numbers scored twice: {dupes}"
