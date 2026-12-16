@@ -859,7 +859,9 @@ class Solus:
         if self.appapi is not None:
             loops.append(self.appapi.serve())
         if getattr(self, "gateway", None) is not None:
-            loops.append(self.gateway.serve())
+            # guarded: an enabled gateway that cannot start says so once and
+            # leaves the turn path alone (the gateway is an extension)
+            loops.append(self.gateway.serve_guarded(self))
         if getattr(self, "mcp", None) is not None and self.mcp.configured:
             loops.append(self._mcp_start())
         await asyncio.gather(*loops)

@@ -338,6 +338,34 @@ class VisionUnavailable(Exception):
 _OPEN = 1e9      # "no pace limit" for a server on this machine or LAN
 
 
+def _gateway_entry(p, cfg) -> bool:
+    """True when this provider's base_url is the local key gateway.
+
+    The gateway is an extension (12-16): a deployment may point a provider at
+    it, and when that process is not running the entry must be skipped rather
+    than failing the turn. Only a loopback address on the gateway's own port
+    counts, so a provider that merely happens to share a port is untouched.
+    """
+    if not getattr(cfg, "gateway_enabled", False):
+        return False
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(p.base_url or "")
+        host = (u.hostname or "").lower()
+        port = u.port or (443 if u.scheme == "https" else 80)
+    except Exception:
+        return False
+    want_host = (getattr(cfg, "gateway_host", "") or "127.0.0.1").lower()
+    try:
+        want_port = int(getattr(cfg, "gateway_port", 8788) or 8788)
+    except Exception:
+        return False
+    loopback = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+    if port != want_port:
+        return False
+    return host == want_host or (host in loopback and want_host in loopback)
+
+
 def _is_local(url: str) -> bool:
     import ipaddress
     from urllib.parse import urlparse
@@ -1149,6 +1177,29 @@ class LLM:
                     break
                 except (httpx.HTTPError, _ServerError,
                         asyncio.TimeoutError) as e:
+                    if _gateway_entry(p, self.cfg) and isinstance(
+                            e, (httpx.TransportError, OSError)):
+                        # THE GATEWAY IS AN EXTENSION (12-16, the owner's
+                        # rule): an enabled gateway that is not running must
+                        # never fail a turn. Skip this entry with no cooldown
+                        # and let the chain reach a provider that answers
+                        # directly; the reason is said once, in the trace.
+                        note = (f"key gateway at {p.base_url} is not "
+                                f"running ({type(e).__name__}); using the "
+                                f"providers directly")
+                        first = not getattr(self, "gateway_absent", "")
+                        self.gateway_absent = note
+                        self._down_reason[p.name] = "gateway not running"
+                        if first:
+                            cb = getattr(self, "on_event", None)
+                            if cb:
+                                try:
+                                    cb("gateway_absent", provider=p.name,
+                                       url=p.base_url, reason=note)
+                                except Exception:
+                                    pass
+                        last_err = e
+                        break
                     if background:
                         self._bg_fail(p)
                         last_err = e

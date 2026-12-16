@@ -886,6 +886,37 @@ class Gateway:
         finally:
             await self.stop()
 
+    async def serve_guarded(self, app=None) -> None:
+        """Serve the gateway, never at the cost of the agent.
+
+        The gateway is an extension (12-16, the owner's rule): Solus runs
+        fully without it, so a gateway that is enabled but cannot start (port
+        taken, no loopback) must not take the turn path down with it. It
+        records why once and returns; the agent keeps using the providers
+        directly.
+        """
+        try:
+            await self.start()
+        except Exception as e:
+            self._server = None
+            self._stopping = True
+            note = (f"key gateway is off: {type(e).__name__}: {e} - turns "
+                    f"use the providers directly")
+            if app is not None and not getattr(app, "gateway_absent", ""):
+                app.gateway_absent = note
+                say = getattr(app, "_say", None)
+                if say:
+                    try:
+                        await say(note)
+                    except Exception:
+                        pass
+            return
+        try:
+            while not self._stopping:
+                await asyncio.sleep(0.5)
+        finally:
+            await self.stop()
+
     async def stop(self) -> None:
         self._stopping = True
         for t in self._boot_tasks:
