@@ -121,7 +121,12 @@ def test_with_no_audit_it_says_so_and_starts_one(tmp_path, monkeypatch):
     monkeypatch.setattr(scoreboard, "start",
                         lambda d, r: calls.append(r) or "started")
     said = scoreboard.answer(st, st.data_dir, root=root)
-    assert "52.2" in said, said
+    # THE PIN IS THE BOARD'S OWN FIGURE, NOT A NUMBER FROM THE DAY IT WAS
+    # WRITTEN (gate 3, 12-17): this asserted "52.2" while the board computed
+    # 54.7, so it had been red and unnoticed since the rows moved. A test of
+    # the reporting path must read the figure it is reporting.
+    want = str(scoreboard.figure(_board_text())["percent"])
+    assert want in said, said
     assert "No audit has been run" in said and "started one" in said
     assert calls == [root]
 
@@ -133,7 +138,8 @@ def test_an_audit_against_this_board_is_reported_as_current(tmp_path):
                scoreboard.figure(_board_text())["rows"]}
     _artifact(st.data_dir, head="deadbeefcafe", audited=audited)
     said = scoreboard.answer(st, st.data_dir, root=root)
-    assert "52.2" in said and "deadbeefcafe" in said
+    want = str(scoreboard.figure(_board_text())["percent"])
+    assert want in said and "deadbeefcafe" in said
     assert "has not moved" in said
 
 
@@ -175,6 +181,7 @@ def test_the_score_command_answers_in_chat(tmp_path, monkeypatch):
     try:
         run(app._command("/score", {"message_id": 1}))
         said = [b for k, b in app.tg.sent if k == "text"][-1]
-        assert "52.2" in said and "board now" in said, said
+        want = str(scoreboard.figure(_board_text())["percent"])
+        assert want in said and "board now" in said, said
     finally:
         srv.stop()

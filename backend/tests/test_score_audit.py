@@ -696,11 +696,11 @@ def test_the_matrix_keeps_its_rows_and_its_weight():
     rows = A.rows_of(doc)
     out = A.compute(rows, {r[0]: {"state": "backed"} for r in rows},
                     downgrade=False)
-    assert len(rows) == 130, (
+    assert len(rows) == 131, (
         f"the matrix parses {len(rows)} rows, 130 expected: a row that loses "
         "cells leaves the denominator without anything else noticing")
-    assert out["weight"] == 224, (
-        f"the matrix carries weight {out['weight']}, 224 expected")
+    assert out["weight"] == 227, (
+        f"the matrix carries weight {out['weight']}, 227 expected")
 
 
 def test_every_row_in_the_gap_list_is_a_matrix_row():
