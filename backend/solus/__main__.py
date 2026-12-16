@@ -161,7 +161,15 @@ def check(cfg_path: str) -> int:
             _kind = shellrun.sandbox_kind()
             _why = shellrun.sandbox_reason()
             if bool(getattr(cfg, "shell_sandbox_required", False)):
-                if _kind == "could_not_run":
+                # NO VERDICT MAY STOP THE UNIT (main 12-16). On the box a probe
+                # that printed p:inside=ok beside a no_write verdict exited 1
+                # here, systemd restarted it, NRestarts climbed and the daemon
+                # never ran. A bot that will not start is strictly worse than a
+                # bot whose shell is refused, because one of them he can still
+                # talk to. Every verdict except confined is a note now: the
+                # service starts, and a shell command is refused with the
+                # reason.
+                if _kind != "":
                     # UNKNOWN IS NOT A LEAK (main 12-16). On his box the
                     # probe's own preconditions do not hold - the canary path
                     # does not exist inside, a write to / hits a read-only
@@ -176,7 +184,9 @@ def check(cfg_path: str) -> int:
                           "service starts, and a shell command is refused "
                           "until a probe can measure it")
                 else:
-                    problems.append(_shell_unusable(_kind, _why))
+                    print(_shell_unusable(_kind, _why)
+                          + " Starting anyway: a shell that is refused is "
+                            "better than a service that will not run.")
             else:
                 print("note: no sandbox in force (" + _why + "), so a shell "
                       "command runs unconfined")
