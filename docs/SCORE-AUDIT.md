@@ -31,7 +31,7 @@ No row moved on this run.
 
 40 rows carry a claim marker; 11 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 10 of the 11 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. The proofs cost 104.0 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 10 of the 11 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. The proofs cost 110.2 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
