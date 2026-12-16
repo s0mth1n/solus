@@ -2419,6 +2419,18 @@ async def _shell(args, ctx, app):
     wants_net = shellrun.wants_network(cmd)
     net_ok = bool(getattr(ctx, "network_ok", False))
     if wants_net and not net_ok:
+        # A CARD IS NOT ENOUGH WHEN CONFINEMENT CANNOT BE PROVEN (main 12-16).
+        # The 12-16 rule is that a network command is carded AND confined. On
+        # a box whose sandbox cannot be proven there is no confinement to add,
+        # so offering the card would be offering the host's network with an
+        # approval as the only guard. Refuse, name the sandbox, and keep the
+        # way forward the person actually has.
+        if shellrun.network_needs_a_sandbox():
+            return ("I didn't run that: it needs the network, and this box "
+                    "cannot prove its sandbox, so a network command is "
+                    "refused rather than run against the host's own network. "
+                    "Nothing was run and nothing was changed. Use a tool that "
+                    "has a network path, such as web_fetch.")
         return ("I didn't run that: it needs the network, and a command only "
                 "gets the network when that one call is approved. Nothing was "
                 "run and nothing was changed.")

@@ -1041,6 +1041,17 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
     return new, moved
 
 
+def network_needs_a_sandbox() -> bool:
+    """Would a network command be refused here because the box cannot prove
+    its sandbox? The one question the card path has to ask before it offers an
+    approval: a card is not enough when confinement cannot be proven."""
+    try:
+        st = sandbox_state()
+    except Exception:      # noqa: BLE001 - an unmeasurable box is not proven
+        return not network_when_unsandboxed()
+    return st.get("state") != "passed" and not network_when_unsandboxed()
+
+
 def network_when_unsandboxed() -> bool:
     """May a network command run on a box with no proven sandbox?
 
