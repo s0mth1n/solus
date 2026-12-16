@@ -9925,6 +9925,7 @@ class Solus:
         bits = []
         for key, one, many in (
                 ("memories", "fact", "facts"),
+                ("rules", "rule", "rules"),
                 ("notes", "note", "notes"),
                 ("history", "archived chat line", "archived chat lines"),
                 ("summaries", "summary line", "summary lines"),
@@ -14412,17 +14413,36 @@ class Solus:
             # a standing instruction is a write, not a job: it changes how
             # every later answer is given, and dispatching it hands the
             # rule to a worker that can only report on it (REG-251)
+            #
+            # ONE HOME (main 12-17): a rule used to be written to memory as a
+            # preference, where it competed with fifteen other rows in the
+            # volatile block and was not marked as a rule at all. The prompt's
+            # "Standing rules from the owner (always follow them)" block is
+            # built from store.constraints(), so that is where a rule goes -
+            # the block that says it will be followed is the block that holds
+            # it, and there is one writer rather than two rows about one rule.
             mid = item.get("message_id")
             rid = None
             try:
-                rid = self.store.remember("preference", text,
-                                          source="chat", trust="owner",
-                                          source_message_id=mid)
+                row = self.store.constraint_add(text, origin="owner")
+                rid = int(row["id"]) if row else None
             except Exception as e:  # noqa: BLE001
                 self.trace("standing_rule_failed", error=str(e)[:80])
             if rid:
                 out = ("Noted as a rule, not a job: \"" + _clip(
                     text.strip(), 160) + "\".")
+                _replaced = int(len((row or {}).get("replaced") or []))
+                _related = int(len((row or {}).get("related") or []))
+                if _replaced:
+                    out += (" It replaces the earlier rule about that, so the "
+                            "old width is not in force.")
+                elif _related:
+                    # ONE SHARED NOUN IS NOT PROOF IT IS THE SAME RULE, so
+                    # nothing is retired on a guess: both are in force and he
+                    # is told, rather than a rule he stated vanishing silently.
+                    out += (" It may be about the same thing as a rule you "
+                            "already have, so both are in force - say which "
+                            "one to drop if you meant to replace it.")
             else:
                 out = ("I could not store that as a rule just now, so it is "
                        "not in effect. Say it again and I will try once "
@@ -27493,11 +27513,16 @@ _CLOCK_Q = re.compile(
     r"what(?:'s| is) the date(?: today)?|what day is it(?: today)?|"
     r"what(?:'s| is) today(?:'s date)?)\s*\??\s*$")
 
+# A RULE IS A SHAPE, NOT A LIST OF VERBS (main 12-17). The list named ten
+# verbs, so "never book anything without asking me first" - the shape he
+# actually uses - was not a rule at all: it fell through to the model as an
+# ordinary message and nothing was stored. The shape is the opening word plus
+# a clause, with a small stop-list for the ordinary sentences that open the
+# same way ("never mind", "never been there").
 _STANDING_RULE = re.compile(
-    r"(?i)^\s*(?:from now on|going forward|from here on|henceforth|"
-    r"always\s+(?:give|use|say|answer|reply|send|write|call|put|keep|show|"
-    r"tell)\b|never\s+(?:give|use|say|answer|reply|send|write|call|put|"
-    r"keep|show|tell)\b|don'?t ever\s+\w+)")
+    r"(?i)^\s*(?:(?:from now on|going forward|from here on|henceforth)\b"
+    r"|(?:always|never|don'?t ever|do not ever|only ever|only|stop|keep)\s+"
+    r"(?!(?:mind|been|had|seen|knew|again|mind\b))\S)")
 
 _OFFER_QUESTION = re.compile(
     r"(?i)(?:\bwant me to\b|\bshall i\b|\bshould i\b|"

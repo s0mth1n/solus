@@ -5939,7 +5939,8 @@ class Store:
         pinned = [i for i in mem_ids if self.db.execute(
             "SELECT pinned FROM memory WHERE id=?", (i,)).fetchone()[0]]
         del_ids = [i for i in mem_ids if i not in pinned]
-        removed = {"memories": self._memory_delete_ids(del_ids), "notes": 0}
+        removed = {"memories": self._memory_delete_ids(del_ids), "notes": 0,
+                   "rules": self.constraint_remove_matching(topic)}
         for nid in note_ids:
             removed["notes"] += 1 if self.notes_delete(nid) else 0
         self._tombstone_topic(topic)
@@ -7815,6 +7816,107 @@ class Store:
     MAX_CONSTRAINT_TEXT = 300
     MAX_CONSTRAINTS = 50
 
+    # A RULE THAT NARROWS AN OLDER ONE REPLACES IT (main 12-17). Two rules
+    # about the same subject both live meant the old width still applied:
+    # "always answer prices in rupees" stayed in force after "only answer
+    # prices in rupees for flights, dollars otherwise". Two content words in
+    # common is the same rule restated or narrowed; one is a coincidence
+    # ("prices" is in a rule about fuel and in one about rent).
+    _RULE_STOP = frozenset({
+        "the", "and", "for", "with", "without", "always", "never", "only",
+        "ever", "from", "now", "on", "about", "that", "this", "his", "her",
+        "you", "your", "me", "my", "i", "a", "an", "to", "of", "in", "is",
+        "it", "be", "do", "does", "not", "but", "otherwise", "use", "using"})
+
+    # THE SHARED WORDS HAVE TO BE THE SUBJECT, NOT THE SHAPE (main 12-17).
+    # "always send invoices on fridays" and "always send photos to mum on
+    # fridays" share "send" and "fridays" - a verb and a day - and counting
+    # them retired a rule he stated with nothing said. So verbs (including
+    # every rule verb), day and time words, and the function words above are
+    # not subject words: two rules of different subjects share none.
+    _RULE_VERBS = frozenset({
+        "send", "sends", "sending", "sent", "use", "uses", "using", "give",
+        "gives", "giving", "keep", "keeps", "keeping", "answer", "answers",
+        "answering", "reply", "replies", "replying", "tell", "tells",
+        "telling", "write", "writes", "writing", "call", "calls", "calling",
+        "put", "puts", "putting", "show", "shows", "showing", "book", "books",
+        "booking", "buy", "buys", "buying", "order", "orders", "ordering",
+        "check", "checks", "checking", "ask", "asks", "asking", "add", "adds",
+        "adding", "make", "makes", "making", "say", "says", "saying", "take",
+        "takes", "taking", "share", "shares", "sharing", "mention",
+        "mentions", "claim", "claims", "guess", "guesses", "assume",
+        "assumes", "promise", "promises", "start", "starts", "stop", "stops",
+        "wait", "waits", "confirm", "confirms", "remind", "reminds", "note",
+        "notes", "include", "includes", "contain", "contains", "attach",
+        "attaches"})
+    _RULE_TIME = frozenset({
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+        "sunday", "mondays", "tuesdays", "wednesdays", "thursdays", "fridays",
+        "saturdays", "sundays", "daily", "weekly", "monthly", "yearly",
+        "today", "tomorrow", "yesterday", "morning", "afternoon", "evening",
+        "night", "week", "weeks", "month", "months", "year", "years", "hour",
+        "hours", "minute", "minutes", "am", "pm", "oclock"})
+
+    def _rule_words(self, text: str) -> set:
+        return {w for w in re.findall(r"[a-z0-9']+", str(text or "").lower())
+                if len(w) > 2 and w not in self._RULE_STOP}
+
+    def _subject_words(self, text: str) -> set:
+        """The words that name what a rule is about: no verbs, no days."""
+        return self._rule_words(text) - self._RULE_VERBS - self._RULE_TIME
+
+    def _retire_narrowed(self, text: str) -> list:
+        """Deactivate the active rules this one restates or narrows.
+
+        Two shared subject words, and only then. A restatement that shares one
+        noun keeps both rules and is reported instead (see _related_rules):
+        losing a rule he stated is worse than keeping a stale one."""
+        want = self._subject_words(text)
+        if len(want) < 2:
+            return []
+        gone = []
+        for row in self.db.execute(
+                "SELECT id, text FROM constraints WHERE active=1").fetchall():
+            if len(want & self._subject_words(row["text"])) >= 2:
+                self.db.execute(
+                    "UPDATE constraints SET active=0 WHERE id=?",
+                    (row["id"],))
+                gone.append(int(row["id"]))
+        if gone:
+            self.db.commit()
+        return gone
+
+    def _related_rules(self, text: str) -> list:
+        """Active rules that look like the same subject but were not retired:
+        one shared subject word. Said out loud rather than resolved by guess."""
+        want = self._subject_words(text)
+        out = []
+        for row in self.db.execute(
+                "SELECT id, text FROM constraints WHERE active=1").fetchall():
+            if len(want & self._subject_words(row["text"])) == 1:
+                out.append(int(row["id"]))
+        return out
+
+    def constraint_remove_matching(self, topic: str) -> int:
+        """Deactivate the rules a forget names: "forget the rule about prices
+        in rupees" removes the rule, not just the fact."""
+        words = {w for w in self._rule_words(topic)}
+        words -= {"rule", "rules", "standing", "instruction", "instructions"}
+        if not words:
+            return 0
+        gone = 0
+        for row in self.db.execute(
+                "SELECT id, text FROM constraints WHERE active=1").fetchall():
+            have = self._rule_words(row["text"])
+            if words <= have or len(words & have) >= max(2, len(words)):
+                self.db.execute(
+                    "UPDATE constraints SET active=0 WHERE id=?",
+                    (row["id"],))
+                gone += 1
+        if gone:
+            self.db.commit()
+        return gone
+
     def constraint_add(self, text: str, origin: str = "owner",
                        max_rows: int | None = None) -> dict:
         text = " ".join(str(text or "").split())
@@ -7831,12 +7933,22 @@ class Store:
             "SELECT count(*) FROM constraints WHERE active=1").fetchone()[0]
         if n >= cap:
             raise ValueError("too many constraints; remove one first")
+        # ONLY THE OWNER'S RULE RETIRES HIS OLDER ONE (main 12-17): the tool
+        # path is the model imposing a constraint on itself, and a model that
+        # can retire the owner's rule by sharing two words with it has been
+        # handed the pen. The app and the chat both arrive as origin owner.
+        replaced = (self._retire_narrowed(text)
+                    if str(origin or "").lower() == "owner" else [])
         cur = self.db.execute(
             "INSERT INTO constraints(text, origin, created_at) "
             "VALUES (?,?,?)", (text, origin, time.time()))
         self.db.commit()
         self.action_log("constraint", cur.lastrowid)
-        return self.constraint_get(cur.lastrowid)
+        out = self.constraint_get(cur.lastrowid) or {}
+        out["replaced"] = replaced
+        out["related"] = (self._related_rules(text)
+                          if str(origin or "").lower() == "owner" else [])
+        return out
 
     def constraint_get(self, cid: int) -> dict | None:
         r = self.db.execute("SELECT * FROM constraints WHERE id=?",
