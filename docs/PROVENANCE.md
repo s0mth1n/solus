@@ -49,6 +49,7 @@ stays idea-only forever, from public docs alone.
 | Front toolset gating (use_toolsets, settings group off by default) | Nod tool loading; PicoClaw BM25 tool search | Apache-2.0 / MIT | idea | - | done (pending commit) | tests/test_toolsets.py, tests/test_fixes.py |
 | Worker STATUS DONE/PARTIAL/BLOCKED line, code-validated with one retry | Mika ReportPolicy; Spacebot set_status; OpenClaw child-end | Apache-2.0 / MIT / MIT | idea | 5524017, 4118cf8, 2c7eff8 | test_fixes.py::test_worker_status_line_parsed_and_stripped, ::test_worker_missing_status_line_retries_once_then_partial, ::test_worker_weak_nudge_reply_never_replaces_the_report | shipped |
 | Worker report wrapper (keep claim with source, could-not-verify stays) | nanobot subagent_announce; Spacebot retrigger | MIT | idea | 6246388 | prompt rule + relay test (prompt survey #13) | shipped |
+| Local voice replies: offline engine + voice model | k2-fsa/sherpa-onnx; Supertone/supertonic | Apache-2.0; MIT | code reused (dependency) | `sherpa-onnx` (optional package) runs the Supertonic int8 voice; ported to solus/tts.py as the `local` engine: model loading, the wav->ogg/opus encode step (ffmpeg or opusenc as a subprocess), and the engine fallback chain. No source vendored. |
 
 Rejected in these surveys: vector DBs and graph engines (footprint), mem0-style ADD-only accumulation, whole-MEMORY.md single-call rewrites (nanobot PR 2717 lost facts), LiteLLM latency/cost strategies and credential pools, webhook/stream triggers, shell jobs, per-job model pin UI, progressive stream-editing to Telegram, ASCII table boxing, /sethome, clarify tools (he prefers fill-gaps), execute_code/Code Mode, Mika teams/critic loops, forked-context children, memory eating its own summaries, embeddings by default.
 
@@ -57,7 +58,7 @@ Rejected in these surveys: vector DBs and graph engines (footprint), mem0-style 
 - MCP servers (nanobot, picoclaw, zeroclaw): process overhead doesn't fit 3GB RAM.
 - OS-level sandboxes (zeroclaw): Landlock/Bubblewrap unavailable in Termux.
 - Crypto tool receipts (zeroclaw): overhead without a threat model that needs it.
-- Voice-note replies (kern): no free TTS; ASR inbound only.
+- ~~Voice-note replies (kern): no free TTS; ASR inbound only.~~ Ported 2026-12-16: a free local voice exists after all (Supertonic on sherpa-onnx, no key, no account), so the objection was wrong.
 - Closed products (ChatGPT/Grok bots etc.): out of scope per owner instruction.
 
 | 2026-12-08 | honest forced-final status (W1) | worker-tools survey of nanobot + Spacebot failure handling ("partial results or iteration limits do not mean completion") | MIT / MIT (behavior only, no code) | _forced_final returns done only for the delivered reason; caps deliver files with an honest failure line | this commit | tests/test_core.py::test_step_exhaustion_still_delivers, ::test_drifty_loop_capped_and_delivers | done |
