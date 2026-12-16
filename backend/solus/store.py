@@ -167,9 +167,15 @@ CREATE TABLE IF NOT EXISTS messages (
   session TEXT NOT NULL,
   role TEXT NOT NULL,
   content TEXT NOT NULL,
-  ts REAL NOT NULL
+  ts REAL NOT NULL,
+  -- the inbound message this row was written for, when there is one: a
+  -- retried turn re-enters the same code path, and the id is what tells the
+  -- second entry that the row is already there (main 12-16). Old stores get
+  -- the column from add_missing_columns on open, which is idempotent.
+  msg_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session, id);
+CREATE INDEX IF NOT EXISTS idx_messages_msg ON messages(session, role, msg_id);
 
 CREATE TABLE IF NOT EXISTS history_archive (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1811,7 +1817,7 @@ class Store:
         return int(row["n"] or 0)
 
     def add_message(self, session: str, role: str,
-                    content) -> int | None:
+                    content, msg_id: int | None = None) -> int | None:
         # A GROUP TURN'S LINES ARE NOT HIS PRIVATE CHAT. They are kept under
         # that group's own session, so a private search or recall cannot
         # quote a group back at him, and forgetting the group takes its
@@ -1854,11 +1860,28 @@ class Store:
                     return
             except Exception:       # noqa: BLE001 - a dedupe never blocks
                 pass
+        # ONE INBOUND MESSAGE, ONE USER ROW (main 12-16). A rate-limited turn
+        # is parked and re-entered by the retry, and every re-entry walked
+        # back through this write: one message he sent became four rows in his
+        # own history, each indistinguishable from something he typed, and any
+        # later count or quote of his words saw the same text four times. The
+        # key is the inbound message id, not the text - "ok" twice is two
+        # things he said, and only the id tells the two apart.
+        if role == "user" and msg_id is not None:
+            try:
+                have = self.db.execute(
+                    "SELECT id FROM messages WHERE session=? AND role='user'"
+                    " AND msg_id=? ORDER BY id LIMIT 1",
+                    (session, int(msg_id))).fetchone()
+                if have:
+                    return int(have[0])
+            except Exception:       # noqa: BLE001 - a dedupe never blocks a row
+                pass
         try:
             cur = self.db.execute(
-                "INSERT INTO messages(session, role, content, ts) "
-                "VALUES (?,?,?,?)",
-                (session, role, content, time.time()),
+                "INSERT INTO messages(session, role, content, ts, msg_id) "
+                "VALUES (?,?,?,?,?)",
+                (session, role, content, time.time(), msg_id),
             )
             self.db.commit()
         except sqlite3.OperationalError as e:
