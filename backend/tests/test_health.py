@@ -126,3 +126,42 @@ def test_unknown_sender_is_silent_in_a_deploy():
     asyncio.run(tg._pair_greeting(stranger))
     assert monkey == []
     assert sent == []
+
+
+@pytest.mark.timeout(60)
+def test_stranger_message_is_logged_with_its_id_and_ignored(capsys):
+    """A silent bot must still leave a trace: the id that messaged, so a
+    wrong allowlist number is one log line away from being fixed."""
+    import asyncio
+    from solus.telegram import Telegram
+
+    class Store:
+        def kv_get(self, k, d=None):
+            return d
+
+        def kv_set(self, k, v):
+            pass
+
+    tg = Telegram("123:abc", [9122631700], Store(), pairing=None,
+                  unknown="silent")
+    sent = []
+
+    async def post(method, **kw):
+        if method == "getUpdates":
+            return [{"update_id": 1, "message": {
+                "message_id": 1, "text": "let me in",
+                "from": {"id": 555000111, "first_name": "Eve"},
+                "chat": {"id": 555000111, "type": "private"}}}]
+        if method == "sendMessage":
+            sent.append(kw["json"]["text"])
+            return {"message_id": 2}
+        raise AssertionError(method)
+
+    tg._post = post
+    assert asyncio.run(tg.poll()) == []
+    asyncio.run(tg.close())
+    assert sent == []                      # nothing is sent to a stranger
+    out = capsys.readouterr().out
+    assert "id=555000111" in out
+    assert "at=" in out
+    assert "let me in" not in out          # the id and the time, nothing else

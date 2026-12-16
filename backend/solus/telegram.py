@@ -227,6 +227,16 @@ class Telegram:
         o = self.owner_id
         return {o} if o is not None else set()
 
+    def _note_stranger(self, uid) -> None:
+        """One log line for a message from an id that is not on the
+        allowlist: the id and the time, never the text. It is how a wrong
+        allowlist number gets found - the bot stays silent for its owner,
+        and the log names the id that actually messaged, so the fix is one
+        line in solus.env rather than a guess. `solus-ctl logs` shows it."""
+        when = time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime())
+        print(f"[telegram] stranger message from id={uid} at={when} "
+              f"(not on the allowlist: ignored)", flush=True)
+
     async def _pair_greeting(self, m: dict) -> None:
         """An unknown person in a private chat: give them a pairing code
         (rate limited) so the owner can approve them from the app. In
@@ -315,6 +325,7 @@ class Telegram:
                 continue
             frm = m.get("from") or {}
             if frm.get("id") not in self.allowed:
+                self._note_stranger(frm.get("id"))
                 await self._pair_greeting(m)
                 continue
             chat = m.get("chat") or {}
