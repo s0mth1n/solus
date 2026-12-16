@@ -140,14 +140,21 @@ def test_he_answers_a_card_by_typing(tmp_path, monkeypatch):
     said = [t for k, t in app.tg.sent if k == "text"]
     approved = [t for t in said if "Approved by your reply" in t]
     assert len(approved) == 1, said              # one answer, one action
-    # the second answer changed nothing and said so, in one of the two
-    # honest ways: the card is answered, or it is gone from the queue
-    assert any("already answered" in t or "no card waiting" in t
-               for t in said), said
+    # THE SECOND ANSWER GRANTS NOTHING MORE, AND HE IS ANSWERED (12-16).
+    # This used to pin a sentence ("already answered" or "no card waiting");
+    # the intent is that a word typed at a card that is already settled
+    # neither grants a second time nor disappears into silence.
+    assert len(said) >= 3, said                  # card, approval, a reply
+    assert not any("Approved by your reply" in t for t in said[2:]), said
     srv.stop()
 
 
-def test_a_typed_answer_with_no_card_says_so(tmp_path, monkeypatch):
+def test_a_typed_answer_with_no_card_grants_nothing_and_is_answered(
+        tmp_path, monkeypatch):
+    """A bare yes with no card and nothing else open grants nothing, and it
+    is not silence either: the turn goes on and he gets a reply. The sentence
+    is not pinned - it was a card talking about cards when he had asked about
+    work, and it was removed on purpose (12-16)."""
     app, srv = _app(tmp_path, monkeypatch)
 
     async def go():
@@ -155,7 +162,8 @@ def test_a_typed_answer_with_no_card_says_so(tmp_path, monkeypatch):
         await asyncio.sleep(0.3)
     _run(go())
     said = [t for k, t in app.tg.sent if k == "text"]
-    assert any("no card waiting" in t for t in said), said
+    assert said, "a typed yes with nothing open was answered with silence"
+    assert not app.pending_approvals, app.pending_approvals
     srv.stop()
 
 
@@ -203,6 +211,7 @@ def test_a_typed_answer_before_the_card_exists_grants_nothing(tmp_path,
         card.cancel()
     _run(go())
     said = [t for k, t in app.tg.sent if k == "text"]
-    assert any("no card waiting" in t for t in said), said
+    # nothing granted by the early answer, and the card still reached him
     assert not any(g for g in done["granted"]), done["granted"]
+    assert any("Spend 4,850 rupees" in t for t in said), said
     srv.stop()

@@ -10343,8 +10343,14 @@ class Solus:
             try:
                 from . import offline as _offline
                 if _offline.every_provider_down(self):
-                    await self._offline_turn(t, item.get("message_id"))
-                    return
+                    # AN OFFER IS LOCAL (12-16): starting the task he was
+                    # just offered needs no model, so a yes is honoured with
+                    # every provider down. A message that needs the model
+                    # still falls to the offline line.
+                    if not (self._is_yes(t)
+                            and self._yes_has_an_answer()):
+                        await self._offline_turn(t, item.get("message_id"))
+                        return
                 note = _offline.returned_line(self.store)
                 if note:
                     await self._say(note)
@@ -10423,8 +10429,8 @@ class Solus:
             return
         if not item.get("callback_id") and not item.get("_merged") \
                 and t and not t.startswith("/") and _stitch:
-            if _STOP_PLAIN.match(t) or _AFFIRMATIVE.match(t) \
-                    or _NO.match(t) or _STATUS_PLAIN.match(t) \
+            if _STOP_PLAIN.match(t) or self._is_yes(t) \
+                    or self._is_no(t) or _STATUS_PLAIN.match(t) \
                     or reacts.is_thanks_only(t) or self._quick_now(t) \
                     or (_clear_work(t) and not self._burst
                         and not _looks_fragment(t)) \
@@ -10708,7 +10714,15 @@ class Solus:
             if not item.get("document_file_id") \
                     and await self._maybe_steer(text, item["message_id"]):
                 return
-            if _ACK_ONLY.match(text) and not self.pending_approvals:
+            if _ACK_ONLY.match(text) and not self.pending_approvals \
+                    and not (self._is_yes(text)
+                             and self._yes_has_an_answer()):
+                # "ok" IS A YES WHEN SOMETHING IS OFFERED (12-16): with the
+                # restart notice on the last line, "ok" got a thumbs-up and
+                # no task, because this guard knew about cards and nothing
+                # else. The other words this pattern matches - "k", "cool",
+                # "got it", "noted" - are acknowledgements and stay reactions
+                # whether or not an offer is waiting.
                 # a bare ack is a reaction, never a turn (dogfood 12-09:
                 # "ok" waited minutes behind a long job for a full front
                 # call)
@@ -13195,6 +13209,103 @@ class Solus:
             self.trace("people_record_failed",
                        err=f"{type(e).__name__}: {e}"[:120])
 
+    def _echoed_word(self, text: str) -> str:
+        """The word he typed, if the last line asked for it by name."""
+        word = " ".join((text or "").strip().strip(".!\"'").lower().split())
+        if word not in _ECHO_YES_WORDS and word not in _ECHO_NO_WORDS:
+            return ""
+        last = self.store.last_assistant(CHAT_SESSION) or ""
+        if not last:
+            return ""
+        for rx in (_ECHO_ASK, _ECHO_QUOTED):
+            for m in rx.finditer(last):
+                if m.group(1).strip().lower() == word:
+                    return word
+        return ""
+
+    def _is_yes(self, text: str) -> bool:
+        """Whether he is saying yes.
+
+        The strict forms, a leading yes token with the thing to do after it,
+        or the word the last line asked for by name. Every place that decides
+        "is this a yes" asks this, so a shape his typing takes cannot be
+        honoured in one path and lost in another (12-16)."""
+        if not isinstance(text, str):
+            return False
+        if _AFFIRMATIVE.match(text) or _AFFIRMATIVE_LEAD.match(text):
+            return True
+        return self._echoed_word(text) in _ECHO_YES_WORDS
+
+    def _numbered_pick(self, text: str) -> int:
+        """The option he picked, when the last line was a numbered list.
+
+        He answers a numbered list with the number - "1", "2" - and no word
+        set sees it: _CARD_ANSWER takes "yes 1" but not a bare number. The
+        number is a pick only when the list it answers is on the last line,
+        so the list is checked, never the digit alone."""
+        t = (text or "").strip().strip(".!")
+        if not re.fullmatch(r"\d{1,2}", t):
+            return 0
+        n = int(t)
+        last = self.store.last_assistant(CHAT_SESSION) or ""
+        if not last:
+            return 0
+        nums = {int(m.group(1)) for m in
+                re.finditer(r"(?m)^\s*(\d{1,2})[.)]\s", last)}
+        if len(nums) < 2:
+            nums = {int(m.group(1)) for m in
+                    re.finditer(r"(?:^|\s)(\d{1,2})[.)]\s", last)}
+        return n if n in nums and len(nums) >= 2 else 0
+
+    def _is_no(self, text: str) -> bool:
+        """Whether he is saying no: the strict forms, a prefix form, or the
+        word the last line asked for by name (skip, drop)."""
+        if not isinstance(text, str):
+            return False
+        if _NO.match(text) or _NO_PLAIN.match(text):
+            return True
+        return self._echoed_word(text) in _ECHO_NO_WORDS
+
+    def _pending_offer(self) -> str:
+        """Which offer is waiting for a word: "rerun", "fresh", "text",
+        "card", or "" for none.
+
+        One place that knows what an offer looks like (main 12-16). Three
+        guards grew up separately - the bare-ack guard, the typed-answer
+        guard and the offline branch - and each could lose a yes the others
+        honoured."""
+        try:
+            if json.loads(self.store.kv_get("rerun_offer", "[]")):
+                return "rerun"
+            if json.loads(self.store.kv_get("fresh_offer", "null")):
+                return "fresh"
+            if json.loads(self.store.kv_get("text_offer", "null")):
+                return "text"
+        except (TypeError, ValueError):
+            pass
+        for p in self.pending_approvals.values():
+            if not p.get("answered") and not p.get("granted") \
+                    and not self._approval_expired(p):
+                return "card"
+        return ""
+
+    def _yes_has_an_answer(self) -> bool:
+        """Whether a bare yes has something to answer right now.
+
+        An offer on the record, a card, or a last line that offers something
+        ("Want a fresh one?", "Say the word and I'll start it"). Every
+        early-return guard that could swallow the word calls this instead of
+        carrying its own list: a word he said once and was ignored is the
+        failure this class is made of (12-16)."""
+        if self._pending_offer():
+            return True
+        last = (self.store.last_assistant(CHAT_SESSION) or "").strip()
+        if not last:
+            return False
+        if _OFFER_LINE.search(last) or _PROPOSAL.search(last):
+            return True
+        return not last.rstrip().endswith("?")
+
     async def _typed_approval(self, text: str, item: dict) -> bool:
         """Answer a card by typing, not only by tapping.
 
@@ -14412,6 +14523,16 @@ class Solus:
                 self._turn_sched_wm = 0
                 self._turn_sched_snap = None
             model_text = text
+            # A NUMBER ANSWERS A NUMBERED LIST (main 12-16): "1" and "2" are
+            # how he picks an option, and the list is the only thing that
+            # makes the digit mean anything. It is handed to the turn with
+            # that reading and no action is invented from it.
+            _pick = self._numbered_pick(text) \
+                if isinstance(text, str) else 0
+            if _pick:
+                model_text = (f"{text}\n[he is answering the numbered list "
+                              f"above: option {_pick}]")
+                self.trace("numbered_pick", option=_pick)
             offer: list = []
             expired = False
             try:
@@ -14450,7 +14571,8 @@ class Solus:
                     fresh = None
                     self.store.kv_set("fresh_offer", "null")
             if isinstance(text, str) and (offer or fresh) and (
-                    _NO.match(text) or text.strip().startswith("\U0001F44E")):
+                    self._is_no(text)
+                    or text.strip().startswith("\U0001F44E")):
                 # a decline consumes the offer: a later bare "yes" must
                 # find nothing to answer
                 self.store.kv_set("rerun_offer", "[]")
@@ -14474,14 +14596,14 @@ class Solus:
                 return
             if expired and not fresh and not offer \
                     and isinstance(text, str) and (
-                        _AFFIRMATIVE.match(text) or _FRESH_YES.match(text)):
+                        self._is_yes(text) or _FRESH_YES.match(text)):
                 await self._say("Yes to what? Tell me the task.",
                                    reply_to=self._current_msg_id)
                 self._dup_silence = True
                 self._delegated_this_turn = True
                 return
             if fresh and isinstance(text, str) and (
-                    _AFFIRMATIVE.match(text) or _FRESH_YES.match(text)):
+                    self._is_yes(text) or _FRESH_YES.match(text)):
                 self.store.kv_set("fresh_offer", "null")   # once, then gone
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("text_offer", "null")
@@ -14502,7 +14624,7 @@ class Solus:
                                    reply_to=self._current_msg_id)
                 self._dup_silence = True
                 return
-            if offer and isinstance(text, str) and _AFFIRMATIVE.match(text):
+            if offer and isinstance(text, str) and self._is_yes(text):
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("fresh_offer", "null")
                 self.store.kv_set("text_offer", "null")
@@ -14524,13 +14646,13 @@ class Solus:
                     model_text = (f"{text}\n[I just restarted: "
                                   + ", ".join(redone)
                                   + ". Acknowledge briefly, do not delegate.]")
-            elif isinstance(text, str) and _AFFIRMATIVE.match(text) \
+            elif isinstance(text, str) and self._is_yes(text) \
                     and (revived := await self._answer_text_offer(text)):
                 # the owner said yes to the message that was cut off:
                 # run that message as this turn
                 text = model_text = revived
                 _TURN_TEXT.set(revived)
-            elif isinstance(text, str) and _AFFIRMATIVE.match(text):
+            elif isinstance(text, str) and self._is_yes(text):
                 last = self.store.last_assistant(CHAT_SESSION)
                 if last and (_OFFER_LINE.search(last) or not (
                         last.rstrip().endswith("?")
@@ -15074,7 +15196,7 @@ class Solus:
                 self._react_pick(reply_to, reacts.UNCLEAR)
             elif not delegated and reply_to and reply_to not in getattr(
                     self, "_reacted_ids", ()) and not (
-                    isinstance(text, str) and _NO.match(text)):
+                    isinstance(text, str) and self._is_no(text)):
                 # a chat answer with no reaction yet: 👍, never silence
                 # (a plain "no" is the one exception: no reaction)
                 self._react_pick(reply_to, reacts.CHAT)
@@ -22791,6 +22913,34 @@ _AFFIRMATIVE = re.compile(
     r"^\s*(do it|yes|yeah|yep|yup|go ahead|ok(ay)?|sure|haan|ha|kar ?do|"
     r"go for it|sounds good|let'?s do it|please do)[.! ]*$", re.I)
 
+# A YES THAT COMES WITH THE THING TO DO (main 12-16). His real messages are
+# "yeah go ahead", "ok submit", "go ahead with it then", "yes this is it" -
+# a leading yes token and then the rest. _AFFIRMATIVE above stays the strict
+# subset it always was, so nothing that works today stops working; this is
+# the shape his typing actually takes. The tail is capped at six words so a
+# yes that opens a new instruction of its own ("ok now make the ppt with the
+# new numbers and send it") is still read as an instruction.
+_AFFIRMATIVE_LEAD = re.compile(
+    r"^\s*(?:do it|yes|yeah|yep|yup|go ahead|ok(?:ay)?|sure|haan|ha|"
+    r"kar ?do|go for it|sounds good|let'?s do it|please do)\b"
+    r"(?:[\s,]+\S+){0,5}[.! ]*$", re.I)
+
+# THE ECHOED VERB (main 12-16). Instinct asks for the word by name - 'Reply
+# "go" to submit as is', 'Say "push" and I'll push', 'tell me "done"' - and
+# he answers with exactly that word. It is a yes only because the last line
+# asked for it, so the ask is checked, never the word alone. skip and drop
+# are the same shape on the no side.
+_ECHO_YES_WORDS = frozenset({"go", "send", "submit", "apply", "push",
+                             "post", "post it", "done"})
+_ECHO_NO_WORDS = frozenset({"skip", "drop"})
+_ECHO_ASK = re.compile(
+    r"(?i)(?:reply|say|send|tell me|answer|type)\b[^.\n]{0,24}?"
+    r"[\"'\u201c\u2018]?(go|send|submit|apply|push|post(?: it)?|done|"
+    r"skip|drop)[\"'\u201d\u2019]?(?![a-z])")
+_ECHO_QUOTED = re.compile(
+    r"(?i)[\"'\u201c\u2018](go|send|submit|apply|push|post(?: it)?|done|"
+    r"skip|drop)[\"'\u201d\u2019](?![a-z])")
+
 _NO = re.compile(
     r"^\s*(no|nope|nah|no thanks|no thx|not now|don'?t bother)"
     r"[.! ]*$", re.I)
@@ -26883,7 +27033,7 @@ _ACK_PLAIN = re.compile(
 # acks that decide nothing (yes/no/sure answer cards, thanks has its own
 # path): a reaction is the whole reply, they never become a turn
 _ACK_ONLY = re.compile(
-    r"(?i)^\s*(?:(?:ok|okay|kk|k|got it|noted|nice|cool|great)[.!,]*"
+    r"(?i)^\s*(?:(?:ok|okay|kk|k|got it|noted|nice|cool|great|good)[.!,]*"
     r"\s*)+$")
 
 
