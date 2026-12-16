@@ -8,11 +8,16 @@ a time or a place - "my dentist is Dr Suresh at Deenanath" came back for it.
 Measured: of the 73 bridge words across the 24 entries, "ate" was the only one
 that matched a fact whose only words were prepositions and articles.
 
-TWO TESTS, because the fix is one word but the defect is a shape:
+FOUR TESTS, because the fix is one word but the defect is a shape, and it has
+a second door:
 - nothing in the bridge may match a fact that says nothing but a preposition,
   which is the user-visible form;
 - and no bridge word may porter-stem onto a preposition or article it is not,
-  which is the rule to look for when the next word is added.
+  which is the rule to look for when the next word is added;
+- a QUESTION that says "ate" must not match every fact saying "at" either -
+  the query words go through the same tokenizer, so the same rule applies to
+  them and "ate" is dropped from the words searched while still bridging;
+- and dropping it must not lose the bridge, or the fix would answer nothing.
 """
 import os
 import sqlite3
@@ -99,6 +104,49 @@ def test_no_bridge_word_stems_onto_a_preposition_it_is_not():
         f"{len(BRIDGE_WORDS)} bridge words stemmed with porter and compared "
         f"with {len(PREPOSITIONS)} prepositions and articles; these fold onto "
         f"one they are not: {offenders}")
+
+
+def _three_facts(store):
+    now = time.time()
+    for text in ("dinner at Malaka Spice on Tuesday",
+                 "my dentist is Dr Suresh at Deenanath",
+                 "the exam is at 10am on the 12th"):
+        store.remember("fact", text, source="chat", trust="owner",
+                       ts=now - 60)
+    store.db.commit()
+    return now
+
+
+def test_a_question_that_says_ate_does_not_match_every_at(store):
+    """THE SAME DEFECT THROUGH ANOTHER DOOR (gate 12-18). Removing "ate" as a
+    bridge target does not stop a question that SAYS it: the query words go
+    through the same porter tokenizer, so "where did i ate" - a plausible typo
+    of "eat" - matched every fact saying "at", dentist included. The rule is
+    the one the stem test above states, applied to the question's own words."""
+    now = _three_facts(store)
+    explain: dict = {}
+    lines = [str(x) for x in store.recall("where did i ate", now=now,
+                                          explain=explain)]
+    # the behaviour first: the answer comes back, the "at" facts do not
+    assert any("dinner" in line.lower() for line in lines), lines
+    assert not [line for line in lines if "dentist" in line.lower()], lines
+    assert not [line for line in lines if "exam" in line.lower()], lines
+    # and the mechanism, so a future change that gets here another way is seen
+    assert "ate" in explain.get("dropped", []), explain
+    assert "ate" not in explain.get("words", []), explain
+
+
+def test_dropping_the_word_still_lets_the_bridge_find_the_fact(store):
+    """The drop is from the search, not from the question: "ate" is the one
+    place the word is worth something, because the bridge maps it to dinner,
+    lunch and the rest. A fix that threw the word away entirely would answer
+    nothing at all."""
+    now = time.time()
+    store.remember("fact", "dinner at Malaka Spice on Tuesday", source="chat",
+                   trust="owner", ts=now - 60)
+    store.db.commit()
+    lines = [str(x) for x in store.recall("where did i ate", now=now)]
+    assert any("dinner" in line.lower() for line in lines), lines
 
 
 def test_where_did_i_eat_finds_dinner_and_not_the_dentist(store):

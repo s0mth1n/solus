@@ -1056,6 +1056,53 @@ def _added_words(new_text: str, owner_text: str) -> str | None:
 
 
 
+# A QUERY WORD THAT ONLY MEANS "AT" IS NOT A WORD TO SEARCH FOR (gate 12-18).
+# The bridge fix stopped "ate" being a target; the query side has the same
+# hole, because a question's words go through the same porter tokenizer:
+# "where did i ate" matched every fact saying "at", dentist included. The rule
+# is the one tests/test_recall_bridge.py states - a token whose porter stem is
+# the stem of a preposition or an article carries no meaning of its own - so it
+# is dropped from the words that are searched, and kept for the bridge, which
+# is the one place "ate" IS worth something.
+_STEM_DB = None
+_STEM_CACHE: dict = {}
+_STEM_POISON = None
+
+
+def _porter_stem(word: str) -> str:
+    """What the index's own tokenizer makes of this word. One row at a time on
+    purpose: fts5vocab points every term at the first row when several words
+    share a table, which is how a stem test of mine passed while lying."""
+    global _STEM_DB
+    got = _STEM_CACHE.get(word)
+    if got is not None:
+        return got
+    if _STEM_DB is None:
+        _STEM_DB = sqlite3.connect(":memory:")
+        _STEM_DB.execute(
+            "CREATE VIRTUAL TABLE stems USING fts5(w, tokenize='porter')")
+        _STEM_DB.execute("CREATE VIRTUAL TABLE stems_v USING fts5vocab(stems, "
+                         "'row')")
+    _STEM_DB.execute("DELETE FROM stems")
+    _STEM_DB.execute("INSERT INTO stems(w) VALUES (?)", (word,))
+    row = _STEM_DB.execute("SELECT term FROM stems_v").fetchone()
+    _STEM_CACHE[word] = row[0] if row else word
+    return _STEM_CACHE[word]
+
+
+def _poison_stems() -> set:
+    """The stems of the words that make a sentence say nothing: a query token
+    that lands on one of these matches every fact with a time or a place."""
+    global _STEM_POISON
+    if _STEM_POISON is None:
+        _STEM_POISON = {
+            _porter_stem(w) for w in (
+                "the a an at on in of to is it and or for with by as be that "
+                "this from into over under after before my i we you he she "
+                "they was were are do does did").split()}
+    return _STEM_POISON
+
+
 # A question's words are rarely the words the fact was told in
 # (dogfood parity K1: "where did we eat" never matches "dinner at
 # Malaka Spice" in FTS). The semantic lane (B3) is the real bridge;
@@ -4986,14 +5033,21 @@ class Store:
             return all(re.search(r"(?<!\d)%s(?!\d)" % re.escape(n), t)
                        for n in nums)
 
+        # the words worth searching, after the filler and after anything that
+        # only means a preposition once porter has folded it
+        _poison = _poison_stems()
+        searched = [w for w in words if _porter_stem(w.lower()) not in _poison]
+        if explain is not None:
+            explain["words"] = list(searched)
+            explain["dropped"] = [w for w in words if w not in searched]
         rows = []
-        if words:
+        if searched:
             # every term quoted so punctuation never breaks the FTS syntax.
             # ranked by the derived porter index (step 5): 'work' must
             # find 'works at Crux' (dogfood T1), which the unstemmed
             # memory_fts misses; memory rows only - messages and pages
             # never enter recall through content matching
-            fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+            fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in searched)
             try:
                 rows = self.db.execute(
                     "SELECT m.id, m.text, m.status, m.ts, m.trust, "
@@ -5006,12 +5060,12 @@ class Store:
                     (fts_q, limit * (8 if nums else 3)),
                 ).fetchall()
             except sqlite3.OperationalError:
-                clause = " OR ".join("text LIKE ?" for _ in words)
+                clause = " OR ".join("text LIKE ?" for _ in searched)
                 rows = self.db.execute(
                     f"SELECT id, text, status, ts, trust FROM memory WHERE "
                     f"({clause}) AND superseded_by IS NULL "
                     "ORDER BY id DESC LIMIT ?",
-                    [f"%{w}%" for w in words] + [limit],
+                    [f"%{w}%" for w in searched] + [limit],
                 ).fetchall()
             if explain is not None and rows:
                 # HOW MANY THERE ARE, not just how many fit: the answer says
@@ -5060,7 +5114,8 @@ class Store:
         n_lex = len(rows)
         rows, sims = self._vec_recall(query or "", rows, limit * 3)
         if explain is not None:
-            explain.update({"query": query, "words": list(words),
+            explain.update({"query": query, "words": list(searched),
+                            "query_words": list(words),
                             "nums": list(nums), "lexical_n": n_lex,
                             "candidates": len(rows),
                             "semantic": len(rows) > n_lex})
