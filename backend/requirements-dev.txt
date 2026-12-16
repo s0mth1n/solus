@@ -15,3 +15,10 @@ pytest-timeout
 # failing first. Without the test this bound would be a comment that looks
 # like a guarantee.
 mcp>=2.3,<3
+# pydantic is what the SDK's AnyUrl needs (solus/mcp_auth.py imports it
+# lazily on that path), so it belongs beside mcp rather than in the runtime
+# file: a box with no MCP server configured needs neither.
+pydantic>=2.0
+# the ACP/MCP round-trip test stands a real server up on loopback
+# (tests/test_mcp_oauth.py, behind importorskip)
+uvicorn>=0.30

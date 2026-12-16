@@ -37,3 +37,38 @@ declares `mcp>=2.3` so a test environment installs it and the whole file runs
 This is env, not code: the five failures that appeared on the merged tree at
 da707189 all carried the same `ModuleNotFoundError` line. Do not hand-install
 the SDK on a box to make them pass; install the dev requirements instead.
+## A box built from requirements.txt alone is not the box the suite has been running on
+
+The product's own declarations were right and the test box was wrong. On
+12-16 a full sweep found `backend/requirements.txt` already declaring
+indic-transliteration, croniter, sherpa-onnx and trafilatura, and
+`backend/requirements-dev.txt` already declaring mcp - while the venv the
+suite ran on had exactly one of them installed (trafilatura). Every green that
+night came from a box that is not the box a user gets, which is the same shape
+as a gate that never reads the return code: the check and the thing it checks
+were never the same thing.
+
+The reds that came from it, each with the package it needs:
+
+- tests/test_dates.py - the Hinglish half (19 skipped here) needs
+  indic-transliteration; the Latin half runs without it, so the guard is a
+  marker on the Hinglish tests and not a skip at module scope.
+- tests/test_voice_in.py::test_a_devanagari_transcript_reaches_the_turn_as_latin
+  - the same package, and the same shape of guard: one test skipped, the other
+  seven run.
+- tests/test_cron_glue.py - croniter, already guarded with importorskip.
+- tests/test_mcp_oauth.py - the mcp SDK (and pydantic, which its AnyUrl needs),
+  already guarded.
+
+The fix is one command, not a hand-install:
+
+    pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+`tests/test_gate_env.py::test_every_third_party_import_is_declared` is the
+check: it walks every import in solus/, tests/ and scripts/, and fails naming
+the file and the package when one is undeclared. It went green on 12-16 by
+declaring the two genuinely missing test-only packages (uvicorn, pydantic) and
+teaching it the two spellings that were already declared - PIL for Pillow, and
+indic_transliteration for indic-transliteration - plus the repo-level scripts/
+directory, where `release` lives and which is a module in the tree, not a
+package to install.

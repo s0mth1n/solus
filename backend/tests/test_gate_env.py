@@ -29,7 +29,14 @@ ALIAS = {"yaml": "pyyaml", "fpdf": "fpdf2", "pytest_timeout": "pytest-timeout",
          "sqlite_vec": "sqlite-vec",
          # same spelling split: the local TTS engine imports sherpa_onnx and
          # the distribution is sherpa-onnx (solus/voice-replies, 12-16)
-         "sherpa_onnx": "sherpa-onnx"}
+         "sherpa_onnx": "sherpa-onnx",
+         # Pillow is the distribution and PIL is the module it provides
+         # (solus/vision.py, solus/photo_pdf.py). The declaration was there;
+         # the gate could not see it and called a fresh checkout broken.
+         "PIL": "pillow",
+         # the transliterator is declared as indic-transliteration while the
+         # module is indic_transliteration (solus/translit.py)
+         "indic_transliteration": "indic-transliteration"}
 
 # the gate's flags that are only understood with a plugin installed
 GATE_FLAGS = {"--timeout": "pytest-timeout", "-n": "pytest-xdist"}
@@ -55,7 +62,21 @@ def _requirements() -> set:
 
 
 def _local_names() -> set:
+    """Every module the tree provides, so a local import is not a package.
+
+    The repo-level scripts/ is part of it: tests/test_releases.py and
+    test_release_gaps.py import release, which is scripts/release.py on this
+    checkout (the deploy chain's own command), and walking only BACKEND made
+    the gate call a file that is right there an undeclared dependency.
+    """
     names = set()
+    for dp, _dns, fns in os.walk(os.path.join(os.path.dirname(BACKEND),
+                                             "scripts")):
+        if "__pycache__" in dp:
+            continue
+        for f in fns:
+            if f.endswith(".py"):
+                names.add(f[:-3])
     for dp, dns, fns in os.walk(BACKEND):
         if any(part in dp for part in (".git", "node_modules", "__pycache__",
                                        "out", ".venv")):
