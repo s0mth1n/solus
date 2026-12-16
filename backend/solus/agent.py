@@ -2802,6 +2802,16 @@ class Solus:
         """Tasks left running by a restart are parked and announced once,
         never silently lost and never auto-revived into the queue. The
         stale 👀 on the origin message flips to 😐."""
+        # AN ALARM FROM THE LAST PROCESS IS HISTORY, NOT A RECOVERY (main
+        # 12-16): a stall flag left behind by the process that died would make
+        # the first beat of this one narrate "is moving again" for an alarm
+        # nobody in this process raised. A loop that is really stuck is found
+        # again by the watcher, on its own evidence.
+        try:
+            for _name in loopsmod.LOOPS:
+                self.store.kv_set(f"loop_stuck:{_name}", "")
+        except Exception:       # noqa: BLE001
+            pass
         # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
         # registry says "running" and the process is gone, so it is marked
         # rather than claimed - nothing is left unaccounted for, and no row
@@ -3223,6 +3233,10 @@ class Solus:
                 self.trace("poll_retry_in", n=fails, seconds=int(wait))
                 await asyncio.sleep(wait)
 
+    #: how often a live delivery loop pulses, in seconds. Below the loop's
+    #: stale limit in loops.LOOPS (120 s), so an idle loop is visibly alive
+    #: and a dead one still shows up as stale.
+    DELIVERY_PULSE_S = 30.0
     #: how many deaths in a row before a loop is left down
     LOOP_MAX_FAILS = 5
     #: the wait before each restart, in seconds
@@ -3306,26 +3320,55 @@ class Solus:
             await asyncio.sleep(1)
             fails = 0
 
+    def _delivery_wedged(self, now: float | None = None) -> int:
+        """Seconds the delivery loop has had work it has not delivered.
+
+        Zero when there is nothing queued: an idle loop owes nobody a
+        delivery, so it cannot be stuck (main 12-16)."""
+        try:
+            if int(self.results.qsize()) <= 0:
+                return 0
+        except Exception:       # noqa: BLE001
+            return 0
+        now = time.time() if now is None else now
+        last = float(getattr(self, "_last_delivery_done", 0) or 0)
+        if not last:
+            return int(now - float(getattr(self, "_boot_ts", now) or now))
+        return int(max(0.0, now - last))
+
+    async def _loop_stall_pass(self) -> None:
+        """One check of every loop, once, so a test can run it without
+        waiting for the clock.
+
+        A loop that is alive but doing nothing is as bad as a dead one, and
+        says the same kind of line - once - and says it is moving again when
+        it does (main 12-16). The exception is a loop that has nothing to do:
+        the delivery loop between messages is idle, not stuck, and the only
+        evidence of a real problem there is work it has not delivered."""
+        for row in loopsmod.stuck(self):
+            if row["name"] == "delivery":
+                wedged = self._delivery_wedged()
+                if wedged < int(row["stale_s"]):
+                    continue        # idle: nothing owed, nothing to say
+                row = dict(row, age_s=wedged)
+            key = f"loop_stuck:{row['name']}"
+            if self.store.kv_get(key):
+                continue
+            self.store.kv_set(key, "1")
+            self.trace("loop_stuck", loop=row["name"], age=row["age_s"])
+            await self._poll_say(
+                (row["label"][0].upper() + row["label"][1:]) +
+                " is still running but has done nothing for " +
+                str(row["age_s"] // 60 or 1) + " minutes (it " +
+                row["does"] + "). Everything else keeps running; "
+                "if it stays quiet, restart me.")
+
     async def _loop_stall_watch(self) -> None:
-        """A loop that is alive but doing nothing is as bad as a dead one:
-        it says the same kind of line, once, and says it is moving again
-        when it does (main 12-16)."""
+        """The clock: one pass every 30 seconds."""
         while not self._stopping:
             await asyncio.sleep(30)
             try:
-                for row in loopsmod.stuck(self):
-                    key = f"loop_stuck:{row['name']}"
-                    if self.store.kv_get(key):
-                        continue
-                    self.store.kv_set(key, "1")
-                    self.trace("loop_stuck", loop=row["name"],
-                               age=row["age_s"])
-                    await self._poll_say(
-                        (row["label"][0].upper() + row["label"][1:]) +
-                        " is still running but has done nothing for " +
-                        str(row["age_s"] // 60 or 1) + " minutes (it " +
-                        row["does"] + "). Everything else keeps running; "
-                        "if it stays quiet, restart me.")
+                await self._loop_stall_pass()
             except Exception as e:  # noqa: BLE001
                 self.trace("loop_stall_watch_error", err=type(e).__name__)
 
@@ -4735,10 +4778,26 @@ class Solus:
         # hand its result to the queue or deliver it itself: with no
         # loop running, a queued result is a result nobody reads
         self._delivery_live = True
+        # A DELIVERY LOOP WITH NOTHING TO DELIVER IS IDLE, NOT STUCK (main
+        # 12-16). The loop blocks on the queue, so it only beat when work
+        # arrived: an idle bot looked stuck every two minutes and then
+        # "moving again" the moment a message came, which on his box was six
+        # messages in half an hour with nothing wrong. The pulse now comes
+        # from the loop being alive at all, on its own clock, and stops with
+        # it; whether it is making progress is a different question, and the
+        # stall watcher asks it with the backlog (see _delivery_wedged).
+        pulse = asyncio.ensure_future(self._delivery_pulse())
         try:
             await self._delivery_loop_inner()
         finally:
+            pulse.cancel()
             self._delivery_live = False
+
+    async def _delivery_pulse(self) -> None:
+        """The delivery loop is alive: a beat on its own clock, not on work."""
+        while not self._stopping:
+            self._beat("delivery")
+            await asyncio.sleep(self.DELIVERY_PULSE_S)
 
     async def _delivery_loop_inner(self) -> None:
         while not self._stopping:
@@ -4760,6 +4819,7 @@ class Solus:
                     self.trace("ack_gate_timeout", id=(res or {}).get("task_id"))
             try:
                 await self._deliver(res)
+                self._last_delivery_done = time.time()
             except Exception as e:
                 import traceback
                 # a delivery that raised left no line at all: the print went
