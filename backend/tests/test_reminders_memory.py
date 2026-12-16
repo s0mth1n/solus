@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from datetime import datetime
 
 from solus import tools
 from solus.store import Store
@@ -36,9 +37,13 @@ def test_reminder_survives_restart_and_fires_late(tmp_path):
     srv.stop()
     # the exact sentence, not a substring: one parenthetical carrying the
     # scheduled time and how late it is
-    _due = time.strftime("%H:%M", time.localtime(
+    # the sentence is rendered in HIS zone (app._clock_hm), so the expected
+    # one is built from the same clock. time.localtime here was the box's
+    # zone: green on a dev box in IST, red on the live box in UTC, for a
+    # difference the product does not have (12-16).
+    _due = app._clock_hm(
         app.store.db.execute("SELECT due FROM reminders WHERE id=?",
-                             (rid,)).fetchone()["due"]))
+                             (rid,)).fetchone()["due"])
     assert sent == [f"Reminder: call Ravi (due {_due}, 3 h ago)"]
     assert app.store.reminders_due(time.time()) == []
 
@@ -56,9 +61,9 @@ def test_failed_send_keeps_reminder_and_retries_with_backoff(tmp_path):
     assert [r["id"] for r in due] == [rid]
     run(app._fire_reminder(due[0], now + 31))
     srv.stop()
-    _due2 = time.strftime("%H:%M", time.localtime(
+    _due2 = app._clock_hm(
         app.store.db.execute("SELECT due FROM reminders WHERE id=?",
-                             (rid,)).fetchone()["due"]))
+                             (rid,)).fetchone()["due"])
     assert sent == [f"Reminder: water plants (set for {_due2})"]
     assert app.store.reminders_due(now + 4000) == []
 
@@ -495,3 +500,28 @@ def test_a_reminder_ask_names_only_the_action_it_stores(tmp_path):
     assert len(rows) == 1, [dict(r) for r in rows]
     assert rows[0]["text"] == "call Deepa about the visa", rows[0]["text"]
     srv.stop()
+
+
+def test_the_reminder_line_uses_his_zone_not_the_box_clock(tmp_path):
+    """The two tests above were red on a box in UTC and green on one in IST
+    for exactly this reason: the line is rendered in the owner's zone. This
+    pins it with a zone neither box is likely to be in."""
+    from zoneinfo import ZoneInfo
+
+    app, srv = make_app(tmp_path, [])
+    app.cfg.timezone = "Pacific/Auckland"
+    sent = _capture_fail(app, [])
+    due = 1_800_000_000.0                     # a fixed instant
+    rid = app.store.reminder_add(due, "call Ravi")
+    try:
+        run(app._fire_reminder(
+            app.store.db.execute("SELECT * FROM reminders WHERE id=?",
+                                 (rid,)).fetchone(), due + 10))
+    finally:
+        srv.stop()
+    want = datetime.fromtimestamp(due, ZoneInfo("Pacific/Auckland")) \
+        .strftime("%H:%M")
+    box = time.strftime("%H:%M", time.localtime(due))
+    assert sent and want in sent[0], (sent, want)
+    if box != want:                # on a box that happens to be NZ too
+        assert box not in sent[0], sent
