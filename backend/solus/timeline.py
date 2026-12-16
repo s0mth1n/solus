@@ -33,8 +33,9 @@ def _day(ts) -> str:
         ts = float(ts or 0)
     except (TypeError, ValueError):
         return "no date"
-    return time.strftime("%Y-%m-%d", time.localtime(ts)) if ts > 0 \
-        else "no date"
+    from .dates import owner_day
+    # HIS DAY (main 12-16): a timeline entry's date is the day he lived it
+    return owner_day(ts) if ts > 0 else "no date"
 
 
 def period(st, text: str, now: float):

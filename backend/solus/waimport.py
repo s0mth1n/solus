@@ -414,7 +414,8 @@ def _render(rows, owner: str, cap_chars: int) -> tuple:
             consumed += 1
             continue                    # a line that holds a secret is never sent
         who = "OWNER" if r["sender"] == owner else r["sender"]
-        day = time.strftime("%Y-%m-%d", time.localtime(r["ts"])) if r["ts"] else ""
+        from .dates import owner_day
+        day = owner_day(r["ts"]) if r["ts"] else ""
         ln = f"[{day}] {who}: {' '.join(redact(r['text']).split())[:400]}"
         if used + len(ln) > cap_chars:
             break
