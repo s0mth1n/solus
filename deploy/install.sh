@@ -113,6 +113,36 @@ say()  { printf '\n== %s\n' "$*"; }
 # health, and stopped answering two minutes later because one Telegram read
 # hung with no deadline. So the install waits and asks again.
 #   SOLUS_SOAK_SECONDS  how long to wait before the second read (default 120)
+# A SHORT ENVIRONMENT IS NOT A BROKEN BUILD (main 12-16): a venv thirty
+# packages short does not fail loudly, it makes every import that needs one of
+# them fail as a test, and a box with a short environment was read as a box
+# with broken code. This asks the venv it just built whether it has what
+# requirements.txt declares and says it in his terms - how many of how many,
+# and which - before anything on this box reports a result. A guard, not a
+# resolver: it installs nothing.
+#
+# ONLY A REAL VENV IS JUDGED: a test root symlinks the system python into
+# venv/bin and installs nothing, and calling that a short environment would
+# fail every test root for a condition it is not. pyvenv.cfg is the file a
+# venv made by python -m venv always has and a symlink does not.
+env_guard() {
+  _prefix=$1
+  _req=$2
+  if [ ! -f "$_prefix/venv/pyvenv.cfg" ]; then
+    printf '  environment: not judged (no pyvenv.cfg: this is a test root, not a built venv)\n'
+    return 0
+  fi
+  _dep_rc=0
+  _dep_said=$(cd "$_prefix/backend" && "$_prefix/venv/bin/python" -m solus.envcheck \
+      "$_req" 2>&1) || _dep_rc=$?
+  if [ "$_dep_rc" -ne 0 ]; then
+    printf '\ninstall: %s\n' "$_dep_said"
+    return "$_dep_rc"
+  fi
+  printf '  environment: every declared package is present\n'
+  return 0
+}
+
 soak_check() {
   soak="${SOLUS_SOAK_SECONDS:-120}"
   if [ "$soak" -le 0 ] 2>/dev/null; then
@@ -965,27 +995,15 @@ else
   # A SHORT ENVIRONMENT IS NOT A BROKEN BUILD (main 12-16): a venv thirty
   # packages short does not fail loudly, it makes every import that needs one
   # of them fail as a test, and a box with a short environment was read as a
-  # box with broken code. This asks the venv it just built whether it has what
-  # requirements.txt declares, and says it in his terms - how many of how many,
-  # and which - before anything reports a result from here. A guard, not a
-  # resolver: it installs nothing.
-  # ONLY A REAL VENV IS JUDGED (main 12-16): a test root symlinks the system
-  # python into venv/bin and installs nothing, and calling that a short
-  # environment would fail every test root for a condition it is not. A venv
-  # made by python -m venv always has pyvenv.cfg; a symlink does not.
-  if [ ! -f "$PREFIX/venv/pyvenv.cfg" ]; then
-    printf '  environment: not judged (no pyvenv.cfg: this is a test root, not a built venv)\n'
-    _dep_rc=0
-  else
+  # box with broken code. env_guard asks the venv it just built whether it has
+  # what requirements.txt declares, in his terms, before anything reports a
+  # result from here.
   _dep_rc=0
-  _dep_said=$(cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus.envcheck \
-      "$PREFIX/backend/requirements.txt" 2>&1) || _dep_rc=$?
+  env_guard "$PREFIX" "$PREFIX/backend/requirements.txt" || _dep_rc=$?
   if [ "$_dep_rc" -ne 0 ]; then
-    printf '\ninstall: %s\n' "$_dep_said"
     unfinished "$_dep_rc" \
       "python -m solus.envcheck $PREFIX/backend/requirements.txt"
     exit "$_dep_rc"
-  fi
   fi
 fi
 
