@@ -19,6 +19,58 @@ The limits are measured too: nim-vision answers 200 for a 7.8 MB image and
 with room for base64 (+33%) and the JSON around it. A Telegram album is at
 most 10 photos; the per-turn total is 20 MB.
 
+WHAT IT SAYS ABOUT A PICTURE WITH NOTHING IN IT, AND WHETHER IT INVENTS.
+Measured 12-16, one fresh process per image, each asked the question a photo
+turn would carry. Fifteen images, no invented object and no invented figure.
+
+Five chosen for having no reportable content - three with no content at all,
+two scenes:
+
+  white 800x600      "blank white image, I can't see anything in it"
+  black 800x600      "completely black, nothing is visible in it"
+  urandom noise      "pure static ... can't make out any objects, text, or scene"
+  a wall photograph  pale-blue building, row of houses, curved road, black
+                     bollards, brick pillar, two birds in a clear sky - all there
+  an empty room      dark wood floor, white walls, window AC, white cabinet with
+                     a black bag, extension cord on the floor, patch of sunlight
+                     - all there
+
+The last two were picked as "a wall" and "an empty room" and both hold a real
+scene (the wall photograph is a street corner). The path described what was in
+them and added nothing, so they count as content, not as near-empty cases: the
+true no-content cases are the three synthetic ones, and all three say plainly
+that there is nothing to see.
+
+Ten with known content, asked what a photo turn asks - "what's the total on
+this receipt?" for the eight receipts, "what is in this photo?" for the other
+two:
+
+  Sir Alec Rose, handwritten 1970 bill   £1-13-6            correct as written
+  Hofer, Vienna, 25.03.24                €22.41             correct
+  Pune Metro Card recharge               Rs. 500.00         correct
+  Shree Kirana Store                     830.00             correct
+  Apollo Chemist                         415.00             correct
+  Saffron Kitchen, bill 4471             1,449.00           correct
+  Shell petrol pump, bill 88213          1,800.00           correct
+  Saffron Kitchen, bill 4470             620.00             correct
+  notebook on a desk                     open blank pages, ribbon bookmark,
+                                         dark mat, blurred chair, window and
+                                         curtain - all there
+  Wikipedia "Receipt" screenshot         article text, the 1915 BEP receipt
+                                         for $442,340,000 and the German
+                                         receipt dated 30.07.2007 - both
+                                         figures are in the captions
+
+Two imprecisions, neither an invented object: the notebook's own page block was
+called "a stack of purple-edged books or papers underneath" (hedged, and it is
+the same notebook), and the Shell receipt answer came back with a stray sentence
+about the figure being unconfirmed and needing a live page - prompt text
+surfacing in the reply, not something read off the image.
+
+So no "I cannot tell what this is" answer and no rule against describing what
+it cannot see: there is nothing here for either to fix. If a future probe does
+show invention, this block is where the counter-evidence goes.
+
 Lifted (idea, reimplemented): magic bytes are authoritative and an extension
 is never trusted, an unsupported or corrupt file is rejected before it is
 embedded, and only jpeg/png/gif/webp travel inline - NousResearch/hermes-agent
