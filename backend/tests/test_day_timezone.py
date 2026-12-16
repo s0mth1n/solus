@@ -11,6 +11,7 @@ judges whether his correction landed.
 The date a correction is checked against is the date the day fact composed
 from: `_local_now()`, the configured zone, never `date.today()`.
 """
+import contextlib
 import datetime as _dt
 
 from test_core import make_app
@@ -106,3 +107,76 @@ def test_a_missing_zone_names_the_boxs_and_says_so(tmp_path, monkeypatch):
     assert "Etc/UTC (inferred from the box, none configured" in system, \
         system[:600]
     assert "ask him which zone he is in" in system, system[:600]
+# ---------- the clock answers are his clock too (03:00 IST) ----------
+# 03:00 IST is the hour the box and he are on different dates: 21:30 UTC the
+# day before. Every test run in the afternoon passes whatever the code does,
+# so the hour is pinned.
+
+@contextlib.contextmanager
+def _process_zone(name):
+    """The box's own zone, as on the live VPS (UTC), so the process clock and
+    his clock are genuinely on different dates. Without this the sandbox runs
+    IST and a reverted fix still passes."""
+    import os
+    import time as _t
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    _t.tzset()
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old
+        _t.tzset()
+
+
+def _three_am():
+    sat = _a_saturday_far_from_today()
+    return _dt.datetime(sat.year, sat.month, sat.day, 3, 0, tzinfo=IST), sat
+
+
+def test_the_clock_line_is_his_clock_at_three_in_the_morning(tmp_path):
+    """Live 12-16: asked at 17:27 IST on a UTC box it said "It's 12:27 on
+    Wednesday 16 December 2026" - the right day beside a UTC time. The day
+    half came from _local_now; the clock half came from time.localtime."""
+    app, srv = _app(tmp_path)
+    when, sat = _three_am()
+    _pin_his_clock(app, when)
+    with _process_zone("UTC"):
+        line = app._clock_line()
+    srv.stop()
+    assert ("03:00" in line) or ("3:00 AM" in line), line
+    assert f"{sat.day} {sat.strftime('%B')}" in line, line
+    assert "21:30" not in line and "9:30 PM" not in line, line
+
+
+def test_a_reminder_due_at_three_am_reads_three_am(tmp_path):
+    app, srv = _app(tmp_path)
+    when, _sat = _three_am()
+    _pin_his_clock(app, when)
+    with _process_zone("UTC"):
+        hm = app._clock_hm(when.timestamp())
+    srv.stop()
+    assert hm in ("03:00", "3:00 AM"), hm
+
+
+def test_the_inline_edit_prompt_carries_his_date(tmp_path):
+    """The edit prompt told the model "Today is <process date>", so an edit
+    that counts from today counted from the box's day."""
+    from test_core import run
+    app, srv = _app(tmp_path)
+    when, _sat = _three_am()
+    _pin_his_clock(app, when)
+    app.store.add_message("chat", "assistant", "Dear Sir, the visit is on 1 Dec.")
+    mid = app.store.db.execute(
+        "SELECT max(id) FROM messages WHERE role='assistant'").fetchone()[0]
+    with _process_zone("UTC"):
+        run(app._edit_inline("move it to next monday", {"message_id": 960},
+                             {"path": f"inline:{mid}", "why": "test"}))
+    srv.stop()
+    prompt = str((srv.requests[0].get("messages") or [{}])[0].get("content", ""))
+    assert f"Today is {app._today_str()}" in prompt, prompt[:400]
+    assert "Today is " + __import__("time").strftime("%A %d %B %Y") not in prompt, \
+        prompt[:400]
