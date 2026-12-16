@@ -174,7 +174,7 @@ def scrub(text: str) -> str:
         return text
     for ent in _load().values():
         v = str(ent.get("value", "")) if isinstance(ent, dict) else ""
-        if len(v) >= 4 and v in text:
+        if len(v) >= REDACT_MIN and v in text:
             text = text.replace(v, "[secret]")
     return text
 
@@ -226,11 +226,12 @@ def delete(name: str) -> bool:
     return True
 
 
-# The shortest value the redaction filter will mask: it replaces runs of six
-# or more characters, so a secret shorter than that is stored and then printed
-# in the clear by anything that scrubs. Kept here so the doctor and the filter
-# cannot drift apart.
-REDACT_MIN = 6
+# The shortest stored value scrub() will mask, MEASURED rather than read off a
+# pattern (main 12-16): values of 4, 5, 6 and 7 characters come back masked
+# and 3 does not. Everything that needs the number imports it from here - the
+# doctor, and the save-time validation on the other side - so the threshold
+# cannot drift into two answers again.
+REDACT_MIN = 4
 
 
 def short_values(limit: int = REDACT_MIN) -> int:

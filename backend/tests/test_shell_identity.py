@@ -212,19 +212,70 @@ def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
     forwarded and the name of a secret is itself information (main 12-16)."""
     from solus import doctor, secrets
     secrets.configure(str(tmp_path))
+    # the threshold is measured, not read off a pattern: 4, 5, 6 and 7 come
+    # back masked and 3 does not, so a 3-character value is the short one here
     secrets.save("short-one", "abc", ["example.com"])
-    secrets.save("also-short", "abcde", ["example.com"])
-    secrets.save("long-enough", "abcdefghij", ["example.com"])
-    assert secrets.short_values() == 2
+    secrets.save("long-enough", "abcd", ["example.com"])
+    assert secrets.REDACT_MIN == 4
+    assert secrets.short_values() == 1
+
+    class _Nil:
+        """A stand-in for every setting this test does not care about: false,
+        empty, callable and comparable, so doctor's other checks read it
+        harmlessly instead of raising."""
+
+        def __call__(self, *a, **k):
+            return []
+
+        def __getattr__(self, name):
+            return _Nil()
+
+        def __bool__(self):
+            return False
+
+        def __len__(self):
+            return 0
+
+        def __iter__(self):
+            return iter(())
+
+        def __getitem__(self, key):
+            return _Nil()
+
+        def __str__(self):
+            return ""
+
+        def __eq__(self, other):
+            return False
+
+        def __hash__(self):
+            return 0
+
+        def __le__(self, other):
+            return False
+
+        def __ge__(self, other):
+            return False
+
+        def __lt__(self, other):
+            return False
+
+        def __gt__(self, other):
+            return False
 
     class _Cfg:
         data_dir = str(tmp_path)
+        # doctor reads this to find the config file it was loaded from; the
+        # catch-all below would hand it a stand-in and _raw_config would try
+        # to open that as a path
+        _loaded_from = ""
         providers = []
         telegram_on = False
         app_api = False
         timezone = "UTC"
         shell_sandbox = False
         shell_sandbox_required = False
+        heartbeat_minutes = 0
 
         def unkeyed(self):
             return []
@@ -232,15 +283,24 @@ def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
         def any_usable(self):
             return True
 
-        def __getattr__(self, name):        # any other check reads harmlessly
-            return lambda *a, **k: []
+        def __getattr__(self, name):        # any other setting reads empty
+            return _Nil()
+
+    class _LLM:
+        def provider_states(self):
+            return []
 
     class _App:
         cfg = _Cfg()
+        llm = _LLM()
+
+        def __getattr__(self, name):        # anything else doctor asks for
+            return _Nil()
+
     checks = doctor.doctor(_App(), "")["checks"]
     line = next(c for c in checks if c["id"] == "secrets_short")
     assert line["level"] == "warn"
-    assert "2 stored secrets" in line["message"], line
+    assert "1 stored secret " in line["message"], line
     for name in ("short-one", "also-short", "long-enough"):
         assert name not in line["message"], line
     assert "captured or forwarded" in line["message"], line
