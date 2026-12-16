@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from . import dates
 
 # the trace events worth showing: the ones that say a path was taken or a
 # store write happened, not the ones that say a step was considered
@@ -40,8 +41,29 @@ _SHOW = {
 
 
 def _hhmmss(ts) -> str:
+    """The clock time of a record, in HIS zone.
+
+    This is message text he reads, not a log stamp (say() builds
+    "- 12:03:04 something (from the ... record)" and "For "..." at 12:03:04:"),
+    so it goes through the one display helper every other shown time uses
+    (solus.dates.owner_str). It read time.localtime, which is the box's clock -
+    the exact thing the owner-clock sweep exists to stop - and receipts.py was
+    not on the structural test's allowlist, which is how it was found.
+    """
     try:
-        return time.strftime("%H:%M:%S", time.localtime(float(ts)))
+        t = float(ts)
+    except (TypeError, ValueError):
+        return "--:--:--"
+    try:
+        # A RECEIPT CAN BE ABOUT LAST WEEK (main 12-17). The timestamps here are
+        # the records' own times - the turn's ts, the log row's ts, a rule's
+        # created_at - not the moment he asked, so a bare clock time on an old
+        # record reads as today. That is a wrong time on his screen in a
+        # quieter way than the zone bug, so a record from another day says which
+        # day, and today's says nothing extra.
+        if dates.owner_day(t) != dates.owner_day():
+            return dates.owner_str(t, "%a %d %b, %H:%M:%S")
+        return dates.owner_str(t, "%H:%M:%S")
     except (TypeError, ValueError, OSError):
         return "--:--:--"
 
