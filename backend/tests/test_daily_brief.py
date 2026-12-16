@@ -88,16 +88,36 @@ def test_a_brief_inside_quiet_hours_waits_for_morning(tmp_path, monkeypatch):
 
 
 def test_one_word_turns_it_off_and_on(tmp_path, monkeypatch):
+    """The toggle, with the hour pinned.
+
+    `_brief_due` is deliberately False inside quiet hours, so a bare call makes
+    this test red at night and green in the afternoon on the same code - it was
+    read as a product bug at 3am (12-17). The time is pinned to an afternoon
+    moment rather than the brief being switched off, so the real path still
+    runs; test_a_brief_inside_quiet_hours_waits_for_morning covers the night
+    behaviour on purpose.
+    """
+    import datetime
+
     app, srv = _app(tmp_path, monkeypatch)
+    # past its hour and outside quiet hours: the moment the brief is due
+    due_at = datetime.datetime.combine(app._local_now().date(),
+                                       datetime.time(15, 0)).timestamp()
+
+    ids = iter(range(91, 99))
 
     async def say(text):
-        await app.handle({"text": text, "message_id": 91})
+        # A FRESH MESSAGE ID PER MESSAGE (12-17): the app skips a message id it
+        # has already seen, so sending both commands as 91 meant the second was
+        # dropped as a replay and the toggle never happened - a second reason
+        # this test was red, independent of the hour.
+        await app.handle({"text": text, "message_id": next(ids)})
         await asyncio.sleep(0.2)
     _run(say("/brief off"))
     assert app.store.kv_get("brief_on") == "0"
-    assert app._brief_due() is False
+    assert app._brief_due(now=due_at) is False
     _run(say("/brief on"))
-    assert app._brief_due() is True
+    assert app._brief_due(now=due_at) is True
     _run(say("/brief 9:30"))
     assert (app.cfg.brief_hour, app.cfg.brief_minute) == (9, 30)
     assert any("Daily brief" in t for t in _texts(app))
