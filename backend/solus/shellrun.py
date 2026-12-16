@@ -984,6 +984,17 @@ def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
     import resource
 
     def apply():
+        # THE CHILD'S OWN UMASK (main 12-16). The app runs under umask 0077
+        # (privatefs.harden), and a shell command inherits it: every file the
+        # shell writes comes out 0600 owned by the shell user, which the
+        # daemon - same group, different uid - then cannot read. The scratch
+        # is shared through that group, so the child writes 0660: readable
+        # across the boundary it exists for, still closed to everyone else.
+        try:
+            os.umask(0o007)
+        except OSError:      # noqa: BLE001 - a umask never blocks a command
+            pass
+
         def setl(which, soft):
             try:
                 _, hard = resource.getrlimit(which)
