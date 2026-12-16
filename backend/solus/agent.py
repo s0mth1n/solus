@@ -14793,18 +14793,43 @@ class Solus:
                     user_content, needs_vision)
             except BudgetPaused:
                 raise
-            except VisionUnavailable:
-                # the provider that reads images errored on it: one sentence he
-                # can act on, once, instead of silence and a cooldown that is
-                # not the reason (live 12-11: nim-vision 503, twenty cooling
-                # events, no reply at all)
-                self.trace("turn_vision_failed", photo=bool(photo_id))
-                _vf = ("I couldn't read that image just now - the model that "
-                       "reads images returned an error. Try again in a few "
-                       "minutes, or describe it and I'll work with that.")
-                self.store.add_message(CHAT_SESSION, "assistant", _vf)
-                await self._say(_vf, reply_to=reply_to)
-                return
+            except VisionUnavailable as _ve:
+                # ONE MORE ASK BEFORE HE IS TOLD ANYTHING (12-16). Fifteen
+                # measured runs of one photograph failed on four of them -
+                # spread across every size, on the first attempt, with the
+                # cooldown table empty - so the provider errors on the vision
+                # call now and then and the next ask usually works. The
+                # receipt lane already waits once and asks again; the photo
+                # turn gave up after a single call and told him to try later.
+                # One retry, never a loop, and the plain line still stands
+                # when the retry fails too.
+                _gave_up = False
+                if photo_id:
+                    _w = min(max(float(getattr(_ve, "wait", 0) or 0),
+                                 1.0), 8.0)
+                    self.trace("turn_vision_retry", wait=round(_w, 1))
+                    await asyncio.sleep(_w)
+                    try:
+                        reply = direct or await self._front_loop(
+                            user_content, needs_vision)
+                    except BudgetPaused:
+                        raise
+                    except VisionUnavailable:
+                        _gave_up = True
+                if not photo_id or _gave_up:
+                    # the provider that reads images errored on it: one
+                    # sentence he can act on, once, instead of silence and a
+                    # cooldown that is not the reason (live 12-11: nim-vision
+                    # 503, twenty cooling events, no reply at all)
+                    self.trace("turn_vision_failed", photo=bool(photo_id),
+                               retried=bool(photo_id))
+                    _vf = ("I couldn't read that image just now - the model "
+                           "that reads images returned an error. Try again in "
+                           "a few minutes, or describe it and I'll work with "
+                           "that.")
+                    self.store.add_message(CHAT_SESSION, "assistant", _vf)
+                    await self._say(_vf, reply_to=reply_to)
+                    return
             except NoVisionProvider:
                 # a photo with nothing that can see: say so, do not park.
                 # Parking would tell him to wait for a rate limit that will

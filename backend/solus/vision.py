@@ -41,12 +41,28 @@ MAX_IMAGES = 10
 MAX_PIXELS = 50_000_000
 MIN_EDGE = 8
 
-# A PHONE PHOTO IS 1280x1920 BY DEFAULT (12-16), and that is past what the
-# vision model will take: measured on a real camera photograph, nim-vision
-# answered 5xx twice at 1280x1920 / 393 KB, and read the same photograph at
-# 800x1200 / 159 KB in 15s. So a picture past the ceiling is SHRUNK before
-# the call, not refused - refusing the normal size of a phone photo would
-# ask him to do the resizing - and never handed over to a 5xx.
+# A PICTURE PAST THIS IS SHRUNK BEFORE THE CALL, AND THE REASON IS TIME AND
+# BYTES, NOT RELIABILITY.
+#
+# The first version of this claimed the ceiling fixed provider errors: three
+# data points (1280x1920 5xx twice, 800x1200 read once) read as a size
+# effect. It was measured properly the same day - one real camera photograph,
+# fifteen runs, five per size, one fresh process per batch - and the claim is
+# WITHDRAWN:
+#
+#   1600 px long edge (1066x1600, 248,789 B): 4 of 5 read, fail at 60.2s
+#   1400 px             (933x1400, 189,041 B): 4 of 5 read, fail at 61.9s
+#   1200 px             (800x1200, 138,486 B): 3 of 5 read, fail at 35.7s, 50.4s
+#
+# Eleven of fifteen read, failures spread across every size (the smallest was
+# worst, which is noise). So about one call in four fails whatever we send:
+# the provider is intermittently erroring on the vision call, and the answer
+# to that is the one retry in the photo turn, not a smaller image.
+#
+# What the ceiling does buy, measured on the same photograph: 22-40s per
+# call instead of 88s at full size, and 249 KB sent instead of 393 KB. It
+# also applies a phone photo's EXIF rotation. That is worth having on its
+# own, and it is all that is claimed here.
 MAX_SIDE = 1600            # the longest edge actually sent
 MAX_SEND_BYTES = 1_000_000  # and the most one picture should weigh
 

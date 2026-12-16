@@ -1,0 +1,101 @@
+"""One more ask on a provider error, then the plain line.
+
+Measured 12-16 on one photograph, fifteen runs: four failed, spread across
+every size, on the first attempt, with the cooldown table empty. So the
+provider errors on the vision call now and then and the next ask usually
+works - the receipt lane already waits once and asks again, while the photo
+turn gave up after a single call and told him to try later.
+
+What is pinned here: a photo turn that hits a provider error asks once more
+and answers from the second call; a turn that fails twice says the plain line
+and stops; a text turn is unchanged; and a refusal (a picture no model can be
+shown) is never retried.
+"""
+
+import asyncio
+
+import httpx
+
+from test_core import make_app
+
+
+def _ok(content):
+    return httpx.Response(200, json={
+        "choices": [{"message": {"content": content},
+                     "finish_reason": "stop"}],
+        "usage": {"total_tokens": 5}})
+
+
+def _wired(tmp_path, handler):
+    app, srv = make_app(tmp_path, [{"content": "unused"}])
+    app._extra_tools = []
+    app._wire_modules()
+    for pr in app.cfg.providers:
+        pr.vision = True
+    app.llm._eyes = {p.name: True for p in app.cfg.providers}
+    calls = []
+
+    def h(request):
+        calls.append(1)
+        return handler(len(calls))
+    app.llm._client = httpx.AsyncClient(transport=httpx.MockTransport(h))
+    return app, srv, calls
+
+
+def _photo_turn(app, tmp_path, text="what does this page say?", mid=-11,
+                data=None):
+    from test_core import _tiny_png
+    p = tmp_path / "photo.png"
+    p.write_bytes(data if data is not None else _tiny_png(400, 300))
+    asyncio.run(app.handle({"text": text, "message_id": mid,
+                            "source": "app",
+                            "photo_file_id": "app:" + str(p)}))
+
+
+def _texts(app):
+    return [b for k, b in app.tg.sent if k == "text"]
+
+
+def test_a_provider_error_is_asked_once_more_and_the_photo_is_read(tmp_path):
+    app, srv, calls = _wired(
+        tmp_path,
+        lambda n: httpx.Response(500, text="boom") if n == 1
+        else _ok("The page says: invoice 4471, total 12,480.00."))
+    _photo_turn(app, tmp_path)
+    said = " ".join(_texts(app)).lower()
+    assert "invoice 4471" in said, said
+    assert "couldn't read that image" not in said, said
+    assert len(calls) == 2, calls
+    srv.stop()
+
+
+def test_two_failures_give_the_plain_line_and_stop(tmp_path):
+    app, srv, calls = _wired(
+        tmp_path, lambda n: httpx.Response(500, text="boom"))
+    _photo_turn(app, tmp_path)
+    said = " ".join(_texts(app)).lower()
+    assert "couldn't read that image just now" in said, said
+    assert "try again in a few minutes" in said, said
+    # the chain has its own in-place round, and the turn adds exactly one
+    # retry: four provider calls and then it stops, never a loop
+    assert len(calls) == 4, calls
+    srv.stop()
+
+
+def test_a_picture_no_model_can_be_shown_is_not_retried(tmp_path):
+    app, srv, calls = _wired(tmp_path, lambda n: _ok("should not be asked"))
+    _photo_turn(app, tmp_path, data=b"not an image at all")
+    said = " ".join(_texts(app))
+    assert "picture" in said or "isn't" in said, said
+    assert not calls, calls
+    srv.stop()
+
+
+def test_a_text_turn_is_unchanged(tmp_path):
+    app, srv, calls = _wired(
+        tmp_path, lambda n: _ok("Sure - here is the answer."))
+    asyncio.run(app.handle({"text": "hello", "message_id": -12,
+                            "source": "app"}))
+    assert "here is the answer" in " ".join(_texts(app)).lower()
+    assert len(calls) == 1, calls
+    srv.stop()
