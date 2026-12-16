@@ -1382,7 +1382,13 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                # of a 14368-byte front schema paid on every call, for
                # questions he asks rarely. refresh/age/timeline/export and
                # recall_why stay one use_toolsets call away, which rule 19
-               # in prompts.py already tells the model. Not moved: the
+               # in prompts.py already tells the model - and the switch that
+               # brings them back is "admin", not "memory": measured 12-17,
+               # use_toolsets memory alone gives 8 tools and none of these
+               # five, while admin restores the whole FRONT_ADMIN block (45
+               # tools, 6703 bytes of it). So the price of one diagnostic
+               # tool is the block, which is why only the five that are
+               # genuinely rare went here. Not moved: the
                # people group, because filter_tools drops a group's tools
                # entirely and a model cannot ask for a group whose tools it
                # has never seen - that is what broke "tell Priya X" on 12-16.
