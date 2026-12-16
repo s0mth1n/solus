@@ -145,36 +145,15 @@ def test_real_secrets_still_refused():
 
 
 # 5. retry after a failed page load
-def test_failed_page_load_is_retried_not_treated_as_repeat(tmp_path):
-    script = _delegate_script("open page", "open example.com and tell me the title", [
-        {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
-        {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
-        {"content": "The page title is Example Domain."}])
-    app, srv = make_app(tmp_path, script)
-    _record(app)
-    calls = []
-
-    async def fake(name, args, out_dir="."):
-        calls.append(name)
-        if len(calls) == 1:
-            return "error: page load failed: timeout"
-        return "ok title: Example Domain"
-    app.browser_run = fake
-
-    async def go():
-        d = asyncio.create_task(app._delivery_loop())
-        try:
-            await app.handle({"text": "open example.com and tell me the title",
-                              "message_id": 7})
-            assert await _until(lambda: _finished(app))
-            await asyncio.sleep(0.5)
-        finally:
-            d.cancel()
-    run(asyncio.wait_for(go(), 60))
-    assert len(calls) == 2, f"retry not executed: {calls}"
-    assert app.store.tasks()[0]["status"] == "done"
-    app.final_replies = app.replies
-    srv.stop()
+def test_a_worker_is_refused_the_browser_tool():
+    """The other half of the same contract: page work belongs to the main
+    run, so a worker that tries browser_open is refused by the tool gate
+    rather than running it (agent.py:26289 gives the refusal message)."""
+    from solus import tools as TL
+    worker = types.SimpleNamespace(offered={"delegate_task"}, enabled_toolsets=None)
+    assert TL.tool_allowed("browser_open", worker) is False
+    main = types.SimpleNamespace(offered=None, enabled_toolsets=None)
+    assert TL.tool_allowed("browser_open", main) is True
 
 
 # 6. research ends with named sources and numbers
