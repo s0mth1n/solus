@@ -1462,6 +1462,7 @@ class Solus:
         ("/rules", "/rules", "Standing approvals", False),
         ("/update", "/update [now]", "Is there a newer build, and update to it",
          False),
+        ("/usage", "/usage", "Today's calls and tokens against the cap", False),
         ("/memory", "/memory", "What the agent remembers", False),
         ("/memory-log", "/memory-log", "Memory change history", False),
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
@@ -11719,6 +11720,10 @@ class Solus:
             rules = self.store.rules()
             await self._say("Standing approvals:\n" + "\n".join(rules)
                                if rules else "No standing approvals.")
+            return True
+        if cmd == "/usage":
+            from . import usage as _usage_mod
+            await self._say(_usage_mod.report(self.store, self.cfg))
             return True
         if cmd == "/update":
             from . import update as update_mod
