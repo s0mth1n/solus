@@ -54,3 +54,25 @@ def test_his_reaction_on_our_message_is_not_a_turn_but_is_not_lost(tmp_path):
         {"from": "REDACTED", "id": "wamid.1", "type": "reaction",
          "reaction": {"message_id": "wamid.OURS", "emoji": "❤️"}}]}}]}]}
     assert ch.inbound(payload) == []
+
+
+def test_a_whatsapp_turn_reacts_through_the_whatsapp_channel(tmp_path):
+    """The dispatcher half: reverting ChannelTG.react to `return None` used
+    to pass the whole suite, because every test called the channel directly
+    and the branch that dropped a WhatsApp turn's reaction never ran."""
+    ch, sent = _ch(tmp_path, {"messages": [{"id": "wamid.X"}]})
+    other = []
+
+    class Other:
+        async def react(self, message_id, emoji=""):
+            other.append((message_id, emoji))
+    from solus.whatsapp import CHANNEL, ChannelTG
+    tg = ChannelTG(Other(), ch, default="telegram")
+    token = CHANNEL.set("whatsapp")
+    try:
+        asyncio.run(tg.react("wamid.HIS", "👍"))
+    finally:
+        CHANNEL.reset(token)
+    assert sent and sent[0]["type"] == "reaction", sent
+    assert other == [], ("a WhatsApp turn's reaction went to the other "
+                         "channel", other)
