@@ -114,6 +114,7 @@ TINY_PNG = _tiny_png()
 class FakeTG:
     def __init__(self):
         self.sent = []          # ("text", body) / ("doc", path) / ("photo", path)
+        self.outbound = []      # (chat_id, text): a send to another person
         self.reacts = []        # (message_id, emoji)
         self.chat_id = 1
 
@@ -121,6 +122,11 @@ class FakeTG:
         from solus.redact import redact_literals   # mirror Telegram.send
         self.sent.append(("text", redact_literals(text)))
         return len(self.sent)
+
+    async def send_to(self, chat_id, text):
+        """The real send_to grew a chat id; this fake follows it."""
+        self.outbound.append((int(chat_id), text))
+        return 9000 + len(self.outbound)
 
     async def send_document(self, path, caption=""):
         self.sent.append(("doc", path))

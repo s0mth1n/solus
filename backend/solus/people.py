@@ -20,9 +20,10 @@ from __future__ import annotations
 import re
 import time
 
-KINDS = ("about", "owes_me", "i_owe", "discussed")
+KINDS = ("about", "owes_me", "i_owe", "discussed", "sent")
 KIND_WORDS = {"about": "who they are to you", "owes_me": "owes you",
-              "i_owe": "you owe", "discussed": "discussed"}
+              "i_owe": "you owe", "discussed": "discussed",
+              "sent": "you sent them"}
 
 # "I'll send Suresh the invoice", "I will pay Rahul 500", "I promised Suresh"
 _PROMISE = re.compile(
@@ -55,7 +56,7 @@ def ensure(store, name: str) -> int | None:
 
 def _rows(store) -> list:
     return [dict(r) for r in store.db.execute(
-        "SELECT id, name, relation, last_spoke, merged_into FROM people"
+        "SELECT id, name, relation, last_spoke, merged_into, tg_chat_id FROM people"
         " ORDER BY name").fetchall()]
 
 
@@ -65,7 +66,7 @@ def _keeper(store, row: dict) -> dict:
         if not row or not row.get("merged_into"):
             break
         nxt = store.db.execute(
-            "SELECT id, name, relation, last_spoke, merged_into FROM people"
+            "SELECT id, name, relation, last_spoke, merged_into, tg_chat_id FROM people"
             " WHERE id = ?", (int(row["merged_into"]),)).fetchone()
         if not nxt:
             break
@@ -261,6 +262,12 @@ def answer(store, name: str, want: str = "") -> str:
                 f"{r['text']} (from {r['source']})" for r in theirs))
         return " ".join(out) if out else (
             f"Nothing owed either way with {person['name']} on record.")
+    if "tell" in low or "sent" in low or "message" in low:
+        sent = [r for r in rows if r["kind"] == "sent"]
+        if not sent:
+            return f"Nothing on record was sent to {person['name']}."
+        return (f"You told {person['name']} on {_when(sent[0]['ts'])}: "
+                f"\"{sent[0]['text']}\" (from {sent[0]['source']}).")
     if "last" in low or "when" in low:
         return (f"You last spoke about {person['name']} on "
                 f"{_when(person.get('last_spoke'))} (from the message that "
@@ -277,7 +284,7 @@ def open_threads(store) -> list:
     out = []
     for r in rows:
         row = store.db.execute(
-            "SELECT id, name, relation, last_spoke, merged_into FROM people"
+            "SELECT id, name, relation, last_spoke, merged_into, tg_chat_id FROM people"
             " WHERE id = ?", (int(r["pid"]),)).fetchone()
         if not row:
             continue

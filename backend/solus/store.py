@@ -270,11 +270,27 @@ CREATE TABLE IF NOT EXISTS people (
   last_spoke REAL,           -- last time he spoke to or about them
   merged_into INTEGER,       -- the record this one was folded into
   merged_at REAL,            -- when that merge happened
+  tg_chat_id INTEGER,        -- how to reach them on Telegram, when known
   created REAL NOT NULL,
   updated REAL NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_people_name
   ON people(name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS outbound (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER,
+  name TEXT NOT NULL DEFAULT '',
+  channel TEXT NOT NULL DEFAULT '',
+  address TEXT,                        -- where it went (chat id, address)
+  words TEXT NOT NULL,                 -- the exact words he approved
+  added TEXT,                          -- what Solus had to add, verbatim
+  status TEXT NOT NULL,                -- sent | denied | failed
+  error TEXT,                          -- why a failed send failed
+  card_id TEXT,
+  message_id TEXT,
+  ts REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS vault_pages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4818,6 +4834,33 @@ class Store:
         r = self.db.execute("SELECT * FROM approvals WHERE id=?",
                             (str(aid),)).fetchone()
         return dict(r) if r else None
+
+    def outbound_add(self, person_id: int, name: str, channel: str,
+                     address: str, words: str, added: str, status: str,
+                     error: str = "", card_id: str = "",
+                     message_id: str = "") -> int:
+        """One attempt at reaching another person, whatever came of it."""
+        cur = self.db.execute(
+            "INSERT INTO outbound(person_id, name, channel, address, words,"
+            " added, status, error, card_id, message_id, ts)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (int(person_id or 0), str(name or ""), str(channel or ""),
+             str(address or ""), str(words or ""), str(added or ""),
+             str(status or ""), str(error or ""), str(card_id or ""),
+             str(message_id or ""), time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def outbound_last(self, person_id: int):
+        r = self.db.execute(
+            "SELECT * FROM outbound WHERE person_id = ?"
+            " ORDER BY ts DESC LIMIT 1", (int(person_id or 0),)).fetchone()
+        return dict(r) if r else None
+
+    def outbound_for(self, person_id: int, limit: int = 20) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM outbound WHERE person_id = ? ORDER BY ts DESC"
+            " LIMIT ?", (int(person_id or 0), int(limit))).fetchall()]
 
     def approval_pending(self) -> list:
         rows = self.db.execute(

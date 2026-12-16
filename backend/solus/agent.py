@@ -12124,7 +12124,10 @@ class Solus:
                 self.trace("approval_refused_no_target", task=task_id)
                 raise ApprovalIncomplete("target")
         head = self._card_sentence(label, kind, amount, target, wants)
-        text = f"{head}\nexact command:\n{quoted}"
+        # a message to another person quotes words, not a command
+        quoted_head = "exact words:" if (kind or "").lower() == "send" \
+            else "exact command:"
+        text = f"{head}\n{quoted_head}\n{quoted}"
         if len(text) > self.APPROVAL_MAX:
             # an approval must fit one message. This is not a denial by
             # the owner (see ApprovalTooLong).

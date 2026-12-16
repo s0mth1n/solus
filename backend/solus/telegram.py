@@ -507,6 +507,24 @@ class Telegram:
             self._last_text = text[:4000]
         return last_id
 
+    async def send_to(self, chat_id: int, text: str) -> int | None:
+        """Send words to a chat that is not his own (another person).
+
+        Nothing is rewritten on this path: no HTML, no marker stripping, no
+        merge into the last reply. He approved those words, so those are the
+        words that leave. A failure raises: the caller has to tell him why,
+        and a silent None here would read as sent.
+        """
+        if not str(text or "").strip():
+            raise RuntimeError("nothing to send")
+        last = None
+        for chunk in _cap_chunks(_split(str(text))):
+            res = await self._post("sendMessage",
+                                   json={"chat_id": int(chat_id),
+                                         "text": chunk})
+            last = res.get("message_id") if res else None
+        return last
+
     async def send_document(self, path: str, caption: str = "",
                             name: str | None = None) -> bool:
         """Send a file as a document. `name` is the filename the owner
