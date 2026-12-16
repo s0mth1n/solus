@@ -15065,13 +15065,82 @@ class Solus:
                 return True
             # no note holds that word: fall through to the model, which
             # can still answer "remove what, exactly?"
+        mcancel = _REMIND_CANCEL.match(text)
+        if mcancel:
+            # A REMINDER IS NOT A TASK AND NOT A MEMORY ROW (main 12-17).
+            # Driven with a model that does nothing: "cancel the stretch
+            # reminder" said "Nothing running for that" while the reminder
+            # sat in the store, and "delete the stretch reminder" was
+            # answered as a memory deletion. A reminder he cannot stop is
+            # the same shape as a watch he cannot stop.
+            words = _words(f"{mcancel.group('obj')} {mcancel.group('tail')}")
+            cands = [dict(r, _kind="reminder")
+                     for r in self.store.reminders_upcoming(20)]
+            try:
+                cands += [{"id": r["id"], "text": r["text"],
+                           "due": r["next_due"], "_kind": "schedule"}
+                          for r in self.store.db.execute(
+                              "SELECT id, text, next_due FROM schedules "
+                              "WHERE active=1").fetchall()]
+            except Exception:       # noqa: BLE001 - the reminders still are
+                pass
+            mid = item.get("message_id")
+            hits = [c for c in cands if words & _words(c["text"])]
+            if not cands:
+                line = "Nothing is waiting on that - no reminder is set."
+            elif not hits and len(cands) == 1:
+                # "cancel the reminder" with one live item names that one
+                hits = cands
+            elif len(hits) > 1 or (not hits and len(cands) > 1):
+                shown = hits or cands
+                line = ('A few fit "' + " ".join(
+                    mcancel.group('obj').split() or ["reminder"])[:40] + '": '
+                    + "; ".join(
+                        "'" + _clip(c["text"], 40) + "' at "
+                        + _tz_dt(c["due"], self.cfg.timezone).strftime(
+                            "%a %-I:%M %p") for c in shown[:4])
+                    + ". Which one?")
+                self.trace("reminder_cancel_ambiguous", n=len(shown))
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self._send_and_record(line, reply_to=mid)
+                return True
+            else:
+                line = ""
+            if hits:
+                c = hits[0]
+                when = _tz_dt(c["due"], self.cfg.timezone).strftime(
+                    "%a %-I:%M %p")
+                if c["_kind"] == "schedule":
+                    self.store.schedule_delete(c["id"])
+                else:
+                    self.store.db.execute(
+                        "DELETE FROM reminders WHERE id=?", (c["id"],))
+                    self.store.db.commit()
+                self.store.action_log(
+                    "reminder_cancel" if c["_kind"] == "reminder"
+                    else "schedule_cancel", c["id"])
+                line = (f"Cancelled the reminder '{_clip(c['text'], 60)}' "
+                        f"that was set for {when}. It will not fire.")
+                self.trace("reminder_cancelled_by_words", n=1)
+            if line:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self._send_and_record(line, reply_to=mid)
+                return True
         mresched = _RESCHED_PLAIN.match(text)
-        if mresched:
+        mmake = None if mresched else _MAKE_IT_PLAIN.match(text)
+        if mresched or mmake:
             # BC-04 (captest15): "move the morning one to 11" with two
             # morning reminders got a silent guess - it named nothing
             # and asked nothing. A reschedule names its target or asks.
-            desc = mresched.group(1).strip()
-            when_s = mresched.group(2).strip()
+            if mresched:
+                desc = mresched.group(1).strip()
+                when_s = mresched.group(2).strip()
+            else:
+                # "make that 9pm instead": the item is the one just set, so
+                # "it" is the target (main 12-17)
+                desc, when_s = "it", mmake.group(1).strip()
             _buckets = {"morning": (5, 12), "afternoon": (12, 17),
                         "evening": (17, 21)}
             # live 12-09: set_reminder with "tomorrow 9am" writes a
@@ -15104,8 +15173,14 @@ class Solus:
             elif dl in ("it", "that", "this", "the one"):
                 hits = list(cands)
             else:
-                hits = [r for r in cands if re.search(
-                    r"\b" + re.escape(desc) + r"\b", r["text"], re.I)]
+                # "move the stretch reminder to 9pm": the word he used for
+                # the KIND of thing is not part of its name, and matching
+                # the phrase whole found nothing while "change it to 9pm"
+                # worked (main 12-17)
+                _named = _words(re.sub(
+                    r"(?i)\b(?:reminders?|schedules?|jobs?|alerts?|"
+                    r"nudges?|alarms?|one)\b", " ", desc))
+                hits = [r for r in cands if _named & _words(r["text"])]
             if hits:
                 mid = item.get("message_id")
                 if len(hits) > 1:
@@ -28426,6 +28501,22 @@ _RESCHED_PLAIN = re.compile(
     r"([\w][\w .-]*?)\s+(?:one\s+)?to\s+"
     r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*[.!]?\s*$",
     re.I)
+
+
+_REMIND_CANCEL = re.compile(
+    r"(?is)^\s*(?:please\s+|ok(?:ay)?[,\s]+|hey[,\s]+)?"
+    r"(?:can you\s+|could you\s+)?"
+    r"(?:cancel|delete|remove|drop|forget|clear|scrap|kill)\s+"
+    r"(?:the\s+|my\s+|that\s+|this\s+|all\s+)?"
+    r"(?P<obj>[^.!?\n]*?)\s*"
+    r"(?:reminders?|alerts?|nudges?|alarms?)\b(?P<tail>[^.!?\n]*)$")
+
+# "make that 9pm instead", "make it 10", "set that to 7:30am": the item is
+# the one just named, so there is no description to match (main 12-17)
+_MAKE_IT_PLAIN = re.compile(
+    r"(?is)^\s*(?:no[,\s]+|ok(?:ay)?[,\s]+)?(?:make|set|put)\s+"
+    r"(?:it|that|this)\s+(?:to\s+)?"
+    r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:instead)?\s*[.!]?\s*$")
 
 
 def _tz_dt(ts: float, tz: str):
