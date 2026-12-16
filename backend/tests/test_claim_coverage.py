@@ -23,8 +23,8 @@ from tests.test_cron_manage import bare_agent  # noqa: E402
 
 import tempfile  # noqa: E402
 
-CAUGHT = "That reminder change did not go through - your reminders are " \
-         "unchanged."
+CAUGHT = ("I did not change your reminders: nothing was written, so "
+          "nothing changed.")
 
 
 def _agent():
@@ -79,7 +79,7 @@ def test_a_schedule_claim_with_no_row_behind_it_is_replaced():
         out = _guard(reply)
         assert out != reply, f"a false schedule claim went through: {reply!r}"
         assert reply not in out, f"the claim sentence was kept: {out!r}"
-        assert "did not go through" in out, out
+        assert "did not change your reminders" in out, out
 
 
 def test_a_reminder_claim_with_no_row_behind_it_is_still_replaced():
@@ -89,7 +89,7 @@ def test_a_reminder_claim_with_no_row_behind_it_is_still_replaced():
         out = _guard(reply)
         assert out != reply, reply
         assert reply not in out, f"the claim sentence was kept: {out!r}"
-        assert "did not go through" in out, out
+        assert "did not change your reminders" in out, out
 
 
 def test_a_truthful_schedule_claim_is_kept():

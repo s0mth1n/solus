@@ -22079,8 +22079,15 @@ class Solus:
                            err=type(e).__name__)
         self.trace("reminder_claim_unbacked", claim=claim[:60], wm=wm,
                    now=sorted(now)[:6], wms=wms, nows=sorted(nows)[:6])
-        line = ("That reminder change did not go through - your reminders "
-                "are unchanged.")
+        # A CORRECTION THAT CANNOT BE MISTAKEN FOR A REPLY (main 12-17).
+        # The old line - "That reminder change did not go through - your
+        # reminders are unchanged." - read like a status, and the model read
+        # it as one: it entered history as an assistant turn, and on two
+        # different phrasings the model then wrote it back unprompted, with
+        # no tool call behind it, four or five times in his chat. This says
+        # what did not happen and why, so parroting it is obviously wrong.
+        line = ("I did not change your reminders: nothing was written, so "
+                "nothing changed.")
         if _anchor:
             _rel = _anchor.group(1).lower()
             _thing = _anchor.group(2).lower()

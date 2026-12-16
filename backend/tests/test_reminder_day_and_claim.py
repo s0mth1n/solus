@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from test_core import make_app, run
 
-FAILED_LINE = "did not go through"
+FAILED_LINE = "did not change your reminders"
 
 
 def _app(tmp_path, replies):
