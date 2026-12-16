@@ -20,6 +20,12 @@ def test_deploy_check_reports_missing_token_and_keys(tmp_path, monkeypatch, caps
     monkeypatch.setenv("SOLUS_TG_ENABLED", "1")
     monkeypatch.setenv("SOLUS_TG_TOKEN", "x")
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    # a deploy answers one person: with no allowlist and strangers ignored
+    # the bot would run and be unreachable, so the preflight says so
+    capsys.readouterr()
+    assert m.check(str(cfgp)) == 1
+    assert "allowed_users is empty" in capsys.readouterr().out
+    monkeypatch.setenv("SOLUS_TG_ALLOWED_USERS", "123456789")
     capsys.readouterr()
     assert m.check(str(cfgp)) == 0
     assert "ok" in capsys.readouterr().out

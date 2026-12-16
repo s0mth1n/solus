@@ -19,7 +19,9 @@ import httpx
 from .redact import redact_literals
 from .visible import scrub_ids, strip_placeholders
 
-API = "https://api.telegram.org"
+# The Bot API base. SOLUS_TG_API points the client at a stand-in (the smoke
+# test's local stub); production never sets it.
+API = os.environ.get("SOLUS_TG_API", "https://api.telegram.org").rstrip("/")
 
 TYPING_RESEND = 4.0    # the action expires server-side after ~5s
 TYPING_CAP = 300.0     # O: hard cap 5 min, whatever the caller does
@@ -115,11 +117,16 @@ def outgoing_text(text: str) -> str:
 
 class Telegram:
     def __init__(self, token: str, allowed_users: list[int], store=None,
-                 pairing=None):
+                 pairing=None, unknown: str = "pair"):
         self.token = token
         self.static_ids = list(allowed_users)
         self.static_allowed = set(allowed_users)
         self.pairing = pairing
+        # what an unknown sender gets: "pair" (a pairing code the owner can
+        # approve, the app's own onboarding) or "silent" (nothing at all,
+        # which is what config.yaml defaults to for a deploy). The main
+        # process passes cfg.telegram_unknown_senders.
+        self.unknown = unknown if unknown in ("silent", "pair") else "pair"
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=15.0))
         self._store = store
         self._offset = int(store.kv_get("tg_offset", "0")) if store else 0
@@ -222,7 +229,10 @@ class Telegram:
 
     async def _pair_greeting(self, m: dict) -> None:
         """An unknown person in a private chat: give them a pairing code
-        (rate limited) so the owner can approve them from the app."""
+        (rate limited) so the owner can approve them from the app. In
+        silent mode (a deploy) they get nothing: no code, no notice."""
+        if self.unknown != "pair":
+            return
         frm = m.get("from") or {}
         chat = m.get("chat") or {}
         if self.pairing is None or chat.get("type", "private") != "private" \
@@ -246,6 +256,20 @@ class Telegram:
             "text": f"Hi. To use this bot, ask the owner to approve code "
                     f"{code} in the Solus app. It expires in an hour."})
 
+    def _note_poll(self) -> None:
+        """A health check reads this from the store: proof the long poll is
+        live. At most one write every 20s, so a 30s poll costs one row."""
+        if not self._store:
+            return
+        now = time.time()
+        if now - getattr(self, "_poll_note", 0.0) < 20:
+            return
+        self._poll_note = now
+        try:
+            self._store.kv_set("tg_last_poll", f"{now:.3f}")
+        except Exception:        # noqa: BLE001 - health is never the job
+            pass
+
     async def poll(self) -> list[dict]:
         """Long-poll once; returns normalized incoming messages."""
         try:
@@ -261,6 +285,7 @@ class Telegram:
             await asyncio.sleep(min(5 * self._fails, 60))
             return []
         self._fails = 0
+        self._note_poll()
 
         out = []
         for u in updates:
@@ -279,9 +304,11 @@ class Telegram:
                 else:
                     # Hermes gates button taps on the callback allowlist and
                     # answers a refusal; a silent drop leaves the tapper's
-                    # client spinning on the button forever.
-                    await self.answer_callback(cb["id"],
-                                               "This bot is private.")
+                    # client spinning on the button forever. A stranger in
+                    # silent mode has no buttons to tap and gets nothing.
+                    if self.unknown == "pair":
+                        await self.answer_callback(cb["id"],
+                                                   "This bot is private.")
                 continue
             m = u.get("message") or u.get("edited_message")
             if not m:

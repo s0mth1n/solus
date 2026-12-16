@@ -1,0 +1,178 @@
+"""Deploy health: one command that answers the three questions a deploy
+cares about - is the process up, which providers are configured, is the
+Telegram link live. Read-only: it starts nothing, changes nothing, and it
+prints whether a key or a token is set, never the value.
+
+    python -m solus --health /etc/solus/config.yaml [--json]
+
+Exit 0 when the process holds its data-dir lock, at least one provider has
+its key, and Telegram answers getMe (when Telegram is on). Exit 1 with one
+`problem:` line each otherwise, so a script or a person can read it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+
+from . import config as config_mod
+
+
+def lock_state(data_dir: str) -> str:
+    """'held' when a live process holds the data-dir lock, 'free' when the
+    lock file is there and nobody holds it, 'missing' before the first run."""
+    path = os.path.join(data_dir, "solus.lock")
+    if not os.path.exists(path):
+        return "missing"
+    try:
+        import fcntl
+    except ImportError:          # not a POSIX host: no lock to read
+        return "unknown"
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except OSError:
+        return "unknown"
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return "held"        # someone else holds it: the agent is up
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return "free"
+    finally:
+        os.close(fd)
+
+
+def _pid(data_dir: str) -> int | None:
+    try:
+        with open(os.path.join(data_dir, "solus.pid")) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _last_poll(data_dir: str) -> float | None:
+    """When the running process last finished a getUpdates, from its own
+    sqlite store, opened read-only so a live writer is untouched."""
+    db = os.path.join(data_dir, "solus.db")
+    if not os.path.exists(db):
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
+        try:
+            row = con.execute(
+                "SELECT v FROM kv WHERE k='tg_last_poll'").fetchone()
+        finally:
+            con.close()
+        return float(row[0]) if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
+def _providers(cfg) -> list[dict]:
+    out = []
+    for p in cfg.providers:
+        if not p.enabled:
+            continue
+        if p.api_key():
+            key = "set"
+        else:
+            key = "keyless" if p.keyless else "missing"
+        out.append({"name": p.name, "model": p.model,
+                    "key_env": p.api_key_env, "key": key})
+    return out
+
+
+def _telegram(cfg, last_poll, probe: bool = True) -> dict:
+    token = cfg.telegram_token
+    out = {"enabled": cfg.telegram_enabled,
+           "token": "set" if token else "missing",
+           "allowlist": list(cfg.allowed_users),
+           "unknown_senders": cfg.telegram_unknown_senders,
+           "api": "off", "bot": ""}
+    if last_poll:
+        out["last_poll_age_s"] = round(max(0.0, time.time() - last_poll), 1)
+    if not (cfg.telegram_enabled and probe):
+        return out
+    try:
+        import httpx
+        from .telegram import API
+        r = httpx.get(f"{API}/bot{token}/getMe", timeout=10.0)
+        data = r.json()
+        if data.get("ok"):
+            out["api"] = "ok"
+            out["bot"] = "@" + str((data.get("result") or {}).get(
+                "username", ""))
+        else:
+            out["api"] = "error"
+            # Telegram's own description, never the request URL: the URL
+            # carries the bot token
+            out["error"] = str(data.get("description") or "not ok")[:80]
+    except Exception as e:       # noqa: BLE001
+        out["api"] = "error"
+        # an exception's text can carry the request URL, which carries the
+        # token: only the class name leaves this function
+        out["error"] = type(e).__name__
+    return out
+
+
+def health(cfg_path: str, probe_telegram: bool = True) -> dict:
+    cfg = config_mod.load(cfg_path)
+    providers = _providers(cfg)
+    with_key = [p for p in providers if p["key"] in ("set", "keyless")]
+    lock = lock_state(cfg.data_dir)
+    tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
+    problems = []
+    if lock != "held":
+        problems.append(f"process is not running (data-dir lock {lock})")
+    if not with_key:
+        problems.append("no provider has its key in the environment")
+    if tg["enabled"] and tg["api"] == "error":
+        problems.append(f"telegram getMe failed: {tg.get('error', '')}")
+    if tg["enabled"] and not tg["allowlist"] \
+            and tg["unknown_senders"] == "silent":
+        problems.append("telegram allowlist is empty and unknown senders are "
+                        "ignored, so nobody can reach the bot")
+    return {"ok": not problems, "problems": problems,
+            "process": {"state": "up" if lock == "held" else "down",
+                        "pid": _pid(cfg.data_dir), "lock": lock,
+                        "data_dir": cfg.data_dir},
+            "providers": {"count": len(providers), "with_key": len(with_key),
+                          "items": providers},
+            "telegram": tg}
+
+
+def render(h: dict) -> str:
+    p, tg, prov = h["process"], h["telegram"], h["providers"]
+    names = ", ".join(i["name"] for i in prov["items"]
+                      if i["key"] != "missing")
+    if tg["enabled"]:
+        tg_line = (f"token {tg['token']}, allowlist {len(tg['allowlist'])}, "
+                   f"unknown senders {tg['unknown_senders']}, "
+                   f"api {tg['api']}"
+                   + (f" ({tg['bot']})" if tg.get("bot") else "")
+                   + (f", last poll {tg['last_poll_age_s']}s ago"
+                      if "last_poll_age_s" in tg else ", no poll yet"))
+    else:
+        tg_line = "off"
+    lines = [f"process:   {p['state']}"
+             + (f" (pid {p['pid']})" if p.get("pid") else "")
+             + f", data dir {p['data_dir']}",
+             f"providers: {prov['with_key']}/{prov['count']} with a key"
+             + (f" ({names})" if names else ""),
+             f"telegram:  {tg_line}"]
+    for problem in h["problems"]:
+        lines.append(f"problem:   {problem}")
+    lines.append("status:    ok" if h["ok"] else "status:    FAILED")
+    return "\n".join(lines)
+
+
+def main(cfg_path: str, as_json: bool = False) -> int:
+    try:
+        h = health(cfg_path)
+    except Exception as e:       # noqa: BLE001
+        print(f"health: config: {type(e).__name__}: {str(e)[:160]}")
+        return 1
+    print(json.dumps(h, indent=2) if as_json else render(h))
+    return 0 if h["ok"] else 1

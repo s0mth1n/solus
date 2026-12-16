@@ -74,6 +74,8 @@ class Config:
     data_dir: str = "./data"
     telegram_on: bool = False   # opt-in: telegram.enabled must be true
     telegram_transport: str = "polling"   # polling (sandbox/phone) | webhook (Oracle deploy)
+    telegram_unknown_senders: str = "silent"   # silent: strangers get
+    # nothing at all (a deploy) | pair: an unknown DM gets a pairing code
     max_workers: int = 4     # subagent-pool survey: default cap 4; 0 = no cap
     pace_start_rpm: int = 20     # calls/min a provider with no rpm set starts at
     pace_floor_rpm: int = 2      # a 429 never pushes the learned pace below this
@@ -255,6 +257,8 @@ class Config:
             problems.append("debounce windows must be >= 0")
         if self.heartbeat_minutes < 0:
             problems.append("heartbeat_minutes must be >= 0")
+        if self.telegram_unknown_senders not in ("silent", "pair"):
+            problems.append("telegram.unknown_senders is silent or pair")
         if not self.allowed_users and not self.app_api \
                 and not self.telegram_on:
             problems.append("no front door: set a Telegram token and "
@@ -292,7 +296,25 @@ class Config:
 
     @property
     def telegram_token(self) -> str:
-        return os.environ.get(self.telegram_token_env, "")
+        """The BotFather token, from the environment first (systemd's
+        EnvironmentFile), else the app's own secret store: data/telegram.json
+        written by onboarding, or a 0600 token file. Never from the repo,
+        never from config.yaml."""
+        v = (os.environ.get(self.telegram_token_env) or "").strip()
+        if v:
+            return v
+        for path in (os.environ.get("SOLUS_TG_TOKEN_FILE", "").strip(),
+                     os.path.join(self.data_dir, "telegram_token")):
+            if not path:
+                continue
+            try:
+                with open(path) as f:
+                    t = f.read().strip()
+                if t:
+                    return t
+            except OSError:
+                continue
+        return ""
 
 
 def _tg_users(tg: dict) -> list[int]:
@@ -365,6 +387,8 @@ def load(path: str) -> Config:
                      or os.environ.get("SOLUS_TG_ENABLED", "").lower()
                      in ("1", "true", "yes")),
         telegram_transport=str(tg.get("transport", "polling")),
+        telegram_unknown_senders=str(
+            tg.get("unknown_senders", "silent")).strip().lower(),
         providers=providers,
         # absolute: a worker subprocess runs with cwd = the job scratch,
         # so a relative data dir would re-resolve against the scratch and
