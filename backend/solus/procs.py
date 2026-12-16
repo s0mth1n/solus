@@ -1,0 +1,148 @@
+"""Every process Solus runs, and a death that is said out loud (row 71).
+
+A background command that died while the box was up used to say nothing: the
+registry recorded it, the boot reconcile tidied the row, and the only way to
+find out was to ask for its id. This is the watch that turns an ending into a
+line he reads, and the listing behind /ps.
+
+THE SHAPE IS PORTED, NOT INVENTED. NousResearch/hermes-agent keeps one
+process registry with a per-process completion reason (exited|killed|lost), a
+notice armed when a process ends, and an uptime written short
+(terminal_backends/process_registry.py: ProcessSession.completion_reason,
+mark_exited, arm_completion_notice, format_uptime_short). What is ours: the
+registry itself is solus/bgjob.py's JSON file, the notice is a chat line
+rather than a gateway event, and there is no PTY, no stdin, no handoff and no
+checkpoint restore - a background command here has no terminal to write to.
+"""
+from __future__ import annotations
+
+import time
+
+from . import bgjob
+
+#: how many rows /ps shows: the newest, because an old job is history
+LIST_LIMIT = 20
+
+
+def uptime_short(seconds) -> str:
+    """3s, 2m 5s, 1h 2m - ported from hermes-agent's format_uptime_short."""
+    try:
+        s = max(0, int(seconds))
+    except (TypeError, ValueError):
+        return "0s"
+    if s < 60:
+        return f"{s}s"
+    mins, secs = divmod(s, 60)
+    if mins < 60:
+        return f"{mins}m {secs}s"
+    hours, mins = divmod(mins, 60)
+    return f"{hours}h {mins}m"
+
+
+def _ran_for(row: dict) -> str:
+    """How long it ran, from its own start to its own end (never from now,
+    which would make a job that ended an hour ago read as still counting)."""
+    started = row.get("started")
+    ended = row.get("ended")
+    if not started:
+        return ""
+    try:
+        stop = float(ended) if ended else time.time()
+        return uptime_short(stop - float(started))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _cmd(row: dict, width: int = 60) -> str:
+    cmd = " ".join(str(row.get("command") or "").split())
+    return cmd[: width - 3] + "..." if len(cmd) > width else cmd
+
+
+def observe(data_dir: str, baseline: bool = False) -> list:
+    """The jobs that have stopped running since the last look, once each.
+
+    `baseline=True` records what is already over without returning it: the
+    first pass after a start must not announce every job the box ever ran.
+    A job he stopped is recorded and NOT returned - he knows, he did it.
+    """
+    out = []
+    for row in bgjob.overview(data_dir, limit=200):
+        if row.get("status") in ("running", "starting"):
+            continue
+        if row.get("ended"):
+            continue
+        jid = str(row.get("id") or "")
+        if not jid:
+            continue
+        reason = str(row.get("reason") or "exited")
+        marked = bgjob.mark_ended(data_dir, jid, reason,
+                                  row.get("exit_code"))
+        if not marked or baseline or reason == "killed":
+            continue
+        marked = bgjob.status(jid, data_dir=data_dir)
+        marked["found"] = True
+        out.append(marked)
+    return out
+
+
+def notice(row: dict) -> str:
+    """One plain line for a job that ended: which one, how, and how long it
+    ran. The last lines ride along, because the answer to "it died" is
+    usually in them."""
+    jid = row.get("id")
+    state = row.get("status")
+    ran = _ran_for(row)
+    cmd = _cmd(row)
+    if state in ("gone", "lost") or row.get("reason") == "lost":
+        # NO CAUSE IS NAMED THAT WAS NOT CHECKED (12-17). Two things make a
+        # job leave no status: the command ended its own shell before the
+        # trailer that writes one (`...; exit 7` does exactly that), or the
+        # box restarted. Both are said as possibilities, and neither is
+        # claimed as the reason.
+        head = (f"#{jid} is not running any more and left no exit status "
+                "(the command may have ended its shell before the status was "
+                "written, or the box may have restarted).")
+    else:
+        code = row.get("exit_code")
+        why = bgjob.why_died(code)
+        if why:
+            head = f"#{jid} died: exit {code}, {why}."
+        elif code in (0, None):
+            head = f"#{jid} finished." if code == 0 else f"#{jid} finished."
+        else:
+            head = f"#{jid} ended with exit {code}."
+    bits = [head]
+    if cmd:
+        bits.append(f"It ran: {cmd}")
+    if ran:
+        bits.append(f"Ran for {ran}.")
+    tail = [ln for ln in (row.get("tail") or []) if ln.strip()]
+    if tail:
+        bits.append("Last lines:\n" + "\n".join(tail[-6:]))
+    return "\n".join(bits)
+
+
+def summary(data_dir: str) -> str:
+    """What is running and how the rest ended: the answer to /ps, from the
+    registry rather than from memory of an id."""
+    rows = bgjob.overview(data_dir, limit=LIST_LIMIT)
+    if not rows:
+        return "Nothing has been started in the background."
+    live = [r for r in rows if r.get("status") in ("running", "starting")]
+    out = [f"{len(live)} running." if live else "Nothing is running."]
+    for r in rows:
+        state = r.get("status")
+        cmd = _cmd(r, width=50)
+        if state in ("running", "starting"):
+            when = f"running for {_ran_for(r) or 'a moment'}"
+        elif state == "stopped":
+            when = "stopped by him"
+        elif state == "finished":
+            code = r.get("exit_code")
+            why = bgjob.why_died(code)
+            when = f"exit {code}" + (f" ({why})" if why else "")
+        else:
+            when = "gone without an exit status"
+        out.append(f"#{r.get('id')} {when}: {cmd}" if cmd
+                   else f"#{r.get('id')} {when}")
+    return "\n".join(out)

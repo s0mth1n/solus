@@ -29,6 +29,8 @@ import os
 import re
 import shlex
 import signal
+import tempfile
+import threading
 import time
 
 from . import dates, shellrun
@@ -51,15 +53,35 @@ def _read_registry(data_dir: str) -> dict:
         return {}
 
 
+#: one writer at a time: the process watch loop writes the registry while a
+#: turn can start or stop a job, and a read-modify-write is not atomic
+_REG_LOCK = threading.Lock()
+
+
 def _write_registry(data_dir: str, rows: dict) -> None:
+    """Write the whole registry, under a unique temporary name.
+
+    A FIXED TEMPORARY NAME IS A RACE, NOT A GUARD (12-17): the watcher
+    (solus/procs.py) writes this file on its own clock, so `path + ".tmp"`
+    would let the watcher and a turn's start/stop write into one file and one
+    of the two renames would find nothing there.
+    """
     path = _registry_path(data_dir)
-    tmp = path + ".tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        fd, tmp = tempfile.mkstemp(prefix=".bg_jobs-", dir=str(data_dir))
+    except OSError:
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(rows, f)
         os.replace(tmp, path)
     except OSError:
         pass
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def _log_dir(data_dir: str) -> str:
@@ -217,7 +239,41 @@ def status(jid: str, *, data_dir: str) -> dict:
         out["status"] = "gone"
     else:
         out["status"] = "finished"
+    # WHY IT IS NOT RUNNING ANY MORE, IN ONE WORD (row 71, ported from
+    # hermes-agent's completion_reason: exited|killed|lost). The status above
+    # is what he reads; this is what the process watch keys on, so a death is
+    # announced once and a stop he asked for is not announced back at him.
+    out["reason"] = {"running": "", "stopped": "killed", "gone": "lost",
+                     "lost": "lost", "finished": "exited"}.get(out["status"],
+                                                                "exited")
+    out["ended"] = float(row.get("ended") or 0)
     return out
+
+
+def mark_ended(data_dir: str, jid: str, reason: str,
+               exit_code=None) -> dict | None:
+    """Record that this job is over, once, and return its row.
+
+    FIRST OBSERVER WINS (ported from hermes-agent's ProcessSession.mark_exited
+    and its "the first observer's result stands" rule): a raced watcher and
+    reconcile cannot both claim the same death, so the same ending is never
+    reported twice. None means somebody already recorded it.
+    """
+    with _REG_LOCK:
+        rows = _read_registry(data_dir)
+        row = rows.get(str(jid))
+        if not row or row.get("ended"):
+            return None
+        row["ended"] = time.time()
+        row["reason"] = reason
+        if exit_code is not None:
+            row["exit_code"] = exit_code
+        if reason in ("exited", "killed"):
+            row["status"] = "finished" if reason == "exited" else "stopped"
+        else:
+            row["status"] = "lost"
+        _write_registry(data_dir, rows)
+        return dict(row)
 
 
 def stop(jid: str, *, data_dir: str, grace: float = 3.0) -> dict:

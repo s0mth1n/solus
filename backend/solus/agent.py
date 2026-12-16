@@ -27,6 +27,7 @@ from __future__ import annotations
 # starts the loop and an import cannot fail on a name that is only ever read
 # at runtime. It lives below the docstring, where a name is a name.
 DOWNLOADS_EVERY_S = 30      # the downloads sweep's cadence
+PROCS_EVERY_S = 10         # how often the process watch looks
 
 import asyncio
 import contextlib
@@ -2027,6 +2028,7 @@ class Solus:
                 "heartbeat": self._heartbeat_loop,
                 "selfmon": self._selfmon_loop,
                 "downloads": self._downloads_loop,
+                "processes": self._processes_loop,
                 "budget": self._budget_loop}
         loops = [self._loop_supervisor(name, _fns[name])
                  for name, spec in loopsmod.LOOPS.items()
@@ -2736,6 +2738,8 @@ class Solus:
     COMMANDS = (
         ("/new", "/new", "Mark a new topic in this chat", False),
         ("/stop", "/stop", "Stop everything that is running", True),
+        ("/ps", "/ps", "Background processes: what is running and how the "
+                       "rest ended", True),
         ("/pause", "/pause", "Pause new automatic work", True),
         ("/resume", "/resume [id]",
          "Resume automatic work, or one paused job by id", False),
@@ -6348,6 +6352,40 @@ class Solus:
         self.trace("downloads_pass", copied=copied)
         self._loop_waiting("downloads", "the next downloads sweep",
                            seconds=DOWNLOADS_EVERY_S)
+    async def _processes_loop(self) -> None:
+        """A background process that ends or dies says so (row 71).
+
+        Nothing said it before: the registry recorded the ending and the boot
+        reconcile tidied it, so a command that died five minutes after he
+        asked for it was invisible until he asked about its id.
+        """
+        while not self._stopping:
+            await self._processes_pass()
+            await asyncio.sleep(PROCS_EVERY_S)
+
+    async def _processes_pass(self) -> None:
+        """One look at the registry: one line per ending, once.
+
+        The first pass after a start records what is already over without
+        speaking - a fresh start is not a report on every job the box ever
+        ran - and every pass after that speaks for what it saw end.
+        """
+        from . import procs as _procs
+        self._beat("processes")
+        first = getattr(self, "_procs_first", True)
+        said = 0
+        try:
+            if not self.paused:
+                for res in _procs.observe(self.cfg.data_dir, baseline=first):
+                    await self._say(_procs.notice(res))
+                    said += 1
+            self._procs_first = False
+        except Exception as e:      # noqa: BLE001 - never stop the loop
+            self.trace("processes_error", err=str(e)[:100])
+        self.trace("processes_pass", said=said)
+        self._loop_waiting("processes", "the next process look",
+                           seconds=PROCS_EVERY_S)
+
 
     async def _selfmon_loop(self) -> None:
         """Watch the box's own health and say something only when the answer
@@ -16991,6 +17029,10 @@ class Solus:
             await self._say(
                 "Stopped: " + "; ".join(names) + "." if n and names
                 else f"Stopped {n} task(s)." if n else "Nothing is running.")
+            return True
+        if cmd == "/ps":
+            from . import procs as _procs
+            await self._say(_procs.summary(self.cfg.data_dir))
             return True
         if cmd == "/score":
             # THE NUMBER COMES FROM THE BOARD, EVERY TIME (main 12-16): the
