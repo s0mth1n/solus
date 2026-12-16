@@ -1,0 +1,109 @@
+# Memory facts: when two statements are one fact
+
+One question decides a lot of what the store does: when he says a second
+thing about the same subject with a different number, is that a **correction**
+of one fact, or **two things**? "The rent is 40000" then "the rent is 45000"
+is one fact corrected. "The parcel 137 arrived late" then "the parcel 138
+arrived late" is two parcels.
+
+The rule lives in code (`_value_swap`, `_value_change`, `_comparable_values`
+and `_is_value_number` in `backend/solus/store.py`) and it is owned here: the
+two lists below are the rule, not a hint. Change them here first.
+
+## The rule
+
+**A plain number is a value only when a quantity noun comes before it.**
+Anything else leaves it in the subject.
+
+- "the rent is 40000" → a value, because rent is on list A.
+- "the parcel 137 arrived late" → part of the name, because no quantity word
+  is there. Two parcels with different numbers are two facts.
+- "the meeting room is 4" → part of the subject: room names a thing and no
+  quantity word appears, so the number stays with it.
+
+A clock time ("6pm"), a date ("22nd dec", "22/12") and an amount with its
+unit word ("40000 rupees", "₹40000") are values whatever noun they follow:
+their shape already says what they are, and no list has to decide.
+
+## Why the default is the safe side
+
+The two ways of being wrong are not equal.
+
+- Reading a **value** as part of the subject leaves **two live rows for one
+  fact**. He sees both, the answer may name both, and either can be corrected
+  or forgotten. Visible, cheap, fixable.
+- Reading part of the **subject** as a value **retires a real fact**. The
+  older row is marked superseded, recall stops serving it, and nothing says
+  so until he asks for parcel 137 and gets 138.
+
+So the value side has to be earned by a word on list A, never assumed. If a
+later change makes a plain number read as a value without a quantity word,
+that is this rule being undone, not tightened.
+
+## Why the word next to the number does not decide
+
+A first cut of this rule also let an identifier noun sitting right before the
+number keep it in the subject ("parcel 137"), and that is wrong for the input
+the comparators actually get. They are handed `_fact_key` tokens, which have
+the filler already stripped: "the rent for the flat is 40000" arrives as
+`rent flat 40000`, and "flat" then sits next to a number it is nowhere near
+in the sentence. The quantity test has no such failure, so the decision is
+made on the quantity word alone.
+
+## List A: quantity nouns, where a number is a value
+
+rent, fee, price, cost, balance, total, deposit, rate, salary, age, weight,
+temperature, count, quantity, amount, budget, limit, threshold, score,
+percentage, distance, duration
+
+## List B: identifier nouns, where a number is part of the subject
+
+invoice, flight, number, order, ticket, booking, ref, id, no, code, serial,
+seat, milestone, step, phase, stage, item, chapter, part, round, level,
+version, episode, lesson, question, page, slide, row, line, week, day, task,
+unit, attempt, draft, revision, parcel, table, file, room, flat, gate, bus,
+train, desk, locker, account, card, phone, batch, lot, bin, box, container,
+slot, bay
+
+List B is not a veto on list A: a word on both would read as a quantity,
+because the quantity list is the only one the plain-number test reads. What
+list B does is name the words that make a number a name when no quantity word
+is present at all, and the code's other guards (`_value_tokens`,
+`_id_numbers`) use it to ask the reverse question - which numbers label an
+item rather than state a value.
+
+## The cases the lists do not cover
+
+Both are real, and the default above is what happens today.
+
+- **A noun in neither list.** "The meeting room is 4" then "... is 5", "the
+  kiosk 12 is open" then "... 13": no quantity word, so the number stays in
+  the subject and the two statements are two facts. That is the safe side,
+  and it costs a duplicate row for something like "the wifi password is X"
+  followed by "is Y". Adding the noun to list A is how that is fixed, one
+  word at a time.
+- **A word in both lists.** No word is in both today, on purpose. If one ever
+  is, the quantity side wins and the number becomes a value, because that is
+  the only list the plain-number test consults.
+
+## What this does not decide
+
+A changed **code** is the known cost of the default: "the gate code is 4417"
+then "4418" keeps **two live rows**, because no quantity word is present. It
+is a duplicate row he can see, which is the side this rule chooses, but it is
+a real correction that no longer replaces at write time. What he reads is
+still right: recall recognises the two rows as one subject with two values,
+serves the newer one and says "(this replaced the other value he has, from
+...)". So the cost is a row, not a wrong answer. If even that turns out to
+matter more than the risk of a silent overwrite, the fix is a change cue or
+treating a stated code as a value, and it is a decision for the owner of this
+doc, not the code.
+
+The write-time **correction route** for a plain-number attribute is the
+**model check, not the lexical comparators**. "The gate code is now 4418"
+reaches the light model with the old row among its candidates, and the model
+can retire it; nothing in the lexical path will, and a change cue makes no
+difference there ("is now", "actually" and "no wait" all leave two rows).
+That route needs a model configured. Without one the two rows stand and the
+answer still names the newer value as the current one, which is what
+test_number_subject.py pins.

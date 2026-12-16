@@ -892,7 +892,28 @@ _ID_NOUNS = {"invoice", "flight", "number", "order", "ticket",
              "milestone", "step", "phase", "stage", "item", "chapter",
              "part", "round", "level", "version", "episode", "lesson",
              "question", "page", "slide", "row", "line", "week", "day",
-             "task", "unit", "attempt", "draft", "revision"}
+             "task", "unit", "attempt", "draft", "revision",
+             # the nouns whose number was still read as a value, so two
+             # different things collapsed into one (12-16): "the parcel 137"
+             # and "the parcel 138" became one parcel with a new number. The
+             # rule, both lists and why the default is the safe side are
+             # docs/MEMORY-FACTS.md, which owns them.
+             "parcel", "table", "file", "room", "flat", "gate", "bus",
+             "train", "desk", "locker", "account", "card", "phone", "batch",
+             "lot", "bin", "box", "container", "slot", "bay"}
+
+# THE ONLY NOUNS WHOSE NUMBER IS A VALUE (docs/MEMORY-FACTS.md). A plain
+# number is part of the subject unless a quantity word comes before it,
+# because the two ways of being wrong are not equal: reading a value as part
+# of the subject leaves two live rows for one fact, which he can see and
+# correct, while reading part of the subject as a value RETIRES a real fact
+# and nothing says so until he asks for it and gets the other one. So the
+# value side has to be earned by a word on this list, never assumed.
+_QUANTITY_NOUNS = {
+    "rent", "fee", "price", "cost", "balance", "total", "deposit", "rate",
+    "salary", "age", "weight", "temperature", "count", "quantity", "amount",
+    "budget", "limit", "threshold", "score", "percentage", "distance",
+    "duration"}
 
 
 # words that only say HOW a dated fact is phrased: "expires 22 dec",
@@ -955,8 +976,8 @@ def _value_change(new_words: list, old_words: list) -> bool:
     rnums = _date_values(old_words)
     # change verbs and discourse cues say HOW it changed, never what it is
     # about: "moved to 8pm", "no, 8pm" and "is 8pm" are one correction
-    n_rest = nset - rset - nnums - _CHANGE_WORDS - _CUE_WORDS
-    r_rest = rset - nset - rnums - _CHANGE_WORDS - _CUE_WORDS
+    n_rest = nset - rset - nnums - _CHANGE_WORDS - _CUE_WORDS - _TIME_CUES
+    r_rest = rset - nset - rnums - _CHANGE_WORDS - _CUE_WORDS - _TIME_CUES
     return bool(nset & rset) and nnums != rnums and bool(nnums or rnums) \
         and (not n_rest or not r_rest)
 
@@ -999,6 +1020,92 @@ def _value_tokens(words: list) -> set:
     return out
 
 
+def _singular(w: str) -> str:
+    """A word with a plural's s off, so "costs" and "cost" are one noun."""
+    w = (w or "").lower()
+    return w[:-1] if len(w) > 3 and w.endswith("s") \
+        and not w.endswith("ss") else w
+
+
+# a number right after one of these is a clock time, not a quantity:
+# "standup is at 6", "standup moved to 7", "the parcel comes by 5". Every one
+# of them is already in _EVENT_SYN, so _value_swap leaves them out of the
+# subject sets, and _value_change subtracts them below.
+_TIME_CUES = {"at", "by", "before", "until", "from", "to"}
+
+
+def _is_value_number(words: list, i: int) -> bool:
+    """Whether the plain number at words[i] is a value of the fact or part of
+    its name (docs/MEMORY-FACTS.md owns the rule and the lists).
+
+    TWO TESTS, both needed: a time cue right before it makes it a clock time
+    ("standup is at 6", "moved to 7"), and a quantity noun anywhere before it
+    makes it an amount ("the rent is 40000", "the rent for the flat is
+    40000"). Anything else leaves it in the subject, which is the flipped
+    default: an unknown noun is treated as naming a thing, because the cost
+    of that mistake is a duplicate row he can see rather than a fact he
+    cannot get back.
+
+    A first version also let the word ADJACENT to the number decide, so an
+    identifier noun right before it kept the number in the subject. That
+    reads well on the sentence and badly on the tokens this is given: the
+    comparators receive keyed tokens with the filler already dropped, so
+    "the rent for the flat is 40000" arrives as "rent flat 40000" and the
+    flat sits next to a number it is nowhere near in the sentence."""
+    if i and words[i - 1] in _TIME_CUES:
+        return True
+    return any(_singular(w) in _QUANTITY_NOUNS for w in words[:i])
+
+
+# a plain scalar is a bare amount: no clock, no date, no currency word
+_PLAIN_SCALAR = re.compile(r"^\d{1,6}([.,]\d+)?$")
+_AMOUNT_WORDS = _CURRENCY | {"dollar", "dollars", "usd", "euro", "euros",
+                             "eur", "pound", "pounds", "gbp"}
+
+
+def _is_date_component(words: list, i: int) -> bool:
+    """A number that is part of a date: "22 december", "december 22"."""
+    months = set(_MONTHS.values())
+    for j in (i - 1, i + 1):
+        if 0 <= j < len(words) and words[j] in months:
+            return True
+    return False
+
+
+def _comparable_values(words: list) -> set:
+    """The tokens of a row that may be read as its changeable value.
+
+    Most of these say so by their shape and need no noun: a clock time
+    ("standup 6pm"), a date ("22nd dec", "22/12"), an amount with its unit
+    word ("40000 rupees"). Only a PLAIN number has to be earned by the
+    subject, which is _is_value_number above - that is the rule that changed,
+    and docs/MEMORY-FACTS.md owns it."""
+    out = set()
+    for i, w in enumerate(words):
+        if not (_VALUE_TOKEN.match(w) and any(c.isdigit() for c in w)):
+            continue
+        prev = words[i - 1] if i else ""
+        if _NEVER_AN_ID.search(w) or not _PLAIN_SCALAR.match(w) \
+                or prev in _AMOUNT_WORDS or _is_date_component(words, i):
+            out.add(w)
+        elif _is_value_number(words, i):
+            out.add(w)
+    return out
+
+
+def _value_words(text: str) -> list:
+    """The token stream the VALUE comparators read.
+
+    _fact_key's stream with the time prepositions kept, because the cue that
+    makes a plain number a clock time is one of those words and _KEY_DROP
+    takes it away: "standup moved to 7" keys as "standup moved 7" and the 7
+    then looks like a number with no cue at all. Nothing else is kept, so a
+    number with no quantity word and no cue stays in the subject, which is
+    the default docs/MEMORY-FACTS.md states."""
+    return [_key_token(w) for w in _fact_norm(text).split()
+            if w not in _KEY_DROP or w in _TIME_CUES]
+
+
 def _date_values(words: list) -> set:
     """The changeable values of a row, with a MONTH counted as a value when
     the row also carries a number.
@@ -1010,7 +1117,7 @@ def _date_values(words: list) -> set:
     number is there to anchor it: "goa in december" against "goa in january"
     names two things, not one date changed, and a month with no day stays
     out of the value set exactly as before."""
-    vals = set(_value_tokens(words))
+    vals = set(_comparable_values(words))
     if any(any(c.isdigit() for c in v) for v in vals):
         vals |= {w for w in words if w in _MONTHS or w in _MONTHS.values()}
     return vals
@@ -2413,7 +2520,8 @@ class Store:
                 # change alone: the wording merges below are for one
                 # conversation, not for a fact from months ago
                 if time.time() - float(r["ts"] or 0) > 48 * 3600 \
-                        and not _value_change(nt.split(), rt.split()):
+                        and not _value_change(_value_words(text),
+                                             _value_words(r["text"])):
                     continue
                 if (source_message_id and r["source_message_id"]
                         and int(source_message_id)
@@ -2464,7 +2572,8 @@ class Store:
                     return None
                 if rt and source in ("app", "chat") \
                         and r["trust"] != "web" \
-                        and _value_swap(nt.split(), rt.split()):
+                        and _value_swap(_value_words(text),
+                                            _value_words(r["text"])):
                     supersede_old = r["id"]
                     break
                 if rt and _currency_only_diff(set(nt.split()),
@@ -2635,7 +2744,8 @@ class Store:
                 # (invoice 1042, flight AI101's numeric form) is an
                 # identifier, never a changed value - two facts that
                 # differ only in an identifier stay two facts.
-                if _value_change(nt.split(), rt.split()):
+                if _value_change(_value_words(text),
+                                       _value_words(r["text"])):
                     if source in ("app", "chat"):
                         supersede_old = r["id"]
                         break

@@ -185,9 +185,18 @@ def test_the_old_time_said_four_different_ways_does_not_win():
 
 
 def test_repeating_the_old_time_does_not_outrank_the_new_one():
+    """Five statements of the old time, then the correction: one answer line,
+    and it is the new time.
+
+    The five used to be "mom's flight lands at 6pm on Friday (note k)", told
+    apart only by a number. Since 12-16 a number that names a thing stays in
+    the subject (docs/MEMORY-FACTS.md), so five note numbers are five notes
+    and all five are served - the fixture would then be testing the note rule
+    rather than this one. Said five times in the same words, it is one fact
+    five times, which is what this test is about."""
     st = _chat()
     for k in range(5):
-        _add(st, f"mom's flight lands at 6pm on Friday (note {k})", 10 + k)
+        _add(st, "mom's flight lands at 6pm on Friday", 10 + k)
     _add(st, "mom's flight is now 9pm", 1)
     got = st.recall_answer("when does mom's flight land", now=NOW)
     assert len(got) == 1 and "9pm" in got[0], got
