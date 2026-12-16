@@ -18015,6 +18015,17 @@ class Solus:
     async def stop_all(self) -> int:
         n = 0
         self._pending("clear")  # stopped on purpose: nothing to resume
+        # THE COMMAND ITSELF STOPS TOO (12-17). A worker's shell call runs in
+        # a thread: cancelling the task below ends the worker but leaves the
+        # subprocess running until its own timeout, which is not what "stop"
+        # means to the person who said it.
+        try:
+            from . import shellrun as _sr_stop
+            _killed = _sr_stop.kill_running()
+            if _killed:
+                self.trace("stop_killed_commands", n=_killed)
+        except Exception as e:          # noqa: BLE001 - never block a stop
+            self.trace("stop_kill_failed", err=str(e)[:120])
         me = asyncio.current_task()
         for t in list(self._front_tasks):
             if t is not me and not t.done():
