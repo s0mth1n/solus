@@ -165,8 +165,7 @@ def parse(reading) -> Receipt:
         try:
             data = json.loads(m.group(0) if m else body)
         except Exception:                                  # noqa: BLE001
-            return Receipt(not_a_receipt="the reading did not come back as "
-                                         "JSON, so there is nothing to check")
+            return Receipt(not_a_receipt=_NOT_JSON)
     else:
         data = reading or {}
     if not isinstance(data, dict):
@@ -297,6 +296,10 @@ async def _see(app, data: bytes) -> str:
     return str((res or {}).get("content") or "")
 
 
+_NOT_JSON = ("the reading did not come back as JSON, so there is nothing "
+             "to check")
+
+
 async def read_bytes(app, data: bytes) -> Receipt:
     """The receipt in an image: read, then checked, never inferred."""
     try:
@@ -306,7 +309,23 @@ async def read_bytes(app, data: bytes) -> Receipt:
                                      f"({type(e).__name__})")
     if not str(raw).strip():
         return Receipt(not_a_receipt="the reading came back empty")
-    return check(parse(raw))
+    rec = check(parse(raw))
+    if rec.not_a_receipt == _NOT_JSON:
+        # PROSE IS NOT A READING, AND ONE MORE ASK IS CHEAP (12-16): live,
+        # two photos in a five-photo run came back as prose and were lost as
+        # unread, though the same photo read fine on another ask. The call
+        # itself succeeded, so nothing else retries it. One more ask, and a
+        # second prose answer is the end - never a loop.
+        try:
+            app.trace("receipt_json_retry")
+        except Exception:                                  # noqa: BLE001
+            pass
+        again = await _see(app, data)
+        if str(again or "").strip():
+            rec2 = check(parse(again))
+            if not rec2.not_a_receipt:
+                return rec2
+    return rec
 
 
 # ------------------------------------------------------------ the expense
