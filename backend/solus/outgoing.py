@@ -13,6 +13,14 @@ loop at the exit:
   3. claim         a number he never stated is not put in his mouth
   4. score         a score, and the counts behind it, are a run's or the
                    dated record's
+  5. display       a bidirectional control that could reorder what he reads
+                   is shown as its code point instead
+
+Two display rules, and they are deliberately not the same. The card is about
+to run something, so every code point matters and it gets the full pass
+(solus/carddisplay.py). A reply has already run: the risk there is misreading,
+not misexecution, and it is text he may copy, so only the bidi class is
+escaped and an invisible joiner or variation selector stays literal.
 
 Two properties matter more than the list:
 
@@ -40,6 +48,7 @@ from __future__ import annotations
 import re
 
 from . import scoreline
+from .carddisplay import escape_bidi
 from .visible import scrub_ids
 
 # (name, fn, kinds) in the order they run
@@ -195,7 +204,18 @@ def _score(text: str, ctx) -> str:
     return scoreline.guard_reply(text, store)
 
 
+def _display(text: str, ctx) -> str:
+    """Only the bidirectional embeddings, overrides and isolates, and nothing
+    else. A reply quotes shell output, a listing, a tool's error text, a page;
+    a bidi control in that text can reverse the order of everything after it,
+    so what he reads is not what came back. ZWJ, ZWNJ and variation selectors
+    are left alone: an escaped one is no longer the literal thing that came
+    back. The card keeps the full normaliser - see the module docstring."""
+    return escape_bidi(text)
+
+
 register("ids", _ids, kinds=("text", "caption"))
 register("date_conflict", _date_conflict, kinds=("text",))
 register("claim", _claim, kinds=("text", "card", "caption"))
 register("score", _score, kinds=("text", "card", "caption"))
+register("display", _display, kinds=("text", "caption"))
