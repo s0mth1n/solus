@@ -84,7 +84,7 @@ class ImageRefused(Exception):
         return f"{out} {self.hint}".strip()
 
 
-def _pngAUDITMUT(data: bytes):
+def _png(data: bytes):
     if len(data) < 24 or data[12:16] != b"IHDR":
         return None
     w = int.from_bytes(data[16:20], "big")
