@@ -490,8 +490,10 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
     printf '  rehearsal: starting the old code here, not by systemd\n'
     startlog="$DATA/install-start.log"
     : > "$startlog"
-    ( exec 9>&- ; cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
-        "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
+    # the same detach as the rehearsal start: -f, so the rollback leaves no
+    # installer process behind holding the install lock
+    ( exec 9>&- ; cd "$PREFIX/backend" && setsid -f "$PREFIX/venv/bin/python" \
+        -m solus "$ETC/config.yaml" >> "$startlog" 2>&1 ) || true
     up=0
     for _ in $(seq 1 120); do
       if grep -q 'solus up' "$startlog" 2>/dev/null; then up=1; break; fi
@@ -1384,8 +1386,15 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   # and the next install - including the first upgrade - was refused with
   # "another install is running". Closed here, so the lock ends with the
   # install and nothing else.
-  ( exec 9>&- ; cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
-      "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
+  # SETSID -f, NOT setsid (12-17): plain setsid leaves the app as this shell's
+  # child, so the shell sat in wait() on the daemon after printing
+  # "install: done" - a survivor the test could see, and the holder of
+  # var/lock/solus-install.lock, so the next install refused with "another
+  # install is running on this box" about an install that had finished.
+  # -f makes setsid fork first, so the daemon is reparented to init and this
+  # shell has nothing left to wait for.
+  ( exec 9>&- ; cd "$PREFIX/backend" && setsid -f "$PREFIX/venv/bin/python" \
+      -m solus "$ETC/config.yaml" >> "$startlog" 2>&1 ) || true
   up=0
   for _ in $(seq 1 120); do
     if grep -q 'solus up' "$startlog" 2>/dev/null; then up=1; break; fi
