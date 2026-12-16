@@ -848,10 +848,14 @@ def doctor(app, cfg_path: str = "") -> dict:
         checks.append({"id": cid, "level": level, "message": msg,
                        "fix": fix})
 
-    # SECRETS SHORTER THAN THE REDACTION FILTER (main 12-16). The store accepts
-    # them and the docs promise stored secrets are scrubbed, but the filter
-    # masks runs of six or more, so a short one is stored and then printed in
-    # the clear by anything that scrubs. A COUNT, never a name: this is normal
+    # SECRETS SHORTER THAN THE RELIABLE THRESHOLD (main 12-16). The store
+    # accepts them and the docs promise stored secrets are scrubbed, but
+    # protection is not uniform: SCRUB_MIN (4) is what scrub() replaces when
+    # the process has opened the store, and REDACT_MIN (8) is the length at
+    # which protection holds on every path, so a value below 8 is masked by
+    # some processes and printed in the clear by others. The 6 in redact.py's
+    # labelled-key pattern is a different thing again - the minimum length of
+    # a value after "api_key:" - and it is not either floor. A COUNT, never a name: this is normal
     # doctor output, the CLI does not check operator identity, and stdout can
     # be captured or forwarded, so the name of a secret - which is itself
     # information about what he has - is not printed.
