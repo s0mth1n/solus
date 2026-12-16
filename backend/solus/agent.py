@@ -9290,6 +9290,13 @@ class Solus:
                 continue
             fixed = re.sub(r"(?i)\b" + old_day + r"\b", new_day,
                            r["text"], count=1)
+            # THE SWAP LEAVES THE OLD DAY'S DATE BEHIND (12-16): "i meant
+            # sunday not friday" produced "the shoot is on sunday 18 Dec
+            # 2026" - his day, the date of the day it replaced, and lower
+            # case because the word came from his message as typed. The
+            # one-day branch above already recomputes the date through
+            # _swap_date; this branch did the word swap alone.
+            fixed = self._swap_date(fixed, new_day, q)
             new_id = self.store.remember(r["kind"], fixed, source="chat",
                                          log_action=False,
                                          source_message_id=msg_id)
