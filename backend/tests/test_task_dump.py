@@ -76,3 +76,34 @@ def test_arming_on_a_running_loop_takes_the_signal(tmp_path):
         signal.signal(signal.SIGUSR1, signal.SIG_DFL)   # leave the suite clean
     finally:
         srv.stop()
+
+
+def test_the_dump_counts_a_nan_timer_and_still_names_the_real_earliest(tmp_path):
+    """A NaN WHEN breaks the heap's order, so sorted() with a NaN key can put
+    the bad handle anywhere and soon[0] can look clean. The count is what makes
+    that answerable; min_in_s is taken over the handles that are not NaN, so a
+    NaN cannot poison it, and soon_is_min says whether the first line read is
+    the earliest or just happened to sort first (main 12-16)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        async def go():
+            loop = asyncio.get_running_loop()
+            loop.call_later(30.0, lambda: None)
+            loop.call_later(90.0, lambda: None)
+            bad = loop.call_later(30.0, lambda: None)
+            # a handle whose when is NaN, the shape a computed inf-inf delay
+            # would leave in the heap
+            bad._when = float("nan")
+            app.__dict__["_loop"] = loop
+            app.dump_tasks()
+
+        asyncio.run(go())
+        line = _dump(app)
+        assert line["nan_whens"] == 1
+        assert line["min_in_s"] is not None and line["min_in_s"] > 0
+        assert line["max_in_s"] >= line["min_in_s"]
+        # the NaN handle must not be able to drag the bounds around
+        assert line["min_in_s"] <= 30.0
+        assert isinstance(line["soon_is_min"], bool)
+    finally:
+        srv.stop()
