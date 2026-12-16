@@ -122,3 +122,23 @@ def test_a_cut_off_job_still_reruns(tmp_path):
     _send(app, "yes", 976)
     srv.stop()
     assert len(app.store.tasks()) == 2, [t["title"] for t in app.store.tasks()]
+
+
+def test_a_yes_to_an_expired_offer_says_so_and_puts_it_back(tmp_path):
+    """"Yes to what?" put it on him. He answered the question the app asked;
+    the app is the one that let it expire, so the app says so - and puts the
+    offer back, which is what makes the sentence true. Nothing runs until
+    his next word."""
+    app, srv = _app(tmp_path)
+    tid = app.store.task_create("One-page monsoon history PDF", "brief", 1)
+    app.store.task_finish(tid, "interrupted", "restart", [])
+    _offer(app, tid, age=3 * 3600)          # three hours: past the offer TTL
+    _send(app, "yes", 977)
+    said = _said(app)
+    assert any("expired before you got to it" in t for t in said), said
+    assert not any("Yes to what" in t for t in said), said
+    assert len(app.store.tasks()) == 1, [t["title"] for t in app.store.tasks()]
+    assert json.loads(app.store.kv_get("rerun_offer", "[]")) == [tid]
+    _send(app, "yes", 978)                  # the next word runs it
+    srv.stop()
+    assert len(app.store.tasks()) == 2, [t["title"] for t in app.store.tasks()]

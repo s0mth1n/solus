@@ -15087,6 +15087,7 @@ class Solus:
                               f"above: option {_pick}]")
                 self.trace("numbered_pick", option=_pick)
             offer: list = []
+            _expired_ids: list = []
             expired = False
             try:
                 offer = json.loads(self.store.kv_get("rerun_offer", "[]"))
@@ -15099,6 +15100,7 @@ class Solus:
                 except ValueError:
                     age = 1e9
                 if age > _OFFER_TTL:
+                    _expired_ids = list(offer)     # kept to put it back up
                     offer = []
                     expired = True
                     self.store.kv_set("rerun_offer", "[]")
@@ -15150,8 +15152,21 @@ class Solus:
             if expired and not fresh and not offer \
                     and isinstance(text, str) and (
                         self._is_yes(text) or _FRESH_YES.match(text)):
-                await self._say("Yes to what? Tell me the task.",
-                                   reply_to=self._current_msg_id)
+                # THE APP LET IT EXPIRE, SO THE APP SAYS SO (12-16). "Yes to
+                # what?" put it on him: he answered the question that was
+                # asked. The offer goes back on record so the sentence is
+                # true - his next word runs it, and nothing runs before that.
+                if _expired_ids:
+                    self.store.kv_set("rerun_offer",
+                                      json.dumps(_expired_ids))
+                    self.store.kv_set("rerun_offer_ts", str(time.time()))
+                    await self._say(
+                        "That offer expired before you got to it. Say the "
+                        "word and I'll put it up again.",
+                        reply_to=self._current_msg_id)
+                else:
+                    await self._say("Yes to what? Tell me the task.",
+                                    reply_to=self._current_msg_id)
                 self._dup_silence = True
                 self._delegated_this_turn = True
                 return
