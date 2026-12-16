@@ -96,7 +96,10 @@ def test_a_chat_that_could_not_be_told_is_in_the_trace(tmp_path):
         run(go())
         with open(app._log_path, encoding="utf-8") as f:
             log = f.read()
-        assert "resume_notice_failed" in log, log[-500:]
+        # the fan-out moved into the transport with the funnel (main 12-16),
+        # so the event moved with it: the rule is that a chat which could not
+        # be told is in the trace, not the name of the event that says so
+        assert "proactive_send_failed" in log, log[-500:]
         assert "RuntimeError" in log, log[-500:]
     finally:
         srv.stop()

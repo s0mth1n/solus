@@ -368,9 +368,15 @@ class Telegram:
             out.append(int(self.chat_id))
         return out
 
-    async def send_proactive(self, text, **kw) -> int:
+    async def send_proactive(self, text, skip_chat=None, trace=None,
+                             **kw) -> int:
         """One notice to every allowed account that has a chat; returns how
-        many chats it reached. Nothing is invented when none is known."""
+        many chats it reached. Nothing is invented when none is known.
+
+        skip_chat leaves one chat out, for the caller whose own reply already
+        answered there (main 12-16: the fan-out lives here so a caller does
+        not need its own loop over the chats, which is how one of them ended
+        up going round the funnel)."""
         ids = self.known_chats()
         if not ids:
             return 0
@@ -378,11 +384,23 @@ class Telegram:
         keep = self.chat_id
         try:
             for cid in ids:
+                if skip_chat is not None and int(cid) == int(skip_chat):
+                    continue
                 self.chat_id = cid
                 try:
                     if await self.send(text, **kw):
                         sent += 1
-                except Exception:  # noqa: BLE001 - one chat never blocks another
+                except Exception as e:  # noqa: BLE001 - one chat never blocks
+                    # A CHAT THAT COULD NOT BE TOLD IS IN THE TRACE (main
+                    # 12-16): one chat never blocks another, but a notice that
+                    # reached one chat of two must be visible rather than
+                    # inferred from the absence of a message.
+                    if trace is not None:
+                        try:
+                            trace("proactive_send_failed", chat=cid,
+                                  err=type(e).__name__)
+                        except Exception:   # noqa: BLE001
+                            pass
                     continue
         finally:
             self.chat_id = keep

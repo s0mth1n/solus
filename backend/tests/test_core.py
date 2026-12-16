@@ -137,6 +137,31 @@ class FakeTG:
         self.chat_targets.append(chat_id)
         return len(self.sent)
 
+    def known_chats(self):
+        """Every chat a proactive notice can reach (the real transport's
+        list, which a test may replace to model two surfaces)."""
+        return [self.chat_id] if self.chat_id is not None else []
+
+    async def send_proactive(self, text, skip_chat=None, trace=None, **kw):
+        """The real transport fans a notice out; the fake follows it, so a
+        test that models two chats sees one send per chat (main 12-16: the
+        fan-out moved into the transport, where the funnel reaches it).
+
+        Like the real one, one chat that fails never blocks another, and the
+        failure is traced rather than swallowed."""
+        n = 0
+        for cid in self.known_chats():
+            if skip_chat is not None and int(cid) == int(skip_chat):
+                continue
+            try:
+                await self.send(text, chat_id=cid)
+                n += 1
+            except Exception as e:      # noqa: BLE001 - one chat never blocks
+                if trace is not None:
+                    trace("proactive_send_failed", chat=cid,
+                          err=type(e).__name__)
+        return n
+
     async def send_to(self, chat_id, text):
         """The real send_to grew a chat id; this fake follows it."""
         self.outbound.append((int(chat_id), text))

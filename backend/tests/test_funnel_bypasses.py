@@ -128,3 +128,47 @@ def test_the_voice_note_goes_through_the_voice_funnel(tmp_path, monkeypatch):
     finally:
         _ag._TURN_TEXT.set("")
         srv.stop()
+
+
+# ---- agent.py::_say_everywhere, the line that has to reach every surface ----
+
+def _everywhere_app(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    app.tg.known_chats = lambda: [1, 2]
+
+    async def _proactive(text, skip_chat=None, **kw):
+        n = 0
+        for cid in app.tg.known_chats():
+            if skip_chat is not None and int(cid) == int(skip_chat):
+                continue
+            await app.tg.send(text, chat_id=cid)
+            n += 1
+        return n
+    app.tg.send_proactive = _proactive
+    return app, srv
+
+
+def test_a_line_to_every_surface_is_recorded_once(tmp_path):
+    """This is the path a line takes when he is on more than one surface, and
+    it called the transport in a loop: both chats got it and nothing held it
+    afterwards, which is how a message goes missing quietly."""
+    app, srv = _everywhere_app(tmp_path)
+    try:
+        run(app._say_everywhere("Resumed two jobs after the restart."))
+        sent = _said(app)
+        assert len(sent) == 2, sent                 # both chats, as before
+        assert len(_rows(app)) == 1, _rows(app)     # and one row for the line
+        assert _rows(app)[0] == sent[0]
+    finally:
+        srv.stop()
+
+
+def test_the_skipped_chat_still_gets_skipped_through_the_funnel(tmp_path):
+    app, srv = _everywhere_app(tmp_path)
+    try:
+        run(app._say_everywhere("Resumed two jobs after the restart.",
+                                skip_chat=2))
+        assert app.tg.chat_targets == [1], app.tg.chat_targets
+        assert len(_rows(app)) == 1, _rows(app)
+    finally:
+        srv.stop()

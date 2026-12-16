@@ -1766,23 +1766,12 @@ class Solus:
         """One line to every chat that can reach him. A channel that fails is
         skipped: a notice that cannot go out is not a reason to lose the
         others."""
-        try:
-            chats = list(self.tg.known_chats() or [])
-        except Exception:          # noqa: BLE001 - a fake transport has none
-            chats = []
-        if not chats and getattr(self.tg, "chat_id", None) is not None:
-            chats = [self.tg.chat_id]
-        for cid in chats:
-            if skip_chat is not None and int(cid) == int(skip_chat):
-                continue          # the command's own reply already said it
-            try:
-                await self.tg.send(line, chat_id=cid)
-            except Exception as e:  # noqa: BLE001 - one chat never blocks
-                # a notice that reached one chat of two must be visible in the
-                # trace, not inferred from the absence of a message
-                self.trace("resume_notice_failed", chat=cid,
-                           err=type(e).__name__)
-                continue
+        # THROUGH THE FUNNEL, NOT A LOOP OF ITS OWN (main 12-16): this walked
+        # the chats and called the transport directly, so a line meant for
+        # every surface he is on skipped every guard and left no row - the
+        # one path where a message goes missing quietly. The fan-out lives in
+        # send_proactive, which now takes skip_chat, so this is one door.
+        await self._say(line, proactive=True, skip_chat=skip_chat)
 
     async def _resume_schedule(self, sid: int) -> None:
         """'/resume <id>' puts one paused job back on the clock.
@@ -19218,7 +19207,7 @@ class Solus:
         if proactive and reply_to is None:
             sender = getattr(self.tg, "send_proactive", None)
             if sender is not None:
-                n = await sender(text, **kw)
+                n = await sender(text, trace=self.trace, **kw)
                 self.trace("proactive_sent", chats=n, text=str(text or "")[:60])
                 if n:
                     self._record_said(text)
