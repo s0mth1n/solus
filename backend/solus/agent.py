@@ -21303,13 +21303,25 @@ class Solus:
                        toolsets=None,
                        model: str | None = None,
                        seed=None,
-                       depth: int = 1) -> int:
+                       depth: int = 1,
+                       parent_task_id: int | None = None) -> int:
         """origin is the owner's message this task answers; schedule and
         watch tasks have none, so they never quote a stale message.
         One message makes one task: a second delegate call for the same
         message (a model double-call) returns the first task. A toolsets
         pin only lands on a task this call creates; a deduped existing
         task keeps its own groups."""
+        if parent_task_id is not None:
+            # a child inherits the tree it was started from: its depth is the
+            # parent's plus one, whatever the caller passed (Temporal's child
+            # inherits the parent's run context the same way). A parent that
+            # cannot be read leaves the given depth alone.
+            try:
+                _prow = self.store.task_get(parent_task_id)
+                if _prow is not None:
+                    depth = max(depth, int(_prow["depth"] or 0) + 1)
+            except Exception:
+                pass
         if depth > MAX_TASK_DEPTH:
             # the backstop behind _depth_refusal: nothing may create a row
             # past the ceiling even if a caller forgets to ask first
@@ -21367,7 +21379,8 @@ class Solus:
                 self.trace("task_deduped", id=t["id"], title=title)
                 return t["id"]
         task_id = self.store.task_create(
-            title, brief, origin_msg=origin, depth=depth)
+            title, brief, origin_msg=origin, depth=depth,
+            parent_id=parent_task_id)
         if toolsets is not None:
             self._toolsets_set(task_id, toolsets)
         if model is not None:

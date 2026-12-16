@@ -255,6 +255,14 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- a task that task starts is 2, and agent.MAX_TASK_DEPTH is the ceiling
   -- (row 37, 12-16). Existing databases gain the column in migrations.
   depth INTEGER NOT NULL DEFAULT 0,
+  -- the task that started this one, or NULL when the owner's turn did.
+  -- Temporal's ParentWorkflowID on a row instead of a workflow, read
+  -- at temporalio/workflow/_workflow_ops.py, 6f7d092a. A parent cannot
+  -- be told its child died without it. Keep a close paren and a
+  -- semicolon apart in these comments: migrations._baseline finds each
+  -- table with a non-greedy regex that stops at the first of those two
+  -- characters together, and a comment holding one truncates the list.
+  parent_id INTEGER,
   title TEXT NOT NULL,
   brief TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'running',   -- running | done | failed | cancelled
@@ -2341,11 +2349,12 @@ class Store:
         self.db.commit()
 
     def task_create(self, title: str, brief: str, origin_msg=None,
-                    depth: int = 0) -> int:
+                    depth: int = 0, parent_id: int | None = None) -> int:
         cur = self.db.execute(
-            "INSERT INTO tasks(origin_msg, depth, title, brief, created) "
-            "VALUES (?,?,?,?,?)",
-            (origin_msg, int(depth or 0), title, brief, time.time()),
+            "INSERT INTO tasks(origin_msg, depth, parent_id, title, brief,"
+            " created) VALUES (?,?,?,?,?,?)",
+            (origin_msg, int(depth or 0), parent_id, title, brief,
+             time.time()),
         )
         self.db.commit()
         return int(cur.lastrowid)
@@ -2582,7 +2591,7 @@ class Store:
     def task_get(self, task_id: int):
         return self.db.execute(
             "SELECT id, title, brief, status, created, origin_msg, delivered,"
-            " depth FROM tasks WHERE id=?",
+            " depth, parent_id FROM tasks WHERE id=?",
             (task_id,),
         ).fetchone()
 
@@ -2609,6 +2618,17 @@ class Store:
         return [r[0] for r in self.db.execute(
             "SELECT id FROM tasks WHERE origin_msg=? AND finished IS NULL",
             (origin,)).fetchall()]
+
+    def task_parent(self, task_id: int):
+        """The task that started this one, or None when the owner's turn did."""
+        r = self.db.execute("SELECT parent_id FROM tasks WHERE id=?",
+                            (task_id,)).fetchone()
+        return r[0] if r and r[0] else None
+
+    def task_children(self, parent_id: int) -> list:
+        return self.db.execute(
+            "SELECT id, title, status FROM tasks WHERE parent_id=? "
+            "ORDER BY id", (parent_id,)).fetchall()
 
     def task_origin(self, task_id: int):
         """The owner message a task answers, as recorded when it started."""
