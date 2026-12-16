@@ -206,17 +206,21 @@ def test_the_scratch_is_shared_with_the_shell_user(monkeypatch, tmp_path):
 
 
 def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
-    """The store accepts secrets shorter than the redaction filter masks, while
-    the docs promise stored secrets are scrubbed. Doctor reports the count in
-    its normal output and never the names: this output can be captured or
-    forwarded and the name of a secret is itself information (main 12-16)."""
+    """The store can hold secrets shorter than the redaction filter masks (a
+    value saved before the floor), while the docs promise stored secrets are
+    scrubbed. Doctor reports the count in its normal output and never the
+    names: this output can be captured or forwarded and the name of a secret
+    is itself information (main 12-16)."""
     from solus import doctor, secrets
     secrets.configure(str(tmp_path))
     # 8 is the length at which redaction is reliable in every process: 4-7
     # are masked only by a process that opened the store, 1-3 never (main
     # 12-16, measured table). Both of these are short, and the one at 8 is not
-    secrets.save("short-one", "abc", ["example.com"])
-    secrets.save("short-two", "abcd", ["example.com"])
+    # save() refuses a value below REDACT_MIN now, so the two short ones are
+    # written the way the store holds them: what was saved before the floor
+    secrets._write({"short-one": {"value": "abc", "hosts": ["example.com"]},
+                    "short-two": {"value": "abcd",
+                                  "hosts": ["example.com"]}})
     secrets.save("long-enough", "abcdefgh", ["example.com"])
     assert secrets.REDACT_MIN == 8
     assert secrets.short_values() == 2

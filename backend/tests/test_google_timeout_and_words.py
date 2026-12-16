@@ -36,7 +36,8 @@ def _clean(tmp_path):
 def connect(tmp_path):
     secrets.configure(str(tmp_path))
     for name in gauth.NAMES:
-        secrets.save(name, "v", ["oauth2.googleapis.com"])
+        secrets.save(name, "fixture-not-a-real-credential",
+                     ["oauth2.googleapis.com"])
     gauth.reset()
 
 
