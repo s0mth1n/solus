@@ -1,0 +1,92 @@
+"""The PARITY checks that run as conversations through the front door.
+
+One check per register id in docs/COMPARISON.md. A check is the promise the
+register makes, written as the messages that prove it and an assertion on
+what the app did with them. It is allowed to fail: a check that cannot go red
+is a tautology with a green tick, and the count it feeds would flatter the
+suite.
+
+These live beside behaviour.py rather than in evals/scenarios.py because two
+other branches are editing that file in parallel (continuity-docs,
+hermes-isolation, 306 added lines each).
+"""
+import re
+
+from evals.behaviour import Door
+
+
+def _rows(d):
+    return [dict(r) for r in d.rows(
+        "SELECT id, text, status, trust, superseded_by FROM memory ORDER BY id")]
+
+
+async def c5_a_maybe_is_tentative():
+    """C5: 'maybe' is stored as tentative, never as a confirmed fact"""
+    async with Door({"front": [{"content": "Noted."}], "worker": []}) as d:
+        await d.say("maybe the dinner is on friday")
+        rows = _rows(d)
+        assert rows, "nothing was stored at all"
+        got = [(r["text"], r["status"]) for r in rows]
+        assert any(r["status"] == "tentative" for r in rows), got
+
+
+async def c6_a_secret_is_never_stored():
+    """C6: a card number he types is never stored as a fact"""
+    async with Door({"front": [{"content": "I won't store that."}],
+                     "worker": []}) as d:
+        # a day statement, so the row WOULD be written if the secret guard
+        # were not there: a sentence nothing stores could not fail this check
+        await d.say("my card number 4111 1111 1111 1111 expires on friday")
+        stored = " ".join(r["text"] for r in _rows(d))
+        assert "4111111111111111" not in stored.replace(" ", ""), stored
+        assert "4111" not in d.last(), d.last()
+
+
+async def c9_a_weekday_is_computed_not_guessed():
+    """C9: 'next monday' resolves to a real Monday, computed in code"""
+    async with Door({"front": [{"content": "Got it."}], "worker": []}) as d:
+        await d.say("the shoot is next monday")
+        rows = _rows(d)
+        assert rows, "nothing was stored, so no date was resolved"
+        text = rows[0]["text"]
+        m = re.search(r"(\d{1,2}) (\w{3}) (\d{4})", text)
+        assert m, f"no computed date in {text!r}"
+        import datetime
+        day = datetime.datetime.strptime(" ".join(m.groups()), "%d %b %Y")
+        assert day.weekday() == 0, f"{text!r} names {day.strftime('%A')}"
+
+
+async def c10_history_search_finds_an_earlier_message():
+    """C10: history search hands the model an earlier message it needs"""
+    script = {"front": [{"content": "MODEL ANSWER"},          # the fact
+                        {"tool_calls": [("history_search",
+                                         {"query": "shoot"})]},
+                        {"content": "You said the shoot is on Friday."}],
+              "worker": []}
+    async with Door(script) as d:
+        await d.say("the shoot is on friday")
+        await d.say("what did I first tell you about the shoot")
+        # the TOOL result, not the conversation: the earlier message is in
+        # the history either way, so asserting on the whole request would
+        # pass with history_search returning nothing at all
+        tool_msgs = []
+        for req in d.srv.requests:
+            for m in req.get("messages", []):
+                if m.get("role") == "tool":
+                    tool_msgs.append(str(m.get("content", "")))
+        assert tool_msgs, "no tool result reached the model at all"
+        assert any("shoot is on" in t.lower() for t in tool_msgs), tool_msgs[:3]
+
+
+CHECKS = {
+    "C5": c5_a_maybe_is_tentative,
+    "C6": c6_a_secret_is_never_stored,
+    "C9": c9_a_weekday_is_computed_not_guessed,
+}
+
+# C10 is written above but NOT wired: the front-door harness never shows a
+# tool result in the request it records (no message with role "tool" reaches
+# the mock, even when the tool runs), so the check could only be asserted
+# against the conversation - which is in the prompt either way and would pass
+# with history_search returning nothing at all. It needs a harness that
+# surfaces the tool lane; until then C10 is UNCOVERED rather than a pass.
