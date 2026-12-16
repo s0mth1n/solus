@@ -107,8 +107,28 @@ def apply(text: str, ctx: Ctx | None = None, kind: str | None = None):
 # ---------- the guards, in the order they run ----------
 
 def _ids(text: str, ctx) -> str:
-    """'#34', 'task #34' and the host path under the data dir never leave."""
-    return scrub_ids(text)
+    """'#34', 'task #34' and the host path under the data dir never leave.
+
+    A span the caller marked verbatim is the exception, because it is a
+    handle he has to be able to type back: /schedules prints a job's id so
+    /runs and /unschedule can take it, and the scrubber eating it made the
+    listing useless and turned an empty /runs reply into a sentence with its
+    subject removed. The spans are lifted out, the rest is scrubbed, and
+    they go back in byte for byte."""
+    spans = [s for s in (getattr(ctx, "verbatim", ()) or ())
+             if s and s in text]
+    if not spans:
+        return scrub_ids(text)
+    held = {}
+    out = text
+    for i, span in enumerate(sorted(set(spans), key=len, reverse=True)):
+        token = f"\x00{i}\x00"
+        held[token] = span
+        out = out.replace(span, token)
+    out = scrub_ids(out)
+    for token, span in held.items():
+        out = out.replace(token, span)
+    return out
 
 
 def _date_conflict(text: str, ctx) -> str:

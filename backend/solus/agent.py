@@ -136,6 +136,20 @@ def _dur(seconds) -> str:
     return dur(seconds)
 
 
+def _sched_id(text: str):
+    """The schedule id in '/runs 12', '/runs #12' or '/unschedule #12'.
+
+    /schedules prints the id with a '#', so a line copied out of the listing
+    has to work as typed; None when the command carries no id at all."""
+    parts = text.split()
+    if len(parts) < 2:
+        return None
+    try:
+        return int(parts[1].lstrip("#"))
+    except ValueError:
+        return None
+
+
 # background jobs the owner may give their own provider and model id
 AUX_TASKS = {
     "title": "Chat and task titles",
@@ -13847,27 +13861,30 @@ class Solus:
                                  if r["every_seconds"] else "once")
                     lines.append(f"#{r['id']} {every}, next {when}: "
                                  f"{r['text'][:40]}")
-                await self._say("\n".join(lines))
+                # the id is the handle /runs and /unschedule take, so these
+                # spans are the one thing the id scrubber must not eat
+                await self._say("\n".join(lines),
+                                verbatim=[f"#{r['id']}" for r in rows])
             return True
         if cmd == "/runs":
-            try:
-                sid = int(text.split()[1])
-            except (IndexError, ValueError):
+            sid = _sched_id(text)
+            if sid is None:
                 await self._say("Usage: /runs <schedule id>")
                 return True
             runs = self.store.schedule_runs(sid, 8)
-            await self._say("\n".join(
-                f"{_owner_str(self.cfg, x['ts'], '%a %d %b %H:%M')}"
-                f" {x['status']}"
-                + (f" ({x['ms'] // 1000}s)" if x['ms'] else "")
-                + (f": {x['note'][:80]}" if x['note'] else "")
-                for x in runs)
-                if runs else f"No runs recorded for #{sid}.")
+            await self._say(
+                "\n".join(
+                    f"{_owner_str(self.cfg, x['ts'], '%a %d %b %H:%M')}"
+                    f" {x['status']}"
+                    + (f" ({x['ms'] // 1000}s)" if x['ms'] else "")
+                    + (f": {x['note'][:80]}" if x['note'] else "")
+                    for x in runs)
+                if runs else f"No runs recorded for #{sid}.",
+                verbatim=[f"#{sid}"])
             return True
         if cmd == "/unschedule":
-            try:
-                sid = int(text.split()[1])
-            except (IndexError, ValueError):
+            sid = _sched_id(text)
+            if sid is None:
                 await self._say("Usage: /unschedule <id>")
                 return True
             ok = self.store.schedule_cancel(sid)
