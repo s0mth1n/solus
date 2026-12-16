@@ -235,6 +235,117 @@ def _kv_float(data_dir: str, key: str) -> float | None:
         return None
 
 
+def _kv_str(data_dir: str, key: str) -> str:
+    db = os.path.join(data_dir, "solus.db")
+    if not os.path.exists(db):
+        return ""
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
+        try:
+            row = con.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()
+        finally:
+            con.close()
+        return "" if row is None or row[0] is None else str(row[0])
+    except (sqlite3.Error, TypeError, ValueError):
+        return ""
+
+
+def _kv_prefix(data_dir: str, prefix: str) -> dict:
+    db = os.path.join(data_dir, "solus.db")
+    if not os.path.exists(db):
+        return {}
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
+        try:
+            rows = con.execute("SELECT k, v FROM kv WHERE k LIKE ?",
+                               (prefix + "%",)).fetchall()
+        finally:
+            con.close()
+        return {str(k)[len(prefix):]: ("" if v is None else str(v))
+                for k, v in rows}
+    except (sqlite3.Error, TypeError, ValueError):
+        return {}
+
+
+def _clock(cfg, ts: float) -> str:
+    """A time he reads, not the box clock (the reschedule bug of 12-10)."""
+    try:
+        from .dates import fmt_in
+        return fmt_in(getattr(cfg, "timezone", "") or "", float(ts), "%H:%M:%S")
+    except Exception:            # noqa: BLE001 - health never raises
+        return "an unknown time"
+
+
+def _loops(cfg, data_dir: str) -> dict:
+    """What the running agent's loop registry says, per loop.
+
+    The registry itself is memory inside the agent, so the agent writes what
+    it knows to the store (agent._loops_state_write) and this reads it. Three
+    states, and the line has to tell them apart (main 12-17): a loop whose
+    task is present is running, a loop whose task has ended is STOPPED with
+    the time and the reason, and before the first boot there is no registry
+    at all. Today's line read kv ages instead, so a deaf box said PULSE STALE
+    and a climbing poll age: the symptom, never the loop.
+
+    Read-only and guarded: a missing key, a store that will not open or a
+    value that is not the shape expected all answer "no registry yet" rather
+    than raising, because a health check that throws when a loop is missing
+    is worse than a stale line."""
+    out = {"known": False, "running": {}, "ended": {}, "stuck": {}, "at": None}
+    try:
+        raw = _kv_str(data_dir, "loops_state")
+        if raw:
+            state = json.loads(raw)
+            running = dict(state.get("running") or {})
+            out["running"] = {str(n): float(s or 0.0)
+                              for n, s in running.items()}
+            ended = {}
+            for name, end in (state.get("ended") or {}).items():
+                end = end if isinstance(end, dict) else {}
+                at = float(end.get("at") or 0.0)
+                ended[str(name)] = {
+                    "at": at,
+                    "at_str": _clock(cfg, at) if at else "an unknown time",
+                    "age_s": (round(max(0.0, time.time() - at), 1)
+                              if at else None),
+                    "how": str(end.get("how") or ""),
+                    "err": str(end.get("err") or "")[:120]}
+            out["ended"] = ended
+            out["at"] = state.get("at")
+            out["known"] = True
+    except Exception:            # noqa: BLE001 - health never raises
+        out = {"known": False, "running": {}, "ended": {}, "stuck": {},
+               "at": None}
+    try:
+        out["stuck"] = {k: v for k, v in
+                        _kv_prefix(data_dir, "loop_stuck:").items() if v}
+    except Exception:            # noqa: BLE001
+        out["stuck"] = {}
+    return out
+
+
+def _ended_words(end: dict) -> str:
+    how = end.get("how") or ""
+    if how == "returned":
+        return "it returned, so it is not running any more"
+    if how == "died":
+        return "it died: " + (end.get("err") or "no error recorded")
+    if how == "cancelled":
+        return "it was cancelled"
+    if how == "unreadable":
+        return "its end could not be read (" + (end.get("err") or "?") + ")"
+    return "it ended"
+
+
+def _loop_word(name: str, loops: dict) -> str:
+    label = name.split(":", 1)[-1]
+    if name in loops.get("stuck") or {}:
+        return label + " STUCK"
+    if name in (loops.get("ended") or {}):
+        return label + " STOPPED"
+    return label + " running"
+
+
 def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     cfg = config_mod.load(cfg_path)
     providers = _providers(cfg)
@@ -251,6 +362,7 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     store = _store(cfg.data_dir)
     chan = _channel(cfg, tg)
     wa = _whatsapp(cfg, cfg.data_dir)
+    loops = _loops(cfg, cfg.data_dir)
     problems = []
     if not up:
         problems.append(f"process is not running (data-dir lock {lock}"
@@ -272,6 +384,17 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
             and tg["unknown_senders"] == "silent":
         problems.append("telegram allowlist is empty and unknown senders are "
                         "ignored, so nobody can reach the bot")
+    # A LOOP THAT ENDED IS THE FACT THE AGES ONLY HINT AT (main 12-17): the
+    # deaf box had a live event loop, a frozen pulse and a climbing poll age,
+    # and nothing said which loop had stopped. Only a stopped loop while the
+    # process is up is a problem; before the first boot there is no registry
+    # and that is not a failure.
+    if up and loops["known"]:
+        for name, end in sorted(loops["ended"].items()):
+            label = name.split(":", 1)[-1]
+            problems.append(
+                f"the {label} loop stopped at {end['at_str']} and has not "
+                f"started again: " + _ended_words(end))
     from . import releases
     if wa["enabled"] and wa["credentials"] != "set":
         problems.append("whatsapp is on but its credentials are not: missing "
@@ -291,7 +414,46 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
             "providers": {"count": len(providers), "with_key": len(with_key),
                           "items": providers},
             "telegram": tg,
-            "whatsapp": wa}
+            "whatsapp": wa,
+            "loops": loops}
+
+
+def _loop_lines(loops: dict) -> list:
+    """The loops, by name, with the state each one is actually in.
+
+    One line names every loop and its state; a stopped or stuck loop then
+    gets its own line with the time it stopped and what happened, because
+    that is the sentence the person reading a broken box needs."""
+    if not loops:
+        return []
+    if not loops.get("known"):
+        return ["loops:     no loop registry yet (this process has not "
+                "started its loops)"]
+    names = sorted(set(loops.get("running") or {})
+                   | set(loops.get("ended") or {}))
+    out = ["loops:     " + ", ".join(_loop_word(n, loops) for n in names)]
+    for name, end in sorted((loops.get("ended") or {}).items()):
+        label = name.split(":", 1)[-1]
+        ago = (f", {_ago(end['age_s'])}" if end.get("age_s") is not None
+               else "")
+        out.append(f"loop:      {label} stopped at {end['at_str']}{ago} "
+                   f"({_ended_words(end)})")
+    for name, why in sorted((loops.get("stuck") or {}).items()):
+        out.append(f"loop:      {name.split(':', 1)[-1]} stuck: "
+                   f"{str(why)[:80]}")
+    return out
+
+
+def _ago(seconds: float) -> str:
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
+        return "just now"
+    if seconds < 90:
+        return f"{int(seconds)}s ago"
+    if seconds < 5400:
+        return f"{int(seconds // 60)}m ago"
+    return f"{int(seconds // 3600)}h ago"
 
 
 def render(h: dict) -> str:
@@ -323,6 +485,7 @@ def render(h: dict) -> str:
              + (f" (pid {p['pid']})" if p.get("pid") else "")
              + f", data dir {p['data_dir']}",
              f"store:     {'opens' if h['store']['ok'] else 'FAILS: ' + h['store']['error']}",
+             ] + _loop_lines(h.get("loops") or {}) + [
              f"channel:   {'reachable (' + h['channel']['detail'] + ')' if h['channel']['ok'] else 'none: ' + h['channel']['detail']}",
              f"providers: {prov['with_key']}/{prov['count']} with a key"
              + (f" ({names})" if names else ""),
