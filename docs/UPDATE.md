@@ -44,8 +44,8 @@ sudo solus-ctl update now      # the upgrade, exactly as /update runs it
 the screen the operator already reads:
 
 ```
-[ok  ] update: can (1.0.0 on main, runs sudo -n bash /opt/solus/deploy/install.sh --upgrade)
-[BAD ] update: cannot at 1.0.0: the installer needs root, and this account has no
+[ok  ] update: can (8518334 on main, runs sudo -n bash /opt/solus/deploy/install.sh --upgrade)
+[BAD ] update: cannot at 8518334: the installer needs root, and this account has no
         sudo rule for it: run the installer once to add /etc/sudoers.d/solus-update
 ```
 
