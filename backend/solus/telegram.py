@@ -117,6 +117,27 @@ def outgoing_text(text: str) -> str:
     return t
 
 
+_TG_COMMAND = _re.compile(r"[a-z0-9_]{1,32}")
+
+
+def bot_commands(catalog) -> list[dict]:
+    """The menu Telegram shows when he types /: the catalog, cut to what the
+    Bot API accepts.
+
+    A command is 1-32 characters of lowercase letters, digits and
+    underscores, and one bad entry fails the whole setMyCommands call, so a
+    hyphenated name (/memory-log, /memory-restore, /prune-report) stays out
+    of the menu and is still reachable by typing it. The API takes up to 100
+    commands in one call, and the catalog is well inside that."""
+    out = []
+    for name, _usage, summary, _mobile in catalog:
+        command = name.lstrip("/")
+        if _TG_COMMAND.fullmatch(command) and 1 <= len(summary) <= 256:
+            out.append({"command": command, "description": summary})
+    return out
+
+
+
 class Telegram:
     def __init__(self, token: str, allowed_users: list[int], store=None,
                  pairing=None, unknown: str = "pair"):
@@ -254,18 +275,9 @@ class Telegram:
         try:
             me = await self._post("getMe")
             self.bot_username = me.get("username", "")
-            await self._post("setMyCommands", json={"commands": [
-                {"command": "new", "description": "fresh session, memory stays"},
-                {"command": "stop", "description": "cancel running tasks"},
-                {"command": "tasks", "description": "list work"},
-                {"command": "wyd", "description": "what are you doing now"},
-                {"command": "watches", "description": "page watches"},
-                {"command": "model", "description": "provider chain status"},
-                {"command": "schedules", "description": "list schedules"},
-                {"command": "rules", "description": "standing approvals"},
-                {"command": "memory", "description": "what I remember"},
-                {"command": "help", "description": "commands"},
-            ]})
+            from .agent import Solus     # lazy: agent imports this module
+            await self._post("setMyCommands",
+                             json={"commands": bot_commands(Solus.COMMANDS)})
         except (httpx.HTTPError, RuntimeError) as e:
             print(f"[setup] {e}", flush=True)
 
