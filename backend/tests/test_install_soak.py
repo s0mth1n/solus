@@ -17,8 +17,9 @@ from pathlib import Path
 INSTALL = Path(__file__).resolve().parents[2] / "deploy" / "install.sh"
 
 
-def _soak_text() -> str:
-    lines = INSTALL.read_text(encoding="utf-8").splitlines()
+def _soak_text(install=None) -> str:
+    path = Path(install) if install else INSTALL
+    lines = path.read_text(encoding="utf-8").splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.startswith("soak_check() {"))
     for j in range(start + 1, len(lines)):
         if lines[j] == "}":
@@ -62,13 +63,13 @@ def _box(tmp_path, answers_then_hangs: bool):
     return prefix, data, etc, holder
 
 
-def _run(tmp_path, answers_then_hangs):
+def _run(tmp_path, answers_then_hangs, install=None):
     prefix, data, etc, holder = _box(tmp_path, answers_then_hangs)
     script = (
         "set -u\n"
         f"DATADIR={data}\nPREFIX={prefix}\nETC={etc}\nstartlog=''\n"
         "SOLUS_SOAK_SECONDS=1\nSOLUS_SOAK_HEALTH_TIMEOUT=2\n"
-        + _soak_text() + "\nsoak_check\n")
+        + _soak_text(install) + "\nsoak_check\n")
     try:
         p = subprocess.run(["bash", "-c", script], capture_output=True,
                            text=True, timeout=90)
@@ -121,9 +122,20 @@ def test_a_service_that_keeps_answering_passes(tmp_path):
     assert "still answering" in p.stdout, p.stdout
 
 
-def test_the_soak_text_is_the_installed_one():
-    """It must be extracted, not restated: a copy would drift."""
-    text = _soak_text()
-    assert "SOLUS_SOAK_SECONDS" in text
-    assert "kill -9" in text          # the bound is the shell's own
-    assert "timeout " not in text     # and does not depend on coreutils
+def test_a_change_in_the_installer_comes_through(tmp_path):
+    """A MUTATION, NOT A SUBSTRING CHECK (main 12-16).
+
+    Change one line inside soak_check in a copy of install.sh and require that
+    change to come out of the run. If this fixture ever restates the function
+    instead of extracting it, the mutation cannot appear and this fails - which
+    is the scenario the old version of this test could not detect.
+    """
+    src = INSTALL.read_text(encoding="utf-8")
+    marker = "  printf '  still answering %ss after it started\\n' \"$soak\""
+    assert marker in src, "the line this mutation edits has moved"
+    copy = tmp_path / "install.sh"
+    copy.write_text(src.replace(marker,
+                                "  printf '  MUTATED MARKER %ss\\n' \"$soak\"", 1))
+    p = _run(tmp_path, answers_then_hangs=False, install=copy)
+    assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
+    assert "MUTATED MARKER" in p.stdout, p.stdout
