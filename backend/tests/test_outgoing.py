@@ -283,3 +283,91 @@ def test_the_claim_guard_runs_exactly_once_per_text(tmp_path):
     finally:
         srv.stop()
     assert len(calls) == 2, calls      # one per text, card included
+
+
+# ---------- a worker relaying a file ----------
+
+class _Relay(_Recorder):
+    """A transport that keeps documents, their captions and their names."""
+
+    def __init__(self):
+        super().__init__()
+        self.docs = []
+
+    async def send_document(self, path, caption="", name=None):
+        self.docs.append((path, caption, name))
+        self.captions.append(caption)
+        return 1
+
+    async def send_photo(self, path, caption="", reply_to=None):
+        self.docs.append((path, caption, None))
+        self.captions.append(caption)
+        return 1
+
+
+def _relay_app(tmp_path, key=7):
+    app, srv = _app(tmp_path)
+    rec = _Relay()
+    app.tg = rec
+    app._origin = lambda tid, pop=True: key
+    _unbacked(app, key)
+    f = tmp_path / "chart.txt"
+    f.write_text("x")
+    return app, srv, rec, str(f)
+
+
+def test_a_relayed_caption_is_guarded_against_the_turn_that_asked(tmp_path):
+    app, srv, rec, f = _relay_app(tmp_path)
+    try:
+        run(app._relay_worker_event(1, {"kind": "doc", "path": f,
+                                        "caption": "Saved that to memory.",
+                                        "name": "chart.txt"}))
+    finally:
+        srv.stop()
+    assert rec.docs, "the file was held back"
+    path, caption, name = rec.docs[-1]
+    assert path == f and name == "chart.txt"       # the file still goes
+    assert "Saved that to memory" not in caption, caption
+    assert "did not save on my side" in caption, caption
+
+
+def test_a_relayed_photo_caption_is_guarded_too(tmp_path):
+    app, srv, rec, f = _relay_app(tmp_path)
+    try:
+        run(app._relay_worker_event(1, {"kind": "photo", "path": f,
+                                        "caption": "Stored that for you."}))
+    finally:
+        srv.stop()
+    assert rec.captions, "the photo was held back"
+    assert "Stored that for you" not in rec.captions[-1]
+    assert "did not save on my side" in rec.captions[-1]
+
+
+def test_a_relayed_caption_with_nothing_to_change_is_identical(tmp_path):
+    app, srv, rec, f = _relay_app(tmp_path)
+    try:
+        run(app._relay_worker_event(1, {"kind": "doc", "path": f,
+                                        "caption": "Fare chart for Friday.",
+                                        "name": "chart.txt"}))
+    finally:
+        srv.stop()
+    assert rec.captions[-1] == "Fare chart for Friday."
+
+
+def test_a_caption_with_no_turn_behind_it_gets_the_recordless_guards_only(
+        tmp_path):
+    app, srv = _app(tmp_path)
+    rec = _Relay()
+    app.tg = rec
+    f = tmp_path / "r.txt"
+    f.write_text("x")
+    _unbacked(app, 7)          # a record exists, but no key reaches this one
+    try:
+        run(app._say_document(str(f), caption="Saved that to memory."))
+        run(app._say_document(str(f), caption="The score is 52 out of 100."))
+    finally:
+        srv.stop()
+    # no turn to read, so the claim is left alone and nothing is added
+    assert rec.captions[0] == "Saved that to memory."
+    # the guard that needs no record still runs
+    assert "43.0 out of 100" in rec.captions[1]

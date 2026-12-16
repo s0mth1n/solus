@@ -17021,6 +17021,15 @@ class Solus:
                            text_len=len(str(evt.get("text") or "")),
                            files=len((evt.get("res") or {}).get("files") or [])
                            if isinstance(evt.get("res"), dict) else 0)
+            # the turn that asked for this file: a relayed caption is read
+            # against it, or a child could put words in his mouth on a file
+            # the owner never saw it write. `pop=False` - the relay is not
+            # the answer to that message and must not consume its origin.
+            try:
+                _asked = self._origin(task_id, pop=False)
+            except Exception:          # noqa: BLE001 - a relay never dies
+                _asked = None          # for a lookup: the caption just gets
+                                       # the guards that need no record
             if kind == "send":
                 await self._say(evt.get("text") or "",
                                    reply_to=evt.get("reply_to"))
@@ -17028,16 +17037,28 @@ class Solus:
                 await self._say_document(
                     evt.get("path") or "",
                     caption=evt.get("caption") or "",
-                    name=evt.get("name") or None)
+                    name=evt.get("name") or None,
+                    guard_key=_asked)
             elif kind == "photo":
                 await self._say_photo(evt.get("path") or "",
-                                      caption=evt.get("caption") or "")
+                                      caption=evt.get("caption") or "",
+                                      guard_key=_asked)
             elif kind == "react":
                 await self.tg.react(evt.get("message_id"),
                                     evt.get("emoji") or "\U0001f440")
             elif kind == "edit":
-                await self.tg.edit_message(evt.get("message_id"),
-                                           evt.get("text") or "",
+                _text = evt.get("text") or ""
+                try:
+                    from . import outgoing as _out
+                    _text, _changed = _out.apply(
+                        _text, _out.Ctx(app=self, reply_to=_asked,
+                                        kind="text"))
+                    if _changed:
+                        self.trace("outgoing_guards", guards=",".join(_changed),
+                                   where="edit", id=task_id)
+                except Exception as e:     # noqa: BLE001
+                    self.trace("outgoing_guards_failed", err=str(e)[:200])
+                await self.tg.edit_message(evt.get("message_id"), _text,
                                            verbatim=bool(evt.get("verbatim")))
             elif kind == "result":
                 res = evt.get("res")
