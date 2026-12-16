@@ -1,0 +1,23 @@
+[
+ {
+  "name": "the retry-after guard lets nan through",
+  "file": "backend/solus/llm.py",
+  "find": "    try:\n        v = float(raw)\n    except (TypeError, ValueError):\n        return None\n    if v != v or v in (float(\"inf\"), float(\"-inf\")):\n        return None\n    return v",
+  "replace": "    return float(raw)\n    try:\n        v = float(raw)\n    except (TypeError, ValueError):\n        return None\n    if v != v or v in (float(\"inf\"), float(\"-inf\")):\n        return None\n    return v",
+  "test": "tests/test_retry_after_finite.py::test_a_nan_or_infinite_retry_after_is_not_a_wait"
+ },
+ {
+  "name": "/new says its line five times (the store dedupes the history)",
+  "file": "backend/solus/agent.py",
+  "find": "            self._boundary()\n            await self._say(\"New topic. It is the same chat, and \"\n                               \"everything before it is still remembered.\")",
+  "replace": "            self._boundary()\n            for _ in range(5):\n                await self._say(\"New topic. It is the same chat, and \"\n                                \"everything before it is still remembered.\")",
+  "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
+ },
+ {
+  "name": "the first line loses its hard cap",
+  "file": "backend/solus/agent.py",
+  "find": "    return out[:limit]",
+  "replace": "    return out",
+  "test": "tests/test_core.py::test_first_line_trims"
+ }
+]

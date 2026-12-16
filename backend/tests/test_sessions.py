@@ -188,6 +188,12 @@ def test_new_command_keeps_the_live_chat(tmp_path):
                       ("assistant", "very fast")])
     run(app._command("/new", {"message_id": 1}))
     srv.stop()
+    # HE SEES ONE BUBBLE. The store dedupes identical lines, so five copies of
+    # this sentence leave history at one row and a history-only assertion
+    # cannot see them; the feed can (measured: five _say calls under /new gave
+    # five text bubbles and this test passed before this line existed).
+    bubbles = [b for k, b in app.tg.sent if k == "text"]
+    assert len(bubbles) == 1, bubbles
     assert app.store.list_sessions()["sessions"][0]["live"]
     assert not [s for s in app.store.list_sessions()["sessions"]
                 if not s["live"]]

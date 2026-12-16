@@ -552,7 +552,16 @@ def test_first_line_trims():
     long = ("Pick Obsidian. It is free and local. " + "More detail. " * 50)
     line = _first_line(long)
     assert line.startswith("Pick Obsidian.")
-    assert len(line) <= 300
+    # IT STOPS AT A SENTENCE BOUNDARY AND NOWHERE ELSE, which is the thing
+    # this does. The old bound of 300 here could never fail: _first_line ends
+    # with its own out[:limit] slice of 300, so the assertion was decoration
+    # on top of the function it was testing.
+    assert line == ("Pick Obsidian. It is free and local. "
+                    + "More detail. " * 6 + "More detail."), line
+    assert line.endswith("More detail.")
+    # and the hard cap does bind, on an input with no sentence break in it
+    assert len(_first_line("word " * 200)) == 300
+    assert len(_first_line("x" * 1000)) == 300
 
 
 def test_clean_kills_em_dash():

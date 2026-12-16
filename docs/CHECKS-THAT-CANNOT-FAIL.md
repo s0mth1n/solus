@@ -184,6 +184,59 @@ guard directly, not more tests of the outcome. The five that survive are not
 waste - they prove the second door holds - but none of them is evidence about
 the first.
 
+## The registry: from a list of rules into a check
+
+Rules 6 and 7 above are advice. `backend/scripts/canfail.py` enforces them on
+the tests that claim to pin something:
+
+    cd backend && ./scripts/canfail-check.sh          (or --only <part of a name>)
+
+Each entry in `backend/scripts/canfail_registry.json` names one test and the
+break it exists to catch. The script applies the break, runs that one test and
+requires it to go red, then puts the file back and requires it to pass again.
+The verdicts:
+
+- `caught` - red with the mutation, green without it. This is the only pass.
+- `cannot_fail` - the test passed with the mechanism broken. It reads as a pin
+  and is not.
+- `stale` - the mutation matches zero or several places, so the code moved and
+  the entry no longer covers what it claims. A registry that silently stops
+  applying is the same defect it exists to catch.
+- `red_without_the_mutation` - the test fails on a clean tree, so its red
+  proves nothing.
+- `manual_ok` - for a break that cannot be automated (a network, a person, a
+  whole machine): the test's own docstring must carry the command that breaks
+  it, so a person can run it.
+
+The registry starts with three entries on this tree. Two are tonight's cases,
+and both were tests that read as pins and were not:
+
+- **the five-copy `/new` mutation.** Making `/new` say its line five times
+  left `tests/test_sessions.py::test_new_command_keeps_the_live_chat` green,
+  because the store dedupes identical lines: history held one row while the
+  owner's feed held five bubbles. The test now counts the bubbles.
+- **the test_core bound that stopped bounding.** `assert len(line) <= 300` in
+  `tests/test_core.py::test_first_line_trims` could never fail, because
+  `_first_line` ends with its own `out[:limit]` slice of 300. It now asserts
+  the exact line and that the hard cap binds on an input with no sentence
+  break.
+
+The third is the retry-after guard, which five of its own file's seven tests
+cannot see (rule 7). The two `_fact_key` and `strip_imperative` entries belong
+to `tests/test_mechanisms_direct.py`, which lands with its own branch; they
+join this registry when it does.
+
+Run red first: with the `/new` test as it was, the script reports `cannot_fail`
+- "the test passed with the mechanism broken". That is what a new entry should
+be checked against before it is trusted.
+
+One thing the script itself had to learn, because it is the same defect one
+layer down: a mutation that keeps a file's size and lands inside the same
+second leaves a `.pyc` that Python still trusts, so the clean run reads the
+mutated bytecode and a real pin looks unfalsifiable. It runs pytest with `-B`
+and `PYTHONDONTWRITEBYTECODE=1` and drops the `__pycache__` beside the mutated
+file.
+
 ## What this scan cannot see
 
 It reads syntax, so it cannot see any of the following, and none of them
