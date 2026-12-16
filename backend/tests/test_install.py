@@ -265,3 +265,23 @@ def test_a_secret_on_the_command_line_is_called_out(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert "WARNING" in r.stderr and "journal" in r.stderr, r.stderr
     assert "sk-or-test" in (_root(tmp_path) / "etc/solus/solus.env").read_text()
+def test_the_env_file_names_a_host_workspace(tmp_path):
+    """The app's workspace must be a path the install made, on every box.
+
+    It was written only when the shell-user check passed, and nothing else
+    sets it - so on a box where that check failed the app fell back to its
+    default, which was the Android shared-storage path. The install creates
+    /var/lib/solus-work either way, so the setting follows it (main 12-16).
+    """
+    repo = _repo(tmp_path)
+    fakebin, log = _fakebin(tmp_path)
+    r = _install(tmp_path, repo, fakebin)
+    assert r.returncode == 0, r.stdout + r.stderr
+    root = _root(tmp_path)
+    env = (root / "etc/solus/solus.env").read_text()
+    line = next((ln for ln in env.splitlines()
+                 if ln.startswith("SOLUS_WORKSPACE_ROOT=")), "")
+    assert line, f"the env file names no workspace:\n{env}"
+    value = line.split("=", 1)[1].strip()
+    assert value.endswith("/var/lib/solus-work"), value
+    assert not value.startswith("/storage"), value

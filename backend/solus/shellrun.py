@@ -187,7 +187,25 @@ _SEEN_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc",
 # against a path that is wrong but approved.
 # The root is a SETTING so the name is a value and not a rebuild.
 WORKSPACE_MOUNT = "/workspace"
-WORKSPACE_DEFAULT = "/storage/emulated/0/Solus"
+# THE PHONE PATH IS THE PHONE'S (main 12-16). This was the default everywhere,
+# and nothing on a Linux host sets SOLUS_WORKSPACE_ROOT - so on the VPS the
+# app's workspace WAS /storage/emulated/0/Solus, created by the install as
+# root:root and unwritable by the app or the shell user. The default follows
+# the platform now: shared storage on Android, the work folder a Linux install
+# creates on anything else.
+WORKSPACE_DEFAULT_ANDROID = "/storage/emulated/0/Solus"
+WORKSPACE_DEFAULT_HOST = "/var/lib/solus-work"
+WORKSPACE_DEFAULT = WORKSPACE_DEFAULT_HOST
+
+
+def _is_android() -> bool:
+    """Whether this is an Android device, by the platform's own markers."""
+    if os.environ.get("ANDROID_ROOT"):
+        return True
+    try:
+        return os.path.exists("/system/build.prop")
+    except OSError:
+        return False
 
 
 def _this_user() -> str:
@@ -385,9 +403,11 @@ def allow_traverse(path: str) -> None:
 
 
 def workspace_root() -> str:
-    """Where his folder is. A setting, defaulted to the folder main named."""
-    p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or WORKSPACE_DEFAULT).strip()
-    return os.path.abspath(p) if p else WORKSPACE_DEFAULT
+    """Where his folder is. A setting, defaulted by platform."""
+    default = (WORKSPACE_DEFAULT_ANDROID if _is_android()
+               else WORKSPACE_DEFAULT_HOST)
+    p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or default).strip()
+    return os.path.abspath(p) if p else default
 
 
 def workspace_root_ok() -> bool:

@@ -1094,11 +1094,14 @@ PY
   fi
   if [ "$SHELL_OK" = "1" ]; then
     set_kv SOLUS_SHELL_USER "$SHELL_USER"
-    # his folder is where a command may write; only set it when the config
-    # does not name one already
-    if ! grep -q '^ *workspace_root:' "$ETC/config.yaml" 2>/dev/null; then
-      set_kv SOLUS_WORKSPACE_ROOT "$SHELL_WORK"
-    fi
+  fi
+  # THE WORKSPACE IS A HOST PATH, AND IT IS NAMED WHETHER OR NOT THE SHELL
+  # USER WORKS (main 12-16). This was inside the SHELL_OK branch, so on a box
+  # where the shell user check failed the variable was never written, and the
+  # app fell back to its default - which used to be the Android shared-storage
+  # path. The install creates the folder either way, so the setting follows.
+  if ! grep -q '^ *workspace_root:' "$ETC/config.yaml" 2>/dev/null; then
+    set_kv SOLUS_WORKSPACE_ROOT "$SHELL_WORK"
   fi
   if ! grep -q '^SOLUS_TG_TOKEN=.\+' "$envfile"; then
     printf '  no bot token yet: SOLUS_TG_TOKEN is empty, so the preflight will stop here.\n'
