@@ -27,6 +27,29 @@ _FOLD = str.maketrans({
 })
 
 
+_VOWELS = set("aeiouAEIOU")
+
+
+def _schwa_delete(text: str) -> str:
+    """Drop the final 'a' Hindi does not pronounce.
+
+    IAST writes the inherent vowel, so "kal" comes out "kala" and "dopahar"
+    comes out "dopahara" - and the date words the parser looks for are gone.
+    Schwa deletion is a documented rule, not a word list: a word-final 'a'
+    after a consonant is not pronounced. Words of one or two letters are left
+    alone, and so is anything ending in another vowel."""
+    out = []
+    for word in str(text or "").split():
+        core, tail = word, ""
+        while core and not core[-1].isalpha():
+            tail = core[-1] + tail
+            core = core[:-1]
+        if len(core) > 2 and core[-1] == "a" and core[-2] not in _VOWELS:
+            core = core[:-1]
+        out.append(core + tail)
+    return " ".join(out)
+
+
 def has_devanagari(text: str) -> bool:
     return bool(_DEVANAGARI.search(str(text or "")))
 
@@ -45,6 +68,7 @@ def to_latin(text: str) -> str:
     except Exception:
         return text
     latin = latin.translate(_FOLD)
+    latin = _schwa_delete(latin)
     # their output keeps Devanagari punctuation and stray marks
     latin = latin.replace("।", ".").replace("ऽ", "'")
     latin = re.sub(r"[\u0900-\u097F]", "", latin)

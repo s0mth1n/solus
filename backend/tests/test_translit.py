@@ -42,3 +42,29 @@ def test_a_missing_library_returns_the_original_rather_than_failing(monkeypatch)
         return real(name, *a, **k)
     monkeypatch.setattr(builtins, "__import__", no_lib)
     assert translit.to_latin(HEARD) == HEARD     # the turn still has words
+
+
+# the date words the parser actually looks for, in Devanagari
+DATE_WORDS = {"कल": "kal", "दोपहर": "dopahar", "बजे": "baje",
+              "सुबह": "subah"}
+
+
+def test_the_date_words_the_parser_looks_for_survive():
+    """Schwa deletion is what turns "kala dopahara" back into the words the
+    date parser knows."""
+    for deva, want in DATE_WORDS.items():
+        assert translit.to_latin(deva) == want, deva
+    latin = translit.to_latin(HEARD)
+    # the ones this sentence actually contains: kal, dopahar and baje
+    for want in ("kal", "dopahar", "baje"):
+        assert want in latin.split(), (want, latin)
+
+
+def test_the_romanisation_it_cannot_reach_yet_is_named():
+    """Not every Hinglish spelling comes out: these are the ones the parser
+    will still miss, kept as a test so the gap is visible rather than
+    discovered in production."""
+    assert translit.to_latin("आज") == "aj"        # parser wants "aaj"
+    assert translit.to_latin("शाम") == "sham"     # parser wants "shaam"
+    assert translit.to_latin("पांच") == "panc"    # parser wants "paanch"
+    assert translit.to_latin("तीन") == "tin"      # parser wants "teen"
