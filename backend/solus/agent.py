@@ -1230,6 +1230,10 @@ def _correct_claims(text: str, claims, correction: str,
                         and ln[end] in _QUOTE_CHARS:
                     pos, end = pos - 1, end + 1
                 ln = ln[:pos] + ins + ln[end:]
+                if not ins:
+                    # a removed copy leaves the space it stood in: "and then
+                    #  again" (gate 6, cosmetic but visible)
+                    ln = re.sub(r"(?<=\S) {2,}(?=\S)", " ", ln)
                 corrected = True
             # THE OTHER HALF OF A SPLIT CLAIM: with the state sentence
             # replaced by the correction, the action clause it was tied to is
@@ -22187,8 +22191,23 @@ class Solus:
         # not judged here either, because cutting his transcription is the
         # worse failure of the two and it happened on his screen.
         if getattr(self, "_turn_saw_photo", False):
-            self.trace("reminder_claim_skipped_photo", chars=len(reply))
-            return reply
+            # A FENCED TRANSCRIPTION IS MASKED, THE REST IS JUDGED (main
+            # 12-17). The photo turn asks for the transcription inside a fenced
+            # block (vision.note); _material_lines already treats a fence as
+            # material, so with one present the judgement below runs normally
+            # and leaves his transcription byte for byte while judging what we
+            # composed under it.
+            if re.search(r"(?m)^\s*```", reply or ""):
+                self.trace("reminder_claim_fenced_photo", chars=len(reply))
+            else:
+                # THE FALLBACK, TRACED SEPARATELY SO ITS RATE IS VISIBLE: a
+                # reply that ignored the fence has no span to mask, and cutting
+                # his transcription is worse than leaving a claim unjudged on a
+                # photo turn. reminder_claim_skipped_no_fence is the count of
+                # turns where the handle did not hold.
+                self.trace("reminder_claim_skipped_no_fence",
+                           chars=len(reply))
+                return reply
         own = _own_text(reply)
         if not own.strip():
             self.trace("reminder_claim_skipped_quote", chars=len(reply))

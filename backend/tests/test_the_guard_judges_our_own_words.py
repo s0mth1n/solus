@@ -398,18 +398,66 @@ def test_a_photo_turns_transcription_is_not_our_claim(tmp_path):
         srv.stop()
 
 
-def test_the_photo_hole_is_documented_not_hidden(tmp_path):
-    """THE HOLE, WRITTEN DOWN (main 12-17). The whole-turn skip means a real
-    claim the model composes on a photo turn is NOT judged: this test asserts
-    the hole so it cannot be mistaken for the fix, and so removing the skip
-    reds it rather than passing quietly. The fix is a mask around the
-    transcribed block; until then a false claim on a photo turn can reach him."""
+def test_a_fenced_transcription_is_masked_and_the_claim_below_is_judged(tmp_path):
+    """The whole point: the transcription he gave us stays byte for byte and
+    what we composed under it is judged."""
+    app, srv = _app(tmp_path)
+    try:
+        app._turn_saw_photo = True
+        transcription = ("```\nSet Profile Photo. I've moved your reminder to "
+                         "8:15 PM. Tap the button to continue.\n```")
+        reply = transcription + "\n\n" + CLAIM
+        out = app._back_reminder_claim(reply)
+        assert transcription in out, "his transcription was cut: " + out
+        # the fenced copy is his and stays; the copy WE wrote below it goes
+        assert out.count(CLAIM) == 1, out
+        assert out.rstrip().endswith("nothing changed."), out
+    finally:
+        srv.stop()
+
+
+def test_two_fenced_blocks_in_one_reply_both_survive(tmp_path):
+    """The compound shape that broke the quote rule, in its fenced form."""
+    app, srv = _app(tmp_path)
+    try:
+        app._turn_saw_photo = True
+        one = "```\nfirst screenshot: I've moved your reminder to 8:15 PM.\n```"
+        two = "```\nsecond screenshot: I've moved your reminder to 8:15 PM.\n```"
+        out = app._back_reminder_claim(one + "\n\n" + CLAIM + "\n\n" + two)
+        assert one in out and two in out, "a fenced block was edited: " + out
+        # two fenced copies of the words survive, and the third - ours - does
+        # not
+        assert out.count(CLAIM) == 2, out
+    finally:
+        srv.stop()
+
+
+def test_a_reply_that_ignores_the_fence_falls_back_to_the_skip(tmp_path):
+    """A prompt is not a guarantee. With no fence there is no span to mask, so
+    the turn's words are left alone and the fallback is traced, so its rate is
+    visible rather than silent."""
     app, srv = _app(tmp_path)
     try:
         app._turn_saw_photo = True
         out = app._back_reminder_claim(CLAIM)
         assert out == CLAIM, (
-            "the photo skip is gone: if a mask now judges this sentence, this "
-            "test should be deleted with the skip, not repaired")
+            "the no-fence fallback is gone: if every photo reply is masked "
+            "now, delete this with the fallback rather than repairing it")
+    finally:
+        srv.stop()
+
+
+def test_the_photo_flag_does_not_outlive_its_turn(tmp_path):
+    """A per-turn flag that outlived its turn would silently disable the guard
+    for good - the worst failure mode this flag could have (gate 6). A photo
+    turn is followed by a text turn on the same agent, and the text turn's claim
+    is judged."""
+    app, srv = _app(tmp_path)
+    try:
+        app._turn_saw_photo = True
+        assert app._back_reminder_claim(CLAIM) == CLAIM   # the photo turn
+        app._turn_saw_photo = False
+        assert app._back_reminder_claim(CLAIM) != CLAIM, (
+            "the photo flag outlived its turn")
     finally:
         srv.stop()
