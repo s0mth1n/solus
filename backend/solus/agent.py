@@ -17018,6 +17018,23 @@ class Solus:
                 self._close_children(tid, "terminate")
                 self._react_stopped(self._origin(tid))
                 n += 1
+        # DETACHED COMMANDS ARE RUNNING WORK TOO (main 12-17). start_command
+        # runs a job in its own process, so cancelling asyncio tasks left it
+        # writing to his disk after he hit stop - the one kind of work an
+        # emergency stop exists for that kept going. Counted in the same
+        # number, so the answer says how much was actually halted.
+        try:
+            from . import bgjob
+            for row in bgjob.listing(str(self.cfg.data_dir)):
+                if row.get("status") not in ("running", "starting"):
+                    continue
+                try:
+                    bgjob.stop(str(row["id"]), data_dir=str(self.cfg.data_dir))
+                    n += 1
+                except Exception:      # noqa: BLE001 - one job, not the rest
+                    self.trace("stop_job_failed", id=str(row.get("id"))[:40])
+        except Exception:              # noqa: BLE001 - never block the stop
+            self.trace("stop_jobs_failed", err="listing")
         return n
 
     # ---------- front agent ----------
