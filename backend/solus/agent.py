@@ -13,6 +13,7 @@ import asyncio
 import base64
 import contextvars
 import faulthandler
+import inspect
 import json
 import os
 import re
@@ -5134,7 +5135,9 @@ class Solus:
                     # name the deliverable and where it landed instead of
                     # echoing the ask back (live 12-09: an abs-path write
                     # job answered with its own title fragment)
-                    _names = ", ".join(os.path.basename(f) for f in files)
+                    _names = ", ".join(
+                        _display_name(f, row["title"] if row else "")
+                        for f in files)
                     # what was made, not where we put it: a folder he
                     # cannot see tells him nothing (live 12-10)
                     line = f"Done - {_names}."
@@ -5150,8 +5153,9 @@ class Solus:
                            was=len(line), now=len(_cut or ""))
                 line = _cut or ""
                 if not _FILE_SENT.search(line):
-                    _names = ", ".join(os.path.basename(f)
-                                       for f in files[:3])
+                    _names = ", ".join(
+                        _display_name(f, row["title"] if row else "")
+                        for f in files[:3])
                     line = (f"{line.rstrip(' .')}. Attached: {_names}."
                             if line else f"Attached: {_names}.")
             if files and line and _BARE_DONE.search(line):
@@ -5164,6 +5168,11 @@ class Solus:
             cav = res.get("caveat") or _caveat(res["text"])
             if cav and files:
                 line = _append_caveat(line, cav)
+            _lim = _file_limits_note(files, line)
+            if _lim:
+                line = (f"{line.rstrip()} {_lim}" if (line or "").strip()
+                        else _lim)
+                self.trace("file_limits_noted", id=tid, files=len(files))
             if _src:
                 line = f"{line}\nSources: {_src}"
             try:    # he has moved on since asking: say which ask this is
@@ -5248,7 +5257,8 @@ class Solus:
                        len=len(line or ""))
         for _p in files:
             self._ground_deliverable(_p, tid)
-        sent_files = await self._deliver_files(files, origin)
+        sent_files = await self._deliver_files(
+            files, origin, title=(row["title"] if row else ""))
         self.trace("deliver_step", id=tid, step="files_done",
                    n=len(files))
         # big finish (delivered files) gets 🎉, a plain finish 💯. A run
@@ -5956,10 +5966,14 @@ class Solus:
             return
         self.trace("deliverable_grounded", id=task_id, notes=len(notes))
 
-    async def _deliver_files(self, paths, reply_to) -> list:
+    async def _deliver_files(self, paths, reply_to, title="") -> list:
         """Send finished files: consecutive photos go as one album (Telegram
-        media group), the rest one by one. Anything still downloading or
-        oversized gets a plain note instead."""
+        media group), the rest one by one.
+
+        Every file leaves under a name he can read (_display_name), and every
+        way this can fail says what happened instead of going quiet: gone
+        before the send, still being written, over the channel's 50MB cap, or
+        refused by Telegram (12-16)."""
         album: list[str] = []
         sent: list[str] = []
 
@@ -5968,66 +5982,109 @@ class Solus:
             if not album:
                 return
             group, album = album, []
+            names = ", ".join(_display_name(p, title) for p in group)
             try:
                 if len(group) == 1:
-                    await self.tg.send_photo(group[0])
+                    ok = await self.tg.send_photo(group[0])
+                    if ok is False:
+                        # send_photo retries and logs its own API error, so
+                        # False is the only word that the picture never
+                        # landed: it must not be counted as delivered
+                        self.trace("attach_error", error="photo rejected")
+                        await self._say(
+                            f"Couldn't attach {names}: Telegram wouldn't "
+                            "take it, so it didn't go out. I still have "
+                            "the file.", reply_to=reply_to)
+                        return
                     sent.extend(group)
                 elif await self.tg.send_album(group):
                     sent.extend(group)
                 else:
                     self.trace("attach_error", error="album send failed")
-                    names = ", ".join(os.path.basename(p) for p in group)
-                    await self._say(f"Couldn't attach {names}.")
+                    await self._say(
+                        f"Couldn't attach {names}: Telegram wouldn't take "
+                        "them, so they didn't go out. I still have them.",
+                        reply_to=reply_to)
             except Exception as e:
                 self.trace("attach_error", error=str(e)[:200])
-                await self._say(
-                    f"Couldn't attach {os.path.basename(group[0])}: "
-                    f"{_human_error(str(e))}.")
+                await self._say(_attach_failed_line(names, e),
+                                reply_to=reply_to)
 
         for path in paths:
             if not path or not str(path).strip():
                 self.trace("deliver_step", step="attach_skip_empty")
                 continue            # never an empty file entry (run10 D2)
+            name = _display_name(path, title)
             size = await self._final_size(path)
-            self.trace("deliver_step", step="attach_size",
-                       name=os.path.basename(str(path))[:40], size=size)
+            self.trace("deliver_step", step="attach_size", name=name[:40],
+                       size=size)
             if size is None:
                 await flush()
-                await self._say(
-                    f"{os.path.basename(path)} is still downloading on my "
-                    "side. Ask me for it in a bit and I'll send it.",
-                    reply_to=reply_to)
+                if not os.path.exists(str(path)):
+                    # gone, not growing: a deleted file, a cleaned scratch,
+                    # a path that never landed. This used to be told as
+                    # "still downloading", which was a claim about a file
+                    # that was not there at all (12-16)
+                    self.trace("attach_gone", name=name[:60])
+                    await self._say(
+                        f"{name} isn't there any more, so it didn't go out. "
+                        "Ask me to rebuild it and I'll send it fresh.",
+                        reply_to=reply_to)
+                else:
+                    await self._say(
+                        f"{name} is still downloading on my side. Ask me for "
+                        "it in a bit and I'll send it.", reply_to=reply_to)
                 continue
             if size > _TG_FILE_LIMIT:
                 await flush()
                 mb = max(1, round(size / 1048576))
                 await self._say(
-                    f"{os.path.basename(path)} came out {mb}MB, over "
-                    "Telegram's 50MB limit, so I can't send it here. "
-                    "Want a smaller version?", reply_to=reply_to)
+                    f"{name} came out {mb}MB, over Telegram's 50MB limit, so "
+                    "I can't send it here. It's still on my side - say the "
+                    "word and I'll make a smaller version.",
+                    reply_to=reply_to)
                 continue
-            if path.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            if str(path).lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
                 album.append(path)
                 continue
             await flush()
             try:
-                self.trace("deliver_step", step="attach",
-                           name=os.path.basename(str(path))[:40])
+                self.trace("deliver_step", step="attach", name=name[:40])
                 # a file message carries the filename: an empty caption
                 # reached the owner as the text "null" on every delivered
-                # file (live 12-09)
-                await self.tg.send_document(
-                    path, caption=os.path.basename(str(path))[:120])
+                # file (live 12-09), and the name he reads is the readable
+                # one, not the worker's scratch name (12-16)
+                await self._send_document(path, name)
                 sent.append(path)
-                self.trace("deliver_step", step="attached",
-                           name=os.path.basename(str(path))[:40])
+                self.trace("deliver_step", step="attached", name=name[:40])
+            except FileNotFoundError:
+                # deleted between the size check and the open: a real race
+                # on a worker's scratch, and silence here lost the file
+                self.trace("attach_gone", name=name[:60], when="send")
+                await self._say(
+                    f"{name} disappeared while I was sending it, so it "
+                    "didn't go out. Ask me again and I'll rebuild it.",
+                    reply_to=reply_to)
             except Exception as e:
                 self.trace("attach_error", error=str(e)[:200])
-                await self._say(
-                    f"Couldn't attach {os.path.basename(path)}: "
-                    f"{_human_error(str(e))}.")
+                await self._say(_attach_failed_line(name, e),
+                                reply_to=reply_to)
         await flush()
         return sent
+
+    async def _send_document(self, path, name: str) -> None:
+        """One document, under the name he reads. A client that takes no
+        filename (the app mirror, a test double) gets the file as it is on
+        disk rather than an exception."""
+        caption = name or os.path.basename(str(path))
+        fn = self.tg.send_document
+        try:
+            takes_name = "name" in inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            takes_name = False
+        if takes_name:
+            return await fn(path, caption=caption, name=caption)
+        return await fn(path, caption=caption)
 
     async def _final_size(self, path: str):
         """Size of a finished file, or None while it is still being
@@ -6103,12 +6160,23 @@ class Solus:
                      if isinstance(p, str)]
         except ValueError:
             paths = []
+        _recorded = list(paths)
         paths = [p for p in paths if os.path.exists(p)]
         if not paths:
+            if _recorded:
+                # the task did produce files and they are gone: a resend
+                # that goes quiet leaves him with a stale "here it is"
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._say(
+                    "The file from that task isn't on my side any more, so "
+                    "there is nothing to send. I can rebuild it if you want.",
+                    reply_to=msg_id)
+                return True
             return False        # nothing recorded: the front answers
         self.store.add_message(CHAT_SESSION, "user", text)
         self._react_pick(msg_id, reacts.CHAT)
-        await self._deliver_files(paths, msg_id)
+        await self._deliver_files(paths, msg_id,
+                                  title=(best["title"] or ""))
         return True
 
     # ---------- incoming ----------
@@ -16367,8 +16435,10 @@ class Solus:
                 await self._say(evt.get("text") or "",
                                    reply_to=evt.get("reply_to"))
             elif kind == "doc":
-                await self.tg.send_document(evt.get("path") or "",
-                                            caption=evt.get("caption") or "")
+                await self.tg.send_document(
+                    evt.get("path") or "",
+                    caption=evt.get("caption") or "",
+                    name=evt.get("name") or None)
             elif kind == "photo":
                 await self.tg.send_photo(evt.get("path") or "",
                                          caption=evt.get("caption") or "")
@@ -19597,6 +19667,93 @@ def _unique_files(paths: list) -> list:
         seen.add(key)
         out.append(p)
     return out
+
+
+_JUNK_STEM = frozenset("""
+file files document documents doc docs out output result results report
+reports untitled final temp tmp new data download attachment export item
+thing
+""".split())
+_COPY_TAIL = re.compile(r"(?i)(?:\s*\(\d+\)|\s*[-_ ]copy(?:[-_ ]?\d+)?"
+                        r"|\s*[-_ ]final(?:[-_ ]?\d+)?)\s*$")
+_HASH_STEM = re.compile(r"^[0-9a-f]{8,}$", re.I)
+_TMP_STEM = re.compile(r"(?i)^(?:tmp|temp|out|output)[ _-]?[0-9a-f]{3,}$")
+_FORMAT_WORD = re.compile(r"(?i)\s+(?:pdf|docx?|xlsx?|pptx?|csv|txt|md|"
+                          r"json|html|png|jpe?g|webp|zip)$")
+
+
+def _display_name(path: str, title: str = "") -> str:
+    """The filename the owner reads for a delivered file.
+
+    The name on disk is our bookkeeping: a worker writes out/w12/report.pdf,
+    a shell leaves output.csv, 8f3ac2d1.pdf or "notes (1).md", and a
+    document he asked for arrived called "output.pdf" (12-16). A file that
+    already carries a readable name keeps it; a junk one takes the task's
+    title instead. Nothing on disk is renamed, so a later read-back still
+    finds the file at the path the run recorded.
+    """
+    base = os.path.basename(str(path or "").strip())
+    if not base:
+        return ""
+    stem, ext = os.path.splitext(base)
+    ext = ext[:12]
+    clean = _COPY_TAIL.sub("", stem).strip(" _-.")
+    # a name on disk is his to keep: underscores stay underscores, and only
+    # a run of them is collapsed (flight_list.pdf arrived as "flight list")
+    clean = re.sub(r"[_]{2,}", "_", clean)
+    clean = re.sub(r"\s{2,}", " ", clean).strip()
+    junk = (not clean or not re.search(r"[A-Za-z]", clean)
+            or clean.lower() in _JUNK_STEM or bool(_HASH_STEM.match(clean))
+            or bool(_TMP_STEM.match(clean)) or len(clean) < 3)
+    if junk:
+        t = re.sub(r"[^A-Za-z0-9 ._-]+", " ", str(title or ""))
+        t = re.sub(r"\s{2,}", " ", t).strip()
+        t = re.sub(r"(?i)^(?:the|a|an)\s+", "", t)
+        t = _FORMAT_WORD.sub("", t)
+        words = t.split()
+        if words:
+            clean = " ".join(words[:8])[:60].strip(" ._-")
+    if not clean:
+        return base
+    return f"{clean}{ext}"
+
+
+_ABS_PATH = re.compile(r"(?<![\w:/~])/(?:[\w.@+-]+/)+[\w.@+-]+")
+_FILE_URL = re.compile(r"(?i)\bfile://[^\s)\]\"']+")
+
+
+def _no_paths(text: str) -> str:
+    """A spoken line names a file, never where it sits: the folder is our
+    bookkeeping and a file:// shape tells him nothing (12-16)."""
+    out = _FILE_URL.sub(lambda m: os.path.basename(m.group(0)), text or "")
+    return _ABS_PATH.sub(lambda m: os.path.basename(m.group(0)), out)
+
+
+_TG_REFUSAL = re.compile(r"(?i)\btelegram\b[^\n]{0,80}\bfailed\b")
+_TG_DESC_Q = re.compile(r"['\"]description['\"]\s*:\s*['\"]([^'\"]{1,200})['\"]")
+_TOO_BIG = re.compile(r"(?i)too big|too large|entity too large|\b413\b")
+
+
+def _attach_failed_line(name: str, err: Exception) -> str:
+    """One plain sentence for a send that did not land: what the channel
+    said, and that the file is still ours. Never a bare "something broke"."""
+    raw = _no_paths(str(err or ""))
+    if _TOO_BIG.search(raw):
+        return (f"{name} was too big for Telegram to take, so it didn't go "
+                "out. It's still on my side - say the word and I'll make a "
+                "smaller version.")
+    if _TG_REFUSAL.search(raw):
+        m = _TG_DESC_Q.search(raw)
+        why = re.sub(r"(?i)^bad request:\s*", "",
+                     (m.group(1).strip() if m else "")).strip()
+        if why:
+            why = why[:120].rstrip(" .") + "."
+            return (f"Telegram refused {name}: {why} Nothing was attached, "
+                    "and I still have the file.")
+        return (f"Telegram refused {name}, so it didn't go out. Nothing was "
+                "attached; I still have the file.")
+    return (f"{name} didn't go out: {_human_error(str(err))}. I still have "
+            "the file.")
 
 
 _PROPOSAL = re.compile(
@@ -23068,6 +23225,47 @@ def _deliverable_text(path: str) -> str:
                 return fh.read(60000)
     except Exception:
         pass
+    return ""
+
+
+_UNVERIFIED_NOTE = re.compile(r"(?i)^\s*unverified:\s*(.+)$")
+_ROUNDUP_NOTE = re.compile(r"(?i)^\s*these (?:figures|limits) come from")
+
+
+def _file_limits_note(paths, line: str = "") -> str:
+    """What the file itself says is not backed, when the chat line does not
+    say it. _ground_deliverable appends "Unverified: ..." and the
+    third-party-roundup note at the end of a text deliverable, and a file
+    that carries them must not arrive looking finished (12-16)."""
+    if not paths or len(paths) != 1:
+        return ""
+    path = str(paths[0])
+    if not path.lower().endswith((".txt", ".md", ".csv")):
+        return ""
+    low = (line or "").lower()
+    if "unverified" in low or "third-party" in low:
+        return ""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 4000))
+            tail = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    for raw in tail.splitlines():
+        m = _UNVERIFIED_NOTE.match(raw)
+        if m:
+            # the note is "a, b, c - not found in anything this job read":
+            # the dash carries the reason, the names come before it
+            body = re.split(r"\s+-\s+", m.group(1))[0]
+            items = [x.strip() for x in body.split(",") if x.strip()][:4]
+            if items:
+                return ("The file marks these as unverified: "
+                        + ", ".join(items) + ".")
+        if _ROUNDUP_NOTE.match(raw):
+            return ("The file's figures come from third-party blogs, not the "
+                    "provider's own pages.")
     return ""
 
 

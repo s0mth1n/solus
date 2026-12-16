@@ -484,17 +484,25 @@ class Telegram:
             self._last_text = text[:4000]
         return last_id
 
-    async def send_document(self, path: str, caption: str = "") -> None:
+    async def send_document(self, path: str, caption: str = "",
+                            name: str | None = None) -> bool:
+        """Send a file as a document. `name` is the filename the owner
+        reads (Telegram shows it on the message); the path on disk stays
+        ours, so the artifact is never renamed. False means there was no
+        chat to send to; a refusal from the API raises."""
         if self.chat_id is None:
-            return
+            return False
+        filename = (str(name or "").strip()
+                    or os.path.basename(path))[:120]
         with open(path, "rb") as f:
             await self._post(
                 "sendDocument",  # via quiet retry
                 data=self._threaded(
                     {"chat_id": str(self.chat_id),
                      "caption": caption[:1000]}),
-                files={"document": (os.path.basename(path), f)},
+                files={"document": (filename, f)},
             )
+        return True
 
     async def send_voice(self, audio: bytes, ext: str = "ogg",
                          caption: str = "",
@@ -512,9 +520,12 @@ class Telegram:
         return bool(res)
 
     async def send_photo(self, path: str, caption: str = "",
-                         reply_to: int | None = None) -> None:
+                         reply_to: int | None = None) -> bool:
+        """Send a picture. False means it did not land: the API error is
+        retried and logged by _post_quiet, so the caller gets the word and
+        can say so instead of counting it as delivered (12-16)."""
         if self.chat_id is None:
-            return
+            return False
         try:
             if os.path.getsize(path) > self.PHOTO_LIMIT:
                 # over the Bot API photo cap: send it as a file instead
@@ -526,8 +537,10 @@ class Telegram:
         if reply_to:
             data["reply_to_message_id"] = str(reply_to)
         with open(path, "rb") as f:
-            await self._post_quiet("sendPhoto", data=data,
-                             files={"photo": (os.path.basename(path), f)})
+            res = await self._post_quiet(
+                "sendPhoto", data=data,
+                files={"photo": (os.path.basename(path), f)})
+        return bool(res)
 
     # Bot API photo cap; anything bigger must travel as a document
     PHOTO_LIMIT = 10 * 1024 * 1024
@@ -889,7 +902,7 @@ class NullTG:
     async def send(self, text, reply_to=None, buttons=None):
         return 0
 
-    async def send_document(self, path, caption=""):
+    async def send_document(self, path, caption="", name=None):
         pass
 
     async def send_photo(self, path, caption="", *a, **k):
