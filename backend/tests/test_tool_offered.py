@@ -62,5 +62,10 @@ def test_a_worker_is_told_the_tool_is_not_its_own(tmp_path):
     srv.stop()
     told = json.dumps(srv.requests[1]["messages"])
     assert "unknown tool" not in told
-    assert "not a tool a worker can use" in told
+    # THE SENTENCE CHANGED, THE RULE DID NOT (12-17): the worker is now told
+    # what actually happened - the call was handed back to the front turn -
+    # which is more specific than "not a tool a worker can use" and names
+    # where it went. The assertion pins the rule, not the old wording.
+    assert "is a tool only the front turn can use" in told, told[:400]
+    assert "handed back to it" in told
     assert "use use_toolsets" not in told, "advice a worker cannot take"
