@@ -9398,6 +9398,7 @@ async def _set_reminder(args, ctx, app):
         if _turn and _ag._TIME_ASK.search(_turn) \
                 and not _ag._TIME_IN_TEXT.search(_turn) \
                 and not _DAY_WORDS.search(_turn) \
+                and not _ag._recurrence_from_turn(_turn) \
                 and (when or minutes is not None):
             # he asked for a reminder but gave no time: force the short
             # default, never the model's invention
@@ -11120,7 +11121,13 @@ _DESCS = {
     "recipe_save": "Save the job he just watched as a recipe he runs by name.",
     "recipe_run": "Run a saved recipe by name, with its argument.",
     "recipe_list": "The recipes he has and how their last run went.",
-    "set_reminder": "Remind him: minutes, or 'when' ('in 2 hours', 'tomorrow 9am').",
+    # THE MAP IS WHAT THE MODEL RECEIVES, not the schema text above it: the
+    # gate captured the request and found this string in the tools array
+    # while the _fn description was nowhere in it. Edit here.
+    "set_reminder": "Remind him: minutes, or 'when' ('in 2 hours', 'tomorrow "
+                    "9am'), and a repeating reminder too ('every day at "
+                    "12:30') - a reminder that repeats is this tool, not "
+                    "schedule_task.",
     "speak": "Say words as a voice note; only when his message asks for voice.",
     "web_search": "Quick fact lookup; deep research: delegate.",
     "history_search": "Search what he said in his own threads: this chat, "
