@@ -357,4 +357,9 @@ def mask_heredoc_bodies_for_shell_scan(command: str, *, code_consumers: bool) ->
     # and hides the commands in between from the command-start scan.
     bodies = [(start, max(start, command.rfind("\n", start, end - 1) + 1))
               for start, end in _inert_heredoc_body_ranges(command, consumer_re)]
-    return _replace_ranges(command, bodies, keep_newlines=False)
+    # KEEP THE NEWLINES (ours, main 12-16). The peer removes the body outright
+    # because their scanner is a regex and a long whitespace run makes `\s*`
+    # backtrack quadratically. Ours is a lexer, so the cost is not there, and
+    # anything downstream that counts lines would shift silently if a mask
+    # collapsed them. The body's text goes; its shape stays.
+    return _replace_ranges(command, bodies, keep_newlines=True)

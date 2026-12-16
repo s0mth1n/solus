@@ -142,71 +142,14 @@ def _tail_is_filters(tail: str) -> bool:
 def mask_heredoc_bodies(cmd: str) -> str:
     """Blank the bodies that are provably data, keeping their newlines.
 
-    The conjunction is Hermes' (shell_heredoc.py): every delimiter quoted, an
-    exact terminator line, the owning command a consumer that writes the body
-    out rather than interpreting it, and nothing after the heredocs on its line
-    but pipes into bare text filters. Everything else is left exactly as it was
-    typed.
-
-    A LINE CAN OPEN MORE THAN ONE (main 12-16). `cat <<'A' <<'B'` feeds the
-    first body and then the second to the same cat, and both are data. Reading
-    only the first opener left the tail `<<'B'` looking like something other
-    than a filter, so the whole line was skipped and both bodies were scored as
-    commands. The bodies are consumed in the order the openers appear, which is
-    the order the shell reads them."""
-    cmd = cmd or ""
-    if "<<" not in cmd:
-        return cmd
-    out, i, n = [], 0, len(cmd)
-    while i < n:
-        m = _HEREDOC.search(cmd, i)
-        if not m:
-            out.append(cmd[i:])
-            break
-        line_start = cmd.rfind("\n", 0, m.start()) + 1
-        eol = cmd.find("\n", m.start())
-        if eol < 0:
-            out.append(cmd[i:])
-            break
-        line = cmd[line_start:eol]
-        openers = list(_HEREDOC.finditer(line))
-        owner = line[:openers[0].start()]
-        tail = line[openers[-1].end():]
-        if (any(not o.group(2) for o in openers)
-                or not _OWNER.match(owner.strip() or "")
-                or not _tail_is_filters(tail)):
-            out.append(cmd[i:m.end()])
-            i = m.end()
-            continue
-        bodies, pos, ok = [], eol + 1, True
-        for o in openers:
-            delim, strip_tabs = o.group(3), bool(o.group(1))
-            k, body_end, term_end = pos, None, None
-            while k <= n:
-                e = cmd.find("\n", k)
-                text = cmd[k:] if e < 0 else cmd[k:e]
-                if (text.lstrip("\t") if strip_tabs else text) == delim:
-                    body_end, term_end = k, (e if e >= 0 else n)
-                    break
-                if e < 0:
-                    break
-                k = e + 1
-            if body_end is None:
-                ok = False
-                break
-            bodies.append((cmd[pos:body_end], cmd[body_end:term_end],
-                           term_end < n))
-            pos = term_end + 1
-        if not ok:
-            out.append(cmd[i:eol])
-            i = eol
-            continue
-        out.append(cmd[i:eol + 1])
-        for body, term_line, has_nl in bodies:
-            out.append("\n" * body.count("\n"))
-            out.append(term_line + ("\n" if has_nl else ""))
-        i = pos
-    return "".join(out)
+    THE MASKER IS shellheredoc's (main 12-16): one implementation of shell
+    shape, not two. This used to be a hand-written conjunction here; it is now
+    a call, and the conjunction, the quoting and the newline rule live in one
+    module. ``code_consumers=False`` because a body handed to python or
+    osascript is code that runs, so only a data consumer's body is masked.
+    """
+    from .shellheredoc import mask_heredoc_bodies_for_shell_scan
+    return mask_heredoc_bodies_for_shell_scan(cmd or "", code_consumers=False)
 
 
 def project(cmd: str) -> str:

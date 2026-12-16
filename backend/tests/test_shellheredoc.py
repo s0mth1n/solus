@@ -41,3 +41,17 @@ def test_a_substitution_inside_double_quotes_keeps_its_newline():
     newline is a command boundary and must survive masking."""
     assert "\n" in shellquotes._mask_quoted_newlines(
         'echo "$(grep x f\nreboot)"')
+
+def test_a_masked_body_keeps_its_newlines():
+    """The body's text goes; its shape stays.
+
+    The peer collapses it because their scanner is a regex and a long
+    whitespace run makes `\\s*` backtrack quadratically; ours is a lexer, so
+    that cost is not there. Main's hand-written masker kept the newlines and
+    that is the behaviour we want: a mask that shifts line numbers would move
+    every line-numbered check downstream without saying so.
+    """
+    cmd = "cat <<'EOF'\na\nb\nc\nEOF\n"
+    out = masked(cmd)
+    assert "\na\n" not in out, out
+    assert out.count("\n") == cmd.count("\n"), (out, cmd)
