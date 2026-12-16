@@ -202,7 +202,8 @@ def prompt_tool_problems(cfg=None) -> list:
     return out
 
 
-def front_system(cfg, today: str, tz: str, now: str, utc: str = "") -> str:
+def front_system(cfg, today: str, tz: str, now: str, utc: str = "",
+                 lang_clause: str = "") -> str:
     """The whole front system prompt: the typed behaviour rules, then the
     capability block generated from the registry and the config.
 
@@ -210,11 +211,18 @@ def front_system(cfg, today: str, tz: str, now: str, utc: str = "") -> str:
     FRONT keeps its three placeholders: his local time and the UTC instant
     are then both values the model is given, and a conversion for another
     city is arithmetic on a number rather than recall (nod's shape,
-    src/runtime/time-context.ts)."""
+    src/runtime/time-context.ts).
+
+    `lang_clause` is the line that tells the model which language to answer
+    in, and it is empty for English. It rides the rules block rather than a
+    FRONT placeholder, so FRONT keeps its three placeholders and the clause
+    costs nothing on a turn that is not Hindi or Hinglish."""
     if utc:
         now = f"{now}, which is {utc} UTC"
-    return (FRONT.format(today=today, tz=tz, now=now) + "\n"
-            + capabilities(cfg))
+    rules = FRONT.format(today=today, tz=tz, now=now)
+    if lang_clause:
+        rules = rules.rstrip("\n") + "\n" + lang_clause + "\n"
+    return rules + "\n" + capabilities(cfg)
 
 
 WORKER = """You are Solus's background worker on the owner's phone. The front agent handed you one task. Do it fully, then report.
