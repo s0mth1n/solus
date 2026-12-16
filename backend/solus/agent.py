@@ -637,6 +637,13 @@ class Solus:
         self._front_tasks: set[asyncio.Task] = set()  # live handle() runs
         self._handling: set[asyncio.Task] = set()  # fire-and-forget refs
         self._claim_by_msg: dict = {}  # reply_to -> what the store took
+        # what the app actually did for one owner message (12-16): the
+        # audit rows written after this mark are the front turn's own tool
+        # calls, and _files_for says which files an answer carries. A reply
+        # that claims an action is checked against these, not against the
+        # model's intention.
+        self._audit_wm_by_msg: dict = {}
+        self._files_for: dict = {}      # message_id -> files it carries
         self._last_forget: dict | None = None
         # REG-624: the messages that reached the front turn. An answer for
         # one that did not was routed away from the memory step, and that
@@ -2229,14 +2236,25 @@ class Solus:
                                   why: str = "") -> str:
         """Ask the owner for a secret by name with a one-time link, and send
         that link into the chat. Returns the link. The value comes back
-        through the page, never through the chat or the model."""
+        through the page, never through the chat or the model.
+
+        Refused before anything is opened when this box has no public link:
+        a gate with no link in it is a request he cannot answer, and it holds
+        the name against the next attempt - so the second ask would have been
+        told he already has an open link that was never sent (12-16)."""
         from . import consent as _cns
+        if not _cns.base_url():
+            raise _cns.ConsentError(
+                "no public link is configured on this box (public_base_url "
+                "is empty), so there is no page for the owner to type the "
+                "secret into, and nothing was sent")
         g = _cns.open_secret_request(name, hosts, why)
         link = g.get("link") or ""
         if not link:
             raise _cns.ConsentError(
                 "no public link is configured on this box, so there is no "
-                "page for the owner to type the secret into")
+                "page for the owner to type the secret into, and nothing "
+                "was sent")
         mins = max(1, int((float(g.get("expires_at") or 0) - time.time())
                           // 60))
         await self.tg.send(
@@ -5232,6 +5250,13 @@ class Solus:
                        len=len(line or ""), head=(line or "")[:50],
                        files=len(files), answer=bool(answer),
                        report=bool(report))
+            try:
+                # what this answer carries, before it is said: a reply that
+                # claims a file has to have one behind it (12-16)
+                if files and origin is not None:
+                    self._files_for[origin] = [str(f) for f in files]
+            except Exception:
+                pass
             self.store.add_message(CHAT_SESSION, "assistant", line)
             _mid = await self._say(line, reply_to=origin)
             # what the ask already said, so a second worker's result can be
@@ -5960,6 +5985,15 @@ class Solus:
         """Send finished files: consecutive photos go as one album (Telegram
         media group), the rest one by one. Anything still downloading or
         oversized gets a plain note instead."""
+        try:
+            # a file that goes out is the record a claim about a file is
+            # judged against (12-16); a later reply on this message may
+            # name it
+            if paths and reply_to is not None:
+                self._files_for.setdefault(reply_to, [])
+                self._files_for[reply_to] += [str(p) for p in paths if p]
+        except Exception:
+            pass
         album: list[str] = []
         sent: list[str] = []
 
@@ -11886,6 +11920,16 @@ class Solus:
             # per-turn state is set only while holding the lock: a turn
             # waiting its turn must not re-point the running turn's origin
             self._current_msg_id = reply_to
+            try:
+                # the record of this turn starts here: every action the
+                # app takes for this message is audited after this id
+                self._audit_wm_by_msg[reply_to] = self._audit_max()
+                if len(self._audit_wm_by_msg) > 60:
+                    for _k in sorted(self._audit_wm_by_msg)[:20]:
+                        self._audit_wm_by_msg.pop(_k, None)
+                self._files_for.pop(reply_to, None)
+            except Exception:
+                pass
             # the turn reaper's heartbeat: refreshed by the watchdog loop
             # below; if it ever goes stale past the cap, the reaper (a
             # boot-spawned task the turn tree cannot take down with it)
@@ -14305,6 +14349,120 @@ class Solus:
                 f"and also as {_when(dc['new'])}. Which day is right? "
                 "I have kept both until you say.")
 
+    # ---- action claims: a reply may only say what the app did ----
+
+    def _audit_max(self) -> int:
+        """The newest audit id: the mark this turn's own actions land after."""
+        try:
+            row = self.store.db.execute(
+                "SELECT COALESCE(MAX(id),0) AS m FROM audit").fetchone()
+            return int(row["m"] if hasattr(row, "keys") else row[0])
+        except Exception:
+            return 0
+
+    def _audit_actions(self, reply_to) -> set:
+        """What the app recorded for this answer.
+
+        Two sources, because an answer comes from one of two lanes: the
+        front turn's own tool calls (audited as 'front' after this message's
+        mark), and the run behind a delivered answer (audited as
+        'worker#<task>', whole run - a report describes the run, not one
+        step of it). The audit row is the app's own record of the action, so
+        it survives a worker in another process, which a per-turn dict in
+        the parent would not.
+        """
+        acts: set = set()
+        wm = None
+        try:
+            wm = self._audit_wm_by_msg.get(reply_to)
+        except Exception:
+            wm = None
+        if wm is not None:
+            try:
+                for r in self.store.db.execute(
+                        "SELECT action FROM audit WHERE id>? AND actor='front'"
+                        " AND ok=1", (wm,)):
+                    acts.add(str(r["action"]))
+            except Exception:
+                pass
+        try:
+            tid = (self._origin_task or {}).get(reply_to)
+        except Exception:
+            tid = None
+        if tid is not None:
+            try:
+                for r in self.store.db.execute(
+                        "SELECT action FROM audit WHERE actor=? AND ok=1",
+                        (f"worker#{tid}",)):
+                    acts.add(str(r["action"]))
+            except Exception:
+                pass
+        return acts
+
+    def _action_claim_guard(self, text, reply_to):
+        """A reply may only claim an action the app performed.
+
+        Live 12-16: `request_secret` failed (no public link on the box), the
+        model answered "I've asked for that in a link.", and he waited for a
+        link that was never created. The claim guard covered memory writes
+        and reminders; a link, a file, a message and a save went out on the
+        model's word alone. Each class below is judged against the app's own
+        record - the audit rows for this turn or this run, and the files the
+        answer carries - and an unbacked claim is replaced with what did not
+        happen and what he can do about it.
+        """
+        body = str(text or "")
+        if not body.strip():
+            return text
+        if not _any_action_claim(body):
+            return text
+        try:
+            acts = self._audit_actions(reply_to)
+        except Exception:
+            return text
+        wm = None
+        try:
+            wm = self._audit_wm_by_msg.get(reply_to)
+        except Exception:
+            wm = None
+        try:
+            has_files = bool((self._files_for or {}).get(reply_to))
+        except Exception:
+            has_files = False
+        if wm is None and not acts and not has_files:
+            # nothing was recorded for this answer at all, so the app is not
+            # evidence either way (an answer composed by a path that never
+            # opened a turn): leave the words alone rather than guess
+            return text
+        kept: list[str] = []
+        owed: list[str] = []
+        for part in re.split(r"(?<=[.!?])\s+", body):
+            if not part.strip():
+                continue
+            kind = _claim_class(part)
+            if not kind:
+                kept.append(part)
+                continue
+            if _claim_backed(kind, acts, has_files):
+                kept.append(part)
+                continue
+            if kind == "reminder":
+                # the reminder class has its own guard, with the store's
+                # watermarks behind it: leave the sentence for it
+                kept.append(part)
+                continue
+            line = _claim_truth(kind)
+            self.trace("action_claim_unbacked", kind=kind,
+                       claim=part.strip()[:60], files=has_files,
+                       acts=len(acts))
+            if line not in owed:
+                owed.append(line)
+        if not owed:
+            return text
+        rest = " ".join(p.strip() for p in kept).strip()
+        return (rest + "\n\n" + " ".join(owed)).strip() if rest \
+            else " ".join(owed)
+
     def _claim_guard(self, text, reply_to):
         """REG-622: a reply may only claim the store changed if the write
         committed. The claim was true of the model's intention and false of
@@ -14312,6 +14470,13 @@ class Solus:
         turn records what the local memory step actually did for this
         message; this reads it back before the words go out, and where the
         claim is unbacked it is replaced rather than left standing."""
+        # the wider class first (12-16): a link, a file, a message or a
+        # save the app did not perform. The memory claims below are one
+        # kind of the same lie and keep their own, older record.
+        try:
+            text = self._action_claim_guard(text, reply_to)
+        except Exception as e:
+            self.trace("action_claim_guard_failed", err=str(e)[:160])
         try:
             claim = self._claim_by_msg.get(reply_to)
         except Exception:
@@ -19117,6 +19282,119 @@ _REMINDER_CLAIM = re.compile(
 _CLAIM_MOVE = re.compile(r"\b(?:moved|rescheduled|shifted)\b", re.I)
 _CLAIM_CANCEL = re.compile(
     r"\b(?:cancell?ed|deleted|removed)\b", re.I)
+
+
+
+# ---- action claims (12-16) -------------------------------------------
+# A reply that says an action was done has to have the app's record behind
+# it. Each class names the words that claim it and the tool actions that
+# back it; the guard replaces an unbacked claim with what did not happen.
+_LINK_CLAIM = re.compile(
+    r"(?i)\b(?:i(?:'ve| have)|i just)\s+(?:just\s+)?(?:asked|sent|shared|"
+    r"dropped|put|gave|texted)\b[^.!?]{0,60}\blinks?\b"
+    r"|\b(?:asked|requested)\b[^.!?]{0,40}\b(?:in|with|by|via)\s+a\s+link\b"
+    r"|\bhere(?:'s| is)\s+(?:the|your)\s+(?:one-?time\s+)?link\b"
+    r"|\b(?:the|that)\s+link\b[^.!?]{0,25}\b(?:is|has been|was)\s+"
+    r"(?:sent|created|on its way|waiting)\b"
+    # a sentence with no subject: "Sent you a one-time link to save X."
+    # "Send you a link" is a promise and does not match: the bare verb is
+    # only the past form here (12-16)
+    r"|^\s*(?:sent|asked|shared)\s+(?:you|him)\s+(?:a|the)\s+"
+    r"(?:one-?time\s+)?link\b")
+_FILE_NOUN = (r"(?:file|pdf|document|doc|report|deck|spreadsheet|csv|zip|"
+              r"image|photo|picture|attachment|copy)")
+_FILE_CLAIM = re.compile(
+    r"(?i)\b(?:i(?:'ve| have)|i just|i)\s+(?:just\s+)?(?:sent|attached|"
+    r"shared|delivered|emailed|uploaded)\b[^.!?]{0,60}\b" + _FILE_NOUN +
+    r"\b"
+    r"|\b" + _FILE_NOUN + r"\b[^.!?]{0,25}\b(?:is|has been|was)\s+"
+    r"(?:attached|sent|delivered|shared|uploaded)\b"
+    r"|\battached (?:is|you'?ll find)\b"
+    r"|\b(?:sent|send)\s+(?:you|him)\s+(?:the|a|that)\s+" + _FILE_NOUN +
+    r"\b")
+_MESSAGE_CLAIM = re.compile(
+    r"(?i)\b(?:i(?:'ve| have)|i just|i)\s+(?:just\s+)?(?:sent|emailed|"
+    r"messaged|texted|replied|forwarded|posted|dm'?d|whatsapped|"
+    r"got back to)\b[^.!?]{0,70}"
+    r"|\b(?:the\s+)?(?:email|message|reply|dm)\b[^.!?]{0,25}"
+    r"\b(?:is|has been|was)\s+(?:sent|delivered|posted|forwarded)\b")
+_SAVE_CLAIM = re.compile(
+    r"(?i)\b(?:i(?:'ve| have)|i just|i)\s+(?:just\s+)?(?:saved|stored|"
+    r"written|wrote|filed|bookmarked|logged|added)\b[^.!?]{0,50}\b"
+    r"(?:file|document|doc|pdf|report|draft|copy|spreadsheet|csv|image|"
+    r"photo|skill|commitment|it|that|them)\b"
+    r"|\b(?:saved|written|stored)\s+(?:it|that|them)\s+(?:to|in|under)\b")
+# a save into memory is the older claim guard's business: it has the row
+# counts behind it, and two guards answering one sentence would say it twice
+_MEMORY_WORD = re.compile(
+    r"(?i)\b(?:memory|memories|remember|remembered|forget|forgot|"
+    r"forgotten|notes)\b")
+# one test for "does this reply claim anything at all", asked before any
+# store work. The patterns are matched one by one rather than joined: an
+# inline (?i) is only legal at the start of an expression, so joining them
+# warns on 3.10 and raises on 3.11+
+_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM)
+
+
+def _any_action_claim(text: str) -> bool:
+    return any(p.search(text or "") for p in _ACTION_PATTERNS)
+
+
+def _claim_class(sentence: str) -> str:
+    """Which action a sentence claims it performed, or "" for none."""
+    if not sentence:
+        return ""
+    if _LINK_CLAIM.search(sentence):
+        return "link"
+    if _FILE_CLAIM.search(sentence):
+        return "file"
+    if _MESSAGE_CLAIM.search(sentence):
+        return "message"
+    if _SAVE_CLAIM.search(sentence) and not _MEMORY_WORD.search(sentence):
+        return "save"
+    return ""
+
+
+def _claim_backed(kind: str, acts: set, has_files: bool) -> bool:
+    """Whether the app did the thing this class claims."""
+    if kind == "link":
+        return "request_secret" in acts
+    if kind == "file":
+        return bool(has_files)
+    if kind == "message":
+        return bool(acts & {"mail_send", "message_send", "whatsapp_send",
+                            "reply_send"})
+    if kind == "save":
+        return bool(acts & {"write_file", "pdf", "remember", "memory_file",
+                            "memory_update", "commitment", "constraint",
+                            "skill_save", "skills_admin", "file_done"})
+    if kind == "reminder":
+        return bool(acts & {"set_reminder", "schedule_task", "watch"})
+    return True
+
+
+def _claim_truth(kind: str) -> str:
+    """What did not happen, and what he can do about it."""
+    if kind == "link":
+        try:
+            from . import consent as _cns
+            no_public = not _cns.base_url()
+        except Exception:
+            no_public = False
+        if no_public:
+            return ("Nothing was sent: this box has no public link set up "
+                    "(public_base_url is empty), so there is no page for you "
+                    "to type it into. Set that and ask me again.")
+        return ("Nothing was sent to you: the link did not go out. Ask me "
+                "again and I will send the request.")
+    if kind == "file":
+        return ("No file went out with that. Say the word and I will build "
+                "it and send it.")
+    if kind == "message":
+        return ("Nothing was sent to anyone - the send did not go through.")
+    if kind == "save":
+        return ("That was not saved: the write did not go through.")
+    return ""
 
 
 # The limit-claim trigger became the class test on the asserted sentence
