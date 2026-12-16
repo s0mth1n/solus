@@ -434,3 +434,137 @@ async def status() -> str:
     except gauth.GoogleError as e:
         return f"Google Drive is not working: {e.msg}"
     return "Drive reads work."
+
+
+# ---- the one write: a new file, never a file of his -------------------
+#
+# A Drive upload creates; it never moves, renames or overwrites. Nothing here
+# sends an id, a PATCH or a parents change, so a file he already has cannot be
+# touched by this path - the worst case is a second copy with a new name, and
+# that is said out loud rather than done quietly.
+
+UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files"
+MAX_UPLOAD = 4 * 1024 * 1024          # one multipart request, not a batch job
+
+
+def _mime_for(path: str) -> str:
+    import mimetypes
+    return mimetypes.guess_type(path)[0] or "application/octet-stream"
+
+
+def _q_text(value: str) -> str:
+    """A value safe inside a Drive query string."""
+    return str(value).replace("\\", "\\\\").replace("'", "\\'")
+
+
+async def _folder_id(folder: str) -> str:
+    """An id, 'root' for his My Drive, or a folder name found by search."""
+    f = str(folder or "").strip()
+    if not f or f.lower() in ("root", "my drive", "mydrive", "drive"):
+        return "root"
+    if " " not in f and len(f) >= 20 and "/" not in f:
+        return f                      # already an id
+    q = (f"mimeType='{FOLDER_MIME}' and trashed = false and "
+         f"name = '{_q_text(f)}'")
+    got = await gauth.call("GET", API, params={
+        "q": q, "fields": "files(id,name)", "pageSize": 10,
+        "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"})
+    found = got.get("files") or []
+    if not found:
+        raise gauth.GoogleError(f'there is no folder called "{f}" that I can '
+                                f"reach: give me its id from drive_list")
+    if len(found) > 1:
+        raise gauth.GoogleError(
+            f'there are {len(found)} folders called "{f}": give me the id of '
+            f"the one you mean, from drive_list")
+    return str(found[0].get("id") or "")
+
+
+async def _free_name(folder: str, name: str) -> tuple:
+    """(a name not already in that folder, whether it had to change)."""
+    got = await gauth.call("GET", API, params={
+        "q": f"name = '{_q_text(name)}' and '{folder}' in parents and "
+             f"trashed = false",
+        "fields": "files(id,name)", "pageSize": 5,
+        "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"})
+    if not (got.get("files") or []):
+        return name, False
+    stem, dot, ext = name.rpartition(".")
+    for n in range(2, 50):
+        cand = (f"{stem} ({n}).{ext}" if dot else f"{name} ({n})")
+        again = await gauth.call("GET", API, params={
+            "q": f"name = '{_q_text(cand)}' and '{folder}' in parents and "
+                 f"trashed = false",
+            "fields": "files(id,name)", "pageSize": 1,
+            "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"})
+        if not (again.get("files") or []):
+            return cand, True
+    raise gauth.GoogleError(f'there are already 49 files called "{name}" in '
+                            f"that folder: give the copy a different name")
+
+
+def _multipart(meta: dict, data: bytes, mime: str) -> tuple:
+    """(body, content type) for one multipart/related upload."""
+    import json as _json
+    boundary = "solus-" + os.urandom(12).hex()
+    head = (f"--{boundary}\r\n"
+            f"Content-Type: application/json; charset=UTF-8\r\n\r\n"
+            f"{_json.dumps(meta)}\r\n"
+            f"--{boundary}\r\n"
+            f"Content-Type: {mime}\r\n\r\n").encode()
+    tail = f"\r\n--{boundary}--\r\n".encode()
+    return head + data + tail, f"multipart/related; boundary={boundary}"
+
+
+async def upload(args, ctx, app=None) -> str:
+    """Put a file he already has into Drive as a new file, and give him the
+    link. Reads it back before calling it there."""
+    refusal = gauth.write_refusal("putting a file in his Drive")
+    if refusal:
+        return refusal
+    path = str(args.get("path") or "")
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_UPLOAD + 1)
+    except FileNotFoundError:
+        return f"there is no file at {path}"
+    except OSError as e:
+        return f"I could not read {path} ({e.strerror or e})"
+    if not data:
+        return f"{path} is empty, so there is nothing to put in Drive"
+    if len(data) > MAX_UPLOAD:
+        return (f"that file is over {MAX_UPLOAD // (1024 * 1024)} MB, which is "
+                f"more than one upload can carry: split it or tell me a "
+                f"smaller one")
+    name = str(args.get("name") or "").strip() or os.path.basename(path)
+    try:
+        folder = await _folder_id(str(args.get("folder") or ""))
+        final, renamed = await _free_name(folder, name)
+    except gauth.GoogleError as e:
+        return e.msg
+    body, ctype = _multipart({"name": final, "parents": [folder]}, data,
+                             _mime_for(path))
+    created = await gauth.call(
+        "POST", UPLOAD_API,
+        params={"uploadType": "multipart",
+                "fields": "id,name,size,webViewLink",
+                "supportsAllDrives": "true"},
+        headers={"Content-Type": ctype}, content=body)
+    file_id = str(created.get("id") or "")
+    if not file_id:
+        return ("Google did not return a file id, so I cannot confirm the "
+                "upload landed.")
+    back = await gauth.call("GET", f"{API}/{file_id}", params={
+        "fields": "id,name,size,webViewLink", "supportsAllDrives": "true"})
+    link = str(back.get("webViewLink") or created.get("webViewLink") or "")
+    if str(back.get("name") or "") != final:
+        return (f"the upload returned id {file_id} but its name does not read "
+                f"back, so I am not calling it done: {link}")
+    if str(back.get("size") or "") not in ("", str(len(data))):
+        return (f'sent "{final}" to Drive but its size reads back as '
+                f'{back.get("size")} instead of {len(data)} bytes, so I am '
+                f"not calling it there: {link}")
+    note = (f' (there was already a file called "{name}", so this one is '
+            f'"{final}" - nothing of yours was replaced)' if renamed else "")
+    kb = max(1, round(len(data) / 1024))
+    return f'put "{final}" in Drive, {kb} KB{note}: {link}'
