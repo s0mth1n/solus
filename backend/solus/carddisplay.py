@@ -86,3 +86,27 @@ def escape_bidi(text: str | None) -> str:
     return "".join(
         ch.encode("unicode_escape").decode("ascii") if ch in _PROSE_BIDI_CONTROLS else ch
         for ch in text)
+
+# A PATH IN A SENTENCE IS DISPLAY TEXT (main 12-16). These are the code points
+# that cannot appear in a path a person should read, and that can disguise one:
+#   Cc  control characters (, , ...)
+#   Cf  format characters - the bidi embeddings, overrides and isolates
+#       (U+202A-U+202E, U+2066-U+2069), the zero-width joiners and marks
+#       (U+200B-U+200F), the BOM (U+FEFF), and the rest of the class
+#   Zl  LINE SEPARATOR (U+2028)
+#   Zp  PARAGRAPH SEPARATOR (U+2029)
+# They are escaped, not removed: the sentence still says which bytes were
+# refused, and nothing can reorder the sentence around them. The sandbox keeps
+# working on the real path; this is the copy a person reads.
+_UNSAFE_IN_A_SENTENCE = ("Cc", "Cf", "Zl", "Zp")
+
+
+def escape_unsafe(text: str | None) -> str:
+    """Escape the code points listed in _UNSAFE_IN_A_SENTENCE; other text is
+    returned unchanged, so an ordinary path reads as itself."""
+    if not text:
+        return ""
+    return "".join(
+        ch.encode("unicode_escape").decode("ascii")
+        if unicodedata.category(ch) in _UNSAFE_IN_A_SENTENCE else ch
+        for ch in text)

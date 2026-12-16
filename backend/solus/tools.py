@@ -11,6 +11,8 @@ import json
 import base64
 import html
 import os
+
+from .carddisplay import escape_unsafe as _display_path
 import re
 import time
 import traceback
@@ -2402,9 +2404,9 @@ async def _shell(args, ctx, app):
             # wrote and where it really lands. One alone loses either the
             # location or what he typed.
             _ref = ("I can only work inside my own space, so I can't "
-                    f"touch that: {_real} is outside it.")
+                    f"touch that: {_display_path(_real)} is outside it.")
             if _written != _real:
-                _ref += f" You wrote {_written}."
+                _ref += f" You wrote {_display_path(_written)}."
             _ref += " Nothing was run and nothing was changed."
         ctx.refusal_verbatim = _ref
         ctx.refusal_superseded = False
@@ -2536,7 +2538,8 @@ async def _start_command(args, ctx, app):
     if bad:
         _written, _real, _why = bad[0]
         return ("I can only work inside my own space, so I can't start "
-                f"that: {_real} is outside it. Nothing was started.")
+                f"that: {_display_path(_real)} is outside it. Nothing was "
+                "started.")
     wants_net = shellrun.wants_network(cmd)
     if wants_net:
         # THE NETWORK IS A CARD, AND A JOB HAS NO CARD (main 12-16): it starts
@@ -3268,11 +3271,12 @@ def _confine_tool(ctx, path, write: bool):
         return None
     if why == "variable":
         return ("I can't check a path built from a variable, so I haven't "
-                f"touched it: {path}. Nothing was run and nothing was "
-                "changed.")
+                f"touched it: {_display_path(path)}. Nothing was run and "
+                "nothing was changed.")
     return ("I can only work inside my own space, so I can't touch that: "
-            f"{real} is outside it. You wrote {path}. Nothing was run and "
-            "nothing was changed.")
+            f"{_display_path(real)} is outside it. You wrote "
+            f"{_display_path(path)}. Nothing was run and nothing was "
+            "changed.")
 
 
 def _note(ctx, attr: str, path: str) -> None:
