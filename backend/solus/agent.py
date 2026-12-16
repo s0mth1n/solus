@@ -6591,7 +6591,9 @@ class Solus:
                 # the same finding as REG-153 on the path the front's choke
                 # point does not see (two answers and a file, nothing saying
                 # which ask the file belongs to)
-                line = self._late_reply_marked(line, origin)
+                line = self._late_reply_marked(
+                    line, origin,
+                    task_brief=(row["brief"] if row else ""))
             if line:
                 # the same two corrections the front turn gets, on a
                 # worker's own answer: the live B3 sentence shipped as
@@ -14479,35 +14481,50 @@ class Solus:
             return False
         return bool(row and row[0])
 
-    def _late_reply_marked(self, reply: str, reply_to) -> str:
-        """Mark a reply that answers a message another answer has overtaken.
+    def _late_reply_marked(self, reply: str, reply_to,
+                           task_brief: str | None = None) -> str:
+        """Mark a result that arrives after a newer message was handled.
 
-        A turn can finish long after the next message was answered (live
-        12-10, AR6: turn one answered 418.6s in, 97 seconds after turn two
-        had been acknowledged), and an unmarked late answer reads as the
-        answer to the question he is asking now. It is never dropped: a
-        redundant marked answer costs one line, an unmarked one costs him a
-        wrong belief about what it belongs to (main, 2026-12-10)."""
-        last = getattr(self, "_last_answered_mid", None)
+        Worker results carry their brief because a model-generated task title
+        may be generic ("the PDF"). The brief supplies the purpose that
+        distinguishes this result from whatever he just asked.
+        """
+        last_answered = getattr(self, "_last_answered_mid", None)
+        last_inbound = getattr(self, "_last_in_mid", None)
         try:
-            if not last or not reply_to or int(last) <= int(reply_to):
+            if not reply_to:
+                return reply
+            origin = int(reply_to)
+            overtaken = bool(last_answered and int(last_answered) > origin)
+            if task_brief:
+                overtaken = overtaken or bool(
+                    last_inbound and int(last_inbound) > origin)
+            if not overtaken:
                 return reply
         except (TypeError, ValueError):
             return reply
-        try:
-            txt = re.sub(r"\s+", " ", (self._tt()[1].get(reply_to) or "")).strip()
-        except Exception:
-            txt = ""
-        txt = txt[:70].rstrip()
         if not (reply or "").strip():
-            # a marker with no answer under it is a sentence about our
-            # plumbing where his answer belongs: it only ever prefaces
-            # something (dogfood 12-12, REG-702)
+            # A marker with no answer under it is a sentence about our
+            # plumbing where his answer belongs (REG-702).
             return reply
-        line = ("This answers your earlier message"
-                + (f' about "{txt}"' if txt else "") + ".")
-        self.trace("late_reply_marked", msg=reply_to, last=last)
+        label = _late_brief_label(task_brief) if task_brief else ""
+        if label:
+            article = "" if re.match(r"(?i)^(?:the|a|an)\b", label) else "the "
+            line = (f"This answers your earlier message about "
+                    f"{article}{label} - here it is.")
+        else:
+            try:
+                txt = re.sub(r"\s+", " ",
+                             (self._tt()[1].get(reply_to) or "")).strip()
+            except Exception:
+                txt = ""
+            txt = txt[:70].rstrip()
+            line = ("This answers your earlier message"
+                    + (f' about "{txt}"' if txt else "") + ".")
+        self.trace("late_reply_marked", msg=reply_to, last=last_answered,
+                   task_brief=bool(task_brief))
         return line + "\n\n" + reply
+
 
     def _note_answered(self, reply_to) -> None:
         """Record which message this reply answered, so a later turn can tell
@@ -29782,6 +29799,39 @@ _TIME_IMPERATIVE = re.compile(
     r"at \d{1,2}(?::\d{2})?|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|"
     r"next (?:mon|tues|wednes|thurs|fri|satur|sun)day|next week|"
     r"\d{1,2}(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))")
+
+
+def _late_brief_label(brief: str | None, limit: int = 70) -> str:
+    """A short identifier for a late result, taken from the task brief."""
+    text = re.sub(r"\s+", " ", str(brief or "")).strip(" .;:\t")
+    if not text:
+        return ""
+    # Keep the first clause only; a long brief is not repeated in the reply.
+    text = re.split(
+        r"[;\n]|(?<=[.!?])\s+|,\s*(?=(?:and\s+(?:recommend|make|include|provide)|then\b|also\b))",
+        text, maxsplit=1, flags=re.I)[0].strip(" .;,:-")
+    text = re.sub(
+        r"(?i)^(?:(?:please|could you|can you)\s+)?"
+        r"(?:make me|create me|build me|prepare me|write me)\s+(?:a|an|the)\s+",
+        "", text).strip()
+    text = re.sub(r"(?i)^(?:i need|i want)\s+(?:a|an|the)?\s*", "", text)
+    m = re.match(r"(?i)^compare\s+(.+)$", text)
+    if m:
+        subject = m.group(1).strip()
+        if subject.lower().startswith(("backup ", "flight ", "hotel ",
+                                       "restaurant ")):
+            text = subject + " comparison"
+        else:
+            text = "comparison of " + subject
+    text = re.sub(r"(?i)\bmy\b", "your", text)
+    words, used = [], 0
+    for word in text.split():
+        extra = len(word) + (1 if words else 0)
+        if used + extra > limit:
+            break
+        words.append(word)
+        used += extra
+    return " ".join(words)
 
 
 def _task_label(title: str) -> str:
