@@ -12786,17 +12786,42 @@ class Solus:
             if hist_tok is not None:
                 _TURN_HIST.reset(hist_tok)
 
+    @staticmethod
+    def _origin_key(origin):
+        """One key for an origin, whatever type it arrived as.
+
+        THE DEFERRAL WROTE ONE KEY AND THE CLOSER LOOKED UP ANOTHER (main
+        12-16, live msg 144: turn_start, a delegate, three replies, task
+        finished blocked, and no turn_end anywhere). _end_turn stored the
+        deferral under the id the inbound item carried; _close_turn_if_done
+        looked it up under the id the task row carries. An item that arrives
+        with a string id - the app's JSON, a webhook - and a tasks table with
+        INTEGER affinity for origin_msg are the same message under two types,
+        so the entry was written and could never be found: the turn stayed
+        open with no error, and the corpse sat in _open_turns.
+
+        Both sides go through here, so the key cannot depend on which door the
+        message came through."""
+        if origin is None:
+            return None
+        s = str(origin).strip()
+        try:
+            return int(s)
+        except (TypeError, ValueError):
+            return s
+
     def _end_turn(self, origin, t0: float) -> None:
         """turn_end waits for the work this message started: delegated
         tasks still running keep the turn open until their reply lands."""
+        key = self._origin_key(origin)
         try:
-            open_ids = self.store.open_tasks_of(origin)
+            open_ids = self.store.open_tasks_of(key)
         except Exception:
             open_ids = []
         if open_ids:
             if not hasattr(self, "_open_turns"):
                 self._open_turns = {}
-            self._open_turns[origin] = t0
+            self._open_turns[key] = t0
             return
         t1 = time.time()
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
@@ -12830,15 +12855,16 @@ class Solus:
             pass
 
     def _close_turn_if_done(self, origin) -> None:
-        t0 = getattr(self, "_open_turns", {}).get(origin)
+        key = self._origin_key(origin)
+        t0 = getattr(self, "_open_turns", {}).get(key)
         if t0 is None:
             return
         try:
-            if self.store.open_tasks_of(origin):
+            if self.store.open_tasks_of(key):
                 return
         except Exception:
             pass
-        self._open_turns.pop(origin, None)
+        self._open_turns.pop(key, None)
         t1 = time.time()
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
