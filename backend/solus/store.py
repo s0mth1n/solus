@@ -2199,6 +2199,17 @@ class Store:
                                     for r in current], cur_title)
                 archived_current = {"id": cur_key, "title": cur_title,
                                     "message_count": len(current)}
+            # THE INDEX MOVES WITH THE ROWS (live 12-16): vault_fts is the
+            # lookup for messages, and this path deletes the live chat and
+            # writes the archived rows in its place. Left alone, the ids it
+            # displaced kept their index rows, so a search went on answering
+            # with a message that was no longer in the chat. Same
+            # transaction, raw SQL, because vault_fts_add/del commit and
+            # would end the atomic move this function is built around.
+            for _c in current:
+                self.db.execute(
+                    "DELETE FROM vault_fts WHERE source='message' AND ref=?",
+                    (str(_c[0]),))
             self.db.execute("DELETE FROM messages WHERE session=?", (live,))
             restored_ids = []
             for r in rows:
@@ -2206,13 +2217,19 @@ class Store:
                     cur = self.db.execute(
                         "INSERT INTO messages(session, role, content, ts) "
                         "VALUES (?,?,?,?)", (live, r[0], r[1], r[2]))
-                    restored_ids.append(int(cur.lastrowid))
+                    _mid = int(cur.lastrowid)
                 else:
                     self.db.execute(
                         "INSERT INTO messages(id, session, role, content, ts) "
                         "VALUES (?,?,?,?,?)",
                         (r[3], live, r[0], r[1], r[2]))
-                    restored_ids.append(int(r[3]))
+                    _mid = int(r[3])
+                restored_ids.append(_mid)
+                _idx = " ".join(str(r[1] or "").split())[:2000]
+                if _idx:
+                    self.db.execute(
+                        "INSERT INTO vault_fts(source, ref, text) "
+                        "VALUES ('message',?,?)", (str(_mid), _idx))
             self.db.execute("DELETE FROM history_archive WHERE session=?",
                             (key,))
             self.db.execute("DELETE FROM sessions WHERE id=?", (key,))
