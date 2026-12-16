@@ -97,12 +97,23 @@ soak_check() {
   # shell's own, not timeout(1): a deadline that only works when coreutils
   # happens to be on PATH is not a deadline.
   _ht="${SOLUS_SOAK_HEALTH_TIMEOUT:-60}"
+  # AND THE WHOLE GROUP, NOT JUST THE PROCESS (main 12-16): killing the
+  # health call leaves whatever it spawned running, which on a wedged box is
+  # the thing that matters. The read runs in its own process group (job
+  # control in this subshell, no external tool needed) and the deadline kills
+  # the group.
   _rc=0
+  set -m
   ( cd "$PREFIX/backend" && exec "$PREFIX/venv/bin/python" -m solus \
       --health "$ETC/config.yaml" ) &
   _hp=$!
-  ( sleep "$_ht" 2>/dev/null; kill -9 "$_hp" 2>/dev/null ) & _killer=$!
+  set +m
+  ( sleep "$_ht" 2>/dev/null
+    kill -9 -- "-$_hp" 2>/dev/null || kill -9 "$_hp" 2>/dev/null ) &
+  _killer=$!
   wait "$_hp" 2>/dev/null || _rc=$?
+  # and once more when it did answer, so nothing it left behind survives
+  kill -9 -- "-$_hp" 2>/dev/null || true
   kill "$_killer" 2>/dev/null || true
   if [ "$_rc" != "0" ]; then
     printf '\ninstall: it answered at boot and not %ss later (health deadline %ss), so it has wedged.\n' \

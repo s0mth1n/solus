@@ -11,6 +11,7 @@ box.
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 INSTALL = Path(__file__).resolve().parents[2] / "deploy" / "install.sh"
@@ -40,14 +41,17 @@ def _box(tmp_path, answers_then_hangs: bool):
     counter.write_text("1" if answers_then_hangs else "0")
     # a stand-in for the venv's python: answers the first call, then hangs
     py = prefix / "venv" / "bin" / "python"
+    child_pid = tmp_path / "child.pid"
     if answers_then_hangs:
         py.write_text(
             "#!/bin/sh\n"
             f"n=$(cat {counter})\n"
             f"echo $((n + 1)) > {counter}\n"
             "[ \"$n\" -lt 1 ] && exit 0\n"
-            # exec, so the process the soak kills is the one that hangs and
-            # nothing is left holding the test's pipe open
+            # a child that would outlive a plain kill of this process, which
+            # is what a wedged service leaves behind
+            f"sleep 300 >/dev/null 2>&1 & echo $! > {child_pid}\n"
+            # exec, so the process the soak kills is the one that hangs
             "exec sleep 300\n")
     else:
         py.write_text("#!/bin/sh\nexit 0\n")
@@ -77,6 +81,38 @@ def test_a_service_that_answers_once_and_stops_is_caught(tmp_path):
     p = _run(tmp_path, answers_then_hangs=True)
     assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)
     assert "has wedged" in p.stdout, p.stdout
+
+
+def test_the_kill_takes_the_child_too(tmp_path):
+    """A kill that ends the install and leaves the wedged thing running is
+    half a bound. The stand-in spawns a child that would outlive a plain kill;
+    afterwards that child must be GONE, not merely signalled."""
+    p = _run(tmp_path, answers_then_hangs=True)
+    assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)
+    pid_file = tmp_path / "child.pid"
+    assert pid_file.exists(), "the stand-in never spawned its child"
+    pid = int(pid_file.read_text().strip())
+    def _running(p):
+        """Alive and not a zombie: a defunct process is not running, and in a
+        container without a reaper it can sit there for a while."""
+        try:
+            with open(f"/proc/{p}/stat") as f:
+                return f.read().split(") ", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+
+    gone = False
+    for _ in range(40):
+        if not _running(pid):
+            gone = True
+            break
+        time.sleep(0.1)
+    if not gone:
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+    assert gone, f"the child {pid} survived the soak's kill"
 
 
 def test_a_service_that_keeps_answering_passes(tmp_path):
