@@ -373,6 +373,10 @@ class WhatsApp:
         (the same keys the Telegram poller sets)."""
         kind = str(msg.get("type") or "")
         wamid = str(msg.get("id") or "")
+        # the wamid is the identity, and a redelivery is assumed to carry the
+        # same content under it: a seen id is dropped whatever its body says
+        # (12-16). Meta only ever redelivers the identical body, so this
+        # assumes what it actually sends rather than a case that cannot occur.
         fresh = bool(wamid) and wamid not in self._seen
         item = {"text": "", "message_id": self.message_id_for(wamid),
                 "source": "whatsapp", "wa_id": number,
