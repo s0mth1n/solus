@@ -117,3 +117,74 @@ def test_a_claim_about_a_reminder_that_exists_is_not_a_failure(tmp_path):
         assert not any(FAILED_LINE in t for t in said), said
     finally:
         srv.stop()
+
+
+def _trace_events(app, event):
+    """Every trace line with this event name, read from the log the app
+    writes (the trace is the only record of a guard stepping back)."""
+    import json
+    try:
+        lines = open(app._log_path, encoding="utf-8").read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("event") == event:
+            out.append(row)
+    return out
+
+
+def test_the_backstop_corrects_the_reply_and_no_failure_line_follows(tmp_path):
+    """THE BOX TRACE, 20:38:53 (main 12-17).
+
+    The model's own reply was "Reminder set for Thu 17 Dec, 8:15 PM: check the
+    box" - the wrong day. reminder_backstop then computed "tomorrow 8:15pm"
+    and the row landed on the 18th, but the claim guard had already read the
+    model's original sentence against a store that did not yet hold it, found
+    nothing, and rewrote a true reply into "That reminder change did not go
+    through". The backstop owns the correction; the guard must not judge the
+    sentence the backstop is about to replace."""
+    app, srv = _app(tmp_path, ["Reminder set for Thu 17 Dec, 8:15 PM: "
+                                      "check the box"])
+    try:
+        said = _say(app, "remind me at 8:15 PM tomorrow to check the box")
+        rows = [dict(r) for r in app.store.db.execute(
+            "SELECT due FROM reminders").fetchall()] + [
+            dict(r) for r in app.store.db.execute(
+                "SELECT next_due AS due FROM schedules").fetchall()]
+        assert rows, said
+        when = datetime.fromtimestamp(rows[0]["due"],
+                                      ZoneInfo(app.cfg.timezone))
+        assert (when.day, when.hour) == (18, 20), (when, said)
+        assert not any(FAILED_LINE in t for t in said), said
+    finally:
+        srv.stop()
+
+
+def test_the_deferral_does_not_outlive_its_turn(tmp_path):
+    """A DEFERRAL THAT NEVER RESOLVES IS A GUARD THAT STOPPED GUARDING (main
+    12-17).
+
+    Turn one really defers: his message asks for a reminder and the model's
+    reply names one, so the guard steps back for the backstop. Turn two does
+    not ask for a reminder, so nothing owns a correction there and the guard
+    must judge the claim itself. If the deferral state survived the turn
+    boundary the second turn would step back too and a false claim would go
+    out unguarded; the trace says which happened."""
+    app, srv = _app(tmp_path, ["Reminder set for tomorrow at 9am.",
+                               "Changed your reminder to 11pm."])
+    try:
+        _say(app, "remind me to stretch tomorrow", mid=1)
+        assert len(_trace_events(app, "reminder_claim_deferred_to_backstop")) \
+            == 1, _trace_events(app, "reminder_claim_deferred_to_backstop")
+        said = _say(app, "tell me the plan for tonight", mid=2)
+        assert any(FAILED_LINE in t for t in said), said
+        assert len(_trace_events(app, "reminder_claim_deferred_to_backstop")) \
+            == 1, "the deferral outlived its turn"
+        assert len(_trace_events(app, "reminder_claim_unbacked")) >= 1
+    finally:
+        srv.stop()

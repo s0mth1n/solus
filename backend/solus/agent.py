@@ -18773,6 +18773,7 @@ class Solus:
             self._front_wrote_file = False
             self._dup_silence = False
             self._reminder_acked = False
+            self._reminder_defer_used = False
             self._seen_this_turn = False
             keep_typing = asyncio.create_task(self._typing_loop())
             inner = asyncio.create_task(
@@ -21595,6 +21596,28 @@ class Solus:
             return reply            # no watermark: nothing to compare
         wm = getattr(self, "_turn_reminder_wm", 0)
         wms = getattr(self, "_turn_sched_wm", 0)
+        # THE BACKSTOP OWNS THIS TURN'S REMINDER (box trace 12-17,
+        # 20:38:53). It runs after these guards and computes the real time
+        # from his own words, so a reply written before it exists is stale by
+        # the time it is judged here: the guard compared the model's "Thu 17
+        # Dec, 8:15 PM" against a store the backstop had not written yet,
+        # found nothing, and turned a true reply into "That reminder change
+        # did not go through". Defer instead of judging a sentence that is
+        # about to be corrected.
+        #
+        # THE DEFERRAL IS ONE SHOT, PER TURN: the flag is cleared where the
+        # turn clears _reminder_acked, and set here on the way past, so the
+        # guard steps back at most once per turn. What actually bounds it to
+        # the turn is the two inputs it reads - this turn's text and this
+        # turn's ack flag - and that is what the test mutates.
+        _turn = _TURN_TEXT.get() or ""
+        if (not getattr(self, "_reminder_acked", False) and _turn
+                and _TIME_ASK.search(_turn)
+                and not getattr(self, "_reminder_defer_used", False)):
+            self._reminder_defer_used = True
+            self.trace("reminder_claim_deferred_to_backstop",
+                       claim=reply[:60])
+            return reply
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
         # The clause boundary is where a new subject starts, not a list of
         # joiners. A joiner list is always one punctuation mark short - the
