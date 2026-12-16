@@ -186,3 +186,33 @@ def test_a_real_voice_note_in_answers_with_a_voice_note_out(tmp_path,
     assert voices[0][1] == "ogg"
     assert spoken and "Suresh" in spoken[0]
     srv.stop()
+
+
+def test_a_devanagari_transcript_reaches_the_turn_as_latin(tmp_path,
+                                                           monkeypatch):
+    """The one that would catch a wiring mistake: a real voice note, the
+    transcript in Devanagari (what an Indian accent produces), driven through
+    the real voice handler, and the turn that runs is on Latin while the line
+    he sees keeps what was said."""
+    from solus import translit
+    deva = ("कल दोपहर तीन बजे प्रिया को पूने के ओफिस में मिलना है, "
+            "इनवॉइस ले आना.")
+    app, srv, seen, fixture, stub = _app(tmp_path, "ok.", monkeypatch)
+    app.tg.file_bytes = fixture("en-flight")
+    stub({"text": deva})
+    turns = []
+
+    async def capture(text, reply_to=None):
+        turns.append(text)
+        return None
+    app._front_turn = capture
+    _go(app, {"voice_file_id": "v1", "message_id": 71, "text": "",
+              "voice_mime": "audio/ogg", "voice_duration": 6})
+    assert turns, "the voice handler never reached a turn"
+    turn = turns[0]
+    assert not translit.has_devanagari(turn), turn      # Latin for the parsers
+    assert "priy" in turn.lower() and "baje" in turn.lower()
+    assert "kal" in turn.split() and "dopahar" in turn.split()
+    said = _said(app)
+    assert any(deva.strip()[:10] in t for t in said), said   # he sees what was said
+    srv.stop()
