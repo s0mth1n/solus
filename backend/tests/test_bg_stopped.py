@@ -40,3 +40,30 @@ def test_a_job_that_really_finished_still_says_finished(tmp_path):
     assert st["status"] == "finished", st
     assert "Finished." in bgjob.render(st)
     assert "Stopped." not in bgjob.render(st)
+
+
+def test_a_stopped_job_stays_stopped_even_if_it_leaves_an_exit_code(
+        tmp_path):
+    """The sentence comes from the guard, not from an absent exit code.
+
+    Today the stop path writes no exit code, so "Stopped." wins by default
+    and nothing proves the precedence in status()/render() holds. A killed
+    child that reports 143 is the obvious future change, and it would put a
+    signal's sentence next to a job the owner stopped. Writing the exit file
+    here is that change, without the change.
+    """
+    d = str(tmp_path)
+    rec = bgjob.start("sleep 30", data_dir=d, cwd=d)
+    jid = rec["id"]
+    _wait_status(jid, d, "running")
+    bgjob.stop(jid, data_dir=d)
+    with open(rec["exit_file"], "w", encoding="utf-8") as f:
+        f.write("143")           # the shell's status for SIGTERM
+
+    st = bgjob.status(jid, data_dir=d)
+    assert st["exit_code"] == 143, st
+    assert st["status"] == "stopped", st
+    note = bgjob.render(st)
+    assert "Stopped." in note, note
+    assert "Finished." not in note, note
+    assert "SIGTERM" not in note, note
