@@ -115,6 +115,8 @@ def test_a_secret_request_with_no_public_link_is_answered_plainly(tmp_path):
                          {"name": "SHOP_PW", "hosts": ["shop.example"],
                           "why": "to sign in"})]},
         # the model then claims the thing it meant to do
+        {"content": "I've asked for that in a link."},
+        # the light-turn backstop re-runs the claim (see _claim_reply)
         {"content": "I've asked for that in a link."}], "worker": []}
     app, srv = make_app(tmp_path, script)
     consent.configure(app.cfg.data_dir, "", 900)     # no public link
@@ -145,6 +147,8 @@ def test_a_secret_request_with_a_public_link_creates_the_gate(tmp_path):
         {"tool_calls": [("request_secret",
                          {"name": "SHOP_PW", "hosts": ["shop.example"],
                           "why": "to sign in"})]},
+        {"content": "Sent you a one-time link to save SHOP_PW."},
+        # the light-turn backstop re-runs the claim (see _claim_reply)
         {"content": "Sent you a one-time link to save SHOP_PW."}],
         "worker": []}
     app, srv = make_app(tmp_path, script)
@@ -169,7 +173,14 @@ def test_a_secret_request_with_a_public_link_creates_the_gate(tmp_path):
 # ---- 2. a claim with no record behind it is replaced -------------------
 
 def _claim_reply(tmp_path, claim, mid=31):
-    return _last(_turn(tmp_path, {"front": [{"content": claim}],
+    # TWO STEPS, NOT ONE (12-17): the front answers as a light turn, the
+    # light-turn backstop (agent.py:23342) re-runs a light answer that claims
+    # an action, and a lane with one step hands the re-run the mock's default
+    # "?" - a void reply, dropped, and the turn ends on the last-resort line
+    # instead of the guard's correction. The claim has to be there for both
+    # calls, which is the shape a real model produces.
+    return _last(_turn(tmp_path, {"front": [{"content": claim},
+                                            {"content": claim}],
                                   "worker": []}, mid=mid))
 
 

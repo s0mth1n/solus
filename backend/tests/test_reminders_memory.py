@@ -425,7 +425,11 @@ def test_a_made_up_reminder_move_never_reaches_the_owner(tmp_path):
     """dogfood 12-09 on fcf8756: both BC-04 live cases replied "moved to
     11am" with the DB untouched and no tool call. An unbacked claim is
     replaced with the truth."""
+    # two steps: the light-turn backstop (agent.py:23342) re-runs a light
+    # answer that claims an action, so the claim has to be there for both
+    # calls - one step leaves the re-run the mock's default "?"
     app, srv = make_app(tmp_path, {"front": [
+        {"content": "The 9am reminder moved to 11am."},
         {"content": "The 9am reminder moved to 11am."}]})
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
@@ -440,7 +444,8 @@ def test_a_made_up_reminder_move_never_reaches_the_owner(tmp_path):
     srv.stop()
     out = _said(app)
     assert "moved to 11am" not in out
-    assert "did not go through" in out
+    # the store, not the correction sentence: that sentence moves (gate 2)
+    assert [r["due"] for r in app.store.reminders_upcoming(10)] == [nine]
     assert [r["due"] for r in app.store.reminders_upcoming(10)] == [nine]
 
 

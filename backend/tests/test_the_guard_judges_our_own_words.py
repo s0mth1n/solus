@@ -247,3 +247,95 @@ def test_strip_injected_is_reached_without_the_reply_path(tmp_path):
         assert "5%" in out, out
     finally:
         srv.stop()
+
+
+# ---- the gate's four follow-ups (main 12-17) ----
+
+def test_a_claim_split_across_two_sentences_is_caught(tmp_path):
+    """The shape a real model most plausibly produces: the first sentence says
+    where the reminder sits, the second says what was done to it, and neither
+    alone carries both. Both halves are the assertion, so both go: correcting
+    only the action would leave "Your reminder is now at 8:15 PM." standing
+    beside a line saying nothing changed."""
+    app, srv = _app(tmp_path)
+    try:
+        reply = "Your reminder is now at 8:15 PM. I moved it this morning."
+        out = app._back_reminder_claim(reply)
+        assert CLAIM not in out, out
+        assert "Your reminder is now at 8:15 PM." not in out, (
+            "the state sentence survived the correction: " + out)
+        assert "I moved it this morning" not in out, out
+        assert CLAIM not in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_inside_quotes_in_our_own_prose_is_corrected(tmp_path):
+    """A quotation mark in our own prose is our prose (gate 12-17). Leaving the
+    copy alone was worse than the mangling it replaced: a false claim on his
+    screen. The words around the claim still have to survive."""
+    app, srv = _app(tmp_path)
+    try:
+        q = '"' + CLAIM + '"'
+        reply = CLAIM + " You said " + q + " and then " + q + " again."
+        out = app._back_reminder_claim(reply)
+        assert "moved your reminder" not in out, out
+        assert CLAIM not in out, out
+        assert "and then" in out and out.rstrip().endswith("again."), out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_that_is_only_quoted_is_still_corrected(tmp_path):
+    """The bare-quote case: the line is ours - the mask says so - and the claim
+    inside the quotes is ours too."""
+    app, srv = _app(tmp_path)
+    try:
+        out = app._back_reminder_claim('"' + CLAIM + '"')
+        assert "moved your reminder" not in out, out
+        assert CLAIM not in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_material_block_keeps_its_copy_of_the_words(tmp_path):
+    """The other half of the same distinction: the mask still protects what he
+    gave us. Our own sentence is corrected and the quoted block beside it is
+    untouched."""
+    app, srv = _app(tmp_path)
+    try:
+        quoted = "> " + CLAIM
+        out = app._back_reminder_claim(CLAIM + "\n\n" + quoted)
+        assert out != CLAIM + "\n\n" + quoted, "our own claim survived"
+        assert quoted in out, "his quoted block was edited: " + out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_in_brackets_keeps_its_bracket(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        for reply in ("The reminder stands as it was (" + CLAIM + ")",
+                      "Noted (" + CLAIM + ")"):
+            out = app._back_reminder_claim(reply)
+            assert CLAIM not in out, out
+            assert out.rstrip().endswith(")"), (
+                "the closing bracket went: " + out)
+    finally:
+        srv.stop()
+
+
+def test_a_semicolon_ends_the_claim_and_the_tail_survives(tmp_path):
+    """The tail is the rest of the same sentence, so the correction loses its
+    own full stop: "unchanged.; the 8:15 PM one is gone" is a machine's
+    punctuation (gate 12-17)."""
+    app, srv = _app(tmp_path)
+    try:
+        out = app._back_reminder_claim(CLAIM + "; the 8:15 PM one is gone.")
+        assert CLAIM not in out, out
+        assert ".;" not in out, out
+        # the tail is joined to the correction with one semicolon, whatever
+        # the correction says (gate 2: do not pin its words)
+        assert "; the 8:15 PM one is gone." in out, out
+    finally:
+        srv.stop()
