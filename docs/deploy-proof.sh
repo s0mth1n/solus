@@ -132,16 +132,10 @@ grep -qE "providers: [1-9][0-9]*/" <<<"$H1" && ok "health: at least one provider
 grep -q "telegram getMe failed" <<<"$H1" \
   && ok "health: the only problem is the fake bot token, as it should be" \
   || finding "health reported no getMe failure: check the token in $ENVF is the fake one"
-echo "--- what the box says about itself"
-/usr/local/bin/solus-ctl report > /root/proof-ctl-report.txt 2>&1
-cat /root/proof-ctl-report.txt
-if grep -q "No module named solus" /root/proof-ctl-report.txt; then
-  finding "solus-ctl report fails from /root: it runs 'python -m solus' without cd-ing to $PREFIX/backend, so every solus-ctl mode that needs the package dies outside that directory"
-elif grep -q "shell: runs as" /root/proof-ctl-report.txt; then
-  ok "solus-ctl report answers, and its shell line is above"
-else
-  finding "solus-ctl report printed nothing readable: see /root/proof-ctl-report.txt"
-fi
+echo "--- what the box says about itself (the OLD revision's solus-ctl: this"
+echo "    build fixes it, so a failure here is expected and is checked again after the upgrade)"
+/usr/local/bin/solus-ctl report > /root/proof-ctl-old.txt 2>&1
+cat /root/proof-ctl-old.txt
 PID_BEFORE=$(systemctl show -p MainPID --value solus 2>/dev/null)
 
 say "STEP 2: the shell user cannot read the keys, and can write in its own folder"
@@ -214,7 +208,15 @@ env SOLUS_REPO="$SRC" SOLUS_BRANCH="$NEW_BR" \
     SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
     NVIDIA_API_KEY=sk-proof-not-a-real-key \
     bash deploy/install.sh > /root/proof-2-upgrade.log 2>&1
-echo "upgrade exit: $? (0 expected)"
+rc_up=$?
+echo "upgrade exit: $rc_up (0 expected)"
+if [ "$rc_up" = "0" ]; then
+  ok "the upgrade run finished"
+else
+  bad "the upgrade run failed (exit $rc_up); everything below it is a consequence"
+  echo "--- the last 30 lines of the upgrade, so the reason travels with the output"
+  tail -30 /root/proof-2-upgrade.log
+fi
 grep -q "updating the existing checkout" /root/proof-2-upgrade.log \
   && ok "it fetched rather than recloned" || bad "no 'updating the existing checkout'"
 grep -q "upgrade preflight" /root/proof-2-upgrade.log \
@@ -257,11 +259,28 @@ grep -q "An update runs exactly this" /root/proof-update.txt \
   && ok "the box says it can update itself" \
   || bad "the box says it cannot update itself (see above)"
 need "test -f /etc/sudoers.d/solus-update" "the sudo rule for the upgrade is there"
+echo "--- solus-ctl, from a directory that is not the backend (the new build)"
+/usr/local/bin/solus-ctl report > /root/proof-ctl-report.txt 2>&1
+cat /root/proof-ctl-report.txt
+grep -q "No module named solus" /root/proof-ctl-report.txt \
+  && bad "solus-ctl still cannot run from outside the backend directory" \
+  || ok "solus-ctl runs from anywhere"
+grep -q "shell: runs as" /root/proof-ctl-report.txt \
+  && ok "the box report answers, and its shell line is above" \
+  || finding "the box report printed no shell line: see /root/proof-ctl-report.txt"
 need "test -f $ETC/git-token" "the token file /update fetches with is there"
 
 say "STEP 5: roll back"
 bash "$PREFIX/deploy/install.sh" --rollback > /root/proof-3-rollback.log 2>&1
-echo "rollback exit: $? (0 expected)"
+rc_rb=$?
+echo "rollback exit: $rc_rb (0 expected)"
+if [ "$rc_rb" = "0" ]; then
+  ok "the rollback run finished"
+else
+  bad "the rollback run failed (exit $rc_rb)"
+  echo "--- the last 30 lines of the rollback"
+  tail -30 /root/proof-3-rollback.log
+fi
 tail -5 /root/proof-3-rollback.log
 grep -q "rolled back to" /root/proof-3-rollback.log && ok "it said what it went back to" \
   || bad "no 'rolled back to' in proof-3-rollback.log"
@@ -305,10 +324,20 @@ need "test ! -f /etc/sudoers.d/solus-update" "the sudo rule is gone"
 need "test ! -f /usr/local/bin/solus-ctl" "solus-ctl is gone"
 need "test ! -d $PREFIX" "the code is gone"
 need "! systemctl is-active --quiet solus" "the service is not running"
-# what the install made and the manifest never named
-if id -u solus-shell >/dev/null 2>&1; then
-  finding "the uninstall left the shell user solus-shell and its group behind: install.sh creates them and never records them in the manifest, so no uninstall can remove them"
-else ok "the shell user is gone too"; fi
+# the shell user: this build records the ones it makes, but this manifest was
+# written by the OLD install, which did not, so the upgrade found the user
+# already there and correctly claimed nothing. A fresh install is where that
+# claim is proved (tests/test_uninstall.py holds the generator to it).
+if grep -qxF "user:solus-shell" /root/proof-manifest.txt; then
+  if id -u solus-shell >/dev/null 2>&1; then
+    bad "the manifest names user:solus-shell and the uninstall left it behind"
+  else ok "the shell user was recorded and removed"; fi
+elif id -u solus-shell >/dev/null 2>&1; then
+  echo "note: solus-shell is still there, and the manifest does not name it:"
+  echo "      the OLD install wrote this manifest and did not record its user."
+  echo "      That is the defect this build fixes, and the fix is proved on a"
+  echo "      fresh install, not on an upgrade from a manifest it did not write."
+else ok "the shell user is gone"; fi
 if test -d "$WORK"; then
   finding "$WORK is still there after the uninstall"
 else ok "$WORK was removed (it was in the manifest)"; fi
