@@ -9975,6 +9975,28 @@ class Solus:
             return pruned
         except Exception:
             return msgs
+    OPEN_TURN_LINE = "OPEN TURN: "
+
+    def _name_open_turn(self, text: str, session: str = CHAT_SESSION) -> str:
+        """The ask a turn is running on, verbatim and named as such.
+
+        The fold stops before that ask (see _roll_summary), and this says
+        which ask it is: a summary of a conversation that is still being
+        worked on must never read as a summary of a finished one, and the
+        line is the part he can find in it. One line per open turn, replaced
+        on every roll rather than stacked."""
+        keep = [ln for ln in str(text or "").splitlines()
+                if not ln.startswith(self.OPEN_TURN_LINE)]
+        try:
+            asks = [str(r["text"] or "").strip() for r in self.store.turns_open()
+                    if r["chat"] == session and str(r["text"] or "").strip()]
+        except Exception:      # noqa: BLE001 - a summary never fails on this
+            asks = []
+        if not asks:
+            return "\n".join(keep)
+        lines = [f'{self.OPEN_TURN_LINE}he asked "{_clip(a, 200)}" and it is '
+                 "still running." for a in asks[-2:]]
+        return "\n".join(keep + lines)
 
     async def _roll_summary(self, session: str = CHAT_SESSION,
                             chunk: int | None = None) -> bool:
@@ -9998,6 +10020,23 @@ class Solus:
             old = rows[:-keep]
             if chunk:
                 old = old[:chunk]
+            # AN OPEN TURN IS NOT FOLDED AWAY. His ask is in the turns row
+            # either way, but the fold is what the model reads afterwards:
+            # measured on the branch, a chat with an open turn rolled past
+            # the ask, the summary did not mention it, and the history the
+            # model saw no longer contained it - durable in the store and
+            # gone from what he sees. So the fold stops before the message
+            # that opened the turn, and the ask stays verbatim until the
+            # turn closes.
+            holds = [int(r["since_msg"] or 0) for r in self.store.turns_open()
+                     if r["chat"] == session]
+            if holds:
+                # strictly before: since_msg is the last id the chat held
+                # when the turn opened, so the ask's own row is at or after
+                # it and never folds
+                old = [r for r in old if int(r["id"]) < min(holds)]
+                if not old:
+                    return False
             prev = str(summ_.get("text") or "")
             lines = []
             for r in old:
@@ -10021,6 +10060,7 @@ class Solus:
             else:
                 new = summ.enforce_verbatim(new, [prev, body])
             new = scrub_ids(redact(new))[:self.cfg.summary_cap]
+            new = self._name_open_turn(new, session)
             self.store.chat_summary_set(new, old[-1]["id"], session)
             self.trace("chat_summary_rolled", folded=len(old),
                        chars=len(new))
