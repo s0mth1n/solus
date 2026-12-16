@@ -114,3 +114,36 @@ def test_both_texts_pass_through_the_stores_redaction(tmp_path, monkeypatch):
     assert "SECRET-" in detail, detail
     assert "18 Dec 2026" not in detail, detail
     assert len(seen) >= 2, seen
+
+
+def test_the_third_door_says_why_too(tmp_path):
+    """The swap door retires a row too, and it wrote nothing (gate, 12-16):
+    audit [] after a correction that changed the live row."""
+    app, srv = _app(tmp_path)
+    _send(app, ["the shoot is on friday",
+                "i meant sunday not friday for the shoot"])
+    srv.stop()
+    rows = _audit(app)
+    assert [a for _i, a, _d in rows] == ["day_fact_replaced_swap"], rows
+    assert "old=1" in rows[0][2] and "new=2" in rows[0][2], rows[0][2]
+
+
+def test_every_door_names_its_rule_in_the_same_vocabulary(tmp_path):
+    """Three doors, one shape: day_fact_replaced_* for the day path, so a
+    reader can sort on the action and tell which rule decided."""
+    seen = set()
+    for texts in (["the shoot is on friday", "actually the shoot is on saturday"],
+                  ["my flight is to Goa on friday",
+                   "no, my flight is to Delhi on friday"],
+                  ["the shoot is on friday",
+                   "move the tablecraft shoot to monday"],
+                  ["the shoot is on friday",
+                   "i meant sunday not friday for the shoot"]):
+        sub = tmp_path / ("door%d" % len(seen))
+        sub.mkdir()
+        app, srv = _app(sub)
+        _send(app, texts)
+        srv.stop()
+        seen |= {a for _i, a, _d in _audit(app)}
+    assert seen == {"day_fact_replaced_same", "day_fact_replaced_value_slot",
+                    "day_fact_replaced_subset", "day_fact_replaced_swap"}, seen

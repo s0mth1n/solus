@@ -9247,10 +9247,12 @@ class Solus:
                 if fixed == r["text"]:
                     continue
                 fixed = self._swap_date(fixed, days[0], q)
-                _cands.append((len(_shared), r["id"], r["kind"], fixed))
+                _cands.append((len(_shared), r["id"], r["kind"], fixed,
+                               r["text"]))
             if not _cands:
                 return False
             _best = max(_cands, key=lambda c: (c[0], c[1]))
+            _old_best = _best[4]
             self.trace("correction_pick", row=_best[1], score=_best[0],
                        of=len(_cands))
             new_id = self.store.remember(
@@ -9259,6 +9261,9 @@ class Solus:
             if not new_id:
                 return False
             retired = bool(self.store.supersede(_best[1], new_id))
+            if retired:
+                _day_audit(self.store, "day_fact_replaced_swap", _best[1],
+                           new_id, _old_best, _best[3])
             self.trace("correction_swap", old=_best[1], new=new_id,
                        text=_best[3][:60], retired=retired)
             if not retired:
@@ -9303,6 +9308,9 @@ class Solus:
             if not new_id:
                 continue
             retired = bool(self.store.supersede(r["id"], new_id))
+            if retired:
+                _day_audit(self.store, "day_fact_replaced_swap", r["id"],
+                           new_id, r["text"], fixed)
             self.trace("correction_swap", old=r["id"], new=new_id,
                        text=fixed[:60], retired=retired)
             if not retired:
@@ -9331,7 +9339,9 @@ class Solus:
                             and any(re.search(r"(?i)\b" + d + r"\b",
                                               r2["text"])
                                     for d in _WD_NUM if d != new_day):
-                        self.store.supersede(r2["id"], new_id)
+                        if self.store.supersede(r2["id"], new_id):
+                            _day_audit(self.store, "day_fact_replaced_swap",
+                                       r2["id"], new_id, r2["text"], text)
                         self.trace("correction_supersede_old", old=r2["id"])
             self._corr_line = (f"Noted - {text}. I had nothing stored for "
                                "it before, so this is the first note.")
@@ -13018,15 +13028,13 @@ class Solus:
                     # date_conflict_asks - and the texts are scrubbed through
                     # the same redaction memory text gets, because an audit
                     # row is a new place a card number could otherwise live.
-                    _rule = ("day_fact_replaced_same" if same else
-                             "day_fact_replaced_subset" if short else
-                             "day_fact_replaced_value_slot")
-                    self.store.audit_add(
-                        "model", _rule,
-                        "old=%d new=%d old_text=%r new_text=%r"
-                        % (int(r["id"]), int(new_id),
-                           self.store.redact_text(str(body))[:120],
-                           self.store.redact_text(str(line))[:120]))
+                    if same:
+                        _rule = "day_fact_replaced_same"
+                    elif short:
+                        _rule = "day_fact_replaced_subset"
+                    else:
+                        _rule = "day_fact_replaced_value_slot"
+                    _day_audit(self.store, _rule, r["id"], new_id, body, line)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         if cue and not self._day_note:
             # WHICH OF THE TWO IT USED (12-16): a cue with nothing behind it
@@ -30365,6 +30373,25 @@ def _same_value_slot(new_subject: str, old_body: str) -> bool:
                  if re.search(r"(?i)\b%s\b" % p,
                               _subject_part_of_row(old_body))]
     return bool(new_preps) and new_preps == old_preps
+
+
+def _day_audit(store, rule: str, old_id: int, new_id: int,
+               old_text: str, new_text: str) -> None:
+    """One audit row per retirement of a fact, named by the rule that decided.
+
+    The action IS the rule's name - day_fact_replaced_same, _subset,
+    _value_slot, _swap - so a reader can sort on it and a free-text reason
+    cannot drift. The texts go through the store's own redaction, because an
+    audit row is a new place a card number could otherwise live.
+    """
+    try:
+        store.audit_add("model", rule,
+                        "old=%d new=%d old_text=%r new_text=%r"
+                        % (int(old_id), int(new_id),
+                           store.redact_text(str(old_text))[:120],
+                           store.redact_text(str(new_text))[:120]))
+    except Exception:                      # noqa: BLE001 - never break a turn
+        pass
 
 
 def _split_two_facts(fact: str) -> list:
