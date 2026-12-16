@@ -1085,6 +1085,11 @@ def test_turn_events_carry_ms_timestamps_and_turn_ms():
         _emit_app=lambda t, **kw: sent.append((t, kw)),
         _front_tasks=set(), _stopped_tasks=set(), _handle_inner=inner,
         _hist_of=lambda m: None, _end_turn=lambda o, t0: Solus._end_turn(fake, o, t0),
+        # the real key function, not a stub: _end_turn calls it before
+        # it can emit anything, so a fake without it failed on an
+        # AttributeError instead of on the events it is about
+        _origin_key=Solus._origin_key,
+        trace=lambda *a, **kw: None,
         store=SimpleNamespace(open_tasks_of=lambda o: []))
 
     async def go():
@@ -1115,6 +1120,10 @@ def test_events_of_one_owner_message_carry_its_msg_id(tmp_path):
         fake._hist_of = lambda m: A.Solus._hist_of(fake, m)
         fake.store = api.store
         fake._end_turn = lambda o, t0: A.Solus._end_turn(fake, o, t0)
+        # _end_turn's first call is the origin key; a fake without it
+        # failed on AttributeError, not on the msg_id it is about
+        fake._origin_key = A.Solus._origin_key
+        fake.trace = lambda *a, **kw: None
 
         async def inner(item):
             fake._emit_app("tool_call", name="shell", ok=True)
