@@ -121,3 +121,86 @@ def test_something_that_is_not_an_image_says_so_and_writes_nothing(tmp_path):
     assert out.startswith("error:"), out
     assert "readable image" in out, out
     assert os.listdir(tmp_path) == [], os.listdir(tmp_path)
+
+
+# --- where it lands ---------------------------------------------------------
+#
+# The tests above hand `shots_dir` over themselves, which is exactly how the
+# wiring bug survived: the line that decides where the real tool writes is in
+# register(), and nothing exercised it. These go through register().
+
+class FakeCfg:
+    def __init__(self, data_dir):
+        self.data_dir = str(data_dir)
+
+
+class FakeAgent:
+    """The parts of the agent that register() and the tool touch."""
+
+    def __init__(self, data_dir):
+        self.cfg = FakeCfg(data_dir)
+        self.approve = None
+        self.phone = None
+
+
+def registered(app, port):
+    """A PhoneTools built the way the agent builds it, on the fake socket."""
+    import os as _os
+    from solus import phone as phonemod
+    old = _os.environ.get("SOLUS_APP_PORT")
+    _os.environ["SOLUS_APP_PORT"] = str(port)
+    try:
+        return phonemod.register(app)
+    finally:
+        if old is None:
+            _os.environ.pop("SOLUS_APP_PORT", None)
+        else:
+            _os.environ["SOLUS_APP_PORT"] = old
+
+
+def shot_through_register(tmp_path, result, where=""):
+    async def main():
+        app_sock = FakeApp(result)
+        port = await app_sock.start()
+        agent = FakeAgent(tmp_path)
+        pt = registered(agent, port)
+        try:
+            return await pt.call("phone_screenshot", {}, where=where), pt
+        finally:
+            app_sock.srv.close()
+    return run(main())
+
+
+def test_register_wires_the_base_out_dir(tmp_path):
+    # the line that was wrong: a turn with no task of its own falls back here
+    _, pt = shot_through_register(tmp_path, {"png": base64.b64encode(png()).decode()})
+    assert pt.shots_dir == os.path.join(str(tmp_path), "out"), pt.shots_dir
+
+
+def test_a_tasks_screenshot_lands_in_that_tasks_own_dir(tmp_path):
+    where = os.path.join(str(tmp_path), "out", "w12")
+    out, _ = shot_through_register(
+        tmp_path, {"png": base64.b64encode(png()).decode()}, where)
+    path = out[len("screenshot: "):]
+    assert os.path.dirname(path) == where, path
+    # and not at the top of out/, where the next task's files live
+    assert os.path.dirname(path) != os.path.join(str(tmp_path), "out"), path
+
+
+def test_two_tasks_never_write_beside_each_other(tmp_path):
+    data = base64.b64encode(png()).decode()
+    a, _ = shot_through_register(tmp_path, {"png": data},
+                                 os.path.join(str(tmp_path), "out", "w12"))
+    b, _ = shot_through_register(tmp_path, {"png": data},
+                                 os.path.join(str(tmp_path), "out", "w13"))
+    pa, pb = a[len("screenshot: "):], b[len("screenshot: "):]
+    assert os.path.dirname(pa) != os.path.dirname(pb), (pa, pb)
+    assert os.path.isfile(pa) and os.path.isfile(pb)
+    top = os.path.join(str(tmp_path), "out")
+    assert [n for n in os.listdir(top) if n.endswith(".png")] == [], os.listdir(top)
+
+
+def test_a_turn_with_no_task_lands_in_the_base_out_dir(tmp_path):
+    out, _ = shot_through_register(tmp_path, {"png": base64.b64encode(png()).decode()})
+    path = out[len("screenshot: "):]
+    assert os.path.dirname(path) == os.path.join(str(tmp_path), "out"), path

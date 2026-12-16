@@ -871,7 +871,15 @@ class PhoneTools:
         except Exception:
             return False            # fail closed
 
-    async def call(self, name: str, args: dict | None = None) -> str:
+    async def call(self, name: str, args: dict | None = None,
+                   where: str = "") -> str:
+        """Run one phone tool.
+
+        [where] is the directory the caller's own work belongs in - a task's
+        scratch - and it is what a screenshot is written into. It cannot be
+        decided at construction: PhoneTools is built once for the agent, and
+        which task is running is only known at the moment of the call.
+        """
         args = args or {}
         note = ""
         if name != "phone_awake":
@@ -880,7 +888,7 @@ class PhoneTools:
             except PhoneError:
                 note = ""
         try:
-            out = (await self._dispatch(name, args))[:MAX_REPLY]
+            out = (await self._dispatch(name, args, where))[:MAX_REPLY]
         except PhoneError as e:
             out = f"error: {e}"
         return out + ("\n" + note if note else "")
@@ -939,7 +947,7 @@ class PhoneTools:
             except PhoneError:
                 pass
 
-    async def _dispatch(self, name: str, a: dict) -> str:
+    async def _dispatch(self, name: str, a: dict, where: str = "") -> str:
         s = self.sock
         if name not in ("phone_ping", "phone_awake", "phone_mcp"):
             why = await self.ensure_unlocked()
@@ -1053,7 +1061,7 @@ class PhoneTools:
                 img = vision.read(raw)
             except Exception as e:   # noqa: BLE001 - refused images say why
                 return f"error: the screenshot was not a readable image: {e}"
-            path = self._write_shot(raw, str(img.get("fmt") or "png"))
+            path = self._write_shot(raw, str(img.get("fmt") or "png"), where)
             return f"screenshot: {path}"
         if name == "phone_launch":
             return await self._launch(a)
@@ -1436,7 +1444,7 @@ class PhoneTools:
                 "is not on screen; nothing was tapped. Read the screen "
                 "again.")
 
-    def _write_shot(self, raw: bytes, fmt: str) -> str:
+    def _write_shot(self, raw: bytes, fmt: str, where: str = "") -> str:
         """Write the bytes and return the path.
 
         The reply to the model is a path, never the pixels. The socket can
@@ -1447,8 +1455,12 @@ class PhoneTools:
         other delivery paths return, so the file can be read and attached
         like any other.
         """
-        d = self.shots_dir or os.path.join(tempfile.gettempdir(),
-                                           "solus-phone-shots")
+        # the caller's own dir first: a screenshot taken while task 12 runs
+        # belongs with task 12's files, not at the top of out/ beside task
+        # 13's. A turn with no task (the front) has no scratch of its own and
+        # lands in the base out dir.
+        d = where or self.shots_dir or os.path.join(
+            tempfile.gettempdir(), "solus-phone-shots")
         os.makedirs(d, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         path = os.path.join(d, f"screenshot-{stamp}-{next(self._shot_seq):04x}.{fmt}")
@@ -1580,5 +1592,7 @@ def register(app) -> "PhoneTools":
                                   os.path.join(data_dir, "arc_token")),
         port=int(os.environ.get("SOLUS_APP_PORT", SOCK_PORT)),
         approve=getattr(app, "approve", None),
+        # the base: the fallback for a turn that has no task of its own. The
+        # task's dir arrives per call, because this object outlives the task.
         shots_dir=os.path.join(data_dir, "out"))
     return app.phone
