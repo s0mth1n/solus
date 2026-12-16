@@ -24756,14 +24756,24 @@ class Solus:
                             "access before I can work in it. Nothing was run "
                             "and nothing was changed.")
                 elif _why == "variable":
+                    # imported under a local name, so a grep for
+                    # _display_path (the name tools.py and codeexec.py use)
+                    # finds four of the five sites, not five
+                    from .carddisplay import escape_unsafe as _shown2
                     _ref = ("I can't check a path built from a variable, so "
-                            f"I haven't touched it: {_written}. Nothing was "
-                            "run and nothing was changed.")
+                            f"I haven't touched it: {_shown2(_written)}. "
+                            "Nothing was run and nothing was changed.")
                 else:
+                    # THE PATH IS DISPLAY TEXT HERE (main 12-16): the
+                    # sentence's job is to say what was refused, and a bidi or
+                    # format character in the path reorders the sentence
+                    # around it. Escaped for the copy he reads; the sandbox
+                    # worked on the real bytes.
+                    from .carddisplay import escape_unsafe as _shown
                     _ref = ("I can only work inside my own space, so I can't "
-                            f"touch that: {_bad[0]} is outside it.")
+                            f"touch that: {_shown(_bad[0])} is outside it.")
                     if _written and _written != _bad[0]:
-                        _ref += f" You wrote {_written}."
+                        _ref += f" You wrote {_shown(_written)}."
                     _ref += " Nothing was run and nothing was changed."
                 # E4: the refusal is what he reads, verbatim.
                 try:

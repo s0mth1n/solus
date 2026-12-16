@@ -32,6 +32,8 @@ A test that tries to escape has to prove the second layer, not the first.
 from __future__ import annotations
 
 import os
+
+from .carddisplay import escape_unsafe as _display_path
 import re
 import shlex
 import shutil
@@ -234,9 +236,9 @@ def run(language: str, code: str, cwd: str, *,
     if bad:
         tok, real = bad[0]
         text = ("I can only work inside my own space, so I can't run code "
-                f"that touches that: {real} is outside it.")
+                f"that touches that: {_display_path(real)} is outside it.")
         if tok != real:
-            text += f" You wrote {tok}."
+            text += f" You wrote {_display_path(tok)}."
         raise CodeError(text + " Nothing was run and nothing was changed.",
                         "path")
     try:
