@@ -7657,7 +7657,8 @@ class Solus:
             return []                    # nowhere to put a part
         out_dir = os.path.join(root, "out", "split")
         try:
-            os.makedirs(out_dir, exist_ok=True)
+            from . import privatefs
+            privatefs.private_dir(out_dir)
         except OSError:
             return []
         parts = []
@@ -13332,8 +13333,9 @@ class Solus:
 
     def _save_inbound(self, name: str, data: bytes) -> str:
         import os
-        inbox = os.path.join(self.cfg.data_dir, "inbox")
-        os.makedirs(inbox, exist_ok=True)
+        from . import privatefs
+        inbox = privatefs.private_dir(os.path.join(self.cfg.data_dir,
+                                                   "inbox"))
         path = os.path.join(inbox, f"{int(time.time())}-{name}")
         with open(path, "wb") as f:
             f.write(data)

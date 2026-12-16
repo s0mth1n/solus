@@ -35,3 +35,18 @@ def private_open(path: str, mode: str = "w"):
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
     fd = os.open(str(path), flags, 0o600)
     return os.fdopen(fd, mode)
+
+
+def private_dir(path: str, mode: int = 0o700) -> str:
+    """A folder the agent makes for him is his too.
+
+    The umask makes a new folder 0700, but a folder that already exists keeps
+    whatever mode it had - and a 0600 file in a world-readable folder still
+    leaks its name, its size and its existence. Where the agent creates its
+    own folders, it says so rather than hoping."""
+    os.makedirs(str(path), exist_ok=True)
+    try:
+        os.chmod(str(path), mode)
+    except OSError:      # noqa: BLE001 - a mode we cannot set never blocks
+        pass
+    return str(path)

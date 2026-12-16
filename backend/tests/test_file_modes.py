@@ -100,3 +100,40 @@ def test_a_private_file_still_reaches_him(tmp_path):
     assert docs == [out], app.tg.sent
     assert sent == [out], sent
     assert body[:4] == b"%PDF" and len(body) > 500, len(body)
+
+
+def test_a_folder_the_agent_makes_is_private_too(tmp_path):
+    """A 0600 file in a world-readable folder still leaks its name, its size
+    and its existence."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        inbox = os.path.dirname(app._save_inbound("note.txt", b"hi"))
+        src = os.path.join(str(app.cfg.data_dir), "out", "big.bin")
+        os.makedirs(os.path.dirname(src), exist_ok=True)
+        with open(src, "wb") as f:
+            f.write(b"x" * 9000)
+        parts = run(app._split_for_channel(src, "big.bin", 4096))
+        split = os.path.dirname(parts[0][0]) if parts else ""
+        got = (mode_of(inbox), mode_of(split))
+    finally:
+        srv.stop()
+    assert got[0] == 0o700, oct(got[0])
+    assert got[1] == 0o700, oct(got[1])
+
+
+def test_a_file_in_a_folder_the_agent_did_not_make_is_still_private(tmp_path):
+    """The file is his even where the folder is not: the mode still holds,
+    and the folder's own mode is left alone because it is not the agent's."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    os.chmod(shared, 0o755)
+    try:
+        out = shared / "export.txt"
+        with open(out, "w") as f:
+            f.write("x")
+        got = (mode_of(out), mode_of(shared))
+    finally:
+        srv.stop()
+    assert got[0] & 0o077 == 0, oct(got[0])
+    assert got[1] == 0o755, oct(got[1])
