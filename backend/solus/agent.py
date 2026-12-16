@@ -28114,8 +28114,6 @@ file files document documents doc docs out output result results report
 reports untitled final temp tmp new data download attachment export item
 thing
 """.split())
-_COPY_TAIL = re.compile(r"(?i)(?:\s*\(\d+\)|\s*[-_ ]copy(?:[-_ ]?\d+)?"
-                        r"|\s*[-_ ]final(?:[-_ ]?\d+)?)\s*$")
 _HASH_STEM = re.compile(r"^[0-9a-f]{8,}$", re.I)
 _TMP_STEM = re.compile(r"(?i)^(?:tmp|temp|out|output)[ _-]?[0-9a-f]{3,}$")
 _FORMAT_WORD = re.compile(r"(?i)\s+(?:pdf|docx?|xlsx?|pptx?|csv|txt|md|"
@@ -28136,15 +28134,18 @@ def _display_name(path: str, title: str = "") -> str:
     if not base:
         return ""
     stem, ext = os.path.splitext(base)
-    ext = ext[:12]
-    clean = _COPY_TAIL.sub("", stem).strip(" _-.")
-    # a name on disk is his to keep: underscores stay underscores, and only
-    # a run of them is collapsed (flight_list.pdf arrived as "flight list")
-    clean = re.sub(r"[_]{2,}", "_", clean)
-    clean = re.sub(r"\s{2,}", " ", clean).strip()
+    clean = stem.strip(" _-.")
     junk = (not clean or not re.search(r"[A-Za-z]", clean)
             or clean.lower() in _JUNK_STEM or bool(_HASH_STEM.match(clean))
             or bool(_TMP_STEM.match(clean)) or len(clean) < 3)
+    if not junk:
+        # HIS NAME IS HIS NAME (12-17). A "copy"/"final"/(n) tail used to be
+        # stripped from the stem and the spaces collapsed, so "report
+        # final.pdf" reached him as "report.pdf" and "plan (1).pdf" as
+        # "plan.pdf" - the product quietly renaming his file with nothing
+        # saying so. Only a junk stem is replaced by the title; a name a
+        # person chose is delivered exactly as it is, extension included.
+        return base
     if junk:
         t = re.sub(r"[^A-Za-z0-9 ._-]+", " ", str(title or ""))
         t = re.sub(r"\s{2,}", " ", t).strip()
@@ -28155,7 +28156,7 @@ def _display_name(path: str, title: str = "") -> str:
             clean = " ".join(words[:8])[:60].strip(" ._-")
     if not clean:
         return base
-    return f"{clean}{ext}"
+    return f"{clean}{ext[:12]}"
 
 
 _ABS_PATH = re.compile(r"(?<![\w:/~])/(?:[\w.@+-]+/)+[\w.@+-]+")
