@@ -98,9 +98,19 @@ def score(store, spec: dict, now: float) -> list:
                 "hit@3": any(_hit(str(c["row"]["text"]), expects, facts)
                              for c in ordered[:3]),
             }
+        # AS ANSWERED: the first line recall actually returns, which is the
+        # stage AFTER the three orderings - the conflict pass and the joins. It
+        # is here because this set found a defect the orderings could not show:
+        # a correction in different words was ranked as the old value and the
+        # answer a person saw was wrong for a reason that lives after ranking.
+        # Without this column the instrument cannot see that class at all.
         rows.append({"id": case["id"], "shape": case.get("shape", ""),
                      "query": case["query"], "expect": sorted(expects),
                      "candidates": len(cands), "returned": len(lines),
+                     "as_answered": bool(lines) and _hit(lines[0], expects,
+                                                         facts),
+                     "answered_first": (_which(lines[0], facts)
+                                        if lines else None),
                      "answers": answers})
     return rows
 
@@ -112,6 +122,12 @@ def metrics(rows: list) -> dict:
             "hit@1": sum(1 for r in rows if r["answers"][how]["hit@1"]),
             "hit@3": sum(1 for r in rows if r["answers"][how]["hit@3"]),
         }
+    out["as_answered"] = {
+        "hit@1": sum(1 for r in rows if r["as_answered"]),
+        "differs_from_ranking": [r["id"] for r in rows
+                                 if r["answered_first"]
+                                 != r["answers"]["as ranked now"]["top"]],
+    }
     changed = [r["id"] for r in rows
                if len({r["answers"][h]["top"] for h in ORDERINGS}) > 1]
     out["changed"] = changed
@@ -135,6 +151,11 @@ def report(rows: list, m: dict) -> str:
                    f"{got['hit@3']:>4}/{m['questions']:<3}")
     out.append(f"  questions whose first answer changes between the "
                f"orderings: {m['changed_count']}/{m['questions']}")
+    out.append(f"  as answered (after the conflict pass and the joins): "
+               f"{m['as_answered']['hit@1']}/{m['questions']}"
+               + (f", and it differs from the ranking on "
+                  f"{', '.join(m['as_answered']['differs_from_ranking'])}"
+                  if m['as_answered']['differs_from_ranking'] else ""))
     if m["questions_with_one_candidate"]:
         out.append("  QUESTIONS WITH NOTHING COMPETING (this set is for the "
                    "opposite): " + ", ".join(m["questions_with_one_candidate"]))

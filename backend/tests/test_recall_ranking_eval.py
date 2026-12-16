@@ -66,7 +66,7 @@ def test_the_set_has_no_duplicate_ids_or_questions():
 def test_the_four_kinds_of_competition_are_all_present():
     shapes = {c["shape"] for c in SPEC["cases"]}
     need = {"two facts one person", "correction both values", "near miss",
-            "old fact vs new fact"}
+            "old fact vs new fact", "refusal"}
     assert need <= shapes, need - shapes
     assert shapes <= set(SPEC["shapes"]), shapes - set(SPEC["shapes"])
 
