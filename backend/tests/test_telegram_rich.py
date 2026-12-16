@@ -474,25 +474,46 @@ def test_too_long_command_is_not_a_denial(tmp_path):
 
 # ---- tables and checklists, built into the same render --------------------
 
-TABLE = ("Here are the plans.\n\n"
-         "| Plan | Price |\n"
-         "| --- | --- |\n"
-         "| Free | 0 |\n"
-         "| Team | 8 |\n")
+NARROW = ("Here are the plans.\n\n"
+          "| Plan | Price |\n"
+          "| --- | --- |\n"
+          "| Free | 0 |\n"
+          "| Team | 8 |\n")
+
+# 42 columns wide, past the phone edge, so it takes the labelled form
+WIDE = ("| Plan | Price for one person | Seats included |\n"
+        "| --- | --- | --- |\n"
+        "| Free | 0 | 1 |\n"
+        "| Team | 8 | 10 |\n")
 
 
-def test_a_two_column_table_reads_as_label_and_value():
-    h = _md_to_html(TABLE)
-    assert "<b>Free</b>: 0" in h and "<b>Team</b>: 8" in h
-    assert "|" not in h and "---" not in h
+def test_a_table_that_fits_stays_a_table_in_a_pre_block():
+    h = _md_to_html(NARROW)
+    assert "<pre>Plan  Price" in h
+    assert "----  -----" in h
+    assert "Free  0" in h and "Team  8" in h
+    assert "<b>" not in h
     assert tags_balanced(h)
 
 
-def test_a_wide_table_names_each_column():
-    t = ("| Plan | Price | Seats |\n| --- | --- | --- |\n"
-         "| Free | 0 | 1 |\n")
-    h = _md_to_html(t)
-    assert "<b>Free</b>: Price: 0 · Seats: 1" in h
+def test_a_table_past_the_phone_edge_becomes_labelled_lines():
+    h = _md_to_html(WIDE)
+    assert "<pre>" not in h
+    assert "<b>Free</b>: Price for one person: 0 · Seats included: 1" in h
+    assert "|" not in h and "---" not in h
+
+
+def test_the_boundary_is_thirty_six_columns():
+    from solus.telegram import PRE_TABLE_COLS
+
+    def table(width):
+        # 20 columns, then a gutter, then the rest of the width
+        return ("| %s | %s |\n| --- | --- |\n| x | y |\n"
+                % ("A" * 20, "B" * (width - 22)))
+
+    assert PRE_TABLE_COLS == 36
+    assert "<pre>" in _md_to_html(table(36))
+    assert "<pre>" not in _md_to_html(table(37))
 
 
 def test_a_checklist_becomes_boxes():
@@ -511,38 +532,49 @@ def test_a_table_inside_a_fence_is_left_alone():
 
 
 def test_the_plain_fallback_carries_the_same_rows():
-    p = _plain(TABLE + "\n- [ ] chase the invoice\n")
-    assert "Free: 0" in p and "Team: 8" in p
+    p = _plain(NARROW + "\n- [ ] chase the invoice\n")
+    assert "Plan" in p and "Free" in p and "Team" in p
     assert "☐ chase the invoice" in p
-    assert "|" not in p and "<b>" not in p and "[ ]" not in p
+    assert "|" not in p and "[ ]" not in p and "<b>" not in p
 
 
 def test_structure_is_idempotent():
     from solus.telegram import _structure
-    once = _structure(TABLE)
+    once = _structure(NARROW)
     assert _structure(once) == once
 
 
-def test_a_table_arrives_as_rows_in_the_message_telegram_gets():
+def test_a_narrow_table_arrives_as_a_table_in_the_message_telegram_gets():
     # the text read back off the wire, not the text we handed in
     tg, calls = _tg_with_script(lambda m, kw: {"message_id": 9})
-    run(tg.send(TABLE + "\n- [ ] chase the invoice\n"))
+    run(tg.send(NARROW + "\n- [ ] chase the invoice\n"))
     (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
     assert payload["parse_mode"] == "HTML"
     text = payload["text"]
-    assert "<b>Free</b>: 0" in text and "<b>Team</b>: 8" in text
+    assert "<pre>Plan  Price" in text
     assert "☐ chase the invoice" in text
-    assert "|" not in text and "---" not in text
+    assert "|" not in text and "| --- |" not in text
     assert tags_balanced(text)
+    run(tg.close())
+
+
+def test_a_wide_table_arrives_labelled_in_the_message():
+    tg, calls = _tg_with_script(lambda m, kw: {"message_id": 10})
+    run(tg.send(WIDE))
+    (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
+    text = payload["text"]
+    assert "<pre>" not in text
+    assert "<b>Free</b>: Price for one person: 0" in text
+    assert "|" not in text
     run(tg.close())
 
 
 def test_an_edit_carries_the_same_rows():
     tg, calls = _tg_with_script(lambda m, kw: {"message_id": 5})
-    run(tg.edit_message(5, TABLE))
+    run(tg.edit_message(5, NARROW))
     (payload,) = [kw["json"] for m, kw in calls
                   if m == "editMessageText"]
     assert "parse_mode" not in payload
-    assert "Free: 0" in payload["text"] and "Team: 8" in payload["text"]
+    assert "Plan" in payload["text"] and "Free" in payload["text"]
     assert "|" not in payload["text"] and "<b>" not in payload["text"]
     run(tg.close())

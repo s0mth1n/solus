@@ -1685,6 +1685,43 @@ def _table_cells(line: str):
     return cells
 
 
+PRE_TABLE_COLS = 36   # past this a pre block is clipped at phone width
+
+
+def _cell_text(cell: str) -> str:
+    """One cell as it reads inside a pre block: markers gone, one line.
+    A link keeps its label only - there is no room for the URL in a block
+    this narrow, and a table carrying one is wide enough to take the
+    labelled form, which keeps the link."""
+    t = str(cell or "")
+    for pat, rep in _MD_PATTERNS:
+        t = pat.sub(rep, t)
+    t = _LINK_RE.sub(lambda m: m.group(1), t)
+    return " ".join(t.split())
+
+
+def _pre_table(rows: list) -> list:
+    """A table small enough to read side by side, as a pre block with the
+    columns padded to their widest cell and the header ruled off. Empty
+    when it would run past the screen edge: a clipped table loses its
+    right-hand columns, which is worse than labelled lines."""
+    grid = [[_cell_text(c) for c in r] for r in rows]
+    ncol = max(len(r) for r in grid)
+    grid = [(r + [""] * ncol)[:ncol] for r in grid]
+    widths = [max(len(r[i]) for r in grid) for i in range(ncol)]
+    if ncol < 2 or sum(widths) + 2 * (ncol - 1) > PRE_TABLE_COLS:
+        return []
+
+    def line(cells) -> str:
+        return "  ".join(c.ljust(w)
+                         for c, w in zip(cells, widths)).rstrip()
+
+    out = ["```", line(grid[0]), "  ".join("-" * w for w in widths)]
+    out += [line(r) for r in grid[1:]]
+    out.append("```")
+    return out
+
+
 def _table_lines(rows: list) -> list:
     """One line per row. Two columns read as label and value; a wider table
     names each value with its own column, because a phone wraps a
@@ -1741,7 +1778,7 @@ def _structure(text: str) -> str:
                     break
                 rows.append(nxt)
                 j += 1
-            out.extend(_table_lines(rows))
+            out.extend(_pre_table(rows) or _table_lines(rows))
             i = j
             continue
         m = _CHECK_ITEM.match(lines[i])
