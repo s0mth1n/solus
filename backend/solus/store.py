@@ -619,6 +619,16 @@ CREATE TABLE IF NOT EXISTS todos (
   project_id INTEGER              -- reserved for projects; unused today
 );
 
+-- A name with todos filed under it. todos.project_id was reserved from the
+-- start and is used now: a line he checks off belongs to a project when he
+-- says so. A project is a name and what is under it - no worker, no schedule,
+-- no state of its own, so it cannot disagree with the work (12-16).
+CREATE TABLE IF NOT EXISTS projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  created REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS watches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   action TEXT,
@@ -2690,9 +2700,14 @@ class Store:
                               "has_result": bool(r["result"])})
             columns.append({"key": key, "title": title, "cards": cards,
                             "count": len(cards)})
+        try:
+            projects = self.project_list()
+        except sqlite3.OperationalError:   # a store from before projects
+            projects = []
         return {"columns": columns,
                 "total": sum(c["count"] for c in columns),
-                "shown": len(rows)}
+                "shown": len(rows),
+                "projects": projects}
 
     def task_finish(self, task_id: int, status: str, result: str,
                     files: list, result_kind: str = "result",
@@ -8128,31 +8143,117 @@ class Store:
 
     # ---- todos: a line to check off, which can become work ----
 
-    def todo_add(self, text: str) -> int:
+    def todo_add(self, text: str, project_id: int | None = None) -> int:
         text = " ".join(str(text or "").split())
         if not text:
             raise ValueError("a todo needs words")
         cur = self.db.execute(
-            "INSERT INTO todos(text, created) VALUES (?,?)",
-            (text[:500], time.time()))
+            "INSERT INTO todos(text, created, project_id) VALUES (?,?,?)",
+            (text[:500], time.time(),
+             int(project_id) if project_id else None))
         self.db.commit()
         return int(cur.lastrowid)
 
     def todo_get(self, tid: int):
         return self.db.execute(
-            "SELECT id, text, done, created, done_at, task_id FROM todos"
-            " WHERE id=?", (int(tid),)).fetchone()
+            "SELECT id, text, done, created, done_at, task_id, project_id"
+            " FROM todos WHERE id=?", (int(tid),)).fetchone()
 
-    def todo_list(self, include_done: bool = False, limit: int = 50) -> list:
+    def todo_list(self, include_done: bool = False, limit: int = 50,
+                  project_id: int | None = None) -> list:
         """Open todos only by default. A promoted todo is not open: it is a
         task now, and showing it in both places is the failure promotion
-        invites."""
-        sql = "SELECT id, text, done, created, done_at, task_id FROM todos"
-        if include_done:
-            sql += " ORDER BY done, id DESC LIMIT ?"
-        else:
-            sql += " WHERE done=0 AND task_id IS NULL ORDER BY id LIMIT ?"
-        return self.db.execute(sql, (int(limit),)).fetchall()
+        invites. A project_id narrows the list to one project."""
+        sql = ("SELECT id, text, done, created, done_at, task_id, project_id"
+               " FROM todos")
+        where, args = [], []
+        if not include_done:
+            where.append("done=0 AND task_id IS NULL")
+        if project_id is not None:
+            where.append("project_id=?")
+            args.append(int(project_id))
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY done, id DESC LIMIT ?" if include_done \
+            else " ORDER BY id LIMIT ?"
+        args.append(int(limit))
+        return self.db.execute(sql, tuple(args)).fetchall()
+
+    # ---- projects: a name, and the todos filed under it ----
+
+    def project_add(self, name: str) -> int:
+        """A project by name. The same name twice returns the one that is
+        there: a second "kitchen" would split the list he is trying to
+        gather, and the name is the only handle he types."""
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise ValueError("a project needs a name")
+        name = name[:80]
+        row = self.db.execute(
+            "SELECT id FROM projects WHERE name = ? COLLATE NOCASE",
+            (name,)).fetchone()
+        if row is not None:
+            return int(row["id"])
+        cur = self.db.execute(
+            "INSERT INTO projects(name, created) VALUES (?,?)",
+            (name, time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def project_get(self, ref):
+        """A project by id, or by the name he typed.
+
+        An exact name wins; a prefix is taken only when it names exactly one
+        project, because "k" is a guess and "kit" is the only one. None when
+        nothing matches, which the caller says out loud rather than filing a
+        todo under a project that does not exist."""
+        s = str(ref or "").strip()
+        if not s:
+            return None
+        if s.isdigit():
+            row = self.db.execute(
+                "SELECT id, name, created FROM projects WHERE id=?",
+                (int(s),)).fetchone()
+            if row is not None:
+                return row
+        row = self.db.execute(
+            "SELECT id, name, created FROM projects"
+            " WHERE name = ? COLLATE NOCASE", (s,)).fetchone()
+        if row is not None:
+            return row
+        rows = self.db.execute(
+            "SELECT id, name, created FROM projects"
+            " WHERE name LIKE ? COLLATE NOCASE ORDER BY id LIMIT 2",
+            (s + "%",)).fetchall()
+        return rows[0] if len(rows) == 1 else None
+
+    def project_list(self) -> list:
+        """Every project with what is filed under it: open todos, and the
+        tasks those todos became. A count that skipped the promoted ones
+        would call a project empty while its work is on the board."""
+        out = []
+        for r in self.db.execute(
+                "SELECT id, name, created FROM projects ORDER BY id"):
+            d = dict(r)
+            d["open"] = int(self.db.execute(
+                "SELECT COUNT(*) AS n FROM todos WHERE project_id=? AND done=0"
+                " AND task_id IS NULL", (d["id"],)).fetchone()["n"])
+            d["tasks"] = int(self.db.execute(
+                "SELECT COUNT(*) AS n FROM todos WHERE project_id=?"
+                " AND task_id IS NOT NULL", (d["id"],)).fetchone()["n"])
+            out.append(d)
+        return out
+
+    def project_todos(self, project_id: int, include_done: bool = False,
+                      limit: int = 100) -> list:
+        """What is on a project. Open todos by default; a promoted one is a
+        task and is counted, not listed twice."""
+        sql = ("SELECT id, text, done, created, done_at, task_id, project_id"
+               " FROM todos WHERE project_id=?")
+        if not include_done:
+            sql += " AND done=0 AND task_id IS NULL"
+        sql += " ORDER BY id LIMIT ?"
+        return self.db.execute(sql, (int(project_id), int(limit))).fetchall()
 
     def todo_done(self, tid: int) -> bool:
         cur = self.db.execute(

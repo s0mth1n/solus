@@ -2320,6 +2320,8 @@ class Solus:
         ("/board", "/board", "Task board: running, queued, done, stopped", True),
         ("/todo", "/todo [text|done <id>|do <id>]",
          "List, add, check off or start a todo", True),
+        ("/project", "/project [new <name>|<name>|<name> add <text>]",
+         "Projects, and the todos filed under them", True),
         ("/docs", "/docs [words]", "Files he sent, and what they say", False),
         ("/backups", "/backups", "The copies you can go back to", False),
         ("/restore", "/restore <name>", "Put one of those copies back", False),
@@ -15603,13 +15605,74 @@ class Solus:
                 await self._say(f"Started task {task_id} from todo {tid}.")
                 return True
             if rest:
-                tid = self.store.todo_add(rest)
-                await self._say(f"Todo {tid} added.")
+                # a trailing "#kitchen" files the line under a project. It is
+                # the second path that writes project_id, and it never invents
+                # a project: a typo would gather lines under a name he cannot
+                # find again, so the todo is kept unfiled and he is told.
+                words, tag = _project_tag(rest)
+                pid, note = None, ""
+                if tag:
+                    proj = self.store.project_get(tag)
+                    if proj is None:
+                        note = (f" There is no project {tag}; "
+                                f"/project new {tag} to make one.")
+                    else:
+                        pid = int(proj["id"])
+                        note = f" In {proj['name']}."
+                tid = self.store.todo_add(words, project_id=pid)
+                await self._say(f"Todo {tid} added." + note)
                 return True
             rows = self.store.todo_list()
             await self._say("\n".join(f"{r['id']}. {r['text'][:80]}"
                                       for r in rows)
                             if rows else "No todos.")
+            return True
+        if cmd == "/project":
+            rest = text[len("/project"):].strip()
+            word, _, arg = rest.partition(" ")
+            word, arg = word.lower(), arg.strip()
+            if word == "new":
+                if not arg:
+                    await self._say("Usage: /project new <name>")
+                    return True
+                pid = self.store.project_add(arg)
+                row = self.store.project_get(pid)
+                await self._say(f"Project {pid}: {row['name']}.")
+                return True
+            if not rest:
+                rows = self.store.project_list()
+                if not rows:
+                    await self._say("No projects. /project new <name>")
+                    return True
+                await self._say("\n".join(
+                    f"{r['id']}. {r['name']} - {r['open']} to do"
+                    + (f", {r['tasks']} task"
+                       + ("s" if r["tasks"] != 1 else "") if r["tasks"] else "")
+                    for r in rows))
+                return True
+            head, sep, tail = rest.partition(" add ")
+            if sep and tail.strip():
+                proj = self.store.project_get(head.strip())
+                if proj is None:
+                    await self._say(f"No project {head.strip()}. "
+                                    f"/project new {head.strip()}")
+                    return True
+                tid = self.store.todo_add(tail.strip(),
+                                          project_id=int(proj["id"]))
+                await self._say(f"Todo {tid} added to {proj['name']}.")
+                return True
+            proj = self.store.project_get(rest)
+            if proj is None:
+                await self._say(f"No project {rest}. /project new {rest}")
+                return True
+            rows = self.store.project_todos(int(proj["id"]))
+            if not rows:
+                await self._say(f"{proj['name']}: nothing open. "
+                                f"/project {proj['name']} add <text>")
+                return True
+            await self._say(f"{proj['name']} ({len(rows)} to do):\n"
+                            + "\n".join(f"{r['id']}. {r['text'][:80]}"
+                                         for r in rows))
             return True
         if cmd in ("/tasks", "/history"):
             show_all = cmd == "/history" or "all" in text.split()
@@ -26005,6 +26068,19 @@ def _redact_deep(v):
     if isinstance(v, dict):
         return {k: _redact_deep(x) for k, x in v.items()}
     return v
+
+
+def _project_tag(text: str) -> tuple:
+    """A trailing "#name" files a line under a project; nothing else is a tag.
+
+    The tag is the last word, it starts the word, and it is not a number:
+    "/todo fix issue #42" keeps its issue number as text, which is what he
+    meant by it."""
+    parts = str(text or "").split()
+    if len(parts) > 1 and parts[-1].startswith("#") and len(parts[-1]) > 1 \
+            and not parts[-1][1:].isdigit():
+        return " ".join(parts[:-1]).strip(), parts[-1][1:]
+    return str(text or "").strip(), ""
 
 
 def _owner_str(cfg, ts: float, fmt: str = "%H:%M") -> str:
