@@ -1,0 +1,190 @@
+"""A time that has passed is not a time that could not be read.
+
+"today at 5pm" said at 6pm was answered with the usage line, "could not read
+the time", which is false: the phrase read perfectly and the hour is simply
+gone. The refusal now carries its reason, and it does not roll to tomorrow -
+that is a different day from the one he said.
+"""
+import json
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_core import make_app  # noqa: E402
+
+
+def _app(tmp_path, when):
+    app, srv = make_app(tmp_path / "s", {"front": [], "worker": []})
+    app.cfg.timezone = "Asia/Kolkata"
+    app._local_now = lambda ts=None: when
+    app.store.db.execute("DELETE FROM schedules")
+    app.store.db.commit()
+    return app, srv
+
+
+def _due(app):
+    """The one queued schedule's due epoch, or None when nothing queued."""
+    row = app.store.db.execute(
+        "SELECT next_due FROM schedules ORDER BY id DESC LIMIT 1").fetchone()
+    return None if row is None else row["next_due"]
+
+
+def test_today_at_5pm_at_6pm_says_it_has_passed(tmp_path):
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        out = app.schedule_from_text("today at 5pm", "call the bank")
+        assert out.startswith("error:"), out
+        assert "5pm" in out, out
+        assert "has passed" in out, out
+        assert "tomorrow" in out, out
+        # the false part: he did say something intelligible
+        assert "could not read the time" not in out, out
+        assert _due(app) is None, "a passed time must not queue"
+    finally:
+        srv.stop()
+
+
+def test_tonight_keeps_the_word_he_used(tmp_path):
+    now = datetime(2026, 12, 16, 22, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        out = app.schedule_from_text("tonight at 9pm", "water the plants")
+        assert "9pm tonight has passed" in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_today_that_is_still_ahead_still_schedules(tmp_path):
+    now = datetime(2026, 12, 16, 9, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        out = app.schedule_from_text("today at 5pm", "call the bank")
+        assert out.startswith("scheduled"), out
+        assert _due(app) == now.replace(hour=17, minute=0, second=0,
+                                        microsecond=0).timestamp()
+    finally:
+        srv.stop()
+
+
+def test_an_unreadable_phrase_still_gets_the_usage_line(tmp_path):
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        out = app.schedule_from_text("blursday", "call the bank")
+        assert "could not read the time" in out, out
+    finally:
+        srv.stop()
+
+
+def test_tomorrow_is_untouched_by_the_past_check(tmp_path):
+    now = datetime(2026, 12, 16, 23, 30, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        out = app.schedule_from_text("tomorrow at 5pm", "call the bank")
+        assert out.startswith("scheduled"), out
+        assert _due(app) == (now + timedelta(days=1)).replace(
+            hour=17, minute=0, second=0, microsecond=0).timestamp()
+    finally:
+        srv.stop()
+
+
+def _tz():
+    from zoneinfo import ZoneInfo
+    return ZoneInfo("Asia/Kolkata")
+
+
+# --- every door, not just the chat one -------------------------------------
+# _parse_when has four callers. Raising from one of them and catching it in
+# only the chat path left the app's cron_create JSON door throwing where it
+# used to refuse (a 500 for the app) and two helpers with no handler at all.
+# Each door maps the reason to its own shape, and the count below is the
+# guard: a fifth door fails the test until it is handled too.
+
+def test_cron_create_door_refuses_instead_of_raising(tmp_path):
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        out = app._cron_control("cron_create:" + json.dumps(
+            {"when": "today at 5pm", "text": "check the report folder"}))
+        assert out["ok"] is False, out
+        assert "has passed" in out["error"], out
+        assert _due(app) is None
+    finally:
+        srv.stop()
+
+
+def test_cron_create_door_still_refuses_an_unreadable_when(tmp_path):
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        out = app._cron_control("cron_create:" + json.dumps(
+            {"when": "blursday", "text": "check the report folder"}))
+        assert out["ok"] is False and "can't parse when" in out["error"], out
+    finally:
+        srv.stop()
+
+
+def test_the_reminder_backstop_swallows_a_passed_time(tmp_path):
+    import asyncio
+    from unittest import mock
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    app, srv = _app(tmp_path, now)
+    try:
+        with mock.patch("solus.agent._when_from_turn",
+                        return_value="today at 5pm"), \
+             mock.patch("solus.tools._reminder_asked",
+                        return_value=True):
+            asyncio.run(app._reminder_backstop("remind me to call at 5pm"))
+        assert not getattr(app, "_reminder_acked", False)
+        assert _due(app) is None
+    finally:
+        srv.stop()
+
+
+def test_the_reschedule_target_helper_returns_none(tmp_path):
+    from solus.agent import _move_due
+    now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
+    assert _move_due("today at 5pm", now.timestamp(),
+                     "Asia/Kolkata") is None
+
+
+def test_every_caller_of_parse_when_handles_the_reason():
+    """The door counter. A caller that does not catch _WhenError is a raise
+    escaping into a path whose contract is a refusal or a None."""
+    import ast
+    from pathlib import Path as _P
+    src = _P(__file__).resolve().parents[1] / "solus" / "agent.py"
+    tree = ast.parse(src.read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "_parse_when"]
+    assert len(calls) >= 4, (
+        f"only {len(calls)} call sites found - did the parse move?")
+    handled = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try):
+            continue
+        names = set()
+        for h in node.handlers:
+            t = h.type
+            if isinstance(t, ast.Name):
+                names.add(t.id)
+            elif isinstance(t, ast.Tuple):
+                names.update(e.id for e in t.elts
+                             if isinstance(e, ast.Name))
+        if "_WhenError" not in names:
+            continue
+        for stmt in node.body:
+            for sub in ast.walk(stmt):
+                if isinstance(sub, ast.Call) and \
+                        getattr(sub.func, "id", "") == "_parse_when":
+                    handled.add(sub.lineno)
+    missed = [c.lineno for c in calls if c.lineno not in handled]
+    assert not missed, (
+        f"_parse_when can raise _WhenError and these call sites do not "
+        f"catch it: lines {missed}. Each door maps it to its own refusal "
+        f"shape (a dict for the app's cron door, None for a helper, an "
+        f"'error: <reason>' string for the chat path).")

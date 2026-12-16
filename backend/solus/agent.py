@@ -2748,8 +2748,13 @@ class Solus:
                 when, text = str(obj["when"]), str(obj["text"])
             except (ValueError, KeyError, TypeError):
                 return {"ok": False, "error": "need when and text"}
-            parsed = _parse_when(when, self.cfg.timezone,
-                                 now=self._local_now().timestamp())
+            try:
+                parsed = _parse_when(when, self.cfg.timezone,
+                                     now=self._local_now().timestamp())
+            except _WhenError as e:
+                # the app's door keeps its {"ok": False} shape, and carries
+                # the reason: this is a JSON call, so a raise is a 500
+                return {"ok": False, "error": str(e)}
             if parsed is None:
                 return {"ok": False,
                         "error": f"can't parse when: {when[:60]}"}
@@ -5644,8 +5649,12 @@ class Solus:
     def schedule_from_text(self, when: str, text: str,
                            creator: str = "owner",
                            full_tools: bool | None = None) -> str:
-        parsed = _parse_when(when, self.cfg.timezone,
-                             now=self._local_now().timestamp())
+        try:
+            parsed = _parse_when(when, self.cfg.timezone,
+                                 now=self._local_now().timestamp())
+        except _WhenError as e:
+            # read fine, cannot be used: name the reason
+            return f"error: {e}"
         if parsed is None:
             if re.fullmatch(
                     r"(?:next\s+)?(monday|tuesday|wednesday|thursday|"
@@ -5714,6 +5723,8 @@ class Solus:
         try:
             parsed = _parse_when(when, self.cfg.timezone,
                                  now=self._local_now().timestamp())
+        except _WhenError:
+            return                  # a time that has passed: no reminder
         except Exception:
             return
         if not parsed or parsed[0] or parsed[2]:
@@ -24166,6 +24177,13 @@ def _when_from_turn(turn: str):
     return None
 
 
+class _WhenError(Exception):
+    """A phrase that read fine and still cannot be used, with the reason.
+
+    "could not read the time" is false when the time was read perfectly and
+    has simply passed; an error the reader can act on says which (12-16)."""
+
+
 def _parse_when(when: str, tz: str, now: float | None = None):
     """-> (every_seconds | None, next_due_epoch, cron | None) or None.
 
@@ -24274,7 +24292,14 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         mm = int(m.group(3) or 0)
         due = _mk(day, hh, mm)
         if day == 0 and due <= _now:
-            return None
+            # NOT rolled to tomorrow: that is a different day from the one he
+            # said. The refusal carries the reason instead, because "could
+            # not read the time" would be false - it read and it has passed.
+            clock = (f"{m.group(2)}"
+                     + (f":{m.group(3)}" if m.group(3) else "")
+                     + (m.group(4) or ""))
+            raise _WhenError(
+                f"{clock} {m.group(1)} has passed - did you mean tomorrow?")
         return None, due, None
     m = re.match(r"tomorrow\s+(\d{1,2})[:.h]?(\d{2})?\s*(am|pm)?", w)
     if m:
@@ -25556,7 +25581,10 @@ def _move_due(when_s: str, current_due: float, tz: str):
         if due <= now:
             due += 86400
         return due
-    parsed = _parse_when(w, tz)
+    try:
+        parsed = _parse_when(w, tz)
+    except _WhenError:
+        return None                 # a target that has passed is no target
     if not parsed:
         return None
     every, due, cron = parsed
