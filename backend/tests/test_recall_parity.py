@@ -135,3 +135,15 @@ def test_an_archived_chat_row_is_still_found():
     st.db.commit()
     hits = st.history_search("lease renewal")
     assert hits and "lease renewal is signed" in hits[0], hits
+
+
+def test_the_tool_description_promises_what_it_does():
+    # _DESCS overwrites the FRONT_TOOLS wording at import, so the map is
+    # what the model actually reads: asserting the spec's own text would
+    # have passed while the model was still told "in this chat"
+    spec = [t for t in tools.FRONT_TOOLS
+            if t["function"]["name"] == "history_search"][0]
+    d = spec["function"]["description"].lower()
+    assert "side chat" in d, d
+    assert "archive" in d, d
+    assert "group" in d, d
