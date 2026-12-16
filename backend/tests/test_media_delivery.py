@@ -89,9 +89,9 @@ def test_a_voice_note_that_fails_to_upload_is_queued_not_dropped(
         # a queued item is killed by its age, not a count of attempts
         tg._outbox[0]["queued_at"] = T.time.time() - T.OUTBOX_STALE - 60
         asyncio.run(tg._flush_outbox(force=True))
-        dead = [r for r in tg.deliveries() if r["state"] == "dead"]
-        assert len(dead) == 1, tg.deliveries()
-        assert dead[0]["kind"] == "voice"
+        stale = [r for r in tg.deliveries() if r["state"] == "stale"]
+        assert len(stale) == 1, tg.deliveries()
+        assert stale[0]["kind"] == "voice"
         assert all("not sending it" in r["summary"]
                    for r in tg.deliveries("pending")), tg.deliveries()
     finally:
@@ -116,9 +116,9 @@ def test_a_whatsapp_voice_note_that_fails_to_upload_is_queued_too(
         assert rows and rows[0]["kind"] == "voice", rows
         ch._outbox[0]["queued_at"] = W.time.time() - W.OUTBOX_STALE - 60
         asyncio.run(ch._flush_outbox(force=True))
-        dead = [r for r in ch.deliveries() if r["state"] == "dead"]
-        assert len(dead) == 1, ch.deliveries()
-        assert dead[0]["kind"] == "voice"
+        stale = [r for r in ch.deliveries() if r["state"] == "stale"]
+        assert len(stale) == 1, ch.deliveries()
+        assert stale[0]["kind"] == "voice"
     finally:
         srv.stop()
 

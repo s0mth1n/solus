@@ -95,7 +95,8 @@ def test_an_hour_down_is_not_sent_and_the_line_names_its_age(tmp_path,
         assert "the answer he waited for" not in joined, state["sent"]
         assert "old now, so i am not sending it" in joined, state["sent"]
         rows = tg.deliveries()
-        assert rows[0]["state"] == "dead", rows
+        # recoverable, not dead: only the boot sweep may abandon it (12-16)
+        assert rows[0]["state"] == "stale", rows
         assert "too old" in (rows[0]["error"] or ""), rows
     finally:
         srv.stop()
@@ -116,8 +117,8 @@ def test_six_hours_down_is_the_same_with_the_age_in_hours(tmp_path,
         # later, and the line names the age it actually reached
         assert "old now, so i am not sending it" in joined, state["sent"]
         assert "didn't get through" not in joined, state["sent"]
-        dead = [r for r in tg.deliveries() if r["state"] == "dead"]
-        assert len(dead) == 1 and "too old" in str(dead[0]), tg.deliveries()
+        stale = [r for r in tg.deliveries() if r["state"] == "stale"]
+        assert len(stale) == 1 and "too old" in str(stale[0]), tg.deliveries()
     finally:
         srv.stop()
 
@@ -143,6 +144,6 @@ def test_whatsapp_keeps_the_same_rule(tmp_path, monkeypatch, clock):
         joined = " ".join(state["sent"]).lower()
         assert "the answer he waited for" not in joined, state["sent"]
         assert "old now, so i am not sending it" in joined, state["sent"]
-        assert ch.deliveries()[0]["state"] == "dead"
+        assert ch.deliveries()[0]["state"] == "stale"
     finally:
         srv.stop()

@@ -72,6 +72,7 @@ OUTBOX_LATE = 300       # seconds after which a delivered message says it is lat
 OUTBOX_STALE = 3600     # seconds after which a queued message is not sent at all
 OUTBOX_NOTICE_AGE = 24 * 3600   # a notice is kept this long, then dropped
 OUTBOX_RETRY_MAX = 600          # the longest gap between attempts
+OUTBOX_ABANDON = 7 * 24 * 3600  # a stale row is abandoned only after this
 
 MAX_BODY = 2 * 1024 * 1024        # a webhook bigger than this is refused
 MAX_HEADER = 16 * 1024
@@ -257,6 +258,9 @@ class WhatsApp:
         # with a line saying so as soon as the channel answers. Store-backed:
         # a restart is when an undelivered message is most likely lost.
         self._outbox: list[str] = self._load_outbox()
+        # a restart is the one moment that knows an outage ended, so it is
+        # the only thing allowed to abandon a stale row (12-16)
+        self._sweep_stale()
         self._flushing = False
         self._tasks: set = set()
         self._seq = 0
@@ -668,6 +672,26 @@ class WhatsApp:
         """How many messages are waiting to be sent again."""
         return len(self._outbox)
 
+    def _sweep_stale(self) -> None:
+        """Abandon the stale rows that are never coming back: recoverable is
+        not permanent, and only a boot knows how long the channel was gone
+        (12-16)."""
+        if not self.store:
+            return
+        cutoff = time.time() - OUTBOX_ABANDON
+        try:
+            rows = self.store.delivery_rows("stale", limit=500)
+        except Exception:          # noqa: BLE001 - never block a boot
+            return
+        for r in rows:
+            try:
+                if float(r.get("ts") or 0) < cutoff:
+                    self.store.delivery_dead(
+                        r["id"], "abandoned at boot: stale past "
+                                 f"{int(OUTBOX_ABANDON // 86400)} days")
+            except Exception:      # noqa: BLE001
+                pass
+
     def _load_outbox(self) -> list:
         if not self.store:
             return []
@@ -754,7 +778,8 @@ class WhatsApp:
                         and not item.get("notice")):
                     self._outbox.remove(item)
                     self._save_outbox()
-                    await self._mark_dead(item, why="too old", age=age)
+                    await self._mark_dead(item, why="too old", age=age,
+                                          recoverable=True)
                     due.remove(item)
             if not due:
                 return
@@ -874,7 +899,8 @@ class WhatsApp:
                 if item in self._outbox:
                     self._outbox.remove(item)
                 self._save_outbox()
-                await self._mark_dead(item, why="too old", age=age)
+                await self._mark_dead(item, why="too old", age=age,
+                                      recoverable=True)
                 return
         if item.get("notice"):
             age = self._age_of(item)
@@ -895,14 +921,18 @@ class WhatsApp:
                 pass
 
     async def _mark_dead(self, item: dict, why: str = "gave up after retries",
-                         age: float = 0.0) -> None:
+                         age: float = 0.0,
+                         recoverable: bool = False) -> None:
         """A message that never went through is said once, then left. The
         line is queued when it cannot go out now, and a notice that dies is
         never announced again (12-16)."""
         did = item.get("id")
         if self.store and did:
             try:
-                self.store.delivery_dead(did, why)
+                if recoverable:
+                    self.store.delivery_stale(did, why)
+                else:
+                    self.store.delivery_dead(did, why)
             except Exception:      # noqa: BLE001
                 pass
         if item.get("notice"):

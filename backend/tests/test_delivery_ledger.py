@@ -71,7 +71,7 @@ def test_a_target_that_never_answers_is_marked_dead_with_one_line(
         tg, state = _tg(app, monkeypatch, lambda n: "fail")
         assert asyncio.run(tg.send("the answer he waited for")) is None
         _age_out(tg, T)
-        dead = [r for r in tg.deliveries() if r["state"] == "dead"]
+        dead = [r for r in tg.deliveries() if r["state"] == "stale"]
         assert len(dead) == 1, tg.deliveries()
         assert "too old" in str(dead[0]), dead
         assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
@@ -84,7 +84,7 @@ def test_a_target_that_never_answers_is_marked_dead_with_one_line(
                     if "the answer he waited for" in t.lower()], (
             "it retried a dead message")
         # the one line: the ledger says so, and the queue is empty
-        assert tg.deliveries("dead"), tg.deliveries()
+        assert tg.deliveries("stale"), tg.deliveries()
     finally:
         srv.stop()
 
@@ -170,7 +170,7 @@ def test_a_whatsapp_target_that_never_answers_is_marked_dead(
         ch, state = _wa(app, monkeypatch, lambda n: "fail")
         asyncio.run(ch.send("the answer he waited for"))
         _age_out(ch, W)
-        dead = [r for r in ch.deliveries() if r["state"] == "dead"]
+        dead = [r for r in ch.deliveries() if r["state"] == "stale"]
         assert len(dead) == 1, ch.deliveries()
         assert "too old" in str(dead[0]), dead
         assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
@@ -223,7 +223,7 @@ def test_a_dead_message_is_announced_once_and_never_again_after_a_restart(
         tg, state = _tg(app, monkeypatch, lambda n: "fail")
         asyncio.run(tg.send("the answer he waited for"))
         _age_out(tg, T)
-        dead_rows = [r for r in tg.deliveries() if r["state"] == "dead"]
+        dead_rows = [r for r in tg.deliveries() if r["state"] == "stale"]
         assert len(dead_rows) == 1, tg.deliveries()
         # the announcement never got through on this failing transport, so
         # the count of *attempts* to say it is what a restart must not grow
@@ -233,7 +233,7 @@ def test_a_dead_message_is_announced_once_and_never_again_after_a_restart(
                     if "the answer he waited for" in t.lower()
                     and "couldn't deliver" not in t.lower()], (
             "the restart re-sent a dead message")
-        dead = [r for r in second.deliveries() if r["state"] == "dead"]
+        dead = [r for r in second.deliveries() if r["state"] == "stale"]
         assert len(dead) == 1, dead              # not announced twice
         assert not [r for r in second.deliveries("pending")
                     if "not sending it" not in r["summary"]], (
@@ -283,7 +283,7 @@ def test_a_dead_whatsapp_message_is_not_retried_after_a_restart(
                     and "couldn't deliver" not in t.lower()], (
             "the restart re-sent a dead message")
         assert len(_said_once(second_state)) == 1, second_state["sent"]
-        dead = [r for r in second.deliveries() if r["state"] == "dead"]
+        dead = [r for r in second.deliveries() if r["state"] == "stale"]
         assert len(dead) == 1, dead
     finally:
         srv.stop()
