@@ -314,6 +314,7 @@ def report(results: list) -> str:
                      f"unverified, {c['stale']} stale, {c['failed']} failed")
     lines.append(f"{n['checked']} claims checked and backed, "
                  f"{n['unverified']} could not be backed, "
+                 f"{n['stale']} stale and needing a re-score, "
                  f"{n['failed']} failed")
     return "\n".join(lines)
 
@@ -326,7 +327,10 @@ def main(argv=None) -> int:
     docs = [a.doc] if a.doc else None
     res = list(check(docs))
     print(report(res))
-    bad = any(r["status"] == "failed" for r in res)
+    # a stale marker means the document contradicts the tree, and the document
+    # is what the score is read from: a green run over five claims that are no
+    # longer true is worse than a red one, because the red is true.
+    bad = any(r["status"] in ("failed", "stale") for r in res)
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump({"results": res, "ok": not bad}, fh, indent=2)

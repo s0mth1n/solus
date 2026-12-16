@@ -170,3 +170,17 @@ def test_the_real_docs_pass_today():
     assert not bad, bad
     assert len(res) >= 20
     assert all(r["doc"] in DT.DOCS for r in res)
+
+def test_a_stale_marker_fails_the_process(tmp_path):
+    """The exit code is the contract, not the list a function returns.
+
+    The gate found the stale status wired into the per-doc breakdown and
+    nowhere that mattered: the run printed "1 stale, 0 failed" and exited 0,
+    so a tree whose document contradicted it passed. This asserts the exit
+    code, because that is what a person or a pipeline reads.
+    """
+    doc = _doc(tmp_path, "a line <!--claim: gap | "
+                         "missing=solus/store.py::superseded_by -->" + NL)
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "stale"
+    assert DT.main(["--doc", str(doc)]) == 1
