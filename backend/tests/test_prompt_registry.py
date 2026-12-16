@@ -108,6 +108,16 @@ def test_the_prompt_is_the_rules_plus_the_generated_block():
     assert system[len(rules):].lstrip("\n") == _block(cfg)
 
 
+# WHAT PRODUCTION ACTUALLY SENDS. Agent._today_str() is "%A %Y-%m-%d", so a
+# real turn sends "Wednesday 2026-12-16", twenty characters, not the bare
+# "2026-12-16" this test used to pass. That ten-character gap is the whole
+# difference between the guard and the thing it guards (12-16: the box built
+# 17023 while this test measured 17013 and stayed green). Wednesday is the
+# longest weekday, so this is the worst case, and _PROD_NOW is a 24h time.
+_PROD_TODAY = "Wednesday 2026-12-16"
+_PROD_NOW = "18:25"
+_PROD_UTC = "2026-12-16 12:55"
+
 # The zone value the app sends when the zone is not known to be his, as
 # Agent._zone_for_prompt builds it. Named here so the budget test measures the
 # real string.
@@ -130,13 +140,26 @@ def test_the_prompt_stays_within_its_budget():
     by construction and only ever appears when the zone is not known to be
     his, so it has its own ceiling. One ceiling raised to fit the worst case
     would hand every ordinary turn 150 characters of slack it spends
-    silently, and a budget with slack in it stops measuring anything."""
+    silently, and a budget with slack in it stops measuring anything.
+
+    WHAT THIS CAUGHT (12-16): the test was green while his box was over the
+    ceiling, because it built the prompt with a bare date and production
+    sends a weekday with it. A budget test that measures a string no turn
+    sends cannot fail on production growth - the same class as a check that
+    cannot go red. It now builds the date the way Agent._today_str does.
+
+    History, with dates, so the numbers in the record are not floating: at
+    88ffcfab this test was red at 17013 against 17000. Main's prompt then
+    shrank, and at 6f28867f the bare-date string read 16960 while the
+    production-shaped one read 17001 - green on the harness string, one
+    character over on the real one."""
     cfg = _cfg()
-    common = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta",
-                                  "11:00", "2026-12-16 05:30")
+    common = prompts.front_system(cfg, _PROD_TODAY, "Asia/Calcutta",
+                                  _PROD_NOW, _PROD_UTC)
+    assert _PROD_TODAY.split()[0] in common      # the weekday is in the string
     assert len(common) < 17000
-    inferred = prompts.front_system(cfg, "2026-12-16", _INFERRED_ZONE,
-                                    "11:00", "2026-12-16 05:30")
+    inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
+                                    _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
     assert len(inferred) < 17150
