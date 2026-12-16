@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -50,6 +51,36 @@ def _git(prefix: str, *args: str) -> tuple:
     return p.returncode, (p.stdout or "").strip() or (p.stderr or "").strip()
 
 
+def _privilege(installer: str) -> dict:
+    """How an update gets root, or why it cannot.
+
+    The installer needs root. The service runs as a normal user, so either the
+    process already is root, or there is a sudo rule for exactly this command
+    (the installer writes one). `sudo -n` never prompts: a missing rule fails at
+    once instead of leaving a card that cannot work.
+    """
+    if os.geteuid() == 0:
+        return {"how": "root", "argv": [], "why": ""}
+    sudo = shutil.which("sudo")
+    if not sudo:
+        return {"how": "", "argv": [],
+                "why": ("the installer needs root, and sudo is not on this "
+                        "box, so this account cannot run it")}
+    try:
+        probe = subprocess.run(
+            [sudo, "-n", "-l", "bash", installer, "--upgrade"],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        probe = None
+    if probe is None or probe.returncode != 0:
+        return {"how": "", "argv": [],
+                "why": ("the installer needs root, and this account has no "
+                        "sudo rule for it: run the installer once to add "
+                        "/etc/sudoers.d/solus-update, or update from a shell "
+                        "on the box")}
+    return {"how": "sudo", "argv": [sudo, "-n"], "why": ""}
+
+
 def state(prefix: str = "") -> dict:
     """What is installed, and can this box update itself at all?"""
     prefix = prefix or prefix_of()
@@ -74,10 +105,16 @@ def state(prefix: str = "") -> dict:
     out["revision"] = rev if rc == 0 else ""
     rc, br = _git(prefix, "rev-parse", "--abbrev-ref", "HEAD")
     out["branch"] = br if rc == 0 else ""
-    out["command"] = f"bash {installer} --upgrade"
+    priv = _privilege(installer)
+    out["privilege"] = priv["how"]
+    out["command"] = " ".join(priv["argv"] + ["bash", installer, "--upgrade"])
     # a token is what makes an unattended fetch possible: the clone's remote is
     # plain https, so without one the fetch waits for a password that never
     # comes
+    if not priv["how"]:
+        # said first, because a card that cannot work is worse than no card
+        out["why"] = priv["why"]
+        return out
     if os.environ.get(TOKEN_ENV) or (token_path() and os.path.exists(token_path())):
         out["can_run"] = True
     else:
@@ -110,14 +147,22 @@ def run(prefix: str = "", branch: str = "", timeout: float = 1800.0) -> dict:
     if not st["managed"]:
         return {"ok": False, "rc": -1, "tail": st["why"], "seconds": 0.0}
     if not st["can_run"]:
-        return {"ok": False, "rc": -1, "tail": st["why"], "seconds": 0.0}
+        return {"ok": False, "rc": -1, "tail": st["why"], "refused": True,
+                "seconds": 0.0}
     env = dict(os.environ)
     if branch:
         env["SOLUS_BRANCH"] = branch
+    priv = _privilege(st["installer"])
+    if not priv["how"]:
+        # refused before anything starts: a half-run upgrade is worse than a
+        # refusal, and the installer would stop at its own root check anyway
+        return {"ok": False, "rc": -1, "tail": priv["why"], "refused": True,
+                "seconds": 0.0}
     started = time.time()
     try:
-        p = subprocess.run(["bash", st["installer"], "--upgrade"], env=env,
-                           capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(priv["argv"] + ["bash", st["installer"], "--upgrade"],
+                           env=env, capture_output=True, text=True,
+                           timeout=timeout)
         out = (p.stdout or "") + (p.stderr or "")
         rc = p.returncode
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -134,6 +179,8 @@ def summary(result: dict, prefix: str = "") -> str:
         return (f"Updated. Now on {st['revision'] or 'the new revision'}"
                 f" ({result['seconds']}s). The previous version is recorded, so "
                 "a rollback is one command if this one misbehaves.")
+    if result.get("refused"):
+        return "Not updating, and nothing was changed: " + result.get("tail", "")
     return ("The update did not finish, so nothing was replaced: "
             + (result.get("tail") or "no output")[-600:])
 

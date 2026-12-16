@@ -14,7 +14,7 @@ import pytest
 from tests.test_core import make_app, run
 
 
-def _app(tmp_path, monkeypatch, prefix, token=True):
+def _app(tmp_path, monkeypatch, prefix, token=True, sudo=True):
     """An app whose /update looks at a fake install rather than this checkout."""
     import solus.update as update_mod
     monkeypatch.setenv("SOLUS_PREFIX", prefix)
@@ -25,6 +25,16 @@ def _app(tmp_path, monkeypatch, prefix, token=True):
     else:
         monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
         monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    # a privilege route, or /update would refuse before it ever asked
+    import subprocess as _sp
+    b = tmp_path / "fakebin"
+    b.mkdir(exist_ok=True)
+    sd = b / "sudo"
+    sd.write_text("#!/bin/sh\n"
+                  + ('if [ "$2" = "-l" ]; then exit 0; fi\nshift 1\nexec "$@"\n'
+                     if sudo else "exit 1\n"))
+    os.chmod(sd, 0o755)
+    monkeypatch.setenv("PATH", f"{b}:{os.environ['PATH']}")
     app, _srv = make_app(tmp_path, [])
     said = []
 
@@ -75,7 +85,9 @@ def test_update_now_asks_first_and_a_denial_runs_nothing(tmp_path,
     app._approve_answer = False
     assert run(app._command("/update now", {"message_id": 7})) is True
     assert len(asked) == 1
-    assert asked[0]["command"] == f"bash {prefix}/deploy/install.sh --upgrade"
+    assert asked[0]["command"].endswith(
+        f"bash {prefix}/deploy/install.sh --upgrade")
+    assert "-n bash" in asked[0]["command"]   # it will really run as root
     assert "Not updating" in said[-1]
     assert not marker.exists()
 
@@ -100,4 +112,19 @@ def test_without_a_token_it_does_not_ask_at_all(tmp_path, monkeypatch):
     assert run(app._command("/update now", {"message_id": 3})) is True
     assert asked == []
     assert "cannot update this box yet" in said[-1]
+    assert not marker.exists()
+
+
+def test_without_root_it_does_not_raise_a_card_that_cannot_work(tmp_path,
+                                                                monkeypatch):
+    """The service user cannot run the installer. The card must not appear at
+    all: a card that offers a command which cannot work is worse than none."""
+    marker = tmp_path / "ran.txt"
+    prefix = _install(tmp_path, marker)
+    app, said, asked = _app(tmp_path, monkeypatch, prefix, sudo=False)
+    app._approve_answer = True
+    assert run(app._command("/update now", {"message_id": 5})) is True
+    assert asked == []
+    assert "cannot update this box yet" in said[-1]
+    assert "needs root" in said[-1]
     assert not marker.exists()

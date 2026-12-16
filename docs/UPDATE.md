@@ -43,6 +43,40 @@ it finished, and on a failure says nothing was replaced and shows the tail.
 An update replaces the code that is answering him, which is why it is behind a
 card and not a background job.
 
+## Root
+
+The installer needs root; the service runs as a normal user. So the installer
+writes one sudoers rule, for exactly one command and nothing else:
+
+```
+# /etc/sudoers.d/solus-update, 0440, validated with visudo before it is written
+solus ALL=(root) NOPASSWD: /bin/bash /opt/solus/deploy/install.sh --upgrade
+```
+
+`/update` then runs `sudo -n`, which never prompts: a missing rule fails at
+once instead of leaving a card nobody can complete. When there is no rule and
+the process is not root, `/update` says so and raises no card at all:
+
+```
+Installed: 8518334 on solus/self-update in /opt/solus.
+I cannot update this box yet: the installer needs root, and this account has no
+sudo rule for it: run the installer once to add /etc/sudoers.d/solus-update, or
+update from a shell on the box.
+```
+
+Two lines of defence against a half-run upgrade: the command refuses before it
+starts anything, and the installer refuses at its own root check even if
+something did run it as the wrong user:
+
+```
+$ bash /opt/solus/deploy/install.sh --upgrade
+install: run as root: sudo SOLUS_GIT_TOKEN=... bash deploy/install.sh
+```
+
+If `visudo` is missing at install time, no rule is written and the installer
+says so; `/update` then refuses and says why, and updating from a shell on the
+box still works.
+
 ## Where the token comes from
 
 The clone's remote is plain https, so a fetch with no credential waits for a

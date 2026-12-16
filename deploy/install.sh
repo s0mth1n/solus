@@ -633,6 +633,38 @@ if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ] && command -v runuser >/dev/null 2>&1
   fi
 fi
 
+# ------------------------------------- 7b. let the box update itself
+# /update runs this same installer with --upgrade, and it needs root. One
+# sudoers rule, for exactly this command and no other, is how the service user
+# gets it: `sudo -n` then fails at once when the rule is absent instead of
+# leaving a card that cannot work.
+SUDOERS="${ROOT}/etc/sudoers.d/solus-update"
+if [ "$DRY" = "1" ]; then
+  printf '  would write %s (one NOPASSWD rule for the upgrade)\n' "$SUDOERS"
+elif [ -z "$ROOT" ]; then
+  if command -v visudo >/dev/null 2>&1; then
+    install -d -m 0750 "$(dirname "$SUDOERS")"
+    cat > "$SUDOERS.tmp" <<SUDO
+# written by solus/deploy/install.sh: /update runs the installer's own upgrade
+${USER_NAME} ALL=(root) NOPASSWD: /bin/bash ${PREFIX}/deploy/install.sh --upgrade
+SUDO
+    if visudo -c -q -f "$SUDOERS.tmp" >/dev/null 2>&1; then
+      mv "$SUDOERS.tmp" "$SUDOERS"
+      chmod 0440 "$SUDOERS"
+      record "$SUDOERS"
+      printf '  %s may run one command as root: the upgrade (%s)\n' \
+        "$USER_NAME" "$SUDOERS"
+    else
+      rm -f "$SUDOERS.tmp"
+      printf '  the sudoers rule did not validate: /update will refuse and say\n'
+      printf '  it needs root. Updating from a shell on the box still works.\n'
+    fi
+  else
+    printf '  no visudo: not writing a sudoers rule, so /update will refuse and\n'
+    printf '  say it needs root. Updating from a shell on the box still works.\n'
+  fi
+fi
+
 # ----------------------------------------------------------- 7b. log rotation
 step 7/9 "log rotation"
 if [ -f "$PREFIX/deploy/solus.logrotate" ]; then

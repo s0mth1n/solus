@@ -18,7 +18,27 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 from solus import update
+
+
+def _fake_sudo(tmp_path, monkeypatch, allow=True):
+    """sudo on PATH: the -l probe answers as `allow` says, and the real command
+    is run as it would be. Keeps the test off the box's real sudo rules."""
+    b = tmp_path / "fakebin"
+    b.mkdir(exist_ok=True)
+    p = b / "sudo"
+    if allow:
+        p.write_text("#!/bin/sh\n"
+                     'if [ "$2" = "-l" ]; then exit 0; fi\n'
+                     'shift 1\nexec "$@"\n')
+    else:
+        p.write_text("#!/bin/sh\necho 'sudo: a password is required' >&2\n"
+                     "exit 1\n")
+    os.chmod(p, 0o755)
+    monkeypatch.setenv("PATH", f"{b}:{os.environ['PATH']}")
+    return b
 
 
 def _checkout(tmp_path, installer=True):
@@ -60,6 +80,7 @@ def test_without_a_token_it_says_why_it_cannot_fetch(tmp_path, monkeypatch):
     monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
     monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
     prefix = _checkout(tmp_path)
+    _fake_sudo(tmp_path, monkeypatch)
     st = update.state(prefix)
     assert st["managed"] is True
     assert st["revision"]                     # a real short rev
@@ -79,10 +100,13 @@ def test_the_card_quotes_the_command_that_will_actually_run(tmp_path,
     token.write_text("not-a-real-token\n")
     monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
     prefix = _checkout(tmp_path)
+    _fake_sudo(tmp_path, monkeypatch)
     st = update.state(prefix)
     assert st["can_run"] is True
     # the command is the installer's own upgrade, named in full
-    assert st["command"] == f"bash {prefix}/deploy/install.sh --upgrade"
+    assert st["command"].endswith(
+        f"bash {prefix}/deploy/install.sh --upgrade")
+    assert "-n bash" in st["command"]
     text = update.report(st)
     assert st["command"] in text
     assert "/update now" in text
@@ -95,6 +119,7 @@ def test_it_runs_the_installer_rather_than_pulling_by_itself(tmp_path,
     that the upgrade ran the installer's own path and nothing else."""
     monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
+    _fake_sudo(tmp_path, monkeypatch)
     marker = tmp_path / "ran.txt"
     with open(os.path.join(prefix, "deploy", "install.sh"), "w") as f:
         f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" > {marker}\nexit 0\n')
@@ -110,6 +135,7 @@ def test_it_runs_the_installer_rather_than_pulling_by_itself(tmp_path,
 def test_a_failed_update_says_nothing_was_replaced(tmp_path, monkeypatch):
     monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
     prefix = _checkout(tmp_path)
+    _fake_sudo(tmp_path, monkeypatch)
     with open(os.path.join(prefix, "deploy", "install.sh"), "w") as f:
         f.write("#!/bin/sh\necho 'the preflight failed (above). Nothing was "
                 "started.'\nexit 1\n")
@@ -120,3 +146,72 @@ def test_a_failed_update_says_nothing_was_replaced(tmp_path, monkeypatch):
     assert r["ok"] is False
     text = update.summary(r, prefix)
     assert "did not finish" in text and "preflight failed" in text
+
+
+# ------------------------------------------------------------ privilege
+def test_without_root_or_a_sudo_rule_it_refuses_and_changes_nothing(
+        tmp_path, monkeypatch):
+    """The service runs as a normal user and the installer needs root. The
+    refusal has to come before anything starts."""
+    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    prefix = _checkout(tmp_path)
+    marker = tmp_path / "ran.txt"
+    with open(os.path.join(prefix, "deploy", "install.sh"), "w") as f:
+        f.write(f'#!/bin/sh\nprintf ran > {marker}\nexit 0\n')
+    token = tmp_path / "git-token"
+    token.write_text("x\n")
+    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+    _fake_sudo(tmp_path, monkeypatch, allow=False)
+    st = update.state(prefix)
+    assert st["can_run"] is False
+    assert "needs root" in st["why"] and "sudo rule" in st["why"]
+    assert "sudo -n" not in st["command"]      # nothing that cannot work
+    assert "cannot update this box yet" in update.report(st)
+    r = update.run(prefix)
+    assert r["ok"] is False and r.get("refused") is True
+    assert not marker.exists()
+    assert "nothing was changed" in update.summary(r)
+
+
+def test_the_privileged_path_runs_the_installer_as_root(tmp_path,
+                                                        monkeypatch):
+    monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
+    prefix = _checkout(tmp_path)
+    marker = tmp_path / "ran.txt"
+    seen = tmp_path / "argv.txt"
+    with open(os.path.join(prefix, "deploy", "install.sh"), "w") as f:
+        f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" > {marker}\n'
+                f'printf "%s\\n" "$0" > {seen}\nexit 0\n')
+    token = tmp_path / "git-token"
+    token.write_text("x\n")
+    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+    _fake_sudo(tmp_path, monkeypatch)
+    st = update.state(prefix)
+    assert st["privilege"] == "sudo"
+    assert st["can_run"] is True
+    assert st["command"].endswith(f"bash {prefix}/deploy/install.sh --upgrade")
+    assert "-n bash" in st["command"]      # the card quotes this
+    r = update.run(prefix)
+    assert r["ok"] is True, r
+    assert marker.read_text().strip() == "--upgrade"
+
+
+def test_the_real_installer_refuses_a_non_root_upgrade(tmp_path):
+    """The second line of defence: even if something ran it as the service
+    user, the installer stops at its own root check instead of half-upgrading."""
+    import subprocess
+    script = os.path.join(os.path.dirname(os.path.dirname(HERE)),
+                          "deploy", "install.sh")
+    if not os.path.exists(script):
+        import pytest
+        pytest.skip("no installer in this tree")
+    if os.geteuid() == 0:
+        import pytest
+        pytest.skip("running as root: this test is about a non-root refusal")
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("SOLUS_ROOT", "SOLUS_DRY_RUN")}
+    env.pop("SOLUS_TEST_FAST", None)
+    r = subprocess.run(["bash", script, "--upgrade"], env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode != 0
+    assert "run as root" in (r.stdout + r.stderr)
