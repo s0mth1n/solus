@@ -322,6 +322,43 @@ LEGIBLE_MIN_PX = 6.0     # a line of text shorter than this cannot be read
 LEGIBLE_MIN_LINES = 3    # ... and a page is only a page with this many lines
 
 
+def _page_crop(g):
+    """The bright region of the frame, when the picture is a page on something
+    darker. Returns the image unchanged when the bright region is the whole
+    frame, when it is too small to be a page, or when anything goes wrong -
+    this narrows a measurement, it never decides a refusal."""
+    try:
+        w, h = g.size
+        hist = g.histogram()
+        total = float(w * h)
+        if total <= 0:
+            return g
+        acc, lo = 0, 0
+        for v, n in enumerate(hist):
+            acc += n
+            if acc >= total * 0.02:
+                lo = v
+                break
+        acc, hi = 0, 255
+        for v in range(255, -1, -1):
+            acc += hist[v]
+            if acc >= total * 0.02:
+                hi = v
+                break
+        if hi - lo < 8:
+            return g
+        thr = lo + (hi - lo) // 2
+        box = g.point(lambda v: 255 if v >= thr else 0).getbbox()
+        if not box:
+            return g
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        if bw * bh < 0.05 * w * h or (bw, bh) == (w, h):
+            return g
+        return g.crop(box)
+    except Exception:                                      # noqa: BLE001
+        return g
+
+
 def text_lines(data: bytes) -> dict:
     """How tall the lines of text in this picture are, measured from the ink.
 
@@ -342,6 +379,19 @@ def text_lines(data: bytes) -> dict:
     try:
         with Image.open(io.BytesIO(data)) as im:
             g = im.convert("L")
+            # MEASURE THE PAGE, NOT THE FRAME (12-17). A page photographed on
+            # a desk occupies part of the picture, and a row through a line of
+            # text is averaged across the whole width: the paper beside the
+            # page pulls the row's mean up, so only the densest few rows of
+            # each line fall below the ink threshold. Measured on the cutoff
+            # fixture (a 520x420 page on a dark 900x1100 desk, text drawn at
+            # 16 and 22 px): the page on its own measures no lines at all, the
+            # same page on a white surround measures none, and on the dark
+            # desk it measured 5 px a line - a number about the frame, not the
+            # text, and low enough to refuse a page that is perfectly legible.
+            # So the measurement is taken inside the bright region when the
+            # frame has one, which is the page.
+            g = _page_crop(g)
             w, h = g.size
             if h < 8 or w < 8:
                 return {}
