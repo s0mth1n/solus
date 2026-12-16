@@ -127,8 +127,14 @@ def test_the_runner_up_is_named_with_what_it_lost_on(tmp_path):
 
 
 def test_a_row_that_did_not_make_the_cut_is_the_runner_up(tmp_path):
+    """QUERIED WITH A WORD, NOT WITH FILLER (gate 12-18): this used to ask
+    recall("the"), and it only worked because a stopword matched every row -
+    the same false match that made "where did i ate" return the dentist. A
+    filler word is no longer searched, so the test asks with a word that is
+    really in two rows: "gym" is in the visit schedule and in the membership,
+    limit 1 cuts one and the other is the runner-up."""
     st = _corpus(tmp_path)
-    why = st.recall_why("the", limit=1, now=NOW)
+    why = st.recall_why("gym", limit=1, now=NOW)
     assert len(why["lines"]) == 1
     r = why["runner_up"]
     assert r is not None and r["line"] != why["lines"][0]
