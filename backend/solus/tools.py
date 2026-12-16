@@ -1414,6 +1414,20 @@ def _remember(args, ctx, app):
 def _forget(args, ctx, app):
     q = args["query"]
     n = ctx.store.forget(q)
+    # THE REPLY IS CHECKED AGAINST THE STORE, NOT COMPOSED BESIDE IT: a
+    # "cleared" that leaves the row behind is worse than a refusal
+    rep0 = ctx.store.forget_report(q)
+    if rep0.get("left"):
+        left = rep0["left"]
+        pins = [x for x in left if x.get("pinned")]
+        why = ("pinned, so a model-called forget leaves them"
+               if pins else "still in the store")
+        return (f"not cleared: {len(left)} fact(s) still match "
+                f"({why}): " + "; ".join(x["text"][:60] for x in left[:3]))
+    if n:
+        return (f"forgotten: removed {n} fact(s) about "
+                f"{', '.join(rep0.get('words') or [])}; none left, and a "
+                f"passive writer cannot put it back (your own words would)")
     try:
         from . import memfiles
         n += memfiles.forget(ctx.cfg.data_dir, q)
@@ -1431,6 +1445,11 @@ def _forget(args, ctx, app):
         gone = (n + r.get("notes", 0) + r.get("history", 0)
                 + r.get("summaries", 0) + r.get("summary_versions", 0)
                 + r.get("memory_files", 0))
+        if gone == 0 and not m.get("history") and not m.get("pinned_memories"):
+            # nothing anywhere: say that, rather than "removed 0 items"
+            return (f"nothing matched: I hold nothing about "
+                    f"{', '.join(rep0.get('words') or []) or 'that'} in "
+                    f"facts, notes, history or summaries")
         txt = f"removed {gone} item(s) across facts, notes, chat history and summaries"
         left = []
         if m.get("pinned_memories"):

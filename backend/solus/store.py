@@ -3421,10 +3421,27 @@ class Store:
                     out.add(_recall_id(a))
         return out
 
+    # the words that say WHAT TO DO, not what to forget: "forget the
+    # dentist appointment" matched nothing while every word had to appear,
+    # because no fact about the dentist contains the word "forget"
+    _FORGET_STOP = frozenset({
+        "forget", "remove", "delete", "erase", "drop", "clear", "scrub",
+        "that", "this", "the", "and", "for", "from", "about", "please",
+        "memory", "fact", "facts", "thing", "stuff", "remember", "all",
+        "everything", "any", "its", "his", "her", "their", "our", "you",
+        "your", "mine", "was", "were", "did", "does"})
+
+    @classmethod
+    def forget_words(cls, query: str) -> list:
+        """The subject words of a forget request, instruction words dropped."""
+        words = [w for w in re.findall(r"\w+", (query or "").lower())
+                 if len(w) > 2 and w not in cls._FORGET_STOP]
+        return words[:6]
+
     def forget(self, query: str) -> int:
         """Delete facts matching the query ('forget my old address').
         Returns how many were removed."""
-        words = [w for w in query.split() if len(w) > 2][:4]
+        words = self.forget_words(query)
         if not words:
             return 0
         clause = " AND ".join("text LIKE ?" for _ in words)
@@ -3448,6 +3465,18 @@ class Store:
             self.vault_fts_del("memory", str(r["id"]))
             self._vec_del(r["id"])
         self.db.commit()
+        # A FORGOTTEN FACT STAYS FORGOTTEN: the rows are gone, and a
+        # tombstone keeps a passive writer (the dream pass, an import, a
+        # tool) from putting the same fact back. His own words lift it.
+        for t in texts:
+            try:
+                self._tombstone_text(t)
+            except Exception:                          # noqa: BLE001
+                pass
+        try:
+            self._tombstone_topic(query)
+        except Exception:                              # noqa: BLE001
+            pass
         if texts:
             try:
                 from . import vault
@@ -3455,6 +3484,28 @@ class Store:
             except Exception:
                 pass
         return len(rows)
+
+    def forget_report(self, query: str) -> dict:
+        """What a forget actually did, checked against the store afterwards.
+
+        A reply that says "cleared" while the row is still there is worse
+        than a refusal: this re-reads the store and names anything that
+        still matches, so the answer can be true."""
+        words = self.forget_words(query)
+        left = []
+        if words:
+            clause = " AND ".join("text LIKE ?" for _ in words)
+            try:
+                rows = self.db.execute(
+                    f"SELECT id, text, pinned FROM memory WHERE {clause}",
+                    [f"%{w}%" for w in words]).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            for r in rows:
+                left.append({"id": r["id"], "text": r["text"],
+                             "pinned": bool(r["pinned"])})
+        return {"words": words, "left": left,
+                "tombstoned": bool(self._tombstones_load())}
 
     # ---- scrub derived copies: summaries, their versions, memory files ----
 
