@@ -50,7 +50,17 @@ class MockLLMServer:
                                 "in progress" in sysmsg
                                 else "front")
                         q = self.script.get(lane, [])
-                        step = q.pop(0) if q else {"content": "?"}
+                        if q and callable(q[0]):
+                            # A SCRIPT THAT ANSWERS BY CONTENT (12-16): a
+                            # callable gets the request body and returns the
+                            # step, so a test can answer what the request IS
+                            # instead of which call number it happens to be.
+                            # A list script is consumed in call order, and one
+                            # extra call added anywhere shifts every later
+                            # step onto the wrong turn.
+                            step = q[0](body)
+                        else:
+                            step = q.pop(0) if q else {"content": "?"}
                     else:
                         step = self.script.pop(0) if self.script else {"content": "?"}
                 if step.get("delay"):

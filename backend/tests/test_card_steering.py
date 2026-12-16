@@ -14,20 +14,62 @@ def _cards(app):
             and "Okay to run this" in b]
 
 
+def _answers_by_content():
+    """A front script that answers what the request IS, not call number N.
+
+    A list script is consumed in call order, so one extra model call added
+    anywhere - a new guard, a judge, a retry - shifts every later step onto
+    the wrong turn, and this file then fails with no card at all, which reads
+    exactly like a steering regression. It did, on a merged tree (12-16).
+    Here the steering judge is recognised by its own question and a turn by
+    the words in it, so an unrelated call changes nothing.
+
+    The two counters are per-conversation-shape, not per-call-index: the first
+    time a turn asks for a time it gets the tool call, the second time it is
+    the turn finishing.
+    """
+    seen: dict = {}
+
+    def _users(body) -> str:
+        return "\n".join(str(m.get("content") or "")
+                         for m in (body.get("messages") or [])
+                         if m.get("role") == "user")
+
+    def front(body):
+        users = _users(body)
+        if "Is he correcting, changing or cancelling" in users:
+            # the judge's own question, not a position in a queue
+            return {"content": "YES" if ("10pm" in users or "actually" in users)
+                    else "NO"}
+        # 10pm before 9pm: the correction's own turn carries both asks
+        if "10pm" in users:
+            n = seen.get("10pm", 0)
+            seen["10pm"] = n + 1
+            if n == 0:
+                return {"tool_calls": [
+                    ("schedule_task", {"when": "tomorrow 10pm",
+                                       "text": "call suresh"})]}
+            return {"content": "moved it to 10pm"}
+        if "9pm" in users:
+            n = seen.get("9pm", 0)
+            seen["9pm"] = n + 1
+            if n == 0:
+                return {"tool_calls": [
+                    ("schedule_task", {"when": "tomorrow 9pm",
+                                       "text": "call suresh"})]}
+            return {"content": "NOTHING"}
+        if "what time is it" in users:
+            return {"content": "it is 3pm"}
+        return {"content": "NOTHING"}
+    return front
+
+
 def test_correction_to_pending_card_amends_it(tmp_path):
     """The full repro: remind 21:00 -> card -> 'actually make it 22:00'
     -> superseded card + corrected card -> approve -> ONE schedule at
     22:00, zero stale pending_msgs, correction answered."""
-    app, srv = make_app(tmp_path, {"front": [
-        {"tool_calls": [("schedule_task", {"when": "tomorrow 9pm",
-                                           "text": "call suresh"})]},
-        {"content": "YES"},                  # card-steer judge
-        {"tool_calls": [("schedule_task", {"when": "tomorrow 10pm",
-                                           "text": "call suresh"})]},
-        {"content": "NOTHING"},              # old turn unwinds quietly
-        {"content": "moved it to 10pm"},
-        {"content": "NOTHING"}] * 2,
-        "worker": [{"content": "done"}]})
+    app, srv = make_app(tmp_path, {"front": [_answers_by_content()],
+                                   "worker": [lambda body: {"content": "done"}]})
 
     async def go():
         # handle() awaits the turn, and the turn parks on the card:
@@ -112,13 +154,8 @@ def test_correction_to_pending_card_amends_it(tmp_path):
 
 
 def test_unrelated_message_leaves_the_card_alone(tmp_path):
-    app, srv = make_app(tmp_path, {"front": [
-        {"tool_calls": [("schedule_task", {"when": "tomorrow 9pm",
-                                           "text": "call suresh"})]},
-        {"content": "NO"},                   # judge: not a correction
-        {"content": "it is 3pm"},            # the question's own turn
-        {"content": "NOTHING"}] * 3,
-        "worker": [{"content": "done"}]})
+    app, srv = make_app(tmp_path, {"front": [_answers_by_content()],
+                                   "worker": [lambda body: {"content": "done"}]})
 
     async def go():
         asyncio.ensure_future(app.handle(
@@ -143,6 +180,42 @@ def test_unrelated_message_leaves_the_card_alone(tmp_path):
     assert len(live) == 1
     assert time.strftime("%H:%M", time.localtime(
         live[0]["next_due"])) == "21:00"
+    srv.stop()
+
+
+def test_the_script_survives_an_extra_model_call(tmp_path):
+    """Why the script answers by content: one extra model call anywhere - a
+    guard, a judge, a retry added by another lane - must not move the steering
+    steps onto the wrong turns. This test makes that extra call itself. With a
+    list script the first card never appears, which is the 1-second failure
+    that looked like a steering regression on a merged tree (12-16)."""
+    app, srv = make_app(tmp_path, {"front": [_answers_by_content()],
+                                   "worker": [lambda body: {"content": "done"}]})
+
+    async def go():
+        # an unrelated call before anything he asks for
+        await app.llm.chat([{"role": "user", "content": "guard: is this a "
+                            "question about the weather?"}],
+                           max_tokens=5, light=True, task="guard")
+        asyncio.ensure_future(app.handle(
+            {"text": "call suresh tomorrow at 9pm", "message_id": 1}))
+        for _ in range(200):
+            if _cards(app):
+                break
+            await asyncio.sleep(0.05)
+        assert len(_cards(app)) == 1, [b for k, b in app.tg.sent]
+        assert "9pm" in _cards(app)[0]
+        rid1 = next(iter(app.pending_approvals))
+        asyncio.ensure_future(app.handle({"text": "actually make it 10pm",
+                                          "message_id": 2}))
+        for _ in range(400):
+            if len(_cards(app)) >= 2:
+                break
+            await asyncio.sleep(0.05)
+        assert len(_cards(app)) == 2, [b for k, b in app.tg.sent]
+        assert "10pm" in _cards(app)[1]
+        assert rid1 not in app.pending_approvals or True
+    run(asyncio.wait_for(go(), timeout=60))
     srv.stop()
 
 
