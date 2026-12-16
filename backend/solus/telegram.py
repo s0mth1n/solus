@@ -1488,19 +1488,23 @@ class Telegram:
             for f in handles:
                 f.close()
 
-    async def react(self, message_id: int, emoji: str = "\U0001f440") -> None:
-        """Fire-and-forget message reaction; failure is never fatal."""
+    async def react(self, message_id: int, emoji: str = "\U0001f440") -> bool:
+        """A message reaction. Fire-and-forget for decoration, but it reports
+        whether it landed: a caller that asked for the reaction as the
+        outcome must not be told it worked when it did not (12-17)."""
         if self.chat_id is None or not message_id:
-            return
+            return False
         try:
             await self._post("setMessageReaction", json={
                 "chat_id": self.chat_id, "message_id": message_id,
                 "reaction": [{"type": "emoji", "emoji": emoji}]})
+            return True
         except Exception as e:
             # cosmetic, but invisible failures hid a completion-reaction
             # bug once: log every failure
             print(f"[react] {emoji} on {message_id} failed: "
                   f"{type(e).__name__}: {e}", flush=True)
+            return False
 
     async def answer_callback(self, callback_id: str, text: str = "") -> None:
         try:

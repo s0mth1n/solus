@@ -38,7 +38,10 @@ class LineTG:
         self._emit("photo", path=str(path), caption=str(caption or ""))
 
     async def react(self, message_id, emoji="\U0001f440"):
+        # the emit is all a worker can know: the parent does the send, and
+        # the child cannot see whether it landed (12-17)
         self._emit("react", message_id=message_id, emoji=str(emoji))
+        return None
 
     async def answer_callback(self, callback_id, text=""):
         self._emit("cb", text=str(text or ""))

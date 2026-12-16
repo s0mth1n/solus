@@ -1506,7 +1506,7 @@ class WhatsApp:
         removes the reaction, which is the same call."""
         to = self._recipient()
         if not to or not message_id:
-            return
+            return False
         payload = {"messaging_product": "whatsapp", "recipient_type":
                    "individual", "to": to, "type": "reaction",
                    "reaction": {"message_id": str(message_id),
@@ -1516,11 +1516,13 @@ class WhatsApp:
         except Exception as e:         # noqa: BLE001
             print(f"[whatsapp] react failed: {type(e).__name__}: {e}",
                   flush=True)
-            return
+            return False
         if got is None or not _wamid(got):
             # cosmetic, but an invisible failure hid a completion-reaction
             # bug on the other door once: say it rather than swallow it
             print(f"[whatsapp] react on {message_id} unconfirmed", flush=True)
+            return False
+        return True
 
     async def typing(self) -> None:
         return None
