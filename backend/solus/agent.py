@@ -28374,12 +28374,25 @@ def _recurrence_from_turn(turn: str):
     m = _RECURRENCE_TURN.search(t)
     if not m:
         return None
-    clock = re.search(r"\b(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b",
-                      t[m.end():])
+    # A BARE HOUR IS A TIME HE GAVE TOO (gate 12-17): "remind me every day
+    # at 8" has no am/pm, so this returned None, the reminder lane's no-time
+    # default fired first (when=None, minutes=60) and the cadence was thrown
+    # away - a daily reminder landed once, an hour later. _parse_when already
+    # reads "every day at 8" as 08:00, so the reader is the only thing in the
+    # way, and it hands the hour on as he wrote it.
+    #
+    # THE "at" IS REQUIRED FOR A BARE HOUR, and the hour is bounded to 0-23:
+    # with "at" optional and the number unbounded, "every day 8 times" became
+    # 08:00 and "every day 2 hours of study" became 02:00. A number with am
+    # or pm is a time without the "at" ("every day 8am").
+    rest = t[m.end():]
+    _bare = r"(?:[01]?\d|2[0-3])(?::[0-5]\d)?"
+    clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", rest) \
+        or re.search(rf"\b({_bare})\s*(am|pm)\b", rest)
     if not clock:
         return None
     word = " ".join(m.group(1).split())
-    return f"{word} at {clock.group(1).replace(' ', '')}"
+    return f"{word} at {clock.group(1)}{clock.group(2) or ''}"
 
 
 def _when_from_turn(turn: str):
