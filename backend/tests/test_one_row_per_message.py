@@ -119,3 +119,20 @@ def test_two_messages_with_the_same_words_are_two_rows(tmp_path):
     rows = [r for r in _user_rows(app) if r[1] == "ok"]
     assert len(rows) == 2, rows
     assert [r[2] for r in rows] == [301, 302], rows
+
+
+def test_a_msg_id_that_is_not_an_id_is_said_not_swallowed(tmp_path):
+    """The dedupe key is coerced once, and a key that cannot be coerced is
+    logged rather than quietly switching the dedupe off."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        app.store.add_message("chat", "user", "one", msg_id="not-an-id")
+        app.store.add_message("chat", "user", "two", msg_id=501)
+        app.store.add_message("chat", "user", "two", msg_id=501)
+    finally:
+        srv.stop()
+    rows = _user_rows(app)
+    assert [r[1] for r in rows].count("one") == 1, rows
+    assert [r[1] for r in rows].count("two") == 1, rows
+    log = (tmp_path / "log.jsonl").read_text(encoding="utf-8")
+    assert "message_msg_id_uncoercible" in log, log[-400:]
