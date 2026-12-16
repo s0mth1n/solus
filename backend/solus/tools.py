@@ -57,6 +57,17 @@ _SECRET_IS = re.compile(
 _GROUPED_NUM = re.compile(r"\b(?:\d[ -]?){12,19}\b")
 
 
+def _words(e: BaseException) -> str:
+    """The sentence, not the class name.
+
+    Everything built here as a tool result is read by the model and relayed to
+    him, so a Python class in it is a class name said to a person (main 12-16).
+    The exception's own sentence says what went wrong; the class name says what
+    kind of object raised, which belongs in the log, not in his ear.
+    """
+    return str(e)[:200] or "it did not say why"
+
+
 def _luhn(digits: str) -> bool:
     s, alt = 0, False
     for ch in reversed(digits):
@@ -1499,7 +1510,7 @@ def _tool_refusal_text(name: str, args, exc: Exception, ctx) -> str:
         except Exception:
             pass
     if not isinstance(exc, (TypeError, ValueError)):
-        return f"error: {type(exc).__name__}: {exc}"
+        return "error: " + _words(exc)
     # a path-scope refusal raised as a ValueError is not a number that could
     # not be parsed: telling the worker to check its numbers sends it to fix
     # the one thing that is right (live 12-10, the register's trace)
@@ -3442,7 +3453,7 @@ async def _receipt_currency(args, ctx, app):
     try:
         store.kv_set(key, cur)
     except Exception as e:                                 # noqa: BLE001
-        return (f"error: I could not remember that ({type(e).__name__}).")
+        return ("error: I could not remember that (" + _words(e) + ").")
     path = _sheet_path(args, ctx, app)
     changed = []
     if os.path.exists(path):
@@ -3495,7 +3506,7 @@ async def _expense_total(args, ctx, app):
         rows = _sheet_rows(path)
     except OSError as e:
         return (f"error: the sheet at {path} could not be read "
-                f"({type(e).__name__}).")
+                "(" + _words(e) + ").")
     return _receipt.totals_report(rows, period=str(args.get("month") or ""),
                                   category=str(args.get("category") or ""),
                                   sheet=path)
@@ -3623,7 +3634,7 @@ async def _read_receipt(args, ctx, app):
             data = f.read(24 * 1024 * 1024)
     except OSError as e:
         return (f"error: I could not open {args.get('path')} "
-                f"({type(e).__name__}), so there is nothing to read.")
+                "(" + _words(e) + "), so there is nothing to read.")
     if not data:
         return ("error: that file is empty, so there is nothing to read. "
                 "Send the picture again.")
@@ -5733,7 +5744,7 @@ async def _web_fetch(args, ctx, app):
                 "slow. Do not retry it; use another source or say plainly "
                 "that you could not check it.")
     except _NET_ERRORS as e:
-        return (f"error: could not reach that page ({type(e).__name__}). "
+        return ("error: could not reach that page (" + _words(e) + "). "
                 "Do not install anything; try another source or report it.")
     tm = re.search(r"(?is)<title[^>]*>(.*?)</title>", r.text)
     title = html.unescape(re.sub(r"\s+", " ", tm.group(1))).strip() if tm else ""
@@ -7138,7 +7149,7 @@ async def _image_generate(args, ctx, app):
             break
         except Exception as e:                # noqa: BLE001 - a line, not a crash
             wait_line = ("The free image provider could not be reached "
-                         f"({type(e).__name__}). Nothing was made.")
+                         "(" + _words(e) + "). Nothing was made.")
             break
         body = getattr(r, "content", b"") or b""
         ctype = str((getattr(r, "headers", {}) or {}).get("content-type", ""))
@@ -8496,7 +8507,7 @@ async def _group_state(args, ctx, app):
         ok = await app.tg.leave_chat(cid)
     except Exception as e:            # noqa: BLE001 - say why, claim nothing
         return (f"error: could not leave {title}: "
-                f"{type(e).__name__}: {e}. Nothing changed.")
+                + _words(e) + ". Nothing changed.")
     if not ok:
         return f"error: could not leave {title}. Nothing changed."
     store.group_mark_left(cid)
@@ -8668,7 +8679,7 @@ async def _send_person(args, ctx, app):
             needs=("target",), target=person["name"], park_front=True)
     except Exception as e:            # noqa: BLE001 - say why, send nothing
         return (f"error: the card could not be shown "
-                f"({type(e).__name__}: {e}), so nothing was sent.")
+                "(" + _words(e) + "), so nothing was sent.")
     if not ok:
         _ob.ledger_add(store, person, key, words, "denied", added=added,
                        address=address)
