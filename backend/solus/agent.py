@@ -5138,11 +5138,10 @@ class Solus:
                 if not started:
                     continue
                 loop = asyncio.get_event_loop()
-                cap = float(getattr(self.cfg, "front_timeout", 240))
-                stale = loop.time() - getattr(self, "_turn_progress",
-                                              started)
-                if stale < cap + 45:
+                if self._turn_alive(loop.time()):
                     continue
+                stale = loop.time() - getattr(self, "_turn_progress",
+                                              loop.time())
                 tasks = [t for t in list(self._front_tasks) if not t.done()]
                 self.trace("turn_reaper_fired", stale=round(stale),
                            live_tasks=len(tasks),
@@ -10057,6 +10056,22 @@ class Solus:
     # the reaper's own grace past a stale watchdog (_turn_reaper_loop)
     REAPER_GRACE_S = 45.0
 
+    def _turn_alive(self, now: float) -> bool:
+        """The one corpse test: is a turn in progress and still refreshing
+        its watchdog?
+
+        A turn is alive while its watchdog was refreshed within
+        front_timeout + REAPER_GRACE_S. The reaper drops a turn the moment
+        this goes False, and compression stops holding a fold at the same
+        moment, because both ask this function rather than writing the
+        comparison twice - two literals that agree today is how the two
+        would drift apart silently."""
+        if getattr(self, "_turn_started", None) is None:
+            return False
+        cap = float(getattr(self.cfg, "front_timeout", 240))
+        return (now - getattr(self, "_turn_progress", now)) \
+            < cap + self.REAPER_GRACE_S
+
     def _live_open_turns(self, session: str = CHAT_SESSION) -> list:
         """The open turns that are still work, not corpses.
 
@@ -10096,9 +10111,7 @@ class Solus:
             now = asyncio.get_running_loop().time()
         except RuntimeError:        # no loop: nothing is running a turn
             return []
-        cap = float(getattr(self.cfg, "front_timeout", 240))
-        if now - getattr(self, "_turn_progress", now) \
-                >= cap + self.REAPER_GRACE_S:
+        if not self._turn_alive(now):
             return []
         return [r for r in rows if int(r["id"]) == int(cur)]
 

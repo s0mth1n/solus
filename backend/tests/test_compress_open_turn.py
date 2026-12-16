@@ -206,3 +206,31 @@ def test_repeated_rolls_while_held_do_not_spin(tmp_path):
         assert len(srv.requests) == calls, "a held roll called the model"
     finally:
         srv.stop()
+
+
+def test_the_reaper_and_the_fold_share_one_grace(tmp_path):
+    """They agree by construction, not because two literals happen to be 45:
+    both ask _turn_alive. Change the grace and both move together."""
+    from tests.test_core import run
+    app, srv = _app(tmp_path)
+    try:
+        turn, ask_id = _open_turn(app)
+        cap = app.cfg.front_timeout
+        # a watchdog 100 seconds past the cap: alive with a 300s grace,
+        # dead with the default 45
+        _live(app, turn, stale_by=cap + 100)
+
+        app.REAPER_GRACE_S = 300.0
+        async def alive():
+            import asyncio
+            return app._turn_alive(asyncio.get_running_loop().time())
+        assert run(alive()) is True, \
+            "the grace the fold reads is not the grace it compares"
+        assert run(app._roll_summary()) is True
+        assert app.store.chat_summary()["upto"] < ask_id
+
+        app.REAPER_GRACE_S = 45.0
+        assert run(alive()) is False, \
+            "the corpse test does not follow REAPER_GRACE_S"
+    finally:
+        srv.stop()
