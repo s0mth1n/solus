@@ -26678,7 +26678,11 @@ class Solus:
                     # model's argument (it widened "Download" to "Downloads"
                     # to pass the check on the wrong screen)
                     args = {**args, "expect": m.group(1)}
-            return redact(await self.phone.call(name, args))
+            # the worker's own scratch: a screenshot belongs with this
+            # task's files, not at the top of out/ beside another task's
+            return redact(await self.phone.call(
+                name, args,
+                where=os.path.join(self.cfg.data_dir, "out", f"w{task_id}")))
         mcp = getattr(self, "mcp", None)
         if mcp is not None and mcp.owns(name):
             if getattr(ctx, "scheduled_reduced", False):
