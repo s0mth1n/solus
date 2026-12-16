@@ -11,8 +11,6 @@ its key, and Telegram answers getMe (when Telegram is on). Exit 1 with one
 """
 from __future__ import annotations
 
-from .words import words
-
 import json
 import os
 import socket
@@ -129,7 +127,7 @@ def _telegram(cfg, last_poll, probe: bool = True) -> dict:
         out["api"] = "error"
         # an exception's text can carry the request URL, which carries the
         # token: only the class name leaves this function
-        out["error"] = words(e)
+        out["error"] = type(e).__name__
     return out
 
 
@@ -147,7 +145,7 @@ def _store(data_dir: str) -> dict:
             con.close()
         return {"ok": True, "error": "", "path": path}
     except sqlite3.Error as e:
-        return {"ok": False, "error": words(e)}
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
 def _channel(cfg, tg) -> dict:
@@ -297,7 +295,20 @@ def render(h: dict) -> str:
              f"whatsapp:  {wa_line}"]
     for problem in h["problems"]:
         lines.append(f"problem:   {problem}")
-    lines.append("status:    ok" if h["ok"] else "status:    FAILED")
+    # A WORKING AGENT IS NOT A FAILED ONE (main 12-16): on his box the process
+    # is up and the store opens while no channel can reach it, and this line
+    # said FAILED - the one line a person would read to ask "is this healthy"
+    # answered no about a box that works. The agent's own health and a
+    # channel's reach are two facts, so the line says which one failed.
+    if h["ok"]:
+        lines.append("status:    ok")
+    elif p["state"] == "up" and h["store"]["ok"]:
+        why = (h["problems"][0] if h["problems"]
+               else "no channel can reach it")
+        lines.append("status:    degraded (the agent is up and its store "
+                     "opens; " + why + ")")
+    else:
+        lines.append("status:    FAILED")
     return "\n".join(lines)
 
 
@@ -305,7 +316,7 @@ def main(cfg_path: str, as_json: bool = False) -> int:
     try:
         h = health(cfg_path)
     except Exception as e:       # noqa: BLE001
-        print("health: config: " + words(e))
+        print(f"health: config: {type(e).__name__}: {str(e)[:160]}")
         return 1
     print(json.dumps(h, indent=2) if as_json else render(h))
     return 0 if h["ok"] else 1

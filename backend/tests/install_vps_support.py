@@ -92,7 +92,7 @@ def _venv_shim(bin_dir):
     """))
 
 
-def _repo(tmp_path, with_package=False):
+def _repo(tmp_path, with_package=False, health="degraded"):
     src = tmp_path / "src"
     (src / "backend").mkdir(parents=True)
     (src / "deploy").mkdir()
@@ -116,6 +116,14 @@ def _repo(tmp_path, with_package=False):
         (pkg / "__init__.py").write_text("")
         # importable only when the working directory is backend/: the whole
         # point of the preflight fix
+        # A WORKING AGENT WITH NO CHANNEL IS DEGRADED, NOT FAILED (main 12-16):
+        # the default is what a healthy process with an unreachable channel
+        # reports, because that is the case the install must finish on. The
+        # FAILED case - process down, store will not open - is its own test.
+        _status = ("ok" if health == "ok" else
+                   "FAILED" if health == "FAILED" else
+                   "degraded (the agent is up and its store opens; no channel "
+                   "can reach it)")
         (pkg / "__main__.py").write_text(
             "import sys\n"
             "if '--check' in sys.argv:\n"
@@ -124,7 +132,7 @@ def _repo(tmp_path, with_package=False):
             "    # the three lines the installer reads to decide the exit code\n"
             "    print('process:   up')\n"
             "    print('store:     opens')\n"
-            "    print('status:    FAILED')\n"
+            f"    print('status:    {_status}')\n"
             "sys.exit(0)\n")
     (src / "deploy" / "solus.service").write_text("UNIT\n")
     (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
