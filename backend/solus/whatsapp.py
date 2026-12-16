@@ -168,19 +168,41 @@ TRANSIENT_SIGNS = ("130429", "131048", "131056", "rate limit", "too many",
                    "connection", "without an ack")
 
 
-def classify_send_error(error: str) -> str:
+_STATED_WAIT = __import__("re").compile(
+    r"(?:retry|flood)[ _-]*(?:after|in|wait)[ :]*([0-9]+(?:\.[0-9]+)?)",
+    __import__("re").I)
+
+
+def stated_wait(error: str) -> float:
+    """The window the platform named, or 0.0 when it named none.
+
+    A refusal that says "retry after N" has told us how long to wait; a
+    refusal that only says "rate limit" has not (12-17)."""
+    m = _STATED_WAIT.search(str(error or ""))
+    try:
+        return float(m.group(1)) if m else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def classify_send_error(error: str):
     """'dead', 'transient' or 'unknown' - and only 'dead' marks a target.
 
     A rate limit is not a dead number and a dead number is not a rate
     limit: the first is the platform asking for time, the second is an
     address that will never take a message. Guessing between them from a
-    string that does not say is worse than saying unknown (12-17)."""
+    string that does not say is worse than saying unknown.
+
+    Returns (kind, stated wait) in the same shape as the Telegram door's,
+    so one rule serves both (12-17)."""
     low = str(error or "").lower()
     if any(sign in low for sign in DEAD_SIGNS):
-        return "dead"
+        return "dead", 0.0
+    if is_flood_error(low):
+        return "flood", stated_wait(low)
     if any(sign in low for sign in TRANSIENT_SIGNS):
-        return "transient"
-    return "unknown"
+        return "transient", 0.0
+    return "unknown", 0.0
 
 
 @dataclass
@@ -847,7 +869,7 @@ class WhatsApp:
             unconfirmed = True
             mid = None
         if mid is None and not unconfirmed:
-            if classify_send_error(self._last_send_error) == "dead":
+            if classify_send_error(self._last_send_error)[0] == "dead":
                 # a number that cannot receive: queueing it would be a
                 # message that can never arrive, counted as pending. Say it
                 # once and record it dead with the reason (12-17)
@@ -1139,7 +1161,7 @@ class WhatsApp:
                               "of date.")
 
     async def _after_failure(self, item: dict, error: str) -> None:
-        kind = classify_send_error(error)
+        kind, wait = classify_send_error(error)
         item["attempts"] = int(item.get("attempts") or 0) + 1
         if kind == "dead" and not item.get("notice"):
             # the number will never take it: say so once, stop trying, and
@@ -1151,9 +1173,22 @@ class WhatsApp:
             self._note_dead_target(error)
             await self._mark_dead(item, why=f"dead target: {error}"[:200])
             return
-        if is_flood_error(error):
-            # honour the refusal: a floor well above the generic backoff, and
-            # a cap so the retry still lands inside our own stale deadline
+        if kind == "flood" and wait >= OUTBOX_STALE:
+            # the platform refused us for longer than we hold a message: say
+            # so now rather than park it and drop it silently later
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            await self._mark_dead(
+                item, why=f"refused for {int(wait)}s: longer than we hold "
+                          "a message")
+            return
+        if kind == "flood" and wait > 0:
+            # a stated window is the floor: never come back before it, and
+            # never later than our own deadline
+            delay = min(max(wait, FLOOD_FLOOR), FLOOD_CAP) + FLOOD_SLACK
+        elif kind == "flood":
+            # no window named: the floor, growing, capped
             delay = min(max(FLOOD_FLOOR,
                             OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1))),
                         FLOOD_CAP) + FLOOD_SLACK
@@ -1249,7 +1284,13 @@ class WhatsApp:
         summary = (str(item.get("text") or "")
                    or str(item.get("name") or "a file")).strip()
         summary = summary.split("\n")[0][:80]
-        if why == "too old":
+        if why.startswith("refused for"):
+            # the platform named a window longer than we hold a message: say
+            # that, rather than the generic "couldn't deliver" (12-17)
+            line = ("The platform refused that message for longer than I "
+                    "hold one, so it is not going out. Ask me again and "
+                    "I'll send it fresh.")
+        elif why == "too old":
             mins = int(age // 60)
             when = (f"{mins} minutes" if mins < 90
                     else f"{round(mins / 60)} hours")

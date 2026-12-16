@@ -26,6 +26,14 @@ class Clock:
         return self.now
 
 
+# THE INPUT HAS TO BE ONE THIS DOOR RECEIVES. A first probe fed Telegram's
+# "403 chat not found" to this channel and concluded the dead mark was
+# broken; it is not, because WhatsApp never returns that string. The dead
+# class is written against Meta's codes - 131026 (message undeliverable),
+# "not a whatsapp user", "invalid whatsapp number" - so a test for it uses
+# those and not another door's wording (12-17).
+
+
 def _ch(monkeypatch, error):
     clock = Clock()
     monkeypatch.setattr(W.time, "time", clock)
@@ -65,3 +73,30 @@ def test_a_dead_number_is_marked_once_and_not_retried(monkeypatch):
     asyncio.run(ch.send("the next message"))
     assert len(calls) <= 2, ("a known-dead number spent a retry budget",
                              len(calls))
+
+
+def test_a_window_longer_than_we_hold_a_message_drops_it_now(monkeypatch):
+    """A refusal of an hour against a one-hour deadline is not a wait, it is
+    a drop: parking it and dropping it silently later is the worse answer."""
+    ch, calls, clock = _ch(
+        monkeypatch, "[130429] Rate limit hit: retry after 3600")
+    asyncio.run(ch.send("the answer"))
+    asyncio.run(ch._flush_outbox(force=True))
+    owed = [it for it in ch._outbox if not it.get("notice")]
+    assert not owed, ("a message we can never send is still queued", owed)
+    notice = [it for it in ch._outbox if it.get("notice")]
+    assert notice and "longer than I hold" in notice[0]["text"], notice
+    rows = ch.deliveries()
+    dead = [r for r in rows if r["state"] in ("dead", "stale")]
+    assert len(dead) == 1, rows
+    assert "longer than we hold" in (dead[0]["error"] or ""), dead
+
+
+def test_a_stated_window_is_never_undercut(monkeypatch):
+    ch, calls, clock = _ch(
+        monkeypatch, "[130429] Rate limit hit: retry after 120")
+    asyncio.run(ch.send("the answer"))
+    asyncio.run(ch._flush_outbox(force=True))
+    wait = ch._outbox[0]["next_at"] - T0
+    assert wait >= 120, ("came back before the window it was given", wait)
+    assert wait <= 120 + W.FLOOD_SLACK + 1, wait
