@@ -60,3 +60,38 @@ def test_a_reminder_that_exists_is_not_reported_as_failed(tmp_path):
     finally:
         srv.stop()
 
+
+
+def test_the_live_turn_says_it_once(tmp_path):
+    """THE LIVE TURN, DRIVEN THE WAY IT RAN (12-17, 20:13:31-32 UTC, ids
+    105-107): the model sets the reminder, then its own reply calls it a
+    change. Two assistant rows came out of one request - the true ack and
+    "That reminder change did not go through" - because a new row did not
+    back a change claim.
+
+    Driven through app.handle with a scripted tool call, and bounded, so a
+    stuck run fails here instead of waiting."""
+    app2, srv2 = make_app(tmp_path, {"front": [
+        {"tool_calls": [("set_reminder", {"text": "check the box",
+                                          "when": "tomorrow at 8:15pm"})]},
+        {"content": "Changed your reminder to 8:15 PM tomorrow."},
+    ]})
+    app2._local_now = lambda *a, **k: datetime(
+        2026, 12, 17, 1, 45, tzinfo=ZoneInfo(app2.cfg.timezone))
+    try:
+        async def go():
+            await asyncio.wait_for(app2.handle({
+                "text": "remind me at 8:15 PM tomorrow to check the box",
+                "message_id": 1}), timeout=30)
+            await asyncio.sleep(1.0)
+        run(go())
+        said = [t for k, t in app2.tg.sent if k == "text"]
+        rows = [dict(r) for r in app2.store.db.execute(
+            "SELECT due FROM reminders").fetchall()]
+        assert len(rows) == 1, (rows, said)
+        when = datetime.fromtimestamp(rows[0]["due"],
+                                      ZoneInfo(app2.cfg.timezone))
+        assert (when.day, when.hour, when.minute) == (18, 20, 15), (when, said)
+        assert not any(FAILED_LINE in t for t in said), said
+    finally:
+        srv2.stop()
