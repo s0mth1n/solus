@@ -105,3 +105,160 @@ def test_a_flood_is_not_mistaken_for_a_dead_address(tmp_path, monkeypatch):
         assert not tg.target_dead(), "a flood marked the target dead"
     finally:
         srv.stop()
+
+
+# ---------- the mark is visible from the chat (row 12) ----------
+
+def _marked_app(tmp_path, monkeypatch):
+    """An app whose Telegram target is marked dead by a real 403.
+
+    The real adapter is the subject here (the mark lives on it), so what it
+    says is captured at _say rather than at a fake transport, and the backoff
+    is shortened so the test measures the mark and not the clock.
+    """
+    calls, said = [], []
+    monkeypatch.setattr(T, "OUTBOX_BACKOFF", 0.01, raising=False)
+    monkeypatch.setattr(T, "OUTBOX_RETRY_MAX", 0.02, raising=False)
+    app, srv = make_app(tmp_path, {})
+    tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+
+    async def post(method, **kw):
+        calls.append(kw.get("json", {}).get("text"))
+        raise RuntimeError("403 chat not found")
+    monkeypatch.setattr(tg, "_post", post)
+    app.tg = tg
+
+    async def say(text, **kw):
+        said.append(str(text))
+        return 1
+    app._say = say
+    return app, srv, tg, said
+
+
+def test_the_mark_is_in_the_mark_itself_not_only_a_boolean(tmp_path,
+                                                           monkeypatch):
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        asyncio.run(tg.send("first answer"))
+        info = tg.dead_target_info()
+        assert info, "the mark carries nothing he could act on"
+        assert "chat not found" in info["why"], info
+        assert info["ts"] > 0
+        assert tg.target_dead() is True
+    finally:
+        srv.stop()
+
+
+def test_deliveries_says_the_address_is_marked_and_why(tmp_path, monkeypatch):
+    """/deliveries is where he looks. A list of failed rows without the mark
+    reads as a channel still trying."""
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        asyncio.run(tg.send("first answer"))
+        asyncio.run(app._command("/deliveries", {"message_id": 1}))
+        assert "marked dead" in said[-1], said[-1]
+        assert "chat not found" in said[-1], said[-1]
+        assert "clears itself" in said[-1], said[-1]
+    finally:
+        srv.stop()
+
+
+def test_deliveries_with_no_mark_says_nothing_about_one(tmp_path,
+                                                        monkeypatch):
+    # the real adapter, because /deliveries reads both its ledger and its
+    # mark; the fake transport used elsewhere in the suite has neither
+    app, srv = make_app(tmp_path, {})
+    app.tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+    said = []
+
+    async def say(text, **kw):
+        said.append(str(text))
+        return 1
+    app._say = say
+    try:
+        asyncio.run(app._command("/deliveries", {"message_id": 1}))
+        assert "marked dead" not in said[-1], said[-1]
+    finally:
+        srv.stop()
+
+
+def test_a_success_takes_the_line_away(tmp_path, monkeypatch):
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        asyncio.run(tg.send("first answer"))
+        assert tg.dead_target_info()
+
+        async def ok(method, **kw):
+            return {"message_id": 1}
+        monkeypatch.setattr(tg, "_post", ok)
+        asyncio.run(tg.send("second answer"))
+        assert tg.dead_target_info() == {}
+        asyncio.run(app._command("/deliveries", {"message_id": 2}))
+        assert "marked dead" not in said[-1], said[-1]
+    finally:
+        srv.stop()
+
+
+def test_a_dead_row_says_why_it_is_dead(tmp_path, monkeypatch):
+    """A row marked dead says the address refused it, not just FAILED.
+
+    "FAILED" on its own reads as a transient failure that is still being
+    retried, which is the one thing a dead target is not.
+    """
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        asyncio.run(tg.send("first answer"))
+        asyncio.run(tg._flush_outbox(force=True))
+        asyncio.run(app._command("/deliveries", {"message_id": 1}))
+        text = said[-1]
+        assert "FAILED" in text, text
+        assert "dead target" in text or "chat not found" in text, text
+    finally:
+        srv.stop()
+
+
+def test_the_first_death_is_the_one_recorded(tmp_path, monkeypatch):
+    """Four sends to the same dead address leave ONE mark, with its first ts.
+
+    The mark used to be rewritten on every failed attempt, so "marked dead
+    since <when>" could only ever mean "as of the last attempt" - a counter
+    with a timestamp on it rather than a mark.
+    """
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        marks = []
+        real = tg._note_dead_target
+
+        def counting(why=""):
+            marks.append(why)
+            return real(why)
+        monkeypatch.setattr(tg, "_note_dead_target", counting)
+        asyncio.run(tg.send("one"))
+        first = tg.dead_target_info()
+        assert first, "the first send did not mark the target"
+        for n in ("two", "three", "four"):
+            asyncio.run(tg.send(n))
+        assert len(marks) == 1, f"{len(marks)} marks for one dead address"
+        after = tg.dead_target_info()
+        assert after["ts"] == first["ts"], (first, after)
+        assert "chat not found" in after["why"]
+    finally:
+        srv.stop()
+
+
+def test_a_failed_send_writes_its_own_row_dead_now(tmp_path, monkeypatch):
+    """The row and the head line must not disagree about the same message.
+
+    A direct send that fails permanently left its row 'pending' with an empty
+    error until a flush got round to it, so /deliveries showed "pending:
+    <summary>" under a head line saying the chat was dead.
+    """
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        asyncio.run(tg.send("first answer"))
+        rows = tg.deliveries()
+        assert rows, "no delivery row was written"
+        assert rows[0]["state"] == "dead", rows[0]
+        assert "dead target" in (rows[0]["error"] or ""), rows[0]
+    finally:
+        srv.stop()
