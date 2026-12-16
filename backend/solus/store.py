@@ -3165,8 +3165,21 @@ class Store:
                              limit: int = 5) -> list:
         """Top FTS matches among live rows for a write-time supersede
         check: the light model decides, this just gathers the candidates
-        (idea: Nod's candidate recall + Graphiti's edge invalidation)."""
-        words = [w for w in re.findall(r"\w+", text or "") if len(w) > 2][:6]
+        (idea: Nod's candidate recall + Graphiti's edge invalidation).
+
+        A CANDIDATE HAS TO SHARE SOMETHING THAT NAMES THE FACT (COMPARISON
+        row 16). The first six words over two letters used to go into the
+        FTS query as they came, filler included, and FTS5 matches "the" in
+        every row that has "the" in it - so a write about the wifi password
+        produced the gate-code row as a candidate and the light model was
+        asked whether one replaces the other. Measured on a two-row store:
+        three of four unrelated writes got a candidate. Filler is now
+        dropped with the same list recall uses (one definition of filler),
+        and the six slots go to words that can name the fact, so a write
+        with nothing in common with what is stored makes no candidate and
+        never reaches the model."""
+        words = [w for w in re.findall(r"\w+", text or "")
+                 if len(w) > 2 and w.lower() not in self._QUERY_STOP][:6]
         if not words:
             return []
         fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
