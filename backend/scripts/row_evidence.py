@@ -143,6 +143,8 @@ def show(rec: dict) -> None:
     p = rec.get("proof")
     if p:
         print("  proof:     %s - %s" % (p.get("result"), p.get("detail")))
+        for b in p.get("broken") or []:
+            print("             broke %s" % b)
         if p.get("result") == "vacuous":
             print("             THIS TEST CANNOT FAIL on the row's own code, "
                   "so it is not evidence for the row")
