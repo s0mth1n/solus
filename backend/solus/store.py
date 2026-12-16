@@ -871,6 +871,22 @@ def split_two_facts(fact: str) -> list:
     return [fact]
 
 
+_IDENT_NUM = re.compile(r"(?i)\b(?:number|no\.?|item|step|part|page|note|"
+                        r"day|week|episode|chapter|invoice|order|ticket)\s+"
+                        r"(\d+)\b")
+
+
+def _numbered_set(a: str, b: str) -> bool:
+    """Two texts that differ only in a number in identifier position are two
+    members of a set, not two values for one thing."""
+    na = set(_IDENT_NUM.findall(a or ""))
+    nb = set(_IDENT_NUM.findall(b or ""))
+    if not na or not nb or na == nb:
+        return False
+    strip = lambda t: _IDENT_NUM.sub(" # ", t or "")
+    return strip(a).lower() == strip(b).lower()
+
+
 def _conflict_why(win_deliberate: bool, lose_deliberate: bool,
                   newer: bool) -> str:
     """Why this value won, in the terms that decided it."""
@@ -2651,6 +2667,11 @@ class Store:
                 return start, end
         return None
 
+    # a question that points at something without naming it
+    _VAGUE = re.compile(
+        r"(?i)\b(?:that thing|the thing|that one|this thing|again|"
+        r"what was that|what was it|remind me what|the one i)\b")
+
     RECALL_LIMIT = 8
 
     # Words that carry no signal about WHICH fact is wanted. A question's
@@ -3019,6 +3040,20 @@ class Store:
                 r for r in rows if r["id"] not in {e["id"] for e in extra[:max(1, limit // 2)]}]
             rows = rows[:limit]
             del seen
+        if not rows and self._VAGUE.search(query or ""):
+            # "WHEN IS THAT THING AGAIN" HAS NO CONTENT WORD IN IT (register
+            # C10): nothing matches, so the answer had nothing to work from.
+            # The newest live facts are what he is most likely referring to;
+            # two of them, and only for a question that is a reference.
+            try:
+                rows = self.db.execute(
+                    "SELECT id, text, status, ts, trust FROM memory WHERE "
+                    "superseded_by IS NULL AND kind != 'session' "
+                    "ORDER BY ts DESC, id DESC LIMIT 2").fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            if rows and explain is not None:
+                explain["vague"] = True
         if not rows:
             # derived-index fallback: name match + BM25 over pages,
             # facts and messages, one hop of [[links]] (step 5)
@@ -3509,6 +3544,11 @@ class Store:
             for lose in ranked[1:]:
                 if toks.get(_recall_id(lose)) == toks.get(_recall_id(win)):
                     continue            # same words, so no different value
+                if _numbered_set(str(win[1]), str(lose[1])):
+                    # "note number 3" and "note number 4" are two notes, not
+                    # two values of one fact: a number in identifier position
+                    # tells facts apart
+                    continue
                 out[_recall_id(lose)] = (win, lose, _conflict_why(
                     self._deliberate(win, src.get(_recall_id(win), "")),
                     self._deliberate(lose, src.get(_recall_id(lose), "")),
