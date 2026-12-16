@@ -1,3 +1,13 @@
+# A VENV BUILT FROM THIS FILE RUNS THE WHOLE SUITE (12-17). It listed only
+# pytest, pytest-xdist, pytest-timeout and the MCP SDK, so a venv built from
+# it alone skipped 46 tests: 26 in test_cron_glue.py for croniter and 20 for
+# the Devanagari path in test_dates.py and test_voice_in.py. Both packages are
+# declared in requirements.txt, so the count was green and the two claims it
+# was standing on - the cron matcher agrees with croniter, the Devanagari
+# path works - had never run. Pulling the runtime file in here is what makes
+# the two routes the same route; docs/TEST-ENV-REDS.md already installs both.
+-r requirements.txt
+
 pytest
 pytest-xdist
 pytest-timeout
