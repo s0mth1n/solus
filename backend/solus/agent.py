@@ -16018,8 +16018,14 @@ class Solus:
         A worker's own words win when it gave them: a summary that drops the
         detail it needs is how a card gets approved for the wrong thing.
         """
+        # EVERY FIELD ON THE CARD IS TEXT HE READS (main 12-16). The command
+        # has had a display pass since the port; the fields around it are
+        # interpolated straight into the sentence, so a bidi override in a
+        # target or a worker's own words was the same lie the command pass
+        # exists to prevent.
+        from .carddisplay import escape_unsafe as _shown
         if str(wants or "").strip():
-            return " ".join(str(wants).split())[:300]
+            return _shown(" ".join(str(wants).split())[:300])
         # A PLAIN COMMAND CARD KEEPS MAIN'S SENTENCE. The generated heads
         # are for the cards that name a person, an amount or an object; a
         # command card asking "Okay to run this?" says exactly what the tap
@@ -16034,20 +16040,20 @@ class Solus:
                 "post": "Post to"}.get((kind or "").lower(), "Do this:")
         parts = [what]
         if amount:
-            parts.append(str(amount).strip())
+            parts.append(_shown(str(amount).strip()))
         if target:
             if what in ("Spend", "Pay"):
-                parts.append("at " + str(target).strip())
+                parts.append("at " + _shown(str(target).strip()))
             elif what.endswith("to"):
-                parts.append(str(target).strip())      # "Write to x"
+                parts.append(_shown(str(target).strip()))      # "Write to x"
             else:
-                parts.append("on " + str(target).strip())
+                parts.append("on " + _shown(str(target).strip()))
         if len(parts) == 1:
             # a command card says what it is asking about. The worker's task
             # title ("a background task") named the work, not the thing the
             # tap would run, and a safety card above a force-push has to say
             # the one fact the person needs (12-16).
-            parts.append(str(label or "the action").strip())
+            parts.append(_shown(str(label or "the action").strip()))
         line = " ".join(parts)
         return line if line.endswith("?") else line + "?"
 
@@ -16158,7 +16164,9 @@ class Solus:
                 "smart_denied": False}
         for k, v in (extra or {}).items():
             if k in ("path", "access", "host") and v:
-                card[k] = str(v)[:300]
+                # the app shows these as they are: same rule, same pass
+                from .carddisplay import escape_unsafe as _shown_extra
+                card[k] = _shown_extra(str(v)[:300])
         # A one-time link answers this same card from anywhere (see
         # solus/consent.py). The card id and the exact command are bound into
         # the gate, so the link clears this action and nothing else, and it
