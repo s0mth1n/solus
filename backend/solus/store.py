@@ -944,6 +944,14 @@ def render_recall_why(res: dict) -> str:
                    + f"; {nums}"
                    + (f"; matched {p['matched']} of your words"
                       if p.get("matched") is not None else ""))
+    for p in res.get("picked") or []:
+        a = p.get("age") or {}
+        if a.get("decays"):
+            out.append(f"   age: {a['class']} ({a['covers']}), "
+                       f"{a['days_old']} days old, holds {a['holds_days']} "
+                       + ("- STALE, so the answer says to "
+                          f"{a['refresh']}" if a.get("stale")
+                          else "- still inside its life"))
     for c in res.get("conflicts") or []:
         out.append(f"conflict: {c['kept']} (said {c['kept_when']}) beat "
                    f"{c['older']} (said {c['older_when']}) - "
@@ -3034,6 +3042,16 @@ class Store:
                 t += " [" + time.strftime("%Y-%m-%d", time.localtime(r["ts"])) + "]"
             if r[2] == "tentative":
                 t += " (tentative)"
+            try:
+                from . import decay as _decay
+                _age = _decay.note(str(r[1]), float(r["ts"] or 0), now)
+            except Exception:                          # noqa: BLE001
+                _age = ""
+            if _age:
+                # A FACT THAT DECAYS SAYS WHEN HE SAID IT, and once it is
+                # past its life it says so and names what would refresh it.
+                # Nothing is deleted: this is the answer's words only.
+                t += f" ({_age})"
             if _recall_id(r) in _replaced_on:
                 _when = _replaced_on[_recall_id(r)]
                 t += (" (this replaced the other value"
@@ -3152,6 +3170,21 @@ class Store:
                           "why_lost": _lost_why(d0, scored[0], words),
                           "matched": picked[1]["matched"],
                           "when": picked[1]["when"], "also_returned": True}
+        ages = {}
+        try:
+            from . import decay as _decay
+            for p in picked:
+                d = _detail_for(p["line"])
+                if d is None:
+                    continue
+                ages[d["id"]] = _decay.describe(str(d["row"][1]),
+                                                float(d["row"]["ts"] or 0),
+                                                now)
+            for p in picked:
+                d = _detail_for(p["line"])
+                p["age"] = ages.get(d["id"]) if d else None
+        except Exception:                              # noqa: BLE001
+            pass
         conflicts = []
         for c in (ex.get("conflicts") or []):
             w, l = c["winner"], c["loser"]

@@ -117,8 +117,11 @@ def test_no_conflict_means_the_answer_is_untouched(tmp_path):
     _add(st, "the car service is due every 10000 km", 40)
     _add(st, "dinner was at Malaka Spice, the Thai place on Lane 7", 9)
     got = st.recall("dentist", now=NOW)
-    assert got == ["the dentist is Dr Rao, appointment on the 14th "
-                   "[2027-01-12]"], got
+    # an appointment decays, so the line carries its age; nothing else moved
+    assert len(got) == 1, got
+    assert got[0].startswith("the dentist is Dr Rao, appointment on the "
+                             "14th [2027-01-12]"), got
+    assert got[0].endswith("(you told me in January)"), got
     assert st.recall_why("dentist", now=NOW)["conflicts"] == []
 
 

@@ -193,6 +193,12 @@ FRONT_TOOLS = [
         "the runner-up and what it lost on, and for an empty recall says "
         "what was searched and what was not looked at.",
         {"query": {"type": "string"}}, ["query"]),
+    _fn("memory_age", "What I age and how long it holds: the list of fact "
+        "kinds that go stale (prices, schedules, versions, availability, "
+        "counts), how long each holds, what refreshes it, and the kinds that "
+        "are never aged. Use it when he asks why a fact carries a date or "
+        "whether something he told me is still good.",
+        {"nothing": {"type": "string"}}, []),
     _fn("forget", "Delete facts about the owner. Use when he says to forget "
         "something or that it is no longer true.",
         {"query": {"type": "string"}}, ["query"]),
@@ -645,8 +651,8 @@ TOOLSETS = {
     "files": {"read_file", "read_document", "write_file", "list_files",
               "pdf", "file_done"},
     "shell": {"shell", "execute_code"},
-    "memory": {"remember", "recall", "recall_why", "forget", "memory_update",
-               "memory_file",
+    "memory": {"remember", "recall", "recall_why", "memory_age", "forget",
+               "memory_update", "memory_file",
                "commitment", "constraint",
                "history_search"},
     "schedule": {"set_reminder", "schedule_task", "list_schedules",
@@ -1420,6 +1426,12 @@ def _forget(args, ctx, app):
             "pinned facts are never removed here"
             if n else "nothing matched (pinned facts are never removed "
             "here; use two or more words to scrub history)")
+
+
+def _memory_age(args, ctx, app):
+    """The classification of decaying facts, stated where he can read it."""
+    from . import decay
+    return decay.table_text()
 
 
 def _recall_why(args, ctx, app):
@@ -7224,6 +7236,7 @@ _IMPLS = {
     "forget": _forget,
     "recall": _recall,
     "recall_why": _recall_why,
+    "memory_age": _memory_age,
     "shell": _shell,
     "execute_code": _execute_code,
     "read_file": _read_file,

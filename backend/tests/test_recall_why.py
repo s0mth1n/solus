@@ -7,13 +7,17 @@ memory came from, when, what put it above the others, and what the runner-up
 lost on - and it never quotes a fact he has forgotten.
 """
 
+import re
 import time
 
 from solus.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
 
-# Captured from solus/integ before this row touched store.py.
+# Captured from solus/integ before this row touched store.py. Since
+# solus/memory-age a decaying fact carries an age note in parentheses; the
+# lines below are the same lines with that note stripped, so this still pins
+# the ranking, the dates and the order exactly as they were.
 GOLDEN = {
     "gym": [
         "gym visit schedule is mon wed fri [2027-01-14]",
@@ -51,10 +55,21 @@ def _corpus(tmp_path):
     return st
 
 
+_AGE_NOTE = re.compile(r" \(you told me[^)]*\)")
+
+
+def _without_age(line: str) -> str:
+    return _AGE_NOTE.sub("", line)
+
+
 def test_the_answers_are_byte_identical_to_before_this_row(tmp_path):
     st = _corpus(tmp_path)
     for q, want in GOLDEN.items():
-        assert st.recall(q, now=NOW) == want, q
+        got = [_without_age(x) for x in st.recall(q, now=NOW)]
+        assert got == want, q
+    priced = st.recall("gym", now=NOW)
+    assert any("you told me" in x for x in priced), priced
+    assert any("goes stale" in x for x in priced), priced
 
 
 def test_the_explanation_is_the_answer_it_explains(tmp_path):
