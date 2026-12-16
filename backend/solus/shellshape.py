@@ -117,13 +117,16 @@ _OWNER = re.compile(
     r"(?:[A-Za-z0-9_./-]+/)?cat$")
 # bare text filters a heredoc owner's stdout may be piped into: they print or
 # count text and none of them can run a command
-_FILTERS = ("grep", "egrep", "fgrep", "head", "tail", "uniq", "wc", "cut",
-            "tr", "column", "jq", "cat")
-
-
 def _tail_is_filters(tail: str) -> bool:
     """`| grep`, `| head -20`, `| wc -l` and nothing else. A path-qualified
-    name is not a filter: ./grep is whatever that file is."""
+    name is not a filter: ./grep is whatever that file is.
+
+    THE LIST IS shellheredoc's (main 12-17): this module kept its own copy of
+    the filter names, so a reader added to one enumeration and not the other
+    was a silent difference between what the masker masks and what this
+    accepts. One table, two users.
+    """
+    from .shellheredoc import PIPE_FILTERS as _FILTERS
     rest = tail.strip()
     while rest:
         if not rest.startswith("|"):
