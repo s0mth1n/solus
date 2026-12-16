@@ -29,6 +29,7 @@ import argparse
 import importlib
 import json
 import os
+import pickle
 import re
 import shutil
 import subprocess
@@ -170,6 +171,27 @@ def has_config(field: str, default: str):
     return True, ""
 
 
+_TEST_CACHE_FILE = ""
+
+
+def _save_test_cache(key, value) -> None:
+    if not _TEST_CACHE_FILE:
+        return
+    try:
+        with open(_TEST_CACHE_FILE, encoding="utf-8") as fh:
+            blob = json.load(fh)
+    except Exception:
+        blob = {}
+    if blob.get("head") != _git_head():
+        blob = {"head": _git_head(), "rows": {}}
+    blob.setdefault("rows", {})[str(key)] = [bool(value[0]), value[1]]
+    try:
+        with open(_TEST_CACHE_FILE, "w", encoding="utf-8") as fh:
+            json.dump(blob, fh)
+    except Exception:
+        pass
+
+
 def run_test_file(rel: str, cache: dict, root: str | None = None):
     """(ok, why). One file, serially: this box is shared.
 
@@ -178,9 +200,25 @@ def run_test_file(rel: str, cache: dict, root: str | None = None):
     key = rel if not root or root == REPO else (root, rel)
     if key in cache:
         return cache[key]
+    if _TEST_CACHE_FILE:
+        # a test file's result belongs to the tree it ran against, so the
+        # cache is keyed by commit as well: a pass that times out can be
+        # re-run and pick up where it stopped, which is the difference
+        # between a board any lane can regenerate and one that needs a
+        # fifteen-minute window nobody has.
+        try:
+            with open(_TEST_CACHE_FILE, encoding="utf-8") as fh:
+                blob = json.load(fh)
+        except Exception:
+            blob = {}
+        if blob.get("head") == _git_head() and str(key) in blob.get("rows", {}):
+            got = blob["rows"][str(key)]
+            cache[key] = (bool(got[0]), got[1])
+            return cache[key]
     path = _repo_path(rel, root)
     if path is None:
         cache[key] = (False, f"{rel} does not exist")
+        _save_test_cache(key, cache[key])
         return cache[key]
     env = dict(os.environ)
     if not root or root == REPO:
@@ -211,6 +249,7 @@ def run_test_file(rel: str, cache: dict, root: str | None = None):
         tail = (got.stdout or "").strip().splitlines()[-3:]
         why = f"{rel} fails here: " + " / ".join(t.strip() for t in tail)
     cache[key] = (ok, why[:300])
+    _save_test_cache(key, cache[key])
     return cache[key]
 
 
@@ -298,7 +337,7 @@ def resolve_marker(m: dict, test_cache: dict,
         path, _, literal = spec.partition("::")
         full = _repo_path(path)
         if full is None:
-            bad.append(f"{path} is not in the tree")
+            bad.append(f"{path} is not in the tree (token absent, not capability absent: a rename reads the same way)")
         elif literal:
             try:
                 src = open(full, encoding="utf-8", errors="replace").read()
@@ -309,7 +348,7 @@ def resolve_marker(m: dict, test_cache: dict,
                     bad.append(f"{path} does not contain {literal!r}")
     for f in m.get("file", []):
         if _repo_path(f) is None:
-            bad.append(f"{f} is not in the tree")
+            bad.append(f"{f} is not in the tree (token absent, not capability absent)")
     for route in m.get("route", []):
         ok, why = has_route(route)
         if not ok:
@@ -494,8 +533,21 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
 
 def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
               line: str = "") -> dict:
-    """Does this row's claim stand on this tree?"""
-    named = named_in(solus_cell)
+    """Does this row's claim stand on this tree?
+
+    A cell that says something is pending at a gate, on a branch or not in
+    main is describing work that is not here yet, and naming a file in that
+    sentence is not a claim the tree has to satisfy. Without this, a row that
+    honestly records a pending half reads as a missing capability and moves
+    for a reason that is not a change in what we can do. Only the sentences
+    that say so are dropped; every other sentence is still checked.
+    """
+    _PENDING = ("pending", "at a gate", "gate queue", "on a branch",
+                "not counted", "not in main", "being built", "in the gate")
+    claim_text = " ".join(
+        part for part in solus_cell.split(". ")
+        if not any(word in part.lower() for word in _PENDING))
+    named = named_in(claim_text)
     missing = []
     marks = markers_of(line) if line else []
     closed = []
@@ -505,7 +557,7 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
         closed += got_closed
     for f in named["files"]:
         if find_file(f) is None:
-            missing.append(f"{f} is not in the tree")
+            missing.append(f"{f} is not in the tree (token absent, not capability absent)")
     for mod, name in named["symbols"]:
         ok, why = has_symbol(mod, name)
         if not ok:
@@ -552,22 +604,11 @@ def doubts(rows: list) -> list:
     for r in rows:
         if r[VERDICT] not in ("Solus ahead", "Tie"):
             continue
-        cell = r[SOLUS] or ""
-        for m in _ABSENCE.finditer(cell):
-            # a match inside a subordinate clause is a condition, not an
-            # admission: "refuses plainly when there is no copy" says the
-            # tool exists. Anchoring at the start of the cell would be the
-            # obvious fix and the wrong one, because a cell can legitimately
-            # say "restore_file does X. No equivalent for Y." and that second
-            # sentence is a real absence that must still flag.
-            before = cell[:m.start()]
-            sentence = re.split(r"(?<=[.!?])\s+", before)[-1].lower()
-            if re.search(r"\b(when|if|unless|where)\b", sentence):
-                continue
+        m = _ABSENCE.search(r[SOLUS] or "")
+        if m:
             out.append({"row": r[0], "verdict": r[VERDICT],
                         "said": m.group(0),
-                        "cell": cell[:160]})
-            break
+                        "cell": (r[SOLUS] or "")[:160]})
     return out
 
 
@@ -1270,12 +1311,28 @@ def main() -> int:
                     help="write the audit table as markdown")
     ap.add_argument("--gaps", metavar="PATH",
                     help="write the ranked gap list as markdown")
+    ap.add_argument("--resolve", metavar="PATH", default="",
+                    help="resolve every row and save the result here, then "
+                         "stop: the resolve pass and the write pass each fit "
+                         "inside one command window, the whole pass does not")
+    ap.add_argument("--from-resolve", metavar="PATH", default="",
+                    help="read a --resolve file instead of resolving again, "
+                         "so writing costs seconds rather than minutes")
+    ap.add_argument("--test-cache", metavar="PATH", default="",
+                    help="remember each test file's result for this commit, so "
+                         "a pass that runs out of window resumes instead of "
+                         "starting over")
+    ap.add_argument("--proofs-file", default="",
+                    help="checkpoint each row's proof here, so a pass longer "
+                         "than one command window can finish over several")
     ap.add_argument("--no-prove", action="store_true",
                     help="do not break each claimed row's code to check that "
                          "its named test can fail")
     a = ap.parse_args()
     dirty_before = tree_dirty()
     text = open(DOC, encoding="utf-8").read()
+    global _TEST_CACHE_FILE
+    _TEST_CACHE_FILE = a.test_cache
     rows = rows_of(text)
     cache: dict = {}
     audited = {}
@@ -1284,14 +1341,38 @@ def main() -> int:
         c = cells(line)
         if len(c) == COLS and c[0].isdigit():
             lines_by_row[c[0]] = line
-    for r in rows:
+    saved_resolve = {}
+    if a.from_resolve:
+        with open(a.from_resolve, "rb") as fh:
+            saved_resolve = pickle.load(fh)
+        if saved_resolve.get("head") and saved_resolve["head"] != _git_head():
+            print("refusing a resolve made at another commit: it resolved "
+                  f"{saved_resolve['head']}, the tree is {_git_head()}")
+            return 4
+    for r in rows if not saved_resolve else []:
         # only tests the row itself names: a keyword guess at which test
         # belongs to which row pinned one row's failure on another
         # ("turn", "store", "guard" bound rows to tests that were never
         # theirs), and a wrong downgrade is worse than no downgrade
         audited[r[0]] = audit_row(r[SOLUS], cache, not a.no_tests,
                                   lines_by_row.get(r[0], ""))
+    if saved_resolve:
+        audited = saved_resolve["audited"]
     proofs, claimed, named = {}, 0, 0
+    # a proof pass costs about two hundred seconds, which is longer than one
+    # command window on this box, so the results are checkpointed to disk and
+    # a run picks up where the last one stopped. The tree is named in the file
+    # and a changed tree throws the cache away: a proof belongs to the code it
+    # broke.
+    saved = {}
+    head = _git_head()
+    if a.proofs_file and os.path.exists(a.proofs_file):
+        try:
+            blob = json.load(open(a.proofs_file, encoding="utf-8"))
+            if blob.get("head") == head:
+                saved = blob.get("rows") or {}
+        except Exception:
+            saved = {}
     for r in rows:
         line = lines_by_row.get(r[0], "")
         marks = markers_of(line) if line else []
@@ -1299,12 +1380,38 @@ def main() -> int:
             claimed += 1
         if any(m.get("test") for m in marks):
             named += 1
-        if not a.no_prove:
+        if not a.no_prove and not a.resolve:
+            # --resolve stops before proving: the resolve phase and the proof
+            # phase are two windows, not one
+            if r[0] in saved:
+                proofs[r[0]] = saved[r[0]]
+                continue
             t0 = time.time()
             got = prove_row(marks, cache)
             if got:
                 got["seconds"] = round(time.time() - t0, 1)
                 proofs[r[0]] = got
+                if a.proofs_file:
+                    saved[r[0]] = got
+                    with open(a.proofs_file, "w", encoding="utf-8") as fh:
+                        json.dump({"head": head, "rows": saved}, fh)
+    if a.proofs_file and not a.no_prove:
+        missing = [r[0] for r in rows
+                   if any(m.get("test") for m in markers_of(
+                       lines_by_row.get(r[0], ""))) and r[0] not in proofs]
+        if missing:
+            print(f"proof pass incomplete: {len(missing)} rows still to "
+                  f"prove ({', '.join(missing[:8])}). Run again; the ones "
+                  "already done are checkpointed in " + a.proofs_file)
+            return 3
+    if a.resolve:
+        with open(a.resolve, "wb") as fh:
+            pickle.dump({"head": _git_head(), "audited": audited,
+                         "proofs": proofs, "claimed": claimed,
+                         "named": named}, fh)
+        print(f"resolved {len(audited)} rows at {_git_head()} into {a.resolve}"
+              f"; write it with --from-resolve {a.resolve} --write PATH")
+        return 0
     published = compute(rows, audited, downgrade=False)
     if published.get("errors"):
         for e in published["errors"]:

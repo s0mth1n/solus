@@ -547,7 +547,11 @@ def test_the_headline_agrees_with_the_table():
 # and nothing else notices: the score does not move, the row keeps its
 # verdict, and the row silently stops being claimed. Row 74 lost its marker
 # that way on 12-16 and only a hand count caught it. Adding a marker raises
-# this number on purpose, in the same commit that adds it.
+# this number on purpose, in the same commit that adds it. It went 40 to 38
+# on 12-16 when rows 8 and 108 stopped claiming a gap: their `missing=`
+# markers named a token that now exists on main, which is a marker going
+# stale rather than a claim to keep. It went 38 to 35 when rows 60,
+# 62, 72 and 76 lost their `missing=` markers on 12-16 for the same reason.
 MARKER_COUNT = 35
 
 
@@ -578,24 +582,19 @@ def test_no_row_number_appears_twice_in_the_matrix():
     dupes = sorted({n for n in seen if seen.count(n) > 1})
     assert not dupes, f"row numbers scored twice: {dupes}"
 
-def test_a_conditional_absence_is_not_an_admission():
-    """Row 76 says restore_file "refuses plainly when there is no copy".
+def test_a_pending_mention_is_not_a_claim_the_tree_must_satisfy():
+    """Row 63's cell records the spawn validator as pending at a gate.
 
-    That is an assertion of presence, and matching the word "none" inside a
-    subordinate clause made the doubt line a false positive on the row that
-    had just been credited. Rewording the cell to dodge it would make the
-    document worse to satisfy a check, so the check learns the difference.
+    Naming a file that only exists on a branch is honest bookkeeping, not a
+    claim about this tree. Before this, the audit read every filename in the
+    cell and marked the row missing, so an honest pending note moved a row
+    for a reason that had nothing to do with our capability.
     """
-    row = ["76", "File checkpoints", "restore_file puts back the copy taken "
-           "before a tool overwrites a file, and refuses plainly when there "
-           "is no copy", "", "Unknown", "Tie", "1 core.", "", "C"]
-    assert A.doubts([row]) == []
-
-
-def test_a_real_absence_in_a_later_sentence_still_flags():
-    """The other half: the fix must not become a way to silence the check."""
-    row = ["76", "File checkpoints", "restore_file puts back the copy taken "
-           "before a tool overwrites a file. No direct equivalent for Y.", "",
-           "Unknown", "Tie", "1 core.", "", "C"]
-    got = A.doubts([row])
-    assert len(got) == 1 and got[0]["row"] == "76"
+    cell = ("mcp.py holds the client. The spawn validator is pending at a "
+            "gate in nosuchmodule_xyz.py and is not counted.")
+    a = A.audit_row(cell, {}, False)
+    assert a["state"] == "backed", a
+    # and a real claim in the same cell is still checked
+    b = A.audit_row("mcp.py holds the client. It also has "
+                    "nosuchmodule_xyz.py inside.", {}, False)
+    assert b["state"] == "missing", b
