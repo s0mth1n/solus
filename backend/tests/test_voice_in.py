@@ -173,12 +173,14 @@ def test_a_real_voice_note_in_answers_with_a_voice_note_out(tmp_path,
         voices.append((audio, ext, caption, reply_to))
         return 9001
 
-    async def fake_synth(text, cfg, trace=None, voice=None):
+    async def fake_synth(text, cfg, trace=None,
+                         voice=tts.DEFAULT_VOICE, language="", want=None):
         spoken.append(text)
         return b"OggS-fake-opus", "ogg"
     app.tg.send_voice = send_voice
     monkeypatch.setattr(tts, "synthesize", fake_synth)
     monkeypatch.setattr(tts, "engine", lambda cfg: "edge")
+    monkeypatch.setattr(tts, "engines", lambda cfg: ["edge"])
     _go(app, {"voice_file_id": "v1", "message_id": 51, "text": "",
               "voice_mime": "audio/ogg", "voice_duration": 7})
     assert seen.get("bytes"), "the real audio never reached the transcriber"
