@@ -200,9 +200,9 @@ REGISTRY = {
     "agent.py:_safe_handle:raise:1": _c(
         "shutdown or a kill: the pending message is kept and boot replay "
         "speaks for it"),
-    "agent.py:_poll_loop:raise:1": _o(
-        "a poll loop that raises ends run_forever's gather, so the app stops "
-        "answering every channel and nothing tells him; the only record is "
-        "poll_error in the trace. Needs a supervisor that says once and "
-        "restarts the loop, which is a bigger change than this row"),
+    "agent.py:_poll_loop:raise:1": _c(
+        "the cancel branch: the loop is being torn down, and the supervisor "
+        "above it restarts a death with backoff, says so once, and gives up "
+        "after five with what to check (fixed this row: the loop used to "
+        "swallow every failure and print it, so a dead poller looked idle)"),
 }

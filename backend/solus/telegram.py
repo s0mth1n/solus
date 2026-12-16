@@ -397,11 +397,36 @@ class Telegram:
                     item["document_name"] = _name
                     item["text"] = m.get("caption") or ""
             out.append(item)
-        if updates and self._store:
-            # persist the offset AFTER advancing it: the old code saved the
-            # pre-batch value, so a restart replayed the last batch
-            self._store.kv_set("tg_offset", str(self._offset))
         return out
+
+    def commit_offset(self) -> None:
+        """Save how far this client has been carried, once the batch it
+        returned has actually been handled.
+
+        It used to be saved inside poll(), so a crash while handling a
+        message left the offset already past it and the provider would
+        never send it again: the ask was lost, not redelivered (main
+        12-16). The agent calls this after routing the batch, and a crash
+        before it means the whole batch comes back."""
+        if self._store:
+            try:
+                self._store.kv_set("tg_offset", str(self._offset))
+            except Exception:  # noqa: BLE001 - never break a poll on this
+                pass
+
+    def rollback_offset(self) -> None:
+        """Forget an advance the handler never got through.
+
+        poll() moves the in-memory offset as it reads the batch; if
+        handling that batch died, the next successful commit would skip
+        the messages it never answered. The supervisor calls this on a
+        death, so the batch comes back (main 12-16)."""
+        if not self._store:
+            return
+        try:
+            self._offset = int(self._store.kv_get("tg_offset", "0") or 0)
+        except (TypeError, ValueError, Exception):  # noqa: BLE001
+            pass
 
     async def _post_quiet(self, method: str, **kwargs):
         """Sends retry transient failures with backoff, then log and return

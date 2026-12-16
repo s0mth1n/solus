@@ -911,7 +911,7 @@ class Solus:
         self._loop = asyncio.get_running_loop()
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
-        loops = [self._alive_loop(), self._poll_loop(),
+        loops = [self._alive_loop(), self._poll_supervisor(),
                  self._delivery_loop(), self._schedule_loop(),
                  self._watch_loop(), self._jobs_loop(),
                  self._loop_heartbeat_loop(), self._turn_reaper_loop(),
@@ -3014,23 +3014,109 @@ class Solus:
         self.trace("telegram_live_restart")
         return {"ok": True, "enabled": True}
 
+    #: how many deaths in a row before the poller is left down
+    POLL_MAX_FAILS = 5
+    #: the wait before each restart, in seconds
+    POLL_BACKOFF = (5, 15, 45, 120, 300)
+
     async def _poll_loop(self) -> None:
+        """One channel's inbound loop. A failure is not swallowed here: it
+        goes to _poll_supervisor, which is the part that decides whether to
+        retry, what to say, and when to stop trying (main 12-16)."""
         while not self._stopping:
+            self._poll_task = asyncio.ensure_future(self.tg.poll())
             try:
-                self._poll_task = asyncio.ensure_future(self.tg.poll())
+                await asyncio.wait({self._poll_task})
+            except asyncio.CancelledError:
+                self._poll_task.cancel()        # we were cancelled: leave
+                raise
+            if self._poll_task.cancelled():
+                continue                # the client was swapped: poll anew
+            items = self._poll_task.result()
+            self.__dict__["_poll_last_ok"] = time.time()
+            if self.store.kv_get("poll_down"):
+                # it came back: said once, and the flag cleared so a later
+                # death is news again
+                self.store.kv_set("poll_down", "")
+                self.store.kv_set("poll_fail_streak", "0")
+                self.trace("poll_back")
+                await self._poll_say("Telegram polling is back.")
+            for item in items:
+                await self._route(item)
+            # THE OFFSET MOVES ONLY NOW (main 12-16): a crash while handling
+            # this batch leaves it uncommitted, so the provider sends the
+            # batch again and _route's claim_message drops what was already
+            # answered. Saved inside poll(), a crash lost the ask instead.
+            try:
+                self.tg.commit_offset()
+            except AttributeError:          # a client without offsets
+                pass
+
+    async def _poll_supervisor(self) -> None:
+        """A channel poll loop that dies is restarted, with backoff, and he
+        is told once that it died and once that it came back.
+
+        After POLL_MAX_FAILS deaths in a row it stops and says plainly what
+        to check: restarting a broken poller forever is a loop that hides
+        the fault. This never raises out, so the app keeps serving every
+        other channel and the app API while one poller is down (main
+        12-16)."""
+        fails = 0
+        while not self._stopping:
+            started = time.time()
+            try:
+                await self._poll_loop()
+                return                  # a clean stop: we are shutting down
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:      # noqa: BLE001 - a death is a result
+                # a streak is only broken by an attempt that actually ran
+                # healthily for a while: dying seconds after a restart is
+                # the same fault, not a new one (the probe said "stopped"
+                # twice before this)
+                healthy = (float(self.__dict__.get("_poll_last_ok", 0)
+                                 or 0) - started) > 60
+                fails = 1 if healthy else fails + 1
+                err = f"{type(e).__name__}: {e}"[:160]
                 try:
-                    await asyncio.wait({self._poll_task})
-                except asyncio.CancelledError:
-                    self._poll_task.cancel()    # we were cancelled: leave
-                    raise
-                if self._poll_task.cancelled():
-                    continue            # the client was swapped: poll anew
-                items = self._poll_task.result()
-                for item in items:
-                    await self._route(item)
-            except Exception as e:
-                print(f"[poll] {type(e).__name__}: {e}", flush=True)
-                await asyncio.sleep(5)
+                    # the batch this died on was never answered: forget the
+                    # advance so the provider sends it again
+                    self.tg.rollback_offset()
+                except AttributeError:
+                    pass
+                self.store.kv_set("poll_fail_streak", str(fails))
+                self.store.kv_set("poll_last_error", err)
+                self.trace("poll_died", n=fails, err=err)
+                if fails >= self.POLL_MAX_FAILS:
+                    self.store.kv_set("poll_stopped", err)
+                    self.trace("poll_gave_up", n=fails)
+                    await self._poll_say(
+                        "The Telegram poller has died " + str(fails) +
+                        " times in a row (" + err + "), so I have stopped "
+                        "restarting it. Nothing from Telegram is reaching "
+                        "me until it is fixed: check the network and the "
+                        "bot token, then restart me.")
+                    return
+                wait = self.POLL_BACKOFF[min(fails,
+                                             len(self.POLL_BACKOFF)) - 1]
+                self.store.kv_set("poll_backoff", str(int(wait)))
+                if fails == 1:
+                    self.store.kv_set("poll_down", "1")
+                    await self._poll_say(
+                        "The Telegram poller stopped (" + err + "). I am "
+                        "restarting it; everything else keeps running.")
+                self.trace("poll_retry_in", n=fails, seconds=int(wait))
+                await asyncio.sleep(wait)
+
+    async def _poll_say(self, line: str) -> None:
+        """One line about the poller itself, said once and recorded."""
+        try:
+            tg = getattr(self, "tg", None)
+            if tg is not None:
+                await tg.send(line)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+        except Exception as e:  # noqa: BLE001 - a notice never breaks a loop
+            self.trace("poll_notice_failed", err=type(e).__name__)
 
     async def _route(self, item: dict) -> None:
         # forum topics: this turn's sends answer in the inbound topic
@@ -11634,6 +11720,11 @@ class Solus:
             h, m = up // 3600, (up % 3600) // 60
             lines = [f"up {h}h {m}m" if h else f"up {m}m",
                      f"rss {_rss_mb():.0f} MB"]
+            try:        # a flapping poller shows here, not as idle
+                from . import doctor as _doc
+                lines.append(_doc.poller_line(_doc.poller_state(self)))
+            except Exception:  # noqa: BLE001
+                pass
             lines += self.llm.status_lines()
             running = self.store.running_tasks()
             lines.append("running: " + (", ".join(
