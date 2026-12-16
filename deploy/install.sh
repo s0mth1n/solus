@@ -579,6 +579,18 @@ if [ "$DRY" != "1" ]; then
   cleanup() { if [ -n "${ASKPASS:-}" ]; then rm -f "$ASKPASS"; fi; return 0; }
   trap cleanup EXIT
 
+  # A HEX NAME THAT IS A BRANCH IS A BRANCH (main 12-16). The ref above is
+  # treated as a commit when it looks like one, and a branch called decade12
+  # would be read as a commit and then fail at the fetch with a message about
+  # a missing commit. So the remote is asked once: if a head of that name
+  # exists, this is a branch and the commit path is not taken.
+  if [ -n "$REF_SHA" ] && git ls-remote --heads "$REPO" "$BRANCH" 2>/dev/null \
+      | grep -q .; then
+    printf '  %s is a branch on the remote, not a commit: deploying the branch\n' \
+      "$BRANCH"
+    REF_SHA=""
+  fi
+
   if [ -d "$PREFIX/.git" ]; then
     if [ -n "$REF_SHA" ]; then
       # every ref, because a commit is not advertised by name
@@ -717,7 +729,10 @@ fi
 _head_now=$(git -C "$PREFIX" rev-parse HEAD 2>/dev/null || echo "")
 if [ -n "$REF_SHA" ]; then
   _want_now=$(git -C "$PREFIX" rev-parse --verify --quiet "$REF_SHA^{commit}" 2>/dev/null || echo "")
-  if [ -n "$_want_now" ] && [ "$_head_now" != "$_want_now" ]; then
+  if [ -z "$_want_now" ]; then
+    die "the commit that was asked for ($REF_SHA) cannot be verified in $PREFIX, so what is on this box is not known. Nothing was started."
+  fi
+  if [ "$_head_now" != "$_want_now" ]; then
     die "the code in $PREFIX is ${_head_now:0:12}, not the commit that was asked for ($REF_SHA). Nothing was started."
   fi
 fi
