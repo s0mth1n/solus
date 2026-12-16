@@ -16,3 +16,13 @@ codes, one-hour expiry, three pending, one request per person per ten
 minutes, lockout after five wrong approvals, 0600 storage) follows
 NousResearch/hermes-agent gateway/pairing.py, MIT License, Copyright
 (c) Nous Research. The code is our own implementation.
+
+Voice-note transcription (solus/asr.py): the provider registry (Groq's free
+whisper-large-v3 as the default, OpenAI-compatible /audio/transcriptions),
+the retry policy (three retries on 408/429/5xx and transport errors, 1/2/4s
+backoff, no retry on other 4xx), the audio mime/format table and the upload
+size cap are adapted from HKUDS/nanobot (nanobot/audio/transcription.py,
+nanobot/audio/transcription_registry.py, nanobot/providers/transcription.py),
+MIT License, Copyright (c) 2025-present Xubin Ren and the nanobot
+contributors. Adapted to Solus's config and chat channel; the code here is
+our own port of that behaviour.

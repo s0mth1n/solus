@@ -587,6 +587,9 @@ class Solus:
             pass
         self._acted: set = set()     # messages that got a reply or reaction
         self._voice_in: set = set()  # message ids that arrived as voice notes
+        self._asr_reason: str | None = None   # why the last transcript was empty
+        self._voice_seconds: int = 0          # length of the note being read
+        self._voice_mime: str = ""            # its mime type, for the upload
         self._turn_text: dict = {}
         _lmc = getattr(cfg, "llm_max_concurrent", 0)
         # workers leave one model slot for the front chat; 0 = no cap
@@ -10497,18 +10500,21 @@ class Solus:
         return False
 
     async def _voice(self, item: dict) -> None:
-        if not self.cfg.asr or not self.cfg.asr.api_key():
-            await self._say("Voice notes are not wired up yet, type it for me.")
+        from . import asr as _asr
+        if _asr.resolve(self.cfg) is None:
+            await self._say(_asr.plain("no_key") + " Type it for me?")
             return
         try:
             data = await self.tg.file_bytes(item["voice_file_id"])
-            text = await self._transcribe(data)
         except Exception as e:
-            await self._say(f"Could not hear that one ({type(e).__name__}). "
-                               "Type it for me?")
+            await self._say(f"Could not fetch that voice note "
+                            f"({type(e).__name__}). Type it for me?")
             return
+        self._voice_seconds = int(item.get("voice_duration") or 0)
+        self._voice_mime = item.get("voice_mime") or ""
+        text = await self._transcribe(data)
         if not text.strip():
-            await self._say("Got nothing from that voice note. Type it?")
+            await self._say(_asr.plain(self._asr_reason or "empty"))
             return
         self._voice_in.add(item["message_id"])
         await self._front_turn(text, reply_to=item["message_id"])
@@ -10547,16 +10553,19 @@ class Solus:
             return False
 
     async def _transcribe(self, ogg: bytes) -> str:
-        import httpx
-        a = self.cfg.asr
-        async with httpx.AsyncClient(timeout=60) as c:
-            r = await c.post(
-                a.base_url.rstrip("/") + "/audio/transcriptions",
-                headers={"Authorization": f"Bearer {a.api_key()}"},
-                data={"model": a.model, "response_format": "json"},
-                files={"file": ("voice.ogg", ogg, "audio/ogg")})
-        r.raise_for_status()
-        return r.json().get("text", "")
+        """The transcript, or "" with the reason on self._asr_reason
+        (asr.py owns the retry policy and the size/duration caps)."""
+        from . import asr as _asr
+        mime = getattr(self, "_voice_mime", "") or "audio/ogg"
+        text, why = await _asr.transcribe(
+            ogg, self.cfg, filename="voice." + _asr.ext_for(mime),
+            mime=mime,
+            seconds=int(getattr(self, "_voice_seconds", 0) or 0),
+            trace=self.trace)
+        self._asr_reason = why
+        if why:
+            self.trace("asr_no_text", reason=why)
+        return text
 
     async def _callback(self, item: dict) -> None:
         data = item.get("data", "")

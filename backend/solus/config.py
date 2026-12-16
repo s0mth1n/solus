@@ -148,6 +148,9 @@ class Config:
     timezone: str = "Asia/Calcutta"
     asr: Provider | None = None
     tts: Provider | None = None    # optional keyed /audio/speech (survey 8)
+    asr_language: str = ""         # BCP-47 hint sent with a voice note
+    voice_max_mb: int = 25         # a bigger voice note is refused before upload
+    voice_max_seconds: int = 900   # and one longer than this
     heartbeat_minutes: int = 0  # 0 = off; periodic self-review, speaks only if useful
     album_debounce: float = 1.5  # merge window for photo albums
     loop_guard: bool = False  # debug: warn when DB work runs
@@ -433,6 +436,9 @@ def load(path: str) -> Config:
         timezone=raw.get("timezone", "Asia/Calcutta"),
         asr=(Provider(**raw["asr"]) if raw.get("asr") else None),
         tts=(Provider(**raw["tts"]) if raw.get("tts") else None),
+        asr_language=str(raw.get("asr_language") or ""),
+        voice_max_mb=int(raw.get("voice_max_mb", 25)),
+        voice_max_seconds=int(raw.get("voice_max_seconds", 900)),
         heartbeat_minutes=int(raw.get("heartbeat_minutes", 0)),
         album_debounce=float(raw.get("album_debounce", 1.5)),
         loop_guard=bool(raw.get("loop_guard", False)),

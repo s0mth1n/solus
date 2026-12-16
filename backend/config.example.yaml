@@ -128,11 +128,18 @@ providers:
     model: kilo-auto/free
     rpm: 3
 
+# Voice notes in (solus/asr.py). Nothing here is required: with a Groq key in
+# the providers list above, voice notes are transcribed by Groq's free
+# whisper-large-v3 with no extra configuration. Set this block to use another
+# OpenAI-compatible /audio/transcriptions endpoint instead.
 # asr:
 #   name: nim-asr
 #   base_url: https://integrate.api.nvidia.com/v1
 #   api_key_env: NVIDIA_API_KEY
 #   model: nvidia/parakeet-ctc-1.1b-asr   # set to an ASR model your key can call
+# asr_language: en        # optional BCP-47 hint sent with each voice note
+# voice_max_mb: 25        # a bigger voice note is refused before it is uploaded
+# voice_max_seconds: 900  # and one longer than this
 
 limits:
   workers: 4            # default cap of 4 background tasks; 0 = no fixed cap. Set 1 or more to cap;
