@@ -193,7 +193,12 @@ def test_a_slot_missed_beyond_the_window_is_recorded_as_missed(tmp_path):
 
 def test_a_fire_blocked_by_the_daily_cap_is_recorded(tmp_path):
     a, st, sid = _agent(tmp_path)
-    day = time.strftime("%Y-%m-%d", time.localtime(time.time()))
+    # THE SEED IS THE KEY THE CODE USES (main 12-16): the cap keys his day now,
+    # so a seed built from the box's calendar stops matching and the test goes
+    # green for the wrong reason - it read as a fire that was not capped.
+    from solus import dates
+    day = dates.day_in(getattr(a.cfg, "timezone", "") or "",
+                       time.time())
     st.db.execute("UPDATE schedules SET fires_today=?, fires_day=?"
                   " WHERE id=?", (st.DAILY_FIRE_CAP, day, sid))
     st.db.commit()
