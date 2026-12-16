@@ -95,7 +95,8 @@ def test_the_groups_gate_the_new_tools(ctx):
     assert not tool_allowed("docs_read", ctx)
     listed = {t["function"]["name"]
               for t in filter_tools(tools.google_tools(), ctx)}
-    assert listed == {"drive_search", "drive_read", "drive_list"}
+    assert listed == {"drive_search", "drive_read", "drive_list",
+                      "drive_upload"}
 
 
 def test_a_missing_required_argument_is_taught(ctx, gcall):
@@ -123,7 +124,8 @@ def test_the_front_offers_the_enabled_google_rows_only():
     picked = {t["function"]["name"] for t in tools.google_tools()
               if on.get(tools._toolset_of(t["function"]["name"]), False)}
     assert {"mail_search", "mail_read", "mail_send", "mail_draft",
-            "drive_search", "drive_read", "drive_list"} == picked
+            "drive_search", "drive_read", "drive_list",
+            "drive_upload"} == picked
 
 
 # ---------- nothing here is carded ----------

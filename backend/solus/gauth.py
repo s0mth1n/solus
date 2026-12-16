@@ -400,18 +400,24 @@ async def _sleep_for(r: httpx.Response, attempt: int) -> None:
 
 async def call(method: str, url: str, *, params: dict | None = None,
                json: dict | None = None, headers: dict | None = None,
+               content: bytes | None = None,
                expect: tuple = (200, 201, 204)) -> dict:
-    """One Google API call, cut off at DEADLINE (see `_call` for the rest)."""
+    """One Google API call, cut off at DEADLINE (see `_call` for the rest).
+
+    `content` is the raw body for an upload: a file's bytes, already framed
+    as multipart/related when the metadata rides with it.
+    """
     try:
         return await asyncio.wait_for(
             _call(method, url, params=params, json=json, headers=headers,
-                  expect=expect), DEADLINE)
+                  content=content, expect=expect), DEADLINE)
     except asyncio.TimeoutError:
         raise GoogleTimeout(seconds=DEADLINE) from None
 
 
 async def _call(method: str, url: str, *, params: dict | None = None,
                 json: dict | None = None, headers: dict | None = None,
+                content: bytes | None = None,
                 expect: tuple = (200, 201, 204)) -> dict:
     """One Google API call: allow-listed host, bearer token, bounded retries.
 
@@ -432,7 +438,8 @@ async def _call(method: str, url: str, *, params: dict | None = None,
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
                 r = await client.request(method, url, params=params,
-                                         json=json, headers=hdr)
+                                         json=json, headers=hdr,
+                                         content=content)
         except httpx.HTTPError as e:
             last = f"{type(e).__name__}: {e}"
             if attempt < 2:

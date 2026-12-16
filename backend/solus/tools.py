@@ -628,6 +628,27 @@ DRIVE_TOOLS = [
          "limit": {"type": "integer"},
          "page_token": {"type": "string"}},
         []),
+    _fn("drive_upload",
+        "Put a file he already has into his Drive as a new file, and return "
+        "the link. The path is a file on this device; folder is a folder id "
+        "from drive_list or drive_search, or a folder name, and the default "
+        "is his My Drive. It never moves, renames or replaces a file of his: "
+        "a name that is taken becomes a second copy with a new name, and this "
+        "says which. Needs the write permission.",
+        {"path": {"type": "string"}, "name": {"type": "string"},
+         "folder": {"type": "string"}},
+        ["path"]),
+]
+
+SHEETS_TOOLS = [
+    _fn("sheet_create",
+        "Create a Google Sheet with a title and rows in it, and return its "
+        "link. Rows is a list of rows, each a list of cells (text, numbers or "
+        "true/false). The cells are read back before this says it is there: "
+        "needs the write permission, and says so with the link to grant it "
+        "rather than failing at Google.",
+        {"title": {"type": "string"}, "rows": {"type": "array"}},
+        []),
 ]
 
 DOCS_TOOLS = [
@@ -664,7 +685,8 @@ DOCS_TOOLS = [
         ["document_id"]),
 ]
 
-GOOGLE_TOOLS = MAIL_TOOLS + CAL_TOOLS + DRIVE_TOOLS + DOCS_TOOLS
+GOOGLE_TOOLS = (MAIL_TOOLS + CAL_TOOLS + DRIVE_TOOLS + DOCS_TOOLS
+                + SHEETS_TOOLS)
 
 # A Google call that runs past its deadline answers in the tool's own terms
 # (solus/gauth.py DEADLINE). A read can say nothing was read; a send cannot
@@ -676,6 +698,7 @@ _GOOGLE_TIMEOUT_KIND = {
     "calendar_list": "read", "calendar_manage": "write",
     "drive_search": "read", "drive_read": "read", "drive_list": "read",
     "docs_read": "read", "docs_structure": "read", "docs_create": "write",
+    "sheet_create": "create", "drive_upload": "create",
     "google_connect": "connect",
 }
 
@@ -687,6 +710,8 @@ _GOOGLE_TIMEOUT_WORDS = {
              "again."),
     "draft": ("Google did not answer within {n:g} seconds, so the draft was "
               "not saved. Try again in a minute."),
+    "create": ("Google did not answer within {n:g} seconds, so it may not "
+               "have been created. Check Drive before trying again."),
     "connect": ("Google did not answer within {n:g} seconds, so the code "
                 "was not traded. Codes are single use: open the link again "
                 "for a fresh one."),
@@ -731,7 +756,8 @@ TOOLSETS = {
     "mail": {"mail_search", "mail_read", "mail_send", "mail_draft"},
     "calendar": {"calendar_list", "calendar_manage"},
     # his Google Drive and Docs, reads only (solus/gdrive.py, gdocs.py)
-    "drive": {"drive_search", "drive_read", "drive_list"},
+    "drive": {"drive_search", "drive_read", "drive_list", "drive_upload"},
+    "sheets": {"sheet_create"},
     "docs": {"docs_read", "docs_structure", "docs_create", "google_connect"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
@@ -7666,6 +7692,26 @@ for _drive_name in ("drive_search", "drive_read", "drive_list"):
 for _docs_name in ("docs_read", "docs_structure", "docs_create"):
     _IMPLS[_docs_name] = _google_impl("gdocs", _docs_name)
 _IMPLS["google_connect"] = _google_impl("gauth", "connect")
+_IMPLS["sheet_create"] = _google_impl("gsheets", "sheet_create")
+_IMPLS["drive_upload"] = None      # set below: it needs the path guards
+
+
+def _drive_upload(args, ctx, app=None):
+    """The one Google tool that names a local file: the same path guards as
+    read_file, then the upload. A file outside the app's own storage is
+    refused with the reason the read tools use."""
+    from . import gdrive
+    p = read_path(ctx, str(args.get("path") or ""))
+    for deny in (_confine_tool(ctx, p, write=False), _scratch_guard(ctx, p),
+                 _private_guard(ctx, p)):
+        if deny:
+            return deny
+    a = dict(args or {})
+    a["path"] = p
+    return gdrive.upload(a, ctx, app)
+
+
+_IMPLS["drive_upload"] = _drive_upload
 
 
 # descriptions (survey #17/#19/#24): parameters had none, and the front
