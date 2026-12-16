@@ -1434,6 +1434,22 @@ def _numbers(out: dict, behind: list) -> dict:
                                        for v in proofs.values()), 1)}
 
 
+def _git_head() -> str:
+    """The commit these figures were computed at, or "" if git cannot say.
+
+    A reader can tell a stale appendix from a wrong one only if the appendix
+    names the tree it describes: recompute at this commit and the numbers
+    must match, and if they do not, the file was written somewhere else.
+    """
+    try:
+        import subprocess
+        got = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO,
+                             capture_output=True, text=True, timeout=10)
+        return got.stdout.strip() if got.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
 def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
     p, s = out["published"], out["audited"]
     n = nums
@@ -1441,6 +1457,11 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
          "Generated. Do not hand-edit: every figure below is printed by "
          "`backend/scripts/score_audit.py`, which refuses to write this file "
          "if the numbers in it do not close.", "",
+         (f"Computed at `{_git_head()}`. Recompute at that commit and these "
+          "figures must match; if they do not, this file describes a "
+          "different tree." if _git_head() else
+          "Computed at an unknown commit: git could not say, so these "
+          "figures cannot be tied to a tree."), "",
          "## What the number is", "",
          f"**{n['got']}** points over **{n['scored']}** scored rows carrying "
          f"weight {n['weight']}, which is **{n['score']}** out of 100 "

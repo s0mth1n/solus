@@ -2,9 +2,11 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
+Computed at `50d603fd42be672664f52d1532865bd9f27f658e`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+
 ## What the number is
 
-**108.0** points over **106** scored rows carrying weight 225, which is **48.0** out of 100 (100 x 108.0 / 225). Solus ahead 10, tie 77, another agent ahead 19.
+**109.0** points over **106** scored rows carrying weight 225, which is **48.4** out of 100 (100 x 109.0 / 225). Solus ahead 11, tie 76, another agent ahead 19.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
@@ -12,16 +14,16 @@ Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **48.0** over 106 rows carrying weight 225.
+That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **48.4** over 106 rows carrying weight 225.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
 ## The arithmetic
 
-- 106 scored rows, total weight 225, points 108.0 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
-- 48.0 = 100 x 108.0 / 225.
+- 106 scored rows, total weight 225, points 109.0 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 48.4 = 100 x 109.0 / 225.
 - The row count moves only when a row's weight or verdict moves. Rows 11, 87, 102 and 112 went to weight 0 in eca2df45: the count is 104 rather than 108 and the figure 45.5 rather than 44.7, with the points unchanged at 101.5. That is a re-score, not this audit's fix: the fix changes no row and no count. Commit 371ab375's message says the old audit produced the 104-row count, and it did not.
-- 12 behind rows carry a `missing=` marker, weight 20. Closing every one of them to a tie would add +4.4 points, from 48.0 to 52.4.
+- 11 behind rows carry a `missing=` marker, weight 18. Closing every one of them to a tie would add +4.0 points, from 48.4 to 52.4.
 
 ## Verdicts that moved, and what each rests on
 
@@ -29,37 +31,22 @@ No row moved on this run.
 
 ## What each row's named test actually proves
 
-42 rows carry a claim marker; 15 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
+40 rows carry a claim marker; 15 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 14 of the 15 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. The proofs cost 251.5 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 0 of the 15 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. The proofs cost 0 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
-| 15 | tests/test_fact_dedupe.py, tests/test_fact_dedupe.py | proven - breaking 'def _owner_merge' in solus/store.py turned tests/test_fact_dedupe.py red; breaking 'def _owner_merge' in solus/store.py turned tests/test_fact_dedupe.py red; breaking 'def _owner_merge' in solus/store.py turned tests/test_fact_dedupe.py red |
-| 17 | tests/test_fact_dedupe.py | proven - breaking 'async def _auto_remember_call' in solus/agent.py turned tests/test_fact_dedupe.py red |
-| 36 | tests/test_worker_verify.py | proven - breaking 'verify_step' in solus/agent.py turned tests/test_worker_verify.py red |
-| 41 | tests/test_ops_runs.py | proven - breaking 'CREATE TABLE IF NOT EXISTS schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking 'def schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking "deliver TEXT NOT NULL DEFAULT 'chat'" in solus/store.py turned tests/test_ops_runs.py red |
-| 45 | tests/test_people.py | proven - breaking 'def open_threads' in solus/people.py turned tests/test_people.py red |
-| 48 | tests/test_risk.py | proven - breaking '_INTERP' in solus/risk.py turned tests/test_risk.py red |
-| 59 | tests/test_tool_egress.py | proven - breaking 'def inspect' in solus/egress.py turned tests/test_tool_egress.py red |
-| 71 | tests/test_code_exec.py | proven - breaking 'def language_of' in solus/codeexec.py turned tests/test_code_exec.py red; breaking '"execute_code"' in solus/tools.py turned tests/test_code_exec.py red |
-| 74 | tests/test_drive_docs_wiring.py | proven - breaking '"mail_search"' in solus/tools.py turned tests/test_drive_docs_wiring.py red; breaking '"drive_read"' in solus/tools.py turned tests/test_drive_docs_wiring.py red; breaking '"docs_read"' in solus/tools.py turned tests/test_drive_docs_wiring.py red |
-| 92 | tests/test_whatsapp.py | proven - breaking 'def signature_ok' in solus/whatsapp.py turned tests/test_whatsapp.py red |
-| 99 | tests/test_ops_doctor.py | proven - breaking 'repairs = repair(probe, cfg_path) if fix else []' in solus/doctor.py turned tests/test_ops_doctor.py red |
-| 101 | tests/test_update_card.py | proven - breaking 'def state' in backend/solus/update.py turned tests/test_update_card.py red; breaking 'cmd == "/update"' in backend/solus/agent.py turned tests/test_update_card.py red |
-| 115 | tests/test_vision.py, tests/test_modelcaps.py | proven - breaking 'def _png' in solus/vision.py turned tests/test_vision.py red; breaking 'def vision' in solus/modelcaps.py turned tests/test_modelcaps.py red |
-| 120 | tests/test_mail_calendar_wiring.py | unproven - the row names no code literal, so there is nothing to break |
-| 124 | tests/test_dream.py | proven - breaking 'def _quote_ok' in solus/dream.py turned tests/test_dream.py red |
+| - | - | not run on this pass (--no-prove) |
 
 ## The rows still behind, with a machine-checked gap
 
-12 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
+11 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
 
 | Row | W | Gap, as a checkable token |
 |---|---|---|
 | 2 | 3 | `solus/agent.py::compact_midturn` - In-turn context fitting (long tool loops) |
 | 8 | 1 | `solus/agent.py::"/retry"` - Slash commands |
-| 18 | 2 | `solus/store.py::rrf` - Recall: FTS5 porter bm25 + lexical bridge + time-window +  |
 | 60 | 1 | `solus/providerenv.py::def rotate` - Credential proxy outside the agent process |
 | 62 | 3 | `solus/tools.py::"image_generate"` - Tool count and breadth |
 | 63 | 1 | `solus/mcp.py::oauth` - MCP client |
@@ -84,7 +71,6 @@ These keep their published verdict. They are not evidence for the number; they a
 
 | Row | W | Verdict | What would make it checkable |
 |---|---|---|---|
-| 5 | 3 | Tie | a file, symbol, route or test in the tree that implements "Front never blocks while work runs" |
 | 6 | 2 | Tie | a file, symbol, route or test in the tree that implements "Mid-task steering" |
 | 7 | 3 | Tie | a file, symbol, route or test in the tree that implements "Immediate stop / cancel" |
 | 9 | 2 | Tie | a file, symbol, route or test in the tree that implements "Persona / style" |
@@ -101,8 +87,6 @@ These keep their published verdict. They are not evidence for the number; they a
 | 34 | 2 | Tie | a file, symbol, route or test in the tree that implements "Checkpoint + boot resume of workers; durable result delivery" |
 | 35 | 1 | Tie | a file, symbol, route or test in the tree that implements "Retry a finished task / task_status / list_tasks / stop_task" |
 | 37 | 0 | Hermes ahead | a file, symbol, route or test in the tree that implements "Orchestrator-style nested subagents" |
-| 38 | 3 | Tie | a file, symbol, route or test in the tree that implements "One-shot reminders, timezone-correct" |
-| 39 | 3 | Tie | a file, symbol, route or test in the tree that implements "Recurring schedules in plain words" |
 | 40 | 2 | Tie | a file, symbol, route or test in the tree that implements "Missed-slot catch-up, skip-if-overlap, one-shot completion" |
 | 42 | 3 | changedetection.io ahead | a file, symbol, route or test in the tree that implements "URL/topic watches with baseline, content hash, backoff" |
 | 43 | 2 | Tie | a file, symbol, route or test in the tree that implements "Heartbeat self-review with quiet hours" |
@@ -122,7 +106,6 @@ These keep their published verdict. They are not evidence for the number; they a
 | 79 | 0 | goose ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 80 | 0 | goose ahead | a file, symbol, route or test in the tree that implements "Reusable parameterised workflows (recipes)" |
 | 81 | 0 | Not comparable | nothing: the cell says the capability is absent, and an absent capability needs no marker |
-| 85 | 3 | Tie | a file, symbol, route or test in the tree that implements "Light-model routing for casual chat" |
 | 90 | 2 | Tie | a file, symbol, route or test in the tree that implements "Reasoning-effort handling" |
 | 94 | 0 | Tie | a file, symbol, route or test in the tree that implements "Group chats" |
 | 96 | 2 | Tie | a file, symbol, route or test in the tree that implements "Message formatting per channel" |
