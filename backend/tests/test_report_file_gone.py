@@ -53,3 +53,26 @@ def test_a_present_file_is_not_marked_gone(tmp_path):
     finally:
         srv.stop()
     assert files and all(f["gone"] is False for f in files), files
+
+
+def test_a_file_tool_event_that_is_prose_is_not_called_gone(tmp_path):
+    """The guard behind `gone`: a file-tool event's detail is sometimes a
+    line of prose ("built /data/out.pdf"), not a path. It is evidence and it
+    stays, but it was never a file, so it is not marked gone - otherwise the
+    payload claims a file disappeared that never existed, which is the same
+    defect one branch over, inside the fix for it."""
+    app, srv, tid, paths = _done_task_with(tmp_path, ["kept.pdf"])
+    try:
+        app.store.task_event_add(tid, "file", "pdf", True,
+                                 "built /data/out.pdf")
+        rep = asyncio.run(app._subagent_control(f"subagent:{tid}"))
+        files = rep["subagent"]["files"]
+    finally:
+        srv.stop()
+    prose = [f for f in files if f["path"] == "built /data/out.pdf"]
+    assert prose, files
+    assert prose[0]["gone"] is False, prose[0]
+    assert prose[0]["name"] == "out.pdf", prose[0]
+    # the real file is still marked on its own merits
+    kept = [f for f in files if f["path"] == paths[0]]
+    assert kept and kept[0]["gone"] is False, files
