@@ -8,6 +8,7 @@ that names nothing at all. A wrong "missing" is as bad as a wrong "backed":
 it downgrades a row for something that is there.
 """
 
+import json
 import os
 import re
 import sys
@@ -600,19 +601,33 @@ def test_a_pending_mention_is_not_a_claim_the_tree_must_satisfy():
     assert b["state"] == "missing", b
 
 
-def test_a_proof_never_reads_the_shared_test_cache():
+def test_a_proof_never_reads_the_shared_test_cache(tmp_path, monkeypatch):
     """The proof run against broken code must not consult --test-cache.
 
-    The cache is keyed by commit and file, not by what the file now says, so
-    a green baseline cached from the same commit answers for the mutation and
-    every row comes back vacuous. Measured on 12-16: with the shared cache
-    set, all 18 proof rows read "vacuous"; without it, all 18 red.
+    Measured, not read off the source: a tree whose only test fails, and a
+    disk cache that says it passed. With the cache on, the cached green
+    answers and the file looks fine; with it off - which is what a proof
+    uses - the same call runs the file and sees it fail. The cache is keyed
+    by commit and file, not by what the file now says, so a green baseline
+    cached from the same commit would otherwise answer for the mutation and
+    every row would come back vacuous.
     """
-    import inspect
-    src = inspect.getsource(A.prove_row)
-    assert "disk=False" in src, (
-        "prove_row runs its mutated test with the shared cache enabled: a "
-        "cached green baseline will answer for the mutation")
-    sig = inspect.signature(A.run_test_file)
-    assert "disk" in sig.parameters, (
-        "run_test_file lost the switch that keeps a proof off the disk cache")
+    root = tmp_path / "tree"
+    tests = root / "backend" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_always_red.py").write_text(
+        "def test_red():\n    assert 1 == 2\n", encoding="utf-8")
+    rel = "tests/test_always_red.py"
+    cache_file = tmp_path / "cache.json"
+    cache_file.write_text(json.dumps({
+        "head": A._git_head(),
+        "rows": {str((str(root), rel)): [True, ""]},
+    }), encoding="utf-8")
+    monkeypatch.setattr(A, "_TEST_CACHE_FILE", str(cache_file))
+    assert A.run_test_file(rel, {}, str(root), disk=True)[0] is True, (
+        "the fixture is wrong: the disk cache did not answer for the file")
+    ok, why = A.run_test_file(rel, {}, str(root), disk=False)
+    assert ok is False, (
+        "a proof read the shared test cache and took a cached green for a "
+        "file that fails: every proof row would come back vacuous")
+    assert "fails here" in why or "failed" in why, why

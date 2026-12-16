@@ -1679,10 +1679,12 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
               f"literal to break, and {n['red_base']} name a test that "
               "already fails here. A mutation that breaks the import rather "
               "than the behaviour counts as red here and proves less than a "
-              "failing assertion, so on 12-16 every row was re-run by hand with "
-              "the module left parseable: 17 of the 18 then failed as "
-              "assertions, and one - row 63 - does not red at all, because its "
-              "test skips without the mcp SDK installed. The proofs cost "
+              "failing assertion, so on 12-16 the rows were re-run by hand "
+              "with the module left parseable: 15 of the 18 fail as "
+              "assertions; rows 45 and 124 red only at collection because a "
+              "rename is the only literal they name, and row 63 does not red "
+              "at all, because its test skips without the mcp SDK installed. "
+              "The proofs cost "
               f"{n['proof_seconds']} seconds of test time in total, which is "
               "why this command is slow and why the proof is not skipped.", ""]
     else:
