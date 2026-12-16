@@ -233,8 +233,33 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
     run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
   fi
   rm -f "$DATADIR/.previous-version"
-  run systemctl daemon-reload
-  run systemctl restart solus
+  if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+    # a rehearsal box has no systemd: stop the running instance and start the
+    # old code the way the unit would, so a rollback can be exercised here
+    old_pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || true)
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+      kill -TERM "$old_pid" 2>/dev/null || true
+      for _ in $(seq 1 60); do
+        kill -0 "$old_pid" 2>/dev/null || break
+        sleep 0.5
+      done
+    fi
+    printf '  rehearsal: starting the old code here, not by systemd\n'
+    startlog="$DATA/install-start.log"
+    : > "$startlog"
+    ( cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
+        "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
+    up=0
+    for _ in $(seq 1 120); do
+      if grep -q 'solus up' "$startlog" 2>/dev/null; then up=1; break; fi
+      sleep 0.5
+    done
+    [ "$up" = "1" ] || { printf '\ninstall: the old code never reached "solus up"\n'; tail -20 "$startlog"; exit 1; }
+    printf '  solus up on the old code (pid %s)\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')"
+  else
+    run systemctl daemon-reload
+    run systemctl restart solus
+  fi
   printf '  rolled back to %s; config and keys were not touched\n' "$was"
   exit 0
 fi

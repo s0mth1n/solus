@@ -372,6 +372,13 @@ if __name__ == "__main__":
         # the deploy path end to end with a fake token and a mocked model
         from . import smoke as smoke_mod
         sys.exit(smoke_mod.main())
+    if "--rehearse-rollback" in sys.argv:
+        # upgrade, then roll it back: the older build has to read data the
+        # newer one migrated
+        from . import rehearsal as rehearsal_mod
+        sys.exit(rehearsal_mod.main_rollback(
+            fast_venv="--fast-venv" in sys.argv,
+            keep="--keep" in sys.argv))
     if "--rehearse-upgrade" in sys.argv:
         # an existing install upgraded to this build: his data, config and
         # pairing kept, and the new version says what changed
