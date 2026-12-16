@@ -52,6 +52,12 @@ def test_the_live_geometry_is_the_geometry():
 
 
 def test_the_live_reply_is_not_cut_by_the_claim_guard(tmp_path):
+    """This pins one thing: this reply is not cut. It does not exercise the
+    comparison, and it cannot. The full stops in this reply have no space
+    after them ("...thenI've moved"), so the sentence splitter yields one
+    673-character sentence and the claim is never judged - the guard returns
+    before the correction code runs. The reply coming back byte for byte is
+    true and worth pinning; the comparison's own pin is the stub test below."""
     app, srv = _app(tmp_path)
     try:
         out = app._back_reminder_claim(REPLY)
@@ -89,6 +95,63 @@ def test_a_correction_that_changes_nothing_says_so(tmp_path, capsys, monkeypatch
         logged = capsys.readouterr().out
         assert out == CLAIM, out
         assert "reminder_claim_span_not_found" in logged, logged[-600:]
+    finally:
+        srv.stop()
+
+
+def test_a_material_only_reply_is_skipped_and_says_so(tmp_path, capsys):
+    """The early return gate 7 measured. When every line is shaped like quoted
+    material there is nothing of ours to judge, so the guard returns the reply
+    byte for byte and names the skip. Without this pin the run looks empty - no
+    claim event, no correction, no trace - and an empty run reads as the guard
+    having nothing to do rather than having declined to judge."""
+    app, srv = _app(tmp_path)
+    try:
+        reply = "> " + CLAIM + "\n> and a second quoted line"
+        out = app._back_reminder_claim(reply)
+        logged = capsys.readouterr().out
+        assert out == reply, out
+        assert "reminder_claim_skipped_quote" in logged, logged[-600:]
+        assert "reminder_claim_unbacked" not in logged, logged[-600:]
+    finally:
+        srv.stop()
+
+
+def test_a_photo_turn_reply_without_a_fence_is_skipped_and_says_so(tmp_path, capsys):
+    """The row the live cut actually sits in, and the branch the fence work
+    left as a fallback. A photo turn whose reply has no fence has no span to
+    mask, so the guard reads none of it, returns it byte for byte, and names
+    the fallback it took - the event whose rate tells us how often the fence
+    handle did not hold."""
+    app, srv = _app(tmp_path)
+    try:
+        app._turn_saw_photo = True
+        out = app._back_reminder_claim(CLAIM)
+        logged = capsys.readouterr().out
+        assert out == CLAIM, out
+        assert "reminder_claim_skipped_no_fence" in logged, logged[-600:]
+        assert "reminder_claim_fenced_photo" not in logged, logged[-600:]
+        assert "reminder_claim_unbacked" not in logged, logged[-600:]
+    finally:
+        srv.stop()
+
+
+def test_a_fenced_photo_transcription_is_masked_not_skipped(tmp_path, capsys):
+    """The other half of the split, and a different behaviour rather than a
+    different word: with a fence present the guard does not take the photo
+    exit at all - it traces fenced_photo and judges the reply, where the fence
+    masks his transcription. Here the claim lives inside the fence, so the
+    judgement finds nothing of ours and the reply still comes back untouched."""
+    app, srv = _app(tmp_path)
+    try:
+        app._turn_saw_photo = True
+        reply = "```\n" + CLAIM + "\n```"
+        out = app._back_reminder_claim(reply)
+        logged = capsys.readouterr().out
+        assert out == reply, out
+        assert "reminder_claim_fenced_photo" in logged, logged[-600:]
+        assert "reminder_claim_skipped_no_fence" not in logged, logged[-600:]
+        assert "reminder_claim_unbacked" not in logged, logged[-600:]
     finally:
         srv.stop()
 
