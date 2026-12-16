@@ -848,6 +848,10 @@ class Solus:
         self.results: asyncio.Queue = asyncio.Queue()
         self.workers: dict[int, asyncio.Task] = {}
         self._boot_ts = time.time()        # Y: /status uptime
+        # ONE ID PER PROCESS START (12-16): the boot line's rerun button names
+        # the boot it was sent in, so a button from three boots ago cannot
+        # rerun anything - it is not a durable offer, it is this restart's.
+        self._boot_id = secrets.token_hex(4)
         # memory pressure: the gate every heavy job asks before it starts
         from .mempressure import Guard as _MemGuard
         self.memguard = _MemGuard(self.store, cfg)
@@ -3359,6 +3363,9 @@ class Solus:
         except Exception:
             pass
         lost = self.store.tasks_lost_at_boot()
+        # the ones this boot could not pick up itself: exactly what the notice
+        # below names, and exactly what its rerun button offers
+        self._stuck = []
         self.store.tasks_interrupted()
         try:
             # durable result delivery: tasks that finished but crashed
@@ -3469,6 +3476,7 @@ class Solus:
                 self.trace("task_resumed_at_boot", id=t["id"])
                 continue
             origin = t["origin_msg"] if "origin_msg" in t.keys() else None
+            self._stuck.append((int(t["id"]), str(t["title"] or "")))
             self._react_stopped(origin)
         dropped = self._pending("get")
         _pend_seen = list(dropped.values())     # before the clear below
@@ -3577,8 +3585,14 @@ class Solus:
                 except Exception:  # noqa: BLE001
                     pass
             sent = None
+            # ONE BUTTON PER THING THE LINE NAMED, capped so the keyboard
+            # fits; each carries the boot id and that task's own id, never
+            # "the last thing"
+            _btns = [(f'Rerun "{_clip(tl, 24)}"',
+                      f"rr:{self._boot_id}:{tid}")
+                     for tid, tl in getattr(self, "_stuck", [])[:3]]
             for attempt in range(5):
-                sent = await self._say(text)
+                sent = await self._say(text, buttons=(_btns or None))
                 if sent:
                     break
                 await asyncio.sleep(min(2 ** attempt, 15) * self._boot_retry)
@@ -13775,6 +13789,54 @@ class Solus:
             self.trace("asr_no_text", reason=why)
         return text
 
+    async def _rerun_pressed(self, boot_id: str, task_id: int,
+                             item: dict) -> None:
+        """One tap on the boot line's rerun button.
+
+        It reruns the task the line named and nothing else, and only while
+        this process is the one that sent the line: the button carries the
+        boot id, so a press from an earlier restart is answered and dropped
+        rather than rerunning something from three boots ago. The status is
+        read, the task reopened and its worker started with no await in
+        between, so a double tap cannot start two copies: the second press
+        finds it running and says so.
+        """
+        cb = item.get("callback_id")
+        if boot_id != getattr(self, "_boot_id", ""):
+            await self.tg.answer_callback(cb, "Earlier restart")
+            await self._say("That button is from an earlier restart, so I "
+                            "left it alone. Ask me again and I'll rerun it.")
+            self.trace("boot_rerun_stale", boot=boot_id, id=task_id)
+            return
+        row = self.store.task_get(task_id)
+        if row is None:
+            await self.tg.answer_callback(cb, "Gone")
+            await self._say("That task is gone, so there was nothing to "
+                            "rerun.")
+            return
+        title = str(row["title"] or "")
+        name = f'"{_clip(title, 60)}"'
+        status = str(row["status"] or "")
+        if status == "running":
+            await self.tg.answer_callback(cb, "Already running")
+            await self._say(f"{name} is already running, so I did not start "
+                            "a second copy.")
+            self.trace("boot_rerun_already_running", id=task_id)
+            return
+        if status != "interrupted":
+            await self.tg.answer_callback(cb, "Not waiting")
+            await self._say(f"{name} already finished, so there is nothing "
+                            "to rerun.")
+            self.trace("boot_rerun_not_waiting", id=task_id, status=status)
+            return
+        # read, reopen, start: no await between them, so two taps in one
+        # event-loop pass cannot both get past the status check
+        self._task_reopen(task_id)
+        self._start_worker(task_id, title, str(row["brief"] or ""))
+        await self.tg.answer_callback(cb, "Rerunning")
+        await self._say(f"Rerunning {name} now.")
+        self.trace("boot_rerun", id=task_id)
+
     async def _callback(self, item: dict) -> None:
         data = item.get("data", "")
         if item.get("chat_type") in ("group", "supergroup"):
@@ -13789,6 +13851,10 @@ class Solus:
                 self.trace("group_card_refused",
                            chat=item.get("chat_id"))
                 return
+        _rr = re.match(r"^rr:([0-9a-f]{1,12}):(\d+)$", data)
+        if _rr:
+            await self._rerun_pressed(_rr.group(1), int(_rr.group(2)), item)
+            return
         m = re.match(r"^(ap|deny):(\d+)(:always)?$", data)
         if not m:
             await self.tg.answer_callback(item["callback_id"])
