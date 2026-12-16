@@ -180,6 +180,43 @@ def resolve(text, url: str):
     return _PH.sub(sub, text)
 
 
+def origins_of(name: str) -> list[str]:
+    """The exact origins this item is bound to: its own list when it has one,
+    otherwise https://<host> for each allowed host."""
+    ent = _load().get(name)
+    if not isinstance(ent, dict):
+        return []
+    want = [str(o).rstrip("/").lower() for o in (ent.get("origins") or [])]
+    if want:
+        return want
+    return ["https://" + str(h).lower().lstrip("*.")
+            for h in (ent.get("hosts") or []) if str(h).strip()]
+
+
+def resolve_origin(name: str, origin: str) -> str:
+    """The value of a stored secret, only when this exact origin is one the
+    item is bound to. Exact means scheme, host and port as one string: a
+    plain-http page, a different port or a lookalike host never matches, and
+    the error names the origin, never the value."""
+    store = _load()
+    ent = store.get(name)
+    if not isinstance(ent, dict) or "value" not in ent:
+        raise SecretError(f"no secret named {name}")
+    want = origins_of(name)
+    have = (origin or "").rstrip("/").lower()
+    if not want or have not in want:
+        raise SecretError(
+            f"secret {name} is bound to {', '.join(want) or 'no origin'}, "
+            f"not {origin or 'this page'}")
+    return str(ent["value"])
+
+
+def kind_of(name: str) -> str:
+    ent = _load().get(name)
+    k = str((ent or {}).get("kind") or "") if isinstance(ent, dict) else ""
+    return k or "login"
+
+
 def scrub(text: str) -> str:
     """Remove any stored secret value from text."""
     if not isinstance(text, str):
@@ -238,7 +275,7 @@ def _register(value: str) -> None:
     register_secret(value)
 
 
-def save(name: str, value: str, hosts: list) -> None:
+def save(name: str, value: str, hosts: list, origins=None) -> None:
     """Write-only: the value is stored, never returned by any call.
 
     A value shorter than REDACT_MIN is refused rather than stored: the
@@ -265,7 +302,16 @@ def save(name: str, value: str, hosts: list) -> None:
             "below that it is not registered for masking, so it is not "
             "covered where it appears in Telegram or WhatsApp output")
     store = dict(_load())
-    store[name] = {"value": value, "hosts": hosts}
+    ent = {"value": value, "hosts": hosts}
+    # An explicit origin list, when the caller has one, is what the fill path
+    # binds to. Without it the origins are derived from the hosts as https://
+    # <host>, which is the safe reading: a plain-http page or another port is
+    # not the site the credential was saved for.
+    want = [str(o).strip().rstrip("/").lower() for o in (origins or [])
+            if str(o).strip()]
+    if want:
+        ent["origins"] = want
+    store[name] = ent
     # ONE PLACE, AT THE WRITE (main 12-16): nothing is stored without being
     # registered, so no caller - a tool, an import, a migration - can walk
     # through a window between the write and the registration. Registration

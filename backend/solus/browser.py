@@ -1103,6 +1103,17 @@ class AutoBrowser:
         if use is not None:
             await use(url)
 
+    async def _eval(self, expr, timeout=15):
+        """Forward a page script to the picked backend. The app WebView has no
+        script channel, so it raises rather than pretending: the vault fill
+        refuses to type a saved credential anywhere it cannot re-check the
+        origin inside the page."""
+        b = await self._backend()
+        ev = getattr(b, "_eval", None)
+        if ev is None:
+            raise BrowserError("this browser cannot run a page script")
+        return await ev(expr, timeout)
+
     async def goto(self, url, wait=20):
         return await (await self._backend()).goto(url, wait)
 
@@ -1248,6 +1259,14 @@ BROWSER_TOOLS = [
         "drops the session, and forgets any value typed into it. Use it when "
         "a screenshot is refused, or when a flow is finished and the next one "
         "should not inherit this page.", {}, []),
+    _fn("browser_vault", "Fill a field on the open page from a saved "
+        "credential without ever seeing it. action=list names the saved "
+        "items; action=fill types one into the field you name, only when the "
+        "page's origin is exactly the one the item is bound to. The result "
+        "says how many fields were filled and never the value.",
+        {"action": {"type": "string", "enum": ["list", "fill"]},
+         "name": {"type": "string"},
+         "selector": {"type": "string"}}, ["action"]),
     _fn("browser_screenshot", "Save a PNG screenshot of the open page and "
         "return its file name.",
         {"full": {"type": "boolean"}}, []),
@@ -1402,6 +1421,11 @@ def _screenshot_refusal(b) -> str:
     not hand back a picture of the page it typed into; it says so and points
     at the read that does pass through the redactor.
     """
+    if getattr(b, "_vault_filled", False):
+        return ("refusing to screenshot: a saved credential was typed into "
+                "this page, and a screenshot is pixels, which the redactor "
+                "cannot scrub. Call browser_open to leave the page, or "
+                "browser_reset to start a blank session.")
     typed = getattr(b, "_typed", None) or set()
     if not typed:
         return ""
@@ -1527,6 +1551,84 @@ async def _ax_tool(name: str, args: dict, b, ax, out_dir: str):
     return None
 
 
+def _origin_of(url: str) -> str:
+    """scheme://host[:port] from a page URL, and "" when there is none. The
+    vault fill binds to this string exactly, so a missing scheme or a
+    javascript: URL matches nothing."""
+    try:
+        parts = urllib.parse.urlsplit(url or "")
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    port = f":{parts.port}" if parts.port else ""
+    return f"{parts.scheme}://{parts.hostname}{port}".lower()
+
+_FILL_JS = """(() => {
+  const want = %s, sel = %s, val = %s;
+  if (location.origin !== want) return "origin-moved";
+  const el = document.querySelector(sel);
+  if (!el) return "no-field";
+  el.focus();
+  el.value = val;
+  el.dispatchEvent(new Event("input", {bubbles: true}));
+  el.dispatchEvent(new Event("change", {bubbles: true}));
+  return el.value === val ? "ok" : "not-set";
+})()"""
+
+
+def _json_result(**kw) -> str:
+    return json.dumps(kw, sort_keys=True)
+
+
+async def _vault_tool(args: dict, b) -> str:
+    """The model-blind fill. The value is resolved in this process, checked
+    against the item's exact bound origin, and typed by a script that
+    re-asserts the origin inside the page before it writes anything: a
+    redirect between the check here and the write there is the whole attack,
+    so the page checks again. The result never carries the value."""
+    action = str(args.get("action") or "")
+    if action == "list":
+        items = [{"name": it["name"], "kind": secrets.kind_of(it["name"]),
+                  "origins": secrets.origins_of(it["name"])}
+                 for it in secrets.listing()]
+        return _json_result(items=items)
+    if action != "fill":
+        return Fail("error: browser_vault takes action list or fill")
+    name = str(args.get("name") or "")
+    sel = str(args.get("selector") or "")
+    if not name or not sel:
+        return Fail("error: browser_vault fill needs name and selector")
+    try:
+        info = await b.info()
+        origin = _origin_of(str((info or {}).get("url") or ""))
+    except Exception as e:                       # noqa: BLE001 - page gone
+        return Fail(f"error: cannot read the page origin ({type(e).__name__})")
+    if not origin:
+        return Fail("error: the page has no http(s) origin to bind to")
+    try:
+        value = secrets.resolve_origin(name, origin)
+    except secrets.SecretError as e:
+        return Fail(f"error: {e}")
+    _remember_typed(b, value)
+    script = _FILL_JS % (_js_str(origin), _js_str(sel), _js_str(value))
+    try:
+        out = str(await b._eval(script, timeout=10) or "")
+    except Exception as e:                       # noqa: BLE001 - page gone
+        return Fail(f"error: the fill did not run ({type(e).__name__})")
+    ok = out == "ok"
+    if ok:
+        # a screenshot of a page that now holds a saved value is refused
+        # until the page is left: pixels cannot be scrubbed
+        try:
+            b._vault_filled = True
+        except Exception:                        # noqa: BLE001
+            pass
+    return _json_result(filled_fields=1 if ok else 0,
+                        kind=secrets.kind_of(name), origin=origin,
+                        success=ok, why=None if ok else out)
+
+
 async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
     ax = await _ax_for(b)
     if ax is not None:
@@ -1544,6 +1646,10 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
             use = getattr(b, "use_site", None)
             if use is not None:
                 await use(str(args.get("url", "")))
+            try:
+                b._vault_filled = False
+            except Exception:                    # noqa: BLE001
+                pass
             info = await b.goto(str(args.get("url", "")))
             if ax is not None:
                 try:
@@ -1665,7 +1771,13 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
                          or "(no links)", "browser")
         if name == "browser_reset":
             await b.reset()
+            try:
+                b._vault_filled = False
+            except Exception:                    # noqa: BLE001
+                pass
             return "browser session reset; a page opened now starts blank"
+        if name == "browser_vault":
+            return await _vault_tool(args, b)
         if name == "browser_screenshot":
             why = _screenshot_refusal(b)
             if why:
