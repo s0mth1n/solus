@@ -1515,6 +1515,18 @@ class Store:
             # crash-looping on every boot
             if "locked" in str(e).lower():
                 raise
+            # ONLY CORRUPTION MAY TAKE THIS BRANCH (main 12-16). A missing
+            # column is a DatabaseError too, and taking this branch on one
+            # renamed a healthy store aside and came up on an empty one that
+            # looked healthy: an index on an unadopted column did exactly that
+            # on every older store. Renaming his data is the worst available
+            # answer to a schema problem, so the question asked here is the
+            # file's own integrity check and nothing else - a schema error
+            # goes on to the migration path, which can name the column.
+            _why = self._corrupt_file(path)
+            if str(_why).strip().lower() in ("", "ok"):
+                self._log_line("store_open_not_corruption", err=str(e)[:160])
+                raise
             stamp = time.strftime("%Y%m%d-%H%M%S")
             try:
                 self.db.close()
@@ -1727,6 +1739,25 @@ class Store:
                                      **fields})[:1400] + "\n")
         except OSError:
             pass
+
+    @staticmethod
+    def _corrupt_file(path: str) -> str:
+        """What sqlite itself says about the file: "ok", or the complaint.
+
+        Used to decide whether the corrupt-store branch may run at all. A
+        DatabaseError is not evidence of a damaged file - a schema error is
+        one too - so the branch asks the file directly instead of inferring
+        corruption from whatever raised."""
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                  timeout=2.0)
+            try:
+                row = con.execute("PRAGMA integrity_check").fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error as e:
+            return str(e) or "it will not open"
+        return str((row[0] if row else "") or "")
 
     def _open(self, path: str) -> None:
         raw = sqlite3.connect(path, check_same_thread=False)

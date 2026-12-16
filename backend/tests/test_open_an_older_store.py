@@ -60,3 +60,39 @@ def test_a_newer_store_is_refused_before_any_schema_runs(tmp_path):
     assert not list(data.glob("solus.db.corrupt-*")), (
         "a too-new store was set aside instead of refused")
 
+
+
+def test_a_schema_error_does_not_set_the_store_aside(tmp_path, monkeypatch):
+    """The structural half: a DatabaseError is not evidence of corruption.
+
+    A missing column is a DatabaseError, and the corrupt-store branch used to
+    take it: the store was renamed and an empty one came up. Here the open
+    raises exactly that error, and the file must still be in place afterwards -
+    the failure is handed on to the migration path, which can name the column.
+    """
+    data = _data_dir(tmp_path)
+    shutil.copy(FIXTURE, data / "solus.db")
+    calls = {"n": 0}
+    real = Store._open
+
+    def boom(self, path):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("no such column: msg_id")
+        return real(self, path)
+
+    monkeypatch.setattr(Store, "_open", boom)
+    with pytest.raises(sqlite3.OperationalError):
+        Store(str(data))
+    assert (data / "solus.db").exists(), "his store was moved out of the way"
+    assert not list(data.glob("solus.db.corrupt-*")), "his store was renamed"
+
+
+def test_a_damaged_file_is_still_set_aside(tmp_path):
+    """And the branch that must keep working still does: a file sqlite cannot
+    read is set aside and the box starts clean rather than crash-looping."""
+    data = _data_dir(tmp_path)
+    (data / "solus.db").write_bytes(b"this is not a database at all" * 40)
+    st = Store(str(data))
+    assert st.recovered_from, "a damaged store was not set aside"
+    assert list(data.glob("solus.db.corrupt-*")), "nothing was kept aside"
