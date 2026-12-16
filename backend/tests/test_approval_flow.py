@@ -215,3 +215,99 @@ def test_a_typed_answer_before_the_card_exists_grants_nothing(tmp_path,
     assert not any(g for g in done["granted"]), done["granted"]
     assert any("Spend 4,850 rupees" in t for t in said), said
     srv.stop()
+
+
+# ---- a card nobody answers is not a refusal (12-17) --------------------
+
+def test_an_expired_card_says_why_it_was_not_granted(tmp_path, monkeypatch):
+    """False is not one thing. A card that ran out of time must not be
+    reported as his refusal: the caller decides whether to count a strike,
+    what to write in the record and what to tell the model, and it can only
+    do that if the reason survives the call."""
+    app, srv = _app(tmp_path, monkeypatch)
+    done = {}
+
+    async def go():
+        asked = {}
+        card = asyncio.create_task(app._ask_approval(
+            7, "chmod 777 out.txt", "", label="chmod", kind="command",
+            outcome=asked))
+        await asyncio.sleep(0.2)
+        tid = list(app.pending_approvals)[0]
+        app.pending_approvals[tid]["expires"] = _time.time() - 1
+        await app._expire_cards()
+        done["granted"] = await asyncio.wait_for(card, timeout=10)
+        done["status"] = asked.get("status")
+    _run(go())
+    assert done["granted"] is False
+    assert done["status"] == "expired", done["status"]
+    srv.stop()
+
+
+def test_an_ignored_card_is_not_a_refusal(tmp_path, monkeypatch):
+    """The worker that asked must not be told he said no, and the card must
+    not count toward the three-refusals stop.
+
+    Driven through the real worker path: a scripted worker asks for a carded
+    command, the card's window passes with no answer, and the next model call
+    sees what the tool actually returned.
+    """
+    script = {"front": [
+        {"tool_calls": [("delegate_task", {"title": "chmod the file",
+                                           "brief": "make out.txt world "
+                                                    "writable"})]},
+        {"content": "On it."}],
+        "worker": [
+            {"tool_calls": [("shell", {"command": "chmod 777 out.txt"})]},
+            {"content": "Report."}]}
+    app, srv = make_app(tmp_path, script)
+    seen = {}
+
+    async def go():
+        await app.handle({"text": "make out.txt world writable",
+                          "message_id": 1})
+        for _ in range(200):
+            if app.pending_approvals:
+                break
+            await asyncio.sleep(0.05)
+        tid = list(app.pending_approvals)[0]
+        app.pending_approvals[tid]["expires"] = _time.time() - 1
+        await app._expire_cards()
+        for _ in range(300):
+            if not app.store.running_tasks():
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
+        seen["denials"] = dict(app._denials)
+        seen["results"] = [str(m.get("content") or "") for req in srv.requests
+                           for m in (req.get("messages") or [])
+                           if m.get("role") == "tool"]
+    _run(go())
+    assert not any(seen["denials"].values()), seen["denials"]
+    joined = " ".join(seen["results"])
+    assert "did not approve" not in joined, joined[:300]
+    assert "went unanswered" in joined, joined[:300]
+    srv.stop()
+
+
+def test_the_front_turn_says_unanswered_not_refused(tmp_path, monkeypatch):
+    """The model gets the same distinction on the front path, or it reports
+    to him that he refused something he never saw."""
+    app, srv = _app(tmp_path, monkeypatch)
+    app.cfg.shell_sandbox = False
+    done = {}
+
+    async def go():
+        call = asyncio.create_task(app._front_command_gate(
+            "shell", {"command": "chmod 777 out.txt"}))
+        await asyncio.sleep(0.2)
+        tid = list(app.pending_approvals)[0]
+        app.pending_approvals[tid]["expires"] = _time.time() - 1
+        await app._expire_cards()
+        done["said"] = await asyncio.wait_for(call, timeout=10)
+    _run(go())
+    said = str(done["said"])
+    assert said, "the gate let an unanswered card through"
+    assert "did not approve" not in said, said
+    assert "no answer" in said or "unanswered" in said, said
+    srv.stop()
