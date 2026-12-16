@@ -11859,12 +11859,20 @@ class Solus:
     _DAY_ASK = re.compile(
         r"(?i)^\s*(?:can|could|would|will|shall|should|may|might|do|does|"
         r"did|are|is|am|was|were|have|has|had|please|pls|plz)\b")
+    # A MOVE IS A FACT ABOUT A DAY, NOT AN INSTRUCTION (live 12-16): the
+    # verbs that say a date CHANGED - move, change, reschedule, postpone -
+    # were in this list, so the guard refused "move the tablecraft shoot to
+    # monday" before _MOVE_DAY could record it, and the reply was "ok" while
+    # the row kept its old day. Those four belong to the composer, which
+    # exists for exactly that sentence. The verbs that CREATE something
+    # (book, reserve, schedule, set up, email, remind) stay: those are asks
+    # and the model answers them.
     _DAY_INSTRUCTION = re.compile(
         r"(?i)^\s*(?:(?:no|nah|nope|actually|wait|sorry|ok|okay|so|and|but|"
         r"also|then|now|just)[\s,]+)*(?:please\s+)?(?:email|mail|message|"
         r"text|ping|call|phone|ring|send|pay|book|reserve|buy|order|cancel|"
-        r"remind|tell|ask|draft|write|arrange|schedule|set\s+up|move|"
-        r"change|reschedule|postpone|bring|take|get|pick|drop|check|"
+        r"remind|tell|ask|draft|write|arrange|schedule|set\s+up|"
+        r"bring|take|get|pick|drop|check|"
         r"confirm|let|make|put|add|update|fix)\b")
     _SUBJECT_BAD = re.compile(
         r"(?i)\bthat\b|"
