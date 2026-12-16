@@ -786,6 +786,11 @@ WORKER_TOOLS = [
         ["title", "kind"]),
     _fn("file_done", "Mark a file you produced for delivery to the owner.",
         {"path": {"type": "string"}}, ["path"]),
+    _fn("wasm_tool", "Run a WebAssembly module as a sandboxed tool: no "
+        "filesystem, no network, only the value it returns. Give the module's "
+        "path in my folder, the export to call, and its arguments as JSON.",
+        {"path": {"type": "string"}, "export": {"type": "string"},
+         "args": {"type": "array"}}, ["path"]),
     _fn("send_download", "Hand a file the browser downloaded to the owner. "
         "Name it exactly as browser_downloads listed it; the copy lands in "
         "his folder and goes to him with this turn's files.",
@@ -1130,7 +1135,7 @@ TOOLSETS = {
               "pdf", "image_generate", "restore_file", "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
-              "command_status", "stop_command", "verify"},
+              "command_status", "stop_command", "verify", "wasm_tool"},
     "memory": {"remember", "recall", "people_audit", "recall_why",
                "memory_age",
                "memory_refresh", "memory_export", "memory_timeline",
@@ -8179,6 +8184,31 @@ def _drawn_columns(body: str) -> list[str]:
     return []
 
 
+def _wasm_tool(args, ctx, app):
+    """One tool that is a module, not this process's code.
+
+    A module cannot reach the filesystem or the network on its own, and the
+    host hands it nothing but a log line, so what it returns is all it can do.
+    It runs inside the same sandbox a shell command gets, which is the second
+    boundary: the wasm one and the box's.
+    """
+    from . import wasm
+    raw = str(args.get("path") or "").strip()
+    if not raw:
+        return "error: give the path of a .wasm module in my folder"
+    if not raw.lower().endswith(".wasm"):
+        return "error: that is not a .wasm module"
+    deny = _confine_tool(ctx, raw, write=False)
+    if deny:
+        return deny
+    path = ctx.data_path(raw) if not os.path.isabs(raw) else raw
+    got = wasm.run_module(path, str(args.get("export") or ""),
+                          list(args.get("args") or []))
+    if got.get("error"):
+        return "error: " + str(got["error"])
+    return ("the module returned " + json.dumps(got.get("value")))
+
+
 def _send_download(args, ctx, app):
     """A download reaches him: copied into his folder, then delivered.
 
@@ -10042,6 +10072,7 @@ _IMPLS = {
     "pdf": _pdf,
     "restore_file": _restore_file,
     "file_done": _file_done,
+    "wasm_tool": _wasm_tool,
     "send_download": _send_download,
     "set_reminder": _set_reminder,
     "speak": _speak,
