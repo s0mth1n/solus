@@ -8161,6 +8161,18 @@ def _send_download(args, ctx, app):
     if not os.path.isfile(src):
         return (f"error: no download called {name}. browser_downloads lists "
                 "what is there.")
+    # CONTAINMENT IS CHECKED, NOT ASSUMED (main 12-16). A name with no
+    # separator can still name another file: a symlink planted in the
+    # downloads folder delivers its target's bytes, and the folder being 0700
+    # and daemon-owned is the same argument as "the name has no separator" -
+    # true until the day it is not. realpath covers a symlink, a hardlink to a
+    # path outside, and a bind, where a separator check covers none of them.
+    _root = os.path.realpath(os.path.join(os.path.abspath(ctx.cfg.data_dir),
+                                          "downloads"))
+    if os.path.commonpath([_root, os.path.realpath(src)]) != _root:
+        return (f"error: {name} is a link to something outside the downloads "
+                "folder, so I won't hand it over. Save it again from the page "
+                "and I'll send that copy.")
     dest_dir = os.path.join(_sr.workspace_root(), "Downloads")
     try:
         os.makedirs(dest_dir, exist_ok=True)
