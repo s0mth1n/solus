@@ -457,10 +457,12 @@ CREATE TABLE IF NOT EXISTS task_notes (
   text TEXT NOT NULL,
   ts REAL NOT NULL,
   consumed INTEGER NOT NULL DEFAULT 0,
-  -- who is speaking: 'owner' is the owner steering a running task, 'child'
-  -- is a task it started reporting its own end. The loop words them
-  -- differently, because "update from the owner" for a dead child would be
-  -- the same defect as a dead child reading as a finished one (row 37)
+  -- who is speaking, and the loop words each one differently (row 37):
+  -- 'owner' the owner steering a running task; 'child' a task it started
+  -- reporting its own end; 'stop' a request that this run wind up after the
+  -- step it is on, which is what request_cancel sends. Three kinds, not two:
+  -- "update from the owner" for a dead child would be the same defect as a
+  -- dead child reading as a finished one.
   kind TEXT NOT NULL DEFAULT 'owner'
 );
 
@@ -7506,12 +7508,25 @@ class Store:
         return rows
 
     def tasks_interrupted(self) -> list:
-        """Crash recovery: tasks left 'running' by a restart are interrupted."""
+        """Crash recovery: tasks left 'running' by a restart are interrupted.
+
+        A parent is told here as well as in task_finish: this path does not
+        go through task_finish, so without this the "KILLED (interrupted)"
+        wording was unreachable exactly where a crash makes it true (gate,
+        row 37)."""
         rows = self.db.execute(
-            "SELECT id, title FROM tasks WHERE status = 'running'").fetchall()
+            "SELECT id, title, parent_id FROM tasks "
+            "WHERE status = 'running'").fetchall()
         self.db.execute(
-            "UPDATE tasks SET status = 'interrupted' WHERE status = 'running'")
+            "UPDATE tasks SET status = 'interrupted',"
+            " result='interrupted by restart', finished=?"
+            " WHERE status = 'running'", (time.time(),))
         self.db.commit()
+        for r in rows:
+            if r["parent_id"]:
+                self.note_add(int(r["parent_id"]),
+                              child_end_note(int(r["id"]), r["title"],
+                                             "interrupted"), kind="child")
         return [dict(r) for r in rows]
 
     # ---- watches ----

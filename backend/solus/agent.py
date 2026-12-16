@@ -561,6 +561,18 @@ def _sem(n: int) -> asyncio.Semaphore:
 # max_workers <= 0 (the default) means no cap at all.
 MAX_TASK_DEPTH = 2
 
+# What happens to a task's children when the parent is stopped. Temporal calls
+# this ParentClosePolicy and defaults to TERMINATE
+# (temporalio/workflow/_workflow_ops.py:146, sdk-python at 6f7d092a). We
+# choose ABANDON on purpose, and say why: a child is often the piece that has
+# already done the work the owner asked for, so killing it when he stops the
+# parent throws that away with no way to get it back. Abandon keeps it
+# running, its own result still reaches him, and the stop line names what is
+# still running so nothing happens silently. stop_all is the exception and
+# states TERMINATE itself: there he asked for everything to stop.
+PARENT_CLOSE_POLICY = "abandon"
+PARENT_CLOSE_POLICIES = ("abandon", "terminate", "request_cancel")
+
 
 def _depth_refusal(depth: int) -> str:
     """The sentence a worker gets when it tries to start another task. It
@@ -1058,12 +1070,11 @@ class Solus:
         # mark its own running task interrupted.
         if not worker_child:
             try:
-                stale = self.store.db.execute(
-                    "UPDATE tasks SET status='interrupted',"
-                    " result='interrupted by restart', finished=?"
-                    " WHERE status='running'", (time.time(),)).rowcount
+                # through the store method, not a bare UPDATE: this is the
+                # path a crash takes, and a parent has to hear about a child
+                # it lost that way (gate, row 37)
+                stale = len(self.store.tasks_interrupted())
                 if stale:
-                    self.store.db.commit()
                     self.trace("tasks_swept_stale", n=stale)
             except Exception:
                 pass
@@ -2867,6 +2878,55 @@ class Solus:
             return self.subagent_retry(tid)
         return {"ok": False, "error": "unknown action"}
 
+    def _close_children(self, parent_id: int,
+                        policy: str | None = None) -> list[str]:
+        """Apply the parent-close policy to the tasks this one started, and
+        return the lines the owner should hear about them (row 37).
+
+        The default is PARENT_CLOSE_POLICY, which is abandon: a stopped
+        parent must not silently kill a child that has already done work the
+        owner asked for. Whatever the policy, the lines are the point - a
+        child left running with nobody told is the same defect as a dead one
+        reported as finished."""
+        policy = policy or PARENT_CLOSE_POLICY
+        if policy not in PARENT_CLOSE_POLICIES:
+            policy = PARENT_CLOSE_POLICY
+        lines: list[str] = []
+        try:
+            children = self.store.task_children(parent_id)
+        except Exception:
+            return lines
+        for c in children:
+            cid = int(c["id"])
+            if c["status"] not in ("running", "queued"):
+                # a queued child is live too: a memory-parked one was
+                # invisible to every policy and stop_all left it behind
+                # (gate, row 37)
+                continue
+            what = f"#{cid} '{c['title']}'"
+            if policy == "terminate":
+                w = self.workers.get(cid)
+                if w is not None and not w.done():
+                    w.cancel()
+                self.store.task_finish(cid, "cancelled", "parent stopped", [])
+                lines.append(f"{what} was stopped with it")
+            elif policy == "request_cancel":
+                self.store.note_add(
+                    cid, "The task that started you has been stopped. Finish "
+                    "the step you are on, then stop and report what you "
+                    "have.", kind="stop")
+                lines.append(f"{what} was asked to stop after its current "
+                             "step")
+            elif c["status"] == "queued":
+                lines.append(f"{what} is queued and will start when a slot "
+                             "frees")
+            else:                       # abandon
+                lines.append(f"{what} is still running and will report on "
+                             "its own")
+        self.trace("parent_close", id=parent_id, policy=policy,
+                   children=len(lines))
+        return lines
+
     def subagent_cancel(self, tid: int) -> dict:
         r = self.store.task_get(tid)
         if r is None:
@@ -2876,9 +2936,14 @@ class Solus:
             return {"ok": False, "error": f"task {tid} is not running"}
         w.cancel()
         self.store.task_finish(tid, "cancelled", "stopped by owner", [])
+        kids = self._close_children(tid)
         self._react_stopped(self._origin(tid))
         self._emit_app("task_status", id=tid, status="cancelled")
-        return {"ok": True, "id": tid, "status": "cancelled"}
+        out = {"ok": True, "id": tid, "status": "cancelled"}
+        if kids:
+            out["children"] = kids
+            out["line"] = f"Stopped #{tid}. " + "; ".join(kids) + "."
+        return out
 
     def _resume_brief(self, tid: int, brief: str) -> str:
         """The original brief plus what the last attempt already did, so
@@ -10261,6 +10326,7 @@ class Solus:
             nudge.cancel()
         self._worker_started.discard(tid)
         self.store.task_finish(tid, "cancelled", "parked by owner", [])
+        child_lines = self._close_children(tid)
         try:
             parked = json.loads(self.store.kv_get("parked_tasks", "[]"))
         except ValueError:
@@ -10272,6 +10338,8 @@ class Solus:
         self._react_pick(msg_id, reacts.QUEUED)     # 😴 parked
         line = (f"Parked {task['title'][:60]}. Say resume when you want "
                 "it back.")
+        if child_lines:
+            line += " " + "; ".join(child_lines) + "."
         self.store.add_message(CHAT_SESSION, "assistant", line)
         await self._say(line, reply_to=msg_id)
         self.trace("task_parked", id=tid)
@@ -14247,12 +14315,17 @@ class Solus:
                     pend_hit = pend_ids[-1:]
                 elif running:
                     targets = [running[-1]]
+            child_lines: list[str] = []
             for t in targets:
                 w = self.workers.get(t["id"])
                 if w is not None and not w.done():
                     w.cancel()
                 self.store.task_finish(t["id"], "cancelled",
                                        "stopped by owner", [])
+                # a stopped parent does not orphan its children silently:
+                # the policy decides what happens to them and the owner is
+                # told (row 37)
+                child_lines += self._close_children(t["id"])
                 self.store.notes_clear(t["id"])   # G: drain queued steers
                 self._react_stopped(self._origin(t["id"]))
                 self.trace("plain_stop", id=t["id"])
@@ -14283,6 +14356,8 @@ class Solus:
                     if t not in targets]
             if names and keep_words and kept:
                 msg += " Still running: " + "; ".join(kept) + "."
+            if child_lines:
+                msg += " " + "; ".join(child_lines) + "."
             await self._send_and_record(msg)
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
@@ -16507,6 +16582,10 @@ class Solus:
             if not t.done():
                 t.cancel()
                 self.store.task_finish(tid, "cancelled", "stopped by owner", [])
+                # every task is stopped here, children included, so this is
+                # the one place the policy is TERMINATE and it is stated
+                # rather than inherited (row 37)
+                self._close_children(tid, "terminate")
                 self._react_stopped(self._origin(tid))
                 n += 1
         return n
@@ -21201,8 +21280,12 @@ class Solus:
             if t and not t.done():
                 t.cancel()
                 self.store.task_finish(tid, "cancelled", "stopped by owner", [])
+                kids = self._close_children(tid)
                 self._react_stopped(self._origin(tid))
-                return f"task {tid} stopped"
+                line = f"task {tid} stopped"
+                if kids:
+                    line += ". " + "; ".join(kids)
+                return line
             return f"task {tid} not running"
 
         ctx = tools.ToolContext(self.cfg, self.store)
@@ -22225,6 +22308,9 @@ class Solus:
         line = ("I stopped that task after three refusals in a row, so "
                 "nothing else is running. Say retry if you want me to try "
                 "it again.")
+        kids = self._close_children(task_id)
+        if kids:
+            line += " " + "; ".join(kids) + "."
         try:
             origin = self._origin(task_id)
             await self._say(line, reply_to=origin)
@@ -22940,6 +23026,16 @@ class Solus:
                                      f"Update from the owner [{steer_mark}] "
                                      "while you work: "
                                      + " | ".join(notes)})
+                    asked_stop = self.store.notes_take(task_id, "stop")
+                    if asked_stop:
+                        # the parent was stopped and this run was asked to
+                        # wind up, not killed (row 37, request_cancel)
+                        msgs.append({"role": "user", "content":
+                                     "You have been asked to stop: "
+                                     + " ".join(asked_stop)
+                                     + " Finish the step you are on, then "
+                                     "write your report with what you have. "
+                                     "Do not start anything new."})
                     ended = self.store.notes_take(task_id, "child")
                     if ended:
                         # a task this one started has ended. It is worded as
