@@ -220,7 +220,15 @@ class HookServer:
             event = headers.get(str(header).lower(), "")
             if not event:
                 continue
-            turn = mapper(event, payload)
+            try:
+                turn = mapper(event, payload)
+            except Exception as e:     # noqa: BLE001
+                # a body we cannot render is not a delivery to retry forever:
+                # 503 would make the provider redeliver it for days (12-16)
+                print(f"[hook] mapper {getattr(mapper, '__name__', '?')} "
+                      f"failed on {event}: {type(e).__name__}: "
+                      f"{str(e)[:120]}", flush=True)
+                return None
             if turn is not None:
                 return turn
         return None

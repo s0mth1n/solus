@@ -86,3 +86,53 @@ def test_an_event_we_do_not_act_on_is_acked_not_turned(tmp_path):
 
 def test_a_branch_delete_with_no_commits_is_not_a_turn():
     assert H.github_event("push", {**PUSH, "commits": [], "deleted": True}) is None
+
+
+def test_a_payload_we_cannot_render_is_ignored_not_retried(tmp_path):
+    """503 would make the provider redeliver a body we can never render."""
+    async def go():
+        got = []
+
+        async def on_turn(turn):
+            got.append(turn)
+
+        def broken(event, payload):
+            raise ValueError("not a payload I understand")
+        srv = H.HookServer(SECRET, on_turn, store=Store(str(tmp_path)),
+                           port=0, mappers=[("x-github-event", broken)])
+        await srv.start()
+        try:
+            status, body = await post(srv.port, b'{"what": "is this"}')
+            assert status == "200", (status, body)
+            assert json.loads(body)["status"] == "ignored", body
+        finally:
+            await srv.close()
+        assert got == [], got
+    asyncio.run(go())
+
+
+def test_a_bad_signature_is_refused_before_any_mapper_runs(tmp_path):
+    """Reachable from the internet: no signature, no door."""
+    async def go():
+        called = []
+
+        def mapper(event, payload):
+            called.append(event)
+            return {"text": "should never be built"}
+        srv = H.HookServer(SECRET, lambda t: None, store=Store(str(tmp_path)),
+                           port=0, mappers=[("x-github-event", mapper)])
+        await srv.start()
+        try:
+            r, w = await asyncio.open_connection("127.0.0.1", srv.port)
+            body = b'{"ref":"refs/heads/main"}'
+            w.write((f"POST /hook HTTP/1.1\r\nHost: x\r\n"
+                     f"Content-Length: {len(body)}\r\n"
+                     f"X-GitHub-Event: push\r\nConnection: close\r\n\r\n")
+                    .encode() + body)
+            await w.drain()
+            raw = await r.read()
+            assert raw.split(b" ")[1] == b"403", raw[:60]
+        finally:
+            await srv.close()
+        assert called == [], called
+    asyncio.run(go())
