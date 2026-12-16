@@ -38,7 +38,9 @@ unit, `solus-ctl`, then preflight, start, and a health check.
    and it gives you a token like `123456789:AA...`. That is `SOLUS_TG_TOKEN`.
 2. **Your numeric Telegram id.** That is the allowlist: the bot answers this id
    and nobody else. Message @userinfobot (or @RawDataBot) and it replies with
-   your id, a number like `123456789`. That is `SOLUS_TG_USER_ID`.
+   your id. `9122631700` is what the deploy uses today (the chat id of your
+   private chat with the bot, which is your user id in a private chat), and it
+   is checked below rather than assumed.
 
 Nothing else. The model keys are the free provider keys already in use
 (`NVIDIA_API_KEY`, `OPENROUTER_API_KEY`, ...); pass them in the same command
@@ -49,6 +51,22 @@ and they land in the env file:
 
 Without a token or an id the preflight refuses to start the service, so a
 half-configured box never sits there running and unreachable.
+
+## The first message proves the allowlist
+
+Send the bot one message, then:
+
+    solus-ctl logs | grep 'telegram] stranger'
+
+If the bot answers, the allowlist is right and that grep prints nothing. If it
+stays silent, the log names the id that actually messaged:
+
+    [telegram] stranger message from id=9122631700 at=2026-12-16 21:04:11 +0530 (not on the allowlist: ignored)
+
+Nothing is ever sent back to that id - no reply, no pairing code - the line
+carries the id and the time and never the message text. Put that id in
+`/etc/solus/solus.env` as `SOLUS_TG_ALLOWED_USERS=` and
+`sudo systemctl restart solus`, and it answers from then on.
 
 ## Is it alive
 
