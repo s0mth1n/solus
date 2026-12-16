@@ -27,9 +27,18 @@ import zipfile
 # this document say" is a question about a page, not a request for a file.
 _MAKE = re.compile(
     r"(?i)\b(?:put|type|write|turn|make|save|convert|get|give|create|"
-    r"transcribe)\b[^\n]{0,60}?\b(docx|doc|document|word|pdf)\b"
-    r"|\btype (?:this|it) up\b|\b(?:docx|pdf) (?:of|version of|copy of) "
-    r"(?:this|it)\b")
+    r"transcribe|export|need|want)\b[^\n]{0,60}?\b(docx|doc|document|word|"
+    r"pdf|file)\b"
+    r"|\btype (?:this|it) up\b|\bwrite (?:this|it) up\b"
+    r"|\b(?:docx|pdf) (?:of|version of|copy of) (?:this|it)\b"
+    # the oblique ways, measured 12-16 (twenty phrasings, six missed): a goal
+    # rather than a format - something to print, printable, on paper
+    r"|\bsomething (?:i can|to) print\b|\bprintable\b|\bon paper\b")
+# THE ASKS ABOUT THE FILE, NOT FOR A DOCUMENT MADE FROM IT (12-16, the gate's
+# two): "make sense of this file" is a request to read and explain, and "save
+# this file for me" may mean keep the photo. Both matched make/save + file.
+_ABOUT_THE_FILE = re.compile(
+    r"(?i)\bmake sense of\b|\bsave (?:this|that|the) file\b")
 _PDF = re.compile(r"(?i)\bpdf\b")
 
 UNREADABLE = "[?"
@@ -211,6 +220,10 @@ def wants_document(text: str) -> str | None:
         return None
     if re.search(r"(?i)\bwhat(?:'s| is| does| do)\b.*\b(?:document|page|"
                  r"photo|say|says|read)\b", t) and not _MAKE.search(t):
+        return None
+    if _ABOUT_THE_FILE.search(t) and not _PDF.search(t):
+        # "save this file for me" is not "save this as a doc"; a named PDF
+        # still wins, because then the format is the ask
         return None
     if not _MAKE.search(t):
         return None
