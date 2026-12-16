@@ -296,6 +296,23 @@ front door to the same agent loop, same chat id, same store.
   included). GET /v1/secret returns [{"name","hosts"}] only, never a value.
   DELETE /v1/secret?name=NAME removes one. Names are 1-40 chars of
   letters, digits, _ . -; at least one host is required.
+- Secret links (one-time, no bearer token): the agent's `request_secret`
+  tool asks for a secret by NAME; the owner gets
+  <public_base_url>/s/<token>, types the value there, and it goes straight
+  into the store above. The page works once, expires (consent_ttl_minutes,
+  default 15) and never echoes the value; the model only ever sees the
+  name. An existing name, or a link already open for it, is refused.
+- Approval links (one-time, no bearer token): every approval card also
+  opens a gate in data/consent.db when public_base_url is set, and the card
+  text carries <public_base_url>/c/<token>. GET renders the exact action
+  and Approve/Deny; POST answers it once. The answer is bound to the
+  card's action digest, the first answer from any channel (button,
+  /approve, app, link) wins, the agent that asked cannot clear its own
+  gate, and an unanswered gate expires rather than becoming a yes.
+  Cross-site form posts are refused. data/consent.db holds only sha256 of
+  each token, the action digest, who answered (source + identity) and the
+  append-only ledger: requested / approved / denied / timed_out / used /
+  refused.
 
 ## Phone control (agent -> app)
 The app already serves a loopback JSON-line socket on 127.0.0.1:7788

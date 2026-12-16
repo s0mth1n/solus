@@ -161,6 +161,49 @@ _REASONS = {200: "OK", 202: "Accepted", 400: "Bad Request", 409: "Conflict",
             500: "Internal Server Error"}
 
 
+# ---- one-time consent pages (/c/ approve, /s/ secret entry) ----
+# These two prefixes are the only routes answered before the app's bearer
+# token, because the link's own token IS the credential. Everything else
+# still needs the token.
+
+def _consent_path(path: str) -> bool:
+    return path.startswith(("/c/", "/s/")) and len(path) > 3
+
+
+_CONSENT_CSS = (
+    ":root{color-scheme:light dark}"
+    "body{font:16px/1.45 -apple-system,system-ui,sans-serif;padding:24px;"
+    "max-width:34rem;margin:0 auto}"
+    "h1{font-size:1.15rem;margin:0 0 .75rem}"
+    "pre{background:#8881;padding:.75rem;border-radius:.5rem;"
+    "white-space:pre-wrap;word-break:break-word;font-size:.9rem;"
+    "margin:.75rem 0}"
+    "button{font:inherit;padding:.7rem 1.1rem;border-radius:.6rem;"
+    "border:1px solid #8886;background:#8881;margin:.35rem .5rem .35rem 0}"
+    "button.go{background:#1a7f37;color:#fff;border-color:#1a7f37}"
+    "button.no{background:#a40e26;color:#fff;border-color:#a40e26}"
+    "input{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;"
+    "border-radius:.5rem;border:1px solid #8886;background:transparent}"
+    "label{display:block;margin:.75rem 0 .25rem;font-size:.9rem}"
+    ".muted{opacity:.7;font-size:.9rem}"
+    "form{display:inline-block}")
+
+
+def _consent_page(title: str, body: str) -> bytes:
+    import html as _h
+    return ("<!doctype html><html lang=\"en\"><head>"
+            "<meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,"
+            "initial-scale=1\">"
+            "<meta name=\"referrer\" content=\"no-referrer\">"
+            "<meta name=\"robots\" content=\"noindex,nofollow\">"
+            f"<title>{_h.escape(title)}</title>"
+            f"<style>{_CONSENT_CSS}</style></head><body>"
+            f"<h1>{_h.escape(title)}</h1>{body}"
+            "<p class=\"muted\">This page works once.</p>"
+            "</body></html>").encode()
+
+
 class AppAPI:
     def __init__(self, store, data_dir: str, on_message, on_approval=None,
                  on_control=None, on_tool=None, on_provider=None,
@@ -169,6 +212,7 @@ class AppAPI:
                  on_models=None,
                  on_diag=None,
                  on_session_resume=None, on_session_resumed=None, on_budget_change=None, on_side=None, on_model_config=None, on_provider_models=None,
+                 on_secret=None,
                  token: str | None = None, out_dir: str | None = None,
                  host: str = HOST, port: int = PORT, now=time.time):
         self.store = store
@@ -193,6 +237,7 @@ class AppAPI:
         self.on_session_resume = on_session_resume
         self.on_session_resumed = on_session_resumed
         self.on_budget_change = on_budget_change
+        self.on_secret = on_secret          # a secret was saved from a link
         self.token = token or load_token(data_dir)
         self.host = host
         self.port = port
@@ -550,9 +595,16 @@ class AppAPI:
                     self._read_request(reader), 30)
             except asyncio.TimeoutError:
                 raise _Bad(408, "timeout")
+            url = urlsplit(target)
+            if _consent_path(url.path):
+                # A one-time consent link carries its own credential and is
+                # opened from a browser, so it is answered before the app's
+                # bearer token and before the browser-origin refusal. Nothing
+                # else skips auth; the page checks the origin itself.
+                return await self._consent(method, url, headers, body,
+                                           writer, peer)
             if "origin" in headers:
                 raise _Bad(403, "browser origin refused")
-            url = urlsplit(target)
             self._auth(peer, headers.get("authorization", ""))
             await self._route(method, url, headers, body, writer)
         except _Bad as e:
@@ -619,6 +671,169 @@ class AppAPI:
                 f"{extra}\r\n")
         writer.write(head.encode() + data)
         await writer.drain()
+
+    async def _html(self, writer, status: int, data: bytes) -> None:
+        await self._send(writer, status, "text/html; charset=utf-8", data,
+                         "Referrer-Policy: no-referrer\r\n"
+                         "X-Frame-Options: DENY\r\n"
+                         "Content-Security-Policy: default-src 'none'; "
+                         "style-src 'unsafe-inline'; form-action 'self'; "
+                         "base-uri 'none'; frame-ancestors 'none'\r\n")
+
+    def _origin_ok(self, headers, base: str) -> bool:
+        """A form POST from another site is refused. A browser that sends
+        no Origin (curl, an old client) is allowed through: the token is
+        still the credential, and requiring an origin would break the
+        owner answering from a terminal."""
+        origin = (headers.get("origin") or "").rstrip("/")
+        if not origin:
+            return True
+        if base and origin == base:
+            return True
+        return origin in (f"http://{self.host}:{self.port}",
+                          f"http://localhost:{self.port}")
+
+    def _consent_form(self, gate: dict) -> bytes:
+        import html as _h
+        e = _h.escape
+        if gate.get("kind") == "secret":
+            hosts = ", ".join(gate.get("hosts") or [])
+            body = ("<p>Save the secret <b>"
+                    f"{e(str(gate.get('secret_name') or ''))}</b> for "
+                    f"{e(hosts) or 'the hosts you list'}.</p>"
+                    "<p class=\"muted\">It goes straight into Solus's "
+                    "secret store and is only filled on those hosts. It "
+                    "never appears in the chat, the model's context or a "
+                    "log.</p>"
+                    "<form method=\"post\" autocomplete=\"off\">"
+                    "<label for=\"value\">The secret</label>"
+                    "<input id=\"value\" name=\"value\" "
+                    "type=\"password\" autocomplete=\"new-password\" "
+                    "autocapitalize=\"off\" spellcheck=\"false\" required>"
+                    "<label for=\"hosts\">Hosts (comma separated)</label>"
+                    f"<input id=\"hosts\" name=\"hosts\" value=\"{e(hosts)}\" "
+                    "autocapitalize=\"off\" spellcheck=\"false\">"
+                    "<p><button class=\"go\" type=\"submit\">Save"
+                    "</button></p></form>")
+            return _consent_page("Save a secret", body)
+        mins = max(0, int((float(gate.get("expires_at") or 0)
+                           - time.time()) // 60))
+        body = (f"<pre>{e(str(gate.get('summary') or ''))}</pre>"
+                "<p class=\"muted\">risk: "
+                f"{e(str(gate.get('risk') or 'high'))} · expires in {mins} "
+                "min · one use</p>"
+                "<form method=\"post\"><input type=\"hidden\" "
+                "name=\"decision\" value=\"approve\"><button class=\"go\" "
+                "type=\"submit\">Approve</button></form>"
+                "<form method=\"post\"><input type=\"hidden\" "
+                "name=\"decision\" value=\"deny\"><button class=\"no\" "
+                "type=\"submit\">Deny</button></form>")
+        return _consent_page("Approve this?", body)
+
+    async def _consent(self, method, url, headers, body, writer, peer):
+        """Answer a one-time link: approve/deny a risky action, or take a
+        secret the owner typed. The token in the path is the credential."""
+        from . import consent
+        kind = "approve" if url.path.startswith("/c/") else "secret"
+        parts = url.path.split("/", 2)
+        token = unquote(parts[2]) if len(parts) == 3 else ""
+        gate = consent.by_token(token) if token else None
+        if gate is not None and gate.get("kind") != kind:
+            gate = None
+        if method == "GET":
+            if gate is None:
+                return await self._html(writer, 404, _consent_page(
+                    "This link is not valid",
+                    "<p>The link is wrong, or it has already been used."
+                    "</p>"))
+            if gate.get("state") != "open":
+                return await self._html(writer, 200, _consent_page(
+                    "Already answered",
+                    "<p>This request was "
+                    f"<b>{gate.get('state')}</b>. Nothing more to do "
+                    "here.</p>"))
+            return await self._html(writer, 200, self._consent_form(gate))
+        if method != "POST":
+            raise _Bad(405, "method not allowed")
+        if not self._origin_ok(headers, consent.base_url()):
+            raise _Bad(403, "cross-site request refused")
+        form = parse_qs(body.decode("utf-8", "replace"),
+                        keep_blank_values=True)
+        if kind == "approve":
+            decision = (form.get("decision") or [""])[0]
+            choice = (form.get("choice") or ["once"])[0]
+            reason = (form.get("reason") or [""])[0][:300]
+            r = consent.resolve(token, decision, consent.Principal.link(),
+                                reason=reason, choice=choice)
+            out = str(r.get("outcome") or "")
+            g = r.get("gate") or {}
+            if out in ("approved", "denied") and g.get("card") \
+                    and self.on_approval is not None:
+                try:
+                    res = self.on_approval(
+                        str(g["card"]), out == "approved",
+                        "once" if out == "approved" else "deny",
+                        reason or None)
+                    if asyncio.iscoroutine(res):
+                        await res
+                except Exception:          # noqa: BLE001 - the decision is
+                    pass                       # recorded; never lose the page
+            if out == "approved":
+                return await self._html(writer, 200, _consent_page(
+                    "Approved",
+                    "<p>Done. Solus will run that one action now.</p>"))
+            if out == "denied":
+                return await self._html(writer, 200, _consent_page(
+                    "Denied",
+                    "<p>Nothing will run.</p>"))
+            if out == "unknown":
+                return await self._html(writer, 404, _consent_page(
+                    "This link is not valid",
+                    "<p>The link is wrong, or it has already been used."
+                    "</p>"))
+            return await self._html(writer, 200, _consent_page(
+                "Nothing left to answer",
+                "<p>This request was already answered, or it ran out of "
+                "time and was closed. Nothing ran.</p>"))
+        value = (form.get("value") or [""])[0]
+        hosts = [h for h in re.split(r"[,\s]+",
+                                     (form.get("hosts") or [""])[0])
+                 if h]
+        if not value:
+            return await self._html(writer, 400, _consent_page(
+                "Nothing entered", "<p>Go back and type the secret.</p>"))
+        if len(value) > 8000:
+            return await self._html(writer, 413, _consent_page(
+                "Too long", "<p>That value is too long to store.</p>"))
+        r = consent.submit_secret(token, value, hosts,
+                                  consent.Principal.link())
+        out = str(r.get("outcome") or "")
+        if out == "saved":
+            name = str(r.get("name") or "")
+            if self.on_secret is not None:
+                try:
+                    res = self.on_secret(name)
+                    if asyncio.iscoroutine(res):
+                        await res
+                except Exception:          # noqa: BLE001
+                    pass
+            return await self._html(writer, 200, _consent_page(
+                "Saved",
+                f"<p>Solus has <b>{name}</b> and will use it where you "
+                "allowed. The value never went through the chat.</p>"))
+        if out == "refused":
+            import html as _h
+            why = str(r.get("why") or "the value was refused")
+            return await self._html(writer, 400, _consent_page(
+                "Not saved",
+                f"<p>{_h.escape(why)}. Ask Solus for a new link.</p>"))
+        if out == "unknown":
+            return await self._html(writer, 404, _consent_page(
+                "This link is not valid",
+                "<p>The link is wrong, or it has already been used.</p>"))
+        return await self._html(writer, 200, _consent_page(
+            "Nothing left to answer",
+            "<p>This link was already used, or it ran out of time.</p>"))
 
     def _parse_json(self, body: bytes) -> dict:
         try:
@@ -2161,6 +2376,7 @@ def register(app) -> AppAPI:
         on_mcp=getattr(app, "app_mcp", None),
         on_mcp_approve=getattr(app, "app_mcp_approve", None),
         on_diag=getattr(app, "app_diag", None),
+        on_secret=getattr(app, "app_secret_saved", None),
         on_side=getattr(app, "side_action", None),
         on_model_config=getattr(app, "_app_model_config", None),
         on_provider_models=getattr(app, "app_provider_models", None),
