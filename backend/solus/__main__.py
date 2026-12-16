@@ -23,7 +23,12 @@ import signal
 import sys
 
 from . import config as config_mod
+from . import privatefs
 from .agent import Solus
+
+# before anything is created: every file and folder this process makes for
+# him is his alone (12-16)
+privatefs.harden()
 from .llm import LLM
 from .store import Store
 from .pairing import Pairing
