@@ -284,6 +284,12 @@ class Config:
     # OTLP collector base URL for traces (telemetry.otlp_endpoint). Empty =
     # off: no span is built, nothing is buffered, nothing is posted
     telemetry_otlp_endpoint: str = ""
+    # talk to Anthropic's own Messages API instead of its OpenAI-compatible
+    # route. Off by default: the compatible route is the one in use today,
+    # and a native path that turned out wrong would cost him every turn.
+    # With it on, a failed native call falls back to the compatible route
+    # once and the provider is not tried natively again in this process
+    anthropic_native: bool = False
 
     def validate(self) -> None:
         """Fail fast on config that would break at runtime."""
@@ -586,6 +592,7 @@ def load(path: str) -> Config:
         prompt_cache=bool(raw.get("prompt_cache", True)),
         telemetry_otlp_endpoint=str(
             (raw.get("telemetry") or {}).get("otlp_endpoint", "") or ""),
+        anthropic_native=bool(raw.get("anthropic_native", False)),
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         deny_paths=list((raw.get("paths") or {}).get("deny") or []),
