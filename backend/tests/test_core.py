@@ -300,18 +300,30 @@ async def wait_for_text(app, wait=40.0):
 
 
 async def wait_quiet(app, quiet=1.5, cap=10.0):
-    """Wait until the channel has said something and then gone quiet.
+    """Wait until the channel has said something, then 1.5s of silence.
 
-    A delegated turn says two things: an ack the moment the task starts
-    ("Working on ... I'll send you the result when it's done") and the answer
-    when it ends. A wait that breaks on the FIRST text reads the ack and
-    calls the answer missing - that is what made
+    What it guarantees: it returns True once at least one text has been sent
+    and no new text has appeared for `quiet` seconds, and False if that never
+    happens inside `cap`. It does NOT wait for the answer. An ack followed by
+    an answer 2.0s later returns True at 1.66s with only the ack in the log;
+    an answer 1.0s later returns True at 2.66s with both. The window it closes
+    is "an answer that lands within `quiet` of the ack" - which is why it
+    fixes the two flakes below and why it must not be trusted for a turn whose
+    answer can take seconds (gate measurement, 12-17).
+
+    A delegated turn says two things: an ack when the task starts ("Working
+    on ... I'll send you the result when it's done") and the answer when it
+    ends. A wait that breaks on the FIRST text reads the ack and calls the
+    answer missing - that is what made
     test_a_stated_word_count_is_counted_not_estimated and
     test_a_claim_of_change_needs_the_named_file_to_have_changed fail inside a
-    batch and pass alone (measured 12-17: 2 of 16 and 1 of 14 under load,
-    both with the ack as the only text). Quiet is the only signal that
-    nothing more is coming, and the cap keeps a silent product a failure
-    rather than a hang.
+    batch and pass alone (6 of 10 under four CPU burners, 0 of 10 after).
+
+    The real signal that a turn is over is the task row reaching a terminal
+    status, and every caller here polls that first - this helper only covers
+    the gap between the row flipping and the answer being delivered. A test
+    that waits on a long turn should wait on the row, not on silence. The cap
+    keeps a silent product a failure rather than a hang.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + cap
