@@ -22523,9 +22523,23 @@ class Solus:
                 "AND kind IN ('preference','fact') ORDER BY id DESC "
                 "LIMIT 50").fetchall()
         except Exception:
-            return want
-        for r in rows:
-            t = str(r["text"] or "").lower()
+            rows = []
+        texts = [str(r["text"] or "") for r in rows]
+        # A RULE SET TODAY LIVES IN constraints(), NOT IN memory (main 12-17).
+        # Standing rules moved to one home - the prompt's "Standing rules from
+        # the owner" block, built from store.constraints() - and this reader
+        # went on reading only memory. So he said "from now on always give me
+        # times in 12-hour format with am and pm", the app answered "Noted as a
+        # rule, not a job", and the very next clock line still said 02:49. Both
+        # sources, one predicate; a constraint is the newer statement, so it is
+        # read last and wins.
+        try:
+            for _c in self.store.constraints():
+                texts.append(str((_c or {}).get("text") or ""))
+        except Exception:       # noqa: BLE001 - a missing store is no rule
+            pass
+        for _raw in texts:
+            t = _raw.lower()
             if not re.search(r"\b(?:times?|clock|am or pm|am/pm|24-hour|"
                              r"12-hour|hour format|seconds|weekday)\b", t):
                 continue
