@@ -162,3 +162,51 @@ def test_a_failed_health_does_not_finish_as_success(tmp_path):
     assert r.returncode != 0, out
     assert "reported itself broken" in out, out
     assert "the agent is up and its store opens, but no channel" not in out, out
+
+
+def _rehearsal_env(tmp_path, repo, bin_dir, **extra):
+    """The rehearsal path: no systemd, the installer starts the app itself.
+    It is the path the repo's own tests and any box without systemd take, and
+    it used to judge the install on --health's exit code."""
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST", None)
+    env["SOLUS_NO_SYSTEMD"] = "1"
+    env["SOLUS_SOAK_SECONDS"] = "0"
+    env.update({k: str(v) for k, v in extra.items()})
+    return env
+
+
+def test_a_rehearsal_install_with_no_network_still_finishes(tmp_path):
+    """TWO PATHS, ONE MEANING (12-17). The rehearsal path failed on
+    --health's exit code while the production path judged the box on process
+    up and store open. --health exits non-zero when Telegram is unreachable, so
+    a working box with no route to Telegram was called broken by one path and
+    finished by the other. The disagreement was the defect."""
+    repo = _repo(tmp_path, with_package=True, health="degraded")
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    env = _rehearsal_env(tmp_path, repo, bin_dir)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "no channel can" in out, out
+
+
+def test_a_rehearsal_install_with_a_rejected_token_still_finishes(tmp_path):
+    """A bot token Telegram rejects is his to replace, not a failed install.
+    The rehearsal path used to exit 1 on it; the line has to name it so he
+    knows what to fix, without the install failing."""
+    repo = _repo(tmp_path, with_package=True, health="degraded",
+                 problem="no channel can reach it: telegram enabled but getMe "
+                         "said error: Unauthorized")
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    env = _rehearsal_env(tmp_path, repo, bin_dir)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "Unauthorized" in out, out
