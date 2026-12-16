@@ -1748,7 +1748,26 @@ class LLM:
         last = max(0.0, self._down_until.get(p.name, 0) - now)
         if last:
             return last, ("minute" if last <= 120 else "window")
-        return 60.0, "minute"
+        # nothing tells us the window: "unknown", so the sentence does not
+        # attribute our own default to the provider (main 12-16)
+        return 60.0, "unknown"
+
+    @staticmethod
+    def _when(until: float) -> str:
+        """A clock time, with the day named when the wait crosses midnight.
+
+        "out until about 18:30" on a daily window can mean tomorrow, and a
+        sentence that leaves the day out is the same defect as the constant:
+        our number read as theirs (main 12-16)."""
+        now = time.localtime()
+        then = time.localtime(until)
+        clock = time.strftime("%H:%M", then)
+        if time.strftime("%Y-%m-%d", then) == time.strftime("%Y-%m-%d", now):
+            return "about " + clock
+        tomorrow = time.localtime(time.time() + 86400)
+        if time.strftime("%Y-%m-%d", then) == time.strftime("%Y-%m-%d", tomorrow):
+            return "about " + clock + " tomorrow"
+        return time.strftime("about %H:%M on %d %b", then)
 
     def _count_429(self, p: Provider, retry_after: float = 0.0) -> None:
         """A key that is rate limited over and over is set aside for as long
@@ -1767,13 +1786,16 @@ class LLM:
             secs = min(secs, max(window, self.SETASIDE_CAP_S))
         until = time.time() + secs
         self._setaside[p.name] = until
-        when = time.strftime("%H:%M", time.localtime(until))
+        when = self._when(until)
         if kind == "daily":
             said = (f"rate limited {n} times in a row and its daily cap is "
-                    f"spent, so it is out until about {when}")
+                    f"spent, so it is out until {when}")
+        elif kind == "unknown":
+            # the minute is ours, not theirs: say the time and no owner
+            said = f"rate limited {n} times in a row, out until {when}"
         else:
-            said = (f"rate limited {n} times in a row, out until about "
-                    f"{when} (its own {kind} limit)")
+            said = (f"rate limited {n} times in a row, out until {when}"
+                    f" (its own {kind} limit)")
         self._setaside_reason[p.name] = said
         self._down_reason[p.name] = said
 
@@ -1788,9 +1810,7 @@ class LLM:
         parked = dict(self.__dict__.get("_parked") or {})
         for name, until in (self._setaside or {}).items():
             if until > now:
-                parked[name] = ("out until about "
-                                + time.strftime("%H:%M",
-                                                time.localtime(until)))
+                parked[name] = "out until " + self._when(until)
         rows = _keys.describe(self.cfg.providers, self._down_until, parked,
                               now, enabled=lambda p: p.enabled)
         return _keys.report_line(rows)
@@ -1826,8 +1846,7 @@ class LLM:
         if keys:
             _until = min(self._setaside.get(p.name, 0) for p in keys)
             bits.append(f"{len(keys)} key{'s' if len(keys) != 1 else ''} out "
-                        f"until about "
-                        + time.strftime("%H:%M", time.localtime(_until)))
+                        f"until " + self._when(_until))
         if cooling:
             bits.append(f"{len(cooling)} cooling off")
         return (f"every key is rate limited right now ({'; '.join(bits)}); "

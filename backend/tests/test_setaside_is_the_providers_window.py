@@ -6,10 +6,11 @@ read said "1 key set aside for 30 minutes; the next one is usable in about 27
 minutes". The box was healthy the whole time and could not answer, because the
 duration was a constant of ours read back as a fact of theirs.
 
-What is pinned: the wait comes from the provider's own window, a per-minute
-limit is never sat out for more than a few minutes, a spent daily cap is named
-as a daily window rather than a minute one, and the sentence names the clock
-time it comes back instead of a constant.
+Every number here is pinned with a tight band, not an upper bound: a ceiling of
+"no more than five minutes" cannot tell a sixty-second window from a clamped
+half hour, which is the whole defect. The bands also pin where the number came
+from - the provider's own Retry-After, and the doubling after it - so a
+_window_of that ignored the provider and returned a minute would fail.
 """
 
 import time
@@ -27,43 +28,76 @@ def _llm(tmp_path, **kw):
     return LLM(make_cfg(tmp_path, [prov])), prov
 
 
-def _three_429s(llm, p, retry_after):
-    for _ in range(3):
+def _wait(llm):
+    return llm._setaside["p1"] - time.time()
+
+
+def _n_429s(llm, p, retry_after, n=3):
+    for _ in range(n):
         llm._count_429(p, retry_after)
 
 
-def test_a_per_minute_limit_is_not_sat_out_for_half_an_hour(tmp_path):
-    """Three 429s carrying the provider's own 60-second window."""
+def test_a_sixty_second_window_is_a_sixty_second_wait(tmp_path):
     llm, p = _llm(tmp_path)
-    _three_429s(llm, p, 60)
-    wait = llm._setaside["p1"] - time.time()
-    assert wait > 0, "the key was not set aside at all"
-    assert wait <= llm.SETASIDE_CAP_S + 5, (
-        f"set aside for {round(wait)}s on a limit that clears in 60s")
+    _n_429s(llm, p, 60)
+    wait = _wait(llm)
+    assert 55 <= wait <= 65, f"a 60s window produced {round(wait)}s"
     assert "until about" in llm._setaside_reason["p1"], llm._setaside_reason
 
 
-def test_an_unknown_window_backs_off_short_not_long(tmp_path):
-    """Nothing tells us the window: a minute, because a short wait that fails
-    costs one request and a long one costs him a working box."""
+def test_the_providers_own_ten_minutes_are_kept(tmp_path):
+    """The number is theirs: a Retry-After of 600 must not become our 60."""
     llm, p = _llm(tmp_path)
-    _three_429s(llm, p, 0)
-    wait = llm._setaside["p1"] - time.time()
-    assert 0 < wait <= llm.SETASIDE_CAP_S + 5, round(wait)
+    _n_429s(llm, p, 600)
+    wait = _wait(llm)
+    assert 595 <= wait <= 605, f"a 600s window produced {round(wait)}s"
 
 
-def test_a_spent_daily_cap_is_named_as_a_daily_window(tmp_path):
+def test_a_very_long_window_is_not_clamped_down(tmp_path):
+    llm, p = _llm(tmp_path)
+    _n_429s(llm, p, 900)
+    wait = _wait(llm)
+    assert 895 <= wait <= 905, f"a 900s window produced {round(wait)}s"
+
+
+def test_the_fourth_failure_doubles_the_wait(tmp_path):
+    """One window per consecutive failure past the threshold: the doubling is
+    why a short window still backs off when the provider keeps saying no, and
+    deleting it left every other test green."""
+    llm, p = _llm(tmp_path)
+    _n_429s(llm, p, 60, n=4)
+    wait = _wait(llm)
+    assert 115 <= wait <= 125, f"the fourth 429 produced {round(wait)}s"
+
+
+def test_an_unknown_window_backs_off_short_and_owns_itself(tmp_path):
+    """Nothing tells us the window: a minute - and the sentence must not
+    attribute that minute to the provider, because it is ours."""
+    llm, p = _llm(tmp_path)
+    _n_429s(llm, p, 0)
+    wait = _wait(llm)
+    assert 55 <= wait <= 65, round(wait)
+    reason = llm._setaside_reason["p1"]
+    assert "its own" not in reason, reason
+    assert "until about" in reason, reason
+
+
+def test_a_spent_daily_cap_names_the_day_not_just_a_clock(tmp_path):
+    """A daily window can be a day out: "until about 18:30" would read as
+    tonight when it means tomorrow."""
     llm, p = _llm(tmp_path, rpd=5)
     llm._win_day["p1"] = [(time.time(), 1)] * 5
-    _three_429s(llm, p, 60)
+    _n_429s(llm, p, 60)
     reason = llm._setaside_reason["p1"]
     assert "daily" in reason, reason
-    assert llm._setaside["p1"] - time.time() > 60, "a daily cap is not a minute"
+    assert ("tomorrow" in reason or " on " in reason), (
+        "the day is missing from a wait that crosses midnight: " + reason)
+    assert _wait(llm) > 60, "a daily cap is not a minute"
 
 
 def test_the_line_he_reads_names_the_clock_time(tmp_path):
     llm, p = _llm(tmp_path)
-    _three_429s(llm, p, 60)
+    _n_429s(llm, p, 60)
     line = llm.pool_line()
     assert "out until about" in line, line
     assert "30 minutes" not in line, line
