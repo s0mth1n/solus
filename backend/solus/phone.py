@@ -1029,13 +1029,23 @@ class PhoneTools:
                 raw = base64.b64decode(png)
             except Exception:            # noqa: BLE001 - a bad payload is a fact
                 return "error: the frame was not valid base64"
+            # the bytes are checked, never prepared: `sniff` reads the header
+            # and returns the format and size, where `read` also builds the
+            # base64 a model would be shown. A frame is dropped after this
+            # line, so nothing here can put an image in front of a model and
+            # this is not a vision entry point (tests/test_vision_surface.py
+            # lists the ones that are; the frame path was flagged because it
+            # called `read` for a width and a height it only had to check).
             try:
                 from . import vision
-                img = vision.read(raw)
-            except Exception as e:       # noqa: BLE001 - refused images say why
-                return f"error: the frame was not a readable image: {e}"
-            w = int(img.get("width") or res.get("width") or 0)
-            h = int(img.get("height") or res.get("height") or 0)
+                info = vision.sniff(raw)
+            except Exception:            # noqa: BLE001 - a bad payload is a fact
+                info = None
+            if info is None:
+                return ("error: the frame was not a readable image: it looks "
+                        "like " + vision.kind_of(raw))
+            w = int(info.get("width") or res.get("width") or 0)
+            h = int(info.get("height") or res.get("height") or 0)
             return (f"one frame, {w}x{h}, read once and dropped. Nothing on it "
                     "is described here, so do not say what the screen shows.")
         if name == "phone_screenshot":
@@ -1056,11 +1066,21 @@ class PhoneTools:
                 # narrow on purpose: a bare Exception here once turned a
                 # missing import into "not valid base64", which is a lie
                 return "error: the screenshot was not valid base64"
+            # checked, never prepared: `sniff` reads the header, where `read`
+            # also builds the base64 a model would be shown. The bytes are
+            # written to a file and the pixels are dropped, so nothing here
+            # puts an image in front of a model and this is not a vision
+            # entry point (tests/test_vision_surface.py lists the ones that
+            # are; this path was flagged because it called `read` for a
+            # format name it only had to check).
             try:
                 from . import vision
-                img = vision.read(raw)
-            except Exception as e:   # noqa: BLE001 - refused images say why
-                return f"error: the screenshot was not a readable image: {e}"
+                img = vision.sniff(raw)
+            except Exception:        # noqa: BLE001 - a bad payload is a fact
+                img = None
+            if img is None:
+                return ("error: the screenshot was not a readable image: it "
+                        "looks like " + vision.kind_of(raw))
             path = self._write_shot(raw, str(img.get("fmt") or "png"), where)
             return f"screenshot: {path}"
         if name == "phone_launch":
