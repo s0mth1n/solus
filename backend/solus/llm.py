@@ -353,6 +353,43 @@ class VisionUnavailable(Exception):
         super().__init__(f"the vision provider failed ({provider or 'unknown'})")
 
 
+class VisionBusy(VisionUnavailable):
+    """The vision provider was rate-limited or briefly down, not broken.
+
+    A 429 or a 5xx on the image path is a wait, not a verdict about the
+    image or the model: the next photo in the same run can go through. It is
+    a subclass so every caller that already handles VisionUnavailable keeps
+    working, and the ones that can wait use `wait` to do it once."""
+
+    def __init__(self, provider: str = "", wait: float = 0.0):
+        super().__init__(provider)
+        self.wait = float(wait or 0.0)
+        self.args = (f"the vision provider is busy "
+                     f"({provider or 'unknown'}, {self.wait:.0f}s)",)
+
+
+# HOW MANY PROVIDER CALLS ONE PHOTO MAY COST, TOTAL (12-16). The photo turn
+# retries once on a provider error and the chain has its own in-place round,
+# so a failing photo could cost four calls before he was told anything. The
+# cap is enforced HERE, where the count can actually be seen - one spend per
+# provider attempt - and the photo turn wraps both of its attempts in a
+# single budget, so the two layers cannot multiply.
+_VISION_BUDGET = contextvars.ContextVar("vision_budget", default=None)
+# true while the chain is issuing calls that carry an image, so the
+# spend is counted where the request is made, not per loop turn
+_VISION_CALL = contextvars.ContextVar("vision_call", default=False)
+
+
+@contextlib.contextmanager
+def vision_budget(calls: int):
+    """At most `calls` provider calls for the photo work inside this block."""
+    tok = _VISION_BUDGET.set([int(calls)])
+    try:
+        yield
+    finally:
+        _VISION_BUDGET.reset(tok)
+
+
 _OPEN = 1e9      # "no pace limit" for a server on this machine or LAN
 
 
@@ -1093,6 +1130,9 @@ class LLM:
                     reason=self.pool_line())
 
         last_err: Exception | None = None
+        _busy = False        # a 429/5xx on the image path is a wait, not a
+                             # verdict about the image
+        _VISION_CALL.set(bool(needs_vision))
         for p in providers:
             if not p.api_key() and not p.keyless:
                 # NOT CONFIGURED IS NOT A FAILURE: an entry with no key is
@@ -1519,6 +1559,29 @@ class LLM:
 
     def _others_can_serve(self, p: Provider) -> bool:
         """Whether another configured entry could take this turn right now."""
+    def _spend_vision(self, needs_vision: bool) -> None:
+        """One provider call against the photo budget, or the end of it.
+
+        Raises VisionUnavailable when the budget is gone, so the turn's own
+        handler gives the plain line: a photo that has already cost its two
+        calls is not asked a third time."""
+        if not needs_vision:
+            return
+        bud = _VISION_BUDGET.get()
+        if bud is None:
+            return
+        if bud[0] <= 0:
+            raise VisionUnavailable(provider="the photo call limit")
+        bud[0] -= 1
+
+    def _others_can_serve(self, p: Provider, vision: bool = False) -> bool:
+        """Whether another configured entry could take this turn right now.
+
+        A VISION TURN NEEDS ANOTHER ENTRY THAT CAN SEE (12-16): the check
+        used to count any other entry, so with one vision entry and one text
+        entry a single failed image benched the only thing that could read
+        the next one - and every photo after the first in the same run came
+        back "the vision provider failed"."""
         now = time.time()
         for q in self.cfg.providers:
             if q is p:
@@ -2080,6 +2143,11 @@ class LLM:
                     no_content_cap: float | None = None,
                     light: bool = False,
                     background: bool = False) -> dict:
+        # ONE SPEND PER REQUEST THAT CARRIES A PHOTO (12-16): counted where
+        # the call is actually made, so the chain's own in-place retry inside
+        # one provider turn cannot spend the budget twice over.
+        if _VISION_CALL.get():
+            self._spend_vision(True)
         if on_delta is not None:
             return await self._call_stream(p, messages, tools, max_tokens,
                                            on_delta, first_byte=first_byte,

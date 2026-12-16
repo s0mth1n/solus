@@ -76,9 +76,10 @@ def test_two_failures_give_the_plain_line_and_stop(tmp_path):
     said = " ".join(_texts(app)).lower()
     assert "couldn't read that image just now" in said, said
     assert "try again in a few minutes" in said, said
-    # the chain has its own in-place round, and the turn adds exactly one
-    # retry: four provider calls and then it stops, never a loop
-    assert len(calls) == 4, calls
+    # TWO CALLS PER PHOTO, TOTAL, across the turn's retry and the chain's own
+    # in-place round: the cap is spent where the request is made, so the two
+    # layers cannot multiply. A photo that fails twice ends here.
+    assert len(calls) == 2, calls
     srv.stop()
 
 
@@ -98,4 +99,58 @@ def test_a_text_turn_is_unchanged(tmp_path):
                             "source": "app"}))
     assert "here is the answer" in " ".join(_texts(app)).lower()
     assert len(calls) == 1, calls
+    srv.stop()
+
+
+def test_the_chain_cannot_spend_more_than_two_calls_for_one_photo(tmp_path):
+    """The cap lives in the chain, where the count is visible: even the
+    chain's own in-place retry cannot take a third call for one photo."""
+    import pytest
+    from solus.llm import vision_budget, VisionUnavailable
+    app, srv = make_app(tmp_path, [{"content": "unused"}])
+    app._extra_tools = []
+    app._wire_modules()
+    for pr in app.cfg.providers:
+        pr.vision = True
+    app.llm._eyes = {p.name: True for p in app.cfg.providers}
+    calls = []
+
+    def h(request):
+        calls.append(1)
+        return httpx.Response(500, text="boom")
+    app.llm._client = httpx.AsyncClient(transport=httpx.MockTransport(h))
+
+    async def _go():
+        with vision_budget(2):
+            with pytest.raises(VisionUnavailable):
+                await app.llm.chat([{"role": "user", "content": "x"}],
+                                   needs_vision=True)
+    asyncio.run(_go())
+    assert len(calls) == 2, calls
+    srv.stop()
+
+
+def test_a_text_turn_is_not_capped(tmp_path):
+    """The budget is for photos: a text turn keeps the chain's own retries."""
+    from solus.llm import vision_budget
+    app, srv = make_app(tmp_path, [{"content": "unused"}])
+    app._extra_tools = []
+    app._wire_modules()
+    calls = []
+
+    def h(request):
+        calls.append(1)
+        return httpx.Response(500, text="boom")
+    app.llm._client = httpx.AsyncClient(transport=httpx.MockTransport(h))
+
+    async def _go():
+        from solus.llm import _VISION_BUDGET
+        with vision_budget(2):
+            try:
+                await app.llm.chat([{"role": "user", "content": "x"}])
+            except Exception:
+                pass
+            # the photo budget is untouched by a turn that carries no image
+            assert _VISION_BUDGET.get()[0] == 2, _VISION_BUDGET.get()
+    asyncio.run(_go())
     srv.stop()

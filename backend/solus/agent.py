@@ -10,6 +10,7 @@ Structure carries the promises the prompt only asks for:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import base64
 import contextvars
 import faulthandler
@@ -28,7 +29,8 @@ from . import (docread, lookup, memfiles, prompts, reacts, risk,
                rows as rowsmod, summ, tools, vision)
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
-                  VisionUnavailable, _ContextTooLong, is_void_text)
+                  VisionUnavailable, _ContextTooLong, is_void_text,
+                  vision_budget)
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
@@ -14788,48 +14790,40 @@ class Solus:
             direct = ""
             if isinstance(text, str) and not photo_id:
                 direct = await self._direct_ls(text)
+            # TWO PROVIDER CALLS PER PHOTO, TOTAL (12-16): the turn's retry
+            # and the chain's own in-place round used to multiply into four
+            # calls on a failing photo. One budget wraps BOTH of this turn's
+            # attempts, and it is spent inside the chain, where each provider
+            # attempt is actually visible.
+            _gave_up = False
             try:
-                reply = direct or await self._front_loop(
-                    user_content, needs_vision)
-            except BudgetPaused:
-                raise
-            except VisionUnavailable as _ve:
-                # ONE MORE ASK BEFORE HE IS TOLD ANYTHING (12-16). Fifteen
-                # measured runs of one photograph failed on four of them -
-                # spread across every size, on the first attempt, with the
-                # cooldown table empty - so the provider errors on the vision
-                # call now and then and the next ask usually works. The
-                # receipt lane already waits once and asks again; the photo
-                # turn gave up after a single call and told him to try later.
-                # One retry, never a loop, and the plain line still stands
-                # when the retry fails too.
-                _gave_up = False
-                if photo_id:
-                    _w = min(max(float(getattr(_ve, "wait", 0) or 0),
-                                 1.0), 8.0)
-                    self.trace("turn_vision_retry", wait=round(_w, 1))
-                    await asyncio.sleep(_w)
+                with (vision_budget(2) if photo_id
+                      else contextlib.nullcontext()):
                     try:
                         reply = direct or await self._front_loop(
                             user_content, needs_vision)
                     except BudgetPaused:
                         raise
-                    except VisionUnavailable:
-                        _gave_up = True
-                if not photo_id or _gave_up:
-                    # the provider that reads images errored on it: one
-                    # sentence he can act on, once, instead of silence and a
-                    # cooldown that is not the reason (live 12-11: nim-vision
-                    # 503, twenty cooling events, no reply at all)
-                    self.trace("turn_vision_failed", photo=bool(photo_id),
-                               retried=bool(photo_id))
-                    _vf = ("I couldn't read that image just now - the model "
-                           "that reads images returned an error. Try again in "
-                           "a few minutes, or describe it and I'll work with "
-                           "that.")
-                    self.store.add_message(CHAT_SESSION, "assistant", _vf)
-                    await self._say(_vf, reply_to=reply_to)
-                    return
+                    except VisionUnavailable as _ve:
+                        # ONE MORE ASK BEFORE HE IS TOLD ANYTHING (12-16).
+                        # Fifteen measured runs of one photograph failed on
+                        # four of them - spread across every size, on the
+                        # first attempt, with the cooldown table empty - so
+                        # the provider errors on the vision call now and then
+                        # and the next ask usually works. One retry, never a
+                        # loop, inside the same two-call budget.
+                        if not photo_id:
+                            raise
+                        _w = min(max(float(getattr(_ve, "wait", 0) or 0),
+                                     1.0), 8.0)
+                        self.trace("turn_vision_retry", wait=round(_w, 1))
+                        await asyncio.sleep(_w)
+                        reply = direct or await self._front_loop(
+                            user_content, needs_vision)
+            except BudgetPaused:
+                raise
+            except VisionUnavailable:
+                _gave_up = True
             except NoVisionProvider:
                 # a photo with nothing that can see: say so, do not park.
                 # Parking would tell him to wait for a rate limit that will
@@ -14862,6 +14856,19 @@ class Solus:
                     self._queued_retry(text, photo_id, reply_to))
                 self._queued.add(t)
                 t.add_done_callback(self._queued.discard)
+                return
+            if _gave_up:
+                # the provider that reads images errored on it, and the one
+                # retry did not save it: one sentence he can act on, once,
+                # instead of silence (live 12-11: nim-vision 503, twenty
+                # cooling events, no reply at all)
+                self.trace("turn_vision_failed", photo=bool(photo_id),
+                           retried=bool(photo_id))
+                _vf = ("I couldn't read that image just now - the model that "
+                       "reads images returned an error. Try again in a few "
+                       "minutes, or describe it and I'll work with that.")
+                self.store.add_message(CHAT_SESSION, "assistant", _vf)
+                await self._say(_vf, reply_to=reply_to)
                 return
             reply = _clean_visible(_strip_edge_emoji(_clean(reply)),
                                    self._search)
