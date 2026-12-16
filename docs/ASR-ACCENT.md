@@ -180,3 +180,26 @@ voice", which his ten-second recording answers directly. And it raises a new
 one that needs deciding before any of this ships: if the transcript arrives in
 Devanagari, does the turn handle it - the person record, the date parsing and
 the tool arguments are all written for Latin words.
+
+## How long a voice note takes (measured 2026-12-16, real box, real key)
+
+A 62-second Hinglish note (edge `en-IN-NeerjaNeural`, encoded as Telegram
+sends it: opus in ogg, 130 KB, 32 kbps), transcribed by the code in this repo
+against Groq's `whisper-large-v3` with the built-in Hinglish prompt:
+
+| run | seconds |
+|-----|---------|
+| 1   | 1.46    |
+| 2   | 1.55    |
+| 3   | 1.64    |
+
+Mean **1.55 s** for a minute of speech, so the transcription leg is not what
+he waits on. It also came back as Devanagari with the names and the times
+intact ("कल शाम को 5 बजे सुरेश को फोन करना है"), which is the input the
+Devanagari path in `dates.py` is built for.
+
+The reply leg could not be measured here: this box holds no chat provider
+key, and the Groq key it does hold is not authorized for chat models (a
+`llama-3.1-8b-instant` call returns 403). A full round-trip figure needs a
+box with the product's real chat provider, and the number above is the half
+that is ours to measure without one.
