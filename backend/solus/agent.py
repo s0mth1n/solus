@@ -6358,7 +6358,9 @@ class Solus:
         if parsed is None:
             if re.fullmatch(
                     r"(?:next\s+)?(monday|tuesday|wednesday|thursday|"
-                    r"friday|saturday|sunday|today|tonight|tomorrow)",
+                    r"friday|saturday|sunday|today|tonight|tomorrow)"
+                    r"|every\s+(?:second|other|2nd)\s+(?:monday|tuesday|"
+                    r"wednesday|thursday|friday|saturday|sunday|week)",
                     when.strip().lower()):
                 # a day with no time is a question, not a default: a
                 # wrong reminder time is worse than asking
@@ -26371,6 +26373,47 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     def _wd():
         return _tz_dt(_now, tz).weekday()
 
+    # every other / every second <weekday>: biweekly, in his words. Cron
+    # cannot say "every second Tuesday", but a 14-day interval that starts
+    # on a Tuesday stays on Tuesdays - the same thing said in the store's
+    # own terms, and it survives a restart because the interval is stored.
+    m = re.match(
+        r"every\s+(?:second|other|2nd)\s+"
+        r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+        r"\s*(?:at\s+)?(.+)$", w)
+    if m:
+        hm = _clock_to_hm(m.group(2))
+        if hm:
+            hh, mm = hm
+            target = (_WEEKDAYS[m.group(1)] - 1) % 7
+            due = _mk((target - _wd()) % 7, hh, mm)
+            if due <= _now:
+                due = _mk((target - _wd()) % 7 + 7, hh, mm)
+            return 14 * 86400, due, None
+    # every other week at 7am: the same clock time, a fortnight apart
+    m = re.match(r"every\s+(?:second|other|2nd)\s+week\s*"
+                 r"(?:at\s+)?(.+)$", w)
+    if m:
+        hm = _clock_to_hm(m.group(1))
+        if hm:
+            hh, mm = hm
+            due = _mk(0, hh, mm)
+            if due <= _now:
+                due = _mk(1, hh, mm)
+            return 14 * 86400, due, None
+    # the first of each month at 9am, the 15th of every month at 8:30: a
+    # day-of-month is something cron says exactly, so it stays a cron job
+    m = re.match(
+        r"(?:on\s+)?the\s+(\d{1,2}(?:st|nd|rd|th)?|first)\s+of\s+"
+        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w)
+    if m:
+        day = 1 if m.group(1) == "first" else int(
+            re.match(r"\d+", m.group(1)).group(0))
+        hm = _clock_to_hm(m.group(2))
+        if hm and 1 <= day <= 28:
+            hh, mm = hm
+            expr = f"{mm} {hh} {day} * *"
+            return None, cron_next(expr, _now, tz=tz), expr
     # natural recurring phrasing: 'every weekday 7am', 'every monday 9:30'
     m = re.match(
         r"every\s+(weekday|weekend|monday|tuesday|wednesday|thursday|"
