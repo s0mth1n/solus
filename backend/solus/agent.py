@@ -10211,7 +10211,8 @@ class Solus:
         if isinstance(text, str) and _DAY_QUESTION.match(text or ""):
             _subj = (_DAY_QUESTION.match(text).group(1) or "").strip(" ?.!,")
             if _subj.lower() not in ("it", "today", "it today", "the day") \
-                    and not re.search(r"(?i)\b(?:day|date|time)\b", _subj):
+                    and not re.search(r"(?i)\b(?:day|date|time)\b", _subj) \
+                    and not _DAY_ATTR.search(_subj):
                 row = _stored_day_row(self.store, _subj)
                 out = ""
                 if row:
@@ -14961,7 +14962,8 @@ class Solus:
             if _nomail:
                 self.trace("delegate_mail_without_inbox")
                 return _nomail
-            if _no_origin_flight(_TURN_TEXT.get() or "", self.store):
+            if _flight_ask_job_no_origin(_TURN_TEXT.get() or "",
+                                         self.store):
                 # a flight ask with no origin is never a job: a worker with
                 # no route invents one, and returns a plausible document
                 # about an airport he never mentioned (live 12-09: Bermuda,
@@ -15293,7 +15295,8 @@ class Solus:
             if re.fullmatch(r"https?://\S+", _q):
                 name, args = "web_fetch", {"url": _q}
         if name in ("web_search", "web_fetch") \
-                and _no_origin_flight(_TURN_TEXT.get() or "", self.store):
+                and _flight_ask_job_no_origin(_TURN_TEXT.get() or "",
+                                              self.store):
             # the guard has to sit where the search is issued, not only on
             # the reply: a search hands the model real airlines, flight
             # numbers and times, and it attaches them to an origin it
@@ -20213,11 +20216,24 @@ def _place_from(text: str) -> str:
     return ""
 
 
+# A question about a booking or order that already happened asks for a
+# fact, not for a new one: "what did i order for lunch yesterday?" was
+# answered "What do you want to order, and where from?" (live 12-16).
+_BOOK_PAST_Q = re.compile(
+    r"(?i)(?:\b(?:did|have|has|had)\s+(?:i|you|we|they|he|she)\b"
+    r"|^\s*what\s+(?:did|have)\b"
+    r"|^\s*(?:is|are|was|were)\s+(?:my|our|the|that|this)\b)")
+
+
 def _book_order_ask(text: str) -> bool:
     """A booking or ordering ask is an action ask, never a research job
     (dogfood 12-09: "book a table at the bank street cafe" came back with a
-    cafe in Galashiels, its phone and its email, to a Pune owner)."""
+    cafe in Galashiels, its phone and its email, to a Pune owner). A
+    question about the order he already placed is not a new ask: it goes to
+    the model, which answers it from memory."""
     t = text or ""
+    if _BOOK_PAST_Q.search(t):
+        return False
     return bool(_BOOK_ORDER_ASK.search(t) and not _BOOK_NOT.search(t))
 
 
@@ -20340,7 +20356,7 @@ def _clear_work(text: str) -> bool:
     t = (text or "").strip()
     return bool(t and not t.endswith("?") and len(t.split()) >= 3
                 and not _local_file_read(t)
-                and not _no_origin_flight(t)
+                and not _flight_ask_job_no_origin(t)
                 and not _SCHED_CUE.search(t)
                 and not _TIME_IMPERATIVE.search(t)
                 and not re.search(r"(?i),\s*(?:and\s+)?then\b|"
@@ -26072,6 +26088,15 @@ _DATED_THING = re.compile(
     r"(?i)\b(?:flight|flights|train|trip|shoot|meeting|appointment|"
     r"delivery|exam|interview|wedding|party|moving|deadline|visit|"
     r"checkup|class|call)\b")
+# A day question asks for a day. A subject asking for another attribute of
+# the thing - when it lands, when it departs, its gate - is a fact question
+# about that thing, and the answer is in memory (live 12-16: "when does
+# mom's flight land?" was answered "I don't have a day stored for mom's
+# flight land. Tell me the day and I'll note it.").
+_DAY_ATTR = re.compile(
+    r"(?i)\b(?:land|lands|landing|arrive|arrives|arrival|depart|departs|"
+    r"departure|take off|takes off|gate|terminal|seat|status|delayed|"
+    r"delay|duration|length)\b")
 _SUBJ_NOISE = frozenset("""flight flights trip train my the a an is was are were
 will does do to for on in at of about that this his her their it""".split())
 
@@ -26137,6 +26162,73 @@ _FLIGHT_LOOK = re.compile(
     r"(?i)\b(?:find|search|show|list|cheapest|cheap|options?|prices?|"
     r"fares?|compare|book|booking|pdf|file|document|send)\b")
 
+# A request FOR flights: a search or booking cue, or flights asked for as an
+# open set ("what flights", "any flights"). This is the intent the no-origin
+# guard exists to catch - a worker given this ask with no city invents a
+# route - and without it the guard fired on the word "flight" alone, so
+# every question about a flight he already had was answered "Which city are
+# you flying from?" and never reached memory (live 12-16: "what was mom's
+# flight time before?").
+_FLIGHT_SEARCH_INTENT = re.compile(
+    r"(?i)\b(?:book|booking|find|search|show|list|cheapest|cheap|options?|"
+    r"prices?|fares?|compare|available|availability|tickets?|deals?|send|"
+    r"pdf|document|schedule|timings?|nonstop|non-stop|layover|get me|"
+    r"give me|looking for|how much)\b"
+    r"|\b(?:what|which|any|some|all)\s+(?:\w+\s+){0,2}flights\b")
+
+# A particular flight: his, ours, a named person's, or one already in play.
+_FLIGHT_HELD_REF = re.compile(
+    r"(?i)\b(?:(?:my|our|his|her|their|your|its)\s+(?:\w+\s+){0,2}flight"
+    r"|(?:mom|mum|mother|dad|father|sister|brother|wife|husband|son|"
+    r"daughter|friend|boss|colleague|partner)'s\s+(?:\w+\s+){0,2}flight"
+    r"|(?:the|that|this|same)\s+(?:\w+\s+){0,2}flight)\b")
+
+# ...asked about one of its attributes, rather than for flights to book.
+_FLIGHT_ATTR = re.compile(
+    r"(?i)\b(?:time|times|day|date|terminal|gate|number|seat|status|"
+    r"duration|land|lands|landing|arrive|arrives|arrival|depart|departs|"
+    r"departure|take off|airline|confirmation|pnr|delayed|delay|"
+    r"cost|costs|price|fare|before|earlier|when|where|how long|how many|"
+    r"how much|which airline)\b")
+
+
+def _flight_held_fact(text: str) -> bool:
+    """True when the message asks about an attribute of a particular
+    flight - its time, day, gate, fare - rather than for flights to book.
+    The answer to that is a fact, and the fact is in memory."""
+    t = text or ""
+    return bool(_FLIGHT_HELD_REF.search(t) and _FLIGHT_ATTR.search(t))
+
+
+def _flight_ask_needs_origin(text: str, store=None) -> bool:
+    """The one flight shape that must never reach a worker: a request for
+    flights that names no city to fly from. A question about a flight he
+    already has is not that request, whatever words it uses."""
+    t = text or ""
+    if not _no_origin_flight(t, store):
+        return False
+    if _flight_held_fact(t):
+        return False
+    return bool(_FLIGHT_SEARCH_INTENT.search(t))
+
+
+def _flight_ask_job_no_origin(text: str, store=None) -> bool:
+    """The same guard where a job or a search is about to start, one step
+    wider than the front door: any ask about flights that names no city,
+    except a question about a flight he already has (its answer is memory)
+    and a statement about his own flight. "and the second flight?" is this
+    ask - it points at a document's rows, so no worker goes out with a
+    route it would have to invent."""
+    t = text or ""
+    if not _no_origin_flight(t, store):
+        return False
+    if _flight_held_fact(t):
+        return False
+    if re.match(r"(?i)^\s*(?:my|our|his|her)\b", t) \
+            and not _FLIGHT_SEARCH_INTENT.search(t):
+        return False
+    return True
+
 
 _SEARCH_SHAPE = re.compile(
     r"(?i)\b(?:find|search|show|list|cheapest|cheap|options?|compare|"
@@ -26178,18 +26270,10 @@ def _asks_about_a_held_fact(text: str, store=None) -> bool:
 def _flight_ask_no_origin(text: str, store=None) -> bool:
     """A flight ask that has no city in it and is really asking for
     flights or a flight document. A possessive statement ("my flight is
-    tomorrow, what should I pack?") is not one, and a flight ask that
-    names its city is not one either."""
-    t = text or ""
-    if not _no_origin_flight(t, store):
-        return False
-    if _asks_about_a_held_fact(t, store):
-        # a question about a fact he told us is not a flight search
-        return False
-    if re.match(r"(?i)^\s*(?:my|our|his|her)\b", t):
-        return bool(_FLIGHT_LOOK.search(t))
-    return bool(_FLIGHT_LOOK.search(t) or t.strip().endswith("?")
-                or re.match(r"(?i)^\s*(?:what|which|when|how|any)\b", t))
+    tomorrow, what should I pack?") is not one, a question about a flight
+    he already has is not one, and a flight ask that names its city is not
+    one either."""
+    return _flight_ask_needs_origin(text, store)
 
 
 _MAIL_READ_ASK = re.compile(
