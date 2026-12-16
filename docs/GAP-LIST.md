@@ -30,7 +30,7 @@ Ranked by the weight closing it moves (a weight-3 row at a tie is worth 1.5 poin
 | 22 | 78 Document RAG / knowledge base | 1 | D | M | +0.22 | `solus/index.py::` | `solus/index.py`, `solus/search.py` | a query finds a passage in a chunked file and cites the page; an index test |
 | 23 | 112 Personal CRM (people, agreements, follow-up... | 1 | R | M | +0.22 | `solus/store.py::last_contact` | `solus/store.py`, `solus/agent.py` | a person fact with a last-contact date surfaced when it is due; a store test |
 | 24 | 60 Credential proxy outside the agent process | 1 | D | L | +0.22 | `solus/providerenv.py::def rotate` | `solus/providerenv.py`, `deploy/` | a key that never enters the agent process; a test asserting the env has no key |
-| 25 | 87 Native protocols (Anthropic, Gemini,... | 1 | C+D | L | +0.22 | `solus/llm.py::anthropic_native` | `solus/llm.py` | one native adapter (Anthropic or Gemini) answers a turn; a provider test |
+| 26 | (ops) The first uninstall on a box installed before the manifest | - | D | S | - | `deploy/install.sh::uninstall`: the shell user, its folder, the swapfile and the rotation rule made by an install that recorded nothing | `deploy/install.sh`, `docs/UNINSTALL.md` | an install from before the manifest, then an uninstall, leaves the shell user and the swapfile behind; the fix is either a fallback list or an install that can be re-run first, and the test asserts nothing the old install made survives | | 1 | C+D | L | +0.22 | `solus/llm.py::anthropic_native` | `solus/llm.py` | one native adapter (Anthropic or Gemini) answers a turn; a provider test |
 
 ## Rows that split, and rows that pair
 
