@@ -10178,20 +10178,17 @@ class Solus:
                         # False is the only word that the picture never
                         # landed: it must not be counted as delivered
                         self.trace("attach_error", error="photo rejected")
-                        await self._say(
-                            f"Couldn't attach {names}: Telegram wouldn't "
-                            "take it, so it didn't go out. I still have "
-                            "the file.", reply_to=reply_to)
+                        await self._say(_attach_not_sent(names, self.tg,
+                                                         one=True),
+                                        reply_to=reply_to)
                         return
                     sent.extend(group)
                 elif await self.tg.send_album(group):
                     sent.extend(group)
                 else:
                     self.trace("attach_error", error="album send failed")
-                    await self._say(
-                        f"Couldn't attach {names}: Telegram wouldn't take "
-                        "them, so they didn't go out. I still have them.",
-                        reply_to=reply_to)
+                    await self._say(_attach_not_sent(names, self.tg),
+                                    reply_to=reply_to)
             except Exception as e:
                 self.trace("attach_error", error=str(e)[:200])
                 await self._say(_attach_failed_line(names, e),
@@ -30891,20 +30888,47 @@ def _no_paths(text: str) -> str:
     return _ABS_PATH.sub(lambda m: os.path.basename(m.group(0)), out)
 
 
+_TG_ANSWER = re.compile(r"(?i)\btelegram\b|api\.telegram\.org")
 _TG_REFUSAL = re.compile(r"(?i)\btelegram\b[^\n]{0,80}\bfailed\b")
 _TG_DESC_Q = re.compile(r"['\"]description['\"]\s*:\s*['\"]([^'\"]{1,200})['\"]")
 _TOO_BIG = re.compile(r"(?i)too big|too large|entity too large|\b413\b")
+
+
+def _attach_not_sent(names: str, tg, one: bool = False) -> str:
+    """A send that did not land, without naming a party nobody heard from.
+
+    send_photo and send_album return False both when the channel refused the
+    file and when there was no channel to send on at all (telegram.py:1547,
+    1578), so "Telegram wouldn't take it" was an attribution the return value
+    never carried (12-17): the one line about his attachment named the wrong
+    party. What is known is that it did not go out, and whether a channel was
+    connected."""
+    what = "it" if one else "them"
+    have = "the file" if one else "the files"
+    if getattr(tg, "chat_id", None) is None:
+        return (f"Couldn't attach {names}: no channel is connected, so "
+                f"{what} didn't go out. I still have {have}.")
+    return (f"Couldn't attach {names}: the send did not go through, so "
+            f"{what} didn't go out. I still have {have}.")
 
 
 def _attach_failed_line(name: str, err: Exception) -> str:
     """One plain sentence for a send that did not land: what the channel
     said, and that the file is still ours. Never a bare "something broke"."""
     raw = _no_paths(str(err or ""))
-    if _TOO_BIG.search(raw):
+    # WHOSE LIMIT IT WAS, NOT WHOSE NAME IS IN THE WORDING (12-17): _TOO_BIG
+    # was searched over any exception's text, so an error of ours whose
+    # wording happened to contain "too big" - our own size guard, a chunker,
+    # a raise of our own - told him Telegram had refused the file, and he was
+    # told the wrong party was at fault in the one line about his attachment.
+    # A size refusal is the messenger's only when the messenger is what
+    # answered.
+    from_channel = bool(_TG_ANSWER.search(raw))
+    if from_channel and _TOO_BIG.search(raw):
         return (f"{name} was too big for Telegram to take, so it didn't go "
                 "out. It's still on my side - say the word and I'll make a "
                 "smaller version.")
-    if _TG_REFUSAL.search(raw):
+    if from_channel or _TG_REFUSAL.search(raw):
         m = _TG_DESC_Q.search(raw)
         why = re.sub(r"(?i)^bad request:\s*", "",
                      (m.group(1).strip() if m else "")).strip()
@@ -30914,6 +30938,9 @@ def _attach_failed_line(name: str, err: Exception) -> str:
                     "and I still have the file.")
         return (f"Telegram refused {name}, so it didn't go out. Nothing was "
                 "attached; I still have the file.")
+    # OUR OWN FAILURE, OR ONE NOBODY NAMED: the sentence below already says
+    # what went wrong without naming a party, which is the honest shape for
+    # an error we cannot attribute to the channel
     return (f"{name} didn't go out: {_human_error(str(err))}. I still have "
             "the file.")
 
