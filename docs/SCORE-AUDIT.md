@@ -1,59 +1,56 @@
 # The score, audited against the merged tree
 
-Audited 2026-12-16 on `solus/integ` at ae4df67, then again with the rows that
-claim a lead carrying their own evidence (solus/row-evidence). The comparison
-file said **40 out of 100**; its own prose said 40.4 over 109 rows carrying
-weight 228. Neither number reproduces from the matrix on this tree.
+Audited 2026-12-16 on `main` (ae4df67, the same commit as `solus/integ`).
+The comparison file said **40 out of 100**; its own prose said 40.4 over 109
+rows carrying weight 228. Neither reproduced from the matrix.
 
 ## What the number is now
 
-**38.3** over 108 scored rows carrying weight 227. Reproduce it with:
+**41.9** over 108 scored rows carrying weight 227: Solus ahead 9, tie 68,
+another agent ahead 31. Reproduce it with:
 
-    cd backend && python3 scripts/score_audit.py --no-tests
+    cd backend && python3 scripts/score_audit.py
 
-## Checkable now against before
+That run resolves every row's claim against the tree **and runs the test a
+row names**, one file at a time.
 
-| | Before this pass | Now |
-|---|---|---|
-| Rows that name something the tree can be checked for | 10 | **37** |
-| Rows that name nothing checkable | 98 | **92** |
-| Rows whose named artefact is missing | 0 | **0** |
-| Rows claimed ahead that carry their own evidence | 0 of 9 | **9 of 9** |
+## What moved, and what each change rests on
 
-The nine rows where Solus is claimed ahead now each carry a `claim` marker
-naming the code that implements them: the stitching windows and the config
-knobs for row 3, `reacts.py::pick` and the reaction table for row 4, the
-commitment and constraint tables plus their tools for row 26, the probe flag
-and the `/v1/memory/probe` route for row 28, `waimport.stage` and
-`waimport.start` for row 30, `agent._delegate_group` and the briefcase tool
-for row 32, `llm._learn_429`/`_learn_ok` for row 83, `llm._hedged` for row
-84, and rows 83 and 84's markers for row 122, which is a summary of them.
-Every marker resolves on this tree, so no ahead verdict was lost: each of the
-nine claims something that is actually here.
+Seven rows were marked behind on a matrix written before the work landed.
+Each was checked against the code on main; each now carries a marker naming
+the artefact, and each named test passes on main.
 
-**The number did not move, and that is the finding**: all nine ahead rows had
-their code; what they lacked was a way to check it. Making a claim checkable
-does not make it worth more, it makes it falsifiable.
+| Row | Was | Is | W | Rests on |
+|---|---|---|---|---|
+| 41 Schedule management | Hermes ahead | Tie | 2 | `store.py::CREATE TABLE IF NOT EXISTS schedule_runs`, `store.py::def schedule_runs`, the per-job `deliver` column; `tests/test_ops_runs.py` passes |
+| 59 Egress inspection | goose ahead | Tie | 2 | `egress.py::def inspect`, called at two sites in `agent.py` before a tool call leaves; `tests/test_egress_scan.py` passes |
+| 71 Code execution | Hermes ahead | Tie | 2 | `codeexec.py` (language check, path tokens, network gate) and the `execute_code` tool; `tests/test_code_exec.py` passes |
+| 74 Email/calendar/drive/docs tools | Instinct ahead | Tie | 3 | `mail_*`, `calendar_*`, `drive_*`, `docs_*` tools in `tools.py`; `tests/test_drive_tools.py` passes. Messaging-app tools are still absent and the note says so |
+| 99 Doctor / health | OpenClaw ahead | Tie | 2 | `doctor.py` with `--fix`, plus `/v1/doctor`; `tests/test_doctor.py` passes |
+| 115 Photo understanding | Iva ahead | Tie | 2 | `vision.py` (sniff and re-encode) with `modelcaps.vision` choosing the provider that can see the image; `tests/test_vision.py` passes |
+| 120 Google Workspace from chat | Iva ahead | Tie | 3 | `gmail.py`, `gcal.py`, `gdrive.py`, `gdocs.py` behind the tools, OAuth through `gauth.py`; `tests/test_mail_calendar_wiring.py` passes |
 
-## What moved in the matrix (earlier pass, same branch chain)
+That is 16 weight moving from 0 to half: 38.3 -> **41.9**.
 
-| Row | Was | Is | Why |
-|---|---|---|---|
-| 48 | counted by nobody | OpenHands ahead, weight 3 | A stray pipe inside the peers cell made the row ten cells wide, so no parser could read it and the published counts silently left it out. Escaped now; the row scores. |
-| 89 | Solus ahead, weight 3 | Hermes ahead, weight 3 | The row is "Credential pool / multi-key rotation per provider" and its own cell says "One key per provider entry". Hermes and OpenClaw keep pools, auth profiles and rotation. |
-| 49 | Tie | Tie, cell corrected | The cell said "no rlimits"; `shellrun.py` sets RLIMIT_CPU, RLIMIT_AS, RLIMIT_FSIZE and RLIMIT_NOFILE. |
-| 114 | Tie | Tie, cell corrected | The cell said "None"; `asr.transcribe` exists and is wired into the voice-note path. |
+Two things this pass did **not** do. No row moved because a branch exists: the
+branch chain that adds open threads, run history, the delivery ledger, the
+unified search and the search index is **not on main**, and none of those rows
+changed. And no row was moved on a stale cell alone: each of the seven had its
+named test run here.
 
-Net since the published number: 40 (40.4 by its own arithmetic) -> 39.6 once
-the matrix parses and every row is counted -> **38.3** with row 89 corrected.
-The number went **down**, and not because the code regressed.
+## Still behind, and what is missing
+
+The 31 rows still scored as another agent ahead keep their verdict. The
+largest, by weight: WhatsApp (no Cloud API adapter), shell risk classification
+(no pipe-to-interpreter or base64-to-shell rule), tool breadth (196 tool files
+against 70), in-turn context fitting for long tool loops, write-time dedupe of
+reworded repeats, and recall rank fusion. Each row's own note names the gap.
 
 ## What this audit still cannot stand behind
 
-92 of the 108 scored rows name nothing a machine can check. They are listed
+87 of the 108 scored rows name nothing a machine can check. They are listed
 below with what would make each one checkable. A row whose cell already says
-the capability is absent needs no marker; it is scored as behind, which is
-what absence means. The rest need a named artefact.
+the capability is absent needs no marker; it is scored as behind.
 
 ## What moved
 
@@ -105,7 +102,6 @@ These keep their published verdict. They are not evidence for the number; they a
 | 56 | 1 | ZeroClaw ahead | a file, symbol, route or test in the tree that implements "Emergency stop / OTP / WebAuthn gating" |
 | 57 | 0 | Moltis ahead | a file, symbol, route or test in the tree that implements "Sandboxed extension runtime (WASM tools)" |
 | 58 | 2 | NullClaw ahead | a file, symbol, route or test in the tree that implements "Filesystem deny rules and path policy" |
-| 59 | 2 | goose ahead | a file, symbol, route or test in the tree that implements "Egress inspection of outbound tool calls" |
 | 61 | 2 | Tie | a file, symbol, route or test in the tree that implements "Toolset gating (front sees only what it needs)" |
 | 62 | 3 | Hermes ahead | a file, symbol, route or test in the tree that implements "Tool count and breadth" |
 | 64 | 0 | Hermes ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
@@ -113,9 +109,7 @@ These keep their published verdict. They are not evidence for the number; they a
 | 66 | 3 | Tie | a file, symbol, route or test in the tree that implements "web_fetch with extraction and weak-source gate" |
 | 67 | 2 | Tie | a file, symbol, route or test in the tree that implements "Documents in and out" |
 | 68 | 1 | Hermes ahead | a file, symbol, route or test in the tree that implements "Skills: bundled, learned, imported, curated" |
-| 71 | 2 | Hermes ahead | a file, symbol, route or test in the tree that implements "Code execution / dev environment" |
 | 72 | 2 | Hermes ahead | a file, symbol, route or test in the tree that implements "Image generation and vision input" |
-| 74 | 3 | Instinct ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 75 | 0 | OpenClaw ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 76 | 1 | Hermes ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 77 | 1 | Hermes ahead | a file, symbol, route or test in the tree that implements "Kanban / projects / todo" |
@@ -145,12 +139,10 @@ These keep their published verdict. They are not evidence for the number; they a
 | 111 | 2 | Tie | a file, symbol, route or test in the tree that implements "Layered memory: day, week, month, year rollups plus a small " |
 | 112 | 1 | Iva ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 113 | 1 | Tie | a file, symbol, route or test in the tree that implements "Decision log with dated history" |
-| 115 | 2 | Iva ahead | a file, symbol, route or test in the tree that implements "Photo understanding in chat" |
 | 116 | 3 | Tie | a file, symbol, route or test in the tree that implements "Injection screen on forwarded text and transcripts" |
 | 117 | 1 | Tie | a file, symbol, route or test in the tree that implements "Quiet hours for proactive messages" |
 | 118 | 3 | Tie | a file, symbol, route or test in the tree that implements "Crash recovery and supervised restart" |
 | 119 | 1 | Tie | a file, symbol, route or test in the tree that implements "Usage report inside chat" |
-| 120 | 3 | Iva ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 121 | 2 | Tie | a file, symbol, route or test in the tree that implements "Tasks and daily brief" |
 | 123 | 2 | Tie | a file, symbol, route or test in the tree that implements "Honest worker reports with checked status" |
 | 124 | 3 | Tie | a file, symbol, route or test in the tree that implements "Memory correctness: trust tags and quote-verified nightly pa" |

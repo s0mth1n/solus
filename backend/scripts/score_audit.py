@@ -166,17 +166,21 @@ def run_test_file(rel: str, cache: dict):
     """(ok, why). One file, serially: this box is shared."""
     if rel in cache:
         return cache[rel]
-    path = os.path.join(REPO, rel)
-    if not os.path.exists(path):
+    path = _repo_path(rel)
+    if path is None:
         cache[rel] = (False, f"{rel} does not exist")
         return cache[rel]
     env = dict(os.environ)
     env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    # the suite's conftest and its `solus` imports resolve from backend/,
+    # so the test runs from there with a path relative to it
+    cwd = BACKEND if path.startswith(BACKEND) else REPO
+    rel_path = os.path.relpath(path, cwd)
     try:
         got = subprocess.run(
-            [sys.executable, "-m", "pytest", rel, "-q", "-p",
+            [sys.executable, "-m", "pytest", rel_path, "-q", "-p",
              "no:cacheprovider", "--timeout=180"],
-            cwd=REPO, env=env, capture_output=True, text=True, timeout=600)
+            cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         cache[rel] = (False, f"{rel} timed out")
         return cache[rel]
@@ -205,6 +209,9 @@ def markers_of(line: str) -> list:
     """
     out = []
     for raw in _MARK.findall(line or ""):
+        # the row writer escapes the marker's own pipes so the table still
+        # splits into nine cells; the marker's syntax wants them raw
+        raw = raw.replace("\\|", "|")
         got = {}
         for k, v in _KV.findall(raw):
             got[k.strip()] = v.strip()
