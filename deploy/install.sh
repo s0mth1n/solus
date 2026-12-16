@@ -64,6 +64,55 @@ esac
 
 say()  { printf '\n== %s\n' "$*"; }
 
+# A HEALTH CHECK TAKEN ONCE CANNOT TELL A SERVICE THAT WORKS FROM ONE THAT
+# WEDGES (main 12-16). Four deploys tonight passed every check and then failed
+# on his box; the last one booted, printed its line, satisfied systemd and
+# health, and stopped answering two minutes later because one Telegram read
+# hung with no deadline. So the install waits and asks again.
+#   SOLUS_SOAK_SECONDS  how long to wait before the second read (default 120)
+soak_check() {
+  soak="${SOLUS_SOAK_SECONDS:-120}"
+  if [ "$soak" -le 0 ] 2>/dev/null; then
+    printf '  soak skipped (SOLUS_SOAK_SECONDS=%s)\n' "$soak"
+    return 0
+  fi
+  printf '  waiting %ss and asking it again: answering once is not the same as\n' "$soak"
+  printf '  still answering\n'
+  sleep "$soak"
+  _pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || echo "")
+  if [ -z "$_pid" ] || ! kill -0 "$_pid" 2>/dev/null; then
+    printf '\ninstall: it is gone %ss after it started (pid %s).\n' \
+      "$soak" "${_pid:-?}"
+    if [ -n "$startlog" ]; then
+      printf 'Last lines of %s:\n\n' "$startlog"
+      tail -20 "$startlog" 2>/dev/null || true
+    else
+      printf 'See: journalctl -u solus -n 40\n'
+    fi
+    return 1
+  fi
+  # THE SECOND READ HAS ITS OWN DEADLINE (main 12-16): a wedged service is
+  # exactly one whose health call does not come back, and an installer that
+  # waits forever has not caught it, it has joined it.
+  _ht="${SOLUS_SOAK_HEALTH_TIMEOUT:-60}"
+  _to=""
+  command -v timeout >/dev/null 2>&1 && _to="timeout $_ht"
+  if ! ( cd "$PREFIX/backend" && $_to "$PREFIX/venv/bin/python" -m solus \
+        --health "$ETC/config.yaml" ); then
+    printf '\ninstall: it answered at boot and not %ss later (health deadline %ss), so it has wedged.\n' \
+      "$soak" "$_ht"
+    if [ -n "$startlog" ]; then
+      printf 'Last lines of %s:\n\n' "$startlog"
+      tail -20 "$startlog" 2>/dev/null || true
+    else
+      printf 'See: journalctl -u solus -n 40\n'
+    fi
+    return 1
+  fi
+  printf '  still answering %ss after it started\n' "$soak"
+  return 0
+}
+
 # after an upgrade, the migration that just ran took a backup; the rollback
 # needs its path, so it goes into the record the upgrade wrote
 record_migration_backup() {
@@ -1190,6 +1239,10 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
     tail -20 "$startlog" || true
     exit 1
   fi
+  if ! soak_check; then
+    printf '\ninstall: it passed the boot check and did not stay healthy.\n'
+    exit 1
+  fi
   record_migration_backup
   mark_complete
   printf '\ninstall: rehearsal run finished (preflight, start, solus up, health)\n'
@@ -1319,6 +1372,15 @@ H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
 printf '%s\n' "$H"
 if printf '%s' "$H" | grep -q 'process:   up' \
    && printf '%s' "$H" | grep -q 'store:     opens'; then
+  # AND STILL, A MINUTE LATER (main 12-16): the same read that just passed is
+  # taken again after a wait, because a service that answers once can wedge
+  # and nothing here would have noticed.
+  # the unit's output goes to the journal, not to a file here
+  startlog=""
+  if ! soak_check; then
+    printf '\ninstall: the service is up and did not stay healthy.\n' >&2
+    exit 1
+  fi
   mark_complete
   printf '\n== Solus is running\n'
   if printf '%s' "$H" | grep -q 'status:    ok'; then
