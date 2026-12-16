@@ -175,7 +175,7 @@ def test_the_probe_runs_the_same_argv_a_command_gets(monkeypatch, tmp_path):
     monkeypatch.setattr(sandbox, "_probe_run", fake)
     prefix = ["setpriv", "--reuid=997", "--regid=997", "--clear-groups",
               "--ambient-caps=-all", "--inh-caps=-all", "--"]
-    ok, why, _detail = sandbox.probe(str(tmp_path), "/bin/bwrap",
-                                     use_cache=False, prefix=prefix)
+    ok, why, _detail, _no_proc = sandbox.probe(str(tmp_path), "/bin/bwrap",
+                                               use_cache=False, prefix=prefix)
     assert ok is False
     assert seen["argv"][:len(prefix)] == prefix, seen["argv"][:len(prefix)]

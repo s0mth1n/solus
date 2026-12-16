@@ -123,7 +123,7 @@ def sandbox_kind() -> str:
                   "platform_unsupported"):
         return "missing"
     if reason in ("probe_leaked", "probe_no_write",
-                  "probe_workspace_unwritable"):
+                  "probe_workspace_unwritable", "probe_no_proc_failed"):
         return "ran"
     return "could_not_run"
 
@@ -147,6 +147,9 @@ def sandbox_reason() -> str:
         "probe_leaked": "the sandbox let a test write outside itself",
         "probe_no_write": "the sandbox ran and a write inside it did not "
                           "land",
+        "probe_no_proc_failed": "the host will not mount /proc for a private "
+                                "PID namespace, and the sandbox does not run "
+                                "without it",
         "probe_workspace_unwritable": "the sandbox works, but the user the "
                                       "shell runs as cannot write the "
                                       "workspace folder",
@@ -783,11 +786,13 @@ def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
     return bad
 
 
-def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
+def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool,
+               proc: bool = True) -> list:
     """The sandboxed argv, with the launcher the probe approved.
 
     Empty when confinement is not proven: a caller that gets [] must not run
-    the command as if it were sandboxed.
+    the command as if it were sandboxed. proc=False leaves /proc out, for a
+    host that will not mount one in a private PID namespace.
     """
     st = sandbox_state()
     launcher = st.get("launcher") or ""
@@ -795,7 +800,7 @@ def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
         return []
     ws = workspace_root() if workspace_ready() else os.path.abspath(cwd)
     return _sandbox.build_argv(cmd, ws, cwd, launcher=launcher, net=net,
-                               shell=shell)
+                               shell=shell, proc=proc)
 
 
 def task_count() -> int:
@@ -1000,8 +1005,18 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         # DROP FIRST, THEN CLEAR, THEN EXEC (main 12-16): the command runs as
         # the shell user, and bwrap itself runs with no capabilities at all.
         ident = shell_identity()
-        argv = _exec_prefix(ident) + bwrap_argv(cmd, cwd, shell, allow_net)
+        # the probe decides whether this box can mount a /proc for a private
+        # PID namespace; when it cannot, the command gets none and the note
+        # says so EVERY time, because the command that trips over it is the
+        # one where it matters (main 12-16)
+        _proc = not bool(st.get("no_proc"))
+        argv = _exec_prefix(ident) + bwrap_argv(cmd, cwd, shell, allow_net,
+                                                proc=_proc)
         note = "" if allow_net else " (no network)"
+        if not _proc:
+            note += (" (no /proc inside: this host will not mount one in a "
+                     "private PID namespace, so a command that reads /proc "
+                     "will not find it)")
         if ident.get("can_drop"):
             note += f" (runs as {ident['user']})"
         kw = {}

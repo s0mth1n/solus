@@ -104,7 +104,7 @@ def resolve_launcher(backend: str = "bwrap", custom: str = "",
 
 def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
                ro_roots=(), net: bool = False, shell: str = "/bin/sh",
-               extra_rw=()) -> list[str]:
+               extra_rw=(), proc: bool = True) -> list[str]:
     """The bwrap argv for one command (Solus's bind layout, source's shape)."""
     out = os.path.abspath(cwd)
     argv = [launcher, "--new-session", "--die-with-parent",
@@ -122,7 +122,13 @@ def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
     for p in ro_roots or ():
         if p:
             argv += ["--ro-bind-try", p, p]
-    argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    # NO /PROC WHERE THE HOST WILL NOT MOUNT ONE (main 12-16). A private PID
+    # namespace needs a fresh /proc, and on a container that refuses to mount
+    # one for an unprivileged user the whole argv fails. Leaving it out keeps
+    # the namespace and the binds and gives the command no /proc at all, which
+    # is strictly safer than the host's; the run's note says so, every time.
+    argv += ["--proc", "/proc"] if proc else []
+    argv += ["--dev", "/dev", "--tmpfs", "/tmp"]
     ws = os.path.abspath(workspace)
     if os.path.isdir(ws):
         # read-write at BOTH spellings: the path his file manager shows him
@@ -239,8 +245,11 @@ def _probe_canary_dir(ws: str, root: str) -> str:
     return root
 
 
+_NO_PROC = "Can't mount proc"
+
+
 def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
-          use_cache: bool = True, prefix=()) -> tuple[bool, str, str]:
+          use_cache: bool = True, prefix=()) -> tuple[bool, str, str, bool]:
     """(confined, reason, detail). Runs the real argv against a canary
     outside it.
 
@@ -254,7 +263,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
     key = (os.path.realpath(workspace or "."), launcher, tuple(prefix))
     if use_cache and key in _PROBE:
         return _PROBE[key]
-    result = (False, "probe_failed", "")
+    result = (False, "probe_failed", "", False)
     try:
         with tempfile.TemporaryDirectory(prefix="solus-sandbox-probe-") as d:
             root = os.path.realpath(d)
@@ -303,9 +312,30 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
             except OSError:
                 pass
             if rc == 0 and wrote_inside and canary_text == "unchanged":
-                result = (True, "", "")
+                result = (True, "", "", False)
+            elif _NO_PROC in said:
+                # THE ONE REFUSAL THAT MAY BE WORKED AROUND (main 12-16), and
+                # only this one: a host that will not mount /proc in a private
+                # PID namespace. Anything else stays a failure - a general
+                # "retry with fewer flags" would quietly turn a boundary into
+                # a suggestion.
+                argv3 = list(prefix) + build_argv(
+                    _probe_script(canary, secret), ws, ws, launcher=launcher,
+                    shell=shutil.which("bash", path=os.defpath) or "/bin/sh",
+                    proc=False)
+                rc3, said3, wrote3, canary3 = _probe_run(
+                    argv3, ws, canary, inside, timeout)
+                try:
+                    os.remove(inside)
+                except OSError:
+                    pass
+                if rc3 == 0 and wrote3 and canary3 == "unchanged":
+                    result = (True, "", "no_proc", True)
+                else:
+                    result = (False, "probe_no_proc_failed", said3 or said,
+                              False)
             elif canary_text != "unchanged":
-                result = (False, "probe_leaked", said)
+                result = (False, "probe_leaked", said, False)
             else:
                 # WHICH OF THE TWO IT WAS (main 12-16): the sandbox could not
                 # run at all, or it ran and the folder it has to write is not
@@ -325,19 +355,22 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                     argv2, scratch, canary, os.path.join(scratch, "inside"),
                     timeout)
                 if canary2 != "unchanged":
-                    result = (False, "probe_leaked", said2)
+                    result = (False, "probe_leaked", said2, False)
                 elif wrote2:
                     # the sandbox works and the folder is the problem: the
                     # workspace is not writable by the user the shell runs as
-                    result = (False, "probe_workspace_unwritable", said)
+                    result = (False, "probe_workspace_unwritable", said,
+                              False)
                 elif rc2 == 124 or "did not answer" in said2:
-                    result = (False, "probe_timeout", said2)
+                    result = (False, "probe_timeout", said2, False)
                 elif rc2 != 0 and not wrote2 and said2:
-                    result = (False, "probe_launcher_failed", said2)
+                    result = (False, "probe_launcher_failed", said2,
+                              False)
                 else:
-                    result = (False, "probe_no_write", said or said2)
+                    result = (False, "probe_no_write", said or said2,
+                              False)
     except (OSError, ValueError) as e:
-        result = (False, "probe_failed", f"{type(e).__name__}: {e}")
+        result = (False, "probe_failed", f"{type(e).__name__}: {e}", False)
     if use_cache:
         _PROBE[key] = result
     return result
@@ -349,18 +382,18 @@ def state(workspace: str, custom: str = "", writable_roots=(),
     backend = supported_backend()
     if backend is None:
         return {"state": "unsupported", "reason": "platform_unsupported",
-                "launcher": ""}
+                "no_proc": False, "launcher": ""}
     roots = (workspace, *(writable_roots or ()))
     try:
         launcher = resolve_launcher(backend, custom, writable_roots=roots)
     except SandboxError as e:
         return {"state": "unavailable", "reason": e.reason, "detail": "",
-                "launcher": ""}
-    ok, why, detail = probe(workspace, launcher, use_cache=use_cache,
-                            prefix=prefix)
+                "no_proc": False, "launcher": ""}
+    ok, why, detail, no_proc = probe(workspace, launcher, use_cache=use_cache,
+                                     prefix=prefix)
     return {"state": "passed" if ok else "unavailable",
             "reason": "" if ok else why, "detail": "" if ok else detail,
-            "launcher": launcher}
+            "no_proc": bool(no_proc), "launcher": launcher}
 
 
 def reset_cache() -> None:
