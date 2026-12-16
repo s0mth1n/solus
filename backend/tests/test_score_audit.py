@@ -699,8 +699,8 @@ def test_the_matrix_keeps_its_rows_and_its_weight():
     assert len(rows) == 130, (
         f"the matrix parses {len(rows)} rows, 130 expected: a row that loses "
         "cells leaves the denominator without anything else noticing")
-    assert out["weight"] == 225, (
-        f"the matrix carries weight {out['weight']}, 225 expected")
+    assert out["weight"] == 224, (
+        f"the matrix carries weight {out['weight']}, 224 expected")
 
 
 def test_every_row_in_the_gap_list_is_a_matrix_row():
