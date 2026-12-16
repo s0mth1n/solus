@@ -611,7 +611,11 @@ class WhatsApp:
         if buttons:
             return await self._send_buttons(text, buttons)
         from .telegram import outgoing_text
-        return await self._send_text(redact_literals(outgoing_text(text)))
+        # the same words Telegram gets, in this channel's own markup: **bold**
+        # becomes *bold*, a heading loses its hashes, a link keeps its label
+        from .msgshape import for_whatsapp
+        return await self._send_text(
+            for_whatsapp(redact_literals(outgoing_text(text))))
 
     async def _send_text(self, text: str) -> int | None:
         to = self._recipient()
@@ -619,8 +623,9 @@ class WhatsApp:
             return None
         if not any(c.isalnum() or c == "?" for c in text):
             return None               # emoji-only text is never a reply
+        from .msgshape import split as _shape_split
         last = None
-        for chunk in _chunks(text):
+        for chunk in _shape_split(text, TEXT_LIMIT):
             last = await self._retry("send", lambda c=chunk: self._post({
                 "messaging_product": "whatsapp",
                 "recipient_type": "individual",

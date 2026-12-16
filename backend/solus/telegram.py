@@ -1035,39 +1035,13 @@ def _plain(text: str) -> str:
 
 
 def _split(text: str, limit: int = 4000) -> list[str]:
-    """Split for Telegram's 4096 cap: at newlines, then at spaces, never
-    mid-word unless one word alone exceeds the limit (hard split). A code
-    fence is never left dangling across chunks: the chunk closes it and
-    the next chunk reopens it."""
-    if len(text) <= limit:
-        return [text]
-    lines = []
-    for raw in text.split("\n"):
-        while len(raw) > limit:
-            cut = raw.rfind(" ", 0, limit + 1)
-            if cut <= 0:
-                cut = limit          # no space at all: hard split
-            lines.append(raw[:cut])
-            raw = raw[cut:].lstrip(" ")
-        lines.append(raw)
-    chunks, cur, fence = [], "", ""
-    for line in lines:
-        stripped = line.strip()
-        reserve = 4 if fence else 0          # room for a closing fence
-        if cur and len(cur) + 1 + len(line) + reserve > limit:
-            if fence:
-                chunks.append(cur + "\n```")
-                cur = fence + "\n" + line
-            else:
-                chunks.append(cur)
-                cur = line
-        else:
-            cur = f"{cur}\n{line}" if cur else line
-        if stripped.startswith("```"):
-            fence = "" if fence else stripped     # real fence toggles
-    if cur:
-        chunks.append(cur + "\n```" if fence else cur)
-    return chunks or [text[:limit]]
+    """Split for Telegram's 4096 cap. The rules are shared with every other
+    channel (msgshape): between paragraphs, then lines, then list items,
+    then sentences, then words - never inside a URL, never between a list
+    marker and its item, and a code fence is closed and reopened across the
+    parts rather than left dangling."""
+    from .msgshape import split as _shape_split
+    return _shape_split(text, limit)
 
 
 def _esc(text: str) -> str:

@@ -145,6 +145,7 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | G7c | Verify step before DONE | done (already built: _verify_kind, verify_step) |
 | G8 | WhatsApp Cloud API channel (webhook + signature, allowlist, media in/out, no channel without credentials, 17 tests, docs/WHATSAPP.md) | done (solus/whatsapp) |
 | G9 | One conversation across Telegram and WhatsApp (one session id and memory, delivery to the door he is on, cross-door approvals, edit parity, Telegram unchanged when WhatsApp is off; test_one_conversation.py) | done (solus/one-conversation) |
+| G10 | Message shape on every door (one splitter: paragraphs, lines, list items, sentences, words, never a URL or a fence; WhatsApp gets its own markup, a plain fallback for the rest; test_message_shape.py) | done (solus/message-shape) |
 | K3b | Dated-fact dedupe, chat+tool dual write | done (ddf2d91) |
 | Q1 | Mail/calendar/drive via MCP + free connectors | queued |
 | Q2 | Voice-note ASR and photo vision input | queued |
