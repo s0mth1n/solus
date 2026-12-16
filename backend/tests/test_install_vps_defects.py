@@ -240,3 +240,38 @@ def test_an_install_that_stops_says_so_and_that_rerunning_continues(tmp_path):
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     first = manifest.read_text().splitlines()[0]
     assert first.startswith("# incomplete"), first
+
+
+def test_rerunning_on_a_stopped_box_starts_it(tmp_path):
+    """Re-running the installer is what an operator does when the agent is not
+    answering. If the code is already current and the service is down, saying
+    "nothing to do" and leaving it down is the wrong answer: it starts it."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    log = tmp_path / "systemctl.log"
+    # the first run installs; from then on is-active says the service is down
+    _shim(bin_dir, "systemctl", textwrap.dedent(f"""\
+        #!/bin/sh
+        case "$*" in
+          *is-active*) exit 3 ;;
+        esac
+        echo "$@" >> {log}
+        exit 0
+    """))
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=180)
+    assert first.returncode == 0, first.stdout + first.stderr
+    second = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                            text=True, timeout=180)
+    out = second.stdout + second.stderr
+    assert second.returncode == 0, out
+    assert "already current" in out, out
+    assert "the service is NOT running" in out, out
+    assert "restart solus" in log.read_text(), log.read_text()

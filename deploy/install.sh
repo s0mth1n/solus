@@ -487,9 +487,26 @@ if [ "$DRY" != "1" ]; then
     old_rev=$(git -C "$PREFIX" rev-parse HEAD)
     new_rev=$(git -C "$PREFIX" rev-parse "origin/$BRANCH")
     if [ "$old_rev" = "$new_rev" ]; then
-      # nothing to do, and saying so is better than a restart he did not need
+      # the code needs nothing, but "nothing to do" is only true if the box is
+      # actually running it. A stopped service stayed stopped here, and the
+      # installer said everything was fine: re-running it is what an operator
+      # does when the agent is not answering, so it has to leave it answering.
       was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
-      printf '  already current: %s, nothing to do\n' "$was"
+      printf '  already current: %s, the code needs nothing\n' "$was"
+      if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+        printf '  rehearsal: systemd is not called here\n'
+      elif systemctl is-active --quiet solus 2>/dev/null; then
+        printf '  and the service is running\n'
+      else
+        printf '  but the service is NOT running: starting it\n'
+        set -a; . "$ETC/solus.env"; set +a
+        if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
+            "$PREFIX/venv/bin/python" -m solus --check "$ETC/config.yaml" ); then
+          die "the service is not running and the preflight refused to start it (above)"
+        fi
+        systemctl restart solus || die "the service did not start; see: journalctl -u solus -n 40"
+        printf '  started; it was already on %s\n' "$was"
+      fi
       printf '\ninstall: already current, nothing changed\n'
       mark_complete
       exit 0

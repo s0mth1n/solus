@@ -169,9 +169,16 @@ PY
 chmod 644 /tmp/proof-probe.py
 P2=$(runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python /tmp/proof-probe.py" 2>&1)
 echo "$P2"
-grep -q "'state': 'passed'" <<<"$P2" \
-  && ok "the sandbox is in force for a shell command" \
-  || finding "no proven sandbox on this box: a shell command runs with limits only"
+# the app prints this itself at startup, and it is the line the operator reads
+SB=$(journalctl -u solus --no-pager -n 200 2>/dev/null | grep -m1 '\[sandbox\]')
+echo "the app's own line: ${SB:-none}"
+if grep -q 'shell=sandboxed' <<<"$SB"; then
+  ok "the app says the shell is sandboxed"
+elif [ -z "$SB" ]; then
+  finding "no [sandbox] line in the journal: the app did not say either way"
+else
+  finding "the app says the shell is NOT sandboxed: $SB"
+fi
 if grep -q "cmd='cat /etc/solus/solus.env' rc=0" <<<"$P2"; then
   bad "a shell command READ the env file"
 else ok "a shell command cannot read the env file"; fi
@@ -202,6 +209,10 @@ need "grep -q 424242 $DATADIR/telegram_pairing.json" "he is paired before the up
 need "test -f $DATADIR/solus.db" "the store exists"
 
 say "STEP 4: upgrade to the NEW revision ($NEW)"
+# whatever an earlier run left behind is not evidence about this upgrade: the
+# record must be written by the run below, or the rollback has nothing to use
+sudo rm -f "$DATADIR/.previous-version"
+need "test ! -f $DATADIR/.previous-version" "no upgrade record before the upgrade"
 cd "$SRC" && git checkout -q "$NEW_BR"
 env SOLUS_REPO="$SRC" SOLUS_BRANCH="$NEW_BR" \
     SOLUS_GIT_TOKEN="$GIT_TOKEN" \
@@ -216,6 +227,9 @@ else
   bad "the upgrade run failed (exit $rc_up); everything below it is a consequence"
   echo "--- the last 30 lines of the upgrade, so the reason travels with the output"
   tail -30 /root/proof-2-upgrade.log
+fi
+if grep -q "already current" /root/proof-2-upgrade.log; then
+  bad "the box was already on the new revision, so nothing was upgraded: the proof needs the old revision installed first (see STEP 1)"
 fi
 grep -q "updating the existing checkout" /root/proof-2-upgrade.log \
   && ok "it fetched rather than recloned" || bad "no 'updating the existing checkout'"
@@ -271,6 +285,9 @@ grep -q "shell: runs as" /root/proof-ctl-report.txt \
 need "test -f $ETC/git-token" "the token file /update fetches with is there"
 
 say "STEP 5: roll back"
+echo "--- the upgrade record, as the rollback will read it"
+sudo ls -la "$DATADIR" | head -15
+sudo cat "$DATADIR/.previous-version" 2>&1 | head -8
 bash "$PREFIX/deploy/install.sh" --rollback > /root/proof-3-rollback.log 2>&1
 rc_rb=$?
 echo "rollback exit: $rc_rb (0 expected)"
