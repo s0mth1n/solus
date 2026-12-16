@@ -56,6 +56,8 @@ _SECRET_IS = re.compile(
     r"\s+(?:is|was|=)\s*\S+")
 _GROUPED_NUM = re.compile(r"\b(?:\d[ -]?){12,19}\b")
 
+from .words import words
+
 
 def _words(e: BaseException) -> str:
     """The sentence, not the class name.
@@ -65,7 +67,7 @@ def _words(e: BaseException) -> str:
     The exception's own sentence says what went wrong; the class name says what
     kind of object raised, which belongs in the log, not in his ear.
     """
-    return str(e)[:200] or "it did not say why"
+    return words(e, 200)
 
 
 def _luhn(digits: str) -> bool:
@@ -2052,6 +2054,7 @@ def _forget(args, ctx, app):
     # history, the summaries and the memory files were never scrubbed and
     # the same words came straight back through history search.
     _files_err = ""
+    _files_words = ""
     try:
         from . import memfiles
         n += memfiles.forget(ctx.cfg.data_dir, q)
@@ -2061,7 +2064,9 @@ def _forget(args, ctx, app):
         # I hold nothing about X" while the memory files still held it. The
         # store's own copies are reported by name elsewhere; the files were the
         # one place a failure left no trace.
+        # the trace keeps the class; every reply below reads the sentence
         _files_err = f"{type(e).__name__}: {e}"[:200]
+        _files_words = _words(e)[:200]
         try:
             ctx.trace("forget_files_failed", err=_files_err)
         except Exception:
@@ -2089,8 +2094,8 @@ def _forget(args, ctx, app):
                 and not m.get("partial_mentions"):
             # nothing anywhere: say that, rather than "removed 0 items"
             _tail = (" The memory files could not be scrubbed ("
-                     + _files_err + "), so a copy may still be in them."
-                     if _files_err else "")
+                     + _files_words + "), so a copy may still be in them."
+                     if _files_words else "")
             return (f"nothing matched: I hold nothing about "
                     f"{', '.join(rep0.get('words') or []) or 'that'} in "
                     f"facts, notes, history or summaries." + _tail)
@@ -2108,9 +2113,9 @@ def _forget(args, ctx, app):
             left.append(f"{m['partial_mentions']} row(s) still mention part "
                         "of it (not the whole topic)")
         left.append("anything already exported or copied elsewhere stays")
-        if _files_err:
+        if _files_words:
             left.append("the memory files could not be scrubbed ("
-                        + _files_err + "), so a copy may still be in them")
+                        + _files_words + "), so a copy may still be in them")
         return txt + "; " + "; ".join(left)
     if n:
         return (f"forgotten: removed {n} fact(s) about "
@@ -2119,8 +2124,8 @@ def _forget(args, ctx, app):
                 "One word names no topic, so name it with two or more words "
                 "to scrub history too")
     _tail4 = (" The memory files could not be scrubbed ("
-              + _files_err + "), so a copy may still be in them."
-              if _files_err else "")
+              + _files_words + "), so a copy may still be in them."
+              if _files_words else "")
     return ("nothing matched (pinned facts are never removed here; use two "
             "or more words to scrub history)" + _tail4)
 
@@ -4257,7 +4262,9 @@ async def _web_search_uncached(args, ctx, app, key):
                 r = await c.get(tmpl.format(q=q))
         except _NET_ERRORS as e:
             _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
-            errors.append(f"{name}:{type(e).__name__}")
+            # the engine's own sentence: this list is joined into the line
+            # he reads when every search engine is down
+            errors.append(f"{name}:{_words(e)}")
             continue
         if r.status_code in (403, 429) or r.status_code >= 500:
             _ENGINE_DOWN[name] = time.time() + 60
@@ -8691,8 +8698,9 @@ async def _send_person(args, ctx, app):
         err = f"{type(e).__name__}: {e}"[:200]
         _ob.ledger_add(store, person, key, words, "failed", added=added,
                        error=err, address=address)
+        # the ledger above keeps the class; what he reads is the sentence
         return (f"error: could not send to {person['name']} on "
-                f"{channel_name}: {err}. Nothing was sent. Tell him, and say "
+                f"{channel_name}: {_words(e)}. Nothing was sent. Tell him, and say "
                 "retry if he wants it tried again.")
     row = _ob.ledger_add(store, person, key, words, "sent", added=added,
                          address=address, message_id=str(mid or ""))
