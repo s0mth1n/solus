@@ -139,8 +139,11 @@ async def read_page(url: str, *, timeout: float = 20.0,
     try:
         r = await asyncio.wait_for(_get(url, timeout), timeout=FETCH_DEADLINE)
     except (asyncio.TimeoutError, TimeoutError):
-        page.reason = (f"it did not answer within {int(FETCH_DEADLINE)}s "
-                       "(unreachable or too slow)")
+        # the same correction as the web_fetch tool's own deadline line:
+        # two causes on the far side, and ours left out (12-17)
+        page.reason = (f"it did not answer within {int(FETCH_DEADLINE)}s. "
+                       "That can be the site being slow or unreachable, or "
+                       "my own deadline running out first")
         return page
     except _NET_ERRORS as e:
         page.reason = "it could not be reached (" + words(e) + ")"
