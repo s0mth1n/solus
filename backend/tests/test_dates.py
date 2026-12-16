@@ -1,3 +1,4 @@
+import importlib.util
 from datetime import date
 
 import pytest
@@ -6,6 +7,16 @@ from solus import dates
 from tests.test_fixes import make_app
 
 WED = date(2026, 12, 9)
+
+# A MISSING PACKAGE IS NOT A FAILING TEST (12-16). The Hinglish half needs the
+# transliterator that solus/translit.py imports lazily, and on a box built
+# without requirements.txt it is simply absent - twelve failures that said
+# nothing about the code. The Latin half runs either way, which is why this is
+# a marker on the Hinglish tests rather than a skip at module scope.
+_needs_translit = pytest.mark.skipif(
+    importlib.util.find_spec("indic_transliteration") is None,
+    reason="needs indic-transliteration (requirements.txt): the Devanagari "
+           "half of the Hinglish path cannot run without it")
 
 
 @pytest.mark.parametrize("text,phrase,want", [
@@ -63,6 +74,7 @@ def test_a_promised_check_back_is_built_from_the_clock_it_is_given():
 # "Kal shaam ko paanch baje Suresh ko phone karna hai" is what the
 # hinglish-call fixture speaks, and the Devanagari ones are what an Indian
 # accent comes back as (the same sentence through the live service).
+@_needs_translit
 @pytest.mark.parametrize("text,phrase,want", [
     ("Kal shaam ko paanch baje Suresh ko phone karna hai",
      "kal", "Thursday 2026-12-10"),
@@ -88,11 +100,13 @@ def test_hinglish_day_words_resolve_in_both_scripts(text, phrase, want):
     ("kal dopahar", 14),          # a part of day with no clock
     ("कल सुबह", 9),
 ])
+@_needs_translit
 def test_hinglish_clock(text, hour):
     got = dates.clock(text)
     assert got and got[0] == hour, got
 
 
+@_needs_translit
 def test_a_bare_day_word_has_no_hour():
     """"kal" alone is a day, not a time: the caller asks rather than
     inventing an hour."""
@@ -100,6 +114,7 @@ def test_a_bare_day_word_has_no_hour():
     assert (d, hh, mm) == (date(2026, 12, 10), None, None)
 
 
+@_needs_translit
 def test_a_hinglish_when_schedules_in_his_zone():
     """The scheduling parser, on his sentence: the reminder lands at 5pm
     on the day "kal" means, in his zone, not the process one."""
@@ -119,6 +134,7 @@ def test_a_hinglish_when_schedules_in_his_zone():
     assert _parse_when("kal", tz, now=now) is None
 
 
+@_needs_translit
 def test_a_hinglish_promise_check_back_lands_where_he_said():
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -130,6 +146,7 @@ def test_a_hinglish_promise_check_back_lands_where_he_said():
     assert (got.month, got.day, got.hour) == (12, 10, 17), got
 
 
+@_needs_translit
 def test_the_front_prompt_carries_the_hinglish_date_and_clock(tmp_path):
     """Through the prompt builder the front door really uses: the model is
     handed "kal" already worked out, with the hour his sentence gave."""

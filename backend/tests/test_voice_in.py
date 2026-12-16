@@ -7,8 +7,11 @@ else - the download, the caps, the upload fields, the echo, the turn - is
 the live path.
 """
 import asyncio
+import importlib.util
 import json
 import os
+
+import pytest
 
 from solus import asr
 
@@ -190,6 +193,10 @@ def test_a_real_voice_note_in_answers_with_a_voice_note_out(tmp_path,
     srv.stop()
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("indic_transliteration") is None,
+    reason="needs indic-transliteration (requirements.txt): the Devanagari "
+           "transcript cannot reach the turn as Latin without it")
 def test_a_devanagari_transcript_reaches_the_turn_as_latin(tmp_path,
                                                            monkeypatch):
     """The one that would catch a wiring mistake: a real voice note, the
