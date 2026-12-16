@@ -53,7 +53,6 @@ def test_the_guard_catches_a_leaking_hint():
     decoration."""
     leaking = "Common words: paanch, baje, shaam, kal, bhej dena"
     assert set(leaks(leaking, truths()["hinglish-call"])) == {"paanch", "baje", "shaam", "kal", "bhej", "dena"}
-        ["baje", "bhej", "kal", "paanch", "shaam"]
     assert leaks(asr.hinglish_vocab_text(), truths()["hinglish-call"]) == []
 
 
