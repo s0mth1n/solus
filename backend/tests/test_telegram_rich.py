@@ -578,3 +578,30 @@ def test_an_edit_carries_the_same_rows():
     assert "Plan" in payload["text"] and "Free" in payload["text"]
     assert "|" not in payload["text"] and "<b>" not in payload["text"]
     run(tg.close())
+
+
+def test_a_narrow_table_with_a_link_keeps_the_address():
+    # the table is narrow only because the label replaced the URL: taking
+    # the pre form there would drop the address with nothing saying so
+    linked = ("| Plan | Link |\n| --- | --- |\n"
+              "| Free | [docs](https://example.com/x) |\n")
+    h = _md_to_html(linked)
+    assert "<pre>" not in h
+    assert '<a href="https://example.com/x">docs</a>' in h
+    bare = ("| Plan | Link |\n| --- | --- |\n"
+            "| Free | https://example.com/x |\n")
+    h2 = _md_to_html(bare)
+    assert "<pre>" not in h2
+    assert "https://example.com/x" in h2
+
+
+def test_a_narrow_table_with_a_link_arrives_with_the_address():
+    tg, calls = _tg_with_script(lambda m, kw: {"message_id": 11})
+    run(tg.send("| Plan | Link |\n| --- | --- |\n"
+                "| Free | [docs](https://example.com/x) |\n"))
+    (payload,) = [kw["json"] for m, kw in calls if m == "sendMessage"]
+    text = payload["text"]
+    assert "<pre>" not in text
+    assert "https://example.com/x" in text
+    assert tags_balanced(text)
+    run(tg.close())

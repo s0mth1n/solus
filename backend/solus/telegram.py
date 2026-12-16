@@ -1654,6 +1654,7 @@ def _outside_code(text: str, fn, code_fn=None) -> str:
 # is code.
 
 _CHECK_ITEM = _re.compile(r"^(\s*[-*+]\s+)\[([ xX])\]\s*(.*)$")
+_URLISH = _re.compile(r"https?://|www\.", _re.IGNORECASE)
 _TABLE_SEP = _re.compile(
     r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$")
 
@@ -1690,9 +1691,10 @@ PRE_TABLE_COLS = 36   # past this a pre block is clipped at phone width
 
 def _cell_text(cell: str) -> str:
     """One cell as it reads inside a pre block: markers gone, one line.
-    A link keeps its label only - there is no room for the URL in a block
-    this narrow, and a table carrying one is wide enough to take the
-    labelled form, which keeps the link."""
+    A pre block has no clickable text and no room for a URL, so a cell
+    carrying a link never reaches one - _pre_table refuses the table and
+    the labelled form keeps the address. This strips a label as a last
+    resort only, for a link shape _LINK_RE itself does not match."""
     t = str(cell or "")
     for pat, rep in _MD_PATTERNS:
         t = pat.sub(rep, t)
@@ -1705,6 +1707,13 @@ def _pre_table(rows: list) -> list:
     columns padded to their widest cell and the header ruled off. Empty
     when it would run past the screen edge: a clipped table loses its
     right-hand columns, which is worse than labelled lines."""
+    # a pre block cannot carry a link: its text is not clickable and the
+    # URL would make it wide anyway. Measured on the cell as written, not
+    # after the label replaced it, or a short label would keep the table
+    # narrow and the address would vanish with nothing saying it was there.
+    if any(_URLISH.search(str(c)) or _LINK_RE.search(str(c))
+           for r in rows for c in r):
+        return []
     grid = [[_cell_text(c) for c in r] for r in rows]
     ncol = max(len(r) for r in grid)
     grid = [(r + [""] * ncol)[:ncol] for r in grid]
