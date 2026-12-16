@@ -1,27 +1,41 @@
 """What a shell command may not do on a box with no wall in front of it.
 
-WHY THIS EXISTS (row 49). On a box where bubblewrap cannot prove itself and
-the daemon cannot drop to a shell user, a command runs as the daemon: same
-uid, same files, his keys included. The only signal today is a parenthetical
-on the result, which reads as a success. That is the box the row names - his
-VPS - and a note is not a wall.
+WHY THIS EXISTS. On a box where bubblewrap cannot prove itself and the daemon
+cannot drop to a shell user, a command runs as the daemon: same uid, same
+files, his keys included. The only signal today is a parenthetical on the
+result, which reads as a success. That is the box this covers, and a note is
+not a wall.
 
 This is the floor under that case, and it is deliberately NOT wired to
 anything yet: `unconfined_refuse` defaults False and nothing sets it, so the
 behaviour of every path is exactly what it was. Turning it on is a separate
 decision, taken once the box has been measured.
 
-THE PROTECTED SET IS THE DENY RULE'S OWN (row 49, condition 3). The paths come
-from solus/deny.py - the same function that refuses them for every other tool
-- plus the data dir and the config, so there is one definition of "something
-that matters" rather than a second table that drifts. The network counts too:
-a command that can reach out can carry anything it can read.
+THE PROTECTED SET IS THE DENY RULE'S OWN FUNCTION, CALLED (condition 3). It
+does not re-derive a list. deny.refuse_command() is the same check every other
+tool goes through, so "a place no tool may touch" has one definition in this
+tree and this predicate cannot drift from it. Measured on the deployed shape
+(EnvironmentFile=/etc/solus/solus.env, config /etc/solus/config.yaml, data
+/var/lib/solus, per deploy/solus.service and install.sh), that function refuses
+the env file, the git token file, the config, the data dir with its databases
+and private files, and ~/.ssh. An earlier version of this module rebuilt the
+set from deny.secret_files() and deny.extra_roots() and missed ~/.ssh
+entirely: the rebuilt set looked derived and was thin. Calling the rule is the
+only version of "one definition" that survives someone adding a place to it.
+
+WHAT IT DOES NOT COVER, said plainly: the deny rule names a handful of places.
+A key parked somewhere else - /etc/solana/key.json, /etc/shadow - is not
+refused by it, and this predicate inherits that. That is the rule's scope, not
+a gap this module may patch: the place to add one is paths.deny in the config,
+which extra_roots() already reads, or deny.py itself, which is a change to
+every tool and needs its own decision.
 
 DEFAULT DENY ON ANYTHING IT CANNOT PARSE (condition 1). A command whose
-structure cannot be read is refused rather than allowed with a note: every
-false safe closed in this tree came from a command that looked understood and
-was not, and an unreadable command on an unconfined box is the worst version
-of that.
+structure cannot be read is refused rather than allowed with a note. The
+shapes are the ones risk.cannot_see() names: quoting that does not close, a
+substitution whose end cannot be found, nesting past three levels. They are
+reachable in ordinary work (a heredoc with an unclosed substitution, a model
+getting its quoting wrong) and three of them were real bypasses once.
 
 IT IS A CONJUNCTION, NOT A PROPERTY. The box measured on 12-17 holds because
 three separate things hold at once: bubblewrap is present at /usr/bin/bwrap,
@@ -49,77 +63,51 @@ _ENV_DUMP = re.compile(
     r"|\$\{?[A-Z_][A-Z0-9_]*\}?")
 
 
-def _named(text: str, path: str) -> bool:
-    """Whether the command names this path, literally or as a glob of it."""
-    if not path:
-        return False
-    p = str(path).rstrip("/")
-    if not p:
-        return False
-    return p in text or (p + "/") in text
-
-
-def protected(cfg) -> list:
-    """The paths this predicate protects: the deny rule's own set."""
-    from . import deny
-    out = []
-    try:
-        out.extend(deny.secret_files(cfg) or [])
-        out.extend(deny.extra_roots(cfg) or [])
-    except Exception:                      # noqa: BLE001 - never block a refusal
-        pass
-    for attr in ("data_dir",):
-        v = getattr(cfg, attr, None)
-        if v:
-            out.append(str(v))
-    seen, uniq = set(), []
-    for p in out:
-        s = str(p or "").strip()
-        if s and s not in seen:
-            seen.add(s)
-            uniq.append(s)
-    return uniq
+def _line(why: str) -> str:
+    """The one sentence a refusal says: what, and that nothing ran."""
+    w = str(why or "").strip().rstrip(".")
+    return ("I didn't run that. Nothing on this box confines a shell command, "
+            f"so it would run as me with my keys: {w}. Nothing was run.")
 
 
 def refusal(cmd: str, cfg, confined: bool = False) -> str:
     """Why this command may not run unconfined, or "" when it may.
 
     Inert unless the flag is set: nothing sets it yet, so every existing path
-    behaves exactly as before.
+    behaves exactly as before. Every check here fails closed - an exception
+    inside a rule means the command cannot be cleared, not that it may run.
     """
     if confined or not getattr(cfg, "unconfined_refuse", False):
         return ""
     text = str(cmd or "")
     if not text.strip():
         return ""
-    from . import risk, shellrun
+    from . import deny, risk, shellrun
+
     # 1. DEFAULT DENY ON ANYTHING IT CANNOT PARSE
     try:
         why = risk.cannot_see(text)
     except Exception as e:                 # noqa: BLE001 - unreadable is refused
         why = str(e) or "the command could not be read"
     if why:
-        return ("I didn't run that. Nothing on this box confines a shell "
-                "command, so it would run as me with my keys, and this "
-                f"command cannot be read: {why}. Nothing was run.")
-    # 2. THE PROTECTED SET, from the deny rule's own list
-    low = text.lower()
-    for path in protected(cfg):
-        if _named(text, path) or _named(low, path.lower()):
-            return ("I didn't run that. Nothing on this box confines a shell "
-                    "command, so it would run as me with my keys, and this "
-                    "one names something that holds them. Nothing was run.")
+        return _line(f"this command cannot be read: {why}")
+
+    # 2. THE DENY RULE ITSELF, called rather than rebuilt
+    try:
+        denied = deny.refuse_command(text, cfg)
+    except Exception:                      # noqa: BLE001 - cannot tell, so refuse
+        denied = "the rule that says which places are off limits could not run"
+    if denied:
+        return _line(denied)
+
     # 3. THE NETWORK, and an environment dump
     try:
         wants_net = shellrun.wants_network(text)
-    except Exception:                      # noqa: BLE001
-        wants_net = False
+    except Exception:                      # noqa: BLE001 - cannot tell, so refuse
+        return _line("whether this reaches the network could not be read")
     if wants_net:
-        return ("I didn't run that. Nothing on this box confines a shell "
-                "command, so it could reach the network as me and carry "
-                "anything it can read. Nothing was run.")
+        return _line("this one could reach the network as me and carry "
+                     "anything it can read")
     if _ENV_DUMP.search(text) and ("|" in text or ">" in text):
-        return ("I didn't run that. Nothing on this box confines a shell "
-                "command, and this one passes my own environment somewhere. "
-                "Nothing was run.")
+        return _line("this one passes my own environment somewhere")
     return ""
