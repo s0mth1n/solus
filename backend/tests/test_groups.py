@@ -87,8 +87,17 @@ def test_a_stranger_is_refused_in_one_line_and_nothing_happens(tmp_path):
           sender=STRANGER, mentioned=True)
     assert _texts(app) == ["I only take instructions from my owner in this "
                            "group. Nothing was run, fetched or saved."]
+    # CORRECTED (main 12-16): this counted every row, and the row that
+    # appeared was OUR refusal line, written into CHAT_SESSION - his own chat
+    # log - by the send funnel. "Nothing happened" is about the stranger: no
+    # word of his is stored, and the refusal itself belongs to the group it was
+    # said in, not to him. Both are asserted here; the accounting half lives in
+    # tests/test_stranger_accounted.py.
     assert app.store.db.execute(
-        "SELECT COUNT(*) FROM messages").fetchone()[0] == before_rows
+        "SELECT COUNT(*) FROM messages WHERE role='user'").fetchone()[0] == 0
+    assert app.store.db.execute(
+        "SELECT COUNT(*) FROM messages WHERE session='chat'").fetchone()[0] \
+        == before_rows
     assert app.store.db.execute(
         "SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
     assert app.store.db.execute(

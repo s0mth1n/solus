@@ -22,7 +22,11 @@ def test_the_refusal_is_sent_and_nothing_is_recorded(tmp_path):
                            "group. Nothing was run, fetched or saved."]
     rows = app.store.db.execute(
         "SELECT session, role, content FROM messages").fetchall()
-    assert rows == [], rows
+    # the refusal is accounted for where it was said - the group - and never
+    # as his own words; see tests/test_stranger_accounted.py for the
+    # accounting half, which pulls against this one
+    assert [r[1] for r in rows] == ["assistant"], rows
+    assert all(r[0].startswith("group:") for r in rows), rows
     srv.stop()
 
 
