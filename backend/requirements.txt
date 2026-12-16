@@ -11,3 +11,4 @@ edge-tts>=6.1            # spoken replies (imported lazily in tts.py)
 # onnxruntime>=1.17
 # numpy>=1.24
 # sqlite-vec>=0.1     # loads vec0 into the store's connection (B3)
+cryptography>=42  # encrypts data/secrets.json at rest (secrets.py)

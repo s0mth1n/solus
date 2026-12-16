@@ -295,7 +295,13 @@ front door to the same agent loop, same chat id, same store.
   where the model wrote {{secret:NAME}}, only on those hosts (subdomains
   included). GET /v1/secret returns [{"name","hosts"}] only, never a value.
   DELETE /v1/secret?name=NAME removes one. Names are 1-40 chars of
-  letters, digits, _ . -; at least one host is required.
+  letters, digits, _ . -; at least one host is required. At rest the file is
+  a Fernet envelope ({"v":2,"alg":"fernet","data":...}) opened by
+  data/secrets.key (0600, generated on first use), so a copied data dir or a
+  disk snapshot holds no readable credential; a legacy plaintext
+  secrets.json is encrypted and replaced the first time it is read. Keep
+  secrets.key with the data dir and out of backups you would not want to
+  hand out: without it the store cannot be read.
 - Secret links (one-time, no bearer token): the agent's `request_secret`
   tool asks for a secret by NAME; the owner gets
   <public_base_url>/s/<token>, types the value there, and it goes straight

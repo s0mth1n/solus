@@ -61,10 +61,13 @@ def _every_file_text(data_dir, skip=("secrets.json",)) -> str:
 
 
 def _only_in_the_secret_store(data_dir) -> None:
-    """The one place the value is allowed to live: the 0600 secret file."""
+    """The secret file is the only place the value may live, and it is
+    encrypted at rest: no file in the data dir holds it in the clear."""
     path = os.path.join(str(data_dir), "secrets.json")
-    assert CANARY in _raw(path) or CANARY2 in _raw(path)
+    assert os.path.exists(path)
     assert os.stat(path).st_mode & 0o777 == 0o600
+    assert CANARY not in _raw(path)
+    assert CANARY not in _every_file_text(str(data_dir), skip=())
 
 
 # ---- the secret-entry link -------------------------------------------

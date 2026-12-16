@@ -70,3 +70,8 @@ to system roots and the bare root, and it cannot confine an arbitrary
 interpreter (`python3 -c "open(chr(47)+chr(101)).read()"` passes it). The
 boundary is bwrap. An instance without bwrap is a development instance, and the
 app refuses to start unsandboxed when this is set.
+
+Secrets at rest: data/secrets.json is encrypted with data/secrets.key
+(0600). Back the key up with the data dir or the stored secrets are
+unreadable after a restore; never copy the key into the repo, a chat or a
+snapshot you share. `solus doctor` flags either file if its mode loosens.

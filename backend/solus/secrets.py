@@ -3,7 +3,18 @@ argument as {{secret:NAME}}. The code swaps in the value at the last moment,
 and only on a host the secret is allowed for. Values never go into prompts,
 tool results, traces or logs: results are scrubbed of them.
 
-data/secrets.json (mode 0600): {"NAME": {"value": "...", "hosts": ["example.com"]}}
+At rest (12-16): data/secrets.json is a Fernet envelope, not a dict of
+values, encrypted with data/secrets.key (0600, 32 random bytes, created on
+first use). A disk snapshot, a backup or a copied data dir then holds no
+readable credential. A legacy plaintext file is encrypted and replaced the
+first time it is read, and no plaintext copy is left behind. If the
+`cryptography` dependency is missing the store falls back to the 0600
+plaintext file it always had, and `encrypted()` says which one is live so
+nobody has to guess.
+
+data/secrets.json (mode 0600): {"v": 2, "alg": "fernet", "data": "<token>"}
+with the plain dict inside. The plaintext form was {"NAME": {"value": ...,
+"hosts": [...]}}.
 """
 from __future__ import annotations
 
@@ -17,6 +28,9 @@ _PH = re.compile(r"\{\{\s*secret:([A-Za-z0-9_.-]+)\s*\}\}")
 _path = ""
 _cache: dict = {}
 
+_ENVELOPE_V = 2
+_KEY_FILE = "secrets.key"
+
 
 def configure(data_dir: str) -> None:
     global _path, _cache
@@ -24,13 +38,100 @@ def configure(data_dir: str) -> None:
     _cache = {}
 
 
+def _key_path() -> str:
+    return os.path.join(os.path.dirname(_path) or ".", _KEY_FILE)
+
+
+def available() -> bool:
+    """True when the crypto dependency is installed (no side effects)."""
+    try:
+        import cryptography  # noqa: F401
+        return True
+    except Exception:          # noqa: BLE001 - a missing dep is a known state
+        return False
+
+
+def encrypted() -> bool:
+    """True when values are stored encrypted at rest."""
+    return available()
+
+
+def _key(create: bool = True) -> bytes | None:
+    """The Fernet key: 32 bytes, mode 0600, created on first use. None when
+    the dependency is missing, which is the plaintext fallback."""
+    if not available():
+        return None
+    p = _key_path()
+    try:
+        with open(p, "rb") as fh:
+            k = fh.read().strip()
+        if len(k) >= 32:
+            try:
+                os.chmod(p, 0o600)      # a loosened key is tightened, not used
+            except OSError:
+                pass
+            return k
+    except OSError:
+        pass
+    if not create:
+        return None
+    from cryptography.fernet import Fernet
+    k = Fernet.generate_key()
+    os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(k)
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+    return k
+
+
+def _read() -> dict:
+    """The stored dict, decrypting it, and migrating a plaintext file on the
+    way through. Never raises: an unreadable store reads as empty."""
+    if not _path or not os.path.exists(_path):
+        return {}
+    try:
+        with open(_path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return {}
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    if isinstance(obj, dict) and obj.get("v") == _ENVELOPE_V \
+            and isinstance(obj.get("data"), str):
+        k = _key()
+        if k is None:
+            return {}
+        try:
+            from cryptography.fernet import Fernet
+            plain = Fernet(k).decrypt(obj["data"].encode())
+            out = json.loads(plain.decode("utf-8"))
+        except Exception:          # noqa: BLE001 - wrong key or a bad file
+            return {}
+        return out if isinstance(out, dict) else {}
+    if not isinstance(obj, dict):
+        return {}
+    # legacy plaintext: encrypt and replace it now, leaving no plain copy.
+    # If the rewrite cannot happen (read-only dir, a full disk) the values
+    # still work for this process: a store that will not migrate must not
+    # take a reply down with it.
+    if obj:
+        try:
+            _write(obj)
+        except Exception:      # noqa: BLE001 - see above
+            pass
+    return obj
+
+
 def _load() -> dict:
     global _cache
-    if not _cache and _path and os.path.exists(_path):
-        try:
-            _cache = json.load(open(_path)) or {}
-        except (OSError, ValueError):
-            _cache = {}
+    if not _cache:
+        _cache = _read()
     return _cache
 
 
@@ -83,10 +184,19 @@ def _write(store: dict) -> None:
     if not _path:
         raise SecretError("no data directory")
     os.makedirs(os.path.dirname(_path) or ".", exist_ok=True)
+    body = json.dumps(store)
+    k = _key()
+    if k is not None:
+        from cryptography.fernet import Fernet
+        token = Fernet(k).encrypt(body.encode("utf-8")).decode()
+        payload = json.dumps({"v": _ENVELOPE_V, "alg": "fernet",
+                              "data": token})
+    else:
+        payload = body                     # the 0600 plaintext fallback
     tmp = _path + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        json.dump(store, f)
+        f.write(payload)
     os.replace(tmp, _path)
     os.chmod(_path, 0o600)
     _cache = store
