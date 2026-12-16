@@ -4973,7 +4973,10 @@ class Solus:
         if cron:
             kind = f"cron {cron}"
         else:
-            kind = f"every {every // 60} min" if every else "once"
+            # a sub-minute interval is not "every 0 min"
+            kind = ("once" if not every else
+                    f"every {every // 60} min" if every >= 60 else
+                    f"every {int(every)}s")
         moved = ""
         if replaced:
             old_local = _tz_dt(replaced[0]["next_due"],
@@ -22807,6 +22810,10 @@ _SCHED_TASK = re.compile(
 
 
 def _ago(seconds: float) -> str:
+    # under a minute is not "0 min": the same rounding-to-zero that turned a
+    # one-second cap into "0-minute cap" (12-16)
+    if seconds < 60:
+        return f"{max(1, int(seconds))}s"
     m = int(seconds // 60)
     if m < 60:
         return f"{m} min"
