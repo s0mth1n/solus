@@ -12970,6 +12970,11 @@ class Solus:
             self._open_turns[key] = t0
             return
         t1 = time.time()
+        # IN THE LOG AS WELL AS ON THE APP SOCKET (main 12-16): _emit_app writes
+        # only to the app, so a turn that ended here left no turn_end in
+        # log.jsonl at all - and every test counted the app emit, so the suite
+        # was green while acceptance, which reads the log, saw nothing.
+        self.trace("turn_end", deferred=False, turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
@@ -13033,6 +13038,7 @@ class Solus:
             pass
         self._open_turns.pop(key, None)
         t1 = time.time()
+        self.trace("turn_end", deferred=True, turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
