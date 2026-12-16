@@ -27,6 +27,18 @@ class MockLLMServer:
         self.script = script if isinstance(script, dict) else list(script)
         self.requests = []
         self._lock = threading.Lock()
+        # A SPENT SCRIPT REPEATS ITS LAST STEP (12-17). It used to answer
+        # {"content": "?"}, which turned a fixture problem into plausible
+        # product behaviour: the light-turn backstop calls the model twice,
+        # the second call got "?", the reply was voided, and seven tests
+        # reported a last-resort line instead of the failure. A fixture that
+        # scripts one reply is a fixture relying on the model never being
+        # called twice, and the harness should absorb that rather than every
+        # test remembering it. len(requests) is the call count for a test
+        # that wants to assert how many calls happened; set REPEAT_LAST to
+        # False on an instance that deliberately checks exhaustion.
+        self.REPEAT_LAST = True
+        self._last_step = {}
 
         class H(BaseHTTPRequestHandler):
             def do_POST(inner_self):
@@ -60,9 +72,20 @@ class MockLLMServer:
                             # step onto the wrong turn.
                             step = q[0](body)
                         else:
-                            step = q.pop(0) if q else {"content": "?"}
+                            if q:
+                                step = q.pop(0)
+                            else:
+                                step = (self._last_step.get(lane)
+                                        or {"content": "?"})
+                            self._last_step[lane] = step
                     else:
-                        step = self.script.pop(0) if self.script else {"content": "?"}
+                        if self.script:
+                            step = self.script.pop(0)
+                        elif self._last_step.get("_flat") and self.REPEAT_LAST:
+                            step = self._last_step["_flat"]
+                        else:
+                            step = {"content": "?"}
+                        self._last_step["_flat"] = step
                 if step.get("delay"):
                     time.sleep(step["delay"])   # a genuinely slow model
                 status = step.get("status", 200)
