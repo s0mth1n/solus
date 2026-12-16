@@ -117,6 +117,25 @@ def _integrity_ok(path: str) -> bool:
         return False
 
 
+def _gap_lines(store, limit: int = 10) -> list:
+    """What never arrived, for /status.
+
+    A stale row is the only durable record that he was owed an answer and
+    never got it: it carries the message's own first line, and it stays in
+    /status until he acknowledges it with /ack (12-16)."""
+    try:
+        rows = store.delivery_rows("stale", limit=limit)
+    except Exception:              # noqa: BLE001 - status never fails
+        return []
+    if not rows:
+        return []
+    out = [f"not delivered: {len(rows)}"]
+    for r in rows[:5]:
+        first = str(r.get("summary") or "(a file)").split("\n")[0]
+        out.append(f"  {first[:50]}")
+    return out
+
+
 def _clip(text: str, n: int) -> str:
     """Shorten at a word edge with an ellipsis, never mid-word."""
     text = " ".join(str(text or "").split())
@@ -1689,6 +1708,7 @@ class Solus:
         ("/pause", "/pause", "Pause new automatic work", True),
         ("/resume", "/resume", "Resume automatic work", False),
         ("/status", "/status", "Agent status", True),
+        ("/ack", "/ack", "Clear the not-delivered list", True),
         ("/archives", "/archives [page|restore <id>]",
          "View or restore an archived conversation", True),
         ("/tasks", "/tasks [all]", "Running tasks, or recent ones", True),
@@ -13969,6 +13989,14 @@ class Solus:
                 lines.append(f"Next page: /archives {page + 1}.")
             await self._say("\n".join(lines))
             return True
+        if cmd == "/ack":
+            rows = self.store.delivery_rows("stale", limit=200)
+            for r in rows:
+                self.store.delivery_ack(r["id"])
+            await self._say(
+                f"Cleared {len(rows)} answer(s) that never arrived."
+                if rows else "Nothing outstanding: everything got through.")
+            return True
         if cmd == "/status":
             # Y: pure local health, no model call
             up = int(time.time() - self._boot_ts)
@@ -13998,12 +14026,13 @@ class Solus:
                 lines.append(f"db {mb:.1f} MB")
             except OSError:
                 pass
+            lines += _gap_lines(self.store)
             await self._say("\n".join(lines))
             return True
         if cmd == "/help":
             await self._say("/new /stop /pause /resume /status /archives [page] /tasks /wyd /model /schedules "
                                "/watches /rules /memory /goal /compress "
-                               "/audit /style "
+                               "/audit /ack /style "
                                "/approve <id> [always] /deny <id>")
             return True
         return False
