@@ -573,12 +573,14 @@ class Telegram:
                         pass
             text = m.get("text") or ""
             mentioned = False
-            replied_to_bot = False
+            # THE MESSAGE HE REPLIED TO (main 12-16): its id and whether it is
+            # ours. A reply to one of its own lines is how he asks why it said
+            # that, and without the id there is nothing to look up.
+            _rtm = m.get("reply_to_message") or {}
+            replied_to_bot = bool((_rtm.get("from") or {}).get("is_bot"))
             # groups: answer only when mentioned or replied to
             if chat_type in ("group", "supergroup"):
                 mention = f"@{self.bot_username}" if self.bot_username else ""
-                replied_to_bot = bool(((m.get("reply_to_message") or {})
-                                       .get("from") or {}).get("is_bot"))
                 if not mentioned and not replied_to_bot and m.get("voice") \
                         and getattr(self, "_store", None) is not None:
                     # A VOICE NOTE HAS NO TEXT TO CARRY A MENTION. In a group
@@ -614,7 +616,9 @@ class Telegram:
                     "from_name": (frm.get("first_name")
                                   or frm.get("username") or ""),
                     "mentioned": mentioned,
-                    "reply_to_bot": replied_to_bot}
+                    "reply_to_bot": replied_to_bot,
+                    "reply_to_mid": _rtm.get("message_id"),
+                    "reply_to_from_bot": replied_to_bot}
             if m.get("message_thread_id"):
                 item["thread_id"] = m["message_thread_id"]
             if chat_type in ("group", "supergroup"):

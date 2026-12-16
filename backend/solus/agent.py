@@ -2322,6 +2322,7 @@ class Solus:
          "List, add, check off or start a todo", True),
         ("/project", "/project [new <name>|<name>|<name> add <text>]",
          "Projects, and the todos filed under them", True),
+        ("/why", "/why", "Why the last message went out, from the record", True),
         ("/docs", "/docs [words]", "Files he sent, and what they say", False),
         ("/backups", "/backups", "The copies you can go back to", False),
         ("/restore", "/restore <name>", "Put one of those copies back", False),
@@ -12550,6 +12551,24 @@ class Solus:
                              from_name=item.get("from_name") or "")
             t = _grp.strip_address(t)
             item["text"] = t
+        # WHY IT SAID THAT (main 12-16): a reply to one of its own lines, with
+        # a why-question, is answered from the record behind that line - the
+        # turn, the log window and the delivery ledger - instead of by the
+        # model reading the transcript back. Local, so it works with every
+        # provider down, and it cannot invent a reason: solus/why.py says
+        # plainly when the record has none.
+        if t and not item.get("callback_id") and item.get("reply_to_mid") \
+                and item.get("reply_to_from_bot"):
+            try:
+                from . import why as _why_mod
+                if _why_mod.looks_like_why(t):
+                    line = _why_mod.explain(self.store, self.cfg.data_dir,
+                                            mid=item.get("reply_to_mid"))
+                    self.trace("why_asked", mid=item.get("reply_to_mid"))
+                    await self._say(line, reply_to=item.get("message_id"))
+                    return
+            except Exception as e:      # noqa: BLE001 - never block the turn
+                self.trace("why_failed", err=type(e).__name__)
         # first run: the box is not set up yet, so every message is an
         # answer to the next setup question (solus/firstrun.py)
         if t and not item.get("callback_id"):
@@ -15623,6 +15642,13 @@ class Solus:
             await self._say(
                 "Stopped: " + "; ".join(names) + "." if n and names
                 else f"Stopped {n} task(s)." if n else "Nothing is running.")
+            return True
+        if cmd == "/why":
+            # the newest line, for when he did not reply to it. A reply to a
+            # message he did reply to is answered before this, in handle().
+            from . import why as _why_mod
+            await self._say(_why_mod.explain(self.store, self.cfg.data_dir,
+                                             last=True))
             return True
         if cmd == "/board":
             # a view over the task rows and nothing else: no writes, no new
@@ -20932,7 +20958,7 @@ class Solus:
                 self.trace("turn_sending_mark_failed", err=str(e)[:120])
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
         if _went and _record:
-            self._record_said(text, card=bool(kw.get("buttons")))
+            self._record_said(text, card=bool(kw.get("buttons")), mid=_went)
         try:
             if _row:
                 self.store.turn_close(
@@ -20943,7 +20969,7 @@ class Solus:
             self.trace("turn_close_failed", err=str(e)[:120])
         return _went
 
-    def _record_said(self, text, card: bool = False) -> None:
+    def _record_said(self, text, card: bool = False, mid=None) -> None:
         """EVERY USER-FACING SEND LEAVES A ROW (main 12-16).
 
         On his box a 110-character line went out at 11:43:46 and no table
@@ -20962,6 +20988,14 @@ class Solus:
                 # he can ask me to change: marked, so the picker that offers
                 # text to edit does not offer the card's own words back
                 self._mark_inline_id(int(rid), "card")
+            # WHAT LEFT AND WHAT IT CAME FROM (main 12-16): the transport id a
+            # reply points at, the row of the words, and the turn behind them,
+            # so "why did you say that" can be answered from the record.
+            try:
+                self.store.said_add(mid, rid,
+                                    getattr(self, "_turn_row", None), text)
+            except Exception as e:      # noqa: BLE001 - never lose a send
+                self.trace("said_row_failed", err=type(e).__name__)
         except Exception as e:      # noqa: BLE001 - never lose a send to this
             self.trace("send_row_failed", err=type(e).__name__)
 

@@ -233,6 +233,21 @@ CREATE TABLE IF NOT EXISTS held_messages (
   kind TEXT NOT NULL DEFAULT ''
 );
 
+-- WHAT LEFT, AND WHAT IT CAME FROM (main 12-16): every user-facing send keeps
+-- the transport's own message id, the row of the words and the turn that
+-- produced it, so a reply to that message can be answered from the record
+-- instead of read back out of the transcript. Without this row "why did you
+-- say that" has nothing to point at.
+CREATE TABLE IF NOT EXISTS said (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mid TEXT,                     -- the transport's message id, when it has one
+  row_id INTEGER,               -- messages.id of the line itself
+  turn_id INTEGER,              -- turns.id that produced it
+  text TEXT NOT NULL,
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_said_mid ON said(mid);
+
 CREATE TABLE IF NOT EXISTS delivery (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,                -- when it was first queued
@@ -5822,6 +5837,55 @@ class Store:
             (msg_id, chat, self.redact_text(text or ""), time.time(), since))
         self.db.commit()
         return cur.lastrowid
+
+    # ---- what left, and what it came from ----
+
+    def said_add(self, mid, row_id, turn_id, text: str,
+                 now: float | None = None) -> int:
+        """One row per line that went to him. mid is the transport's id, which
+        is what a reply points at; it can be missing (a proactive line, a
+        transport that returned nothing) and the row is still worth keeping,
+        because /why reads the newest one."""
+        cur = self.db.execute(
+            "INSERT INTO said(mid, row_id, turn_id, text, ts)"
+            " VALUES (?,?,?,?,?)",
+            (None if mid in (None, "") else str(mid),
+             int(row_id) if row_id else None,
+             int(turn_id) if turn_id else None,
+             str(text or "")[:2000],
+             time.time() if now is None else float(now)))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def said_by_mid(self, mid):
+        if mid in (None, ""):
+            return None
+        return self.db.execute(
+            "SELECT id, mid, row_id, turn_id, text, ts FROM said"
+            " WHERE mid=? ORDER BY id DESC LIMIT 1", (str(mid),)).fetchone()
+
+    def said_last(self):
+        return self.db.execute(
+            "SELECT id, mid, row_id, turn_id, text, ts FROM said"
+            " ORDER BY id DESC LIMIT 1").fetchone()
+
+    def turn_get(self, tid):
+        if not tid:
+            return None
+        return self.db.execute(
+            "SELECT id, msg_id, chat, text, ts, stage FROM turns WHERE id=?",
+            (int(tid),)).fetchone()
+
+    def outbound_by_mid(self, mid):
+        """The delivery ledger row for a transport message id: the send to
+        another person, which is the one case where "why did you say that"
+        has a recipient to name."""
+        if mid in (None, ""):
+            return None
+        return self.db.execute(
+            "SELECT id, person_id, name, channel, address, words, added,"
+            " status, error, ts FROM outbound WHERE message_id=? ORDER BY id"
+            " DESC LIMIT 1", (str(mid),)).fetchone()
 
     def turn_close(self, tid: int, stage: str = "answered") -> None:
         """Move an open turn along: running -> sending -> answered, or
