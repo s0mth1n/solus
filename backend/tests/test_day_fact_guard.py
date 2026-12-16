@@ -19,12 +19,15 @@ BAD = [
     "can you email the landlord on friday",
     "no, my flight is to Delhi on friday",
     "my flight is to Delhi on friday",
+    # answered by the flight-search route, which asks for a city and
+    # stores nothing: kept here as a no-store case
     "the flight to delhi is on friday",
 ]
 GOOD = [
     ("the plumber is coming on friday", "plumber"),
     ("the dentist appointment is on monday", "dentist"),
     ("the shoot is on tuesday", "shoot"),
+    ("the meeting with the landlord is on friday", "landlord"),
 ]
 
 
