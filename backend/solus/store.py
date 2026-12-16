@@ -5448,26 +5448,23 @@ class Store:
         return cur.lastrowid
 
     def turn_close(self, tid: int, stage: str = "answered") -> None:
+        """Move an open turn along: running -> sending -> answered, or
+        running -> interrupted at boot. A row may go back from sending to
+        running when the send refused, which is why the guard allows both."""
         if not tid:
             return
         self.db.execute(
-            "UPDATE turns SET stage=? WHERE id=? AND stage='running'",
-            (stage, tid))
+            "UPDATE turns SET stage=? WHERE id=?"
+            " AND stage IN ('running','sending')", (stage, tid))
         self.db.commit()
 
     def turns_open(self) -> list:
+        """Turns that are not finished: still running, or caught mid-send by
+        a restart. The stage comes back because the two are not the same
+        thing to the sweep."""
         return self.db.execute(
-            "SELECT id, msg_id, chat, text, ts, since_msg FROM turns"
-            " WHERE stage='running' ORDER BY id").fetchall()
-
-    def turn_answered(self, row) -> bool:
-        """Did a reply go out for this turn? Every reply path records an
-        assistant message, so the messages table answers it without a second
-        bookkeeping path that could drift from the one that sends."""
-        n = self.db.execute(
-            "SELECT count(*) c FROM messages WHERE role='assistant'"
-            " AND id>?", (row["since_msg"] or 0,)).fetchone()["c"]
-        return bool(n)
+            "SELECT id, msg_id, chat, text, ts, since_msg, stage FROM turns"
+            " WHERE stage IN ('running','sending') ORDER BY id").fetchall()
 
     def turn_seen_answered(self, chat: str, msg_id) -> bool:
         """A message already answered is never answered twice: a restart (or

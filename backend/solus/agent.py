@@ -3802,9 +3802,11 @@ class Solus:
         cut = []
         try:
             for row in self.store.turns_open():
-                if self.store.turn_answered(row):
+                if row["stage"] == "sending":
+                    # caught mid-send: the reply may well have arrived, so it
+                    # is closed quietly rather than reported as unfinished
                     self.store.turn_close(row["id"], "answered")
-                    self.trace("turn_closed_answered", id=row["id"])
+                    self.trace("turn_closed_sending", id=row["id"])
                     continue
                 cut.append((row["text"] or "").strip())
                 self.store.turn_close(row["id"], "interrupted")
@@ -20168,15 +20170,29 @@ class Solus:
             if _g:
                 # the group this turn came from, never his DM
                 kw["chat_id"] = _g.get("chat_id")
+        # A SEND IS A WINDOW, NOT AN INSTANT (main 12-16). The row is marked
+        # 'sending' before the transport is called and put back to 'running'
+        # if it refuses, so the two failures stay distinct: a reply that did
+        # not go out leaves an open turn the boot sweep reports, and a process
+        # that dies mid-send leaves a row the sweep closes quietly rather than
+        # telling him a turn did not finish when its reply may well have
+        # arrived. Inferring it from the messages table could not tell a
+        # reply from an acknowledgement written in the same turn.
+        _row = getattr(self, "_turn_row", None)
+        if _row:
+            try:
+                self.store.turn_close(_row, "sending")
+            except Exception as e:      # noqa: BLE001 - never lose the reply
+                self.trace("turn_sending_mark_failed", err=str(e)[:120])
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
         if _went and _record:
             self._record_said(text, card=bool(kw.get("buttons")))
         try:
-            if _went and getattr(self, "_turn_row", None):
-                # the ask is answered: the ledger row closes here, so a
-                # restart can tell a finished turn from a half-done one
-                self.store.turn_close(self._turn_row, "answered")
-                self._turn_row = None
+            if _row:
+                self.store.turn_close(
+                    _row, "answered" if _went else "running")
+                if _went:
+                    self._turn_row = None
         except Exception as e:          # noqa: BLE001 - never lose the reply
             self.trace("turn_close_failed", err=str(e)[:120])
         return _went

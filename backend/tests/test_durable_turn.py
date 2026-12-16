@@ -130,3 +130,56 @@ def test_a_worker_that_died_with_the_box_is_reported_not_orphaned(tmp_path):
     srv2.stop()
     sent = " ".join(_texts(app2))
     assert "goa trip" in sent.lower(), sent
+
+def test_a_reply_that_never_went_out_leaves_the_turn_open(tmp_path):
+    """The close has to read the SEND, not the attempt.
+
+    The gate mutated `if _went and ...` to `if ...` and all four tests still
+    passed, which meant a reply the transport refused closed the turn as
+    answered: the boot sweep only looks at rows still running, so the ask was
+    lost in exactly the way this branch exists to prevent. Here the send
+    returns False, the row must stay running, and the next boot must report it
+    (main 12-16)."""
+    app, srv = _app(tmp_path, {"front": [{"content": "Booked."}] * 6,
+                               "memory": [{"content": "NOTHING"}] * 6,
+                               "quick": [{"content": "ok"}] * 4})
+
+    async def refused(*a, **k):
+        return False            # the transport took it and delivered nothing
+
+    app.tg.send = refused
+    # a plain ask, answered by the front itself: the delegate lane has its own
+    # delivery path, and this test is about the front turn's close
+    _send(app, "hello there", mid=12, chat_id=555)
+    srv.stop()
+    assert [r["stage"] for r in _turns(app)] == ["running"], _turns(app)
+    app2, srv2 = _app(tmp_path)
+    run(app2._boot_recovery())
+    srv2.stop()
+    sent = " ".join(_texts(app2))
+    assert "did not finish" in sent, sent
+    assert "retry" in sent, sent
+    assert [r["stage"] for r in _turns(app2)] == ["interrupted"], _turns(app2)
+
+
+def test_a_row_caught_mid_send_is_closed_quietly(tmp_path):
+    """The other window: the process dies between the send and the close, so
+    the row is left in 'sending'.
+
+    This was first written against turn_answered, which counted any assistant
+    message after the row opened. That could not tell a reply from an
+    acknowledgement written in the same turn - a turn whose send was refused
+    still had an assistant row and read as answered, which would have lost the
+    ask this branch exists to keep. The stage the funnel writes is the fact
+    instead: 'sending' means the transport was called, so the reply may have
+    arrived and the sweep closes it quietly; 'running' means nothing was sent
+    and the sweep reports it (main 12-16)."""
+    app, srv = _app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.turn_begin("tg:555", "book the blue door for two", 13)
+    app.store.turn_close(tid, "sending")     # died with the send in flight
+    srv.stop()
+    app2, srv2 = _app(tmp_path)
+    run(app2._boot_recovery())
+    srv2.stop()
+    assert not _texts(app2), _texts(app2)
+    assert [r["stage"] for r in _turns(app2)] == ["answered"], _turns(app2)
