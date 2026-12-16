@@ -775,7 +775,17 @@ def test_branch_only_body_gets_one_clear_error(tmp_path):
 
 # ---------- round 5: idempotent updates, no false "already running" ----------
 
-def test_offset_persisted_after_advancing(tmp_path):
+def test_offset_is_committed_only_after_the_batch_is_handled(tmp_path):
+    """THE OFFSET MOVES WHEN THE BATCH IS HANDLED, NOT WHEN IT IS READ.
+
+    Reading a batch used to save the offset inside poll(), so a crash while
+    handling a message left the offset already past it and the provider never
+    sent it again: the ask was lost rather than redelivered. It is committed
+    by the agent after routing the batch, and rolled back on a death, so a
+    crash re-reads the batch and the claim drops what was already answered
+    (main 12-16). This test pinned the older rule - it asserted the store was
+    written by poll() itself - which is why it went red when the commit moved.
+    """
     from solus.telegram import Telegram
     st = Store(str(tmp_path))
     tg = Telegram("tok", [42], st)
@@ -788,8 +798,17 @@ def test_offset_persisted_after_advancing(tmp_path):
     tg._post = post
     got = run(tg.poll())
     assert len(got) == 2
+    # reading is not handling: nothing has been committed yet, so a crash
+    # here re-reads both messages instead of losing them
+    assert (st.kv_get("tg_offset") or "0") == "0"
+    assert tg._offset == 12             # in memory only, for the next poll
+    tg.commit_offset()
     assert st.kv_get("tg_offset") == "12"
     assert Telegram("tok", [42], st)._offset == 12      # restart resumes after
+    # and a death forgets an advance the handler never got through
+    tg._offset = 99
+    tg.rollback_offset()
+    assert tg._offset == 12
 
 
 def test_claim_message_survives_restart(tmp_path):
