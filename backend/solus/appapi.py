@@ -1387,6 +1387,9 @@ class AppAPI:
         if path == "/v1/commands":
             if method != "GET":
                 raise _Bad(405, "method not allowed")
+            # the whole catalog, including the entries the app blocks: the
+            # mobile_safe flags are enforced when a command is sent from the
+            # app (agent._command), not by leaving anything out of the list
             return await self._control(writer, "commands")
         if path == "/v1/models":
             if method == "GET":
