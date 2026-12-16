@@ -10,6 +10,8 @@ local.py).
   system, a writable out dir and a private /tmp, and no network unless the
   command is a known network verb. Detected once, never required.
 """
+
+from .words import words
 import json
 import os
 import re
@@ -1145,7 +1147,7 @@ def require_sandbox_state() -> dict:
     except Exception as e:                # noqa: BLE001
         return {"state": "cannot_tell",
                 "reason": (f"the config at {path} could not be read "
-                           f"({type(e).__name__}), so this box cannot tell "
+                           "(" + words(e) + "), so this box cannot tell "
                            "whether shell commands must be confined")}
     req = bool(limits.get("shell_sandbox_required", False))
     return {"state": "required" if req else "not_required", "reason": ""}

@@ -7,6 +7,8 @@ run on the event loop thread).
 
 from __future__ import annotations
 
+from .words import words
+
 
 import json
 import os
@@ -1696,7 +1698,7 @@ class Store:
                 probe.close()
         except sqlite3.Error as e:
             return {"ok": False, "from": point["name"], "safety": "",
-                    "error": f"it will not open ({type(e).__name__})"}
+                    "error": "it will not open (" + words(e) + ")"}
         if not ok:
             return {"ok": False, "from": point["name"], "safety": "",
                     "error": "its own integrity check fails"}

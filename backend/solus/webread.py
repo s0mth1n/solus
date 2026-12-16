@@ -27,6 +27,8 @@ plain "could not":
 """
 from __future__ import annotations
 
+from .words import words
+
 import asyncio
 import re
 import time
@@ -141,10 +143,10 @@ async def read_page(url: str, *, timeout: float = 20.0,
                        "(unreachable or too slow)")
         return page
     except _NET_ERRORS as e:
-        page.reason = f"it could not be reached ({type(e).__name__})"
+        page.reason = "it could not be reached (" + words(e) + ")"
         return page
     except Exception as e:                                  # noqa: BLE001
-        page.reason = f"it could not be reached ({type(e).__name__})"
+        page.reason = "it could not be reached (" + words(e) + ")"
         return page
     page.elapsed_ms = int((time.monotonic() - started) * 1000)
     page.status = int(getattr(r, "status_code", 0) or 0)
