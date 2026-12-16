@@ -1459,8 +1459,12 @@ class LLM:
                 "url": _v.RED_SQUARE_URL}},
         ]}]
         try:
+            # 512, not 64: measured on nim-vision 12-16 - a thinking model
+            # spends a 64-token cap on reasoning and answers nothing
+            # (_EmptyCompletion), which would leave every photo turn without
+            # a verdict and pay for the probe again every minute
             out = await asyncio.wait_for(
-                self._call(p, msgs, None, 64, light=True), timeout=timeout)
+                self._call(p, msgs, None, 512, light=True), timeout=timeout)
         except _RequestError as e:
             status = getattr(e, "status", None)
             if status in (400, 413, 415, 422):

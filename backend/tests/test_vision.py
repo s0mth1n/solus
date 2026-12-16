@@ -254,6 +254,19 @@ def test_a_probe_that_fails_on_the_network_is_not_a_verdict(tmp_path):
     srv.stop()
 
 
+def test_a_probe_that_spends_its_cap_on_thinking_is_not_a_verdict(tmp_path):
+    """Measured on nim-vision 12-16: a 64-token cap went on reasoning and the
+    reply came back empty. That says nothing about eyes, so the entry stays
+    in the chain and the photo is still answered."""
+    app, srv = _wired(tmp_path, [{"content": ""},
+                                 {"content": "It says GATE 4."}])
+    _claims(app)
+    _ask_photo(app, _png(tmp_path))
+    assert app.llm._eyes == {}, app.llm._eyes
+    assert _texts(app)[-1] == "It says GATE 4."
+    srv.stop()
+
+
 def test_a_refused_image_request_is_a_verdict(tmp_path):
     """400/415/422 on the image itself is a property of the path, so it is
     remembered: the next photo does not spend another call finding out."""
