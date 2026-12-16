@@ -669,6 +669,41 @@ WORKER_TOOLS = [
         "(pdf, docx, xlsx, pptx, csv, txt...); a /sdcard path works when "
         "all-files access is on.",
         {"path": {"type": "string"}}, ["path"]),
+    _fn("read_receipt",
+        "Read a photo or scan of a receipt, invoice or bill: the vendor, the "
+        "date, the total, the currency and the lines that make up the total, "
+        "each copied as printed. It checks whether the lines add up to the "
+        "printed total, marks any figure it could not read with confidence, "
+        "and says what it could not read (a smudge, a crop, a fold, a "
+        "language it does not know). It never guesses a figure.",
+        {"path": {"type": "string"}}, ["path"]),
+    _fn("expense_sheet",
+        "Turn one or more receipt, invoice or bill photos into an expense "
+        "sheet (CSV) he can open: date, vendor, amount, currency and "
+        "category per row, in date order, with a total. A row that could not "
+        "be read stays in the sheet marked, and a row whose total did not "
+        "add up carries that mark, so nothing is silently treated as "
+        "confirmed. It writes the file and says where it is; nothing is "
+        "filed, submitted or sent.",
+        {"paths": {"type": "array", "items": {"type": "string"}},
+         "name": {"type": "string"}}, ["paths"]),
+    _fn("receipt_currency",
+        "Answer the currency question for a vendor, or correct an answer: "
+        "give the vendor and the currency (INR, EUR, ...). It is remembered "
+        "for that vendor, applied to the rows it belongs to in the sheet, "
+        "and marked as your answer rather than as printed on the receipt. A "
+        "currency that is only implied is never applied until you say so.",
+        {"vendor": {"type": "string"}, "currency": {"type": "string"},
+         "name": {"type": "string"}, "sheet": {"type": "string"}},
+        ["vendor", "currency"]),
+    _fn("expense_total",
+        "What he spent, from an expense sheet: give the period (a month like "
+        "'December' or '2026-12') and/or a category, and it returns the total "
+        "with the count of receipts behind it, the sum it did, and every row "
+        "it could not include (marked check, unread figure, or no currency "
+        "printed). Each currency is its own total - never added together.",
+        {"month": {"type": "string"}, "category": {"type": "string"},
+         "name": {"type": "string"}, "sheet": {"type": "string"}}, []),
     _fn("write_file", "Write a text file in the data directory.",
         {"path": {"type": "string"}, "content": {"type": "string"}},
         ["path", "content"]),
@@ -1045,7 +1080,10 @@ def google_tools() -> list:
 # except a small always-allowed set.
 TOOLSETS = {
     "web": {"web_search", "web_fetch", "web_research"},
-    "files": {"read_file", "read_document", "write_file", "list_files",
+    "files": {"read_file", "read_document", "read_receipt",
+              "expense_sheet", "expense_total", "receipt_currency",
+              "write_file",
+              "list_files",
               "pdf", "file_done", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command", "verify"},
@@ -3112,6 +3150,225 @@ def _read_document(args, ctx, app):
     if not str(out).startswith("error"):
         _note(ctx, "note_read", p)
     return out
+
+
+def _sheet_path(args, ctx, app) -> str:
+    data_dir = getattr(getattr(ctx, "cfg", None), "data_dir",
+                       app.cfg.data_dir)
+    path = str(args.get("sheet") or "").strip()
+    if path:
+        return read_path(ctx, path)
+    name = str(args.get("name") or "expenses").strip() or "expenses"
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:40]
+    return os.path.join(data_dir, f"{name}.csv")
+
+
+async def _receipt_currency(args, ctx, app):
+    """His answer to the currency question: remembered, applied, marked."""
+    from . import receipt as _receipt
+    vendor = str(args.get("vendor") or "").strip()
+    cur = str(args.get("currency") or "").strip().upper()
+    if not vendor or not cur:
+        return ("error: I need the vendor and the currency to remember an "
+                "answer (for example vendor 'Saffron Kitchen', currency "
+                "'INR').")
+    if not re.fullmatch(r"[A-Z]{3}", cur):
+        return (f"error: {cur!r} is not a currency code. Give me three "
+                "letters, like INR, EUR or USD.")
+    store = getattr(ctx, "store", None) or getattr(app, "store", None)
+    key = f"receipt_currency:{_receipt.vendor_key(vendor)}"
+    try:
+        store.kv_set(key, cur)
+    except Exception as e:                                 # noqa: BLE001
+        return (f"error: I could not remember that ({type(e).__name__}).")
+    path = _sheet_path(args, ctx, app)
+    changed = []
+    if os.path.exists(path):
+        try:
+            rows = _sheet_rows(path)
+        except OSError:
+            rows = []
+        rows, changed = _receipt.apply_currency(rows, vendor, cur)
+        if changed:
+            _receipt.write_sheet(rows, path)
+    out = [f"Remembered: {vendor} receipts are in {cur} (your answer, not "
+           "read from the receipt). The next receipt from them will not ask "
+           "again."]
+    if changed:
+        out.append(f"{len(changed)} row(s) in {path} updated to {cur} and "
+                   "marked as your answer:")
+        out.extend(f"- {r.get('date')} {r.get('vendor')} {r.get('amount')}"
+                   for r in changed)
+    elif os.path.exists(path):
+        out.append(f"No row in {path} needed changing (printed currencies "
+                   "are never overwritten).")
+    else:
+        out.append(f"There is no sheet at {path} yet, so nothing was "
+                   "updated; the answer is remembered for the next one.")
+    return "\n".join(out)
+
+
+def _sheet_rows(path: str) -> list:
+    import csv as _csv
+    with open(path, newline="", encoding="utf-8") as f:
+        return [dict(r) for r in _csv.DictReader(f)]
+
+
+async def _expense_total(args, ctx, app):
+    """The total from the sheet, with what is not in it."""
+    from . import receipt as _receipt
+    data_dir = getattr(getattr(ctx, "cfg", None), "data_dir",
+                       app.cfg.data_dir)
+    path = str(args.get("sheet") or "").strip()
+    if path:
+        path = read_path(ctx, path)
+    else:
+        name = str(args.get("name") or "expenses").strip() or "expenses"
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:40]
+        path = os.path.join(data_dir, f"{name}.csv")
+    if not os.path.exists(path):
+        return (f"There is no expense sheet at {path} yet, so there is no "
+                "total to give. I looked for that file and it is not there.")
+    try:
+        rows = _sheet_rows(path)
+    except OSError as e:
+        return (f"error: the sheet at {path} could not be read "
+                f"({type(e).__name__}).")
+    return _receipt.totals_report(rows, period=str(args.get("month") or ""),
+                                  category=str(args.get("category") or ""),
+                                  sheet=path)
+
+
+async def _expense_sheet(args, ctx, app):
+    """Several receipts, one sheet: written, marked, and handed back."""
+    from . import receipt as _receipt
+    paths = args.get("paths") or ([args["path"]] if args.get("path") else [])
+    if not isinstance(paths, list) or not paths:
+        return ("error: there are no receipt photos in that call, so there is "
+                "no sheet to write. Pass the file paths in 'paths'.")
+    rows, bad, asks, offers = [], [], [], []
+    store = getattr(ctx, "store", None) or getattr(app, "store", None)
+    for p in paths[:20]:
+        real = read_path(ctx, str(p))
+        deny = (_confine_tool(ctx, real, write=False)
+                or _scratch_guard(ctx, real) or _private_guard(ctx, real))
+        if deny:
+            bad.append(f"{p}: not reachable")
+            continue
+        try:
+            with open(real, "rb") as f:
+                data = f.read(24 * 1024 * 1024)
+        except OSError:
+            bad.append(f"{p}: could not be opened")
+            continue
+        rec = await _receipt.read_bytes(app, data)
+        # THE CURRENCY: printed, his answer, or a question (12-16). A printed
+        # one is the receipt's. One he told us before is used and marked as
+        # his answer. One that is only implied is offered, with its reason,
+        # and NOT applied. Nothing else is guessed.
+        cur, src = "", ""
+        if rec.currency:
+            src = "printed"
+        elif rec.vendor:
+            try:
+                known = store.kv_get(f"receipt_currency:"
+                                     f"{_receipt.vendor_key(rec.vendor)}")
+            except Exception:                              # noqa: BLE001
+                known = ""
+            if known:
+                cur, src = str(known).strip().upper(), "his answer"
+        row = _receipt.expense_row(rec, currency=cur, source=src)
+        if not rec.currency and not cur and rec.vendor \
+                and not rec.not_a_receipt:
+            hint = _receipt.implied_currency(rec)
+            if hint:
+                offers.append((rec, hint))
+                row["note"] = (str(row.get("note") or "") + " | "
+                               f"currency not printed; it looks like "
+                               f"{hint[0]} because {hint[1]}, and I have not "
+                               "applied it").strip(" |")
+            else:
+                asks.append(rec)
+                row["note"] = (str(row.get("note") or "") + " | currency "
+                               "not printed").strip(" |")
+        rows.append(row)
+    if not rows:
+        return ("error: none of those files could be read, so no sheet was "
+                "written. " + ("; ".join(bad) if bad else ""))
+    name = str(args.get("name") or "expenses").strip() or "expenses"
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:40]
+    data_dir = getattr(getattr(ctx, "cfg", None), "data_dir",
+                       app.cfg.data_dir)
+    # A SHEET THAT ALREADY EXISTS IS UPDATED, NOT DUPLICATED (12-16): a
+    # named sheet keeps its name, so adding a receipt rewrites the same
+    # file; only an unnamed one gets a timestamp
+    out_path = str(args.get("sheet") or "").strip()
+    if out_path:
+        out_path = read_path(ctx, out_path)
+    elif str(args.get("name") or "").strip():
+        out_path = os.path.join(data_dir, f"{name}.csv")
+    else:
+        out_path = os.path.join(data_dir,
+                                f"{name}-{time.strftime('%Y%m%d-%H%M')}.csv")
+    existing = []
+    if os.path.exists(out_path):
+        try:
+            import csv as _csv
+            with open(out_path, newline="", encoding="utf-8") as f:
+                existing = [dict(r) for r in _csv.DictReader(f)]
+        except OSError:
+            existing = []
+    rows = _receipt.merge_rows(existing, rows)
+    _receipt.write_sheet(rows, out_path)
+    if ctx is not None:
+        ctx.files.append(out_path)
+    text = _receipt.sheet_report(out_path, rows)
+    summary = _receipt.currency_summary(rows)
+    if summary:
+        text += "\n" + summary
+    for rec, (hint, why) in offers:
+        text += (f"\nCurrency not printed on the {rec.vendor} receipt "
+                 f"({rec.date or 'no date'}): it looks like {hint} because "
+                 f"{why}. I have not applied it - say \"{hint}\" and I will, "
+                 "for that vendor from now on.")
+    for rec in asks:
+        text += (f"\nWhat currency was the {rec.vendor} receipt "
+                 f"({rec.date or 'no date'}) in? One word - INR, EUR, USD - "
+                 "and I will use it for that vendor from now on.")
+    if existing:
+        text += (f"\nThis sheet already existed and was updated in place: "
+                 f"{len(existing)} row(s) before, {len(rows)} now.")
+    if bad:
+        text += "\nNot included: " + "; ".join(bad) + "."
+    return text
+
+
+async def _read_receipt(args, ctx, app):
+    """A receipt in an image: the fields, the lines, and what is not certain."""
+    from . import receipt as _receipt
+    p = read_path(ctx, args["path"])
+    deny = _confine_tool(ctx, p, write=False)
+    if deny:
+        return deny
+    deny = _scratch_guard(ctx, p)
+    if deny:
+        return deny
+    deny = _private_guard(ctx, p)
+    if deny:
+        return deny
+    try:
+        with open(p, "rb") as f:
+            data = f.read(24 * 1024 * 1024)
+    except OSError as e:
+        return (f"error: I could not open {args.get('path')} "
+                f"({type(e).__name__}), so there is nothing to read.")
+    if not data:
+        return ("error: that file is empty, so there is nothing to read. "
+                "Send the picture again.")
+    rec = await _receipt.read_bytes(app, data)
+    if ctx is not None:
+        _run_bump(ctx, "fetches")
+    return _receipt.report(rec)
 
 
 def _read_file(args, ctx, app):
@@ -9042,6 +9299,10 @@ _IMPLS = {
     "repeat_command": _repeat_command,
     "read_file": _read_file,
     "read_document": _read_document,
+    "read_receipt": _read_receipt,
+    "expense_sheet": _expense_sheet,
+    "expense_total": _expense_total,
+    "receipt_currency": _receipt_currency,
     "write_file": _write_file,
     "list_files": _list_files,
     "web_search": _web_search,
