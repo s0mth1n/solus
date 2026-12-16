@@ -1096,6 +1096,18 @@ def _correct_claims(text: str, claims, correction: str) -> str:
     return "\n".join(out).strip() if corrected else str(text or "")
 
 
+def _offered_names(offered: list, keep: int = 20) -> list:
+    """The first and last `keep` tool names, in order, for the trace.
+
+    Both ends rather than a prefix: the tools a turn needs are either the
+    common ones at the front or a family added late (manage_schedule sits
+    past forty), and the total is traced separately as offered_n."""
+    names = [t["function"]["name"] for t in offered]
+    if len(names) <= keep * 2:
+        return names
+    return names[:keep] + names[-keep:]
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -23167,13 +23179,16 @@ class Solus:
                            content_len=len(msg["content"]),
                            tool_calls=len(msg["tool_calls"]),
                            offered_n=len(_offered),
-                           # CAPPED, because trace() only shrinks string
-                           # values: offered is a list, so a fat MCP server
-                           # would put a multi-kilobyte line in the log on
-                           # every turn. 40 names is more than any turn
-                           # offers before MCP, and offered_n is the total.
-                           offered=[t["function"]["name"]
-                                    for t in _offered][:40],
+                           # BOTH ENDS, NOT THE FIRST FORTY (gate 12-17):
+                           # trace() only shrinks string values, so a fat
+                           # MCP server would put a multi-kilobyte line in
+                           # the log on every turn - but a plain prefix hid
+                           # manage_schedule at index 42, the tool a "cancel
+                           # my 5pm" turn needs. The question is always "was
+                           # this particular tool there", and a tool is near
+                           # the front or near the back, so both ends are
+                           # kept and offered_n carries the total.
+                           offered=_offered_names(_offered),
                            elapsed=round(time.time() - t0, 1))
                 if not msg["tool_calls"] and msg.get("content") \
                         and salvages < 2:

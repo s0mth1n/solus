@@ -51,9 +51,22 @@ def test_the_trace_names_the_tools_the_model_was_given(tmp_path):
     assert "set_reminder" in (turn.get("offered") or []), turn.get("offered")
     names = turn.get("offered") or []
     assert turn.get("offered_n") == 35, turn.get("offered_n")
-    assert len(names) == min(turn["offered_n"], 40), (len(names),
-                                                      turn["offered_n"])
+    assert len(names) == 35, (len(names), turn["offered_n"])
     # the front-only rule still holds on the same line, so one log line
     # answers both questions: what was offered, and whether the turn could
     # hand its ask away
     assert "delegate_task" not in (turn.get("offered") or []), turn
+
+
+def test_the_trace_keeps_both_ends_of_a_long_tool_list():
+    """A prefix hid manage_schedule at index 42 - the tool a "cancel my 5pm"
+    turn needs - while the field was added to answer exactly that question.
+    Both ends are kept, and the count is a separate field."""
+    from solus.agent import _offered_names
+    many = [{"function": {"name": f"t{i}"}} for i in range(60)]
+    got = _offered_names(many)
+    assert got[:20] == [f"t{i}" for i in range(20)], got[:20]
+    assert got[-20:] == [f"t{i}" for i in range(40, 60)], got[-20:]
+    assert "t42" in got, got
+    short = [{"function": {"name": f"s{i}"}} for i in range(12)]
+    assert _offered_names(short) == [f"s{i}" for i in range(12)]
