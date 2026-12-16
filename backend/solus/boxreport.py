@@ -13,7 +13,8 @@ section is bad, 0 when all are fine, and 2 when the config will not load.
 """
 from __future__ import annotations
 
-from . import backupcheck, budget, diskguard, health, mempressure, releases
+from . import (backupcheck, budget, diskguard, health, mempressure,
+               releases, shellrun)
 
 
 def _safe(fn, label: str) -> dict:
@@ -39,6 +40,24 @@ def collect(cfg_path: str) -> dict:
         h = health.health(cfg_path, probe_telegram=False)
         return {"ok": h["ok"], "line": health.render(h).splitlines()[0]
                 if h["ok"] else "health: " + "; ".join(h["problems"])}
+
+    def _sandbox():
+        # his VPS runs shell commands unsandboxed today. The operator should
+        # read that here, in the one place he looks, and not find out from a
+        # command that got out.
+        st = shellrun.sandbox_state()
+        if st.get("state") == "passed":
+            return {"ok": True,
+                    "line": "sandbox: shell commands are confined ("
+                            + str(st.get("launcher") or "bubblewrap") + ")"}
+        why = shellrun.sandbox_reason()
+        if shellrun.require_sandbox():
+            tail = ("and SOLUS_REQUIRE_SANDBOX is set, so a shell command is "
+                    "refused rather than run unconfined")
+        else:
+            tail = ("so a shell command runs with limits only, not confined: "
+                    "it can reach anything this user can")
+        return {"ok": False, "line": f"sandbox: NOT in force ({why}), {tail}"}
 
     def _disk():
         m = diskguard.measure(cfg.data_dir)
@@ -73,6 +92,7 @@ def collect(cfg_path: str) -> dict:
         return {"ok": True, "line": (worst[0] if worst else lines[0])}
 
     add("health", _safe(_health, "health"))
+    add("sandbox", _safe(_sandbox, "sandbox"))
     add("disk", _safe(_disk, "disk"))
     add("memory", _safe(_memory, "memory"))
     add("backup", _safe(_backup, "backup"))

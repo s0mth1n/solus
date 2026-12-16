@@ -50,7 +50,8 @@ paths:
 def test_every_section_answers(tmp_path):
     r = boxreport.collect(_box(tmp_path))
     names = [s["name"] for s in r["sections"]]
-    assert names == ["health", "disk", "memory", "backup", "budget"]
+    assert names == ["health", "sandbox", "disk", "memory", "backup",
+                     "budget"]
     for s in r["sections"]:
         assert s["line"]
         assert "\n" not in s["line"]
@@ -84,3 +85,28 @@ def test_the_exit_code_follows_the_worst_section(tmp_path):
     good = boxreport.main(_box(tmp_path))
     assert good == 1              # health is bad: nothing is running here
     assert boxreport.main(str(tmp_path / "nope.yaml")) == 2
+
+
+def test_the_sandbox_state_is_on_the_screen(tmp_path, monkeypatch):
+    """A box running shell commands unconfined must say so here, in the one
+    place the operator looks, not leave him to find out."""
+    from solus import shellrun
+    cfg = _box(tmp_path)
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "failed", "reason":
+                                 "launcher_missing"})
+    monkeypatch.setattr(shellrun, "require_sandbox", lambda: False)
+    r = boxreport.collect(cfg)
+    sec = [s for s in r["sections"] if s["name"] == "sandbox"][0]
+    assert sec["ok"] is False
+    assert "NOT in force" in sec["line"]
+    assert "bubblewrap is not installed" in sec["line"]
+    assert "not confined" in sec["line"]
+    assert r["ok"] is False
+
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "passed", "launcher": "bwrap"})
+    r = boxreport.collect(cfg)
+    sec = [s for s in r["sections"] if s["name"] == "sandbox"][0]
+    assert sec["ok"] is True
+    assert "confined" in sec["line"]
