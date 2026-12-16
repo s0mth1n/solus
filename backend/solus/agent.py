@@ -1460,6 +1460,8 @@ class Solus:
         ("/unschedule", "/unschedule <id>", "Delete a scheduled job", False),
         ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
         ("/rules", "/rules", "Standing approvals", False),
+        ("/update", "/update [now]", "Is there a newer build, and update to it",
+         False),
         ("/memory", "/memory", "What the agent remembers", False),
         ("/memory-log", "/memory-log", "Memory change history", False),
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
@@ -11717,6 +11719,29 @@ class Solus:
             rules = self.store.rules()
             await self._say("Standing approvals:\n" + "\n".join(rules)
                                if rules else "No standing approvals.")
+            return True
+        if cmd == "/update":
+            from . import update as update_mod
+            st = update_mod.state()
+            want = text.split()[1].lower() if len(text.split()) > 1 else ""
+            if want not in ("now", "apply"):
+                await self._say(update_mod.report(st))
+                return True
+            if not st["managed"] or not st["can_run"]:
+                await self._say(update_mod.report(st))
+                return True
+            # the card quotes the exact command, and nothing runs until he
+            # says yes: an update replaces the code that is answering him
+            ok = await self._ask_approval(
+                item.get("message_id") or 0, st["command"], "update",
+                label="Update", kind="update")
+            if not ok:
+                await self._say("Not updating. Nothing was changed.")
+                return True
+            await self._say("Updating. I will report when it is done; the box "
+                            "restarts, so a short silence is expected.")
+            result = await asyncio.to_thread(update_mod.run)
+            await self._say(update_mod.summary(result))
             return True
         if cmd == "/schedules":
             rows = self.store.schedules()

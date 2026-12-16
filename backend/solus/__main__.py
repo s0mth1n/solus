@@ -8,7 +8,8 @@ deploy health line, --budget for what the box is using against its bounds,
 --migrations for the schema version list, --upgrade-check for whether this
 build's migrations would run on the live database, --migrate to bring the data
 dir up to this build now, --version for what this build is,
---whats-new for what changed since he last asked,
+--whats-new for what changed since he last asked, --update for whether
+this box can update itself and to run it,
 --smoke for the end-to-end deploy path, --rehearse for the whole deploy on a
 box that has never had Solus (install, first answer, restart), and
 --rehearse-upgrade for an existing install upgraded to this build."""
@@ -362,6 +363,11 @@ if __name__ == "__main__":
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(budget_mod.main(_a[0] if _a else "config.yaml",
                                  as_json="--json" in sys.argv))
+    if "--update" in sys.argv:
+        # what is installed, and the installer's own upgrade, from the box
+        from . import update as update_mod
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(update_mod.main(_a, as_json="--json" in sys.argv))
     if "--smoke" in sys.argv:
         # the deploy path end to end with a fake token and a mocked model
         from . import smoke as smoke_mod

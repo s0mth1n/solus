@@ -158,6 +158,11 @@ If the new code fails its preflight the service is not restarted, so the old
 process keeps running on the old code, and `--rollback` puts the files back to
 match it.
 
+The same upgrade can be run from chat: `/update` says what is installed and
+what it would run, `/update now` puts that command behind an approval card.
+It needs the token the installer keeps in `/etc/solus/git-token`
+(docs/UPDATE.md).
+
 ## 5. Rollback
 
 ```sh

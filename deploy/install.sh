@@ -381,6 +381,11 @@ fi
 # --------------------------------------------------------------- 4. the code
 step 4/9 "code in $PREFIX"
 if [ "$DRY" != "1" ]; then
+  # an upgrade run from the box needs a credential too: without one the fetch
+  # waits for a password nobody is there to type
+  if [ -z "${SOLUS_GIT_TOKEN:-}" ] && [ -f "$ETC/git-token" ]; then
+    SOLUS_GIT_TOKEN=$(cat "$ETC/git-token")
+  fi
   ASKPASS=""
   if [ -n "${SOLUS_GIT_TOKEN:-}" ]; then
     # the token goes in a 0600 helper, never in argv: `ps` is world-readable
@@ -558,6 +563,19 @@ PY
   done
   if "$PREFIX/venv/bin/python" -c 'from solus import shellrun; raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>/dev/null; then
     set_kv SOLUS_REQUIRE_SANDBOX 1
+  fi
+  # kept so the box can update itself later, and only ever in a 0600 file the
+  # service user owns: shell commands run as another user, so it is not in
+  # their reach
+  if [ -n "${SOLUS_GIT_TOKEN:-}" ]; then
+    tokfile="$ETC/git-token"
+    ( umask 077; printf '%s\n' "$SOLUS_GIT_TOKEN" > "$tokfile" )
+    chmod 0600 "$tokfile"
+    [ -n "$ROOT" ] || chown "$USER_NAME" "$tokfile" 2>/dev/null || true
+    record "$tokfile"
+    set_kv SOLUS_GIT_TOKEN_FILE "$tokfile"
+    printf '  the git token is in %s (0600) so /update can fetch without one\n' \
+      "$tokfile"
   fi
   if [ "$SHELL_OK" = "1" ]; then
     set_kv SOLUS_SHELL_USER "$SHELL_USER"
