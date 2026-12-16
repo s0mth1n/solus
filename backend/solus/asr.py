@@ -60,11 +60,21 @@ PLAIN = {
     "too_big": "That voice note is too big to transcribe. Type the gist?",
     "too_long": "That voice note is too long to transcribe. Type the gist?",
     "bad_format": "I can't read that audio format. Type it for me?",
-    "auth": "The speech-to-text key was rejected, so I could not hear that.",
+    "auth": "The speech-to-text key was rejected, so I could not hear that. "
+            "Type it for me?",
     "rate": "The speech service is rate-limited right now. Try again in a "
             "minute, or type it?",
     "unavailable": "The speech service did not answer. Try again, or type it?",
+    # the service answered and refused the audio itself (400/413/415/422).
+    # Reporting that as "did not answer" is wrong twice over: it hides that
+    # the note never had a chance, and it invites him to resend the same file
+    "rejected": "That voice note is one the speech service would not take, "
+                "so the problem is the audio and not you. Send it again as a "
+                "new recording, or type it?",
     "empty": "Got nothing from that voice note. Type it?",
+    # our side broke reading it, so the words never blame the note
+    "read_failed": "Something broke while I was reading that voice note, so "
+                   "I did not hear it. Type it for me?",
     "no_speech": "That note had no words I could make out. Type it, or send "
                  "it again?",
 }
@@ -391,6 +401,12 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
         if code in (401, 403):
             _trace(trace, "asr_auth", code=code)
             return "", "auth"
+        if code in (400, 413, 415, 422):
+            # the audio was refused: too big, too long, a codec it cannot
+            # decode, or nothing it could read inside. Not a service outage,
+            # so it is not reported as one
+            _trace(trace, "asr_rejected", code=code)
+            return "", "rejected"
         if code != 200:
             _trace(trace, "asr_http", code=code)
             return "", "unavailable"

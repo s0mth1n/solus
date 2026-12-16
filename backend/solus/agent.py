@@ -12805,7 +12805,16 @@ class Solus:
             return
         self._voice_seconds = int(item.get("voice_duration") or 0)
         self._voice_mime = item.get("voice_mime") or ""
-        text = await self._transcribe(data)
+        try:
+            text = await self._transcribe(data)
+        except Exception as e:
+            # a bug or an unhandled error in the transcriber is still his
+            # voice note unanswered: say the audio could not be read and ask
+            # for text, rather than letting it reach the crash line, which
+            # says nothing about the note and does not ask him to type it
+            self.trace("asr_crashed", error=f"{type(e).__name__}: {e}"[:160])
+            await self._say(_asr.plain("read_failed"))
+            return
         if not text.strip():
             await self._say(_asr.plain(self._asr_reason or "empty"))
             return
