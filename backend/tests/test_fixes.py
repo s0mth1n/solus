@@ -21971,7 +21971,17 @@ def test_an_unparsed_supersede_answer_is_traced_and_retires_nothing(tmp_path):
 
 def _recall_corpus(st, n=160):
     """Filler whose vocabulary is disjoint from every case below, so a case
-    can only be decided by its own rows."""
+    can only be decided by its own rows.
+
+    Each row carries its own tag in the SUBJECT ("the parcel p137"), a word
+    rather than a bare number because a bare number is a VALUE: "the parcel
+    137" and "the parcel 138" are one parcel with a different number, so the
+    corpus collapsed again. With a tag, no two rows are one subject with a
+    different value.
+    Without it the corpus collapsed: since 12-16 a write with a new value
+    for the same subject supersedes the old row, so 1600 filler facts became
+    eight live rows, and the rows that survived were short and rare enough
+    to outrank a case's own answer."""
     import random
     random.seed(7)
     subs = ["the parcel", "my cousin", "the printer", "the balcony",
@@ -21979,7 +21989,8 @@ def _recall_corpus(st, n=160):
     verbs = ["arrived late", "costs a lot", "was renewed", "needs a service",
              "is due", "was fixed", "got cheaper", "was cancelled"]
     for i in range(n):
-        st.remember("fact", f"{random.choice(subs)} {random.choice(verbs)} "
+        st.remember("fact", f"{random.choice(subs)} p{i + 1} "
+                    f"{random.choice(verbs)} "
                     f"{random.randint(100, 9999)} rupees", source="chat",
                     trust="owner", ts=1_800_000_000.0 - 20000 + i)
 
@@ -22031,10 +22042,17 @@ def test_the_exact_answer_outranks_one_that_matches_a_single_word(tmp_path):
 
 
 def test_a_long_question_keeps_the_words_that_identify_the_thing(tmp_path):
-    """c3 (main 12-13): the discriminating words come after the sixth, so
-    the question used to be searched as which/electricity/bill/did/pay/for
-    and both rows scored identically. Now the whole question is searched
-    minus the filler, and the OLD flat's bill answers."""
+    """c3 (main 12-13): the discriminating words come after the sixth, so the
+    question used to be searched as which/electricity/bill/did/pay/for and the
+    words that identify the flat never reached the search. Now the whole
+    question is searched minus the filler, and the flat he means answers.
+
+    The fixture is one fact and a decoy that shares the question's early words
+    and none of its late ones. It used to seed a bill for the old apartment and
+    a bill for the new one, which are one subject with a newer value: since
+    12-16 the conflict rule resolves that pair before the answer is built, so
+    the older row cannot come back and the test was measuring that rule
+    instead of this one."""
     app, srv = make_app(tmp_path, [])
     now = 1_800_000_000.0
     try:
@@ -22042,11 +22060,17 @@ def test_a_long_question_keeps_the_words_that_identify_the_thing(tmp_path):
         app.store.remember("fact",
                            "I paid the electricity bill for the old apartment",
                            source="chat", trust="owner", ts=now - 600)
+        # shares electricity and bill with the question, nothing that
+        # identifies the flat, and it is the newer of the two
         app.store.remember("fact",
-                           "I paid the electricity bill for the new apartment",
+                           "the electricity bill for the new flat is due",
                            source="chat", trust="owner", ts=now - 60)
+        ex = {}
         hits = app.store.recall(
-            "which electricity bill did I pay for the old apartment", now=now)
+            "which electricity bill did I pay for the old apartment", now=now,
+            explain=ex)
+        # the words after the sixth reached the search
+        assert {"old", "apartment"} <= set(ex["words"]), ex["words"]
         assert "old apartment" in hits[0], hits
     finally:
         srv.stop()
