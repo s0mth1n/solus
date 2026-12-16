@@ -15,6 +15,7 @@ what he gets, and a sentence about a report is only said beside a report.
 """
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -91,3 +92,69 @@ def test_a_failed_run_is_not_told_a_document_did_not_come_out(tmp_path):
     body = " ".join(sent)
     assert body, "nothing was said for a failed run"
     assert "No document came out of that run" not in body, body
+
+
+def _speaking_calls(src):
+    """Every call that ends in words for him, as its own argument text.
+
+    The speaking funnels, plus the two helpers that take the words as an
+    argument and say them themselves.
+    """
+    import re
+
+    out = []
+    for m in re.finditer(r"self\.(_say|_say_soon|_poll_say|_watch_failed|_speak_for_stopped_worker)\(", src):
+        depth, i = 0, m.end() - 1
+        while i < len(src):
+            if src[i] == "(":
+                depth += 1
+            elif src[i] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        out.append(src[m.start():i + 1])
+    return out
+
+
+def test_no_line_to_him_interpolates_a_type_name():
+    """The completeness guard, as a static check rather than one test per site.
+
+    After the first sweep four more sites still put a Python type in front of
+    him - the two poller death lines, the voice-note line, the stopped-worker
+    line, the task dump and the watch-failure line - and each was a one-line
+    change. A test per site would have missed the fifth. This walks every line
+    that leaves through the speaking funnels and fails if one of them builds
+    its text from a type name. It reads the call's own argument text, not a
+    window around it, so a neighbour cannot make it red; and it cannot see a
+    type name that arrives through a variable, which is why the watch-failure
+    line has its own driven test below.
+    """
+    import pathlib
+
+    src = pathlib.Path("solus/agent.py").read_text(encoding="utf-8")
+    bad = [c.splitlines()[0][:90] for c in _speaking_calls(src)
+           if "type(e).__name__" in c or "type(exc).__name__" in c]
+    assert not bad, bad
+
+
+def test_a_failing_watch_does_not_name_the_exception_to_him(tmp_path):
+    """The line arrives as a variable, so only driving it proves the words.
+
+    The third consecutive failure is the one message a bad watch sends. What
+    it carries is _cause_words(e), and the type name stays in the log line the
+    caller writes.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    said = []
+    app._say = AsyncMock(side_effect=lambda *p, **k: said.append(p[0]))
+    app.store.watch_update = lambda *p, **k: None
+    w = {"id": 1, "state": 0, "failures": 2, "every_seconds": 60,
+         "url": "https://example.test/parcel"}
+    run(app._watch_failed(
+        w, __import__("time").time(),
+        agent_mod._cause_words(RuntimeError("the page timed out"))))
+    assert said, "nothing was said at all"
+    text = said[0]
+    assert "the page timed out" in text, text
+    assert "RuntimeError" not in text, text

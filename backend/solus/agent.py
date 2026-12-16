@@ -4408,7 +4408,8 @@ class Solus:
                     self.trace("poll_gave_up", n=fails)
                     await self._poll_say(
                         "The Telegram poller has died " + str(fails) +
-                        " times in a row (" + err + "), so I have stopped "
+                        " times in a row (" + _cause_words(e) + "), so I have "
+                        "stopped "
                         "restarting it. Nothing from Telegram is reaching "
                         "me until it is fixed: check the network and the "
                         "bot token, then restart me.")
@@ -4421,8 +4422,9 @@ class Solus:
                 if fails == 1:
                     self.store.kv_set("poll_down", "1")
                     await self._poll_say(
-                        "The Telegram poller stopped (" + err + "). I am "
-                        "restarting it; everything else keeps running.")
+                        "The Telegram poller stopped (" + _cause_words(e)
+                        + "). I am restarting it; everything else keeps "
+                        "running.")
                 self.trace("poll_retry_in", n=fails, seconds=int(wait))
                 await asyncio.sleep(wait)
 
@@ -5096,7 +5098,7 @@ class Solus:
             if loop is not None:
                 tasks = list(asyncio.all_tasks(loop))
         except Exception as e:                             # noqa: BLE001
-            out.append(f"tasks: unreadable ({type(e).__name__}: {e})")
+            out.append("tasks: unreadable (" + _cause_words(e) + ")")
         for t in tasks:
             out.append(f"\n--- {t.get_name()} done={t.done()} "
                        f"awaiting: {self._awaiting(t)} ---")
@@ -5330,7 +5332,10 @@ class Solus:
                                             tid)
                         except Exception as e:
                             status = "error"
-                            note = redact(f"{type(e).__name__}: {e}")[:200]
+                            # what he can read of a schedule run, so the
+                            # type stays in the trace below and the words
+                            # are his (main 12-16)
+                            note = redact(_cause_words(e))[:200]
                             self.trace("schedule_error", id=sid,
                                        error=str(e)[:120])
                         finally:
@@ -5527,7 +5532,7 @@ class Solus:
                 w, now, "the page points somewhere it did not declare")
             return
         except Exception as e:
-            await self._watch_failed(w, now, type(e).__name__)
+            await self._watch_failed(w, now, _cause_words(e))
             return
         if status == 429 or status >= 500:
             # THROTTLED OR BROKEN IS NOT CHANGED. A 429's body is an error
@@ -5635,7 +5640,7 @@ class Solus:
             await self._watch_failed(w, now, "the search is down")
             return
         except Exception as e:                      # noqa: BLE001
-            await self._watch_failed(w, now, type(e).__name__)
+            await self._watch_failed(w, now, _cause_words(e))
             return
         items = []
         for ln in (lines or [])[:6]:
@@ -14642,8 +14647,8 @@ class Solus:
         try:
             data = await self.tg.file_bytes(item["voice_file_id"])
         except Exception as e:
-            await self._say(f"Could not fetch that voice note "
-                            f"({type(e).__name__}). Type it for me?")
+            await self._say("Could not fetch that voice note ("
+                            + _cause_words(e) + "). Type it for me?")
             return
         self._voice_seconds = int(item.get("voice_duration") or 0)
         self._voice_mime = item.get("voice_mime") or ""
@@ -22662,7 +22667,7 @@ class Solus:
             try:
                 await self._speak_for_stopped_worker(
                     task_id, title,
-                    f"it stopped on an error ({type(e).__name__})")
+                    "it stopped on an error (" + _cause_words(e) + ")")
             except BaseException:
                 pass
         finally:
