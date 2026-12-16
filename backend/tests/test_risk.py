@@ -68,7 +68,10 @@ def test_smart_mode_asks_for_high_and_runs_medium(tmp_path):
     # the real _ask_approval grew a tier argument and this fake did not
     # follow, so the test died on a TypeError instead of measuring the
     # tier decision it exists for.  The tier is now asserted, not ignored.
-    async def ask(task_id, cmd, key, tier=None):
+    # It then grew a label (the worker's task title, so its card names the
+    # work), so the fake takes it too: a fake that lags the real signature
+    # fails on the signature instead of on the decision.
+    async def ask(task_id, cmd, key, tier=None, label="", **kw):
         asked.append((cmd, tier))
         return False
     app._ask_approval = ask

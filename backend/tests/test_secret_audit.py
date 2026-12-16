@@ -10,7 +10,14 @@ def _plant(tmp_path):
     st = Store(str(tmp_path))
     st.remember("fact", f"openrouter key is {KEY}")
     st.remember("fact", "likes tea")
-    st.add_message("chat", "user", f"here {KEY}")
+    # a RAW row, the way one written before store-redact-messages landed
+    # looks: add_message redacts on the way in now, so a planted message would
+    # never carry the key and the audit's read-time sweep for old rows would
+    # go unpinned
+    st.db.execute("INSERT INTO messages (session, role, content, ts) "
+                  "VALUES (?,?,?,?)",
+                  ("chat", "user", f"here {KEY}", 1.0))
+    st.db.commit()
     # plant a raw legacy summary: chat_summary_set redacts at
     # write time now, so go straight to kv like an old roll
     import json as _json
@@ -22,6 +29,11 @@ def _plant(tmp_path):
 
 def test_report_only_then_scrub(tmp_path):
     st = _plant(tmp_path)
+    # and a message written now is scrubbed before it is stored
+    st.add_message("chat", "user", f"a new one {KEY}")
+    stored = [r0["content"] for r0 in st.db.execute(
+        "SELECT content FROM messages WHERE content LIKE '%a new one%'")]
+    assert stored and KEY not in stored[0], stored
     r = audit.secret_audit(st)
     assert not r["clean"] and r["scrubbed"] == 0
     assert {"memory", "messages", "summary", "memory_files"} <= set(r["found"])

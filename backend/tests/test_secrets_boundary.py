@@ -145,8 +145,17 @@ def test_pasted_key_is_scrubbed_before_storage(tmp_path):
 
 
 def test_ingest_scrub_keeps_prose_secrets_verbatim(tmp_path):
-    """The ingest scrub is key-shapes only: a gate code or pin is his
-    words and is stored verbatim (M3)."""
+    """A prose secret is scrubbed on the way to disk, and never echoed.
+
+    This used to pin the opposite - the ingest scrub was key-shapes only and
+    a gate code was stored verbatim (M3). store-redact-messages (12-16)
+    changed that on purpose: a card number typed into the chat was still in
+    messages.content and in the shared FTS index, six rows for one message
+    the app had "not stored", so the write boundary redacts a secret shape
+    whatever it looks like. The rule that survives is the one this test was
+    really about - his message is kept and the value never comes back at him
+    - so it now checks the row exists and the number is not in it.
+    """
     app, srv = make_app(tmp_path, {
         "front": [{"content": "ok"}],
         "memory": [{"content": "remembered"}],
@@ -162,6 +171,8 @@ def test_ingest_scrub_keeps_prose_secrets_verbatim(tmp_path):
     srv.stop()
     rows = app.store.db.execute(
         "SELECT content FROM messages WHERE role='user'").fetchall()
-    assert any("my gate code is 48291" in r["content"] for r in rows), rows
+    assert rows, "his message was dropped instead of kept and scrubbed"
+    assert not any("48291" in r["content"] for r in rows), rows
+    assert any("gate code" in r["content"] for r in rows), rows
     sent = [b for k, b in app.tg.sent if k == "text"]
     assert not any("key screens" in b for b in sent), sent

@@ -1556,6 +1556,9 @@ class Solus:
         ("/audit", "/audit", "Audit log", False),
         ("/style", "/style", "Reload the voice file", False),
         ("/voice", "/voice on|off|always", "Voice note replies", False),
+        # the daily brief (solus/brief.py): a command the front door handles,
+        # so the catalog has to list it or the app cannot show it (12-16)
+        ("/brief", "/brief on|off|<HH:MM>", "The daily brief", True),
         ("/pair", "/pair <code>", "Pair a Telegram account", False),
         ("/approve", "/approve <id> [always]", "Approve a pending gate",
          False),
@@ -16489,10 +16492,10 @@ class Solus:
                 n = await sender(text, **kw)
                 self.trace("proactive_sent", chats=n, text=str(text or "")[:60])
                 return n
-        try:
-            text = self._claim_guard(text, reply_to)
-        except Exception as e:
-            self.trace("claim_guard_failed", err=str(e)[:200])
+        # the claim guard is one of outgoing's registered guards now, applied
+        # in the pipeline above with the ids, the date conflict and the score.
+        # Calling it here as well ran it twice per text, which the once-per-
+        # text test caught (12-16).
         _owner_only = kw.pop("owner_only", False)
         if not _owner_only:
             try:

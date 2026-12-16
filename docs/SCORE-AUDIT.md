@@ -4,21 +4,21 @@ Generated. Do not hand-edit: every figure below is printed by `backend/scripts/s
 
 ## What the number is
 
-**44.7** out of 100 over 108 scored rows carrying weight 227: Solus ahead 9, tie 74, another agent ahead 25.
+**45.5** out of 100 over 104 scored rows carrying weight 223: Solus ahead 9, tie 74, another agent ahead 21.
 
 Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **44.7** over 108 rows carrying weight 227.
+That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **45.5** over 104 rows carrying weight 223.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
 ## The arithmetic
 
-- 108 scored rows, total weight 227, points 101.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
-- 44.7 = 100 x 101.5 / 227.
-- 21 behind rows carry a `missing=` marker, weight 37. Closing every one of them to a tie would add +8.1 points, from 44.7 to 52.8.
+- 104 scored rows, total weight 223, points 101.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 45.5 = 100 x 101.5 / 223.
+- 16 behind rows carry a `missing=` marker, weight 32. Closing every one of them to a tie would add +7.2 points, from 45.5 to 52.7.
 
 ## Verdicts that moved, and what each rests on
 
@@ -26,30 +26,25 @@ No row moved on this run.
 
 ## The rows still behind, with a machine-checked gap
 
-21 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
+16 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
 
 | Row | W | Gap, as a checkable token |
 |---|---|---|
 | 2 | 3 | `solus/agent.py::compact_midturn` - In-turn context fitting (long tool loops) |
 | 8 | 1 | `solus/agent.py::"/retry"` - Slash commands |
-| 11 | 1 | `solus/llm.py::cache_control` - Provider prompt-cache control |
 | 15 | 3 | `solus/store.py::reworded` - Write-time dedupe of reworded repeats |
 | 17 | 3 | `solus/agent.py::extract_facts` - Auto-remember extraction from owner turns, question guard |
 | 18 | 2 | `solus/store.py::rrf` - Recall: FTS5 porter bm25 + lexical bridge + time-window +  |
 | 60 | 1 | `solus/providerenv.py::def rotate` - Credential proxy outside the agent process |
 | 62 | 3 | `solus/tools.py::"image_generate"` - Tool count and breadth |
 | 63 | 1 | `solus/mcp.py::oauth` - MCP client |
-| 68 | 1 | `solus/store.py::skill_usage` - Skills: bundled, learned, imported, curated |
 | 72 | 2 | `solus/tools.py::"image_generate"` - Image generation and vision input |
 | 77 | 1 | `solus/kanban.py::` - Kanban / projects / todo |
 | 78 | 1 | `solus/index.py::` - Document RAG / knowledge base |
-| 87 | 1 | `solus/llm.py::anthropic_native` - Native protocols (Anthropic, Gemini, Bedrock, Codex respon |
 | 92 | 3 | `solus/whatsapp.py::` - WhatsApp |
 | 95 | 2 | `solus/delivery.py::` - Durable outbound delivery |
-| 102 | 1 | `solus/telemetry.py::` - Logging and observability |
 | 107 | 2 | `backend/evals/scenarios.py::PARITY` - Test suite and evals |
 | 108 | 1 | `solus/agent.py::reply_language` - Internationalisation |
-| 112 | 1 | `solus/store.py::last_contact` - Personal CRM (people, agreements, follow-up dates) |
 | 125 | 3 | `solus/whatsapp.py::` - Telegram and WhatsApp in one chat agent |
 
 ## Rows that claim nothing checkable

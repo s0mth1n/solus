@@ -38,6 +38,10 @@ def mk_llm(provs):
     llm.totals = {"requests": 0, "prompt": 0, "completion": 0, "total": 0,
                   "by_provider": {}, "since": 1.0}
     llm._win_min, llm._win_day = {}, {}
+    # the cache and native-route memos are set in __init__, which this
+    # fixture skips with object.__new__: a hand-built LLM has to carry them
+    # or the first cache decision raises instead of deciding (12-16)
+    llm._no_cache, llm._no_native = set(), set()
     return llm
 
 

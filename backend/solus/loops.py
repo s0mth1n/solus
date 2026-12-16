@@ -45,6 +45,13 @@ LOOPS = {
         "label": "the silence sweep",
         "does": "speaks for an ask that ended with nothing said",
         "stale_s": 180, "wrapped": True},
+    # the card sweep (solus/people, 12-16): expires a card whose window has
+    # closed and closes what it opened. Unregistered, it would have been a
+    # feature that silently never runs - the phantom-hang class.
+    "approval": {
+        "label": "the card sweep",
+        "does": "expires a card whose window has closed and closes it",
+        "stale_s": 300, "wrapped": True},
     "loop_heartbeat": {
         "label": "the loop pulse",
         "does": "proves the event loop is still scheduling",

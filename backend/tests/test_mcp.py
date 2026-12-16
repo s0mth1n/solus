@@ -336,7 +336,9 @@ def test_mcp_tools_default_to_risky_and_ask(tmp_path):
     app, srv = _gate_app(tmp_path)
     asked = []
 
-    async def deny(tid, summary, key, limit=300):
+    # the real ask grew a label (the worker's task title) and this fake did
+    # not follow, so the test failed on the signature instead of the gate
+    async def deny(tid, summary, key, limit=300, label="", **kw):
         asked.append((summary, key))
         return False
     app._ask_approval = deny
@@ -346,7 +348,7 @@ def test_mcp_tools_default_to_risky_and_ask(tmp_path):
     assert "mail" in asked[0][0] and "send_mail" in asked[0][0]
     assert "to: a@b.c" in asked[0][0] and "body: hi" in asked[0][0]
 
-    async def allow(tid, summary, key, limit=300):
+    async def allow(tid, summary, key, limit=300, label="", **kw):
         return True
     app._ask_approval = allow
     assert "done" in _call(app, "mcp__mail__send_mail", {"to": "a@b.c"})

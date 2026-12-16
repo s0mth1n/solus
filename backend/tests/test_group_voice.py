@@ -155,8 +155,14 @@ def test_the_transcript_stays_with_the_group_and_out_of_his_memory(
     _go(app, _voice_item())
     rows = [dict(r) for r in app.store.db.execute(
         "SELECT session, content FROM messages")]
-    assert any(r["session"] == f"group:{CHAT}" and "8891" in r["content"]
-               for r in rows)
+    # the group keeps the line under its own session. The words themselves
+    # are scrubbed on the way in now (store-redact-messages, 12-16), so the
+    # group's own copy reads "the gate code is [redacted]" - that is stronger
+    # than what this test used to assert, and the rule it exists for (the
+    # transcript stays with the group and never in his private chat) is
+    # unchanged, so the number is not what it looks for here.
+    assert any(r["session"] == f"group:{CHAT}" and "gate code" in r["content"]
+               for r in rows), rows
     assert not [r for r in rows
                 if r["session"] == "chat" and "8891" in r["content"]]
     assert app.store.db.execute(
