@@ -1,0 +1,121 @@
+"""One ask, and a task that runs long: which messages, and what each says.
+
+The triple this pins (main 12-17): one ask produced the app's start line, a
+progress nudge four minutes later that said the same thing again, and the
+result. The middle line carried nothing the first had not already said.
+
+So the first progress line waits ten minutes, each later one carries a new
+elapsed figure, and a single task sends at most progress_cap of them before it
+is quiet until the result. Deleting the elapsed figure makes every line
+identical and the dedupe swallows them, which is why the count reds when the
+figure goes; a repeated figure reds it the same way.
+"""
+import asyncio
+import itertools
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from test_core import make_app  # noqa: E402
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+def _script(sleep_s: float):
+    return {
+        "front": [
+            {"tool_calls": [("delegate_task", {"title": "slow thing",
+                                               "brief": "b"})]},
+            {"content": "On it."},
+        ],
+        "worker": [
+            {"tool_calls": [("shell", {"command": "sleep %s" % sleep_s})]},
+            {"content": "worker done"},
+        ],
+    }
+
+
+def _drive(tmp_path, sleep_s):
+    app, srv = make_app(tmp_path, _script(sleep_s))
+    sent = []
+    orig = app.tg.send
+
+    async def send(t, *a, **k):
+        sent.append(str(t))
+        return await orig(t, *a, **k)
+    app.tg.send = send
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "do the slow thing", "message_id": 1})
+            for _ in range(400):
+                if any("orker done" in m for m in sent):
+                    await asyncio.sleep(0.2)
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError("the result never arrived: %r" % (sent,))
+        finally:
+            delivery.cancel()
+    run(go())
+    srv.stop()
+    return app, sent
+
+
+def test_a_task_that_finishes_inside_ten_minutes_says_two_things(tmp_path):
+    """The case that matters: the start line and the result. No progress line,
+    because four minutes in there is nothing to add."""
+    _app, sent = _drive(tmp_path, 0.4)
+    assert len(sent) == 2, sent
+    assert sent[0].startswith("Working on"), sent
+    assert "orker done" in sent[1], sent
+    assert not any("Still on it" in m for m in sent), sent
+    # TEN MINUTES, NOT FOUR: the default is the thing this pins - four minutes
+    # after the ask is noise, and 240 was the number that produced the triple.
+    assert _app.progress_after >= 600, _app.progress_after
+
+
+def test_a_long_task_says_the_elapsed_time_then_goes_quiet(tmp_path):
+    """Three lines at ten, twenty and thirty minutes, each carrying a figure
+    the last one did not, and then silence until the result - no fourth."""
+    app, _sent = make_app(tmp_path, _script(1.2))
+    sent = []
+    orig = app.tg.send
+
+    async def send(t, *a, **k):
+        sent.append(str(t))
+        return await orig(t, *a, **k)
+    app.tg.send = send
+    app.progress_after = 0.05
+    app.progress_every = 0.05
+    app.progress_cap = 3
+    # the clock the elapsed figure reads: ten minutes per line
+    base = time.time()
+    ticks = itertools.count(1)
+    app._clock = lambda: base + 600 * next(ticks)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "do the slow thing", "message_id": 1})
+            for _ in range(400):
+                if any("orker done" in m for m in sent):
+                    await asyncio.sleep(0.2)
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError("the result never arrived: %r" % (sent,))
+        finally:
+            delivery.cancel()
+    run(go())
+
+    nudges = [m for m in sent if m.startswith("Still on it")]
+    assert len(nudges) == 3, sent
+    assert nudges[0].endswith("minutes so far."), nudges
+    assert len(set(nudges)) == 3, nudges
+    # the result is the last thing said
+    assert "orker done" in sent[-1], sent
