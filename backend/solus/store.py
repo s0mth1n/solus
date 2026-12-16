@@ -1747,6 +1747,29 @@ class Store:
                                          "name": e.name,
                                          "error": e.error}}
             raise
+        # A COLUMN CAN ARRIVE WITHOUT A VERSION MOVING (live 12-16): SCHEMA
+        # gained tasks.depth, CREATE TABLE IF NOT EXISTS left the existing
+        # table alone, and because his store was already at this build's
+        # version there was no migration pending to add it. Every turn then
+        # died in task_create on "table tasks has no column named depth",
+        # which surfaced as "Something broke on my side" and nothing else.
+        # So the columns are adopted on every open, asked of the real table
+        # rather than of the version, and whatever arrives is logged.
+        try:
+            added = migrations.add_missing_columns(self.db, SCHEMA)
+            if added:
+                self.db.commit()
+                self._log_line("schema_columns_added", columns=added)
+                self.migration["columns_added"] = added
+        except sqlite3.Error as e:
+            self._log_line("schema_columns_failed", err=str(e)[:160])
+        # and the store is then asked whether it can be read at all: a
+        # column that is still missing is a store this build cannot run, and
+        # it says so here, once, with the column named.
+        gone = migrations.missing_columns(self.db, SCHEMA)
+        if gone:
+            self._log_line("schema_incomplete", missing=gone)
+            raise migrations.SchemaError(gone)
 
     # ---- chat history ----
 

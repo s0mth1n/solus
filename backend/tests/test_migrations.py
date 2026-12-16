@@ -195,3 +195,208 @@ def test_describe_lists_every_migration():
     assert len(rows) == M.CURRENT
     assert rows[0]["version"] == 1 and rows[0]["what"]
     assert rows[-1]["has_down"] is True
+
+
+# ---------------------------------------------------------------------------
+# THE LIVE CASE (12-16): his store was already at this build's schema version
+# when a column was added to SCHEMA. pending() was empty, CREATE TABLE IF NOT
+# EXISTS left the existing table alone, so tasks.depth never arrived and every
+# turn died in task_create with "table tasks has no column named depth". The
+# version cannot answer which columns a store has; only the table can.
+
+TASKS_BEFORE_DEPTH = """
+CREATE TABLE tasks_old (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  origin_msg INTEGER,
+  title TEXT NOT NULL,
+  brief TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',
+  files TEXT NOT NULL DEFAULT '[]',
+  result TEXT,
+  result_kind TEXT NOT NULL DEFAULT 'result',
+  created REAL NOT NULL,
+  finished REAL,
+  delivered INTEGER NOT NULL DEFAULT 0,
+  ack_sent INTEGER NOT NULL DEFAULT 0);
+"""
+
+
+def _store_at_current_version_without_depth(tmp_path):
+    """A real store, reshaped so tasks is the pre-depth table while the
+    database records the version this build writes - exactly the state his
+    box was in."""
+    data = tmp_path / "data"
+    data.mkdir()
+    st = Store(str(data))
+    try:
+        st.db.executescript(TASKS_BEFORE_DEPTH)
+        st.db.execute(
+            "INSERT INTO tasks_old (id, origin_msg, title, brief, created) "
+            "SELECT id, origin_msg, title, brief, created FROM tasks")
+        st.db.execute("DROP TABLE tasks")
+        st.db.execute("ALTER TABLE tasks_old RENAME TO tasks")
+        st.db.execute(f"PRAGMA user_version={M.CURRENT}")
+        st.db.commit()
+        have = {r[1] for r in st.db.execute("PRAGMA table_info(tasks)")}
+        assert "depth" not in have, have
+    finally:
+        st.close()
+    return str(data)
+
+
+def test_a_store_already_at_this_version_gains_a_column_added_since(tmp_path):
+    """The red that is live right now: the column arrives on open even though
+    no numbered migration is pending, and a task can then be created with the
+    depth it carries."""
+    data = _store_at_current_version_without_depth(tmp_path)
+    store = Store(data)
+    try:
+        have = {r[1] for r in store.db.execute("PRAGMA table_info(tasks)")}
+        assert "depth" in have, have
+        tid = store.task_create("a task", "a brief", None, 2)
+        got = store.db.execute("SELECT depth FROM tasks WHERE id=?",
+                               (tid,)).fetchone()
+        assert got["depth"] == 2, dict(got)
+    finally:
+        store.close()
+
+
+def test_a_store_at_this_schema_is_not_touched_at_all(tmp_path):
+    """The other red: opening a store that is already the right shape runs no
+    DDL. PRAGMA schema_version moves on any change to the schema, so an equal
+    value before and after is the whole claim."""
+    data = tmp_path / "data"
+    data.mkdir()
+    st = Store(str(data))
+    before = st.db.execute("PRAGMA schema_version").fetchone()[0]
+    st.close()
+    st = Store(data)
+    try:
+        after = st.db.execute("PRAGMA schema_version").fetchone()[0]
+        applied = st.migration["applied"]
+    finally:
+        st.close()
+    assert after == before, "opening a current store changed its schema"
+    assert applied == []
+
+
+def test_a_column_that_cannot_be_added_is_named_at_boot(tmp_path, monkeypatch):
+    """The backstop: when the column cannot be added, the store refuses to
+    open and names it, instead of starting a process that fails every turn
+    with "table tasks has no column named depth"."""
+    data = _store_at_current_version_without_depth(tmp_path)
+    monkeypatch.setattr(M, "add_missing_columns", lambda db, schema: [])
+    with pytest.raises(Exception) as caught:
+        Store(data)
+    assert "tasks.depth" in str(caught.value), caught.value
+
+
+def test_a_turn_completes_on_a_store_that_predates_the_column(tmp_path):
+    """The live failure end to end: the store his box has, and a front turn
+    that delegates - the path that died in task_create with "table tasks has
+    no column named depth" and surfaced to him as "Something broke on my
+    side"."""
+    from tests.test_core import make_app, run
+    st = Store(str(tmp_path))
+    try:
+        st.db.executescript(TASKS_BEFORE_DEPTH)
+        st.db.execute("DROP TABLE tasks")
+        st.db.execute("ALTER TABLE tasks_old RENAME TO tasks")
+        st.db.execute(f"PRAGMA user_version={M.CURRENT}")
+        st.db.commit()
+    finally:
+        st.close()
+    script = {"front": [{"tool_calls": [("delegate_task",
+                                         {"title": "T", "brief": "b"})]},
+                        {"content": "On it."}],
+              "worker": [{"content": "Report: done."}]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        run(app.handle({"text": "make me a thing", "message_id": 1}))
+        rows = app.store.tasks(10)
+        said = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    assert rows, "no task row: the delegate path did not complete"
+    got = app.store.task_get(rows[0]["id"])
+    assert got["depth"] == 1, dict(got)
+    assert said, "the turn answered nothing"
+
+
+# ---------------------------------------------------------------------------
+# THE REAL OLD STORE (12-16). The synthetic table above can pass while a real
+# store differs in ways nobody wrote down - which is how tasks.depth got
+# through in the first place. tests/fixtures/store-before-depth.db was written
+# by the build at dea3f106^ (the commit before the depth column), by that
+# build's own Store: schema version 3, tasks without depth, one message and
+# one task row in it.
+
+BEFORE_DEPTH = os.path.join(os.path.dirname(__file__), "fixtures",
+                            "store-before-depth.db")
+
+
+def _copy_old_store(tmp_path):
+    import shutil
+    shutil.copy(BEFORE_DEPTH, tmp_path / "solus.db")
+    return tmp_path
+
+
+def test_a_store_written_by_the_older_build_comes_up_whole(tmp_path):
+    """Opened by this build: the version is already current, so nothing is
+    pending, and tasks.depth still has to arrive."""
+    data = _copy_old_store(tmp_path)
+    store = Store(str(data))
+    try:
+        have = {r[1] for r in store.db.execute("PRAGMA table_info(tasks)")}
+        assert "depth" in have, have
+        # the set, not one name: main added tasks.parent_id and
+        # task_notes.kind after this fixture was written, and the next column
+        # will arrive the same way. What has to be true is that depth is among
+        # what arrived, and that nothing the store needs is still missing.
+        added = store.migration["columns_added"]
+        assert "tasks.depth" in added, added
+        assert store.db.execute(
+            "SELECT 1 FROM pragma_table_info('tasks') WHERE name='depth'"
+        ).fetchone(), added
+        # the rows it came with are still there
+        assert store.db.execute("SELECT count(*) FROM messages").fetchone()[0] == 1
+        tid = store.task_create("new work", "a brief", None, 1)
+        assert store.task_get(tid)["depth"] == 1
+    finally:
+        store.close()
+
+
+def test_a_turn_completes_on_the_store_the_older_build_wrote(tmp_path):
+    """The acceptance check, as a test: a front turn that delegates on the
+    real old store, and the row it writes carries its depth."""
+    from tests.test_core import make_app, run
+    data = _copy_old_store(tmp_path)
+    script = {"front": [{"tool_calls": [("delegate_task",
+                                         {"title": "T", "brief": "b"})]},
+                        {"content": "On it."}],
+              "worker": [{"content": "Report: done."}]}
+    app, srv = make_app(data, script)
+    try:
+        run(app.handle({"text": "make me a thing", "message_id": 1}))
+        rows = app.store.tasks(10)
+        said = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    assert rows, "no task row: the delegate path did not complete"
+    assert app.store.task_get(rows[0]["id"])["depth"] == 1
+    assert said, "the turn answered nothing"
+
+
+def test_the_doctor_says_the_version_and_what_the_last_start_added(tmp_path):
+    from solus import doctor as _doctor
+    from tests.test_core import make_app
+    data = _copy_old_store(tmp_path)
+    app, srv = make_app(data, [{"content": "ok"}])
+    try:
+        line = [c for c in _doctor.doctor(app)["checks"] if c["id"] == "schema"]
+    finally:
+        srv.stop()
+    assert line, "the doctor has no schema line"
+    assert f"schema version {M.CURRENT}" in line[0]["message"], line[0]
+    assert "added tasks.depth" in line[0]["message"], line[0]
+    assert line[0]["level"] == "ok", line[0]

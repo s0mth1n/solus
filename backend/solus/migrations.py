@@ -51,6 +51,21 @@ class TooNew(Exception):
             f"restore a backup; this build will not touch it.")
 
 
+class SchemaError(Exception):
+    """The store is missing a column this build needs, and it could not be
+    added on open. Raised at start, naming the column, so a broken store
+    fails once and plainly instead of failing every turn with
+    "no column named ..."."""
+
+    def __init__(self, missing):
+        self.missing = list(missing)
+        super().__init__(
+            "this store is missing " + ", ".join(self.missing)
+            + ", which this build needs and could not add on open. The "
+              "reason it could not is in data/log.jsonl; restore the newest "
+              "backup, or start the build that wrote this store, rather than "
+              "running one that cannot read it.")
+
 class NeedRestore(Exception):
     """A downgrade further than the last migration: restore instead."""
 
@@ -82,6 +97,64 @@ def _columns(db, table: str) -> set:
         return {str(r[1]) for r in db.execute(f"PRAGMA table_info({table})")}
     except sqlite3.Error:
         return set()
+
+
+def _schema_columns(schema: str):
+    """(table, column, ddl) for every column SCHEMA declares, in order."""
+    for block in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);",
+                            schema, re.S):
+        table, body = block
+        for line in body.splitlines():
+            ddl = line.split("--")[0].strip().rstrip(",").strip()
+            if not ddl:
+                continue
+            col = ddl.split()[0]
+            if col.upper() in ("PRIMARY", "FOREIGN", "UNIQUE", "CHECK"):
+                continue
+            yield table, col, ddl
+
+
+def add_missing_columns(db, schema: str) -> list:
+    """Add every column SCHEMA declares that a stored table lacks. Returns
+    the ones added, as "table.column".
+
+    IDEMPOTENT BY CONSTRUCTION: each column is asked of the real table
+    (PRAGMA table_info), never of the version number. The version records
+    which data migrations have run; it cannot record which columns a store
+    has, because a column can be added to SCHEMA without a migration and
+    CREATE TABLE IF NOT EXISTS leaves an existing table alone. That gap is
+    what took a live box down (tasks.depth, 12-16): the store was already at
+    this build's version, so nothing was pending, so the column never
+    arrived, and every turn died on "table tasks has no column named depth"."""
+    added = []
+    seen = {}               # one PRAGMA per table, not one per column
+    for table, col, ddl in _schema_columns(schema):
+        if table not in seen:
+            seen[table] = _columns(db, table)
+        have = seen[table]
+        if not have or col in have:
+            continue        # no such table, or the column is already there
+        try:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+        except sqlite3.OperationalError:
+            # very old row sets: NOT NULL columns need a default
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl} DEFAULT ''")
+        added.append(f"{table}.{col}")
+    return added
+
+
+def missing_columns(db, schema: str) -> list:
+    """Every column SCHEMA declares that an existing table lacks. Empty means
+    the store can be read by this build."""
+    out = []
+    seen = {}               # one PRAGMA per table, not one per column
+    for table, col, _ddl in _schema_columns(schema):
+        if table not in seen:
+            seen[table] = _columns(db, table)
+        have = seen[table]
+        if have and col not in have:
+            out.append(f"{table}.{col}")
+    return out
 
 
 def backup(db_path: str, data_dir: str, tag: str) -> str:
@@ -160,26 +233,7 @@ def _baseline(db, schema: str) -> None:
     EXISTS (already run before this) covers new tables; this covers new
     columns on tables that predate them, which is what every old solus.db
     needs before any later migration can touch it."""
-    for block in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);",
-                            schema, re.S):
-        table, body = block
-        have = _columns(db, table)
-        if not have:
-            continue
-        for line in body.splitlines():
-            ddl = line.split("--")[0].strip().rstrip(",").strip()
-            if not ddl:
-                continue
-            col = ddl.split()[0]
-            if col.upper() in ("PRIMARY", "FOREIGN", "UNIQUE", "CHECK"):
-                continue
-            if col in have:
-                continue
-            try:
-                db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
-            except sqlite3.OperationalError:
-                # very old row sets: NOT NULL columns need a default
-                db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl} DEFAULT ''")
+    add_missing_columns(db, schema)
     # the search index is derived: rebuild it for rows that predate it
     try:
         db.execute("INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")

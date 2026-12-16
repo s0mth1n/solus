@@ -360,7 +360,20 @@ async def amain() -> None:
         pass
 
     print(f"[boot] opening the store in {cfg.data_dir}", flush=True)
-    store = Store(cfg.data_dir)
+    # A STORE THIS BUILD CANNOT READ IS NOT STARTED (live 12-16): a migration
+    # that cannot run, or a column that could not be added, used to come up
+    # as a process that answered every turn with "Something broke on my
+    # side". It stops here instead, with the reason on stdout, because a
+    # process that cannot read its store is not up.
+    try:
+        store = Store(cfg.data_dir)
+    except Exception as e:      # noqa: BLE001
+        from . import migrations as _mig
+        if isinstance(e, (_mig.TooNew, _mig.MigrationError,
+                          _mig.SchemaError)):
+            print(f"[boot] cannot open the store: {e}", flush=True)
+            sys.exit(1)
+        raise
     llm = LLM(cfg)
     if cfg.telegram_enabled:
         tg = Telegram(cfg.telegram_token, cfg.allowed_users, store,
@@ -455,7 +468,8 @@ if __name__ == "__main__":
             store = Store(cfg.data_dir)
         except Exception as e:      # noqa: BLE001
             from . import migrations as mig
-            if isinstance(e, (mig.TooNew, mig.MigrationError)):
+            if isinstance(e, (mig.TooNew, mig.MigrationError,
+                              mig.SchemaError)):
                 print(str(e))
                 sys.exit(1)
             raise

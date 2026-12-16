@@ -917,6 +917,38 @@ def doctor(app, cfg_path: str = "") -> dict:
                     + ("job files have nowhere to go." if sub == "out"
                        else "the weekly backup has nowhere to go."),
                     "Create it (solus doctor --fix does).")
+    # THE SCHEMA VERSION, AND WHAT THE LAST START DID TO IT (live 12-16):
+    # this class of failure is invisible without it. His store recorded the
+    # current version and was missing a column the build writes, so nothing
+    # was pending, nothing was added, and every turn died on the one call
+    # that needed the column. A version on its own would not have shown that;
+    # the version plus what the last start added does.
+    try:
+        from . import migrations as _mig
+        st = getattr(app, "store", None)
+        if st is not None:
+            v = _mig.version(st.db)
+            mig = getattr(st, "migration", None) or {}
+            said = (f"The store is at schema version {v}, which is the "
+                    f"version this build writes.")
+            if mig.get("applied"):
+                said += (f" The last start brought it from {mig['from']} to "
+                         f"{mig['to']}.")
+            if mig.get("columns_added"):
+                said += (" It also added " + ", ".join(mig["columns_added"])
+                         + ", which the stored table was missing.")
+            if mig.get("failed"):
+                add("schema", "fail",
+                    said + " A migration failed at the last start: "
+                    + str((mig["failed"] or {}).get("error", ""))[:200],
+                    "Fix the reason in data/log.jsonl and restart: the "
+                    "migration runs again on every start until it completes.")
+            else:
+                add("schema", "ok", said)
+    except Exception as e:      # noqa: BLE001 - a check never breaks doctor
+        add("schema", "warn",
+            f"the schema version could not be read ({type(e).__name__}).")
+
     # the data-dir lock: held by a live agent, free, or left behind by a
     # process that died (the stale one --fix clears)
     try:
