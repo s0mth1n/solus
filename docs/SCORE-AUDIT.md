@@ -6,7 +6,7 @@ reproduced from the matrix.
 
 ## What the number is now
 
-**43.0** over 108 scored rows carrying weight 227: Solus ahead 9, tie 70,
+**44.5** over 108 scored rows carrying weight 227: Solus ahead 9, tie 70,
 another agent ahead 29. Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
@@ -30,7 +30,7 @@ left alone. A reply that states a score no run produced is corrected in
 | Rows carrying a claim the audit can resolve | 10 | **62** |
 | Rows that name nothing checkable | 98 | **67** |
 | Rows claimed ahead with their own evidence | 0 of 9 | **9 of 9** |
-| Rows claimed behind whose gap is machine-checked | 0 | **25** |
+| Rows claimed behind whose gap is machine-checked | 0 | **22** |
 
 ## Verdicts that moved, and what each rests on
 
@@ -50,7 +50,7 @@ Nine rows, 21 weight, from zero to half: 38.3 -> **43.0**.
 
 ## The rows still behind, now work items
 
-25 behind rows carry a `missing=` marker: the token whose appearance would
+22 behind rows carry a `missing=` marker: the token whose appearance would
 close the gap. The audit checks that the token really is absent, so a row that
 claims a gap it does not have is caught - that is how rows 48 and 76 surfaced.
 Each row's note now reads "Work item: closing it means ...", so the sentence is
@@ -89,14 +89,14 @@ Two tokens are coarse on purpose: `image_generate` stands for tool breadth and
 `def rotate` for a key pool. Each is the smallest artefact whose appearance
 would make the row's gap false, and the row's note carries the full sentence.
 
-The same 25 rows are in `docs/GAP-LIST.md`, ranked by the weight closing them
+The same 22 rows are in `docs/GAP-LIST.md`, ranked by the weight closing them
 moves and then by the size of the change, with the files each would touch and
 how it would be proved. It is generated from these markers, so the two cannot
 drift apart:
 
     cd backend && python3 scripts/score_audit.py --gaps ../docs/GAP-LIST.md
 
-Closing all 25 would move the score by +9.9 points, from 43.0 to 52.9.
+Closing all 22 would move the score by +8.4 points, from 44.5 to 52.9. Three rows left this list on 2026-12-16 because their `missing=` markers named artefacts that never existed while the work was on the tree: 52, 58 and 89 are ties, and the score moved from 43.0 to 44.5 because of it.
 
 The list also asks git, because a list that only reads the tree repeats work:
 a row whose `missing=` token is present in some branch's version of the file
