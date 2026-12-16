@@ -55,8 +55,8 @@ def test_xlsx_rows_resolve_shared_strings(tmp_path):
     assert "(dates are serial numbers)" in text
     assert "[People]" in text and "[Cities]" in text
     lines = text.splitlines()
-    assert "name,city" in lines
-    assert "cormac,42" in lines
+    assert "name\tcity" in lines
+    assert "cormac\t42" in lines
     assert lines[lines.index("[Cities]") + 1] == "pune"
 
 
