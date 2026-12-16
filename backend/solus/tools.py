@@ -9516,6 +9516,24 @@ async def _set_reminder(args, ctx, app):
     if app is not None and _gate_id(ctx) is None:
         from . import agent as _ag
         _turn = _ag._TURN_TEXT.get() or ""
+        # A CADENCE THE MODEL OFFERED FOR AN UNTIMED ASK IS AN INVENTION
+        # (main 12-17). On a copy of his store, "remind me to check the box"
+        # - no time in it - came back as set_reminder {"when": "every day at
+        # 12:30"}, and the 12:30 was not in his message: it was in the
+        # message two rows up, the one the product had already told him did
+        # not go through. The default below then rewrote that cadence into a
+        # one-shot an hour out, so the row was a promise he never made in
+        # either shape. A cadence has to be in HIS words; if it is not, the
+        # answer is a question, never a row.
+        _cad_offered = bool(when) and bool(re.search(
+            r"(?i)\b(every|daily|each|weekly|monthly|weekdays)\b",
+            str(when)))
+        if _cad_offered and _turn \
+                and not _ag._recurrence_from_turn(_turn) \
+                and not _ag._CLOCK_IN_TEXT.search(_turn) \
+                and not _DAY_WORDS.search(_turn):
+            return ("error: his message gives no time and no cadence. Ask "
+                    "him when, in one short line, and never say it is set.")
         if _turn and _ag._TIME_ASK.search(_turn) \
                 and not _ag._TIME_IN_TEXT.search(_turn) \
                 and not _DAY_WORDS.search(_turn) \
@@ -9562,6 +9580,13 @@ async def _set_reminder(args, ctx, app):
         # "at 12:30am" threw the "every day" away, so a daily reminder
         # became one reminder. The reminder lane supplies the object and,
         # when he named no time at all, the default - never a cadence.
+        # THE SECOND LAYER OF THE CADENCE (see the deterministic reminder path
+        # in agent.py). This one recovers the cadence from his own words when
+        # the caller passed no `when`; the front turn also passes it. Two
+        # layers, so deleting either alone keeps the suite green - the test
+        # that guards the property reds only when both are gone. That is
+        # deliberate: a resolved recurrence must not be able to land as a
+        # one-shot by any single route.
         _rec = _ag._recurrence_from_turn(_t)
         if _rec:
             when = _rec

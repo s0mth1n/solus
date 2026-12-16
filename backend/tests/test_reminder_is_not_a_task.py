@@ -21,7 +21,11 @@ from test_core import make_app  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NOW = datetime(2026, 12, 17, 9, 5, tzinfo=IST)
-MSG = "set a daily reminder at 12:30 am to check the box"
+# NO TIME ON PURPOSE (12-17): a cadence with a resolved time is set by the
+# product itself now, so the model is never called and there is no tools
+# array to read. "remind me to check the box" resolves to no time, so the
+# turn reaches the model - which is what this test is about.
+MSG = "remind me to check the box"
 
 
 def _offered(tmp_path, text, steps):
@@ -72,7 +76,11 @@ def test_the_reminder_lands_when_the_model_sets_it(tmp_path):
                               {"when": "daily at 12:30 am",
                                "text": "check the box"})]},
              {"content": "Done."}]
-    names, app, said = _offered(tmp_path, MSG, steps)
+    # THIS TEST NEEDS THE MODEL'S TURN, so its ask carries a time and no
+    # cadence word: the product sets a cadence with a resolved time itself
+    # now, and a test of the model's own call has to be a turn the model gets.
+    names, app, said = _offered(tmp_path, "remind me to check the box "
+                                "tomorrow at 12:30 am", steps)
     rows = app.store.schedules_all()
     assert len(rows) == 1, rows
     assert rows[0]["cron"] == "30 0 * * *", rows[0]["cron"]

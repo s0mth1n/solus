@@ -16641,6 +16641,28 @@ class Solus:
                                              self.cfg.timezone).hour) == bucket]
             else:
                 hits = [c for c in cands if words & _words(c["text"])]
+            # A TIME HE NAMED IS PART OF WHAT HE NAMED (main 12-17). With
+            # one reminder live at 6:28 AM, "cancel my reminder at 12:30
+            # every day" cancelled it: the one-candidate fallback below
+            # treats any cancel as naming the only thing there is. It does
+            # not when he named a time - that is a different reminder, and
+            # cancelling the wrong one is worse than asking.
+            _named_hm = self._named_clock_hm(text) if mcancel else ""
+            if _named_hm and cands:
+                _at = [c for c in cands
+                       if _tz_dt(c["due"], self.cfg.timezone).strftime(
+                           "%H:%M") == _named_hm]
+                if _at:
+                    hits = _at
+                else:
+                    self.trace("reminder_cancel_time_mismatch",
+                               hm=_named_hm, n=len(cands))
+                    line = (f"Nothing is set for {_named_hm}. Nothing was "
+                            "cancelled.")
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    return True
             if not cands:
                 line = "Nothing is waiting on that - nothing is set."
             elif not hits and len(cands) == 1:
@@ -21389,7 +21411,7 @@ class Solus:
                 # the late copy from the reply. Only the ack SENTENCE
                 # goes - a compound reply keeps its other answers
                 # (captest2 H1, burst regression)
-                stripped = _REMINDER_ACK_LEAD.sub("", reply, count=1).strip()
+                stripped = _strip_reminder_ack(reply)
                 if stripped != reply.strip():
                     self.trace("reminder_ack_stripped", text=reply[:60])
                     reply = stripped
@@ -21661,6 +21683,27 @@ class Solus:
         self.store.action_log(
             "reminder_cancel" if thing.get("kind") == "reminder"
             else "schedule_cancel", thing["id"])
+
+    def _named_clock_hm(self, text: str) -> str:
+        """A clock time in his message as HH:MM, or "" - "12:30", "12:30pm", "at 9".
+
+        The product's own reader answers the same question for the set path; this
+        is the narrow comparison a cancel needs, because a cancel that names a
+        time has named a different reminder from the one at another time.
+        """
+        m = re.search(r"(?i)\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b",
+                      text or "")
+        if not m:
+            return ""
+        hh, mm, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
+        if ap:
+            if not 1 <= hh <= 12:
+                return ""
+            hh = (hh % 12) + (12 if ap == "pm" else 0)
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            return ""
+        return f"{hh:02d}:{mm:02d}"
+
 
     def _set_things_line(self, want_day: str = "") -> str:
         """What he has set, in one answer, both tables."""
@@ -24408,6 +24451,81 @@ class Solus:
             light = False
             self.trace("light_turn_needs_tools", added=sorted(_added_only)[:6],
                        sched=_sched_turn, words=_tool_words)
+        # A PARSE THAT ALREADY SUCCEEDED DOES NOT NEED THE MODEL'S PERMISSION
+        # (main 12-17). The reader resolves "every day at 12:30" from his own
+        # words, and the same ask on a fresh store calls set_reminder and
+        # writes the row - but in his own chat, whose history already carries
+        # the guard's sentence four or five times, the model answered with a
+        # sentence and made no call at all, with the tool offered and the
+        # normal model in place. History must not be able to veto a parse that
+        # already succeeded, so when his message carries both the reminder cue
+        # and a cadence with a time, the product sets it and says what it set.
+        #
+        # WHAT THIS CANNOT DO: invent one. _recurrence_from_turn returns None
+        # for a bare number ("every day 8 times"), for no time, and for no
+        # cadence, and _reminder_asked is the same cue check the tool itself
+        # runs - so an ask that is not a reminder with a resolved time falls
+        # through to the model exactly as before. The guard stays too: this
+        # branch can only make a true statement, and a turn that claims a
+        # change it did not make is still withdrawn.
+        if not getattr(self, "_delegated_this_turn", False) \
+                and isinstance(user_content, str) and not needs_vision:
+            _det_when = _recurrence_from_turn(user_content)
+            if _det_when and _is_a_reminder_request(user_content):
+                # the OBJECT, not the whole ask: "remind me to check the box
+                # at 12:30 every day" is the sentence, and a reminder whose
+                # text is the sentence reads back to him as his own words
+                # twice over.
+                _obj = re.sub(r"(?i)^\s*(please\s+)?remind me\s+(to\s+)?",
+                              "", user_content).strip()
+                for _w in _det_when.split():
+                    _obj = re.sub(rf"(?i)\b{re.escape(_w)}\b", "", _obj)
+                _obj = re.sub(r"\s{2,}", " ", _obj).strip(" ,.-")
+                if not _obj:
+                    _obj = user_content
+                _det_out = await self._front_tool({
+                    "id": "det_reminder", "type": "function",
+                    "function": {"name": "set_reminder",
+                                 "arguments": json.dumps(
+                                     # THE CADENCE IS PROTECTED TWICE, on
+                                     # purpose: this argument carries it, and
+                                     # set_reminder recovers it from his words
+                                     # when a caller omits it. Deleting either
+                                     # one alone leaves the suite green - the
+                                     # acceptance test reds only when BOTH are
+                                     # gone - so a reader tidying one of them
+                                     # will see no red and should read this
+                                     # before deciding it is redundant.
+                                     {"text": _obj,
+                                      "when": _det_when})}})
+                _det_line = str(_det_out or "")
+                if _det_line and not _det_line.lower().startswith("error"):
+                    # THE SENTENCE COMES FROM THE ROW, NOT FROM THE TOOL'S
+                    # RETURN (main 12-17). What set_reminder returns is written
+                    # for the model - "scheduled #1 (cron 30 12 * * *), first
+                    # fire Fri 18 Dec, 12:30 - that is inside your quiet hours,
+                    # so it starts at 07:00 ... reduced tools" - and sending
+                    # that to a person is not an answer. The row holds the time
+                    # that will actually fire, so the sentence is built from it
+                    # and cannot guess the wrong half of the day.
+                    _row = self.store.db.execute(
+                        "SELECT text, next_due FROM schedules "
+                        "ORDER BY id DESC LIMIT 1").fetchone()
+                    if _row is not None:
+                        _det_line = (f"Reminder set: {_row['text']} - "
+                                     f"{_det_when}, first at "
+                                     f"{self._clock_hm(_row['next_due'])}.")
+                    self.trace("deterministic_reminder",
+                               when=_det_when[:40], line=_det_line[:80])
+                    # THE REPLY PATH SAYS THE RETURNED LINE. Saying it here
+                    # too put every reminder on his screen twice - the block
+                    # said it and the outer reply said the same line again,
+                    # and the test missed it because it stubbed _say.
+                    self.store.add_message(CHAT_SESSION, "assistant",
+                                           _det_line)
+                    return _det_line
+                self.trace("deterministic_reminder_fell_through",
+                           when=_det_when[:40], out=_det_line[:120])
         light_retried = False
         claim_retried = False
         for _ in range(steps):
@@ -24418,7 +24536,8 @@ class Solus:
                 _offered = tools.filter_tools(base_front_tools, fc)
                 msg = await self._chat(msgs, tools=_offered,
                                           needs_vision=needs_vision,
-                                          light=light, _stream_app=not light,
+                                          light=light,
+                                          _stream_app=not light,
                                           hedge=True)
                 # the wait is over: a later one in this turn speaks again
                 self._wait_noted = False
@@ -29552,6 +29671,56 @@ _RECURRENCE_TURN = re.compile(
     r"sunday))\b")
 
 
+def _is_a_reminder_request(turn: str) -> bool:
+    """A REQUEST, not a mention (gate 12-17).
+
+    tools._reminder_asked answers "does this message name a reminder" - the
+    right question inside the tool, where the model still decides what to do
+    with the answer. Wired into a deterministic gate it authorised a row for
+    anything that mentioned the word: "what is my reminder at 12:30 every
+    day?", "why didn't my reminder at 12:30 every day fire?", "I already have
+    a reminder at 12:30 every day" all wrote one on a branch that had this
+    test as _reminder_asked alone. So a question is a question, and a
+    statement about a reminder that already exists is not an ask to set one.
+    """
+    t = (turn or "").strip()
+    if not t:
+        return False
+    # AN ALLOWLIST, NOT A BLOCKLIST (gate 12-17). The blocklist below caught
+    # the shapes I had seen and missed two that are not requests at all -
+    # "reminders at 12:30 every day annoy me" and "the reminder at 12:30 every
+    # day is wrong" - each of which wrote a row with the complaint as its
+    # text. A list of exclusions always has one more sentence in it, so the
+    # gate now requires a REQUEST SHAPE and everything else goes to the model.
+    if not re.search(r"(?i)(\bremind\s+(me|us)\b|"
+                     r"\bset\b[^.!?]{0,24}\breminder\b|"
+                     r"\b(?:don'?t|do\s+not)\s+forget\b|"
+                     r"\btell\s+me\b[^.!?]{0,60}\bto\b)", t):
+        return False
+    if "?" in t:
+        return False
+    if re.match(r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
+                r"was|were|can|could|should|would|will|have|has|am)\b", t):
+        return False
+    if re.search(r"(?i)\b(i already|i have|i've|there is|there's|"
+                 r"i had|i got)\b", t):
+        return False
+    # A CANCEL IS THE OPPOSITE SHAPE (main 12-17). "cancel my reminder at
+    # 12:30 every day" names a reminder AND a resolved cadence, so a gate
+    # that only asks "does this name a reminder with a time" sets one on a
+    # request to stop it. The cancel lane usually answers first, which is
+    # exactly why this would have waited for the day that lane misses.
+    if re.search(r"(?i)^\s*(?:please\s+)?(?:can you\s+)?(?:cancel|delete|"
+                 r"remove|stop|drop|clear|kill|turn off|switch off|end)\b",
+                 t):
+        return False
+    # THE ALLOWLIST IS THE ANSWER. tools._reminder_asked is the tool's own
+    # cue check and it does not know every request shape ("don't forget to
+    # ..." is a reminder and it returns False for it), so it is not consulted
+    # here: the shape test above is the request test.
+    return True
+
+
 def _recurrence_from_turn(turn: str):
     """'every day at 12:30am' from a message that says it, or None.
 
@@ -30007,6 +30176,33 @@ def _check_back_due(phrase: str, tz: str, now: float | None = None):
             return None
         d += timedelta(days=1)
     return d.timestamp()
+
+
+def _strip_reminder_ack(reply: str) -> str:
+    """The reply, minus a leading reminder ack - and never a fragment.
+
+    The tool's own ack already went out when the row was written, so a reply
+    that repeats it is stripped. What the strip used to leave behind was a
+    clause with no subject: "Reminder set for 12:30 every day. And I offered
+    to move it if you want a different time." became "And I offered to move it
+    if you want a different time." - a sentence whose first half was removed,
+    delivered to him as the answer (acceptance, 12-17).
+
+    A remainder that cannot stand alone - one that opens with a conjunction or
+    a connective - is dropped rather than repaired: the ack said what happened,
+    and a rewritten fragment is a sentence he did not get from us either way.
+    """
+    stripped = _REMINDER_ACK_LEAD.sub("", reply or "", count=1).strip()
+    if stripped == (reply or "").strip():
+        return reply
+    if re.match(r"(?i)^(and|but|or|so|then|also|plus|because|which|that|"
+                r"though|although|while)\b", stripped):
+        return ""
+    if stripped and stripped[0].islower():
+        # a lower-case opener is the same defect in another shape: the strip
+        # took the capital with it
+        return ""
+    return stripped
 
 
 _REMINDER_ACK_LEAD = re.compile(
@@ -31381,7 +31577,7 @@ _SET_ASK = re.compile(
     r"what(?:'s|\s+is)\s+(?:on|set|scheduled|coming\s+up)|"
     r"(?:list|show)\s+(?:me\s+)?(?:my\s+|all\s+)?"
     r"(?:reminders?|schedules?|scheduled\s+(?:jobs?|things?))|"
-    r"my\s+(?:reminders?|schedules?)|what\s+am\s+i\s+tracking)"
+    r"my\s+(?:reminders?|schedules?)\s*[?.!]*$|what\s+am\s+i\s+tracking)"
     r"(.*)$")
 
 # "cancel the morning one": a bucket, not a name (12-17)
