@@ -39,7 +39,7 @@ def test_a_bidi_control_in_a_refused_path_is_not_shown_raw(tmp_path, bad):
 
 
 def test_a_zero_width_or_control_character_is_not_shown_raw(tmp_path):
-    for ch in ("\u200b", "\u200e", "\ufeff", "\x07"):
+    for ch in ("\u200b", "\ufeff", "\x07", "\x1b"):
         out = _run(tmp_path, f"echo x > /etc/a{ch}b.conf")
         assert ch not in out, f"{ch!r} reached the sentence: {out!r}"
 
@@ -86,5 +86,48 @@ def test_the_builder_on_its_own(tmp_path):
     from solus.carddisplay import escape_unsafe
     assert escape_unsafe("/etc/a\u202eb.conf") == "/etc/a\\u202eb.conf"
     assert escape_unsafe("/etc/a\u2028b") == "/etc/a\\u2028b"
+    assert escape_unsafe("/etc/a\x00b") == "/etc/a\\x00b"   # NUL, pylint E2514
+    assert escape_unsafe("/etc/a\x1bb") == "/etc/a\\x1bb"   # ESC, pylint E2513
     assert escape_unsafe("/etc/plain.conf") == "/etc/plain.conf"
     assert escape_unsafe("") == ""
+
+
+def test_left_to_right_mark_is_escaped_in_a_path(tmp_path):
+    """pylint leaves U+200E out because it cannot hide source code. A PATH is a
+    value, not a sentence: /etc/a<LRM>b and /etc/ab are different files that
+    read identically, so the reader has to be able to tell them apart."""
+    out = _run(tmp_path, "echo x > /etc/a\u200eb.conf")
+    assert "\u200e" not in out, out
+    assert "\\u200e" in out, out
+
+
+def test_the_other_invisible_non_joiners_are_still_escaped(tmp_path):
+    """The Cf class, less the two joiners a real name may carry. SOFT HYPHEN
+    and WORD JOINER hide text exactly as the bidi controls do and are in no
+    script's name, so exempting them would have been the class rule's cost
+    without its reason."""
+    for ch in ("\u00ad", "\u2060"):
+        out = _run(tmp_path, f"echo x > /etc/a{ch}b.conf")
+        assert ch not in out, f"{ch!r} reached the sentence: {out!r}"
+
+
+def test_a_joiner_in_a_real_name_survives(tmp_path):
+    """ZWNJ and ZWJ change how a word renders in Persian and Devanagari, so a
+    path with one is a real path."""
+    path = "/etc/می\u200cخواهم\u200dनमस्ते.txt"
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    ctx = tools.ToolContext(app.cfg, app.store)
+    try:
+        out = asyncio.run(tools.run_tool(
+            "write_file", {"path": path, "content": "x"}, ctx, app))
+    finally:
+        srv.stop()
+    assert path in out, out
+
+
+def test_the_prose_path_keeps_left_to_right_mark():
+    """The other side of the decision: in prose LRM is part of the text and RTL
+    scripts use it, so the reply pass leaves it alone while the path pass
+    escapes it. Two rules, both named where they are made."""
+    from solus.carddisplay import sanitize_command_for_display as show
+    assert "\u200e" in show("a\u200eb", prose=True)
