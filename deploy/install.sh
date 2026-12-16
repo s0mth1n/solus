@@ -28,9 +28,13 @@
 #   /var/lib/solus  the data dir (the agent's memory, database, backups)
 set -euo pipefail
 
-PREFIX="${SOLUS_PREFIX:-/opt/solus}"
-ETC="${SOLUS_ETC:-/etc/solus}"
-DATA="${SOLUS_DATA:-/var/lib/solus}"
+ROOT="${SOLUS_ROOT:-}"          # a temp root for the tests; empty on a real host
+PREFIX="${ROOT}${SOLUS_PREFIX:-/opt/solus}"
+ETC="${ROOT}${SOLUS_ETC:-/etc/solus}"
+DATA="${ROOT}${SOLUS_DATA:-/var/lib/solus}"
+UNIT_DIR="${ROOT}/etc/systemd/system"
+BIN_DIR="${ROOT}/usr/local/bin"
+LOGROTATE_DIR="${ROOT}/etc/logrotate.d"
 USER_NAME="${SOLUS_USER:-solus}"
 # the branch deployed defaults to the one this script is running from, so
 # running it out of a checkout installs that checkout's branch, not main
@@ -53,17 +57,80 @@ run()  {
 
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
+# one command, four things it can do. Everything else (data, config) is
+# left alone by all of them unless --purge says otherwise.
+MODE=install
+for a in "$@"; do
+  case "$a" in
+    --upgrade)   MODE=install ;;
+    --rollback)  MODE=rollback ;;
+    --uninstall) MODE=uninstall ;;
+    --purge)     PURGE=1 ;;
+  esac
+done
+
 # ---------------------------------------------------------------- 0. checks
 # a dry run changes nothing, so it needs no root
-[ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] \
+[ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] || [ -n "$ROOT" ] \
   || die "run as root: sudo SOLUS_GIT_TOKEN=... bash $0"
+
+# uninstall: the unit and the code go, his data and config stay unless
+# --purge. Never touches the data directory without the flag.
+if [ "$MODE" = "uninstall" ]; then
+  say "Solus uninstall"
+  if [ "$DRY" = "1" ]; then
+    printf '  would stop and disable solus, remove the unit, %s\n' "$PREFIX"
+    if [ "${PURGE:-0}" = "1" ]; then
+      printf '  would also remove %s and %s (--purge)\n' "$DATA" "$ETC"
+    else
+      printf '  would keep %s and %s (his data and config)\n' "$DATA" "$ETC"
+    fi
+    exit 0
+  fi
+  systemctl stop solus 2>/dev/null || true
+  systemctl disable solus 2>/dev/null || true
+  rm -f "$UNIT_DIR/solus.service"
+  systemctl daemon-reload 2>/dev/null || true
+  rm -f "$BIN_DIR/solus-ctl"
+  rm -rf "$PREFIX"
+  if [ "${PURGE:-0}" = "1" ]; then
+    rm -rf "$DATA" "$ETC"
+    printf '  removed code, unit, %s and %s (--purge)\n' "$DATA" "$ETC"
+  else
+    printf '  removed the code and the unit; %s and %s are untouched\n' \
+      "$DATA" "$ETC"
+    printf '  (run again with --purge to remove them too)\n'
+  fi
+  exit 0
+fi
+
+# rollback: back to the revision the last upgrade replaced
+if [ "$MODE" = "rollback" ]; then
+  say "Solus rollback"
+  prev="$PREFIX/.previous-revision"
+  [ -f "$prev" ] || die "no previous revision recorded at $prev: nothing to roll back to"
+  rev=$(cat "$prev")
+  printf '  rolling %s back to %s\n' "$PREFIX" "$rev"
+  run git -C "$PREFIX" checkout --quiet -f "$rev"
+  if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
+    printf '  test run: pip skipped\n'
+  else
+    run "$PREFIX/venv/bin/pip" install --quiet -r "$PREFIX/backend/requirements.txt"
+  fi
+  run systemctl daemon-reload
+  run systemctl restart solus
+  printf '  rolled back to %s; the data directory and config were not touched\n' "$rev"
+  exit 0
+fi
 
 say "Solus install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
 
 # ------------------------------------------------------------ 1. host packages
 step 1/9 "host packages"
-if command -v apt-get >/dev/null 2>&1; then
+if [ -n "$ROOT" ]; then
+  printf '  test root: no packages to install\n'
+elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update -qq
   run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap ca-certificates ffmpeg
@@ -94,14 +161,21 @@ fi
 
 # --------------------------------------------------------------- 3. the user
 step 3/9 "system user $USER_NAME"
-if id -u "$USER_NAME" >/dev/null 2>&1; then
+if [ -n "$ROOT" ]; then
+  printf '  test root: no system user\n'
+  run install -d -m 0750 "$DATA" "$DATA/data"
+  OWNER=""
+elif id -u "$USER_NAME" >/dev/null 2>&1; then
   printf '  exists\n'
 else
   nologin=$(command -v nologin || echo /bin/false)
   run useradd --system --create-home --home-dir "$DATA" --shell "$nologin" "$USER_NAME"
 fi
-run install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$DATA"
-run install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$DATA/data"
+[ -n "${OWNER+set}" ] || OWNER="-o $USER_NAME -g $USER_NAME"
+# shellcheck disable=SC2086
+run install -d $OWNER -m 0750 "$DATA"
+# shellcheck disable=SC2086
+run install -d $OWNER -m 0750 "$DATA/data"
 
 # --------------------------------------------------------------- 4. the code
 step 4/9 "code in $PREFIX"
@@ -115,11 +189,13 @@ if [ "$DRY" != "1" ]; then
       "$SOLUS_GIT_TOKEN" > "$ASKPASS"
     export GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0
   fi
-  cleanup() { [ -n "${ASKPASS:-}" ] && rm -f "$ASKPASS"; }
+  cleanup() { if [ -n "${ASKPASS:-}" ]; then rm -f "$ASKPASS"; fi; return 0; }
   trap cleanup EXIT
 
   if [ -d "$PREFIX/.git" ]; then
     printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
+    # remember what we are replacing, so --rollback has somewhere to go
+    git -C "$PREFIX" rev-parse HEAD > "$PREFIX/.previous-revision" 2>/dev/null || true
     git -C "$PREFIX" fetch --quiet origin "$BRANCH"
     git -C "$PREFIX" checkout --quiet -f -B "$BRANCH" "origin/$BRANCH"
     git -C "$PREFIX" reset --hard --quiet "origin/$BRANCH"
@@ -136,11 +212,17 @@ fi
 
 # --------------------------------------------------------------- 5. the venv
 step 5/9 "python venv + dependencies"
-if [ ! -x "$PREFIX/venv/bin/python" ]; then
-  run python3 -m venv "$PREFIX/venv"
+if [ "${SOLUS_TEST_FAST:-0}" = "1" ] && [ "$DRY" != "1" ]; then
+  printf '  test run: venv and pip skipped\n'
+  mkdir -p "$PREFIX/venv/bin"
+  ln -sf "$(command -v python3)" "$PREFIX/venv/bin/python"
+else
+  if [ ! -x "$PREFIX/venv/bin/python" ]; then
+    run python3 -m venv "$PREFIX/venv"
+  fi
+  run "$PREFIX/venv/bin/pip" install --quiet --upgrade pip
+  run "$PREFIX/venv/bin/pip" install --quiet -r "$PREFIX/backend/requirements.txt"
 fi
-run "$PREFIX/venv/bin/pip" install --quiet --upgrade pip
-run "$PREFIX/venv/bin/pip" install --quiet -r "$PREFIX/backend/requirements.txt"
 
 # ------------------------------------------------------------- 6. config file
 step 6/9 "config $ETC/config.yaml"
@@ -180,7 +262,7 @@ if bad:
     sys.exit(1)
 print("  overrides applied: telegram on, data %s/data, app api off" % data)
 PY
-  chown root:"$USER_NAME" "$ETC/config.yaml"
+  [ -n "$ROOT" ] || chown root:"$USER_NAME" "$ETC/config.yaml"
   chmod 0640 "$ETC/config.yaml"
 fi
 
@@ -190,7 +272,8 @@ envfile="$ETC/solus.env"
 if [ "$DRY" = "1" ]; then
   printf '  would write %s (0600, owner %s) with the keys from the environment\n' "$envfile" "$USER_NAME"
 else
-  touch "$envfile"; chmod 600 "$envfile"; chown "$USER_NAME" "$envfile"
+  touch "$envfile"; chmod 600 "$envfile"
+  [ -n "$ROOT" ] || chown "$USER_NAME" "$envfile"
   set_kv() {   # set_kv NAME VALUE - replace the line or append it; no echo
     local name="$1" value="$2"
     [ -z "$value" ] && return 0
@@ -225,11 +308,21 @@ PY
   fi
 fi
 
+# ----------------------------------------------------------- 7b. log rotation
+step 7/9 "log rotation"
+if [ -f "$PREFIX/deploy/solus.logrotate" ]; then
+  run install -d -m 0755 "$LOGROTATE_DIR"
+  run install -m 0644 "$PREFIX/deploy/solus.logrotate" "$LOGROTATE_DIR/solus"
+  printf '  installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)\n'
+fi
+
 # -------------------------------------------------------------- 8. the unit
 step 8/9 "systemd unit + operator command"
-run install -m 0644 "$PREFIX/deploy/solus.service" /etc/systemd/system/solus.service
+run install -d -m 0755 "$UNIT_DIR"
+run install -m 0644 "$PREFIX/deploy/solus.service" "$UNIT_DIR/solus.service"
 if [ "$DRY" != "1" ]; then
-  cat > /usr/local/bin/solus-ctl <<'SH'
+  install -d -m 0755 "$BIN_DIR"
+  cat > "$BIN_DIR/solus-ctl" <<'SH'
 #!/bin/sh
 # Solus operator commands: solus-ctl health | check | smoke | logs | restart
 set -e
@@ -250,7 +343,7 @@ case "${1:-health}" in
   *) echo "usage: solus-ctl health|check|smoke|logs|restart|status" >&2; exit 2 ;;
 esac
 SH
-  chmod 0755 /usr/local/bin/solus-ctl
+  chmod 0755 "$BIN_DIR/solus-ctl"
 fi
 run systemctl daemon-reload
 run systemctl enable solus
@@ -260,6 +353,14 @@ step 9/9 "preflight, start, health"
 if [ "$DRY" = "1" ]; then
   printf '  would run --check, then systemctl restart solus, then --health\n'
   printf '\ninstall: dry run finished, nothing changed\n'
+  exit 0
+fi
+
+if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
+  # a test root: no systemd, no real service, so only the unit install and
+  # the enable/restart calls are exercised (the fake systemctl records them)
+  run systemctl restart solus
+  printf '\ninstall: test run finished (unit installed, enable + restart called)\n'
   exit 0
 fi
 

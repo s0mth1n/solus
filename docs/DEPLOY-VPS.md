@@ -1,65 +1,176 @@
 # Deploy on a headless Linux VPS (Nano: 1 CPU / 512 MB)
 
 Solus is one process: Telegram long polling in, free model providers out.
-No app, no phone, no inbound port. This doc only prepares a host; it does
-not sign up for or host anything.
+No app, no phone, no inbound port. This doc prepares a host and installs,
+upgrades, rolls back or removes it. Nothing here signs up for or hosts
+anything.
 
-## 1. Host packages
-    sudo apt-get install -y python3 python3-venv git bubblewrap
-`bubblewrap` gives each shell command a read-only host and no network. If
-it is missing, Solus runs the shell with plain limits and says so in
-`doctor`.
+## 1. The one command
 
-On 512 MB the host needs swap, or a pip install or a memory spike takes
-the agent down with it:
-    sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile
-    sudo mkswap /swapfile && sudo swapon /swapfile
-    echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```sh
+sudo SOLUS_GIT_TOKEN=<pat> SOLUS_TG_TOKEN=<bot token> SOLUS_TG_USER_ID=<your id> \
+  bash deploy/install.sh
+```
+
+Run it from a checkout of this repo (`git clone` it anywhere first, for
+example `/root/solus`). `SOLUS_GIT_TOKEN` is the classic PAT with `repo`; it
+is used only for the clone and is never written into the tree or passed in
+argv.
+
+Optional: `SOLUS_BRANCH` (default: the branch the script runs from),
+`OPENROUTER_API_KEY`, `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, `GROQ_API_KEY`,
+`ZAI_API_KEY`. Preview without changing anything: `SOLUS_DRY_RUN=1`.
+
+What it does, printing a step line for each:
+
+1. host packages (`python3`, `python3-venv`, `pip`, `git`, `bubblewrap`,
+   `ca-certificates`, `ffmpeg`)
+2. a 1 GB swapfile if the box has under 1.5 GB of RAM and no swap
+   (`fallocate` + `mkswap` + `swapon`, and the fstab line, because on 512 MB
+   a pip install or a memory spike otherwise takes the agent down with it)
+3. the `solus` system user (nologin, home `/var/lib/solus`)
+4. the code in `/opt/solus`
+5. the venv and `backend/requirements.txt`
+6. `/etc/solus/config.yaml` (0640, group `solus`) and the data dirs
+   (`/var/lib/solus` 0750)
+7. `/etc/solus/solus.env` (0600, owner `solus`) with the keys from the
+   environment
+8. the logrotate rule `/etc/logrotate.d/solus`
+9. the unit `/etc/systemd/system/solus.service`, `enable` + `restart`, then
+   the preflight (`--check`) and the health check
+
+Paths are fixed, and `deploy/solus.service` assumes them:
+
+| what | where |
+| --- | --- |
+| code + venv | `/opt/solus` |
+| config + keys | `/etc/solus/config.yaml`, `/etc/solus/solus.env` |
+| data (memory, db, backups) | `/var/lib/solus` |
+| unit | `/etc/systemd/system/solus.service` |
+| operator command | `/usr/local/bin/solus-ctl` |
+| logs | the journal, `/var/log/journal` |
+| log rotation | `/etc/logrotate.d/solus` |
+
+The installer writes the config for a VPS: `telegram.enabled: true`, your
+numeric Telegram id in `allowed_users` (several, comma-separated, if you have
+more than one account), `paths.data` under `/var/lib/solus`, `app_api` off
+unless you have a phone app pointed at the box, `limits.workers` by host size
+(2 on a Nano; in-process workers, the providers do the heavy lifting), and
+`deployment: "the owner's VPS (systemd)"`. Edit `/etc/solus/config.yaml` afterwards for anything else.
+
+`bubblewrap` gives each shell command a read-only host and no network. If it
+is missing, Solus runs the shell with plain limits and says so in `doctor`.
 
 No browser on the Nano: an idle headless Chromium alone measures ~230 MB
-(plus ~180 MB per isolated context, 12-09 PSS bench), which leaves no
-safe room beside the agent. browser_contexts_max derives 0 from the
-RAM and browser tools decline cleanly; jobs that need page interaction
-report blocked naming the missing browser. Do not install Chromium
-here.
+(plus ~180 MB per isolated context, 12-09 PSS bench), which leaves no safe
+room beside the agent. `browser_contexts_max` derives 0 from the RAM and
+browser tools decline cleanly; jobs that need page interaction report blocked
+naming the missing browser. Do not install Chromium here.
 
-## 2. Install
-    sudo useradd -r -m -d /var/lib/solus solus
-    sudo git clone https://github.com/s0mth1n/solus /opt/solus
-    sudo python3 -m venv /opt/solus/venv
-    sudo /opt/solus/venv/bin/pip install -r /opt/solus/backend/requirements.txt
-    sudo mkdir -p /etc/solus && sudo cp /opt/solus/backend/config.example.yaml /etc/solus/config.yaml
+## 2. The unit
 
-## 3. Keys and config
-    sudo cp /opt/solus/deploy/solus.env.example /etc/solus/solus.env
-    sudo chmod 600 /etc/solus/solus.env && sudo chown solus /etc/solus/solus.env
-Edit `/etc/solus/solus.env`: the BotFather token and the provider keys
-(env names are in config.yaml `api_key_env`). In `/etc/solus/config.yaml`
-set `data_dir: /var/lib/solus/data`, `telegram.enabled: true`, your
-numeric Telegram id in `allowed_users`, `limits.workers: 2` for this
-host size (in-process workers; the providers do the heavy lifting), and
-`deployment: vps`.
+`User=solus`, `Restart=always`, `RestartSec=5`, `WantedBy=multi-user.target`:
+it comes back after a reboot (enable), after a crash and after a `kill`
+(restart), and it never runs as root. `ExecStartPre` runs `--check`, so a
+config that does not load fails the start instead of half-starting.
+`MemoryMax=350M` plus the 1 GB swap keeps a 512 MB host responsive; the agent
+idles around 150-250 MB.
 
-## 4. Check, then run
-    sudo -u solus env $(cat /etc/solus/solus.env | xargs) /opt/solus/venv/bin/python -m solus --check /etc/solus/config.yaml
-`--check` exits 0 and prints "ok" when config parses, the token and at
-least one provider key are set, the data dir is writable, and bubblewrap
-state is known. Any problem prints one line and exits 1.
+```sh
+systemctl status solus
+journalctl -u solus -f          # logs; "solus up" means polling started
+sudo solus-ctl restart          # also: start, stop, status
+sudo solus-ctl logs             # journalctl follow
+```
 
-    sudo cp /opt/solus/deploy/solus.service /etc/systemd/system/
-    sudo systemctl daemon-reload && sudo systemctl enable --now solus
-    journalctl -u solus -f          # logs; "solus up" means polling started
+Logs go to the journal, which rotates itself. `logrotate` also covers
+`/var/lib/solus/log.jsonl` and `/var/lib/solus/data/log.jsonl`: weekly, four
+kept, compressed, `copytruncate` so the running process keeps its handle.
+Nothing grows without bound.
 
-systemd restarts it on a crash (5 s) and refuses to start when `--check`
-fails. `MemoryMax=350M` plus the 1 GB swap keeps a 512 MB host
-responsive; the agent idles around 150-250 MB.
+## 3. Health
 
-## 5. Use it
-Message the bot on Telegram from an allowed account. Chat, memory,
-workers with reports, reminders and tools all run in this one process.
-Update: `sudo -u solus git -C /opt/solus pull && sudo systemctl restart solus`.
-Backups: data/backups (weekly, also sent to you in Telegram). Restore
-steps are in HOSTING.md.
+```sh
+sudo solus-ctl health
+sudo -u solus /opt/solus/venv/bin/python -m solus --health /etc/solus/config.yaml --json
+```
+
+It answers four things and exits non-zero if any is wrong:
+
+```
+process:   up
+store:     opens
+channel:   reachable (app api listening on 8787)
+providers: 1/7 with a key (openrouter-free)
+telegram:  off
+status:    ok
+```
+
+- **process**: the data-dir lock is held by a live process, with its pid
+- **store**: `solus.db` opens read-only and `kv` reads. A database that exists
+  but will not open is the failure a running process hides until it restarts,
+  so it is checked rather than assumed
+- **channel**: Telegram `getMe` answered, or the app API is listening on its
+  loopback port. One is enough; neither is a failure
+- **providers**: how many configured providers have their key in the
+  environment. It prints `set`/`missing`, never a key
+
+After a restart the same command should show `process: up` with a new pid and
+`status: ok`.
+
+## 4. Upgrade
+
+Run the same command again. The code in `/opt/solus` is refreshed to
+`origin/<branch>`, the venv is topped up, `config.yaml` and `solus.env` are
+left alone (a missing key is appended, an existing one is never rewritten),
+the unit is reinstalled, and the service is restarted only if the preflight
+passes. The data directory is not touched. Before the code is replaced, the
+revision being replaced is written to `/opt/solus/.previous-revision`.
+
+If the new code fails its preflight the service is not restarted, so the old
+process keeps running on the old code, and `--rollback` puts the files back to
+match it.
+
+## 5. Rollback
+
+```sh
+sudo bash deploy/install.sh --rollback
+```
+
+Checks out the revision in `.previous-revision`, reinstalls the requirements
+and restarts. Data and config are untouched. With nothing recorded it says so
+and exits non-zero rather than guessing.
+
+## 6. Uninstall
+
+```sh
+sudo bash deploy/install.sh --uninstall           # keeps his data
+sudo bash deploy/install.sh --uninstall --purge   # removes it too
+```
+
+Without `--purge`: stops and disables the service, removes the unit,
+`solus-ctl` and `/opt/solus`. `/var/lib/solus` and `/etc/solus` stay, and the
+script prints that they are untouched. Reinstalling later finds the same
+memory, database and config.
+
+With `--purge`: removes those two directories as well. That is the only path
+that deletes the agent's memory, and it has to be asked for by name.
+
+## 7. If something goes wrong
+
+```sh
+journalctl -u solus -n 100 --no-pager
+sudo solus-ctl check
+sudo solus-ctl health
+```
+
+`--check` says what in the config does not load (exits 0 and prints "ok" when
+config parses, the token and at least one provider key are set, the data dir
+is writable, and bubblewrap state is known); `--health` says which of the four
+things is wrong. The installer is idempotent: fix the input and run it again.
+
+Backups: data/backups (weekly, also sent to you in Telegram). Restore steps
+are in HOSTING.md.
 
 ## Sandbox is required in production
 

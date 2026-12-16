@@ -1,0 +1,222 @@
+"""The install is one command and a box that comes back after a reboot
+(12-16).
+
+The script runs for real, into a temp root, with a fake systemctl on PATH
+that records what it was asked to do and a local git repo as the source.
+Nothing is installed on this host and nothing is deployed.
+"""
+import os
+import shutil
+import subprocess
+import textwrap
+
+import pytest
+
+SCRIPT = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "..", "deploy", "install.sh")
+
+
+def _repo(tmp_path):
+    """A local repo shaped like solus, so the clone step is real."""
+    src = tmp_path / "src"
+    (src / "backend").mkdir(parents=True)
+    (src / "deploy").mkdir()
+    (src / "backend" / "requirements.txt").write_text("")
+    (src / "backend" / "config.example.yaml").write_text(textwrap.dedent("""\
+        deployment: "x"
+        telegram:
+          enabled: false
+          token_env: SOLUS_TG_TOKEN
+          allowed_users: []
+        paths:
+          data: ./data
+        limits:
+          workers: 4
+        services:
+          app_api: false
+    """))
+    (src / "deploy" / "solus.service").write_text("UNIT\n")
+    (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=src, check=True)
+    subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a",
+                    "commit", "-qm", "one"], cwd=src, check=True)
+    bare = tmp_path / "origin.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(bare)],
+                   check=True)
+    return bare
+
+
+def _fakebin(tmp_path):
+    """systemctl that records its calls, plus a runuser that just runs."""
+    b = tmp_path / "fakebin"
+    b.mkdir()
+    log = tmp_path / "systemctl.log"
+    (b / "systemctl").write_text(textwrap.dedent(f"""\
+        #!/bin/sh
+        echo "$@" >> {log}
+        exit 0
+    """))
+    (b / "runuser").write_text("#!/bin/sh\nshift 2\nexec \"$@\"\n")
+    for name in ("systemctl", "runuser"):
+        os.chmod(b / name, 0o755)
+    return b, log
+
+
+def _env(tmp_path, repo, fakebin):
+    env = dict(os.environ)
+    env.update({
+        "PATH": f"{fakebin}:{env['PATH']}",
+        "SOLUS_ROOT": str(tmp_path / "root"),
+        "SOLUS_REPO": str(repo),
+        "SOLUS_BRANCH": "main",
+        "SOLUS_TEST_FAST": "1",
+        "SOLUS_TG_TOKEN": "123:fake",
+        "SOLUS_TG_USER_ID": "424242",
+        "OPENROUTER_API_KEY": "sk-or-test",
+    })
+    return env
+
+
+def _install(tmp_path, repo, fakebin, *args):
+    return subprocess.run(["bash", SCRIPT, *args], env=_env(tmp_path, repo,
+                                                            fakebin),
+                          capture_output=True, text=True, timeout=120)
+
+
+def _root(tmp_path):
+    return tmp_path / "root"
+
+
+def test_one_command_installs_everything_it_needs(tmp_path):
+    repo = _repo(tmp_path)
+    fakebin, log = _fakebin(tmp_path)
+    r = _install(tmp_path, repo, fakebin)
+    assert r.returncode == 0, r.stdout + r.stderr
+    root = _root(tmp_path)
+    # the code, the data dir with the right mode, the config path
+    assert (root / "opt/solus/backend/requirements.txt").exists()
+    data = root / "var/lib/solus"
+    assert data.is_dir() and (data.stat().st_mode & 0o777) == 0o750
+    assert (data / "data").is_dir()
+    cfg = root / "etc/solus/config.yaml"
+    assert cfg.exists() and (cfg.stat().st_mode & 0o777) == 0o640
+    assert "allowed_users: [424242]" in cfg.read_text()
+    env = root / "etc/solus/solus.env"
+    assert env.exists() and (env.stat().st_mode & 0o777) == 0o600
+    assert "OPENROUTER_API_KEY=sk-or-test" in env.read_text()
+    # the unit, the operator command, the rotation rule
+    assert (root / "etc/systemd/system/solus.service").exists()
+    assert (root / "usr/local/bin/solus-ctl").exists()
+    assert (root / "etc/logrotate.d/solus").exists()
+    # and it was enabled (starts on boot) and started
+    calls = log.read_text()
+    assert "daemon-reload" in calls and "enable solus" in calls
+    assert "restart solus" in calls
+
+
+def test_the_unit_restarts_on_failure_starts_on_boot_and_is_not_root():
+    unit = open(os.path.join(os.path.dirname(SCRIPT), "solus.service")).read()
+    assert "Restart=always" in unit
+    assert "WantedBy=multi-user.target" in unit
+    assert "User=solus" in unit and "User=root" not in unit
+    assert "ReadWritePaths=/var/lib/solus" in unit
+
+
+def test_logs_have_a_rotation_rule_that_bounds_them():
+    rule = open(os.path.join(os.path.dirname(SCRIPT),
+                             "solus.logrotate")).read()
+    assert "weekly" in rule and "rotate 4" in rule
+    assert "/var/lib/solus" in rule
+    assert "missingok" in rule
+
+
+def test_a_restart_after_a_kill_is_what_the_unit_is_for(tmp_path):
+    """The restart policy is the unit's, so the test proves the unit says
+    so and that install enabled it; a real systemd is not on this host."""
+    unit = open(os.path.join(os.path.dirname(SCRIPT), "solus.service")).read()
+    assert "Restart=always" in unit and "RestartSec=" in unit
+    repo = _repo(tmp_path)
+    fakebin, log = _fakebin(tmp_path)
+    assert _install(tmp_path, repo, fakebin).returncode == 0
+    assert "enable solus" in log.read_text()
+
+
+def test_an_upgrade_keeps_the_data_and_the_config(tmp_path):
+    repo = _repo(tmp_path)
+    fakebin, log = _fakebin(tmp_path)
+    assert _install(tmp_path, repo, fakebin).returncode == 0
+    root = _root(tmp_path)
+    his = root / "var/lib/solus/data/solus.db"
+    his.write_text("his memory")
+    cfg = root / "etc/solus/config.yaml"
+    before = cfg.read_text()
+    # a second run is the upgrade path
+    assert _install(tmp_path, repo, fakebin).returncode == 0
+    assert his.read_text() == "his memory"
+    assert cfg.read_text() == before
+    # and the revision it replaced is recorded, so --rollback has a target
+    prev = root / "opt/solus/.previous-revision"
+    assert prev.exists() and len(prev.read_text().strip()) == 40
+
+
+def test_rollback_goes_back_and_leaves_the_data_alone(tmp_path):
+    repo = _repo(tmp_path)
+    fakebin, log = _fakebin(tmp_path)
+    assert _install(tmp_path, repo, fakebin).returncode == 0
+    # the second run is an upgrade; it records the revision it replaced
+    assert _install(tmp_path, repo, fakebin).returncode == 0
+    root = _root(tmp_path)
+    (root / "var/lib/solus/data/solus.db").write_text("his memory")
+    r = _install(tmp_path, repo, fakebin, "--rollback")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "rolling" in r.stdout and "not touched" in r.stdout
+    assert (root / "var/lib/solus/data/solus.db").read_text() == "his memory"
+
+
+def test_rollback_with_nothing_recorded_says_so(tmp_path):
+    repo = _repo(tmp_path)
+    fakebin, _ = _fakebin(tmp_path)
+    r = _install(tmp_path, repo, fakebin, "--rollback")
+    assert r.returncode != 0
+    assert "nothing to roll back to" in (r.stdout + r.stderr)
+
+
+def test_uninstall_keeps_his_data_unless_he_asks(tmp_path):
+    repo = _repo(tmp_path)
+    fakebin, log = _fakebin(tmp_path)
+    assert _install(tmp_path, repo, fakebin).returncode == 0
+    root = _root(tmp_path)
+    (root / "var/lib/solus/data/solus.db").write_text("his memory")
+    r = _install(tmp_path, repo, fakebin, "--uninstall")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (root / "opt/solus").exists()
+    assert not (root / "etc/systemd/system/solus.service").exists()
+    # his data and config are untouched
+    assert (root / "var/lib/solus/data/solus.db").read_text() == "his memory"
+    assert (root / "etc/solus/config.yaml").exists()
+    assert "untouched" in r.stdout
+
+
+def test_uninstall_with_purge_removes_them_too(tmp_path):
+    repo = _repo(tmp_path)
+    fakebin, _ = _fakebin(tmp_path)
+    assert _install(tmp_path, repo, fakebin).returncode == 0
+    root = _root(tmp_path)
+    (root / "var/lib/solus/data/solus.db").write_text("his memory")
+    r = _install(tmp_path, repo, fakebin, "--uninstall", "--purge")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (root / "var/lib/solus").exists()
+    assert not (root / "etc/solus").exists()
+
+
+def test_a_dry_run_changes_nothing(tmp_path):
+    repo = _repo(tmp_path)
+    fakebin, _ = _fakebin(tmp_path)
+    env = _env(tmp_path, repo, fakebin)
+    env["SOLUS_DRY_RUN"] = "1"
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=120)
+    assert r.returncode == 0
+    assert "dry run finished" in r.stdout
+    assert not (_root(tmp_path) / "opt/solus").exists()

@@ -1,0 +1,15 @@
+# The app writes data/log.jsonl itself and rotates it at 1 MB; this is the
+# outer net, so a bug in that rotation can never fill the disk. journald
+# already rotates what goes to stdout.
+/var/lib/solus/log.jsonl
+/var/lib/solus/data/log.jsonl
+{
+    weekly
+    rotate 4
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su solus solus
+}
