@@ -2063,13 +2063,80 @@ class Solus:
             self._beat("alive")
             try:
                 self.store.kv_set("alive_ts", str(time.time()))
-            except Exception:
-                pass
+            except Exception as e:      # noqa: BLE001 - the loop must keep going
+                # NOT A PASS (main 12-17): a loop whose only output is a write
+                # that fails was indistinguishable from a loop that was working,
+                # and that is how a box went deaf for 34 minutes with nothing
+                # said. The store's own hook has already counted it and told
+                # him; the loop says which loop it was and keeps beating.
+                self.trace("alive_write_failed", err=type(e).__name__)
             self._loop_waiting("alive", "the next pulse, 20s out", seconds=20)
             await asyncio.sleep(20)
 
+    #: consecutive failed writes before he is told the store is not saving
+    STORE_FAIL_LINE_AT = 3
+
+    def _store_write_failed(self, exc, n: int) -> None:
+        """A store that cannot be written is a state, and it is said out loud.
+
+        Live 12-17: the store stopped accepting writes at 21:23:46 and the bot
+        was deaf for 34 minutes. systemctl said active, 0 restarts, the journal
+        was still being written by another loop, and a grep for locked,
+        OperationalError, database, sqlite or readonly over the whole window
+        returned nothing - because every writer swallowed the failure with
+        `except Exception: pass`. A store that cannot be written breaks
+        reminders, schedules, memory and replies at once, so it gets one line
+        rather than silence."""
+        # TRACE AT THE EDGES, NOT ON EVERY FAILURE (gate 12-17): at fifty
+        # failures a second this wrote fifty lines a second and the log rotated
+        # every few seconds, burying the thing it was recording. The first one
+        # and the one that speaks are the two that carry information.
+        if n == 1 or n == self.STORE_FAIL_LINE_AT:
+            self.trace("store_write_failed", n=n, err=type(exc).__name__,
+                       msg=str(exc)[:120])
+        if n != self.STORE_FAIL_LINE_AT:
+            return
+        self._store_said_failed = True
+        self._store_line(
+            "I cannot save anything right now - reminders, memory and "
+            "schedules are not being written. I am still answering, and I "
+            "will tell you when saving works again.")
+
+    def _store_write_recovered(self) -> None:
+        """Saving works again - and only if he was told it stopped.
+
+        THE RECOVERY LINE FLAPPED (gate 12-17): the hook fired whenever the
+        counter was non-zero, so three single failures each followed by a
+        success produced THREE "Saving works again." lines and never the
+        cannot-save line at all - he was told saving worked again for failures
+        he was never told about, over and over. One flag, set when the line is
+        actually said, is the whole fix."""
+        self.trace("store_write_recovered")
+        if not getattr(self, "_store_said_failed", False):
+            return
+        self._store_said_failed = False
+        self._store_line("Saving works again.")
+
+    def _store_line(self, text: str) -> None:
+        """Say one line about the store, and never let the store stop the line."""
+        async def _say_it():
+            try:
+                await self._say(text, proactive=True)
+            except Exception as e:  # noqa: BLE001 - the words are best-effort
+                self.trace("store_line_unsaid", err=type(e).__name__)
+        try:
+            self._spawn(_say_it())
+        except Exception as e:      # noqa: BLE001
+            self.trace("store_line_unsaid", err=type(e).__name__)
+
     def _wire_modules(self) -> None:
         """Attach the optional modules the services toggles turn on."""
+        # a write that fails is a state, not a pass (main 12-17)
+        try:
+            self.store.write_fail_hook = self._store_write_failed
+            self.store.write_ok_hook = self._store_write_recovered
+        except Exception:       # noqa: BLE001 - the hooks are best-effort
+            pass
         from . import (appapi, browser, dream, goals, heartbeat,
                        mirror, phone, watch)
         cfg = self.cfg

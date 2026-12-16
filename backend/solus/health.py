@@ -143,13 +143,31 @@ def _store(data_dir: str) -> dict:
             con.execute("SELECT 1 FROM kv LIMIT 1").fetchone()
         finally:
             con.close()
-        return {"ok": True, "error": "", "path": path}
     except sqlite3.Error as e:
         # what sqlite said, not what kind of object raised: this string
         # reaches /status and the doctor's line (12-17)
         from .words import words
-        return {"ok": False,
+        return {"ok": False, "writable": False,
                 "error": "the database would not open: " + words(e)}
+    # A STORE THAT READS BUT CANNOT BE WRITTEN IS A DEAF BOT (live 12-17): this
+    # check only ever read, so a box whose store stopped accepting writes
+    # reported healthy for half an hour while nothing was polled, answered or
+    # remembered. The probe writes one row and removes it again.
+    try:
+        con = sqlite3.connect(path, timeout=2.0)
+        try:
+            con.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
+                        ("health_write_probe", str(time.time())))
+            con.commit()
+            con.execute("DELETE FROM kv WHERE k=?", ("health_write_probe",))
+            con.commit()
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        from .words import words
+        return {"ok": True, "writable": False, "path": path,
+                "error": "the database will not accept a write: " + words(e)}
+    return {"ok": True, "writable": True, "error": "", "path": path}
 
 
 def _channel(cfg, tg) -> dict:
@@ -231,6 +249,11 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
                         + (f", pid {pid_now} is gone" if pid_now else "") + ")")
     if not store["ok"]:
         problems.append(f"store will not open: {store['error']}")
+    elif not store.get("writable", True):
+        # the failure that hides every other failure: the bot looks fine and is
+        # not writing anything (live 12-17)
+        problems.append(store.get("error") or "the store will not accept a "
+                        "write, so nothing is being saved")
     if not with_key:
         problems.append("no provider has its key in the environment")
     if not chan["ok"]:

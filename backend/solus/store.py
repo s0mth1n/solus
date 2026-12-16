@@ -734,6 +734,13 @@ def _in_event_loop() -> bool:
         return False
 
 
+#: a statement that changes the database. The connection counts a failure of one
+#: of these as a store that cannot be written (main 12-17), so every writer in
+#: every module is covered by one rule instead of by 196 try/except blocks.
+_IS_WRITE = re.compile(r"(?is)^\s*(?:insert|update|delete|replace|create|drop"
+                       r"|alter|vacuum|pragma\s+\w+\s*=)")
+
+
 class _GuardedDB:
     """Thread-safe wrapper around the sqlite3 connection (idea: Hermes's
     hermes_state_loop_guard). One lock serializes all access so async
@@ -757,7 +764,15 @@ class _GuardedDB:
             self._store.loop_warnings.append(
                 " ".join(str(sql).split())[:80])
         with self._lock:
-            return self._raw.execute(sql, *args)
+            try:
+                cur = self._raw.execute(sql, *args)
+            except Exception as e:      # noqa: BLE001 - counted, then re-raised
+                if _IS_WRITE.match(str(sql).lstrip()):
+                    self._store._write_failed(e)
+                raise
+        if _IS_WRITE.match(str(sql).lstrip()):
+            self._store._write_touched = True
+        return cur
 
     def executemany(self, sql, *args):
         if self._store.loop_guard and _in_event_loop():
@@ -768,7 +783,15 @@ class _GuardedDB:
 
     def commit(self):
         with self._lock:
-            return self._raw.commit()
+            try:
+                out = self._raw.commit()
+            except Exception as e:      # noqa: BLE001 - counted, then re-raised
+                self._store._write_failed(e)
+                raise
+        if getattr(self._store, "_write_touched", False):
+            self._store._write_touched = False
+            self._store._write_ok()
+        return out
 
     def __enter__(self):
         # one guarded transaction: the lock is held for the whole block
@@ -1895,6 +1918,9 @@ class Store:
             raw.execute("PRAGMA busy_timeout=3000")
         except sqlite3.Error:
             pass
+        #: set when a write statement has run and not yet committed, so a
+        #: successful commit is what resets the failure count (main 12-17)
+        self._write_touched = False
         self.db = _GuardedDB(raw, self)
         # THE VERSION IS CHECKED BEFORE ANY DDL RUNS (main 12-16). A store
         # written by a newer build has to be refused with a plain line, and
@@ -7450,6 +7476,37 @@ class Store:
             " LIMIT ?", (max(1, min(int(limit), 200)),)).fetchall()
         return [dict(r) for r in rows]
 
+    # ---- a write that fails must be visible (main 12-17) ----
+    # His box went deaf for 34 minutes: a write to the live sqlite stopped
+    # working, every writer was wrapped in `except Exception: pass`, and the
+    # only sign was two kv ages frozen in a health line nobody was watching.
+    # A store that cannot be written breaks reminders, schedules, memory and
+    # replies at once, so a failed write is now a state, not a pass.
+    #: called with (exc, consecutive_failures) on every failed write
+    write_fail_hook = None
+    #: called with no arguments when a write succeeds after a failure
+    write_ok_hook = None
+
+    def _write_failed(self, exc: BaseException) -> None:
+        self._write_fails = int(getattr(self, "_write_fails", 0) or 0) + 1
+        hook = getattr(self, "write_fail_hook", None)
+        if hook is not None:
+            try:
+                hook(exc, self._write_fails)
+            except Exception:       # noqa: BLE001 - a hook never breaks a write
+                pass
+
+    def _write_ok(self) -> None:
+        if not int(getattr(self, "_write_fails", 0) or 0):
+            return
+        self._write_fails = 0
+        hook = getattr(self, "write_ok_hook", None)
+        if hook is not None:
+            try:
+                hook()
+            except Exception:       # noqa: BLE001
+                pass
+
     def kv_set(self, k: str, v: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)", (k, v))
         self.db.commit()
@@ -7457,6 +7514,20 @@ class Store:
     def kv_del(self, k: str) -> None:
         self.db.execute("DELETE FROM kv WHERE k=?", (k,))
         self.db.commit()
+
+    def writable(self) -> bool:
+        """Can the store be WRITTEN right now, not merely read?
+
+        Every health check this app had only ever read, which is why a box that
+        could not write a single row reported healthy for half an hour while
+        the bot was deaf (live 12-17). This is the probe: one tiny row, written
+        and removed through the same path every other write takes."""
+        try:
+            self.kv_set("write_probe", str(time.time()))
+            self.kv_del("write_probe")
+        except Exception:           # noqa: BLE001 - the answer is the return
+            return False
+        return True
 
     def search_cache_get(self, qkey: str, ttl: float) -> str:
         r = self.db.execute("SELECT ts, body FROM search_cache"
