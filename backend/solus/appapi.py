@@ -28,7 +28,7 @@ import os
 import re
 import secrets
 import time
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from . import buildinfo
 from .visible import scrub_ids
@@ -903,6 +903,8 @@ class AppAPI:
             except ValueError:
                 raise _Bad(400, "bad since")
             return await self._stream(writer, since)
+        if path == "/v1/files" and method == "GET":
+            return await self._json(writer, 200, self.files_listing())
         if path.startswith("/v1/file/") and method == "GET":
             return await self._file(writer, path[len("/v1/file/"):])
         if path == "/v1/history" and method == "GET":
@@ -2327,6 +2329,89 @@ class AppAPI:
             except asyncio.TimeoutError:
                 writer.write(b": keepalive\n\n")
                 await writer.drain()
+
+    def files_listing(self) -> dict:
+        """What is actually on this box, in the one place the app shows it.
+
+        The app had a way to fetch a file by name and no way to find one: a
+        file in the inbox, a file in out/, and a file split into parts were
+        all real and none of them were listed anywhere. This is the listing
+        the page draws: name, size, when, where it came from, and whether it
+        is one part of a bigger file.
+
+        A split set is presented as a set - one entry with its parts under it
+        and the join line - because a part on its own is not a file he can
+        use. Everything here is inside the data folder; nothing outside it is
+        ever listed or served (the same rule the delivery path keeps).
+        """
+        root = os.path.realpath(str(self.data_dir))
+
+        def _inside(p: str) -> bool:
+            real = os.path.realpath(p)
+            return real == root or real.startswith(root + os.sep)
+
+        def _entry(path: str, kind: str) -> dict | None:
+            try:
+                st = os.stat(path)
+            except OSError:
+                return None
+            if not _inside(path):
+                return None
+            return {"name": os.path.basename(path),
+                    "size": int(st.st_size),
+                    "when": int(st.st_mtime),
+                    "kind": kind,
+                    "url": "/v1/file/" + quote(os.path.basename(path))}
+
+        files, split = [], {}
+        try:
+            for name in sorted(os.listdir(self.out_dir)):
+                p = os.path.join(self.out_dir, name)
+                if not os.path.isfile(p) or name.startswith("."):
+                    continue
+                e = _entry(p, "delivered")
+                if e:
+                    files.append(e)
+        except OSError:
+            pass
+        inbox = os.path.join(root, "inbox")
+        try:
+            for name in sorted(os.listdir(inbox)):
+                p = os.path.join(inbox, name)
+                if not os.path.isfile(p) or name.startswith("."):
+                    continue
+                e = _entry(p, "inbox")
+                if e:
+                    files.append(e)
+        except OSError:
+            pass
+        parts_dir = os.path.join(self.out_dir, "split")
+        try:
+            for name in sorted(os.listdir(parts_dir)):
+                p = os.path.join(parts_dir, name)
+                if not os.path.isfile(p) or ".part" not in name:
+                    continue
+                e = _entry(p, "part")
+                if not e:
+                    continue
+                set_name = name.split(".part", 1)[0]
+                split.setdefault(set_name, []).append(e)
+        except OSError:
+            pass
+        sets = []
+        for set_name, parts in sorted(split.items()):
+            parts.sort(key=lambda x: x["name"])
+            sets.append({
+                "name": set_name,
+                "kind": "split",
+                "parts": parts,
+                "size": sum(p["size"] for p in parts),
+                "when": max(p["when"] for p in parts),
+                "join": f"cat {set_name}.part* > {set_name}",
+                "url": parts[0]["url"] if parts else ""})
+        files.sort(key=lambda x: x["when"], reverse=True)
+        return {"count": len(files) + len(sets), "files": files,
+                "split_sets": sets}
 
     def _delivered_file(self, name: str) -> str | None:
         """A delivered file the URL names by basename: workers write to
