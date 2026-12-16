@@ -18714,6 +18714,19 @@ class Solus:
             briefs.append(gbrief)
         self.store.db.commit()
         self.store.kv_set(f"group:{gid}", json.dumps(ids))
+        # one line for the whole group, before the first sibling starts.
+        # A group delegation used to begin with nothing but a reaction, so
+        # the first thing he saw was a tool step or the result itself, and
+        # it was the one delegate path that never said the work had started
+        if mid:
+            await self._ack_task(ids[0], mid, goal)
+            for tid in ids[1:]:
+                # that one line covers every sibling: the rest are marked
+                # told so no sibling sends a second line of its own
+                try:
+                    self.store.task_mark_acked(tid)
+                except Exception:      # noqa: BLE001 - an ack is best-effort
+                    pass
         for tid, (title, _, _), gbrief in zip(ids, members, briefs):
             self._start_worker(tid, title, gbrief)
         if mid:
