@@ -1644,6 +1644,163 @@ def _outside_code(text: str, fn, code_fn=None) -> str:
     return "\n".join(out)
 
 
+# ---- tables and checklists, built once for every outbound render ---------
+#
+# Telegram has no table element and no checkbox: a pipe table arrives as a
+# wall of pipes, unreadable at phone width, and a checklist arrives as
+# "[ ]". Both are built into the source before it is split, so the rich
+# render and the plain fallback carry the same rows and the chunker can
+# never cut a table in half. A fence is never touched: a table inside code
+# is code.
+
+_CHECK_ITEM = _re.compile(r"^(\s*[-*+]\s+)\[([ xX])\]\s*(.*)$")
+_URLISH = _re.compile(r"https?://|www\.", _re.IGNORECASE)
+_TABLE_SEP = _re.compile(
+    r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def _table_cells(line: str):
+    """Cells of one pipe-table row, or None when the line is not a row."""
+    s = str(line).strip()
+    if "|" not in s:
+        return None
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith("\\|"):
+        s = s[:-1]
+    cells, cur, i = [], "", 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and s[i + 1:i + 2] == "|":
+            cur += "|"
+            i += 2
+            continue
+        if ch == "|":
+            cells.append(cur.strip())
+            cur = ""
+            i += 1
+            continue
+        cur += ch
+        i += 1
+    cells.append(cur.strip())
+    return cells
+
+
+PRE_TABLE_COLS = 36   # past this a pre block is clipped at phone width
+
+
+def _cell_text(cell: str) -> str:
+    """One cell as it reads inside a pre block: markers gone, one line.
+    A pre block has no clickable text and no room for a URL, so a cell
+    carrying a link never reaches one - _pre_table refuses the table and
+    the labelled form keeps the address. This strips a label as a last
+    resort only, for a link shape _LINK_RE itself does not match."""
+    t = str(cell or "")
+    for pat, rep in _MD_PATTERNS:
+        t = pat.sub(rep, t)
+    t = _LINK_RE.sub(lambda m: m.group(1), t)
+    return " ".join(t.split())
+
+
+def _pre_table(rows: list) -> list:
+    """A table small enough to read side by side, as a pre block with the
+    columns padded to their widest cell and the header ruled off. Empty
+    when it would run past the screen edge: a clipped table loses its
+    right-hand columns, which is worse than labelled lines."""
+    # a pre block cannot carry a link: its text is not clickable and the
+    # URL would make it wide anyway. Measured on the cell as written, not
+    # after the label replaced it, or a short label would keep the table
+    # narrow and the address would vanish with nothing saying it was there.
+    if any(_URLISH.search(str(c)) or _LINK_RE.search(str(c))
+           for r in rows for c in r):
+        return []
+    grid = [[_cell_text(c) for c in r] for r in rows]
+    ncol = max(len(r) for r in grid)
+    grid = [(r + [""] * ncol)[:ncol] for r in grid]
+    widths = [max(len(r[i]) for r in grid) for i in range(ncol)]
+    if ncol < 2 or sum(widths) + 2 * (ncol - 1) > PRE_TABLE_COLS:
+        return []
+
+    def line(cells) -> str:
+        return "  ".join(c.ljust(w)
+                         for c, w in zip(cells, widths)).rstrip()
+
+    out = ["```", line(grid[0]), "  ".join("-" * w for w in widths)]
+    out += [line(r) for r in grid[1:]]
+    out.append("```")
+    return out
+
+
+def _table_lines(rows: list) -> list:
+    """One line per row. Two columns read as label and value; a wider table
+    names each value with its own column, because a phone wraps a
+    fixed-width table into nonsense and a screenshot of it is worse."""
+    head = rows[0]
+    body = rows[1:]
+    ncol = max([len(head)] + [len(r) for r in body])
+    wide = ncol > 2
+    if not body:
+        return [" · ".join(c for c in head if c)]
+    out = []
+    for cells in body:
+        cells = (cells + [""] * ncol)[:ncol]
+        if not any(cells):
+            continue
+        key, rest = cells[0], cells[1:]
+        if not wide:
+            val = " · ".join(c for c in rest if c)
+            out.append(f"**{key}**: {val}" if key and val else (key or val))
+            continue
+        parts = []
+        for k, v in enumerate(rest):
+            if not v:
+                continue
+            label = head[k + 1].strip() if k + 1 < len(head) else ""
+            parts.append(f"{label}: {v}" if label else v)
+        joined = " · ".join(parts)
+        out.append(f"**{key}**: {joined}" if key and joined
+                   else (key or joined))
+    return out
+
+
+def _structure(text: str) -> str:
+    """Tables and checklists, built into the source. Idempotent."""
+    lines = str(text or "").split("\n")
+    out: list[str] = []
+    i, n = 0, len(lines)
+    while i < n:
+        if _FENCE_LINE.match(lines[i]):
+            close = next((j for j in range(i + 1, n)
+                          if _FENCE_LINE.match(lines[j])), n)
+            out.extend(lines[i:close + 1])
+            i = close + 1
+            continue
+        first = _table_cells(lines[i])
+        if (first is not None and i + 1 < n
+                and _table_cells(lines[i + 1]) is not None
+                and _TABLE_SEP.match(lines[i + 1])):
+            rows = [first]
+            j = i + 2
+            while j < n:
+                nxt = _table_cells(lines[j])
+                if nxt is None:
+                    break
+                rows.append(nxt)
+                j += 1
+            out.extend(_pre_table(rows) or _table_lines(rows))
+            i = j
+            continue
+        m = _CHECK_ITEM.match(lines[i])
+        if m:
+            box = "☑" if m.group(2).lower() == "x" else "☐"
+            out.append(f"{m.group(1)}{box} {m.group(3)}".rstrip())
+            i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
+
+
 def _plain(text: str) -> str:
     """Outgoing text renders raw: strip markdown markers (worker reports
     and model replies sometimes carry **bold** or ## headings). Code is
@@ -1654,7 +1811,7 @@ def _plain(text: str) -> str:
             t = pat.sub(rep, t)
         return t
 
-    return scrub_ids(_outside_code(text, inline,
+    return scrub_ids(_outside_code(_structure(text), inline,
                                    code_fn=lambda s: s[1:-1]))
 
 
@@ -1718,6 +1875,7 @@ def _md_to_html(text: str) -> str:
     HTML. Anything else is escaped, so model output can never inject
     markup. Code is stashed before escaping so formatting chars inside it
     stay literal."""
+    text = _structure(text)
     stashed: list[str] = []
 
     def stash(html: str) -> str:
@@ -1833,7 +1991,7 @@ def _rendered_split(text: str) -> tuple[list, list[str]]:
     and delivered, never truncated (12-16)."""
     text = text.replace("\x00", "")   # NUL breaks the API and the stash
     sources = []
-    for source in _split(scrub_ids(text)):
+    for source in _split(scrub_ids(_structure(text))):
         sources.extend(_cap_sources(source))
     head, rest = _cap_chunks(sources)
     return [(_md_to_html(src), _plain(src)) for src in head], rest
