@@ -122,13 +122,15 @@ def test_a_missing_marker_passes_while_the_thing_is_absent(tmp_path):
     assert _statuses(res) == {"gap": "checked"}
 
 
-def test_a_missing_marker_fails_the_day_the_thing_appears(tmp_path):
-    # the row says a feature is absent; the day the code has it, the claim is
-    # a lie and the row needs a re-score, not a quieter marker
+def test_a_missing_marker_is_stale_the_day_the_thing_appears(tmp_path):
+    # the row says a feature is absent; the day the code has it, the row needs
+    # a re-score. That is good news, so it gets its own status rather than
+    # sharing one with a broken claim: a red that means "someone shipped it"
+    # is the red everybody learns to ignore.
     doc = _doc(tmp_path, "a line <!--claim: gap | "
                          "missing=solus/store.py::superseded_by -->" + NL)
     res = list(DT.check([doc]))
-    assert res[0]["status"] == "failed"
+    assert res[0]["status"] == "stale"
     assert "re-score" in res[0]["detail"]
 
 
@@ -136,10 +138,10 @@ def test_a_missing_marker_with_no_needle_is_about_the_file_itself(tmp_path):
     doc = _doc(tmp_path, "a line <!--claim: gap | "
                          "missing=solus/store.py:: -->" + NL)
     res = list(DT.check([doc]))
-    assert res[0]["status"] == "failed"
+    assert res[0]["status"] == "stale"
     assert "exists now" in res[0]["detail"]
     doc = _doc(tmp_path, "a line <!--claim: gap | "
-                         "missing=solus/kanban.py:: -->" + NL, name="B.md")
+                         "missing=solus/no_such_file_xyz.py:: -->" + NL, name="B.md")
     assert _statuses(list(DT.check([doc]))) == {"gap": "checked"}
 
 
