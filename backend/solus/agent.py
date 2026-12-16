@@ -29440,6 +29440,17 @@ def _is_a_reminder_request(turn: str) -> bool:
     t = (turn or "").strip()
     if not t:
         return False
+    # AN ALLOWLIST, NOT A BLOCKLIST (gate 12-17). The blocklist below caught
+    # the shapes I had seen and missed two that are not requests at all -
+    # "reminders at 12:30 every day annoy me" and "the reminder at 12:30 every
+    # day is wrong" - each of which wrote a row with the complaint as its
+    # text. A list of exclusions always has one more sentence in it, so the
+    # gate now requires a REQUEST SHAPE and everything else goes to the model.
+    if not re.search(r"(?i)(\bremind\s+(me|us)\b|"
+                     r"\bset\b[^.!?]{0,24}\breminder\b|"
+                     r"\b(?:don'?t|do\s+not)\s+forget\b|"
+                     r"\btell\s+me\b[^.!?]{0,60}\bto\b)", t):
+        return False
     if "?" in t:
         return False
     if re.match(r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
@@ -29457,8 +29468,11 @@ def _is_a_reminder_request(turn: str) -> bool:
                  r"remove|stop|drop|clear|kill|turn off|switch off|end)\b",
                  t):
         return False
-    from .tools import _reminder_asked as _cue
-    return _cue(t)
+    # THE ALLOWLIST IS THE ANSWER. tools._reminder_asked is the tool's own
+    # cue check and it does not know every request shape ("don't forget to
+    # ..." is a reminder and it returns False for it), so it is not consulted
+    # here: the shape test above is the request test.
+    return True
 
 
 def _recurrence_from_turn(turn: str):
@@ -31266,7 +31280,7 @@ _SET_ASK = re.compile(
     r"what(?:'s|\s+is)\s+(?:on|set|scheduled|coming\s+up)|"
     r"(?:list|show)\s+(?:me\s+)?(?:my\s+|all\s+)?"
     r"(?:reminders?|schedules?|scheduled\s+(?:jobs?|things?))|"
-    r"my\s+(?:reminders?|schedules?)|what\s+am\s+i\s+tracking)"
+    r"my\s+(?:reminders?|schedules?)\s*[?.!]*$|what\s+am\s+i\s+tracking)"
     r"(.*)$")
 
 # "cancel the morning one": a bucket, not a name (12-17)
