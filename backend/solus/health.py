@@ -153,6 +153,14 @@ def _store(data_dir: str) -> dict:
     # check only ever read, so a box whose store stopped accepting writes
     # reported healthy for half an hour while nothing was polled, answered or
     # remembered. The probe writes one row and removes it again.
+    #
+    # A PROBE THAT CANNOT WRITE IS A REAL FAILED WRITE, and it is the one write
+    # we know happens on a schedule - so it reports here, on that schedule, rather
+    # than depending on which call graph a bad disk happened to touch first. It
+    # runs on its own connection (the point is to test the file, not the
+    # process's handle on it), so it reports through `writable` and not through
+    # the connection's failure counter; both facts are named so the next reader
+    # does not assume one covers the other.
     try:
         con = sqlite3.connect(path, timeout=2.0)
         try:

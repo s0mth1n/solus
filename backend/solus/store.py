@@ -7497,6 +7497,21 @@ class Store:
                 pass
 
     def _write_ok(self) -> None:
+        """A write landed: the run of failures is over.
+
+        TWO THINGS THAT ARE TRUE AND NOT OBVIOUS, both driven at runtime
+        (main 12-17):
+
+        - the run is cleared by ANY successful commit, not by the commit of
+          the write that failed. A failure leaves `_write_touched` set, so the
+          next commit of anything at all clears it - which is what makes a
+          store that fails once and then works look healthy again.
+        - a commit inside a savepoint that is later rolled back clears the run
+          too. This is the one case where "cleared" does not mean the data is
+          there: the counter says the store is writable again, and the row the
+          caller thought it saved may have gone with the rollback. The line he
+          reads is about writability, not about that row.
+        """
         if not int(getattr(self, "_write_fails", 0) or 0):
             return
         self._write_fails = 0
