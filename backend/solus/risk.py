@@ -170,6 +170,26 @@ def _effective_cwd(cmd: str, data_dir: str) -> str:
     return cur
 
 
+def _delete_shape(verb: str, args: list):
+    """(is this a recursive delete, what it deletes).
+
+    `rm -r` and `git clean -fdx` are the same act: everything in the
+    directory the command is standing in. A wrapper the classifier does not
+    unwrap is a hole with a safe verdict showing (row 48), so the shapes are
+    named here once rather than in each caller.
+    """
+    if verb == "rm":
+        flags = [a for a in args if a.startswith("-")]
+        rec = any(a == "--recursive" or (not a.startswith("--")
+                  and re.search(r"[rR]", a)) for a in flags)
+        return rec, [a for a in args if not a.startswith("-")]
+    if verb == "git" and args and args[0] == "clean":
+        flags = " ".join(a for a in args[1:] if a.startswith("-"))
+        if "-f" in flags or "--force" in flags:
+            return True, ["*"]      # everything untracked, right here
+    return False, []
+
+
 def _relative_wipe(cmd: str, data_dir: str) -> str:
     """A recursive delete with a relative target, judged from where the
     command's own cd leaves it: "" when there is none, BLOCK when it lands on
@@ -182,6 +202,9 @@ def _relative_wipe(cmd: str, data_dir: str) -> str:
     import posixpath
     cwd = ""
     for toks, _sep in _segments(cmd):
+        # A SUBSHELL IS NOT A DIFFERENT DIRECTORY (row 48): `(cd .. && rm -rf
+        # *)` left a "(" on the verb, so the cd and the wipe were never seen
+        toks = [t.lstrip("(") for t in toks if t not in (")", "(", ";;")]
         head = _after_launchers(toks)
         if not head:
             continue
@@ -189,12 +212,10 @@ def _relative_wipe(cmd: str, data_dir: str) -> str:
         if verb in ("cd", "pushd"):
             cwd = str(head[1]).strip("'\"") if len(head) > 1 else "~"
             continue
-        if verb != "rm" or not cwd:
+        if not cwd:
             continue
-        flags = [a for a in head[1:] if a.startswith("-")]
-        rec = any(a == "--recursive" or (not a.startswith("--")
-                  and re.search(r"[rR]", a)) for a in flags)
-        targets = [a.strip("'\"") for a in head[1:] if not a.startswith("-")]
+        rec, targets = _delete_shape(verb, head[1:])
+        targets = [a.strip("'\"") for a in targets]
         if not rec or not targets:
             continue
         if any(t.startswith(("/", "~")) or t in ("$HOME", "${HOME}")
@@ -695,7 +716,7 @@ def _after_launchers(toks: list) -> list:
     return toks[i:]
 
 
-def deep_tier(cmd: str, depth: int = 0) -> str:
+def deep_tier(cmd: str, depth: int = 0, data_dir: str = "./data") -> str:
     """Tokenised checks that no regex tier catches. Returns HIGH, BLOCK
     or "" (no opinion). Unwraps bash -c / sh -c / eval and $(...)."""
     if depth > 3 or not cmd:
@@ -745,7 +766,8 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
                 # bash -c applies, and a wipe behind it is BLOCK, not HIGH
                 _ev = shellshape.resolve_literal_substitutions(
                     " ".join(args))
-                if _rm_blocked(_ev) or deep_tier(_ev, depth + 1) == BLOCK:
+                if _rm_blocked(_ev) or _relative_wipe(_ev, data_dir) == BLOCK \
+                        or deep_tier(_ev, depth + 1, data_dir) == BLOCK:
                     return BLOCK
                 return HIGH
         # bash <(curl ...) / source <(wget ...): fetched text run as a script
@@ -766,8 +788,14 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
                 if re.search(r"\b(curl|wget)\b", inner) and (
                         "|" in inner or "$(" in inner):
                     return HIGH
-                t = deep_tier(inner, depth + 1) or \
-                    (BLOCK if _rm_blocked(inner) else "")
+                # THE WIPE RULE APPLIES INSIDE THE WRAPPER TOO (row 48):
+                # deep_tier unwrapped `bash -c` for its own tiers and the
+                # relative-wipe rule was not one of them, so
+                # `bash -c 'cd / && rm -rf *'` scored MEDIUM - a root wipe
+                # behind a wrapper, with the safe verdict showing.
+                t = deep_tier(inner, depth + 1, data_dir) or \
+                    (BLOCK if _rm_blocked(inner) else "") or \
+                    _relative_wipe(inner, data_dir)
                 if t:
                     return t
         if verb in ("python", "python3", "node", "perl", "ruby", "php") \
@@ -794,7 +822,7 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
                     "grep", "sort", "wc", "head", "tail", "cut", "less"):
                 return HIGH
     for sub in _subcmds(cmd):
-        t = deep_tier(sub, depth + 1)
+        t = deep_tier(sub, depth + 1, data_dir)
         if t:
             return t
     return ""
@@ -946,8 +974,8 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
     # patterns are a shorthand and they matched `bash -c 'rm -rf ~'` first, so
     # the command came back HIGH and the product offered him a card to approve
     # a home wipe. The unwrapped script's own tier is the real answer.
-    _deep = deep_tier(c)
-    _deep_norm = deep_tier(c_norm) if c_norm != c else ""
+    _deep = deep_tier(c, data_dir=data_dir)
+    _deep_norm = deep_tier(c_norm, data_dir=data_dir) if c_norm != c else ""
     if BLOCK in (_deep, _deep_norm):
         return BLOCK
     # A RELATIVE WIPE AND A WRITE OUTSIDE HIS SPACE (row 48). Both scored
@@ -961,7 +989,10 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
             or _kills_every_process(c):
         return HIGH
     if any(p.search(c) for p in high_patterns):
-        if re.search(r"\brm\s+-", c) and _rm_in_scratch(c, data_dir) \
+        # the scratch shortcut is for a plain scratch delete: when the
+        # unwrapped payload is already risky, it must not downgrade it (row 48)
+        if HIGH not in (_deep, _deep_norm) \
+                and re.search(r"\brm\s+-", c) and _rm_in_scratch(c, data_dir) \
                 and not any(p.search(c) for p in high_patterns
                             if "rm" not in p.pattern):
             return MEDIUM         # clearing scratch space is routine
