@@ -2849,7 +2849,10 @@ async def _fix_change_finding(args, ctx, app):
     if not os.path.isabs(path):
         path = os.path.join(root, path)
     finding = dict(finding, path=path)
-    before_patch = got["patch"]
+    # got["patch"] used to be kept here as before_patch and never read: this
+    # tool proposes a change and hands it to the approval card, it does not
+    # apply one, so there is no before-and-after to show and nothing
+    # downstream wanted it (main 12-16)
     others = [f for f in got["findings"] if f is not finding]
     try:
         change = _rf.propose(finding, open(path, encoding="utf-8",
@@ -5153,17 +5156,36 @@ def _missing_flights_note(acc, ctx) -> str:
         v = str(getattr(r, "flight", "") or "").replace(" ", "").upper()
         if v:
             shown.add(v)
-    missing, pages = [], []
+    missing, pages, unread = [], [], []
     for r in acc:
         u = str(getattr(r, "source_url", "") or "")
         if not u or u in pages:
             continue
         pages.append(u)
         _sha, txt = _page_text_get(ctx, u)
+        if not str(txt or "").strip():
+            # THE RUN DOES NOT HOLD THAT PAGE'S TEXT, SO IT DID NOT LOOK
+            # (main 12-16). _page_text_get returns ("", "") rather than
+            # raising, so this used to fall through to no flights, no missing,
+            # and "" - a table silent about what the page holds, read as a
+            # page with nothing more to add.
+            unread.append(u)
+            continue
         for f in _flights_on_page(txt):
             if f not in shown and f not in missing:
                 missing.append(f)
     if not missing:
+        if unread:
+            which = ("the page this table was built from" if len(unread) == 1
+                     else f"{len(unread)} of the pages this table was built "
+                          "from")
+            return (f"I could not check {which} for flights it lists and "
+                    "this table does not, because the run does not hold that "
+                    "page's text any more: " + ", ".join(unread[:4])
+                    + ("" if len(unread) <= 4 else
+                       f" and {len(unread) - 4} more")
+                    + ". So this table is not known to carry everything the "
+                    "page offered.")
         return ""
     named = ", ".join(missing[:4])
     more = "" if len(missing) <= 4 else f" and {len(missing) - 4} more"
@@ -6600,6 +6622,13 @@ def _doc_rows_state(ctx, body, sources, date="", rows=None):
     that delivers prose where rows were expected is a failure of the row
     contract, and a fallback that always fires is the path wearing the new
     path's name (live 12-10).
+
+    An accepted row proves its page was held - a row whose cited page has no
+    stored text is rejected by name. It does not prove every field was
+    compared: a row carrying no fields beyond the page's own passes the
+    invented-value block trivially, because there is nothing in it the page did
+    not already say. That is the right reading of an accepted row, and it is
+    narrower than "every value was checked".
     """
     tid = getattr(ctx, "task_id", None)
     store = getattr(ctx, "store", None)
