@@ -190,6 +190,36 @@ def _no_inherited_context():
             pass
 
 
+def restore_env(before: dict) -> None:
+    """Put os.environ back the way `before` says it was.
+
+    Split out of the fixture so it can be tested without depending on which
+    test ran first."""
+    for k in list(os.environ):
+        if k not in before:
+            del os.environ[k]
+    for k, v in before.items():
+        if os.environ.get(k) != v:
+            os.environ[k] = v
+
+
+@_pytest.fixture(autouse=True)
+def _env_is_restored():
+    """No test leaves an environment variable set for the file after it.
+
+    The process is shared by every test in a run, and a direct
+    `os.environ["X"] = ...` outlives the test that made it: 66 tests in this
+    suite touch an imported module, os.environ or a global registry, and 44
+    of them never set the same target twice - so nothing puts it back.
+    monkeypatch restores its own writes; this covers the rest, which is the
+    same class as the ContextVar leak above and shows up the same way, as a
+    false red in whatever file happens to run next.
+    """
+    before = dict(os.environ)
+    yield
+    restore_env(before)
+
+
 @_pytest.fixture(autouse=True)
 def _no_host_provider_keys(monkeypatch):
     """The machine's provider keys are not part of any test's world.
