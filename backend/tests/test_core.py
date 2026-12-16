@@ -1254,7 +1254,13 @@ def test_front_turn_drip_is_dropped_and_socket_closed(tmp_path):
     # the stall note fires, the turn cap drops the turn, and the stream's
     # connection is actually closed - all asserted below against a real server.
     import httpx as _hx
+    # Debian and Ubuntu install into dist-packages, everywhere else into
+    # site-packages: the point is a real installed httpx, not a patched one,
+    # and that check was refusing to run the test on every Debian box - so
+    # the socket-closing proof below never ran where it was most needed.
     assert hasattr(_hx, "AsyncClient") and hasattr(_hx, "Timeout"), _hx
+    assert any(d in (_hx.__file__ or "")
+               for d in ("site-packages", "dist-packages")), _hx.__file__
     drip = DripServer()
     os.environ["K1"] = "test"
     prov = Provider(name="drip", base_url=drip.url, api_key_env="K1",
