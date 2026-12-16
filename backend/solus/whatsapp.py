@@ -274,6 +274,8 @@ class WhatsApp:
         # with a line saying so as soon as the channel answers. Store-backed:
         # a restart is when an undelivered message is most likely lost.
         self._outbox: list[str] = self._load_outbox()
+        # sends that left without an ack: reported, never resent (12-16)
+        self.unconfirmed: list = []
         # a restart is the one moment that knows an outage ended, so it is
         # the only thing allowed to abandon a stale row (12-16)
         self._sweep_stale()
@@ -652,6 +654,11 @@ class WhatsApp:
                     print(f"[whatsapp] {what} failed after {SEND_TRIES} "
                           f"tries: {type(e).__name__}: {str(e)[:160]}",
                           flush=True)
+                    if "timeout" in type(e).__name__.lower() \
+                            or "timeout" in str(e).lower():
+                        # it may have landed and the answer never came:
+                        # unconfirmed, not "did not go" (12-16)
+                        raise Unconfirmed(f"{type(e).__name__}: {e}")
                     return None
                 await asyncio.sleep(delay)
                 delay *= 2
@@ -679,16 +686,19 @@ class WhatsApp:
         # the same words Telegram gets, in this channel's own markup: **bold**
         # becomes *bold*, a heading loses its hashes, a link keeps its label
         from .msgshape import for_whatsapp
+        unconfirmed = False
         try:
             mid = await self._send_text(
                 for_whatsapp(redact_literals(outgoing_text(text))))
         except Unconfirmed as e:
-            # it left and nothing said it landed: not sent, not known to
-            # have failed. Queued with that reason, never remembered as
-            # delivered (12-16)
-            print(f"[whatsapp] unconfirmed: {e}", flush=True)
+            # it left and nothing said it landed. NOT queued for retry: a
+            # message that did land must never be sent twice to a real
+            # person, so this is reported with the reason and left for a
+            # later check to decide (12-16)
+            self._note_unconfirmed(text, str(e))
+            unconfirmed = True
             mid = None
-        if mid is None:
+        if mid is None and not unconfirmed:
             if str(text or "").strip():
                 self._queue(str(text))
             print(f"[whatsapp] kept for a later retry: {len(text)} chars",
@@ -1041,6 +1051,23 @@ class WhatsApp:
             return self.store.delivery_rows(state, limit)
         except Exception:          # noqa: BLE001
             return []
+
+    def _note_unconfirmed(self, text: str, why: str) -> None:
+        """Report a send that is in doubt, naming it, and never resend it
+        automatically: "I cannot tell whether it went" is its own outcome
+        (12-16)."""
+        first = str(text or "").strip().split("\n")[0][:60]
+        did = None
+        if self.store:
+            try:
+                did = self.store.delivery_add("whatsapp", "text", first)
+                self.store.delivery_unconfirmed(did, why)
+            except Exception:          # noqa: BLE001
+                did = None
+        self.unconfirmed.append({"text": first, "why": why,
+                                 "id": did, "ts": time.time()})
+        print(f"[whatsapp] unconfirmed, not resent: {first!r} ({why})",
+              flush=True)
 
     async def _send_text(self, text: str) -> int | None:
         to = self._recipient()

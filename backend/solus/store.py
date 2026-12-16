@@ -6022,6 +6022,15 @@ class Store:
             " WHERE id=?", (str(error or "")[:300], did))
         self.db.commit()
 
+    def delivery_unconfirmed(self, did: int, error: str = "") -> None:
+        """It left and nothing said it landed. Not sent, not known to have
+        failed, and never retried automatically: a duplicate to a real
+        person is worse than a delay (12-16)."""
+        self.db.execute(
+            "UPDATE delivery SET state='unconfirmed', error=?, next_at=NULL"
+            " WHERE id=?", (str(error or "")[:300], did))
+        self.db.commit()
+
     def delivery_ack(self, did: int) -> None:
         """He has seen that this one never arrived. The record stays; the
         reminder stops (12-16)."""
