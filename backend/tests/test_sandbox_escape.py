@@ -78,11 +78,13 @@ def test_a_launcher_that_confines_nothing_fails_the_probe():
         fake = _fake_launcher(d, PASSTHROUGH)
         ws = os.path.join(d, "ws")
         os.makedirs(ws)
-        ok, why = sandbox.probe(ws, fake, use_cache=False)
+        ok, why, detail, _no_proc = sandbox.probe(ws, fake, use_cache=False)
         # the canary outside was reachable, so whatever the exact reason,
         # this launcher is not a sandbox and nothing may believe it is
         assert ok is False
-        assert why in ("probe_leaked", "probe_no_write", "probe_failed")
+        assert why in ("probe_leaked", "probe_no_write", "probe_failed",
+                       "probe_launcher_failed", "probe_workspace_unwritable"), \
+            (why, detail)
 
 
 def test_the_real_sandbox_passes_the_probe():
@@ -186,3 +188,115 @@ def test_a_read_outside_the_workspace_is_not_available_inside():
         os.makedirs(ws)
         rc, note, out = _go(f"cat {secret}", ws)
         assert rc != 0 and "private" not in out
+
+
+def test_the_probe_checks_the_network_too():
+    """A command that can still open a socket is not confined, whatever the
+    filesystem binds say. The proof box passed this probe while a shell
+    command reached the network, and the app then said "sandboxed"."""
+    from solus import sandbox
+    script = sandbox._probe_script("/tmp/canary")
+    assert "create_connection" in script
+    assert "1.1.1.1" in script
+    # and it is skipped, not failed, where there is no python3 to ask
+    assert "command -v python3" in script
+
+
+def test_the_probe_uses_the_real_workspace_and_checks_the_keys(tmp_path):
+    """Probing a private temp folder proved bwrap can confine something. On the
+    proof box that passed while a real command in /var/lib/solus-work read the
+    keys. The probe now runs the argv a real command gets, in the folder it
+    gets, and reads the env file from inside."""
+    from solus import sandbox
+    src = open(sandbox.__file__).read()
+    assert "os.path.realpath(workspace) if os.path.isdir(workspace)" in src
+    script = sandbox._probe_script("/tmp/canary", "/etc/solus/solus.env")
+    assert "/etc/solus/solus.env" in script
+    assert "test -r" in script
+
+
+def test_a_host_that_refuses_proc_gets_a_sandbox_without_it(monkeypatch,
+                                                            tmp_path):
+    """A private PID namespace needs a fresh /proc, and a container can refuse
+    to mount one for an unprivileged user. That one refusal is worked around
+    by leaving /proc out: the namespace and the binds stay, and the command
+    gets no /proc at all, which is safer than the host's."""
+    calls = []
+
+    def fake(argv, cwd, canary, inside, timeout):
+        calls.append(list(argv))
+        if "--proc" in argv:
+            return 1, "bwrap: Can't mount proc on /newroot/proc: " \
+                      "Operation not permitted", False, "unchanged"
+        return 0, "", True, "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ok, why, detail, no_proc = sandbox.probe(str(ws), "/bin/bwrap",
+                                             use_cache=False)
+    assert ok is True, (why, detail)
+    assert no_proc is True
+    assert len(calls) == 2, calls
+    assert "--proc" in calls[0] and "--proc" not in calls[1]
+
+
+def test_any_other_failure_is_never_retried_without_flags(monkeypatch, tmp_path):
+    """The retry is for that one refusal and nothing else: a general "try
+    again with fewer flags" would turn the boundary into a suggestion."""
+    calls = []
+
+    def fake(argv, cwd, canary, inside, timeout):
+        calls.append(list(argv))
+        return 1, "bwrap: No permissions to creating new namespace", \
+               False, "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ok, why, detail, no_proc = sandbox.probe(str(ws), "/bin/bwrap",
+                                             use_cache=False)
+    assert ok is False and no_proc is False
+    assert why == "probe_launcher_failed", (why, detail)
+    assert not any("--proc" not in c for c in calls), calls
+
+
+def test_the_note_is_on_every_run_that_has_no_proc(monkeypatch, tmp_path):
+    """A command that fails because /proc is missing must be explained where
+    it fails, not only on the first command of the day."""
+    monkeypatch.setattr(shellrun, "sandbox_state", lambda: {
+        "state": "passed", "reason": "", "detail": "", "no_proc": True,
+        "launcher": "/bin/bwrap"})
+    monkeypatch.setattr(shellrun, "shell_identity", lambda *a, **k: {
+        "user": "solus-shell", "uid": 997, "gid": 997, "set": True,
+        "can_drop": False, "reaches_secrets": False, "why": "",
+        "effective": "solus", "runs_as_shell_user": False})
+    for _ in range(2):
+        with tempfile.TemporaryFile("w+") as f:
+            rc, note = shellrun.run("true", str(tmp_path), 20, f, sandbox=True)
+        assert "no /proc inside" in note, note
+
+
+def test_the_probe_leaves_no_canary_behind_on_any_path(monkeypatch, tmp_path):
+    """The canary lives outside the sandbox by design, so nothing else will
+    ever clean it up. Eight of them were found in the service's own directory
+    on his box, and the next person to find one reads it as evidence."""
+    import glob
+
+    def fake(argv, cwd, canary, inside, timeout):
+        assert os.path.exists(canary), "the canary must exist during the run"
+        return 1, "bwrap: No permissions to creating new namespace", \
+               False, "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    for _ in range(3):
+        ok, _why, _d, _np = sandbox.probe(str(ws), "/bin/bwrap",
+                                          use_cache=False)
+        assert ok is False
+    assert glob.glob(str(home / "solus-probe-outside-*")) == []
+    assert glob.glob(str(tmp_path / "solus-probe-outside-*")) == []

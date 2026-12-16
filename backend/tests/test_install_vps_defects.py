@@ -103,6 +103,11 @@ def _repo(tmp_path, with_package=False):
             "import sys\n"
             "if '--check' in sys.argv:\n"
             "    print('config ok')\n"
+            "if '--health' in sys.argv:\n"
+            "    # the three lines the installer reads to decide the exit code\n"
+            "    print('process:   up')\n"
+            "    print('store:     opens')\n"
+            "    print('status:    FAILED')\n"
             "sys.exit(0)\n")
     (src / "deploy" / "solus.service").write_text("UNIT\n")
     (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
@@ -147,6 +152,10 @@ def test_a_host_that_cannot_take_swap_still_installs(tmp_path):
     # it carried on to the end rather than stopping at step 2
     assert "install: test run finished" in out, out
     assert not (tmp_path / "root/swapfile").exists()
+    # and a finished install says so in the manifest it leaves behind
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    assert manifest.read_text().splitlines()[0].startswith("# complete"), \
+        manifest.read_text()
 
 
 def test_the_preflight_runs_where_the_unit_runs(tmp_path):
@@ -173,9 +182,279 @@ def test_the_preflight_runs_where_the_unit_runs(tmp_path):
     assert "restart solus" in log.read_text()
 
 
+def _venv_shim_failing_pip(bin_dir):
+    """The venv builds, and pip answers the way it did on the proof box: an
+    index that will not serve, reported as "from versions: none"."""
+    real = subprocess.run(["sh", "-c", "command -v python3"],
+                          capture_output=True, text=True).stdout.strip()
+    _shim(bin_dir, "python3", textwrap.dedent(f"""\
+        #!/bin/sh
+        if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+          mkdir -p "$3/bin"
+          ln -sf {real} "$3/bin/python"
+          cat > "$3/bin/pip" <<'PIP'
+#!/bin/sh
+echo "ERROR: Could not find a version that satisfies the requirement cryptography>=42 (from versions: none)" >&2
+echo "ERROR: No matching distribution found for cryptography>=42" >&2
+exit 1
+PIP
+          chmod 0755 "$3/bin/pip"
+          exit 0
+        fi
+        exec {real} "$@"
+    """))
+
+
 def test_a_broken_download_is_retried_not_fatal():
+    """A slow index is not a missing package: three attempts, a longer
+    timeout, and a sentence that says which of the two it was."""
     text = open(SCRIPT).read()
-    installs = [ln for ln in text.splitlines() if 'venv/bin/pip" install' in ln]
-    assert installs, "no pip install lines found"
-    for line in installs:
-        assert "--retries 10" in line and "--timeout 60" in line, line
+    assert "pip_install()" in text
+    body = text.split("pip_install() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "--timeout 120" in body, body
+    assert "--retries 10" in body, body
+    assert "attempt" in body and "-le 3" in body, body
+    assert "network, not a missing package" in body, body
+    # every pip call carries the longer timeout, joined across continuations
+    joined = text.replace("\\\n", " ")
+    for line in joined.splitlines():
+        if 'venv/bin/pip" install' in line:
+            assert "--timeout 120" in line, line
+
+
+def test_an_install_that_stops_says_so_and_that_rerunning_continues(tmp_path):
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim_failing_pip(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")            # step 5 runs for real
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    # in his words: which step, that it did not finish, and what to do
+    assert "did NOT finish" in out, out
+    assert "step 5/9" in out and "python venv + dependencies" in out, out
+    assert "run this same command again" in out, out
+    # and why pip failed, said as the network rather than a missing package
+    assert "network, not a missing package" in out, out
+    assert "attempt 1 of 3" in out, out
+    # the manifest does not read like a finished install
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    first = manifest.read_text().splitlines()[0]
+    assert first.startswith("# incomplete"), first
+
+
+def test_rerunning_on_a_stopped_box_starts_it(tmp_path):
+    """Re-running the installer is what an operator does when the agent is not
+    answering. If the code is already current and the service is down, saying
+    "nothing to do" and leaving it down is the wrong answer: it starts it."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    log = tmp_path / "systemctl.log"
+    # the first run installs; from then on is-active says the service is down
+    _shim(bin_dir, "systemctl", textwrap.dedent(f"""\
+        #!/bin/sh
+        case "$*" in
+          *is-active*) exit 3 ;;
+        esac
+        echo "$@" >> {log}
+        exit 0
+    """))
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=180)
+    assert first.returncode == 0, first.stdout + first.stderr
+    second = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                            text=True, timeout=180)
+    out = second.stdout + second.stderr
+    assert second.returncode == 0, out
+    assert "already current" in out, out
+    assert "the service is NOT running" in out, out
+    assert "restart solus" in log.read_text(), log.read_text()
+
+
+def test_an_install_with_no_working_channel_still_finishes(tmp_path):
+    """The proof box installed fine and exited 1, because health could not
+    reach Telegram with a fake token. A channel he has to replace is not a
+    failed install: the agent is up, the store opens, and the message says
+    which of the two it is."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "Solus is running" in out, out
+    # the fake health says FAILED, so the install must say why and still finish
+    assert "no channel can" in out, out
+    assert "Put a working one in" in out, out
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    assert manifest.read_text().splitlines()[0].startswith("# complete"), \
+        manifest.read_text()
+
+
+def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
+    """An empty "Last lines:" is worse than no message: it reads like the
+    installer gave up without looking. When the wait runs out, the unit status
+    and the journal it actually read have to be printed."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    # a journal with nothing about solus, which is what the box had
+    _shim(bin_dir, "journalctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
+    env["SOLUS_UP_QUIET"] = "2"          # do not sit through two minutes of silence
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "went quiet" in out, out
+    assert "the journal has no lines for solus" in out, out
+    assert "run this command again" in out, out
+
+
+def test_the_wait_gives_up_on_silence_not_on_a_total(tmp_path):
+    """A boot that is working but slow is not a failure. The clock resets on
+    every new line; only silence gives up. A fixed window is always wrong on
+    some box, and it was wrong on ours."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    # a journal that keeps producing new lines and never says "solus up":
+    # progress without success must not be treated as silence
+    counter = tmp_path / "n"
+    _shim(bin_dir, "journalctl", textwrap.dedent(f"""\
+        #!/bin/sh
+        n=$(cat {counter} 2>/dev/null || echo 0)
+        n=$((n + 1))
+        echo "$n" > {counter}
+        i=1
+        while [ "$i" -le "$n" ]; do echo "[boot] step $i"; i=$((i + 1)); done
+        exit 0
+    """))
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")
+    env["SOLUS_UP_QUIET"] = "3"          # silence that would give up
+    env["SOLUS_UP_MAX"] = "6"            # the ceiling, reached because it talks
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "still starting after" in out, out
+    assert "went quiet" not in out, out
+
+
+def test_the_install_requires_the_sandbox_even_when_it_cannot_prove_it(tmp_path):
+    """A sandbox that cannot be applied is a refusal, not a fallback: a command
+    the model wrote, running unconfined on a box that holds his keys, is worse
+    than a command that will not run. So the env says required, always."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
+                       capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    env_file = tmp_path / "root/etc/solus/solus.env"
+    text = env_file.read_text()
+    assert "SOLUS_REQUIRE_SANDBOX=1" in text, text
+
+
+def test_the_wait_only_counts_what_this_boot_wrote(tmp_path):
+    """The journal holds every earlier "solus up". Grepping it returned at once
+    on a box that had been installed before, so health ran against a process
+    that had not started and the install reported failure on a working box."""
+    text = open(SCRIPT).read()
+    assert 'journalctl -u solus --since "@$T0"' in text
+    assert "T0=$(date +%s)" in text
+    # and the restart comes after the timestamp, or the window is wrong
+    body = text.split("T0=$(date +%s)", 1)[1]
+    assert body.index("systemctl restart solus") < body.index('--since "@$T0"')
+
+
+def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
+    """A key already in the file is his. An install run without the provider
+    keys in its environment must leave them alone, and say by name that it
+    did: a file emptied by an upgrade is invisible until the bot stops
+    answering (main 12-16)."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    envfile = tmp_path / "root/etc/solus/solus.env"
+    envfile.parent.mkdir(parents=True, exist_ok=True)
+    envfile.write_text("SOLUS_TG_TOKEN=999:his\nGROQ_API_KEY=sk-his-real-key\n")
+    env = _env(tmp_path, repo, bin_dir)
+    # the upgrade runs with no provider key in its environment at all
+    for k in ("OPENROUTER_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY_2",
+              "GROQ_API_KEY", "ZAI_API_KEY"):
+        env.pop(k, None)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    text = envfile.read_text()
+    # the provider key that was in the file and not in the environment is
+    # still there, and the value it was given for the token replaced the old
+    # one, which is what "only writes what it was given" means
+    assert "GROQ_API_KEY=sk-his-real-key" in text, text
+    assert "SOLUS_TG_TOKEN=123:fake" in text, text
+    assert "kept the keys already in the file" in out, out
+    assert "GROQ_API_KEY" in out, out
+    # and never the value, only the name
+    assert "sk-his-real-key" not in out, out
+
+
+def test_the_bwrap_profile_is_installed_and_grants_only_what_bwrap_needs():
+    """Ubuntu 24.04 restricts unprivileged user namespaces host-wide, so bwrap
+    cannot start as a non-root user and the shell cannot be sandboxed. The
+    profile has to be in the install, grant the user namespace and the mounts
+    bwrap makes inside it, and leave the global restriction alone."""
+    prof = os.path.join(os.path.dirname(SCRIPT), "..", "deploy", "bwrap.apparmor")
+    text = open(prof, encoding="utf-8").read()
+    assert "profile bwrap /usr/bin/bwrap" in text
+    for rule in ("userns,", "mount,", "umount,", "pivot_root,"):
+        assert rule in text, rule
+    install = open(SCRIPT, encoding="utf-8").read()
+    assert "bwrap.apparmor" in install
+    assert "apparmor_restrict_unprivileged_userns" in install
+    # it must never write the sysctl: turning the host hardening off for every
+    # process to fix one binary is the thing main ruled out
+    assert "apparmor_restrict_unprivileged_userns=0" not in install
+    assert "sysctl -w" not in install

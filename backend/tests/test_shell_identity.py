@@ -12,6 +12,7 @@ needs root - creating the user and dropping to it - is done by the installer
 on the box, and it proves the refusal there (deploy/install.sh, step 7a).
 """
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -115,3 +116,90 @@ def test_the_report_is_fine_when_the_shell_user_is_proven(monkeypatch,
     sec = [s for s in r["sections"] if s["name"] == "shell"][0]
     assert sec["ok"] is True
     assert "solus-shell" in sec["line"]
+
+
+def test_the_drop_needs_the_capability_not_root(monkeypatch):
+    """The unit runs as the user that holds the keys, so `geteuid() == 0` was
+    the wrong test and the drop never happened on any installed box. A
+    process with CAP_SETUID and CAP_SETGID may change to another uid, which is
+    all the drop needs (main 12-16)."""
+    assert shellrun.can_drop_to_shell_user(os.geteuid()) is False
+    if os.geteuid() == 0 or shutil.which("setpriv") is None:
+        pytest.skip("root or no setpriv here: the capability path is the "
+                    "only one to judge")
+    monkeypatch.setattr(shellrun, "_has_caps", lambda *n: True)
+    assert shellrun.can_drop_to_shell_user(997) is True
+    monkeypatch.setattr(shellrun, "_has_caps", lambda *n: False)
+    assert shellrun.can_drop_to_shell_user(997) is False
+
+
+def test_the_unit_carries_the_two_capabilities():
+    """A comment is not a grant: the unit file has to carry them, or the code
+    above has nothing to find at boot."""
+    unit = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "..", "deploy", "solus.service")
+    with open(unit, encoding="utf-8") as f:
+        text = f.read()
+    assert "AmbientCapabilities=CAP_SETUID CAP_SETGID" in text
+    assert "CapabilityBoundingSet=CAP_SETUID CAP_SETGID" in text
+    assert "User=" in text and "User=root" not in text
+
+
+def test_a_sandboxed_command_drops_first_then_clears_caps():
+    """bwrap 0.9 refuses to start when the process that execs it holds
+    ambient capabilities ("Unexpected capabilities but not setuid"), so the
+    caps have to be used for the uid change and cleared before bwrap execs.
+    Caps on the unit with bwrap refusing was a dead sandbox on every box."""
+    prefix = shellrun._exec_prefix({"can_drop": True, "uid": 997, "gid": 997})
+    assert prefix[0] == "setpriv"
+    assert "--reuid=997" in prefix and "--regid=997" in prefix
+    assert prefix.index("--ambient-caps=-all") > prefix.index("--reuid=997")
+    assert "--inh-caps=-all" in prefix
+    assert prefix[-1] == "--"
+    # a box that cannot drop still clears them, which is what makes bwrap
+    # start there at all
+    assert shellrun._exec_prefix({"can_drop": False}) == [
+        "setpriv", "--ambient-caps=-all", "--inh-caps=-all", "--"]
+
+
+def test_the_probe_runs_the_same_argv_a_command_gets(monkeypatch, tmp_path):
+    """A probe without the prefix measured a process bwrap never sees, which
+    is how a box with the caps and a dead sandbox read as PASS."""
+    from solus import sandbox
+    seen = {}
+
+    def fake(argv, cwd, canary, inside, timeout):
+        seen.setdefault("argv", argv)
+        return 1, "fake: no", False, "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    prefix = ["setpriv", "--reuid=997", "--regid=997", "--clear-groups",
+              "--ambient-caps=-all", "--inh-caps=-all", "--"]
+    ok, why, _detail, _no_proc = sandbox.probe(str(tmp_path), "/bin/bwrap",
+                                               use_cache=False, prefix=prefix)
+    assert ok is False
+    assert seen["argv"][:len(prefix)] == prefix, seen["argv"][:len(prefix)]
+
+
+def test_the_scratch_is_shared_with_the_shell_user(monkeypatch, tmp_path):
+    """After the drop the command is the shell user, so a per-task scratch the
+    app created for itself cannot even be bound by bwrap: every command failed
+    with "Can't find source path .../out/w1: Permission denied" on a box whose
+    sandbox otherwise worked."""
+    import grp
+    # chown to a group needs membership of it, which is exactly the case on a
+    # real box: the installer adds the app user to the shell user's group
+    mine = {g.gr_name for g in grp.getgrall()
+            if g.gr_gid in os.getgroups() and g.gr_gid != os.getgid()}
+    names = sorted(mine)
+    if not names:
+        pytest.skip("this process is in no secondary group to share with")
+    monkeypatch.setenv("SOLUS_SHELL_USER", names[0])
+    d = tmp_path / "out" / "w1"
+    shellrun.make_scratch(str(d))
+    st = os.stat(d)
+    assert st.st_gid == grp.getgrnam(names[0]).gr_gid
+    assert st.st_mode & 0o2070 == 0o2070, oct(st.st_mode)
+    parent = os.stat(tmp_path / "out")
+    assert parent.st_gid == grp.getgrnam(names[0]).gr_gid
+    assert parent.st_mode & 0o2070 == 0o2070, oct(parent.st_mode)

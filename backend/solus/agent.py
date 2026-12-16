@@ -18007,6 +18007,31 @@ class Solus:
                 return ("the file work for this message is already "
                         "delegated - the task writes and delivers it. "
                         "Do not write a file here; answer in text.")
+        if name == "shell":
+            # THE FRONT TURN CARDS THE NETWORK TOO (main 12-16). run_tool
+            # refuses a network command without an approval for that call, so
+            # the card has to be offered here as well, or his own curl is
+            # refused with an answer that promises a card it never shows.
+            try:
+                _fsc = json.loads(call["function"].get("arguments")
+                                  or "{}").get("command", "")
+            except (ValueError, AttributeError):
+                _fsc = ""
+            from . import shellrun as _srF
+            if _srF.wants_network(_fsc):
+                try:
+                    _fgranted = await self._ask_approval(
+                        self._new_request_id(), _fsc, "", kind="command",
+                        wants=_NET_CARD, park_front=True)
+                except Exception:      # noqa: BLE001 - no card, no network
+                    return ("I didn't run that: it needs the network and the "
+                            "approval could not be shown, so nothing ran.")
+                self.trace("front_net_card", granted=_fgranted,
+                           cmd=_fsc[:80])
+                if not _fgranted:
+                    return ("denied: he did not approve the network for this "
+                            "command, so nothing ran.")
+                self._front_net_ok = True
         if getattr(self, "_delegated_this_turn", False) \
                 and name != "delegate_task":
             # the front is now poking at the running task's world: whatever
@@ -18419,7 +18444,15 @@ class Solus:
             return ("not searched: his message asks about flights but names "
                     "no city he is flying from. Ask him which city he is "
                     "flying from, in one sentence, and stop this turn.")
-        out = await tools.run_tool(name, args, ctx, app=self)
+        if getattr(self, "_front_net_ok", False):
+            # granted on a card a moment ago, for this one call
+            ctx.network_ok = True
+            self._front_net_ok = False
+        try:
+            out = await tools.run_tool(name, args, ctx, app=self)
+        finally:
+            if ctx.network_ok:
+                ctx.network_ok = False
         if not str(out or "").startswith(
                 ("error", "refused", "denied", "not scheduled",
                  "superseded", "not searched")):
@@ -21967,6 +22000,7 @@ class Solus:
             return ("error: the shell service is switched off in settings "
                     "(Services screen). Tell the owner it is off; do not "
                     "guess around it.")
+        _net_ok = False
         if name == "shell":
             cmd = args.get("command", "")
             # D1 (main 12-12): REACHABILITY IS KNOWN BEFORE THE CARD. He was
@@ -22064,8 +22098,20 @@ class Solus:
                 _skip_card = True
             else:
                 _skip_card = False
-            if not _skip_card and (prot or risk.needs_ask(tier, self.cfg.approval_mode)) \
-                    and (prot or always_ask(cmd)
+            # THE NETWORK IS PER CALL, NEVER BY FIRST WORD (main 12-16). A
+            # known network verb used to get the network because of its first
+            # word: any injected instruction can start a line with curl, and
+            # with a command that can read the key file that is a full
+            # exfiltration path. Now a command that wants the network is
+            # always carded, the card says so, no standing rule covers it, and
+            # even then it runs confined: the network, never the keys.
+            _net = _sr5.wants_network(cmd)
+            if _net:
+                _skip_card = False
+            if not _skip_card and (prot or _net
+                                   or risk.needs_ask(tier,
+                                                     self.cfg.approval_mode)) \
+                    and (_net or prot or always_ask(cmd)
                          or not (key and (self.store.rule_allows(key)
                                           or key in self._session_allow()))):
                 # a card is a proposal to do the thing, so it is offered only
@@ -22092,9 +22138,10 @@ class Solus:
                 try:
                     granted = await self._ask_approval(
                         task_id, cmd,
-                        "" if (prot or always_ask(cmd)) else key,
+                        "" if (_net or prot or always_ask(cmd)) else key,
                         tier=tier, label=self._task_label(task_id),
-                        kind="command")
+                        kind="command",
+                        wants=(_NET_CARD if _net else ""))
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike toward the
                     # three-denials stop
@@ -22113,6 +22160,8 @@ class Solus:
                     return ("denied: the owner did not approve this "
                             "command." + self._deny_why(task_id))
                 self._denials[task_id] = 0
+                if _net:
+                    _net_ok = True
         if name == "execute_code":
             # CODE RUNS UNDER THE SAME TIERS AS THE SHELL (solus/codeexec.py).
             # A snippet is a command in another spelling, so its text goes
@@ -22158,7 +22207,15 @@ class Solus:
                     return ("denied: the owner did not approve this code."
                             + self._deny_why(task_id))
                 self._denials[task_id] = 0
-        return await tools.run_tool(name, args, ctx, app=self)
+        if _net_ok:
+            # the approval was for this one call: the next command starts
+            # without it, whatever this one was allowed to reach
+            ctx.network_ok = True
+        try:
+            return await tools.run_tool(name, args, ctx, app=self)
+        finally:
+            if _net_ok:
+                ctx.network_ok = False
 
 
 def _redact_deep(v):
@@ -29674,6 +29731,13 @@ _FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
                 "watch_stop", "skills_admin", "agent_settings",
                 "messaging_admin", "service_set", "delegate_task",
                 "delegate_group", "shell", "commitment"}
+
+# WHAT A NETWORK CARD SAYS (main 12-16): plain words for what the tap gives
+# and what it does not. The network is granted per call and the keys stay out
+# of reach either way.
+_NET_CARD = ("Okay to run this? It needs the network: it can reach the "
+             "internet, and it still cannot read my keys or write outside "
+             "your folder.")
 
 _REMIND_ASK_S = re.compile(
     r"(?i)\b(?:remind me|set (?:a |an )?reminder(?: for me)?)\b")

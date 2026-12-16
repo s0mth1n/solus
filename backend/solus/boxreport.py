@@ -74,6 +74,20 @@ def collect(cfg_path: str) -> dict:
             return {"ok": True, "line": line}
         return {"ok": False, "line": line + "; " + ident["why"]}
 
+    def _update():
+        # can this box update itself, and if not, why not: the operator should
+        # read it here rather than find out when /update refuses
+        from . import update as _update_mod
+        st = _update_mod.state()
+        if not st["managed"]:
+            return {"ok": False, "line": "update: this box cannot update "
+                    "itself: " + st["why"]}
+        if st["can_run"]:
+            return {"ok": True, "line": f"update: can ({st['revision']} on "
+                    f"{st['branch']}, runs {st['command']})"}
+        return {"ok": False, "line": f"update: cannot at {st['revision']}: "
+                + st["why"]}
+
     def _disk():
         m = diskguard.measure(cfg.data_dir)
         pct = int(getattr(cfg, "disk_warn_percent", 85))
@@ -109,6 +123,7 @@ def collect(cfg_path: str) -> dict:
     add("health", _safe(_health, "health"))
     add("sandbox", _safe(_sandbox, "sandbox"))
     add("shell", _safe(_shell, "shell"))
+    add("update", _safe(_update, "update"))
     add("disk", _safe(_disk, "disk"))
     add("memory", _safe(_memory, "memory"))
     add("backup", _safe(_backup, "backup"))

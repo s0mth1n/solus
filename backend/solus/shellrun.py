@@ -69,18 +69,63 @@ def sandbox_state() -> dict:
     argv confined a canary outside the sandbox (solus/sandbox.py). Anything
     else is not called a sandbox anywhere downstream.
     """
+    # the folder a command gets, made before it is measured: a probe that
+    # silently measures a temp fallback because his folder is not there yet
+    # is one more check that does not run the real path
+    try:
+        ensure_workspace()
+    except Exception:      # noqa: BLE001 - a probe, not a startup path
+        pass
     key = (workspace_root(), os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""))
     if key not in _STATE:
+        # THE PROBE RUNS THE ARGV A REAL COMMAND GETS (main 12-16), prefix
+        # included: bwrap refuses to start when the process that execs it
+        # holds ambient capabilities, so a probe without the drop would
+        # measure a process bwrap never sees.
         _STATE[key] = _sandbox.state(
             workspace_root(),
             custom=os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
-            writable_roots=(workspace_root(),))
+            writable_roots=(workspace_root(),),
+            prefix=_exec_prefix(shell_identity()))
     return _STATE[key]
+
+
+def _exec_prefix(ident: dict) -> list[str]:
+    """The setpriv prefix a sandboxed command is launched through.
+
+    The caps the unit carries exist so the shell can change to the shell
+    user. bwrap will not start while they are held, so they are used for the
+    uid change and cleared before bwrap execs (main 12-16). With no shell
+    user to drop to, the caps are still cleared, which is what makes bwrap
+    start on a box where it otherwise refuses.
+    """
+    if ident.get("can_drop"):
+        return _sandbox.exec_prefix(ident.get("uid"), ident.get("gid"))
+    return _sandbox.exec_prefix()
 
 
 def bwrap_available() -> bool:
     """True only when confinement is PROVEN here, not when bwrap exists."""
     return sandbox_state().get("state") == "passed"
+
+
+def sandbox_kind() -> str:
+    """Which of the three a failure was: 'missing', 'could_not_run' or 'ran'.
+
+    One sentence for all three sends someone hunting for a package that is
+    installed, so the caller can say which it was (main 12-16).
+    """
+    st = sandbox_state()
+    if st.get("state") == "passed":
+        return ""
+    reason = st.get("reason") or ""
+    if reason in ("launcher_missing", "path_unavailable", "not_executable",
+                  "platform_unsupported"):
+        return "missing"
+    if reason in ("probe_leaked", "probe_no_write",
+                  "probe_workspace_unwritable", "probe_no_proc_failed"):
+        return "ran"
+    return "could_not_run"
 
 
 def sandbox_reason() -> str:
@@ -89,7 +134,8 @@ def sandbox_reason() -> str:
     if st.get("state") == "passed":
         return ""
     reason = st.get("reason") or ""
-    return {
+    detail = str(st.get("detail") or "").strip()
+    words = {
         "launcher_missing": "bubblewrap is not installed",
         "agent_writable": "the sandbox binary sits where the agent can "
                           "rewrite it",
@@ -99,11 +145,22 @@ def sandbox_reason() -> str:
         "path_unavailable": "the configured sandbox path is not there",
         "not_executable": "the configured sandbox path is not executable",
         "probe_leaked": "the sandbox let a test write outside itself",
-        "probe_no_write": "the sandbox could not write its own scratch",
-        "probe_timeout": "the sandbox did not answer in time",
+        "probe_no_write": "the sandbox ran and a write inside it did not "
+                          "land",
+        "probe_no_proc_failed": "the host will not mount /proc for a private "
+                                "PID namespace, and the sandbox does not run "
+                                "without it",
+        "probe_workspace_unwritable": "the sandbox works, but the user the "
+                                      "shell runs as cannot write the "
+                                      "workspace folder",
+        "probe_launcher_failed": "the sandbox could not start",
+        "probe_timeout": "the probe did not answer in time",
         "platform_unsupported": "this platform has no sandbox backend",
-        "probe_failed": "the sandbox could not be started",
+        "probe_failed": "the probe could not run",
     }.get(reason, reason or "the sandbox is not in force")
+    # the probe's own words, when it had any: "could not be started" alone
+    # sends someone looking for a missing package that is installed
+    return f"{words} ({detail})" if detail else words
 
 
 # What the sandbox can actually see. Everything else is a path the command
@@ -148,6 +205,41 @@ def shell_user() -> str:
     return (os.environ.get("SOLUS_SHELL_USER") or "").strip()
 
 
+_CAP_SETGID = 6
+_CAP_SETUID = 7
+
+
+def _has_caps(*nums: int) -> bool:
+    """Are these capabilities in this process's effective set?
+
+    THE DROP DOES NOT NEED ROOT (main 12-16). The unit runs as the user that
+    holds the keys, so `geteuid() == 0` was the wrong test: a process with
+    CAP_SETUID and CAP_SETGID in its effective set may setuid to another user,
+    which is exactly what dropping to the shell user needs. Without this the
+    check was false on every installed box, the drop never happened, and a
+    command kept the identity of the user that holds the keys - every
+    filesystem failure downstream followed from that one line.
+    """
+    try:
+        with open("/proc/self/status", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("CapEff:"):
+                    eff = int(line.split()[1], 16)
+                    return all(eff & (1 << n) for n in nums)
+    except (OSError, ValueError, IndexError):
+        return False
+    return False
+
+
+def can_drop_to_shell_user(uid: int) -> bool:
+    """Can this process change to another uid at all?"""
+    if uid == os.geteuid():
+        return False
+    if shutil.which("setpriv") is None:
+        return False
+    return os.geteuid() == 0 or _has_caps(_CAP_SETUID, _CAP_SETGID)
+
+
 def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
     """Who a shell command runs as, and whether that identity reaches the
     things it must not: the config, the env file and the data dir.
@@ -172,9 +264,7 @@ def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
         out["why"] = f"the shell user {name} is not on this box"
         return out
     out["uid"], out["gid"] = pw.pw_uid, pw.pw_gid
-    out["can_drop"] = (os.geteuid() == 0
-                       and shutil.which("setpriv") is not None
-                       and pw.pw_uid != os.geteuid())
+    out["can_drop"] = can_drop_to_shell_user(pw.pw_uid)
     out["effective"] = name if out["can_drop"] else _this_user()
     # what that uid can actually read, checked the way the kernel would
     groups = {pw.pw_gid}
@@ -205,11 +295,59 @@ def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
                       + ", ".join(reaches) + " - the isolation is not real")
     elif not out["can_drop"]:
         out["why"] = (f"{name} cannot read them, but this process cannot "
-                      "drop to it (not root, or setpriv is missing)")
+                      "drop to it: it has neither root nor CAP_SETUID and "
+                      "CAP_SETGID, or setpriv is missing (the unit needs "
+                      "AmbientCapabilities=CAP_SETUID CAP_SETGID)")
     else:
         out["why"] = (f"a shell command runs as {name}, which cannot read the "
                       "config, the env file or the data dir")
     return out
+
+
+def make_scratch(path: str) -> str:
+    """A folder a command may write in, shared with the shell user's group.
+
+    AFTER THE DROP THE COMMAND IS NOT THE APP USER (main 12-16). A per-task
+    scratch created by the app is owned by it alone, so bwrap cannot even bind
+    it once it runs as the shell user: "Can't find source path
+    .../data/out/w1: Permission denied", for every command, on a box whose
+    sandbox otherwise works. The workspace has been setgid and group-shared
+    since it was built; the scratch has to be too, and its parent with it, or
+    the shell user cannot walk down to it.
+    """
+    os.makedirs(path, exist_ok=True)
+    name = shell_user()
+    if name:
+        try:
+            import grp
+            gid = grp.getgrnam(name).gr_gid
+            for p in (os.path.dirname(os.path.abspath(path)),
+                      os.path.abspath(path)):
+                if not p or p == "/":
+                    continue
+                os.chown(p, os.getuid(), gid)
+                os.chmod(p, 0o2770)
+        except (KeyError, OSError):
+            pass
+    return path
+
+
+def allow_traverse(path: str) -> None:
+    """Let the shell user walk THROUGH a folder it may not read.
+
+    THE SCRATCH LIVES UNDER THE DATA DIR (main 12-16). The data dir is 0750
+    solus:solus because the store is in it, and the shell user cannot traverse
+    it at all, so bwrap cannot stat a scratch path beneath it even when the
+    scratch itself is shared: "Can't find source path .../out/w1: Permission
+    denied". 0751 keeps it unreadable and unlistable to everyone but the owner
+    and the group, and lets a path inside it be walked to, which is all the
+    sandbox needs.
+    """
+    try:
+        st = os.stat(path)
+        os.chmod(path, st.st_mode & 0o7770 | 0o001)
+    except OSError:
+        pass
 
 
 def workspace_root() -> str:
@@ -694,11 +832,13 @@ def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
     return bad
 
 
-def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
+def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool,
+               proc: bool = True) -> list:
     """The sandboxed argv, with the launcher the probe approved.
 
     Empty when confinement is not proven: a caller that gets [] must not run
-    the command as if it were sandboxed.
+    the command as if it were sandboxed. proc=False leaves /proc out, for a
+    host that will not mount one in a private PID namespace.
     """
     st = sandbox_state()
     launcher = st.get("launcher") or ""
@@ -706,7 +846,7 @@ def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
         return []
     ws = workspace_root() if workspace_ready() else os.path.abspath(cwd)
     return _sandbox.build_argv(cmd, ws, cwd, launcher=launcher, net=net,
-                               shell=shell)
+                               shell=shell, proc=proc)
 
 
 def task_count() -> int:
@@ -874,7 +1014,12 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         if k and v is not None:
             env[str(k)] = str(v)
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
-    allow_net = wants_network(cmd) if net is None else net
+    # NO NETWORK BY FIRST WORD (main 12-16): a list of verbs that get the
+    # network is a hole, not a convenience - any injected line can start with
+    # curl, and together with a command that can read the key file that is an
+    # exfiltration path. A command gets the network only when a caller passes
+    # net=True, which is what an approval for that call does.
+    allow_net = False if net is None else bool(net)
     note = ""
     cmd, moved = reroute_absolute_paths(cmd, cwd)
     _bad = [a for a, _ in moved if is_workspace_path(a)]
@@ -903,8 +1048,23 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
                      "a network path, such as web_fetch.)")
     must = require_sandbox() if require is None else bool(require)
     if sandbox and st.get("state") == "passed":
-        argv = bwrap_argv(cmd, cwd, shell, allow_net)
+        # DROP FIRST, THEN CLEAR, THEN EXEC (main 12-16): the command runs as
+        # the shell user, and bwrap itself runs with no capabilities at all.
+        ident = shell_identity()
+        # the probe decides whether this box can mount a /proc for a private
+        # PID namespace; when it cannot, the command gets none and the note
+        # says so EVERY time, because the command that trips over it is the
+        # one where it matters (main 12-16)
+        _proc = not bool(st.get("no_proc"))
+        argv = _exec_prefix(ident) + bwrap_argv(cmd, cwd, shell, allow_net,
+                                                proc=_proc)
         note = "" if allow_net else " (no network)"
+        if not _proc:
+            note += (" (no /proc inside: this host will not mount one in a "
+                     "private PID namespace, so a command that reads /proc "
+                     "will not find it)")
+        if ident.get("can_drop"):
+            note += f" (runs as {ident['user']})"
         kw = {}
     elif sandbox and must:
         # the box promised confinement and cannot prove it: refuse, do not
@@ -922,9 +1082,9 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         # nothing of the app's identity is left to inherit.
         ident = shell_identity()
         if ident["can_drop"]:
-            argv = ["setpriv", f"--reuid={ident['uid']}",
-                    f"--regid={ident['gid']}", "--clear-groups",
-                    "--"] + argv
+            # the caps were for the uid change only: a command that kept
+            # CAP_SETUID could become root, which is not a shell user
+            argv = _exec_prefix(ident) + argv
             note += f" (runs as {ident['user']})"
         elif ident["set"]:
             note += " (NOT " + str(ident["why"]) + ")"

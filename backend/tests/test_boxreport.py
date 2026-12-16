@@ -50,8 +50,8 @@ paths:
 def test_every_section_answers(tmp_path):
     r = boxreport.collect(_box(tmp_path))
     names = [s["name"] for s in r["sections"]]
-    assert names == ["health", "sandbox", "shell", "disk", "memory",
-                     "backup", "budget"]
+    assert names == ["health", "sandbox", "shell", "update", "disk",
+                     "memory", "backup", "budget"]
     for s in r["sections"]:
         assert s["line"]
         assert "\n" not in s["line"]

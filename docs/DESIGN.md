@@ -166,11 +166,17 @@ capability of the agent, not only as hosting.
     unavailable, never as active.
   When the probe passes the command sees a read-only system, a writable out
   dir and his one workspace folder only, a private /tmp, and no network
-  unless the command word is a known network tool (curl, git push, pip...).
+  unless that one call was approved for it: the network is never granted by
+  the first word of a command, because any injected instruction can start a
+  line with curl and, with a command that can read the key file, that is a
+  full exfiltration path. A command that wants the network is carded in
+  plain words, no standing rule covers it, and even then it runs confined:
+  the network, never the keys.
   Without a proven sandbox the env, rlimits and group kill still apply, the
   network block does not, and the run's note says why. With
-  limits.shell_sandbox_required (or SOLUS_REQUIRE_SANDBOX=1, which the
-  deploy check reads too) a command is not run at all in that state: the
+  SOLUS_REQUIRE_SANDBOX=1 (the one switch: systemd loads it, the installer
+  writes it, and the boot line says which source it read) a command is not
+  run at all in that state: the
   refusal names the reason and nothing executes. Risk gate: tokenised
   classifier (risk.deep_tier) rates pipe-to-interpreter, eval of
   substituted text, base64-to-shell, env or file sent over the network,

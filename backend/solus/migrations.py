@@ -118,7 +118,14 @@ def backup(db_path: str, data_dir: str, tag: str) -> str:
 def has_data(db) -> bool:
     """Does this database hold anything worth copying? A brand-new store
     (just created from SCHEMA) has nothing to lose, so a data migration on
-    it does not take a backup; a store with rows in it always does."""
+    it does not take a backup; a store with rows in it always does.
+
+    FTS5 shadow tables are not his data: they hold the index, and the moment
+    the virtual table exists they hold rows of their own. Counting them made
+    a store created a second ago look like one with history in it, so every
+    new install logged an upgrade notice for migrations that were about to
+    run on nothing, and took a backup of nothing.
+    """
     try:
         tables = [r[0] for r in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
@@ -126,6 +133,8 @@ def has_data(db) -> bool:
     except sqlite3.Error:
         return False
     for table in tables:
+        if "_fts_" in table:          # an FTS5 index, not a row of his
+            continue
         try:
             if db.execute(f"SELECT 1 FROM \"{table}\" LIMIT 1").fetchone():
                 return True

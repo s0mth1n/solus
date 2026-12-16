@@ -82,7 +82,13 @@ solus_py() {
   if [ -x "$PREFIX/venv/bin/python" ]; then echo "$PREFIX/venv/bin/python"
   else echo python3; fi
 }
-step() { printf '[%s] %s\n' "$1" "$2"; }
+CURRENT_STEP=""
+CURRENT_WHAT=""
+step() {
+  CURRENT_STEP="$1"
+  CURRENT_WHAT="$2"
+  printf '[%s] %s\n' "$1" "$2"
+}
 
 # What this install created, one entry per line, written as each thing is made.
 # Uninstall reads it and removes exactly those, instead of guessing at a list
@@ -102,7 +108,49 @@ run()  {
   "$@"
 }
 
-die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+# A manifest that names only the first three things an install made reads like
+# a finished install to whoever finds it. The first line says which it is, and
+# it is rewritten as each run starts and as the last step finishes: a stopped
+# install must not look like a done one.
+INCOMPLETE="# incomplete: this install stopped before its last step"
+COMPLETE="# complete: this install reached its last step"
+mark() {
+  [ "$DRY" = "1" ] && return 0
+  mkdir -p "$(dirname "$MANIFEST")" 2>/dev/null || true
+  [ -f "$MANIFEST" ] || : > "$MANIFEST"
+  {
+    printf '%s\n' "$1"
+    grep -vxF "$INCOMPLETE" "$MANIFEST" 2>/dev/null | grep -vxF "$COMPLETE"
+  } > "$MANIFEST.tmp" 2>/dev/null || true
+  mv "$MANIFEST.tmp" "$MANIFEST" 2>/dev/null || true
+}
+mark_incomplete() { mark "$INCOMPLETE"; }
+mark_complete()   { mark "$COMPLETE"; }
+
+# When a step dies, set -e exits with pip's or git's own words and nothing
+# else: "from versions: none" reads like the package does not exist, and an
+# operator is left guessing whether the box is half installed. Say which step,
+# say it did not finish, and say that running it again continues.
+unfinished() {
+  rc=$?
+  printf '\ninstall: it did NOT finish.\n' >&2
+  printf '  It stopped at step %s (%s), exit code %s.\n' \
+    "${CURRENT_STEP:-?}" "${CURRENT_WHAT:-before the first step}" "$rc" >&2
+  printf '  Nothing after that step ran, so this box is not ready to use yet.\n' >&2
+  printf '  Fix what is printed above, then run this same command again: the\n' >&2
+  printf '  code, the venv and his data are kept, and it continues from there.\n' >&2
+  mark_incomplete
+}
+trap unfinished ERR
+
+die() {
+  printf 'install: %s\n' "$*" >&2
+  printf '  That is step %s (%s). Fix it and run this command again: it\n' \
+    "${CURRENT_STEP:-?}" "${CURRENT_WHAT:-before the first step}" >&2
+  printf '  continues from there.\n' >&2
+  mark_incomplete
+  exit 1
+}
 
 # one command, four things it can do. Everything else (data, config) is
 # left alone by all of them unless --purge says otherwise.
@@ -142,6 +190,7 @@ if [ "$MODE" = "uninstall" ]; then
     while IFS= read -r entry; do
       case "$entry" in
         "") continue ;;
+        "#"*) continue ;;
         user:*)
           u="${entry#user:}"
           if id -u "$u" >/dev/null 2>&1; then
@@ -176,6 +225,11 @@ if [ "$MODE" = "uninstall" ]; then
     removed=" unit, solus-ctl, the code"
   fi
   systemctl daemon-reload 2>/dev/null || true
+  if grep -qxF "$INCOMPLETE" "$manifest" 2>/dev/null; then
+    printf '  note: that install stopped before its last step. What is removed\n'
+    printf '  above is what it recorded; anything it made after that is not in\n'
+    printf '  the manifest, and this uninstall does not know about it.\n'
+  fi
   printf '  removed:%s\n' "${removed:- nothing (it was already gone)}"
   kept=""
   if [ "${PURGE:-0}" = "1" ]; then
@@ -230,15 +284,50 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
   if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
     printf '  test run: pip skipped\n'
   else
-    run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
+    run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 120 -r "$PREFIX/backend/requirements.txt"
+  fi
+  # THE UNIT IS PART OF THE INSTALL (main 12-16). The code went back but the
+  # unit on disk stayed the new one, which carried CAP_SETUID and CAP_SETGID
+  # for a prefix the old code does not build: bwrap then refused to start and
+  # the service died on a box that had just been rolled back. A rollback that
+  # leaves the box unable to start is worse than no rollback.
+  if [ -f "$PREFIX/deploy/solus.service" ] && [ -d "$UNIT_DIR" ]; then
+    run install -m 0644 "$PREFIX/deploy/solus.service" "$UNIT_DIR/solus.service"
+    printf '  the unit file went back with the code\n'
   fi
   rm -f "$DATADIR/.previous-version"
-  run systemctl daemon-reload
-  run systemctl restart solus
+  if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+    # a rehearsal box has no systemd: stop the running instance and start the
+    # old code the way the unit would, so a rollback can be exercised here
+    old_pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || true)
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+      kill -TERM "$old_pid" 2>/dev/null || true
+      for _ in $(seq 1 60); do
+        kill -0 "$old_pid" 2>/dev/null || break
+        sleep 0.5
+      done
+    fi
+    printf '  rehearsal: starting the old code here, not by systemd\n'
+    startlog="$DATA/install-start.log"
+    : > "$startlog"
+    ( cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
+        "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
+    up=0
+    for _ in $(seq 1 120); do
+      if grep -q 'solus up' "$startlog" 2>/dev/null; then up=1; break; fi
+      sleep 0.5
+    done
+    [ "$up" = "1" ] || { printf '\ninstall: the old code never reached "solus up"\n'; tail -20 "$startlog"; exit 1; }
+    printf '  solus up on the old code (pid %s)\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')"
+  else
+    run systemctl daemon-reload
+    run systemctl restart solus
+  fi
   printf '  rolled back to %s; config and keys were not touched\n' "$was"
   exit 0
 fi
 
+mark_incomplete
 say "Solus install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
 
@@ -249,13 +338,40 @@ if [ -n "$ROOT" ]; then
 elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update -qq
-  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap ca-certificates ffmpeg
+  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg apparmor
 elif command -v dnf >/dev/null 2>&1; then
-  run dnf install -y -q python3 python3-pip git bubblewrap ca-certificates ffmpeg
+  run dnf install -y -q python3 python3-pip git bubblewrap util-linux ca-certificates ffmpeg
 elif command -v apk >/dev/null 2>&1; then
-  run apk add --no-cache python3 py3-pip git bubblewrap ca-certificates ffmpeg
+  run apk add --no-cache python3 py3-pip git bubblewrap util-linux ca-certificates ffmpeg
 else
   die "no apt-get, dnf or apk: install python3, python3-venv, git and bubblewrap, then re-run"
+fi
+
+# ------------------------------------------------- 1b. userns, for bwrap only
+# Ubuntu 24.04 restricts unprivileged user namespaces for every process, so
+# bubblewrap fails as any non-root user with "Creating new namespace failed:
+# Permission denied" and the shell cannot be sandboxed at all. The profile in
+# deploy/bwrap.apparmor grants userns, mount, umount and pivot_root to that one
+# binary, with the host-wide restriction left on: turning the restriction off
+# globally would remove a hardening for every process on his box to fix one.
+if [ -z "$ROOT" ] && [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] \
+   && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1" ]; then
+  step 1/9 "apparmor profile for bubblewrap"
+  if command -v apparmor_parser >/dev/null 2>&1; then
+    run install -m 0644 "$SRC_DIR/deploy/bwrap.apparmor" "$ROOT/etc/apparmor.d/bwrap"
+    record "$ROOT/etc/apparmor.d/bwrap"
+    if run apparmor_parser -r "$ROOT/etc/apparmor.d/bwrap"; then
+      printf '  userns, mount, umount and pivot_root for /usr/bin/bwrap only\n'
+      printf '  the host-wide userns restriction stays on\n'
+    else
+      printf '  the profile did not load: the sandbox will not start as %s\n' \
+        "$USER_NAME"
+      printf '  (bwrap cannot create a user namespace without it)\n'
+    fi
+  else
+    printf '  no apparmor_parser on this box: the sandbox cannot start as a\n'
+    printf '  non-root user while the userns restriction is on\n'
+  fi
 fi
 
 # ------------------------------------------------------------- 2. swap, if small
@@ -272,24 +388,37 @@ if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e "$swapfile" ]; then
   # fine without swap. Say what happened and carry on.
   if [ "$DRY" = "1" ]; then
     printf '  would create a 1 GB swapfile\n'
-  elif swap_err=$( { fallocate -l 1G "$swapfile" \
-        && chmod 600 "$swapfile" \
-        && mkswap "$swapfile" >/dev/null \
-        && swapon "$swapfile"; } 2>&1 ); then
-    printf '  1 GB swapfile on\n'
-    record "$swapfile"
-    if [ -f "$fstab" ] && ! grep -q "^$swapfile " "$fstab"; then
-      printf '%s none swap sw 0 0\n' "$swapfile" >> "$fstab"
-      record "fstab:$swapfile"
-    fi
   else
-    rm -f "$swapfile"
-    printf '  no swap: this host will not take a swapfile (%s)\n' \
-      "$(printf '%s' "$swap_err" | tail -1)"
-    printf '  continuing without it. On %s MB a pip install or a memory spike\n' \
-      "${mem_mb:-?}"
-    printf '  can take the agent down; give the host a swap zvol or a swap\n'
-    printf '  partition if you want one.\n'
+    # THE ERR TRAP IS OFF INSIDE THIS ONE (main 12-16). The trap fires on any
+    # failing command, including one inside a command substitution, so a host
+    # that refuses the swapfile killed the whole install at step 2 with exit
+    # 255 and no sentence - the nicety became a hard requirement by accident.
+    # Captured here and decided below, which is what the words already said.
+    swap_rc=0
+    # the `|| swap_rc=$?` is the load-bearing part: without it the failing
+    # substitution trips the parent's ERR trap before the line after it runs,
+    # and the install dies here with 255 whatever the branch below says
+    swap_err=$( set +e; trap - ERR
+      fallocate -l 1G "$swapfile" 2>&1 \
+        && chmod 600 "$swapfile" \
+        && mkswap "$swapfile" >/dev/null 2>&1 \
+        && swapon "$swapfile" 2>&1 ) || swap_rc=$?
+    if [ "$swap_rc" = 0 ]; then
+      printf '  1 GB swapfile on\n'
+      record "$swapfile"
+      if [ -f "$fstab" ] && ! grep -q "^$swapfile " "$fstab"; then
+        printf '%s none swap sw 0 0\n' "$swapfile" >> "$fstab"
+        record "fstab:$swapfile"
+      fi
+    else
+      rm -f "$swapfile"
+      printf '  no swap: this host will not take a swapfile (%s)\n' \
+        "$(printf '%s' "$swap_err" | tail -1)"
+      printf '  continuing without it. On %s MB a pip install or a memory spike\n' \
+        "${mem_mb:-?}"
+      printf '  can take the agent down; give the host a swap zvol or a swap\n'
+      printf '  partition if you want one.\n'
+    fi
   fi
 else
   printf '  %s MB RAM, swap %s: nothing to do\n' "${mem_mb:-?}" \
@@ -335,6 +464,10 @@ else
         --shell "$nologin" --gid "$SHELL_USER" "$SHELL_USER" 2>/dev/null; then
       printf '  created %s (a system user with no login and no home)\n' \
         "$SHELL_USER"
+      # a user is not a path: the uninstall can only remove it if the manifest
+      # names it. Only when this install made it, never when it found it.
+      record "user:$SHELL_USER"
+      record "group:$SHELL_USER"
       SHELL_OK=1
     else
       printf '  could not create %s: shell commands will run as %s\n' \
@@ -344,6 +477,14 @@ else
     printf '  could not create the group %s: shell commands will run as %s\n' \
       "$SHELL_USER" "$USER_NAME"
   fi
+fi
+if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ] \
+   && ! command -v setpriv >/dev/null 2>&1 \
+   && ! command -v runuser >/dev/null 2>&1; then
+  printf '  no setpriv and no runuser: a shell command cannot drop to %s, so it\n' \
+    "$SHELL_USER"
+  printf '  runs as %s, the user that holds the keys. Install util-linux.\n' \
+    "$USER_NAME"
 fi
 if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
   # the folder a command may write in: his user owns it, the shell user's
@@ -403,10 +544,28 @@ if [ "$DRY" != "1" ]; then
     old_rev=$(git -C "$PREFIX" rev-parse HEAD)
     new_rev=$(git -C "$PREFIX" rev-parse "origin/$BRANCH")
     if [ "$old_rev" = "$new_rev" ]; then
-      # nothing to do, and saying so is better than a restart he did not need
+      # the code needs nothing, but "nothing to do" is only true if the box is
+      # actually running it. A stopped service stayed stopped here, and the
+      # installer said everything was fine: re-running it is what an operator
+      # does when the agent is not answering, so it has to leave it answering.
       was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
-      printf '  already current: %s, nothing to do\n' "$was"
+      printf '  already current: %s, the code needs nothing\n' "$was"
+      if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+        printf '  rehearsal: systemd is not called here\n'
+      elif systemctl is-active --quiet solus 2>/dev/null; then
+        printf '  and the service is running\n'
+      else
+        printf '  but the service is NOT running: starting it\n'
+        set -a; . "$ETC/solus.env"; set +a
+        if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
+            "$PREFIX/venv/bin/python" -m solus --check "$ETC/config.yaml" ); then
+          die "the service is not running and the preflight refused to start it (above)"
+        fi
+        systemctl restart solus || die "the service did not start; see: journalctl -u solus -n 40"
+        printf '  started; it was already on %s\n' "$was"
+      fi
       printf '\ninstall: already current, nothing changed\n'
+      mark_complete
       exit 0
     fi
     printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
@@ -486,8 +645,34 @@ else
   if [ ! -x "$PREFIX/venv/bin/python" ]; then
     run python3 -m venv "$PREFIX/venv"
   fi
-  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 --upgrade pip
-  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
+  # A slow index is not a missing package. On the proof box pip answered
+  # "from versions: none" for cryptography and a minute later the same index
+  # served 51.0.1: one attempt with a short timeout reads like the package
+  # does not exist, and stops an install that would have worked.
+  pip_install() {
+    attempt=1
+    while [ "$attempt" -le 3 ]; do
+      if run "$PREFIX/venv/bin/pip" install --quiet --retries 10 \
+          --timeout 120 -r "$1"; then
+        return 0
+      fi
+      if [ "$attempt" -lt 3 ]; then
+        printf '  the package index did not answer (attempt %s of 3); waiting %ss\n' \
+          "$attempt" "$((attempt * 5))"
+        sleep "$((attempt * 5))"
+      fi
+      attempt=$((attempt + 1))
+    done
+    printf '  pip could not reach the package index after 3 attempts. That is the\n'
+    printf '  network, not a missing package: the same versions install on a working\n'
+    printf '  link. Check the proxy or DNS, then run this command again: it continues\n'
+    printf '  from this step and does not redo the ones above.\n'
+    return 1
+  }
+  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 120 \
+    --upgrade pip \
+    || printf "  could not upgrade pip; the venv's own pip is used\n"
+  pip_install "$PREFIX/backend/requirements.txt"
 fi
 
 # ------------------------------------------------------------- 6. config file
@@ -561,11 +746,65 @@ PY
   set_kv SOLUS_TG_TOKEN "${SOLUS_TG_TOKEN:-}"
   set_kv SOLUS_TG_ENABLED 1
   set_kv SOLUS_TG_ALLOWED_USERS "${SOLUS_TG_USER_ID:-}"
-  for k in OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY ZAI_API_KEY; do
-    set_kv "$k" "${!k:-}"
+  # A KEY ALREADY IN THE FILE IS HIS (main 12-16). set_kv writes nothing when
+  # it was given nothing, so an upgrade run without the keys in its
+  # environment leaves the file's keys alone rather than blanking them - a
+  # data-loss bug that would hit every existing install and stay invisible
+  # until his bot stopped answering. The line below says which keys were kept,
+  # by NAME only, so an operator can see the file was not emptied without any
+  # value being printed.
+  env_given=""
+  for k in OPENROUTER_API_KEY NVIDIA_API_KEY NVIDIA_API_KEY_2 GROQ_API_KEY \
+           ZAI_API_KEY AMD_API_KEY KILO_API_KEY; do
+    if [ -n "${!k:-}" ]; then
+      set_kv "$k" "${!k:-}"
+      env_given="$env_given $k"
+    fi
   done
-  if "$PREFIX/venv/bin/python" -c 'from solus import shellrun; raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>/dev/null; then
-    set_kv SOLUS_REQUIRE_SANDBOX 1
+  kept=$(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.\(.*\)$/\1/p' "$envfile" 2>/dev/null \
+    | grep -vxF -f <(printf '%s\n' SOLUS_ENV_FILE SOLUS_TG_TOKEN \
+        SOLUS_TG_ENABLED SOLUS_TG_ALLOWED_USERS SOLUS_SHELL_USER \
+        SOLUS_WORKSPACE_ROOT SOLUS_REQUIRE_SANDBOX SOLUS_GIT_TOKEN_FILE) \
+    | tr '\n' ' ')
+  if [ -n "${kept// /}" ]; then
+    printf '  kept the keys already in the file (names only):%s\n' \
+      "$(printf ' %s' $kept)"
+  fi
+  if [ -z "${env_given// /}" ]; then
+    printf '  no provider key was given in the environment: nothing was\n'
+    printf '  overwritten, and any key already in the file is still there\n'
+  fi
+  # Prove it the way the SERVICE will see it: as that user, with the workspace
+  # the unit gets. Probing as root without SOLUS_WORKSPACE_ROOT measured a box
+  # the app never runs on, said no, and the install left the sandbox optional.
+  # REQUIRED, ALWAYS (main 12-16): a sandbox that cannot be applied is a
+  # refusal, not a fallback. A command the model wrote, running unconfined on a
+  # box that also holds his keys, is worse than a command that will not run.
+  set_kv SOLUS_REQUIRE_SANDBOX 1
+  # THE REASON, NOT A SENTENCE (main 12-16): "could not be proven" alone sent
+  # the next person hunting for a missing package that is installed. The probe
+  # now says which of the three it was and quotes its own error.
+  # THE PROBE RUNS THE WAY THE SERVICE RUNS (main 12-16): the same
+  # interpreter, the same cwd and the same PYTHONPATH as ExecStart. Without
+  # the cd it died on "No module named solus" and reported that as the
+  # sandbox's fault. And with the same ambient capabilities the unit has, so
+  # bwrap sees what it will see at boot instead of a friendlier process.
+  sb_prefix=""
+  if command -v setpriv >/dev/null 2>&1; then
+    sb_prefix="setpriv --inh-caps +setuid,+setgid --ambient-caps +setuid,+setgid --"
+  fi
+  sandbox_why=$(runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
+       set -a; [ -f $envfile ] && . $envfile; set +a; \
+       SOLUS_WORKSPACE_ROOT=$SHELL_WORK SOLUS_SHELL_USER=$SHELL_USER \
+       PYTHONPATH=$PREFIX/backend exec $sb_prefix $PREFIX/venv/bin/python -c 'from solus import shellrun; print(shellrun.sandbox_reason() or "proven"); raise SystemExit(0 if shellrun.bwrap_available() else 1)'" 2>&1) || true
+  if [ "$sandbox_why" = "proven" ]; then
+    printf '  the sandbox is proven as %s sees it, and it is required\n' "$USER_NAME"
+  else
+    printf '  the agent shell cannot be sandboxed as %s will see it: %s\n' \
+      "$USER_NAME" "$sandbox_why"
+    printf '  It is required, so a shell command is refused with that reason\n'
+    printf '  instead of running unconfined: the shell is unusable until this\n'
+    printf '  is fixed. Nothing else about this box is wrong.\n'
   fi
   # kept so the box can update itself later, and only ever in a 0600 file the
   # service user owns: shell commands run as another user, so it is not in
@@ -690,6 +929,14 @@ if [ "$DRY" != "1" ]; then
 # whats-new | backups | smoke | logs | restart
 set -e
 cfg=/etc/solus/config.yaml
+# the package lives in /opt/solus/backend and is not installed into the venv,
+# so every `python -m solus` below runs from there. Without this, solus-ctl
+# dies with "No module named solus" from any other directory, which is every
+# directory he would run it from.
+cd /opt/solus/backend || {
+  echo "solus-ctl: /opt/solus/backend is missing; is Solus installed?" >&2
+  exit 1
+}
 as_solus() {
   set -a; . /etc/solus/solus.env; set +a
   if command -v runuser >/dev/null 2>&1; then
@@ -705,10 +952,11 @@ case "${1:-health}" in
   whats-new) shift 0; as_solus --whats-new ;;
   backups) shift 0; as_solus --backup-check ;;
   report)  shift 0; as_solus --status ;;
+  update)  shift; as_solus --update "$@" ;;
   smoke)   shift 0; as_solus --smoke ;;
   logs)    exec journalctl -u solus -f --no-pager ;;
   restart|start|stop|status) exec systemctl "$1" solus ;;
-  *) echo "usage: solus-ctl health|check|report|budget|version|whats-new|backups|smoke|logs|restart|start|stop|status" >&2; exit 2 ;;
+  *) echo "usage: solus-ctl health|check|report|budget|version|whats-new|backups|smoke|update|logs|restart|start|stop|status" >&2; exit 2 ;;
 esac
 SH
   chmod 0755 "$BIN_DIR/solus-ctl"
@@ -771,6 +1019,7 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   printf '  solus up (pid %s), log %s\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')" "$startlog"
   "$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
   record_migration_backup
+  mark_complete
   printf '\ninstall: rehearsal run finished (preflight, start, solus up, health)\n'
   exit 0
 fi
@@ -780,6 +1029,7 @@ if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
   # the enable/restart calls are exercised (the fake systemctl records them)
   run systemctl restart solus
   record_migration_backup
+  mark_complete
   printf '\ninstall: test run finished (unit installed, enable + restart called)\n'
   exit 0
 fi
@@ -796,26 +1046,102 @@ if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
   exit 1
 fi
 
+# only lines this boot wrote count: the journal still holds every earlier
+# "solus up", and grepping it returned at once on a box that had been installed
+# before, so health ran against a process that had not started yet.
+T0=$(date +%s)
 systemctl restart solus
-printf '  started; waiting for the long poll\n'
+printf '  started; waiting for the long poll (it gives up after two minutes of\n'
+printf '  silence; a cold boot on a thin network can take a while)\n'
+# A boot that is working but slow is not a failure; a boot that has said
+# nothing for two minutes is. So the clock is reset by every new line the
+# service writes, and the wait gives up on silence rather than on a total the
+# box was always going to exceed: the cold boot on the proof box took three and
+# a half minutes, which no fixed window I pick will be right about.
 up=0
-for _ in $(seq 1 60); do
-  if journalctl -u solus --no-pager -n 200 2>/dev/null | grep -q 'solus up'; then
-    up=1; break
+seen=""
+quiet=0
+elapsed=0
+QUIET_MAX=${SOLUS_UP_QUIET:-120}      # seconds of silence before giving up
+HARD_MAX=${SOLUS_UP_MAX:-900}         # a ceiling, for a crash loop that talks
+last=""
+while [ "$elapsed" -lt "$HARD_MAX" ]; do
+  log=$(journalctl -u solus --since "@$T0" --no-pager -n 200 2>/dev/null || true)
+  if printf '%s' "$log" | grep -q 'solus up'; then up=1; break; fi
+  if [ "$log" != "$seen" ]; then
+    seen="$log"
+    quiet=0
+    last=$(printf '%s\n' "$log" | tail -1)
+  else
+    quiet=$((quiet + 1))
   fi
+  if [ "$quiet" -ge "$QUIET_MAX" ]; then break; fi
   if ! systemctl is-active --quiet solus; then break; fi
+  if [ $((elapsed % 30)) -eq 0 ] && [ "$elapsed" -gt 0 ]; then
+    printf '  still booting: %ss in, last line: %s\n' "$elapsed" "${last:-none}"
+  fi
   sleep 1
+  elapsed=$((elapsed + 1))
 done
 if [ "$up" != "1" ]; then
-  printf '\ninstall: the service did not reach "solus up". Last lines:\n\n'
-  journalctl -u solus --no-pager -n 40 || true
+  # An empty "Last lines:" after a long wait tells the person nothing, and it
+  # happened on a real box: the journal had nothing for the unit, so the old
+  # message printed a header and then silence. Say what was actually read.
+  if [ "$quiet" -ge "$QUIET_MAX" ]; then
+    printf '\ninstall: the service went quiet. Nothing new for %ss after %ss.\n' \
+      "$quiet" "$elapsed"
+  else
+    printf '\ninstall: the service was still starting after %ss, and never\n' "$elapsed"
+    printf 'reached "solus up".\n'
+  fi
+  printf 'That line is the long poll starting, and without it nothing answers him.\n'
+  printf '\nthe unit, as systemd sees it:\n'
+  systemctl status solus --no-pager -l 2>&1 | tail -12 || true
+  _log=$(journalctl -u solus --no-pager -n 60 2>&1 || true)
+  if [ -z "$_log" ] && [ -f "$DATADIR/log.jsonl" ]; then
+    _log=$(tail -n 40 "$DATADIR/log.jsonl" 2>&1 || true)
+    _src="the app's own $DATADIR/log.jsonl"
+  else
+    _src="journalctl -u solus"
+  fi
+  printf '\nthe last lines the service wrote (read from %s):\n' "$_src"
+  if [ -z "$_log" ]; then
+    printf '  (nothing: the journal has no lines for solus and the app wrote no\n'
+    printf '  log.jsonl, so it either never started or it stopped before its\n'
+    printf '  first line. systemctl status above is all there is.)\n'
+  else
+    printf '%s\n' "$_log"
+  fi
+  printf '\nfix what is above and run this command again: the code, the venv and\n'
+  printf 'his data are kept, and it continues from here.\n'
   exit 1
 fi
-record_migration_backup
+record_migration_backup || true
 
-printf '\n== Solus is running\n'
-( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
-    --health "$ETC/config.yaml" ) || true
+# The install is judged on whether the agent is up with its store open, not on
+# whether a channel can reach it. A bot token Telegram rejects is his to
+# replace, and failing the install for it reported a working box as broken.
+H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+    --health "$ETC/config.yaml" ) 2>&1 || true )
+printf '%s\n' "$H"
+if printf '%s' "$H" | grep -q 'process:   up' \
+   && printf '%s' "$H" | grep -q 'store:     opens'; then
+  mark_complete
+  printf '\n== Solus is running\n'
+  if printf '%s' "$H" | grep -q 'status:    ok'; then
+    printf 'install: done, and a channel can reach it.\n'
+  else
+    printf 'install: done. The agent is up and its store opens, but no channel can\n'
+    printf 'reach it yet:\n'
+    printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p'
+    printf '  A bot token Telegram rejects is the usual cause. Put a working one in\n'
+    printf '  %s and restart it: systemctl restart solus\n' "$ETC/solus.env"
+  fi
+  exit 0
+fi
+printf '\ninstall: the service is running but health cannot see it:\n' >&2
+printf '%s\n' "$H" >&2
+exit 1
 cat <<EOF
 
 Next:

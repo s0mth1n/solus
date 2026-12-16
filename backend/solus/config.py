@@ -187,7 +187,10 @@ class Config:
     jobs_poll_s: int = 60          # the one scheduler poll loop's cadence
     shell_timeout: int = 120
     shell_sandbox: bool = True         # bubblewrap when the host allows it
-    shell_sandbox_required: bool = False  # true = a command runs only inside a
+    # ONE SWITCH (main 12-16): the sandbox is required when the environment
+    # says so, and the environment is what systemd loads and what the installer
+    # writes. The YAML key is read only as a fallback for a box with no env.
+    shell_sandbox_required: bool = False  # see load(): SOLUS_REQUIRE_SANDBOX
                                        # PROVEN sandbox, never unconfined
     shell_mem_mb: int = 256            # RLIMIT_AS per command; keep well under
                                        # the host's RAM so one job's shell can
@@ -705,6 +708,11 @@ def load(path: str) -> Config:
                     setattr(cfg, attr, ov[key])
     except (OSError, ValueError):
         pass
+    # the environment wins over the file: two switches that can disagree is how
+    # a box ends up unconfined while looking configured
+    _req = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower()
+    if _req:
+        cfg.shell_sandbox_required = _req in ("1", "true", "yes", "on")
     cfg.validate()
     cfg._loaded_from = os.path.abspath(path)   # worker subprocesses reload it
     return cfg

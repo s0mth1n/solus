@@ -108,6 +108,7 @@ Every mode it has:
 | `whats-new` | what changed since he last asked |
 | `backups` | does the newest backup actually restore, and what is in it |
 | `smoke` | the deploy path end to end with a fake token and a mocked model |
+| `update` | whether this box can update itself, and `update now` to run the same upgrade `/update` runs, behind the same approval in chat |
 | `logs` | follow the journal |
 | `restart`, `start`, `stop`, `status` | the systemd unit |
 

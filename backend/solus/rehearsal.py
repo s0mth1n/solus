@@ -683,6 +683,146 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
 
+def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
+                           timeout: float = 600.0) -> dict:
+    """Upgrade a real install, then roll it back, and check the data survives.
+
+    The upgrade rehearsal proved .previous-version is written; nothing ran the
+    rollback itself. It is the one command that runs an OLDER build against
+    data a NEWER one has already migrated, which is exactly the case that
+    mangles a store when it is wrong.
+    """
+    rep = _Report()
+    src, branch, head, dirty = _source()
+    old_rev = "64f80c7"
+    tg = smoke.TelegramStub(initial=False)
+    model = smoke.ModelStub()
+    tmp = tempfile.mkdtemp(prefix="solus-rollback-")
+    root = os.path.join(tmp, "root")
+    os.makedirs(root)
+    prefix = os.path.join(root, "opt/solus")
+    etc = os.path.join(root, "etc/solus")
+    data = os.path.join(root, "var/lib/solus")
+    datadir = os.path.join(data, "data")
+    cfg = os.path.join(etc, "config.yaml")
+    cfg_stub = os.path.join(etc, "config.rehearsal.yaml")
+    py = os.path.join(prefix, "venv", "bin", "python")
+    procs: list = []
+    try:
+        rep.say(f"source: {src}")
+        rep.say(f"        {old_rev} -> {head[:7]} -> back to {old_rev}")
+        env = dict(os.environ)
+        env.update({
+            "SOLUS_ROOT": root, "SOLUS_NO_SYSTEMD": "1",
+            "SOLUS_TG_TOKEN": FAKE_TOKEN,
+            "SOLUS_TG_USER_ID": str(OWNER_ID), "SOLUS_TG_API": tg.url,
+            "NVIDIA_API_KEY": REHEARSAL_KEY,
+            "SOLUS_REHEARSAL_KEY": REHEARSAL_KEY, "PYTHONUNBUFFERED": "1",
+        })
+        if fast_venv:
+            env["SOLUS_TEST_FAST"] = "1"
+
+        rep.step(1, 5, "an install with data, upgraded once")
+        bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
+        rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
+                       dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=old_b),
+                       timeout=timeout)
+        rep.check("the old revision installed", rc == 0, f"exit {rc}")
+        _stop_pid(datadir)
+        ok = _stub_config(cfg, cfg_stub, model.url)
+        child = dict(env, SOLUS_TG_API=tg.url)
+        log1 = os.path.join(tmp, "old.log")
+        proc = _start(py, prefix, cfg_stub, child, log1)
+        procs.append(proc)
+        up = _wait_for(log1, "solus up", proc, time.time() + 90)
+        n = len(tg.sent)
+        tg.push(OWNER_ID, "remember this: the code word is heron")
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n)
+        rep.check("it answered, so there is data to lose",
+                  up and ok and reply is not None, (reply or "")[:60])
+        _stop(proc)
+        procs.clear()
+        before = {"messages": _count(datadir, "SELECT count(*) FROM messages"),
+                  "kv": _count(datadir, "SELECT count(*) FROM kv")}
+        rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
+                       dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b),
+                       timeout=timeout)
+        rep.check("the upgrade went through", rc == 0, f"exit {rc}")
+        rep.check("the newer build is what is installed now",
+                  "1.1.0" in _version_of(py, prefix, env),
+                  _version_of(py, prefix, env))
+        schema_new = _schema(datadir)
+        _stop_pid(datadir)
+
+        rep.step(2, 5, "the rollback")
+        rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh"),
+                        "--rollback"],
+                       dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b),
+                       timeout=timeout)
+        rep.check("the rollback finished", rc == 0,
+                  (out.strip().splitlines() or [""])[-1][:120])
+        rep.check("it said what it went back to",
+                  "rolled back to" in out and "1.0.0" in out)
+        ver = _version_of(py, prefix, env)
+        rep.check("the old build is installed again", "1.0.0" in ver, ver)
+        rep.check("the record of the previous version is gone",
+                  not os.path.exists(os.path.join(datadir,
+                                                  ".previous-version")))
+
+        rep.step(3, 5, "his data is still there and still readable")
+        after = {"messages": _count(datadir, "SELECT count(*) FROM messages"),
+                 "kv": _count(datadir, "SELECT count(*) FROM kv")}
+        rep.check("every message is still there",
+                  after["messages"] >= before["messages"],
+                  f"{before['messages']} -> {after['messages']}")
+        rep.check("the store still opens on the older build",
+                  _schema(datadir) >= 0 and after["messages"] > 0,
+                  f"schema {schema_new} -> {_schema(datadir)}")
+
+        rep.step(4, 5, "the older build runs and answers again")
+        # the installer started the old code itself; the rehearsal wants its
+        # own process on the stub config, and a second one cannot take the lock
+        _stop_pid(datadir)
+        log2 = os.path.join(tmp, "rolled-back.log")
+        proc = _start(py, prefix, cfg_stub, child, log2)
+        procs.append(proc)
+        up = _wait_for(log2, "solus up", proc, time.time() + 90)
+        rep.check("it came up on the older build", up, log2)
+        n = len(tg.sent)
+        tg.push(OWNER_ID, "what was the code word?")
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n)
+        rep.check("it answers after the rollback", reply is not None,
+                  (reply or "")[:60])
+
+        rep.step(5, 5, "what is left to look at")
+        rep.say("        (kept: " + ("yes" if keep else "no") + ")")
+    finally:
+        for proc in procs:
+            _stop(proc)
+        if os.path.isdir(datadir):
+            _stop_pid(datadir)
+        tg.stop()
+        model.stop()
+        if keep:
+            rep.say(f"kept: {tmp}")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+    ok = all(rep.checks.values())
+    return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
+
+
+def main_rollback(fast_venv: bool = False, keep: bool = False) -> int:
+    result = run_rollback_rehearsal(fast_venv=fast_venv, keep=keep)
+    passed = sum(1 for v in result["checks"].values() if v)
+    total = len(result["checks"])
+    if result["ok"]:
+        print(f"\nrollback rehearsal passed: {passed}/{total} checks, install "
+              "-> upgrade -> roll back -> data kept and answering")
+        return 0
+    print(f"\nrollback rehearsal FAILED: {passed}/{total} checks passed")
+    return 1
+
+
 def main_upgrade(fast_venv: bool = False, keep: bool = False) -> int:
     result = run_upgrade_rehearsal(fast_venv=fast_venv, keep=keep)
     passed = sum(1 for v in result["checks"].values() if v)

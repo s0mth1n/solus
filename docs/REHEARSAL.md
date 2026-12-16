@@ -117,6 +117,24 @@ The new side carries one release commit (VERSION `1.1.0` and its changelog
 entry), because what an upgrade has to say is what a release says, and the repo
 carries one release so far. The code on both sides is real.
 
+## The rollback rehearsal
+
+```sh
+cd backend && python3 -m solus --rehearse-rollback
+```
+
+The upgrade rehearsal proved `.previous-version` is written; this runs the
+rollback itself. Install the old revision, use it, upgrade to the new one, then
+`--rollback`: the old build has to be installed again, his messages still have
+to be there, the store has to open on the older build, and it has to answer
+again. That is the one command that puts an older build in front of data a
+newer one has already migrated.
+
+It needed one installer change to be runnable at all: the rollback called
+`systemctl` unconditionally, so it could only ever run on the VPS. With
+`SOLUS_NO_SYSTEMD=1` it stops the running instance and starts the old code
+itself, the same way step 9 does.
+
 ## In the suite
 
 `tests/test_deploy_rehearsal.py` runs the whole rehearsal with `--fast-venv`,
@@ -125,3 +143,5 @@ may start, which is what `ExecStartPre` does on the VPS.
 `tests/test_upgrade_rehearsal.py` runs the upgrade rehearsal, and checks that
 the old side really is an older revision, because an upgrade from the new
 revision to itself would prove nothing.
+`tests/test_rollback_rehearsal.py` runs the rollback rehearsal, and asserts the
+rollback path stays runnable without systemd, which is what makes it testable.

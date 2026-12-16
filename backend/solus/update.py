@@ -186,6 +186,9 @@ def summary(result: dict, prefix: str = "") -> str:
 
 
 def main(args: list, as_json: bool = False) -> int:
+    # solus-ctl hands the config path along like every other mode: it is not
+    # a subcommand, so it is dropped rather than read as one
+    args = [a for a in args if not str(a).endswith((".yaml", ".yml"))]
     what = (args[0] if args else "").lower()
     if what in ("", "check", "status"):
         st = state()

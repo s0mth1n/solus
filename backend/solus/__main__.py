@@ -49,6 +49,23 @@ def acquire_lock(data_dir: str):
     return fd
 
 
+def _shell_unusable(kind: str, why: str) -> str:
+    """The install-stopping sentence, in three cases, each naming the shell
+    as the thing that cannot work and the box as otherwise fine (main 12-16)."""
+    head = {
+        "missing": "the agent's shell cannot be sandboxed because bubblewrap "
+                   "is not usable here",
+        "could_not_run": "the agent's shell cannot be sandboxed because the "
+                         "sandbox probe could not run",
+        "ran": "the agent's shell cannot be sandboxed because the probe ran "
+               "and the confinement did not hold",
+    }.get(kind, "the agent's shell cannot be sandboxed")
+    return (f"{head}: {why}. Nothing else is wrong with this box. "
+            "SOLUS_REQUIRE_SANDBOX is set, so a shell command is refused "
+            "rather than run unconfined, which makes the shell unusable "
+            "until this is fixed.")
+
+
 def check(cfg_path: str) -> int:
     """Preflight for a deploy (systemd ExecStartPre): one line per problem,
     exit 1 on any, "ok" and exit 0 otherwise. No network, no side effects
@@ -116,16 +133,18 @@ def check(cfg_path: str) -> int:
     try:
         from . import shellrun
         if not shellrun.bwrap_available():
-            print("note: no sandbox in force (" + shellrun.sandbox_reason()
-                  + "), shell runs without it")
-            # AN UNSANDBOXED INSTANCE MUST BE VISIBLE (main 12-12, item B):
-            # the note used to be the only mention and this exits 0, so a
-            # deploy passed. SOLUS_REQUIRE_SANDBOX makes it a hard stop.
-            if str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
-                    in ("1", "true", "yes", "on"):
-                problems.append("bubblewrap unavailable and "
-                                "SOLUS_REQUIRE_SANDBOX is set: refusing to run "
-                                "the shell without a sandbox")
+            # WHICH OF THE THREE IT WAS (main 12-16): bubblewrap missing, the
+            # probe could not run, or the probe ran and the confinement did
+            # not hold. One sentence for all three sends someone hunting for
+            # a package that is installed, so each says its own case, with
+            # the probe's own words when it had any.
+            _kind = shellrun.sandbox_kind()
+            _why = shellrun.sandbox_reason()
+            if bool(getattr(cfg, "shell_sandbox_required", False)):
+                problems.append(_shell_unusable(_kind, _why))
+            else:
+                print("note: no sandbox in force (" + _why + "), so a shell "
+                      "command runs unconfined")
     except Exception:  # noqa: BLE001
         pass
     for p in problems:
@@ -136,6 +155,10 @@ def check(cfg_path: str) -> int:
 
 
 async def amain() -> None:
+    # A boot that writes nothing for three minutes cannot be told apart from a
+    # hang, and one did exactly that on a cold box. Every step says it is
+    # starting, before the work, so the last line names what was in progress.
+    print("[boot] starting", flush=True)
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     cfg_path = args[0] if args else "config.yaml"
     setup_mode = False
@@ -176,22 +199,36 @@ async def amain() -> None:
     # IS THE SHELL SANDBOXED? (main 12-12, item B) An unsandboxed instance
     # used to be invisible: the only mention was the preflight note, and it
     # exits 0, so a deploy passed without anyone knowing.
+    print(f"[boot] config read from {cfg_path}", flush=True)
+    print("[boot] checking the sandbox", flush=True)
     try:
         from . import shellrun as _srs
         _bwrap = bool(_srs.bwrap_available())
     except Exception:  # noqa: BLE001
         _bwrap = False
-    _require = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
-        in ("1", "true", "yes", "on")
+    # ONE SWITCH (main 12-16): SOLUS_REQUIRE_SANDBOX is the only one. systemd
+    # loads it and the installer writes it, so it wins over the config file,
+    # and the boot line says which of the two it read. Two switches that can
+    # disagree is how a box ends up unconfined while looking configured.
+    _env_req = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip()
+    _req_src = "env" if _env_req else "config"
+    _require = bool(getattr(cfg, "shell_sandbox_required", False))
+    # THE WORD IS EARNED (main 12-16): "sandboxed" is printed only for what the
+    # probe actually proved - a workspace write, a canary it could not read or
+    # write, a read-only root, and no network. A box where a command could still
+    # open a socket printed "sandboxed" and that was a false claim.
+    _st = _srs.sandbox_state() if _bwrap else {"state": "not_run", "reason": ""}
     print(f"[sandbox] bubblewrap={'yes' if _bwrap else 'NO'} "
+          f"case={_srs.sandbox_kind() or 'proven'} "
           f"shell={'sandboxed' if _bwrap else 'UNSANDBOXED'} "
-          f"required={'yes' if _require else 'no'} "
-          f"workspace={_srs.workspace_root() if _bwrap or True else ''}",
+          f"required={'yes' if _require else 'no'}({_req_src}) "
+          f"probe={_st.get('state', '?')} "
+          f"workspace={_srs.workspace_root()}",
           flush=True)
     if _require and not _bwrap:
-        raise SystemExit("SOLUS_REQUIRE_SANDBOX is set and bubblewrap is "
-                         "unavailable: refusing to start with an unsandboxed "
-                         "shell")
+        raise SystemExit(_shell_unusable(_srs.sandbox_kind(),
+                                         _srs.sandbox_reason())
+                         + " Refusing to start with an unusable shell.")
 
     # one process per data dir: a second solus against the same db corrupts
     # state and double-answers messages (seen during a deploy restart)
@@ -202,6 +239,7 @@ async def amain() -> None:
     except OSError:
         pass
 
+    print(f"[boot] opening the store in {cfg.data_dir}", flush=True)
     store = Store(cfg.data_dir)
     llm = LLM(cfg)
     if cfg.telegram_enabled:
@@ -214,8 +252,17 @@ async def amain() -> None:
     app = Solus(cfg, store, llm, tg)
     if setup_mode:
         app._setup_mode = True
-    await tg.setup()
+    # The long poll is what answers him; the channel's identity and its
+    # command menu are nice to have and must never hold the poll back. Say we
+    # are up, then give setup a bound: a network that black-holes a request
+    # used to delay "solus up" by the client's full timeout, twice.
+    print("[boot] starting the long poll", flush=True)
     print("solus up", flush=True)
+    try:
+        await asyncio.wait_for(tg.setup(), timeout=20)
+    except asyncio.TimeoutError:
+        print("[boot] the channel did not answer in 20s; the poll carries on "
+              "without its menu", flush=True)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -397,6 +444,13 @@ if __name__ == "__main__":
         # the deploy path end to end with a fake token and a mocked model
         from . import smoke as smoke_mod
         sys.exit(smoke_mod.main())
+    if "--rehearse-rollback" in sys.argv:
+        # upgrade, then roll it back: the older build has to read data the
+        # newer one migrated
+        from . import rehearsal as rehearsal_mod
+        sys.exit(rehearsal_mod.main_rollback(
+            fast_venv="--fast-venv" in sys.argv,
+            keep="--keep" in sys.argv))
     if "--rehearse-upgrade" in sys.argv:
         # an existing install upgraded to this build: his data, config and
         # pairing kept, and the new version says what changed

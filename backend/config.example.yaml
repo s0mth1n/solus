@@ -257,7 +257,12 @@ limits:
   shell_timeout: 120
   shell_mem_mb: 128                          # per-command RAM ceiling: one job's shell can never OOM the Nano (512 MB)
   shell_network_unsandboxed: false          # true: a network command (curl, git pull) may run on a box with NO proven sandbox; false refuses it with a plain line instead of handing it the host's network
-  shell_sandbox_required: false              # true: a shell command runs ONLY inside a proven bubblewrap sandbox; with no sandbox it is refused instead of run unconfined (SOLUS_REQUIRE_SANDBOX=1 does the same)
+  # shell_sandbox_required is gone: SOLUS_REQUIRE_SANDBOX is the one switch
+  # (systemd loads it and the installer writes it, so the env wins). Set
+  # SOLUS_REQUIRE_SANDBOX=1 and a shell command runs ONLY inside a proven
+  # bubblewrap sandbox; with no sandbox it is refused instead of run
+  # unconfined. Two switches that can disagree is how a box ends up
+  # unconfined while looking configured.
   code_exec_network: false                   # true: execute_code may open sockets without the task being given the web toolset; false keeps every code run's network unshared
   code_exec_nproc: 64                        # processes one code run may have: a fork bomb hits this limit and stops
   worker_process_mode: auto                  # on: every job is its own process (cwd its scratch, scrubbed env, pgroup kill on timeout); auto: on from ~1.5 GB RAM, off on the Nano

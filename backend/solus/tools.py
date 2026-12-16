@@ -1250,6 +1250,7 @@ class ToolContext:
         self.scheduled_reduced = False  # fired by an unmarked schedule
         self.owner_ask = ""          # his own words, never our brief
         self.ask_only = False        # a question: nothing may be written
+        self.network_ok = False      # this call was approved to reach out
 
     # run-level facts live in one object, not on this context: a context is
     # per worker turn, so evidence kept here was invisible to the next turn
@@ -2198,7 +2199,13 @@ async def _shell(args, ctx, app):
     # per-worker scratch (S7): the sandbox binds only this folder, so a
     # worker's shell can never reach a sibling worker's files
     cwd = _scratch(ctx) or ctx.data_path("out")
-    os.makedirs(cwd, exist_ok=True)
+    # the shell user has to be able to walk into it and write: the command
+    # runs as that user once the drop happens (main 12-16)
+    shellrun.make_scratch(cwd)
+    # and the folder above it, which is the app's own data dir: the shell user
+    # must be able to walk through it, not read it
+    shellrun.allow_traverse(os.path.dirname(os.path.abspath(cwd)))
+    shellrun.allow_traverse(str(getattr(ctx.cfg, "data_dir", "") or ""))
     # THE CHOKEPOINT (main 12-12). This used to sit inside the sandbox
     # branch, so with no bwrap nothing looked at all: a path that started in
     # his folder and resolved outside it ran unrefused, and so did every read
@@ -2265,12 +2272,22 @@ async def _shell(args, ctx, app):
         return _ref
     # capture to a temp file, never an in-memory pipe: a command that
     # prints hundreds of MB must not inflate RSS; only a cap is read back
+    # a command that needs the network gets it only with an approval for that
+    # call (ctx.network_ok), and even then it runs confined: the network, never
+    # the keys. Without one it is refused here, in plain words.
+    wants_net = shellrun.wants_network(cmd)
+    net_ok = bool(getattr(ctx, "network_ok", False))
+    if wants_net and not net_ok:
+        return ("I didn't run that: it needs the network, and a command only "
+                "gets the network when that one call is approved. Nothing was "
+                "run and nothing was changed.")
     with tempfile.TemporaryFile(prefix="solus-shell-") as tf:
         # in a thread: a long command must never freeze the chat loop
         rc, note = await asyncio.to_thread(
             shellrun.run, cmd, cwd, timeout, tf,
             env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
             mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
+            net=True if net_ok else False,
             sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)),
             require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
             network_unsandboxed=bool(
@@ -2382,13 +2399,16 @@ async def _start_command(args, ctx, app):
         return ("I can only work inside my own space, so I can't start "
                 f"that: {_real} is outside it. Nothing was started.")
     wants_net = shellrun.wants_network(cmd)
-    if wants_net and not shellrun.bwrap_available() and not bool(
-            getattr(ctx.cfg, "shell_network_unsandboxed", False)):
-        return ("I didn't start that: it needs the network and this box "
-                "cannot prove its sandbox, so it would reach the network "
-                "directly. Nothing was started.")
+    if wants_net:
+        # THE NETWORK IS A CARD, AND A JOB HAS NO CARD (main 12-16): it starts
+        # now and runs after the turn, so there is nothing for him to approve.
+        # Refused here rather than started unconfined with a route out.
+        return ("I didn't start that: it needs the network, and a background "
+                "job cannot be shown on a card. Run it in the turn, where he "
+                "can approve that one command, and it gets the network "
+                "confined. Nothing was started.")
     rec = bgjob.start(
-        cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=wants_net,
+        cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
         nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4)
