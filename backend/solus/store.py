@@ -5939,7 +5939,8 @@ class Store:
         pinned = [i for i in mem_ids if self.db.execute(
             "SELECT pinned FROM memory WHERE id=?", (i,)).fetchone()[0]]
         del_ids = [i for i in mem_ids if i not in pinned]
-        removed = {"memories": self._memory_delete_ids(del_ids), "notes": 0}
+        removed = {"memories": self._memory_delete_ids(del_ids), "notes": 0,
+                   "rules": self.constraint_remove_matching(topic)}
         for nid in note_ids:
             removed["notes"] += 1 if self.notes_delete(nid) else 0
         self._tombstone_topic(topic)
@@ -7844,6 +7845,26 @@ class Store:
                     "UPDATE constraints SET active=0 WHERE id=?",
                     (row["id"],))
                 gone.append(int(row["id"]))
+        if gone:
+            self.db.commit()
+        return gone
+
+    def constraint_remove_matching(self, topic: str) -> int:
+        """Deactivate the rules a forget names: "forget the rule about prices
+        in rupees" removes the rule, not just the fact."""
+        words = {w for w in self._rule_words(topic)}
+        words -= {"rule", "rules", "standing", "instruction", "instructions"}
+        if not words:
+            return 0
+        gone = 0
+        for row in self.db.execute(
+                "SELECT id, text FROM constraints WHERE active=1").fetchall():
+            have = self._rule_words(row["text"])
+            if words <= have or len(words & have) >= max(2, len(words)):
+                self.db.execute(
+                    "UPDATE constraints SET active=0 WHERE id=?",
+                    (row["id"],))
+                gone += 1
         if gone:
             self.db.commit()
         return gone

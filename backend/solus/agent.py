@@ -9925,6 +9925,7 @@ class Solus:
         bits = []
         for key, one, many in (
                 ("memories", "fact", "facts"),
+                ("rules", "rule", "rules"),
                 ("notes", "note", "notes"),
                 ("history", "archived chat line", "archived chat lines"),
                 ("summaries", "summary line", "summary lines"),
