@@ -206,6 +206,12 @@ FRONT_TOOLS = [
         {"action": {"type": "string", "enum": ["take", "decline"]},
          "query": {"type": "string"}, "value": {"type": "string"}},
         ["action"]),
+    _fn("memory_export", "Write everything I hold about him to one readable "
+        "file and return it: facts with when he said them, where they came "
+        "from and whether they are retired, plus notes, commitments, rules, "
+        "people, reminders and schedules. Credential-looking values are "
+        "redacted and named as redacted.",
+        {"nothing": {"type": "string"}}, []),
     _fn("forget", "Delete facts about the owner. Use when he says to forget "
         "something or that it is no longer true.",
         {"query": {"type": "string"}}, ["query"]),
@@ -659,7 +665,7 @@ TOOLSETS = {
               "pdf", "file_done"},
     "shell": {"shell", "execute_code"},
     "memory": {"remember", "recall", "recall_why", "memory_age",
-               "memory_refresh", "forget",
+               "memory_refresh", "memory_export", "forget",
                "memory_update", "memory_file",
                "commitment", "constraint",
                "history_search"},
@@ -1434,6 +1440,13 @@ def _forget(args, ctx, app):
             "pinned facts are never removed here"
             if n else "nothing matched (pinned facts are never removed "
             "here; use two or more words to scrub history)")
+
+
+def _memory_export(args, ctx, app):
+    """Everything it holds, as a file he gets, with the counts in the reply."""
+    from . import export
+    res = export.write(ctx.store)
+    return export.summary(res)
 
 
 def _memory_refresh(args, ctx, app):
@@ -7266,6 +7279,7 @@ _IMPLS = {
     "recall_why": _recall_why,
     "memory_age": _memory_age,
     "memory_refresh": _memory_refresh,
+    "memory_export": _memory_export,
     "shell": _shell,
     "execute_code": _execute_code,
     "read_file": _read_file,
