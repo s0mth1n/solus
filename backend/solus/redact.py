@@ -423,6 +423,24 @@ def _scrub_cards(text: str) -> str:
     return _CARD_RE.sub(sub, text)
 
 
+def cut(text: str, n: int) -> str:
+    """Scrub, then cut to n characters. Never the other way round.
+
+    A VALUE CUT IN HALF NO LONGER MATCHES (main 12-16). Every trace site used
+    to do `cmd[:120]` and hand the fragment to trace(), which redacts what it
+    is given - so a stored value straddling the cut was written to disk in two
+    pieces, neither of which matches anything. Measured: the whole value is
+    masked, the head fragment "zq7xk" and the tail fragment "2mnpq" are not.
+
+    The length stays the caller's (fields differ); the ORDER is the one
+    decision, and it is this function's. Hermes' redaction/exact_stream.py
+    names the same shape for streams and holds a tail back while it could
+    still be the start of a value; we have no streaming cut site, so that half
+    is not ported.
+    """
+    return redact(str(text or ""))[:int(n)]
+
+
 def scrub_messages(messages):
     """Egress scan: a copy of an OpenAI-style message list with secrets
     redacted in every text field (content, tool-call arguments), right

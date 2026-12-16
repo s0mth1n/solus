@@ -2483,7 +2483,8 @@ async def _start_command(args, ctx, app):
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
         nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4)
     if hasattr(app, "trace"):
-        app.trace("bg_started", id=rec["id"], cmd=cmd[:80],
+        from .redact import cut as _cut
+        app.trace("bg_started", id=rec["id"], cmd=_cut(cmd, 80),
                   sandboxed=rec["sandboxed"])
     return (f"started #{rec['id']}: {cmd}\n"
             f"Its output goes to {rec['log']}, and it keeps running after "
