@@ -27230,14 +27230,28 @@ def _oversize_line(name: str, size: int, limit: int) -> str:
     """The line for a file the channel will not take as one message: what it
     is, how big it is, what the cap is, and what happens next. Never a bare
     "too big", and never a size rounded down to nothing."""
-    def _mb(n: float) -> str:
-        # A SIZE IS NEVER ROUNDED DOWN TO NOTHING (12-16): under a megabyte
-        # the number is in KB, so a channel with a small cap does not print
-        # "0MB" on both sides of a comparison it is asking him to trust.
-        if n < 1:
-            return f"{n * 1024:.0f}KB" if n * 1024 >= 1 else f"{n * 1048576:.0f}B"
-        return f"{n:.0f}MB" if abs(n - round(n)) < 0.05 else f"{n:.1f}MB"
-    size_s, limit_s = _mb(size / 1048576), _mb(limit / 1048576)
+    # ONE UNIT FOR BOTH NUMBERS, CHOSEN BY THE BIGGER ONE (gate, 12-16): the
+    # line is a comparison, and "is 1KB and this channel takes up to 1000B"
+    # asks him to do the conversion. The bigger of the two picks the unit and
+    # both are printed in it, so a 1000-byte cap reads "is 1.5KB ... up to
+    # 1.0KB", and a 50MB cap still reads in MB on both sides.
+    big = max(int(size or 0), int(limit or 0))
+    if big < 1024:
+        div = 1
+    elif big < 1048576:
+        div = 1024
+    else:
+        div = 1048576
+
+    def _fmt(n: float) -> str:
+        v = n / div
+        if div == 1:
+            return f"{v:.0f}B"
+        if div == 1048576:
+            return f"{v:.0f}MB" if abs(v - round(v)) < 0.05 else f"{v:.1f}MB"
+        return f"{v:.1f}KB"     # one decimal, so 1.5KB and 1.0KB differ
+
+    size_s, limit_s = _fmt(size), _fmt(limit)
     if size_s == limit_s:
         # ONE BYTE OVER READS AS A CONTRADICTION IF BOTH ROUND THE SAME WAY
         # ("it is 50MB and this channel takes up to 50MB, so it cannot go as
