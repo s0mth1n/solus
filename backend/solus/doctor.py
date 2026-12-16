@@ -186,8 +186,11 @@ _REASON_WORDS = {
     "path_unavailable": "the configured sandbox path is not there",
     "not_executable": "the configured sandbox path is not executable",
     "probe_leaked": "the sandbox let a test write outside itself",
-    "probe_namespace_denied": "the kernel or AppArmor refused the sandbox "
-                              "its namespaces or mounts",
+    "probe_no_proc_failed": "the sandbox cannot mount /proc here, with or "
+                            "without the private PID namespace",
+    "probe_workspace_unwritable": "the sandbox runs, but the folder a command "
+                                  "has to write is not writable by the user "
+                                  "the shell runs as",
     "probe_no_write": "the sandbox could not write its own scratch folder",
     "probe_timeout": "the sandbox did not answer in time",
     "probe_failed": "the sandbox could not be started",
@@ -220,7 +223,6 @@ _FIX = {
                                   "the shell runs as: fix the owner or mode of "
                                   "the workspace root, or the shell has "
                                   "nowhere to work.",
-    "probe_namespace_denied": _NAMESPACE_FIX,
     "platform_unsupported": "This platform has no sandbox backend, so the "
                             "shell is not confined here.",
 }

@@ -271,3 +271,37 @@ def test_the_sweep_runs_once_per_process_unless_forced(tmp_path):
     assert sb.sweep_leftovers(str(tmp_path)) == []
     assert stale.exists()
     assert sb.sweep_leftovers(str(tmp_path), force=True) == [str(stale)]
+
+
+def test_every_probe_reason_has_words_in_the_doctor():
+    """The doctor prints _REASON_WORDS.get(reason, reason), so a label with no
+    entry puts a raw token in the one line he reads: "Shell commands are NOT
+    confined on this machine: probe_no_proc_failed." Driven off the labels the
+    probe can actually return, so the next label someone adds cannot go
+    unworded."""
+    import re
+    from solus import sandbox
+
+    src = open(sandbox.__file__, encoding="utf-8").read()
+    labels = set(re.findall(r'"(probe_[a-z_]+)"', src))
+    assert len(labels) >= 5, f"the label extraction broke, not the code: {labels}"
+    missing = sorted(lab for lab in labels if lab not in doctor._REASON_WORDS)
+    assert not missing, f"no words for {missing}"
+    dead = sorted(k for k in doctor._REASON_WORDS
+                  if k.startswith("probe_") and k not in labels)
+    assert not dead, f"words for a label the probe can no longer return: {dead}"
+
+
+def test_no_report_line_ever_carries_a_raw_probe_token(monkeypatch):
+    """Every failure the probe can report reads as a sentence."""
+    from solus import sandbox as sb
+    for label in sorted(doctor._REASON_WORDS):
+        if not label.startswith("probe_"):
+            continue
+        monkeypatch.setattr(doctor, "_unshare_ok", lambda *a, **k: (True, ""))
+        monkeypatch.setattr(sb, "probe",
+                            lambda *a, **k: (False, label, "", False))
+        monkeypatch.setattr(doctor, "_env_unreadable_inside",
+                            lambda *a, **k: ("absent", "none"))
+        rep = doctor.confinement_report()
+        assert label not in rep["line"], (label, rep["line"])
