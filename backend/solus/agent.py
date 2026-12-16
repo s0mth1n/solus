@@ -2357,6 +2357,12 @@ class Solus:
         origin = self.store.task_origin(tid)
         if origin:
             self._task_msg[tid] = origin    # the retry answers the same message
+            # a retry says it is running again before the worker's first
+            # step. Its first start already sent the one ack, so this line
+            # is taken by the worker itself, where the order is by
+            # construction: the app's retry button used to restart a task
+            # in silence and the first thing he heard was the result
+            self.__dict__.setdefault("_retry_ack", {})[tid] = origin
         self._start_worker(tid, r["title"], brief)
         self.trace("subagent_retry", id=tid)
         self._emit_app("task_status", id=tid, status="running")
@@ -18959,6 +18965,19 @@ class Solus:
                       timeout: float | None = None) -> None:
         cap = self.cfg.worker_timeout if timeout is None else max(
             1.0, min(self.cfg.worker_timeout, float(timeout)))
+        # a retried task is told apart here, at the very top of the worker,
+        # so the line goes out before any model call or tool call of the new
+        # run: nothing else on this path runs earlier
+        _retry = self.__dict__.get("_retry_ack", {}).pop(task_id, None)
+        if _retry is not None:
+            try:
+                line = _retry_line(title, title)
+                await self._say(line, reply_to=_retry)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                self.trace("retry_ack", id=task_id)
+            except Exception as e:     # noqa: BLE001 - the work still runs
+                self.trace("retry_ack_failed", id=task_id,
+                           err=type(e).__name__)
         from . import usage as _usage
         try:
             row = self.store.db.execute(
