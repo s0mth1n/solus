@@ -259,3 +259,35 @@ def weekly_digest(store) -> str:
     return (f"Weekly spend: {this['calls']} calls, {this['prompt']:,} tokens "
             f"in, {this['completion']:,} out, ${this['cost']:.2f} this week "
             f"vs ${last['cost']:.2f} last week.{top}{note}")
+
+
+def report(store, cfg=None) -> str:
+    """What `/usage` answers with: today against the cap, and what is left.
+
+    Free tiers are what this box runs on, so "how much of today is gone" is a
+    question he asks and the numbers are already in the store. No model call:
+    this is a reading, not a turn.
+    """
+    t = day_total(store)
+    b = get_budget(store)
+    yesterday = day_total(store, today(-1))
+    lines = [f"Today: {t['calls']} call(s), {t['tokens']} tokens"
+             + (f", ${t['cost']:.4f}" if t["cost"] else "")]
+    if b["usd"] or b["tokens"]:
+        caps = []
+        if b["usd"]:
+            caps.append(f"${b['usd']:.2f}")
+        if b["tokens"]:
+            caps.append(f"{b['tokens']} tokens")
+        pct = int(round(fraction(store) * 100))
+        lines.append(f"Cap: {' / '.join(caps)}, {pct}% used"
+                     + (", hit: work that is not his is paused"
+                        if over_budget(store) else ""))
+    else:
+        lines.append("Cap: none set (nothing pauses on its own)")
+    lines.append(f"Yesterday: {yesterday['calls']} call(s), "
+                 f"{yesterday['tokens']} tokens")
+    blind = blind_providers(cfg) if cfg is not None else []
+    if blind:
+        lines.append("No usage reported by: " + ", ".join(blind))
+    return "\n".join(lines)

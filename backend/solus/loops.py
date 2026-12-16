@@ -57,6 +57,14 @@ LOOPS = {
         "label": "the poller",
         "does": "reads Telegram for new messages",
         "stale_s": 180, "wrapped": False},   # it has its own supervisor
+    "selfmon": {
+        "label": "the self-monitor",
+        "does": "checks the box itself and says when something is wrong",
+        "stale_s": 900, "wrapped": True, "optional": True},
+    "budget": {
+        "label": "the budget loop",
+        "does": "tracks spend against the cap and says when it is close",
+        "stale_s": 900, "wrapped": True, "optional": True},
     "reminder": {
         "label": "the reminder loop",
         "does": "kept for tests; the live one is the schedule runner",
