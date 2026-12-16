@@ -1041,6 +1041,17 @@ def doctor(app, cfg_path: str = "") -> dict:
             "Run solus doctor again; if it keeps failing, treat the shell as "
             "unconfined.")
 
+    # WHAT CODE IS ON THIS BOX (main 12-16): three deploys landed a commit
+    # nobody named and the box never said so.
+    try:
+        rep = code_state("", os.environ.get("SOLUS_BRANCH", ""))
+        add("code", rep["level"], rep["line"], rep["fix"])
+    except Exception as e:      # noqa: BLE001 - a check never breaks doctor
+        add("code", "warn",
+            "The code on this box could not be read "
+            f"({type(e).__name__}), so which commit is running is not known.",
+            "Install from a checkout so the box can say what it runs.")
+
     # a current secret in the journal, the log, the store or the backups
     try:
         rep = secret_exposure(cfg)
@@ -1282,6 +1293,101 @@ def _valid_zone(name: str) -> bool:
         return True
     except Exception:      # noqa: BLE001 - any failure means unusable
         return False
+
+
+def _git_out(repo: str, *args) -> tuple:
+    """(returncode, first line of output or error). Never raises."""
+    import subprocess
+    try:
+        p = subprocess.run(["git", "-C", repo, *args], capture_output=True,
+                           text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        return 127, f"{type(e).__name__}: {e}"
+    said = (p.stdout or "").strip() or (p.stderr or "").strip()
+    return p.returncode, said.splitlines()[0] if said else ""
+
+
+def _repo_root() -> str:
+    """The checkout this doctor is running out of (/opt/solus on a box)."""
+    return os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+
+
+def code_state(repo: str = "", branch: str = "") -> dict:
+    """What code is on this box, and whether it is the current tip.
+
+    Three deploys landed a commit nobody named and the box never said so: it
+    was found by reading install logs and comparing shas by hand. This is the
+    one line that answers it (main 12-16).
+
+    The tip is read from the local origin/<branch> ref, which is as fresh as
+    the last fetch, and the line says "as last fetched" for that reason. It
+    never reads as fine when it cannot tell: no checkout, no git, no
+    origin ref, or a git that fails all give a line that says so.
+    """
+    repo = repo or _repo_root()
+    out = {"level": "ok", "sha": "", "branch": branch, "behind": None,
+           "dirty": False, "line": "", "fix": ""}
+    rc, sha = _git_out(repo, "rev-parse", "--short", "HEAD")
+    if rc != 0 or not sha:
+        out["level"] = "warn"
+        out["line"] = ("The code on this box could not be read, so which "
+                       "commit is running cannot be told from here: "
+                       f"{sha or 'git said nothing'}.")
+        out["fix"] = ("Install from a checkout so the box can say what it is "
+                      "running, or record the version by hand.")
+        return out
+    out["sha"] = sha
+    if not branch:
+        rc_b, name = _git_out(repo, "rev-parse", "--abbrev-ref", "HEAD")
+        branch = name if rc_b == 0 and name and name != "HEAD" else ""
+    out["branch"] = branch
+    rc_s, porcelain = _git_out(repo, "status", "--porcelain")
+    out["dirty"] = rc_s == 0 and bool(porcelain)
+    tip = ""
+    if branch:
+        rc_t, tip = _git_out(repo, "rev-parse", "--verify", "--quiet",
+                             f"origin/{branch}")
+        if rc_t != 0:
+            tip = ""
+    if not branch:
+        out["line"] = (f"The code on this box is {sha}, but it is not on a "
+                       "branch, so there is no tip to compare it with.")
+        out["level"] = "warn"
+    elif not tip:
+        out["line"] = (f"The code on this box is {sha} on {branch}. The tip "
+                       f"could not be read (no origin/{branch} ref here), so "
+                       "whether this is the current tip cannot be told.")
+        out["level"] = "warn"
+    else:
+        rc_n, count = _git_out(repo, "rev-list", "--count",
+                               f"HEAD..origin/{branch}")
+        try:
+            out["behind"] = int(count) if rc_n == 0 else None
+        except ValueError:
+            out["behind"] = None
+        if out["behind"] is None:
+            out["line"] = (f"The code on this box is {sha} on {branch}, and "
+                           f"whether it is the tip of origin/{branch} could "
+                           "not be counted.")
+            out["level"] = "warn"
+        elif out["behind"] == 0:
+            out["line"] = (f"The code on this box is {sha} on {branch}: on "
+                           f"the tip of origin/{branch} as last fetched.")
+        else:
+            n = out["behind"]
+            out["line"] = (f"The code on this box is {sha} on {branch}: "
+                           f"behind the tip by {n} commit"
+                           + ("" if n == 1 else "s")
+                           + f" of origin/{branch} as last fetched.")
+            out["level"] = "warn"
+            out["fix"] = "Deploy the tip, or pin the commit you mean to run."
+    if out["dirty"]:
+        out["level"] = "warn"
+        out["line"] += (" The tree has local changes, so what runs is not "
+                        "exactly that commit.")
+        out["fix"] = out["fix"] or "Revert the local changes or commit them."
+    return out
 
 
 def _raw_config(path: str):
