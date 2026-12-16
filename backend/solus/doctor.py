@@ -1,9 +1,16 @@
 """Status, diagnostics export and the doctor self-check.
 
-Everything here is read-only and safe to show in the app or attach to a bug
-report: errors and config are passed through redact(), key VALUES never
-appear (only env var names and whether they are set), and the doctor says
-what is wrong and how to fix it without changing anything."""
+doctor() is read-only and safe to show in the app or attach to a bug report:
+errors and config are passed through redact(), key VALUES never appear (only
+env var names and whether they are set), and it says what is wrong and how to
+fix it without changing anything.
+
+`solus doctor --fix` is the one place that changes something, and only the
+checks whose fix cannot lose data: a missing data folder or one of its
+subfolders, a mode loosened on the data folder or a secrets file, a stale
+solus.pid left by a dead process, and a config value the loader silently
+replaced with its default. It prints every change it made. A database, a
+backup or a config that does not parse stays report-only."""
 import json
 import os
 import platform
@@ -185,14 +192,54 @@ def _mode_ok(path: str) -> bool:
         return True            # missing is not a permissions problem
 
 
-def doctor(app) -> dict:
-    """List of checks: level ok | warn | fail, a message, and the fix."""
+_APPROVAL = ("smart", "manual", "off")
+_PORT_KEYS = (("services", "app_port", 8787), ("gateway", "port", 8788))
+
+
+def doctor(app, cfg_path: str = "") -> dict:
+    """List of checks: level ok | warn | fail, a message, and the fix.
+    `cfg_path` is the config file to read raw values from (a value the
+    loader replaced with its default is gone from cfg, not from the
+    file); the running app's own path is used when it is not given."""
     cfg = app.cfg
     checks = []
 
     def add(cid, level, msg, fix=""):
         checks.append({"id": cid, "level": level, "message": msg,
                        "fix": fix})
+
+    # the data folder and what must exist inside it: nothing else here can
+    # work without them, and `--fix` can make them
+    if not os.path.isdir(cfg.data_dir):
+        add("data_dir", "fail", f"The data folder {cfg.data_dir} does not "
+            "exist, so nothing can be saved.",
+            f"Create it 0700 (solus doctor --fix does): mkdir -p -m 700 "
+            f"{cfg.data_dir}")
+    else:
+        for sub in ("out", "backups"):
+            if not os.path.isdir(os.path.join(cfg.data_dir, sub)):
+                add(f"dir:{sub}", "warn",
+                    f"{os.path.join(cfg.data_dir, sub)} is missing; "
+                    + ("job files have nowhere to go." if sub == "out"
+                       else "the weekly backup has nowhere to go."),
+                    "Create it (solus doctor --fix does).")
+    # the data-dir lock: held by a live agent, free, or left behind by a
+    # process that died (the stale one --fix clears)
+    try:
+        from . import health
+        state = health.lock_state(cfg.data_dir)
+        pid = _read_pid(cfg.data_dir)
+        if state == "held":
+            add("lock", "ok", "The data folder is in use"
+                + (f" by pid {pid}" if pid else "") + ".")
+        elif state == "free" and pid and not _pid_alive(pid):
+            add("lock", "warn", f"Stale lock: solus.pid says {pid}, but no "
+                "process is running, so the last run was killed.",
+                "Remove the stale solus.pid (solus doctor --fix does).")
+        elif state == "free":
+            add("lock", "ok", "The data folder is not in use.")
+    except Exception:      # noqa: BLE001 - a check never fails the report
+        pass
 
     # providers and keys
     unkeyed = cfg.unkeyed()
@@ -323,12 +370,388 @@ def doctor(app) -> dict:
     if getattr(app, "paused", False):
         add("paused", "warn", "Automatic work is paused.",
             "Resume from the app.")
+    # values the loader silently replaced with a default, or that will break
+    # at run time: they are still in the file even when Config no longer
+    # shows them, so the raw file is what gets checked
+    raw = _raw_config(cfg_path or getattr(cfg, "_loaded_from", ""))
+    if raw is not None:
+        mode = raw.get("approval_mode")
+        if mode is not None and str(mode).strip().lower() not in _APPROVAL:
+            add("config:approval_mode", "warn",
+                f"approval_mode is {str(mode)[:20]!r}, which is not smart, "
+                "manual or off, so every approval runs as smart.",
+                "Set approval_mode: smart (solus doctor --fix writes it).")
+        for sec, key, default in _PORT_KEYS:
+            block = raw.get(sec)
+            if not isinstance(block, dict) or key not in block:
+                continue
+            v = block[key]
+            if isinstance(v, bool) or not isinstance(v, int) \
+                    or not 1 <= v <= 65535:
+                add(f"config:{sec}.{key}", "warn",
+                    f"{sec}.{key} is {str(v)[:20]!r}, not a port number, so "
+                    "the server cannot listen on it.",
+                    f"Set {sec}.{key}: {default} "
+                    "(solus doctor --fix writes it).")
+        tz = raw.get("timezone")
+        if isinstance(tz, str) and tz.strip() and not _valid_zone(tz):
+            add("config:timezone", "warn",
+                f"timezone {tz[:40]!r} is not an IANA zone, so times fall "
+                "back to the host's zone.",
+                "Set timezone to a zone name like Asia/Kolkata.")
     levels = [c["level"] for c in checks]
     return {"ok": "fail" not in levels,
             "summary": {"fail": levels.count("fail"),
                         "warn": levels.count("warn"),
                         "ok": levels.count("ok")},
             "checks": checks}
+
+
+# ---- what a repair needs to look at -------------------------------------
+
+def _read_pid(data_dir: str) -> int | None:
+    try:
+        with open(os.path.join(data_dir, "solus.pid")) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True        # someone's process: not ours to declare dead
+    return True
+
+
+def _valid_zone(name: str) -> bool:
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(name)
+        return True
+    except Exception:      # noqa: BLE001 - any failure means unusable
+        return False
+
+
+def _raw_config(path: str):
+    """The config file as written, or None. Checks that only the file can
+    show use it: the loader replaces an invalid approval_mode with smart
+    and leaves no trace in Config."""
+    if not path:
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    try:
+        if path.endswith(".json") or text.lstrip().startswith("{"):
+            raw = json.loads(text)
+        else:
+            import yaml
+            raw = yaml.safe_load(text)
+    except Exception:      # noqa: BLE001 - an unparseable file is reported
+        return None        # by the loader, not here
+    return raw if isinstance(raw, dict) else None
+
+
+def _set_scalar(text: str, section: str | None, key: str, value) -> str | None:
+    """Rewrite ONE scalar in a config file and leave every other line as it
+    was: comments, order and quoting survive, so the repair cannot cost the
+    owner anything he wrote. JSON (the app writes it) goes through json and
+    comes back re-indented; YAML is edited line by line. None when the key
+    is not found."""
+    if text.lstrip().startswith("{"):
+        try:
+            obj = json.loads(text)
+        except ValueError:
+            return None
+        node = obj if section is None else obj.get(section)
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node[key] = value
+        return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
+    lines = text.splitlines(keepends=True)
+    start, end, indent = 0, len(lines), 0
+    if section:
+        si = None
+        for i, ln in enumerate(lines):
+            if re.match(rf"^{re.escape(section)}:\s*(#.*)?$", ln):
+                si = i
+                break
+        if si is None:
+            return None
+        indent = None
+        for ln in lines[si + 1:]:
+            if not ln.strip() or ln.strip().startswith("#"):
+                continue
+            indent = len(ln) - len(ln.lstrip())
+            break
+        if not indent:
+            return None
+        start = si + 1
+        end = len(lines)
+        for j in range(start, len(lines)):
+            ln = lines[j]
+            if ln.strip() and not ln.strip().startswith("#") \
+                    and len(ln) - len(ln.lstrip()) == 0:
+                end = j
+                break
+    pat = re.compile(rf"^(\s*){re.escape(key)}:(\s*)([^#\n]*?)(\s*#.*)?(\n?)$")
+    for j in range(start, end):
+        m = pat.match(lines[j])
+        if m and len(m.group(1)) == indent:
+            lines[j] = (f"{' ' * indent}{key}: {value}"
+                        f"{m.group(4) or ''}{m.group(5) or ''}")
+            return "".join(lines)
+    return None
+
+
+def repair(app, cfg_path: str = "") -> list[dict]:
+    """Fix the safe problems doctor() reports, and only those: a missing
+    data folder or subfolder, a mode loosened on the data folder or a
+    secrets file, a stale solus.pid from a dead process, and a config value
+    whose default is obvious. Every entry says what changed. The database,
+    the backups and a config that will not parse are never touched here."""
+    cfg = app.cfg
+    cfg_path = cfg_path or getattr(cfg, "_loaded_from", "")
+    done = []
+
+    def ok(cid, action):
+        done.append({"id": cid, "action": action, "ok": True})
+
+    def bad(cid, err):
+        done.append({"id": cid, "action": "", "ok": False,
+                     "error": str(err)[:160]})
+
+    if not os.path.isdir(cfg.data_dir):
+        try:
+            os.makedirs(cfg.data_dir, mode=0o700, exist_ok=True)
+            os.chmod(cfg.data_dir, 0o700)
+            ok("data_dir", f"created {cfg.data_dir} (0700)")
+        except OSError as e:
+            bad("data_dir", e)
+    for sub in ("out", "backups"):
+        p = os.path.join(cfg.data_dir, sub)
+        if os.path.isdir(cfg.data_dir) and not os.path.isdir(p):
+            try:
+                os.makedirs(p, mode=0o700, exist_ok=True)
+                ok(f"dir:{sub}", f"created {p} (0700)")
+            except OSError as e:
+                bad(f"dir:{sub}", e)
+    try:
+        mode = os.stat(cfg.data_dir).st_mode & 0o777
+        if mode & 0o077:
+            os.chmod(cfg.data_dir, 0o700)
+            ok("perm:data_dir", f"chmod 700 {cfg.data_dir} (was {mode:03o})")
+    except OSError as e:
+        bad("perm:data_dir", e)
+    for name in _PRIVATE_FILES + _PRIVATE_WARN:
+        p = os.path.join(cfg.data_dir, name)
+        try:
+            if os.path.exists(p) and not _mode_ok(p):
+                mode = os.stat(p).st_mode & 0o777
+                os.chmod(p, 0o600)
+                ok(f"perm:{name}", f"chmod 600 {p} (was {mode:03o})")
+        except OSError as e:
+            bad(f"perm:{name}", e)
+    # a stale lock: only when nobody holds it and its pid is gone
+    try:
+        from . import health
+        pid = _read_pid(cfg.data_dir)
+        if health.lock_state(cfg.data_dir) == "free" and pid \
+                and not _pid_alive(pid):
+            os.remove(os.path.join(cfg.data_dir, "solus.pid"))
+            ok("lock", f"removed stale solus.pid (pid {pid} is not running)")
+    except OSError as e:
+        bad("lock", e)
+    # config values with an obvious default
+    raw = _raw_config(cfg_path)
+    if raw is not None:
+        fixes = []
+        mode = raw.get("approval_mode")
+        if mode is not None and str(mode).strip().lower() not in _APPROVAL:
+            fixes.append((None, "approval_mode", "smart"))
+        for sec, key, default in _PORT_KEYS:
+            block = raw.get(sec)
+            if isinstance(block, dict) and key in block:
+                v = block[key]
+                if isinstance(v, bool) or not isinstance(v, int) \
+                        or not 1 <= v <= 65535:
+                    fixes.append((sec, key, default))
+        if fixes:
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    text = f.read()
+                file_mode = os.stat(cfg_path).st_mode & 0o777
+            except OSError as e:
+                text, file_mode = None, 0
+                for sec, key, _ in fixes:
+                    bad(f"config:{sec + '.' if sec else ''}{key}", e)
+            for sec, key, default in (fixes if text is not None else ()):
+                cid = f"config:{sec + '.' if sec else ''}{key}"
+                new = _set_scalar(text, sec, key, default)
+                if new is None:
+                    bad(cid, "key not found in the file; set it by hand")
+                    continue
+                text = new
+                ok(cid, f"{os.path.basename(cfg_path)}: {key} -> {default}")
+            if text is not None and any(d["ok"] for d in done
+                                        if d["id"].startswith("config:")):
+                try:
+                    tmp = cfg_path + ".doctor-tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        f.write(text)
+                    os.chmod(tmp, file_mode or 0o600)
+                    os.replace(tmp, cfg_path)
+                except OSError as e:
+                    bad("config", e)
+    return done
+
+
+class _ProviderView:
+    """provider_states()/pinned() for a standalone doctor: what the config
+    says (ready, no_key, disabled). A stopped instance has no cooldowns or
+    learned pace to report, and doctor only asks for those states."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    def provider_states(self) -> list:
+        out = []
+        for p in self.cfg.providers:
+            if not p.enabled and not p.catalog:
+                state = "disabled"
+            elif not p.api_key() and not p.keyless:
+                state = "no_key"
+            else:
+                state = "ready"
+            out.append({"name": p.name, "model": p.model, "state": state,
+                        "light": p.light, "catalog": p.catalog,
+                        "worker_ok": bool(p.api_key() or p.keyless),
+                        "key_env": p.api_key_env, "pinned": False,
+                        "served_last": False})
+        return out
+
+    def pinned(self):
+        return None
+
+
+class _ReadOnlyStore:
+    """solus.db opened read-only, enough of a Store for the checks that
+    read it (the 7-day activity line, the task count). `solus doctor` is
+    an inspection: it must not migrate, prune or otherwise write to an
+    install it is only looking at."""
+
+    def __init__(self, data_dir: str):
+        import sqlite3
+        self.data_dir = data_dir
+        self.db = None
+        path = os.path.join(data_dir, "solus.db")
+        if os.path.exists(path):
+            try:
+                con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                      timeout=2.0)
+                con.row_factory = sqlite3.Row
+                self.db = con
+            except sqlite3.Error:
+                self.db = None
+
+    def kv_get(self, k: str, default=None):
+        if self.db is None:
+            return default
+        try:
+            r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+        except Exception:  # noqa: BLE001
+            return default
+        return r[0] if r else default
+
+    def close(self) -> None:
+        try:
+            if self.db is not None:
+                self.db.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class _Probe:
+    """The parts of a running agent that doctor() reads, for a standalone
+    `solus doctor` on a stopped instance."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.llm = _ProviderView(cfg)
+        self.store = _ReadOnlyStore(cfg.data_dir) \
+            if os.path.isdir(cfg.data_dir) else None
+        self.workers: dict = {}
+        self.paused = False
+        self.appapi = None
+        self.phone = None
+        self.mcp = None
+        self._boot_ts = time.time()
+        self._log_path = os.path.join(cfg.data_dir, "log.jsonl")
+
+
+def main(cfg_path: str = "config.yaml", fix: bool = False,
+         as_json: bool = False) -> int:
+    """`solus doctor [config] [--fix] [--json]`: print the checks, and with
+    --fix repair the safe ones and print what changed. Exit 0 when nothing
+    fails, 1 when something still does."""
+    from . import config as config_mod
+    try:
+        cfg = config_mod.load(cfg_path)
+    except Exception as e:      # noqa: BLE001 - this is the report
+        msg = redact(f"{type(e).__name__}: {e}")[:300]
+        if as_json:
+            print(json.dumps({"ok": False, "error": msg}, indent=2))
+        else:
+            print(f"config: {msg}")
+            print("A config that does not load is not repaired: fix the "
+                  "value named above by hand.")
+        return 1
+    probe = _Probe(cfg)
+    try:
+        report = doctor(probe, cfg_path)
+        repairs = repair(probe, cfg_path) if fix else []
+        if repairs:
+            # re-read the world the repairs changed (the data folder may
+            # exist now, and its database with it)
+            if probe.store is not None:
+                probe.store.close()
+            probe = _Probe(cfg)
+            report = doctor(probe, cfg_path)
+    finally:
+        if probe.store is not None:
+            probe.store.close()
+    if as_json:
+        print(json.dumps({**report, "repaired": repairs}, indent=2))
+        return 0 if report["ok"] else 1
+    for c in report["checks"]:
+        print(f"{c['level']:4} {c['id']}: {c['message']}")
+        if c["fix"]:
+            print(f"     fix: {c['fix']}")
+    s = report["summary"]
+    print(f"\n{s['fail']} fail, {s['warn']} warn, {s['ok']} ok"
+          + ("" if report["ok"] else " - see the fails above"))
+    if repairs:
+        if any(r["id"].startswith("config:") for r in repairs):
+            try:
+                from . import health
+                if health.lock_state(cfg.data_dir) == "held":
+                    print("\nnote: the running agent keeps the config it "
+                          "loaded; restart it for the repaired values.")
+            except Exception:      # noqa: BLE001
+                pass
+        print("\nrepaired:")
+        for r in repairs:
+            print(f"  {r['id']}: {r['action']}" if r["ok"]
+                  else f"  {r['id']}: not repaired: {r.get('error', '')}")
+    elif not fix:
+        print("Run `solus doctor --fix` to repair the safe ones.")
+    return 0 if report["ok"] else 1
 
 
 def _bare_url(u: str) -> str:

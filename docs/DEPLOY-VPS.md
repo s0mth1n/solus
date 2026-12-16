@@ -74,4 +74,4 @@ app refuses to start unsandboxed when this is set.
 Secrets at rest: data/secrets.json is encrypted with data/secrets.key
 (0600). Back the key up with the data dir or the stored secrets are
 unreadable after a restore; never copy the key into the repo, a chat or a
-snapshot you share. `solus doctor` flags either file if its mode loosens.
+snapshot you share. `solus doctor` flags either file if its mode loosens; `python -m solus doctor /etc/solus/config.yaml --fix` puts the mode back (0600) along with the data folder's (0700), and clears a stale `solus.pid` left by a killed process.
