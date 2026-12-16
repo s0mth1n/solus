@@ -3081,7 +3081,7 @@ class Solus:
                 _line = backonline.boot_line(
                     down_s, messages=_pend_seen,
                     schedules=_scheds)
-                if await self._say(_line):
+                if await self._say(_line, proactive=True):
                     self.store.add_message(CHAT_SESSION, "assistant", _line)
                 self.trace("boot_downtime_said", down_s=int(down_s),
                            schedules=len(_scheds))
@@ -15441,9 +15441,13 @@ class Solus:
         return await self._say(text, reply_to=reply_to, **kw)
 
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
-                   **kw):
+                   proactive=False, **kw):
         """Every reply leaves through here, so the claim guard is one place
-        rather than a check at each branch that answers him (REG-622)."""
+        rather than a check at each branch that answers him (REG-622).
+
+        proactive=True is for a line nobody asked for - a boot notice, a
+        reminder, a watchdog: it goes to every allowed account that has a
+        chat instead of to whichever chat happened to be last (main 12-16)."""
         try:
             # REG-624: an answer for a message the front turn never saw was
             # answered by another route, and that route is where a fact can
@@ -15477,6 +15481,12 @@ class Solus:
                            chars=len(str(text or "")))
         except Exception as e:         # noqa: BLE001 - never lose a reply
             self.trace("outgoing_guards_failed", err=str(e)[:200])
+        if proactive and reply_to is None:
+            sender = getattr(self.tg, "send_proactive", None)
+            if sender is not None:
+                n = await sender(text, **kw)
+                self.trace("proactive_sent", chats=n, text=str(text or "")[:60])
+                return n
         return await self.tg.send(text, reply_to=reply_to, **kw)
 
     def _caption(self, caption: str, guard_key=None) -> str:

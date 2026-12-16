@@ -122,6 +122,7 @@ class Telegram:
         self.token = token
         self.static_ids = list(allowed_users)
         self.static_allowed = set(allowed_users)
+        self.static_order = list(allowed_users)   # the configured order, kept
         self.pairing = pairing
         # what an unknown sender gets: "pair" (a pairing code the owner can
         # approve, the app's own onboarding) or "silent" (nothing at all,
@@ -137,6 +138,21 @@ class Telegram:
             saved = store.kv_get("tg_chat_id")
             if saved:
                 self.chat_id = int(saved)
+        self._chats: dict[int, int] = {}
+        if store:
+            try:
+                self._chats = {int(k): int(v) for k, v in json.loads(
+                    store.kv_get("tg_chat_ids") or "{}").items()}
+            except Exception:      # noqa: BLE001 - a bad row is not a crash
+                self._chats = {}
+            if self.chat_id is None and self._chats:
+                # with more than one allowed id the single-id rule below
+                # cannot apply, and a proactive line had no chat at all:
+                # the first allowed id that has ever spoken is the primary
+                for uid in self.allowed:
+                    if uid in self._chats:
+                        self.chat_id = self._chats[uid]
+                        break
         if self.chat_id is None and len(self.allowed) == 1:
             # a private chat with a bot has the user's id as its chat id, so
             # boot-time sends work before the first incoming message
@@ -267,6 +283,51 @@ class Telegram:
             "text": f"Hi. To use this bot, ask the owner to approve code "
                     f"{code} in the Solus app. It expires in an hour."})
 
+    def remember_chat(self, user_id, chat_id) -> None:
+        """Keep one chat id per allowed id that has messaged the bot."""
+        try:
+            if self._store is None or user_id is None or chat_id is None:
+                return
+            if self.static_allowed and int(user_id) not in self.allowed:
+                return
+            self._chats[int(user_id)] = int(chat_id)
+            self._store.kv_set("tg_chat_ids", json.dumps(
+                {str(k): v for k, v in self._chats.items()}))
+        except Exception:          # noqa: BLE001 - a chat id is never the job
+            pass
+
+    def known_chats(self) -> list:
+        """Every chat a proactive notice can reach, in allowlist order."""
+        out: list = []
+        order = list(self.static_order) or sorted(self.allowed)
+        for uid in order:
+            cid = self._chats.get(int(uid))
+            if cid is not None and cid not in out:
+                out.append(cid)
+        if not out and self.chat_id is not None:
+            out.append(int(self.chat_id))
+        return out
+
+    async def send_proactive(self, text, **kw) -> int:
+        """One notice to every allowed account that has a chat; returns how
+        many chats it reached. Nothing is invented when none is known."""
+        ids = self.known_chats()
+        if not ids:
+            return 0
+        sent = 0
+        keep = self.chat_id
+        try:
+            for cid in ids:
+                self.chat_id = cid
+                try:
+                    if await self.send(text, **kw):
+                        sent += 1
+                except Exception:  # noqa: BLE001 - one chat never blocks another
+                    continue
+        finally:
+            self.chat_id = keep
+        return sent
+
     def _note_poll(self) -> None:
         """A health check reads this from the store: proof the long poll is
         live. At most one write every 20s, so a 30s poll costs one row."""
@@ -333,6 +394,10 @@ class Telegram:
             chat_type = chat.get("type", "private")
             if frm.get("id") == self.owner_id:
                 self.chat_id = chat.get("id", self.chat_id)
+            if chat_type == "private" and frm.get("id") in self.allowed:
+                # every allowed account keeps its own chat id, so a notice
+                # can reach each of them (main 12-16)
+                self.remember_chat(frm.get("id"), chat.get("id"))
             if self._store and self.chat_id is not None \
                     and chat_type == "private" \
                     and frm.get("id") == self.owner_id:
@@ -948,6 +1013,9 @@ class NullTG:
         return []
 
     async def send(self, text, reply_to=None, buttons=None):
+        return 0
+
+    async def send_proactive(self, text, **kw):
         return 0
 
     async def send_document(self, path, caption="", name=None):
