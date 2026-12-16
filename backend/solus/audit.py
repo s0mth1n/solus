@@ -212,3 +212,107 @@ def secret_inventory(store, scan_cap: int = 200000) -> dict:
     return {"clean": not by_kind, "total": sum(by_kind.values()),
             "by_kind": by_kind, "places": places,
             "columns_scanned": len(columns), "rows_scanned": scanned}
+
+
+# ---------------------------------------------------------------------------
+# The purge. Same places, same counts, but it rewrites in place and keeps the
+# row: the message stays, the secret becomes [redacted]. The FTS copy of that
+# row is repaired in the same pass - deleting the entry and inserting the
+# redacted one - because an index that still holds the old text makes the
+# purge theatre: a search would still find it.
+#
+# It is two-phase on purpose. dry_run=True returns the plan and writes
+# nothing, so the first run on a real store is a report he can read; only
+# dry_run=False commits.
+# ---------------------------------------------------------------------------
+
+_REDACTED = "[redacted]"
+
+
+def _mask(text: str) -> str:
+    """The text with every secret-shaped span replaced. The spans are the
+    ones kinds_in counted, so the mask covers exactly what the audit found;
+    redact() then takes anything else it knows about."""
+    out = text
+    for kind, pat in _KIND_PATTERNS:
+        def _sub(m, _kind=kind):
+            if _kind == "card":
+                digits = re.sub(r"\D", "", m.group(0))
+                if not (13 <= len(digits) <= 19) or len(set(digits)) == 1 \
+                        or not _luhn(digits):
+                    return m.group(0)
+            elif _kind == "ssn" and not _ssn_ok(m):
+                return m.group(0)
+            return _REDACTED
+        out = pat.sub(_sub, out)
+    try:
+        return redact(out)
+    except Exception:
+        return out
+
+
+def _fts_repair(store, table: str, col: str, rowid: int,
+                old: str, new: str) -> bool:
+    """Replace one FTS entry in place. Returns True when the index was
+    rewritten, False when this table does not take the delete/insert form."""
+    try:
+        store.db.execute(
+            f"INSERT INTO {table}({table}, rowid, {col})"
+            f" VALUES('delete', ?, ?)", (rowid, old))
+        store.db.execute(
+            f"INSERT INTO {table}(rowid, {col}) VALUES(?, ?)", (rowid, new))
+        return True
+    except Exception:
+        return False
+
+
+def secret_purge(store, dry_run: bool = True, scan_cap: int = 200000) -> dict:
+    """Redact secret-shaped text in place, repair its FTS copy, and say what
+    changed per table. dry_run=True writes nothing."""
+    plan: dict = {}
+    changed: dict = {}
+    unfixed: dict = {}
+    scanned = 0
+    for tbl, col in _text_columns(store):
+        if scanned >= scan_cap:
+            break
+        try:
+            rows = store.db.execute(
+                f"SELECT rowid AS rid, {col} AS t FROM {tbl}"
+                f" WHERE {col} IS NOT NULL LIMIT ?",
+                (max(1, scan_cap - scanned),)).fetchall()
+        except Exception:
+            continue
+        is_fts = tbl.endswith("_fts") or "_fts_" in tbl
+        for r in rows:
+            scanned += 1
+            t = r["t"]
+            if not isinstance(t, str) or not t:
+                continue
+            kinds = kinds_in(t)
+            if not kinds:
+                continue
+            new = _mask(t)
+            if new == t:
+                continue                      # nothing this module can mask
+            place = f"{tbl}.{col}"
+            plan[place] = plan.get(place, 0) + 1
+            if kinds_in(new):
+                unfixed[place] = unfixed.get(place, 0) + 1
+            if dry_run:
+                continue
+            store.db.execute(
+                f"UPDATE {tbl} SET {col}=? WHERE rowid=?", (new, r["rid"]))
+            changed[place] = changed.get(place, 0) + 1
+            if is_fts:
+                _fts_repair(store, tbl, col, int(r["rid"]), t, new)
+    if dry_run:
+        return {"dry_run": True, "would_change": plan,
+                "rows": sum(plan.values()), "rows_scanned": scanned,
+                "unmaskable": unfixed, "committed": False}
+    store.db.commit()
+    after = secret_inventory(store, scan_cap=scan_cap)
+    return {"dry_run": False, "changed": changed,
+            "rows": sum(changed.values()), "rows_scanned": scanned,
+            "unmaskable": unfixed, "committed": True,
+            "after": {"total": after["total"], "by_kind": after["by_kind"]}}
