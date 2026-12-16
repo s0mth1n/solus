@@ -837,6 +837,17 @@ class Solus:
         self._worker_started: set[int] = set()  # tasks past their first step
         self._pending_steer: dict | None = None  # "which task?" outstanding
         self._log_path = os.path.join(cfg.data_dir, "log.jsonl")
+        # THE FOLDER IS HIS AND NOBODY ELSE'S (main 12-16): the store, the log
+        # and the memory files were 0644 on a box installed before this, so
+        # anyone who could reach the folder could read them. Asserted at boot,
+        # which repairs an older box the next time it runs.
+        try:
+            from . import modes as _modes
+            _changed = _modes.harden(cfg.data_dir)
+            if _changed:
+                self.trace("data_modes", line=_modes.summary(_changed))
+        except Exception:            # noqa: BLE001 - never block a boot
+            pass
         self._loop_hb = 0.0              # monotonic pulse from the loop
         self._loop_lag_limit = float(getattr(cfg, "loop_lag_seconds", 10))
         memfiles.seed(cfg.data_dir)

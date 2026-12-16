@@ -97,7 +97,7 @@ def test_one_command_installs_everything_it_needs(tmp_path):
     # the code, the data dir with the right mode, the config path
     assert (root / "opt/solus/backend/requirements.txt").exists()
     data = root / "var/lib/solus"
-    assert data.is_dir() and (data.stat().st_mode & 0o777) == 0o750
+    assert data.is_dir() and (data.stat().st_mode & 0o777) == 0o700
     assert (data / "data").is_dir()
     cfg = root / "etc/solus/config.yaml"
     assert cfg.exists() and (cfg.stat().st_mode & 0o777) == 0o640
@@ -222,3 +222,46 @@ def test_a_dry_run_changes_nothing(tmp_path):
     assert r.returncode == 0
     assert "dry run finished" in r.stdout
     assert not (_root(tmp_path) / "opt/solus").exists()
+
+
+def test_the_secrets_can_come_from_a_file_instead_of_the_command_line(
+        tmp_path):
+    """A secret on the command line is a secret in the journal (12-16)."""
+    repo = _repo(tmp_path)
+    fakebin, log = _fakebin(tmp_path)
+    secrets = tmp_path / "solus-secrets"
+    secrets.write_text("SOLUS_TG_TOKEN=999:from-file\nSOLUS_TG_USER_ID=777\n"
+                       "OPENROUTER_API_KEY=sk-or-from-file\n", encoding="utf-8")
+    os.chmod(secrets, 0o600)
+    env = {k: v for k, v in _env(tmp_path, repo, fakebin).items()
+           if k not in ("SOLUS_TG_TOKEN", "SOLUS_TG_USER_ID",
+                        "OPENROUTER_API_KEY")}
+    r = subprocess.run(["bash", SCRIPT, "--secrets", str(secrets)], env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    body = (_root(tmp_path) / "etc/solus/solus.env").read_text()
+    assert "SOLUS_TG_TOKEN=999:from-file" in body
+    assert "OPENROUTER_API_KEY=sk-or-from-file" in body
+    cfg = (_root(tmp_path) / "etc/solus/config.yaml").read_text()
+    assert "allowed_users: [777]" in cfg
+
+
+def test_a_secret_on_the_command_line_is_called_out(tmp_path):
+    """The caller's own command line is what systemd records, so the warning
+    looks there - and the install still runs, because refusing would leave the
+    operator with no install and the token recorded anyway."""
+    repo = _repo(tmp_path)
+    fakebin, log = _fakebin(tmp_path)
+    env = {k: v for k, v in _env(tmp_path, repo, fakebin).items()
+           if k not in ("SOLUS_TG_TOKEN", "SOLUS_TG_USER_ID",
+                        "OPENROUTER_API_KEY")}
+    # the assignment sits on the PARENT's command line, the way it does under
+    # `sudo SOLUS_TG_TOKEN=... bash install.sh`: the parent stays alive as the
+    # script's parent, which is exactly what systemd records
+    line = (f"SOLUS_TG_TOKEN=123:fake SOLUS_TG_USER_ID=424242 "
+            f"OPENROUTER_API_KEY=sk-or-test bash {SCRIPT}; :")
+    r = subprocess.run(["bash", "-c", line], env=env, capture_output=True,
+                       text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "WARNING" in r.stderr and "journal" in r.stderr, r.stderr
+    assert "sk-or-test" in (_root(tmp_path) / "etc/solus/solus.env").read_text()
