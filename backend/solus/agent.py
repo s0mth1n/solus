@@ -7379,13 +7379,40 @@ class Solus:
                         f"{name} is still downloading on my side. Ask me for "
                         "it in a bit and I'll send it.", reply_to=reply_to)
                 continue
-            if size > _TG_FILE_LIMIT:
+            limit = self._file_limit()
+            if size > limit:
                 await flush()
-                mb = max(1, round(size / 1048576))
+                await self._say(_oversize_line(name, size, limit),
+                                reply_to=reply_to)
+                # THE ONE THING THAT WORKS (12-16). A file over the channel's
+                # cap used to end there, with an offer to make a smaller
+                # version: the file he asked for arrived nowhere. A link
+                # cannot be given - the app's file route is behind his bearer
+                # token, and a token in a chat message is a credential in a
+                # chat message - so the file is split into parts the channel
+                # does take, each named for the part it is, and he is told how
+                # to join them. A file that would need more than
+                # _SPLIT_MAX_PARTS parts is not split at all: eight pieces of
+                # a download is not a delivery, so that one says so.
+                parts = await self._split_for_channel(path, name, limit)
+                if not parts:
+                    await self._say(
+                        f"{name} would need more than {_SPLIT_MAX_PARTS} "
+                        "parts, and a pile of pieces is not a delivery. It is "
+                        "in the app under Files, or ask me for a smaller "
+                        "version.", reply_to=reply_to)
+                    continue
+                for part, part_name in parts:
+                    try:
+                        await self._send_document(part, part_name)
+                        sent.append(part)
+                    except Exception as e:  # noqa: BLE001
+                        self.trace("attach_error", error=str(e)[:200])
+                        await self._say(_attach_failed_line(part_name, e),
+                                        reply_to=reply_to)
                 await self._say(
-                    f"{name} came out {mb}MB, over Telegram's 50MB limit, so "
-                    "I can't send it here. It's still on my side - say the "
-                    "word and I'll make a smaller version.",
+                    f"Sent in {len(parts)} parts: join them with "
+                    f"`cat {name}.part* > {name}` (in order).",
                     reply_to=reply_to)
                 continue
             if str(path).lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
@@ -7428,6 +7455,61 @@ class Solus:
                                 reply_to=reply_to)
         await flush()
         return sent
+
+    def _file_limit(self) -> int:
+        """The biggest file this channel takes, asked of the channel itself.
+
+        Telegram's bot upload cap is 50MB; a channel with a different cap
+        declares it (a transport may expose `file_limit`), so the number in
+        the message is the number that was checked."""
+        got = getattr(self.tg, "file_limit", None)
+        try:
+            got = int(got)
+        except (TypeError, ValueError):
+            got = 0
+        return got if got > 0 else _TG_FILE_LIMIT
+
+    async def _split_for_channel(self, path, name: str, limit: int):
+        """[(part_path, part_name)] when the file can be sent as parts the
+        channel takes, else []. Each part is a little under the cap, so a
+        part is never itself refused."""
+        try:
+            size = os.path.getsize(str(path))
+        except OSError:
+            return []
+        room = max(1, limit - 1024)          # a margin for the envelope
+        n = (size + room - 1) // room
+        if n < 2 or n > _SPLIT_MAX_PARTS:
+            return []
+        cfg = getattr(self, "cfg", None)
+        root = str(getattr(cfg, "data_dir", "") or "") if cfg else ""
+        if not root:
+            return []                    # nowhere to put a part
+        out_dir = os.path.join(root, "out", "split")
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+        except OSError:
+            return []
+        parts = []
+        try:
+            with open(str(path), "rb") as src:
+                for i in range(n):
+                    part_name = f"{name}.part{i + 1}of{n}"
+                    part = os.path.join(out_dir, part_name)
+                    with open(part, "wb") as dst:
+                        left = room
+                        while left > 0:
+                            chunk = src.read(min(1048576, left))
+                            if not chunk:
+                                break
+                            dst.write(chunk)
+                            left -= len(chunk)
+                    parts.append((part, part_name))
+        except OSError as e:            # noqa: BLE001
+            self.trace("split_failed", name=name[:60], err=str(e)[:120])
+            return []
+        self.trace("split_for_channel", name=name[:60], parts=len(parts))
+        return parts
 
     def _outside_workspace(self, path) -> bool:
         """True when this path is not inside the app's own data folder.
@@ -23015,6 +23097,18 @@ _AMEND_REFS = re.compile(
     r"\b(instead|make it|set it|change it|that one|to that|to this|"
     r"the same)\b", re.I)
 _TG_FILE_LIMIT = 50 * 1024 * 1024     # Telegram bot sendDocument cap
+_SPLIT_MAX_PARTS = 8                  # more pieces than this is not a delivery
+
+
+def _oversize_line(name: str, size: int, limit: int) -> str:
+    """The line for a file the channel will not take as one message: what it
+    is, how big it is, what the cap is, and what happens next. Never a bare
+    "too big", and never a size rounded down to nothing."""
+    def _mb(n: float) -> str:
+        return f"{n:.0f}MB" if abs(n - round(n)) < 0.05 else f"{n:.1f}MB"
+    return (f"{name} is {_mb(size / 1048576)} and this channel takes up to "
+            f"{_mb(limit / 1048576)} in one message, so it cannot go as a "
+            f"single file.")
 _FILE_REQ = re.compile(
     r"\b(send|share|attach|give|forward)\b.{0,50}\b(file|pdf|txt|"
     r"document|csv)\b|\b(file|pdf) (from|of) (the|that)\b", re.I)
