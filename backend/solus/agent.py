@@ -10234,10 +10234,23 @@ class Solus:
                 self.trace("roll_summary_llm_failed", error=str(e)[:120])
             new = summ.strip_plans(new)
             if len(new) < 40 or is_void_text(new):
-                new = _digest_rows(prev, old, self.cfg.summary_cap)
+                # the cap applies to what is STORED, not to one branch that
+                # produces it: the digest could hand back a previous
+                # summary's tail over the cap with no marker (gate, 12-16)
+                new = _cap_summary(
+                    _digest_rows(prev, old, self.cfg.summary_cap),
+                    self.cfg.summary_cap)
             else:
+                # THE CAP COMES FIRST (measured 12-16): applied afterwards it
+                # cut the newest sentence off mid-word with no trace, and cut
+                # away enforce_verbatim's own line, which is the guard that
+                # restores dropped numbers. Trimming first, then guarding,
+                # then fitting the guard's line inside the cap, means neither
+                # can be silently lost.
+                new = _cap_summary(new, self.cfg.summary_cap)
                 new = summ.enforce_verbatim(new, [prev, body])
-            new = scrub_ids(redact(new))[:self.cfg.summary_cap]
+                new = _keep_guard_line(new, self.cfg.summary_cap)
+            new = scrub_ids(redact(new))
             new = self._name_open_turn(new, session)
             self.store.chat_summary_set(new, old[-1]["id"], session)
             self.trace("chat_summary_rolled", folded=len(old),
@@ -26623,6 +26636,55 @@ _KEEP_CUE = re.compile(
     r"call me|from now|deadline|password|allerg\w*|favou?rite)\b", re.I)
 
 
+# not a bracket-led line: redact escapes those, and a marker must read as
+# itself in the stored text
+SUMMARY_CUT_MARK = ("(cut at the cap: the summary was longer than the "
+                    "space kept for it)")
+GUARD_CUT_MARK = "(guard line cut at the cap)"
+
+
+def _cap_summary(text: str, cap: int) -> str:
+    """Trim to the cap at a word boundary, and say that it was trimmed.
+
+    The old slice cut at exactly the cap, mid-word, so the newest sentence -
+    the one most likely to be what he just said - vanished with no trace.
+    A summary that has lost something must read as one that has."""
+    body = str(text or "")
+    if cap <= 0 or len(body) <= cap:
+        return body
+    room = max(0, cap - len(SUMMARY_CUT_MARK) - 1)
+    head = body[:room]
+    cut = head.rfind(" ")
+    if cut > room * 0.6:
+        head = head[:cut]
+    return head.rstrip() + "\n" + SUMMARY_CUT_MARK
+
+
+def _keep_guard_line(text: str, cap: int) -> str:
+    """Fit the summary and the verbatim line inside the cap together.
+
+    enforce_verbatim appends its "Kept exactly:" line at the END, so a cap
+    applied afterwards cut the guard away first - the mechanism whose job is
+    restoring dropped numbers was the first casualty of the length limit.
+    The guard line is kept whole; the summary body is what gives way."""
+    lines = str(text or "").splitlines()
+    if not lines:
+        return ""
+    guard = [ln for ln in lines if ln.startswith("Kept exactly: ")]
+    if not guard:
+        return _cap_summary(text, cap)
+    body = "\n".join(ln for ln in lines
+                     if not ln.startswith("Kept exactly: "))
+    g = guard[-1]
+    room = cap - len(g) - 1
+    if room <= 0:
+        # the guard line alone fills the cap: staying under it wins, but it
+        # must not end mid-token with no sign that it did
+        mark = GUARD_CUT_MARK
+        return g[:max(0, cap - len(mark))] + mark
+    return _cap_summary(body, room) + "\n" + g
+
+
 def _digest_rows(prev: str, rows: list, cap: int = SUMMARY_CAP) -> str:
     """Deterministic fallback: the old summary's tail plus short lines
     from the owner's messages. Lines that state a fact or preference
@@ -26634,7 +26696,10 @@ def _digest_rows(prev: str, rows: list, cap: int = SUMMARY_CAP) -> str:
         if r["role"] == "user" and c.strip():
             line = "- " + " ".join(c.split())[:110]
             lines.append((len(lines), line, bool(_KEEP_CUE.search(c))))
-    head = prev[-1200:] if prev else ""
+    # the head is bounded by the cap too: at cap 600 a fixed 1200-char head
+    # made budget negative, so no line was ever chosen and the digest came
+    # back as the previous summary's tail alone (gate, 12-16)
+    head = prev[-min(1200, max(0, cap // 2)):] if prev else ""
     budget = cap - len(head) - 1
     chosen, used = set(), 0
     for idx, line, prio in reversed(lines):
