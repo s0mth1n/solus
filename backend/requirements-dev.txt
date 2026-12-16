@@ -1,3 +1,8 @@
 pytest
 pytest-xdist
 pytest-timeout
+
+# Test-only: tests/test_mcp_oauth.py and the MCP SDK path need the official
+# SDK. Runtime keeps it optional (see requirements.txt): a box with no MCP
+# server configured installs nothing for it and imports nothing from it.
+mcp>=2.3

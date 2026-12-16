@@ -23,3 +23,17 @@ says it: `exit 0 (no sandbox: the sandbox could not start (bwrap: ...))`.
 tree and refuses the tree it is given here, reporting `source: <path>` and
 `ok: false`. It also needs yaml and httpx and up to 300s, so it is a
 rehearsal rather than a unit test. Run it on a box, not in CI-in-a-sandbox.
+
+## tests/test_mcp_oauth.py (and the MCP SDK path)
+
+The official `mcp` SDK is optional at runtime: a box with no MCP server
+configured installs nothing for it. On a checkout where it is not installed,
+the tests that need it now `pytest.importorskip("mcp")` and report
+`9 skipped` with the reason `could not import 'mcp'` instead of failing on
+`ModuleNotFoundError: No module named 'mcp'`. `backend/requirements-dev.txt`
+declares `mcp>=2.3` so a test environment installs it and the whole file runs
+(14 passed).
+
+This is env, not code: the five failures that appeared on the merged tree at
+da707189 all carried the same `ModuleNotFoundError` line. Do not hand-install
+the SDK on a box to make them pass; install the dev requirements instead.

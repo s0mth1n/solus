@@ -35,6 +35,7 @@ def _cfg(**kw):
 # ---- the token store -------------------------------------------------
 
 def test_a_token_is_stored_as_a_secret_on_the_servers_host():
+    pytest.importorskip("mcp")
     Storage = mcp_auth._storage_class()
     st = Storage("http://localhost:8001/mcp", "demo")
     tok = pytest.importorskip("mcp.shared.auth").OAuthToken(
@@ -51,6 +52,7 @@ def test_a_token_is_stored_as_a_secret_on_the_servers_host():
 
 
 def test_a_token_for_another_host_does_not_resolve_here():
+    pytest.importorskip("mcp")
     Storage = mcp_auth._storage_class()
     st = Storage("http://localhost:8001/mcp", "demo")
     tok = pytest.importorskip("mcp.shared.auth").OAuthToken(
@@ -69,6 +71,7 @@ def test_a_plain_server_keeps_the_hand_rolled_client():
 
 
 def test_a_server_that_asks_for_oauth_or_elicitation_gets_the_sdk_client():
+    pytest.importorskip("mcp")
     assert type(mcp.make_client(_cfg(oauth=True))).__name__ == "SdkClient"
     assert type(mcp.make_client(_cfg(elicitation=True))).__name__ == "SdkClient"
 
@@ -128,6 +131,7 @@ class _Params:
 
 
 def test_an_elicitation_goes_to_him_and_his_answer_is_returned():
+    pytest.importorskip("mcp")
     seen = {}
 
     async def ask(question, schema):
@@ -142,6 +146,7 @@ def test_an_elicitation_goes_to_him_and_his_answer_is_returned():
 
 
 def test_an_elicitation_nobody_answers_is_declined_not_defaulted():
+    pytest.importorskip("mcp")
     client = mcp_sdk.SdkClient(_cfg(elicitation=True), ask=None)
     assert run(client._on_elicit(None, _Params())).action == "decline"
 
