@@ -30,7 +30,7 @@ LIFECYCLE = frozenset({
     "_safe_handle", "_schedule_loop", "_poll_loop", "_watch_action",
     "_queued_retry", "_arm_pending_drain", "_park", "_claim_guard",
     "_say_edit_end", "_forced_final", "_jobs_spec", "_plain_command_inner",
-    "_stop_after_denials",
+    "_stop_after_denials", "_close_children", "cancel_run",
     "stop_all", "subagent_cancel", "delegate", "_front_tool_inner",
     "_recover_rows", "_cover_from_rows",
 })
@@ -134,6 +134,12 @@ REGISTRY = {
         "parking is his own command and the park reply names the task"),
     "agent.py:_plain_command_inner:task_finish:1": _c(
         "his stop command; the turn answers that the task stopped"),
+    "agent.py:_close_children:task_finish:1": _c(
+        "the terminate branch: _close_children returns a line per child and "
+        "every caller appends it to the stop message it sends"),
+    "goals.py:cancel_run:task_finish:1": _c(
+        "no caller of cancel_run has a line to append to, so the child line "
+        "is spoken there through the goal's own send funnel"),
     "agent.py:stop_all:task_finish:1": _c(
         "stop-all returns the count and both callers put it in the answer"),
     "agent.py:_front_tool_inner:task_finish:1": _c(

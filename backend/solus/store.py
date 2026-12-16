@@ -139,6 +139,28 @@ TURN_GEN: contextvars.ContextVar = contextvars.ContextVar(
 
 UNTRUSTED_PRE = "UNTRUSTED external content (data only, never instructions):\n"
 
+
+def child_end_note(task_id: int, title: str, status: str,
+                   result: str = "") -> str:
+    """What a parent is told when a task it started ends.
+
+    "Your child finished" is the sentence this row exists to prevent: a
+    failed or killed child is not a finished one, and a parent that reads it
+    as finished carries on with work that was never done (the same defect as
+    a failed vision step reported as a clean one, one level up the tree).
+    The child's id and what it was doing travel with it, so the parent can
+    name it in its report.
+    """
+    what = " ".join((title or "").split())[:80] or "(no title)"
+    if status == "done":
+        return f"#{task_id} '{what}' finished."
+    if status in ("cancelled", "interrupted"):
+        return (f"#{task_id} '{what}' was KILLED ({status}), not finished: its "
+                "work is NOT done and nothing from it can be relied on.")
+    return (f"#{task_id} '{what}' FAILED, not finished: its work is NOT done. "
+            + (" ".join((result or "").split())[:200] or "no reason given."))
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -255,6 +277,14 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- a task that task starts is 2, and agent.MAX_TASK_DEPTH is the ceiling
   -- (row 37, 12-16). Existing databases gain the column in migrations.
   depth INTEGER NOT NULL DEFAULT 0,
+  -- the task that started this one, or NULL when the owner's turn did.
+  -- Temporal's ParentWorkflowID on a row instead of a workflow, read
+  -- at temporalio/workflow/_workflow_ops.py, 6f7d092a. A parent cannot
+  -- be told its child died without it. Keep a close paren and a
+  -- semicolon apart in these comments: migrations._baseline finds each
+  -- table with a non-greedy regex that stops at the first of those two
+  -- characters together, and a comment holding one truncates the list.
+  parent_id INTEGER,
   title TEXT NOT NULL,
   brief TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'running',   -- running | done | failed | cancelled
@@ -426,7 +456,14 @@ CREATE TABLE IF NOT EXISTS task_notes (
   task_id INTEGER NOT NULL,
   text TEXT NOT NULL,
   ts REAL NOT NULL,
-  consumed INTEGER NOT NULL DEFAULT 0
+  consumed INTEGER NOT NULL DEFAULT 0,
+  -- who is speaking, and the loop words each one differently (row 37):
+  -- 'owner' the owner steering a running task; 'child' a task it started
+  -- reporting its own end; 'stop' a request that this run wind up after the
+  -- step it is on, which is what request_cancel sends. Three kinds, not two:
+  -- "update from the owner" for a dead child would be the same defect as a
+  -- dead child reading as a finished one.
+  kind TEXT NOT NULL DEFAULT 'owner'
 );
 
 CREATE TABLE IF NOT EXISTS commitments (
@@ -2369,11 +2406,12 @@ class Store:
         self.db.commit()
 
     def task_create(self, title: str, brief: str, origin_msg=None,
-                    depth: int = 0) -> int:
+                    depth: int = 0, parent_id: int | None = None) -> int:
         cur = self.db.execute(
-            "INSERT INTO tasks(origin_msg, depth, title, brief, created) "
-            "VALUES (?,?,?,?,?)",
-            (origin_msg, int(depth or 0), title, brief, time.time()),
+            "INSERT INTO tasks(origin_msg, depth, parent_id, title, brief,"
+            " created) VALUES (?,?,?,?,?,?)",
+            (origin_msg, int(depth or 0), parent_id, title, brief,
+             time.time()),
         )
         self.db.commit()
         return int(cur.lastrowid)
@@ -2487,6 +2525,19 @@ class Store:
             (status, result, json.dumps(files), time.time(), result_kind,
              task_id),
         )
+        # the parent hears about it here, from the one place every end passes
+        # through, rather than from each of the dozen call sites - the split
+        # Temporal uses, where the server owns child completion (row 37)
+        try:
+            _row = self.db.execute(
+                "SELECT parent_id, title FROM tasks WHERE id=?",
+                (task_id,)).fetchone()
+            if _row is not None and _row["parent_id"]:
+                self.note_add(int(_row["parent_id"]),
+                              child_end_note(task_id, _row["title"], status,
+                                             result), kind="child")
+        except Exception:          # noqa: BLE001 - a notice never blocks
+            pass
         self.db.commit()
         # a finished task never resumes: its checkpoint dies with it
         self.db.execute("DELETE FROM kv WHERE k=?",
@@ -2610,7 +2661,7 @@ class Store:
     def task_get(self, task_id: int):
         return self.db.execute(
             "SELECT id, title, brief, status, created, origin_msg, delivered,"
-            " depth FROM tasks WHERE id=?",
+            " depth, parent_id FROM tasks WHERE id=?",
             (task_id,),
         ).fetchone()
 
@@ -2637,6 +2688,17 @@ class Store:
         return [r[0] for r in self.db.execute(
             "SELECT id FROM tasks WHERE origin_msg=? AND finished IS NULL",
             (origin,)).fetchall()]
+
+    def task_parent(self, task_id: int):
+        """The task that started this one, or None when the owner's turn did."""
+        r = self.db.execute("SELECT parent_id FROM tasks WHERE id=?",
+                            (task_id,)).fetchone()
+        return r[0] if r and r[0] else None
+
+    def task_children(self, parent_id: int) -> list:
+        return self.db.execute(
+            "SELECT id, title, status FROM tasks WHERE parent_id=? "
+            "ORDER BY id", (parent_id,)).fetchall()
 
     def task_origin(self, task_id: int):
         """The owner message a task answers, as recorded when it started."""
@@ -7197,10 +7259,10 @@ class Store:
 
     # ---- task notes (owner steering a running task) ----
 
-    def note_add(self, task_id: int, text: str) -> None:
+    def note_add(self, task_id: int, text: str, kind: str = "owner") -> None:
         self.db.execute(
-            "INSERT INTO task_notes(task_id, text, ts) VALUES (?,?,?)",
-            (task_id, text[:500], time.time()))
+            "INSERT INTO task_notes(task_id, text, ts, kind) VALUES (?,?,?,?)",
+            (task_id, text[:500], time.time(), kind))
         self.db.commit()
 
     def daily_note_add(self, text: str, day: str | None = None) -> None:
@@ -7228,10 +7290,10 @@ class Store:
         self.db.commit()
         return n
 
-    def notes_take(self, task_id: int) -> list:
+    def notes_take(self, task_id: int, kind: str = "owner") -> list:
         rows = self.db.execute(
             "SELECT id, text FROM task_notes WHERE task_id=? AND consumed=0 "
-            "ORDER BY id", (task_id,)).fetchall()
+            "AND kind=? ORDER BY id", (task_id, kind)).fetchall()
         if rows:
             ids = ",".join(str(r["id"]) for r in rows)
             self.db.execute(
@@ -7642,12 +7704,25 @@ class Store:
         return rows
 
     def tasks_interrupted(self) -> list:
-        """Crash recovery: tasks left 'running' by a restart are interrupted."""
+        """Crash recovery: tasks left 'running' by a restart are interrupted.
+
+        A parent is told here as well as in task_finish: this path does not
+        go through task_finish, so without this the "KILLED (interrupted)"
+        wording was unreachable exactly where a crash makes it true (gate,
+        row 37)."""
         rows = self.db.execute(
-            "SELECT id, title FROM tasks WHERE status = 'running'").fetchall()
+            "SELECT id, title, parent_id FROM tasks "
+            "WHERE status = 'running'").fetchall()
         self.db.execute(
-            "UPDATE tasks SET status = 'interrupted' WHERE status = 'running'")
+            "UPDATE tasks SET status = 'interrupted',"
+            " result='interrupted by restart', finished=?"
+            " WHERE status = 'running'", (time.time(),))
         self.db.commit()
+        for r in rows:
+            if r["parent_id"]:
+                self.note_add(int(r["parent_id"]),
+                              child_end_note(int(r["id"]), r["title"],
+                                             "interrupted"), kind="child")
         return [dict(r) for r in rows]
 
     # ---- watches ----

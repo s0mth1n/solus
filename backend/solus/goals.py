@@ -15,6 +15,7 @@ Everything else goes through the store (goals table, tasks table, kv).
 
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 import time
@@ -313,6 +314,24 @@ def register(app) -> Goals:
             t.cancel()
             app.store.task_finish(task_id, "cancelled",
                                   "goal stopped by owner", [])
+            # a goal pass can start tasks, so its children follow the same
+            # parent-close policy as any other stopped parent (row 37)
+            try:
+                kids = app._close_children(task_id)
+            except Exception:      # noqa: BLE001 - the stop stands either way
+                kids = []
+            if kids:
+                # Nothing above this has a line to append to: stop() answers
+                # with the goal, and a tick that cancels an untracked pass
+                # answers with nothing at all. On the default abandon policy
+                # the child line IS the whole visible effect, so it is spoken
+                # here or it is never said (gate, row 37 - this path was
+                # measured silent).
+                line = "; ".join(kids) + "."
+                try:
+                    asyncio.get_running_loop().create_task(send(line))
+                except RuntimeError:    # no loop: record, never drop
+                    app.store.add_message("chat", "assistant", line)
             return True
         return False
 
