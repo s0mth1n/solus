@@ -79,3 +79,27 @@ def test_a_stop_about_something_that_is_not_a_rule_still_works(tmp_path):
         assert app.store.constraints() == [], app.store.constraints()
     finally:
         srv.stop()
+
+
+def test_what_have_i_got_set_says_what_else_is_in_force(tmp_path):
+    """"Nothing is set." was true of jobs and false to him: two rules were in
+    force. The answer now covers what it was silent about."""
+    app, srv = _app(tmp_path)
+    try:
+        _say(app, RULE, 1)
+        _say(app, "what have I got set", 2)
+        said = _said(app)
+        assert "in force" in said, said
+        assert "send invoices on fridays" in said, said
+        assert said.strip() != "Nothing is set.", said
+    finally:
+        srv.stop()
+
+
+def test_the_set_answer_still_says_nothing_when_nothing_is(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        _say(app, "what have I got set", 1)
+        assert _said(app) == "Nothing is set.", _said(app)
+    finally:
+        srv.stop()

@@ -20093,7 +20093,20 @@ class Solus:
                 else timedelta(days=0))
             items = [i for i in items
                      if i["due"] and _tz_dt(i["due"], tz).date() == day]
+        # WHAT HE HAS SET IS NOT ONLY JOBS (main 12-17): a standing rule is
+        # something he set too, and "Nothing is set." over two rules in force
+        # is a true statement about reminders and a false one to him.
+        try:
+            _rules = self.store.instructions(limit=5)
+            _n_rules = int(self.store.instructions(count_only=True)["count"])
+        except Exception:      # noqa: BLE001 - the jobs still answer
+            _rules, _n_rules = [], 0
         if not items:
+            if _rules and not want_day:
+                return ("No reminders or jobs are set. "
+                        f"{_n_rules} standing rule"
+                        f"{'' if _n_rules == 1 else 's'} in force:\n"
+                        + "\n".join(f"- {r['text']}" for r in _rules[:5]))
             return ("Nothing is set for tomorrow." if want_day == "tomorrow"
                     else "Nothing is set for today." if want_day == "today"
                     else "Nothing is set.")
@@ -20103,6 +20116,9 @@ class Solus:
                     if i["due"] else "no time")
             rep = f", {i['repeat']}" if i["repeat"] else ""
             lines.append(f"- {when}{rep}: {_clip(i['text'], 80)}")
+        if _n_rules and not want_day:
+            lines.append(f"Also in force: {_n_rules} standing rule"
+                         f"{'' if _n_rules == 1 else 's'}.")
         head = ("Tomorrow" if want_day == "tomorrow"
                 else "Today" if want_day == "today" else "Set")
         return head + ":\n" + "\n".join(lines)
