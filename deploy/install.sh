@@ -707,14 +707,20 @@ PY
   # refusal, not a fallback. A command the model wrote, running unconfined on a
   # box that also holds his keys, is worse than a command that will not run.
   set_kv SOLUS_REQUIRE_SANDBOX 1
-  if runuser -u "$USER_NAME" -- env SOLUS_WORKSPACE_ROOT="$SHELL_WORK" \
+  # THE REASON, NOT A SENTENCE (main 12-16): "could not be proven" alone sent
+  # the next person hunting for a missing package that is installed. The probe
+  # now says which of the three it was and quotes its own error.
+  sandbox_why=$(runuser -u "$USER_NAME" -- env SOLUS_WORKSPACE_ROOT="$SHELL_WORK" \
        SOLUS_SHELL_USER="$SHELL_USER" \
-       "$PREFIX/venv/bin/python" -c 'from solus import shellrun; raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>/dev/null; then
+       "$PREFIX/venv/bin/python" -c 'from solus import shellrun; print(shellrun.sandbox_reason() or "proven"); raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>&1) || true
+  if [ "$sandbox_why" = "proven" ]; then
     printf '  the sandbox is proven as %s sees it, and it is required\n' "$USER_NAME"
   else
-    printf '  the sandbox could NOT be proven as %s will see it. It is required\n' "$USER_NAME"
-    printf '  anyway, so a shell command is refused with the reason instead of\n'
-    printf '  running unconfined. Fix the sandbox before trusting the shell.\n'
+    printf '  the agent shell cannot be sandboxed as %s will see it: %s\n' \
+      "$USER_NAME" "$sandbox_why"
+    printf '  It is required, so a shell command is refused with that reason\n'
+    printf '  instead of running unconfined: the shell is unusable until this\n'
+    printf '  is fixed. Nothing else about this box is wrong.\n'
   fi
   # kept so the box can update itself later, and only ever in a 0600 file the
   # service user owns: shell commands run as another user, so it is not in

@@ -213,6 +213,35 @@ fi
 if grep -q "cmd='cat /etc/solus/solus.env' rc=0" <<<"$P2"; then
   bad "a shell command READ the env file"
 else ok "a shell command cannot read the env file"; fi
+# THE DROP IS THE FIRST QUESTION (main 12-16). The service runs as the user
+# that holds the keys, so the shell can only run as solus-shell if the unit
+# carries the two capabilities that a uid change needs. Checked on the unit,
+# and then for real: the same runner, run with the unit's own capabilities,
+# has to say id -un is solus-shell.
+CAPS=$(systemctl show -p AmbientCapabilities --value solus.service 2>/dev/null)
+echo "the unit's AmbientCapabilities: ${CAPS:-none}"
+if grep -q 'CAP_SETUID' <<<"$CAPS"; then
+  ok "the unit carries CAP_SETUID"
+else
+  bad "the unit does not carry CAP_SETUID: a shell command cannot drop to solus-shell and runs with the keys in reach"
+fi
+if command -v systemd-run >/dev/null 2>&1; then
+  P3=$(systemd-run -q --unit=proof-caps-$$ --uid=solus --wait --pipe \
+        --property=AmbientCapabilities="CAP_SETUID CAP_SETGID" \
+        --property=CapabilityBoundingSet="CAP_SETUID CAP_SETGID" \
+        /bin/sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python /tmp/proof-probe.py" 2>&1)
+  echo "$P3" | grep -E "identity:|cmd=" || true
+  if grep -q "cmd='id -un' rc=0 out='solus-shell'" <<<"$P3"; then
+    ok "with the unit's capabilities the drop happens: a command runs as solus-shell"
+  else
+    bad "even with the capabilities a command does not run as solus-shell"
+  fi
+  if grep -q "cmd='cat /etc/solus/solus.env' rc=0" <<<"$P3"; then
+    bad "the dropped shell READ the env file"
+  else ok "the dropped shell cannot read the env file"; fi
+else
+  finding "no systemd-run on this box: the capability path was not exercised"
+fi
 
 say "STEP 3: put real data and a pairing on the old install ($OLD)"
 runuser -u solus -- $PREFIX/venv/bin/python - <<'PY' 2>&1

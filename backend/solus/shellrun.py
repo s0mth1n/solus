@@ -83,13 +83,33 @@ def bwrap_available() -> bool:
     return sandbox_state().get("state") == "passed"
 
 
+def sandbox_kind() -> str:
+    """Which of the three a failure was: 'missing', 'could_not_run' or 'ran'.
+
+    One sentence for all three sends someone hunting for a package that is
+    installed, so the caller can say which it was (main 12-16).
+    """
+    st = sandbox_state()
+    if st.get("state") == "passed":
+        return ""
+    reason = st.get("reason") or ""
+    if reason in ("launcher_missing", "path_unavailable", "not_executable",
+                  "platform_unsupported"):
+        return "missing"
+    if reason in ("probe_leaked", "probe_no_write",
+                  "probe_workspace_unwritable"):
+        return "ran"
+    return "could_not_run"
+
+
 def sandbox_reason() -> str:
     """Why the sandbox is not in force, in words that can be said out loud."""
     st = sandbox_state()
     if st.get("state") == "passed":
         return ""
     reason = st.get("reason") or ""
-    return {
+    detail = str(st.get("detail") or "").strip()
+    words = {
         "launcher_missing": "bubblewrap is not installed",
         "agent_writable": "the sandbox binary sits where the agent can "
                           "rewrite it",
@@ -99,11 +119,19 @@ def sandbox_reason() -> str:
         "path_unavailable": "the configured sandbox path is not there",
         "not_executable": "the configured sandbox path is not executable",
         "probe_leaked": "the sandbox let a test write outside itself",
-        "probe_no_write": "the sandbox could not write its own scratch",
-        "probe_timeout": "the sandbox did not answer in time",
+        "probe_no_write": "the sandbox ran and a write inside it did not "
+                          "land",
+        "probe_workspace_unwritable": "the sandbox works, but the user the "
+                                      "shell runs as cannot write the "
+                                      "workspace folder",
+        "probe_launcher_failed": "the sandbox could not start",
+        "probe_timeout": "the probe did not answer in time",
         "platform_unsupported": "this platform has no sandbox backend",
-        "probe_failed": "the sandbox could not be started",
+        "probe_failed": "the probe could not run",
     }.get(reason, reason or "the sandbox is not in force")
+    # the probe's own words, when it had any: "could not be started" alone
+    # sends someone looking for a missing package that is installed
+    return f"{words} ({detail})" if detail else words
 
 
 # What the sandbox can actually see. Everything else is a path the command
@@ -148,6 +176,41 @@ def shell_user() -> str:
     return (os.environ.get("SOLUS_SHELL_USER") or "").strip()
 
 
+_CAP_SETGID = 6
+_CAP_SETUID = 7
+
+
+def _has_caps(*nums: int) -> bool:
+    """Are these capabilities in this process's effective set?
+
+    THE DROP DOES NOT NEED ROOT (main 12-16). The unit runs as the user that
+    holds the keys, so `geteuid() == 0` was the wrong test: a process with
+    CAP_SETUID and CAP_SETGID in its effective set may setuid to another user,
+    which is exactly what dropping to the shell user needs. Without this the
+    check was false on every installed box, the drop never happened, and a
+    command kept the identity of the user that holds the keys - every
+    filesystem failure downstream followed from that one line.
+    """
+    try:
+        with open("/proc/self/status", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("CapEff:"):
+                    eff = int(line.split()[1], 16)
+                    return all(eff & (1 << n) for n in nums)
+    except (OSError, ValueError, IndexError):
+        return False
+    return False
+
+
+def can_drop_to_shell_user(uid: int) -> bool:
+    """Can this process change to another uid at all?"""
+    if uid == os.geteuid():
+        return False
+    if shutil.which("setpriv") is None:
+        return False
+    return os.geteuid() == 0 or _has_caps(_CAP_SETUID, _CAP_SETGID)
+
+
 def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
     """Who a shell command runs as, and whether that identity reaches the
     things it must not: the config, the env file and the data dir.
@@ -172,9 +235,7 @@ def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
         out["why"] = f"the shell user {name} is not on this box"
         return out
     out["uid"], out["gid"] = pw.pw_uid, pw.pw_gid
-    out["can_drop"] = (os.geteuid() == 0
-                       and shutil.which("setpriv") is not None
-                       and pw.pw_uid != os.geteuid())
+    out["can_drop"] = can_drop_to_shell_user(pw.pw_uid)
     out["effective"] = name if out["can_drop"] else _this_user()
     # what that uid can actually read, checked the way the kernel would
     groups = {pw.pw_gid}
@@ -205,7 +266,9 @@ def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
                       + ", ".join(reaches) + " - the isolation is not real")
     elif not out["can_drop"]:
         out["why"] = (f"{name} cannot read them, but this process cannot "
-                      "drop to it (not root, or setpriv is missing)")
+                      "drop to it: it has neither root nor CAP_SETUID and "
+                      "CAP_SETGID, or setpriv is missing (the unit needs "
+                      "AmbientCapabilities=CAP_SETUID CAP_SETGID)")
     else:
         out["why"] = (f"a shell command runs as {name}, which cannot read the "
                       "config, the env file or the data dir")
@@ -874,7 +937,12 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         if k and v is not None:
             env[str(k)] = str(v)
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
-    allow_net = wants_network(cmd) if net is None else net
+    # NO NETWORK BY FIRST WORD (main 12-16): a list of verbs that get the
+    # network is a hole, not a convenience - any injected line can start with
+    # curl, and together with a command that can read the key file that is an
+    # exfiltration path. A command gets the network only when a caller passes
+    # net=True, which is what an approval for that call does.
+    allow_net = False if net is None else bool(net)
     note = ""
     cmd, moved = reroute_absolute_paths(cmd, cwd)
     _bad = [a for a, _ in moved if is_workspace_path(a)]

@@ -12,6 +12,7 @@ needs root - creating the user and dropping to it - is done by the installer
 on the box, and it proves the refusal there (deploy/install.sh, step 7a).
 """
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -115,3 +116,30 @@ def test_the_report_is_fine_when_the_shell_user_is_proven(monkeypatch,
     sec = [s for s in r["sections"] if s["name"] == "shell"][0]
     assert sec["ok"] is True
     assert "solus-shell" in sec["line"]
+
+
+def test_the_drop_needs_the_capability_not_root(monkeypatch):
+    """The unit runs as the user that holds the keys, so `geteuid() == 0` was
+    the wrong test and the drop never happened on any installed box. A
+    process with CAP_SETUID and CAP_SETGID may change to another uid, which is
+    all the drop needs (main 12-16)."""
+    assert shellrun.can_drop_to_shell_user(os.geteuid()) is False
+    if os.geteuid() == 0 or shutil.which("setpriv") is None:
+        pytest.skip("root or no setpriv here: the capability path is the "
+                    "only one to judge")
+    monkeypatch.setattr(shellrun, "_has_caps", lambda *n: True)
+    assert shellrun.can_drop_to_shell_user(997) is True
+    monkeypatch.setattr(shellrun, "_has_caps", lambda *n: False)
+    assert shellrun.can_drop_to_shell_user(997) is False
+
+
+def test_the_unit_carries_the_two_capabilities():
+    """A comment is not a grant: the unit file has to carry them, or the code
+    above has nothing to find at boot."""
+    unit = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "..", "deploy", "solus.service")
+    with open(unit, encoding="utf-8") as f:
+        text = f.read()
+    assert "AmbientCapabilities=CAP_SETUID CAP_SETGID" in text
+    assert "CapabilityBoundingSet=CAP_SETUID CAP_SETGID" in text
+    assert "User=" in text and "User=root" not in text

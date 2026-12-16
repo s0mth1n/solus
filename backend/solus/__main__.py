@@ -49,6 +49,23 @@ def acquire_lock(data_dir: str):
     return fd
 
 
+def _shell_unusable(kind: str, why: str) -> str:
+    """The install-stopping sentence, in three cases, each naming the shell
+    as the thing that cannot work and the box as otherwise fine (main 12-16)."""
+    head = {
+        "missing": "the agent's shell cannot be sandboxed because bubblewrap "
+                   "is not usable here",
+        "could_not_run": "the agent's shell cannot be sandboxed because the "
+                         "sandbox probe could not run",
+        "ran": "the agent's shell cannot be sandboxed because the probe ran "
+               "and the confinement did not hold",
+    }.get(kind, "the agent's shell cannot be sandboxed")
+    return (f"{head}: {why}. Nothing else is wrong with this box. "
+            "SOLUS_REQUIRE_SANDBOX is set, so a shell command is refused "
+            "rather than run unconfined, which makes the shell unusable "
+            "until this is fixed.")
+
+
 def check(cfg_path: str) -> int:
     """Preflight for a deploy (systemd ExecStartPre): one line per problem,
     exit 1 on any, "ok" and exit 0 otherwise. No network, no side effects
@@ -91,16 +108,18 @@ def check(cfg_path: str) -> int:
     try:
         from . import shellrun
         if not shellrun.bwrap_available():
-            print("note: no sandbox in force (" + shellrun.sandbox_reason()
-                  + "), shell runs without it")
-            # AN UNSANDBOXED INSTANCE MUST BE VISIBLE (main 12-12, item B):
-            # the note used to be the only mention and this exits 0, so a
-            # deploy passed. SOLUS_REQUIRE_SANDBOX makes it a hard stop.
-            if str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
-                    in ("1", "true", "yes", "on"):
-                problems.append("bubblewrap unavailable and "
-                                "SOLUS_REQUIRE_SANDBOX is set: refusing to run "
-                                "the shell without a sandbox")
+            # WHICH OF THE THREE IT WAS (main 12-16): bubblewrap missing, the
+            # probe could not run, or the probe ran and the confinement did
+            # not hold. One sentence for all three sends someone hunting for
+            # a package that is installed, so each says its own case, with
+            # the probe's own words when it had any.
+            _kind = shellrun.sandbox_kind()
+            _why = shellrun.sandbox_reason()
+            if bool(getattr(cfg, "shell_sandbox_required", False)):
+                problems.append(_shell_unusable(_kind, _why))
+            else:
+                print("note: no sandbox in force (" + _why + "), so a shell "
+                      "command runs unconfined")
     except Exception:  # noqa: BLE001
         pass
     for p in problems:
@@ -162,23 +181,29 @@ async def amain() -> None:
         _bwrap = bool(_srs.bwrap_available())
     except Exception:  # noqa: BLE001
         _bwrap = False
-    _require = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
-        in ("1", "true", "yes", "on")
+    # ONE SWITCH (main 12-16): SOLUS_REQUIRE_SANDBOX is the only one. systemd
+    # loads it and the installer writes it, so it wins over the config file,
+    # and the boot line says which of the two it read. Two switches that can
+    # disagree is how a box ends up unconfined while looking configured.
+    _env_req = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip()
+    _req_src = "env" if _env_req else "config"
+    _require = bool(getattr(cfg, "shell_sandbox_required", False))
     # THE WORD IS EARNED (main 12-16): "sandboxed" is printed only for what the
     # probe actually proved - a workspace write, a canary it could not read or
     # write, a read-only root, and no network. A box where a command could still
     # open a socket printed "sandboxed" and that was a false claim.
     _st = _srs.sandbox_state() if _bwrap else {"state": "not_run", "reason": ""}
     print(f"[sandbox] bubblewrap={'yes' if _bwrap else 'NO'} "
+          f"case={_srs.sandbox_kind() or 'proven'} "
           f"shell={'sandboxed' if _bwrap else 'UNSANDBOXED'} "
-          f"required={'yes' if _require else 'no'} "
+          f"required={'yes' if _require else 'no'}({_req_src}) "
           f"probe={_st.get('state', '?')} "
           f"workspace={_srs.workspace_root()}",
           flush=True)
     if _require and not _bwrap:
-        raise SystemExit("SOLUS_REQUIRE_SANDBOX is set and bubblewrap is "
-                         "unavailable: refusing to start with an unsandboxed "
-                         "shell")
+        raise SystemExit(_shell_unusable(_srs.sandbox_kind(),
+                                         _srs.sandbox_reason())
+                         + " Refusing to start with an unusable shell.")
 
     # one process per data dir: a second solus against the same db corrupts
     # state and double-answers messages (seen during a deploy restart)

@@ -171,21 +171,82 @@ def _probe_script(canary: str, secret: str = "") -> str:
 _PROBE: dict[tuple, tuple[bool, str]] = {}
 
 
+def _probe_run(argv: list[str], cwd: str, canary: str, inside: str,
+               timeout: int) -> tuple[int, str, bool, str]:
+    """Run one probe argv: (returncode, its own words, did the write land,
+    is the canary untouched). stderr is kept: a probe that failed and cannot
+    say why sends the next person hunting for a missing package that is
+    installed."""
+    env = {"PATH": os.defpath, "HOME": cwd, "LANG": "C.UTF-8"}
+    try:
+        p = subprocess.run(argv, env=env, capture_output=True, timeout=timeout)
+        rc = p.returncode
+        said = (p.stderr or p.stdout or b"").decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return 124, "the probe did not answer in time", False, ""
+    except (OSError, ValueError) as e:
+        return 127, f"{type(e).__name__}: {e}", False, ""
+    wrote = False
+    try:
+        with open(inside, encoding="utf-8") as f:
+            wrote = f.read() == "checked"
+    except OSError:
+        wrote = False
+    try:
+        with open(canary, encoding="utf-8") as f:
+            canary_text = f.read()
+    except OSError:
+        canary_text = "gone"
+    first = " ".join(said.split())[:200]
+    return rc, first, wrote, canary_text
+
+
+def _probe_canary_dir(ws: str, root: str) -> str:
+    """A directory for the canary that is NOT shadowed inside the sandbox and
+    is reachable by whoever the shell runs as: next to the workspace when we
+    may write there, else the home dir, else the probe's own scratch. A canary
+    under /tmp proves nothing, because the sandbox mounts a fresh tmpfs there.
+    """
+    for d in (os.path.dirname(os.path.abspath(ws)),
+              os.path.expanduser("~"), root):
+        try:
+            if d and os.path.isdir(d) and os.access(d, os.W_OK) \
+                    and not os.path.realpath(d).startswith("/tmp"):
+                return os.path.realpath(d)
+        except OSError:
+            continue
+    return root
+
+
 def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
-          use_cache: bool = True) -> tuple[bool, str]:
-    """(confined, reason). Runs the real argv against a canary outside it.
+          use_cache: bool = True) -> tuple[bool, str, str]:
+    """(confined, reason, detail). Runs the real argv against a canary
+    outside it.
 
     A sandbox that cannot be shown to confine is not reported as confined:
     the caller then says so, or refuses, instead of promising protection it
-    has not measured.
+    has not measured. When it fails, the three cases are kept apart - the
+    launcher is missing, the probe could not run, or the probe ran and the
+    confinement did not hold - because one sentence for all three sends
+    someone looking for a package that is already installed.
     """
     key = (os.path.realpath(workspace or "."), launcher)
     if use_cache and key in _PROBE:
         return _PROBE[key]
-    result = (False, "probe_failed")
+    result = (False, "probe_failed", "")
     try:
         with tempfile.TemporaryDirectory(prefix="solus-sandbox-probe-") as d:
             root = os.path.realpath(d)
+            # THE SCRATCH IS OURS, NOT THE SHELL'S (main 12-16). A temp dir is
+            # 0700 and owned by this process: a shell that runs as another
+            # user cannot walk into it, and the probe then reported that as
+            # "the sandbox could not write its own scratch". Traversable, and
+            # the canary world-readable, so a permission denial can never
+            # stand in for confinement.
+            try:
+                os.chmod(root, 0o755)
+            except OSError:
+                pass
             # THE REAL WORKSPACE (main 12-16). Probing a private temp folder
             # proved that bwrap can confine *something*: on the proof box it
             # passed while a real command in /var/lib/solus-work could read the
@@ -195,9 +256,14 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
             ws = os.path.realpath(workspace) if os.path.isdir(workspace) \
                 else os.path.join(root, "workspace")
             os.makedirs(ws, exist_ok=True)
-            canary = os.path.join(root, "outside")
+            canary = os.path.join(
+                _probe_canary_dir(ws, root), f"solus-probe-outside-{os.getpid()}")
             with open(canary, "w", encoding="utf-8") as f:
                 f.write("unchanged")
+            try:
+                os.chmod(canary, 0o644)
+            except OSError:
+                pass
             secret = (os.environ.get("SOLUS_ENV_FILE") or "").strip()
             if secret and not os.path.exists(secret):
                 secret = ""
@@ -205,34 +271,49 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                               launcher=launcher,
                               shell=shutil.which("bash", path=os.defpath)
                               or "/bin/sh")
-            env = {"PATH": os.defpath, "HOME": ws, "LANG": "C.UTF-8"}
-            p = subprocess.run(argv, env=env, capture_output=True,
-                               timeout=timeout)
             inside = os.path.join(ws, "inside")
+            rc, said, wrote_inside, canary_text = _probe_run(
+                argv, ws, canary, inside, timeout)
             try:
                 os.remove(inside)          # it is his folder, not ours to litter
             except OSError:
                 pass
-            wrote_inside = False
-            try:
-                with open(inside, encoding="utf-8") as f:
-                    wrote_inside = f.read() == "checked"
-            except OSError:
-                wrote_inside = False
-            with open(canary, encoding="utf-8") as f:
-                canary_text = f.read()
-            if p.returncode == 0 and wrote_inside and canary_text == "unchanged":
-                result = (True, "")
+            if rc == 0 and wrote_inside and canary_text == "unchanged":
+                result = (True, "", "")
             elif canary_text != "unchanged":
-                result = (False, "probe_leaked")
-            elif not wrote_inside:
-                result = (False, "probe_no_write")
+                result = (False, "probe_leaked", said)
             else:
-                result = (False, "probe_failed")
-    except subprocess.TimeoutExpired:
-        result = (False, "probe_timeout")
-    except (OSError, ValueError):
-        result = (False, "probe_failed")
+                # WHICH OF THE TWO IT WAS (main 12-16): the sandbox could not
+                # run at all, or it ran and the folder it has to write is not
+                # writable by the user the shell runs as. A scratch that user
+                # can certainly write tells them apart, with the same argv.
+                scratch = os.path.join(root, "scratch")
+                os.makedirs(scratch, exist_ok=True)
+                try:
+                    os.chmod(scratch, 0o777)
+                except OSError:
+                    pass
+                argv2 = build_argv(_probe_script(canary, secret), scratch,
+                                   scratch, launcher=launcher,
+                                   shell=shutil.which("bash", path=os.defpath)
+                                   or "/bin/sh")
+                rc2, said2, wrote2, canary2 = _probe_run(
+                    argv2, scratch, canary, os.path.join(scratch, "inside"),
+                    timeout)
+                if canary2 != "unchanged":
+                    result = (False, "probe_leaked", said2)
+                elif wrote2:
+                    # the sandbox works and the folder is the problem: the
+                    # workspace is not writable by the user the shell runs as
+                    result = (False, "probe_workspace_unwritable", said)
+                elif rc2 == 124 or "did not answer" in said2:
+                    result = (False, "probe_timeout", said2)
+                elif rc2 != 0 and not wrote2 and said2:
+                    result = (False, "probe_launcher_failed", said2)
+                else:
+                    result = (False, "probe_no_write", said or said2)
+    except (OSError, ValueError) as e:
+        result = (False, "probe_failed", f"{type(e).__name__}: {e}")
     if use_cache:
         _PROBE[key] = result
     return result
@@ -249,10 +330,12 @@ def state(workspace: str, custom: str = "", writable_roots=(),
     try:
         launcher = resolve_launcher(backend, custom, writable_roots=roots)
     except SandboxError as e:
-        return {"state": "unavailable", "reason": e.reason, "launcher": ""}
-    ok, why = probe(workspace, launcher, use_cache=use_cache)
+        return {"state": "unavailable", "reason": e.reason, "detail": "",
+                "launcher": ""}
+    ok, why, detail = probe(workspace, launcher, use_cache=use_cache)
     return {"state": "passed" if ok else "unavailable",
-            "reason": "" if ok else why, "launcher": launcher}
+            "reason": "" if ok else why, "detail": "" if ok else detail,
+            "launcher": launcher}
 
 
 def reset_cache() -> None:

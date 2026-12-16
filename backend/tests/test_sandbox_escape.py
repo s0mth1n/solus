@@ -78,11 +78,13 @@ def test_a_launcher_that_confines_nothing_fails_the_probe():
         fake = _fake_launcher(d, PASSTHROUGH)
         ws = os.path.join(d, "ws")
         os.makedirs(ws)
-        ok, why = sandbox.probe(ws, fake, use_cache=False)
+        ok, why, detail = sandbox.probe(ws, fake, use_cache=False)
         # the canary outside was reachable, so whatever the exact reason,
         # this launcher is not a sandbox and nothing may believe it is
         assert ok is False
-        assert why in ("probe_leaked", "probe_no_write", "probe_failed")
+        assert why in ("probe_leaked", "probe_no_write", "probe_failed",
+                       "probe_launcher_failed", "probe_workspace_unwritable"), \
+            (why, detail)
 
 
 def test_the_real_sandbox_passes_the_probe():

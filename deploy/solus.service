@@ -25,6 +25,14 @@ TimeoutStopSec=30
 # host) absorbs the spikes
 MemoryMax=350M
 TasksMax=256
+# THE DROP DOES NOT NEED ROOT (main 12-16). A shell command runs as the
+# separate shell user, which cannot read the config, the env file or the
+# store. The service stays the unprivileged user that holds the keys, and
+# gets exactly the two capabilities that changing to that user needs: without
+# them the drop is impossible and every command keeps the key-holding
+# identity, whatever the sandbox does.
+AmbientCapabilities=CAP_SETUID CAP_SETGID
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
 # hardening that does not get in the way of the bwrap shell
 NoNewPrivileges=false
 ProtectSystem=full
