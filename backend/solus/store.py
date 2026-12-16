@@ -188,7 +188,9 @@ CREATE TABLE IF NOT EXISTS person_facts (
   kind TEXT NOT NULL DEFAULT 'about',
   text TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT '',
-  ts REAL NOT NULL
+  ts REAL NOT NULL,
+  due REAL NOT NULL DEFAULT 0,   -- a follow-up's date; 0 = not a follow-up
+  done REAL NOT NULL DEFAULT 0   -- when it was closed; 0 = still open
 );
 
 CREATE TABLE IF NOT EXISTS held_messages (
@@ -5353,6 +5355,62 @@ class Store:
             "SELECT id, text, due FROM reminders WHERE fired=0 "
             "ORDER BY due LIMIT ?", (limit,),
         ).fetchall()
+
+    # ---- people: when he last spoke to them, and what has come due ----
+
+    def _people_chain(self, person_id: int) -> list:
+        """This record, everything merged into it, and everything it was
+        merged into: a merge runs either way, so both are the same person."""
+        out, frontier, seen = [], [int(person_id)], set()
+        for _ in range(8):
+            step = [p for p in frontier if p not in seen]
+            if not step:
+                break
+            marks = ",".join("?" for _ in step)
+            rows = self.db.execute(
+                f"SELECT id, last_spoke, merged_into FROM people"
+                f" WHERE id IN ({marks}) OR merged_into IN ({marks})",
+                tuple(step) + tuple(step)).fetchall()
+            nxt = []
+            for r in rows:
+                pid = int(r["id"])
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                out.append(dict(r))
+                nxt.append(pid)
+                if r["merged_into"]:
+                    nxt.append(int(r["merged_into"]))
+            frontier = nxt
+        return out
+
+    def last_contact(self, person_id: int) -> float:
+        """When he last had contact with this person: the newest clock on the
+        record or on anything merged into it. 0.0 when nothing is recorded.
+
+        A merge folds two names into one person; the folded record keeps its
+        own clock, so the answer is the newest of them, not the keeper's."""
+        best = 0.0
+        for r in self._people_chain(person_id):
+            best = max(best, float(r.get("last_spoke") or 0))
+        return best
+
+    def person_due(self, now: float, limit: int = 50) -> list:
+        """Person follow-ups whose day has come, oldest first, each with the
+        last time he was in contact with them. A closed one is not due."""
+        rows = self.db.execute(
+            "SELECT id, person_id, text, source, due FROM person_facts"
+            " WHERE due > 0 AND done = 0 AND due <= ?"
+            " ORDER BY due LIMIT ?", (float(now), int(limit))).fetchall()
+        out = []
+        for r in rows:
+            pid = int(r["person_id"])
+            out.append({"id": int(r["id"]), "person_id": pid,
+                        "text": str(r["text"] or ""),
+                        "source": str(r["source"] or ""),
+                        "due": float(r["due"] or 0),
+                        "last_contact": self.last_contact(pid)})
+        return out
 
     def reminders_due(self, now: float) -> list:
         """Unfired reminders whose time has come. After a failed send the

@@ -155,13 +155,16 @@ FRONT_TOOLS = [
         "he named them; an ambiguous name asks instead of guessing.",
         {"op": {"type": "string",
                 "description": "ask | remember | correct | threads | merge | "
-                               "split"},
+                               "split | followup | done | due"},
          "name": {"type": "string"},
          "text": {"type": "string"},
          "kind": {"type": "string",
                   "description": "about | owes_me | i_owe | discussed"},
+         "due": {"type": "string",
+                 "description": "for followup: the date words he used "
+                                "(friday, in 3 days, 22 dec)"},
          "want": {"type": "string",
-                  "description": "for ask: 'owe', 'last', or empty"},
+                  "description": "for ask: 'owe', 'last', 'due', or empty"},
          "from": {"type": "string",
                   "description": "for ask: 'you' (what he told me) or "
                                  "'group' (what was said in a group)"},
@@ -6621,13 +6624,21 @@ async def _person(args, ctx, app):
     store = app.store
     op = str(args.get("op") or "ask").strip().lower()
     name = " ".join(str(args.get("name") or "").split())
+    if op == "due":
+        return _ppl.render_due(_ppl.due(store))
     if op == "threads":
         rows = _ppl.open_threads(store)
-        if not rows:
+        due_rows = _ppl.due(store)
+        if not rows and not due_rows:
             return "No open threads: nothing he promised anyone is waiting."
-        return "Open threads: " + "; ".join(
-            f"{r['person']} - {r['text']} (from {r['source']})"
-            for r in rows)
+        out = []
+        if due_rows:
+            out.append(_ppl.render_due(due_rows))
+        if rows:
+            out.append("Open threads: " + "; ".join(
+                f"{r['person']} - {r['text']} (from {r['source']})"
+                for r in rows))
+        return " ".join(out)
     if not name:
         return f"error: {op} needs the person's name"
     if op in ("merge", "split"):
@@ -6665,6 +6676,61 @@ async def _person(args, ctx, app):
             return f"Corrected: {name} - {text} (from your correction)."
         _ppl.add_fact(store, pid, kind, text, source="his message")
         return f"Noted: {name} - {text}."
+    if op in ("followup", "follow_up", "done"):
+        said = (_ag._TURN_TEXT.get() or "")
+        if name.lower() not in said.lower():
+            return ("error: he did not name that person in this message, so "
+                    f"nothing was set. {name} is unchanged.")
+        if op == "done":
+            got = _ppl.close_follow_up(
+                store, name, " ".join(str(args.get("text") or "").split()))
+            if got.get("error"):
+                return "error: " + got["error"]
+            return (f"Closed: the follow-up with {got['person']} - "
+                    f"{got['text']}. It is off the list.")
+        words = " ".join(str(args.get("text") or "").split())
+        if not words:
+            return ("error: a follow-up needs what to come back to them "
+                    "about")
+        from . import dates as _dates
+        import datetime as _dt
+        try:
+            today = app._local_now().date()
+        except Exception:
+            today = _dt.date(*time.localtime()[:3])
+        due_arg = " ".join(str(args.get("due") or "").split())
+        when_words = due_arg or said
+        named = sorted({d for _, d in _dates.resolve(when_words, today)
+                        if d >= today})
+        if len(named) == 1:
+            # 9am his local time: the brief that morning is the first place
+            # it can be said, and it is the day he named, never a day early
+            # or late
+            due_ts = _dt.datetime.combine(
+                named[0], _dt.time(9, 0)).timestamp()
+            got = _ppl.follow_up(store, name, words, due_ts)
+            if got.get("error"):
+                return "error: " + got["error"]
+            return "Follow-up set: " + _ppl.due_line(
+                {"person": got["person"], "text": got["text"],
+                 "due": got["due"], "last_contact": got.get("last_contact")})
+        # No day, or more than one: his words are kept and no day is guessed.
+        phrase = due_arg if due_arg and due_arg.lower() in said.lower() \
+            else said[:160]
+        got = _ppl.follow_up(store, name, words, 0, note=phrase)
+        if got.get("error"):
+            return "error: " + got["error"]
+        if named:
+            seen = ", ".join(time.strftime("%a %d %b", time.localtime(
+                _dt.datetime.combine(d, _dt.time(9, 0)).timestamp()))
+                for d in named[:3])
+            return (f"Follow-up noted, no day set: {got['person']} - "
+                    f"{got['text']}. I read more than one day in that - "
+                    f"{seen} - and I will not pick one. Say which and I will "
+                    "date it.")
+        return (f"Follow-up noted, no day set: {got['person']} - "
+                f"{got['text']}. I could not read a day in that, so nothing "
+                "is scheduled. Say the day and I will date it.")
     # TWO SCOPES, AND THEY STAY APART: what he told me about a person, and
     # what was said about them in a named group of his. This tool is refused
     # inside a group entirely, so neither answer can be published to a room.

@@ -20,13 +20,13 @@ from __future__ import annotations
 import re
 import time
 
-KINDS = ("about", "owes_me", "i_owe", "discussed", "sent")
+KINDS = ("about", "owes_me", "i_owe", "discussed", "sent", "follow_up")
 # the sources that mean HE said it himself, in his own chat: the only facts
 # that count as "what I know about X from you"
 HIS_SOURCES = ("his message", "correction")
 KIND_WORDS = {"about": "who they are to you", "owes_me": "owes you",
               "i_owe": "you owe", "discussed": "discussed",
-              "sent": "you sent them"}
+              "sent": "you sent them", "follow_up": "come back to them about"}
 
 # "I'll send Suresh the invoice", "I will pay Rahul 500", "I promised Suresh"
 _PROMISE = re.compile(
@@ -172,16 +172,20 @@ def split(store, name: str) -> dict:
 
 
 def add_fact(store, person_id: int, kind: str, text: str,
-             source: str = "his message", ts: float | None = None) -> int:
-    """One fact about a person, with where it came from."""
+             source: str = "his message", ts: float | None = None,
+             due: float = 0) -> int:
+    """One fact about a person, with where it came from.
+
+    due is only set on a follow-up: the day he wants to come back to them
+    about it. Everything else carries 0 and is never due."""
     kind = kind if kind in KINDS else "about"
     text = " ".join(str(text or "").split())[:400]
     if not text:
         return 0
     cur = store.db.execute(
-        "INSERT INTO person_facts(person_id, kind, text, source, ts)"
-        " VALUES (?,?,?,?,?)", (person_id, kind, text, source,
-                                ts or time.time()))
+        "INSERT INTO person_facts(person_id, kind, text, source, ts, due)"
+        " VALUES (?,?,?,?,?,?)", (person_id, kind, text, source,
+                                  ts or time.time(), float(due or 0)))
     store.db.execute(
         "UPDATE people SET updated = ? WHERE id = ?", (time.time(), person_id))
     store.db.commit()
@@ -201,7 +205,7 @@ def facts(store, person_id: int, only_his: bool = False) -> list:
     ids = _ids(store, person_id)
     marks = ",".join("?" for _ in ids)
     rows = [dict(r) for r in store.db.execute(
-        f"SELECT kind, text, source, ts FROM person_facts"
+        f"SELECT kind, text, source, ts, due, done FROM person_facts"
         f" WHERE person_id IN ({marks}) ORDER BY ts DESC", tuple(ids)).fetchall()]
     seen_corrected = set()
     out = []
@@ -233,8 +237,11 @@ def summary(store, person: dict, only_his: bool = False) -> str:
     if person.get("relation"):
         lines.append(f"Who they are: {person['relation']}.")
     for r in rows:
+        dated = ""
+        if r["kind"] == "follow_up" and r.get("due"):
+            dated = f", due {_day(r['due'])}"
         lines.append(f"{KIND_WORDS.get(r['kind'], r['kind'])}: {r['text']}"
-                     f" (from {r['source']}, {_when(r['ts'])}).")
+                     f" (from {r['source']}, {_when(r['ts'])}{dated}).")
     if len(lines) == 1:
         lines.append("Nothing else recorded about them yet.")
     return " ".join(lines)
@@ -301,6 +308,13 @@ def answer(store, name: str, want: str = "", only_his: bool = False) -> str:
     person = exact[0]
     rows = facts(store, int(person["id"]), only_his=only_his)
     low = (want or "").lower()
+    if "due" in low or "come back" in low:
+        mine = set(_ids(store, int(person["id"])))
+        rows_due = [r for r in due(store) if int(r["person_id"]) in mine]
+        if not rows_due:
+            return (f"Nothing due to come back to {person['name']} about. "
+                    f"Last spoke {_ago(person.get('last_spoke'))}.")
+        return render_due(rows_due)
     if "owe" in low:
         mine = [r for r in rows if r["kind"] == "i_owe"]
         theirs = [r for r in rows if r["kind"] == "owes_me"]
@@ -326,6 +340,114 @@ def answer(store, name: str, want: str = "", only_his: bool = False) -> str:
     if not rows and only_his:
         return f"You have not told me anything about {person['name']}."
     return summary(store, person, only_his=only_his)
+
+
+def _ago(ts, now: float | None = None) -> str:
+    """How long since: 'today', 'yesterday', '4 days ago', or 'never'."""
+    if not ts:
+        return "never"
+    days = int(max(0.0, (now or time.time()) - float(ts)) // 86400)
+    if days <= 0:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    return f"{days} days ago"
+
+
+def _day(ts) -> str:
+    if not ts:
+        return "no date"
+    return time.strftime("%a %d %b", time.localtime(float(ts)))
+
+
+def follow_up(store, name: str, text: str, due_ts: float,
+              source: str = "his message", note: str = "") -> dict:
+    """A date to come back to this person about something.
+
+    The date is his: it is resolved from the words he used before this is
+    called, so a model never picks the day. When no day can be read, or more
+    than one can, the row keeps his own words in note and carries no date:
+    nothing here guesses a day he did not name.
+    """
+    pid = ensure(store, name)
+    if not pid:
+        return {"error": "a follow-up needs the person's name"}
+    if not due_ts and not note:
+        return {"error": "a follow-up needs a date"}
+    words = " ".join(str(text or "").split())[:400]
+    if not words:
+        return {"error": "a follow-up needs what to come back to them about"}
+    note = " ".join(str(note or "").split())[:160]
+    if note:
+        words = f"{words} [day as he said it: {note}]"
+    row = store.db.execute(
+        "SELECT id, name, relation, last_spoke, merged_into, tg_chat_id"
+        " FROM people WHERE id = ?", (int(pid),)).fetchone()
+    keeper = _keeper(store, dict(row)) if row else {"id": pid, "name": name}
+    fid = add_fact(store, int(keeper["id"]), "follow_up", words,
+                   source=source, due=float(due_ts))
+    if not fid:
+        return {"error": "nothing was recorded"}
+    return {"id": fid, "person": keeper["name"], "due": float(due_ts),
+            "text": words,
+            "last_contact": store.last_contact(int(keeper["id"]))}
+
+
+def due(store, now: float | None = None) -> list:
+    """The follow-ups whose day has come, each named and dated."""
+    out = []
+    for r in store.person_due(now or time.time()):
+        row = store.db.execute(
+            "SELECT id, name, relation, last_spoke, merged_into, tg_chat_id"
+            " FROM people WHERE id = ?", (int(r["person_id"]),)).fetchone()
+        if not row:
+            continue
+        keeper = _keeper(store, dict(row))
+        out.append({"id": r["id"], "person": keeper["name"],
+                    "person_id": int(keeper["id"]), "text": r["text"],
+                    "due": r["due"], "last_contact": r["last_contact"]})
+    return out
+
+
+def close_follow_up(store, name: str, text: str = "") -> dict:
+    """Done with it: the open follow-up stops being due. The fact stays, so
+    the record still says what he came back to them about and when."""
+    found, _ = find(store, name)
+    if not found:
+        return {"error": f"I have no record of anyone called {name}."}
+    person = found[0]
+    ids = _ids(store, int(person["id"]))
+    marks = ",".join("?" for _ in ids)
+    rows = [dict(r) for r in store.db.execute(
+        f"SELECT id, text FROM person_facts WHERE person_id IN ({marks})"
+        f" AND due > 0 AND done = 0 ORDER BY due", tuple(ids)).fetchall()]
+    if not rows:
+        return {"error": f"Nothing was waiting on {person['name']}."}
+    pick = rows[0]
+    if text:
+        low = text.lower()
+        hit = [r for r in rows if low in str(r["text"]).lower()]
+        if hit:
+            pick = hit[0]
+    store.db.execute("UPDATE person_facts SET done = ? WHERE id = ?",
+                     (time.time(), int(pick["id"])))
+    store.db.commit()
+    return {"person": person["name"], "text": str(pick["text"]),
+            "id": int(pick["id"])}
+
+
+def due_line(row: dict, now: float | None = None) -> str:
+    """One line: who, what, the day, and how long since he spoke to them."""
+    return (f"{str(row.get('person') or 'someone')[:40]}: "
+            f"{str(row.get('text') or '')[:70]} - due "
+            f"{_day(row.get('due'))}, last spoke "
+            f"{_ago(row.get('last_contact'), now)}")
+
+
+def render_due(rows: list, now: float | None = None) -> str:
+    if not rows:
+        return "Nothing is due to come back to anyone about."
+    return "Come back to: " + "; ".join(due_line(r, now) for r in rows) + "."
 
 
 def open_threads(store) -> list:

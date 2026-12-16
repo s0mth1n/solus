@@ -60,8 +60,8 @@ def in_quiet_window(cfg, hour: int) -> bool:
 def sections(app, now: float | None = None) -> dict:
     """Every line the brief can carry, grouped, each one a real row."""
     store = getattr(app, "store", None)
-    out = {"carrying": [], "today": [], "people": [], "held": [],
-           "failed": [], "waiting": []}
+    out = {"carrying": [], "today": [], "due": [], "people": [],
+           "held": [], "failed": [], "waiting": []}
     if store is None:
         return out
     try:
@@ -100,6 +100,8 @@ def sections(app, now: float | None = None) -> dict:
         pass
     try:
         from . import people as _ppl
+        for d in _ppl.due(store)[:4]:
+            out["due"].append(_ppl.due_line(d))
         for t in _ppl.open_threads(store)[:6]:
             out["people"].append(
                 f"{str(t.get('person') or 'someone')[:40]}: "
@@ -149,7 +151,8 @@ def sections(app, now: float | None = None) -> dict:
 
 
 HEADS = (("carrying", "Carrying"), ("today", "Today"),
-         ("people", "Owed to people"), ("held", "Held overnight"),
+         ("due", "Come back to"), ("people", "Owed to people"),
+         ("held", "Held overnight"),
          ("waiting", "Waiting on you"), ("failed", "Needs a decision"))
 
 
