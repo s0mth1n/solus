@@ -97,3 +97,50 @@ def test_cancel_the_morning_one_across_both_tables(tmp_path):
         assert not any("Nothing running" in t for t in said), said
     finally:
         srv.stop()
+
+
+def test_list_my_reminders_and_what_am_i_tracking_read_both(tmp_path):
+    """"what have I got set" was the only phrasing held; the other two he
+    would say got "ok" on main (gate 12-17)."""
+    for phrase in ("list my reminders", "what am I tracking"):
+        # its own data dir: two apps on one tmp_path share a store and a
+        # mock server port
+        app, srv = _app(tmp_path / phrase.replace(" ", "_"))
+        try:
+            _both(app)
+            line = " ".join(_say(app, phrase))
+            assert "call the bank" in line, (phrase, line)
+            assert "daily standup" in line, (phrase, line)
+        finally:
+            srv.stop()
+
+
+def test_a_paused_job_is_still_something_he_set(tmp_path):
+    """"what have I got set" was silent about a job he had paused while the
+    list tool showed it (gate 12-17)."""
+    app, srv = _app(tmp_path)
+    try:
+        sid = app.store.schedule_add(None, _due(app, 17), "daily standup",
+                                     creator="owner")
+        app.store.schedule_set_active(sid, False, tz=app.cfg.timezone)
+        line = " ".join(_say(app, "what have I got set"))
+        assert "daily standup" in line, line
+        assert "paused" in line, line
+    finally:
+        srv.stop()
+
+
+def test_two_in_the_same_bucket_ask_rather_than_pick_one(tmp_path):
+    """The more-than-one guard, pinned: with two morning items it must ask
+    and cancel neither (gate 12-17: elif False left the suite green)."""
+    app, srv = _app(tmp_path)
+    try:
+        app.store.reminder_add(_due(app, 9), "call the bank", msg_id=1)
+        app.store.reminder_add(_due(app, 10), "take the pills", msg_id=1)
+        said = _say(app, "cancel the morning one")
+        left = [r["text"] for r in app.store.db.execute(
+            "SELECT text FROM reminders WHERE fired=0").fetchall()]
+        assert sorted(left) == ["call the bank", "take the pills"], said
+        assert any("Which one" in t for t in said), said
+    finally:
+        srv.stop()

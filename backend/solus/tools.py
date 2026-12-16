@@ -10015,10 +10015,22 @@ def _list_schedules(args, ctx, app):
     of them is a list he cannot act on - the same split that made "cancel
     the morning one" miss every reminder."""
     rows = ctx.store.schedules_all()
+    # THE SAME READER THE ANSWER USES (gate 12-17): this asked the store
+    # itself, so the tool and "what have I got set" could disagree about how
+    # many items there are and which of them are paused. One reader, or the
+    # two answers drift.
     try:
-        rem = ctx.store.reminders_upcoming(20)
+        things = app._set_things() if app is not None else []
     except Exception:                  # noqa: BLE001 - jobs still answer
-        rem = []
+        things = []
+    if things:
+        rem = [{"text": t["text"], "due": t["due"], "repeat": t["repeat"]}
+               for t in things if t["kind"] == "reminder"]
+    else:
+        try:
+            rem = ctx.store.reminders_upcoming(20)
+        except Exception:              # noqa: BLE001 - jobs still answer
+            rem = []
     if not rows and not rem:
         return "no scheduled jobs"
     tz = getattr(ctx.cfg, "timezone", None)

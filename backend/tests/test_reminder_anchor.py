@@ -46,3 +46,12 @@ def test_after_work_is_the_same_question(tmp_path):
     # is a form, not a question (gate 12-17)
     assert any("finish work" in t for t in said), said
     assert not any("What time is your work" in t for t in said), said
+
+
+def test_a_thing_outside_the_known_list_is_still_an_anchor(tmp_path):
+    """"after my haircut" is the same harm as "around dinner": a moment he
+    named, not an hour from now (gate 12-17)."""
+    said, rows = _drive(tmp_path, "remind me to text Ravi after my haircut")
+    assert rows == [], said
+    assert any("haircut" in t.lower() for t in said), said
+    assert any("?" in t for t in said), said
