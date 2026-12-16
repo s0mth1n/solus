@@ -30,11 +30,17 @@ PREFIX="${SOLUS_PREFIX:-/opt/solus}"
 ETC="${SOLUS_ETC:-/etc/solus}"
 DATA="${SOLUS_DATA:-/var/lib/solus}"
 USER_NAME="${SOLUS_USER:-solus}"
-BRANCH="${SOLUS_BRANCH:-main}"
+# the branch deployed defaults to the one this script is running from, so
+# running it out of a checkout installs that checkout's branch, not main
+BRANCH="${SOLUS_BRANCH:-}"
 REPO="${SOLUS_REPO:-https://github.com/s0mth1n/solus.git}"
 DRY="${SOLUS_DRY_RUN:-0}"
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "$BRANCH" ]; then
+  BRANCH=$(git -C "$SRC_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  BRANCH="${BRANCH:-main}"
+fi
 
 say()  { printf '\n== %s\n' "$*"; }
 step() { printf '[%s] %s\n' "$1" "$2"; }
@@ -46,7 +52,9 @@ run()  {
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- 0. checks
-[ "$(id -u)" = "0" ] || die "run as root: sudo SOLUS_GIT_TOKEN=... bash $0"
+# a dry run changes nothing, so it needs no root
+[ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] \
+  || die "run as root: sudo SOLUS_GIT_TOKEN=... bash $0"
 
 say "Solus install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
@@ -109,19 +117,12 @@ if [ "$DRY" != "1" ]; then
   trap cleanup EXIT
 
   if [ -d "$PREFIX/.git" ]; then
-    printf '  updating the existing checkout\n'
+    printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
     git -C "$PREFIX" fetch --quiet origin "$BRANCH"
-    git -C "$PREFIX" checkout --quiet -f "$BRANCH" 2>/dev/null \
-      || git -C "$PREFIX" checkout --quiet -f -B "$BRANCH" "origin/$BRANCH"
+    git -C "$PREFIX" checkout --quiet -f -B "$BRANCH" "origin/$BRANCH"
     git -C "$PREFIX" reset --hard --quiet "origin/$BRANCH"
-  elif [ -f "$SRC_DIR/backend/solus/__main__.py" ] && [ "$SRC_DIR" != "$PREFIX" ] \
-       && [ -z "${SOLUS_GIT_TOKEN:-}" ]; then
-    printf '  installing from the checkout this script is in (%s)\n' "$SRC_DIR"
-    mkdir -p "$PREFIX"
-    tar -C "$SRC_DIR" --exclude=.git --exclude=venv --exclude=__pycache__ \
-        -cf - . | tar -C "$PREFIX" -xf -
   else
-    printf '  cloning %s\n' "$REPO"
+    printf '  cloning %s (%s)\n' "$REPO" "$BRANCH"
     rm -rf "$PREFIX"
     git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
   fi
