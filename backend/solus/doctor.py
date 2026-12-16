@@ -186,6 +186,10 @@ _REASON_WORDS = {
     "path_unavailable": "the configured sandbox path is not there",
     "not_executable": "the configured sandbox path is not executable",
     "probe_leaked": "the sandbox let a test write outside itself",
+    "probe_could_not_run": "the sandbox probe could not run on this box at "
+                           "all, so nothing is known about the shell here: the "
+                           "sandbox may be fine and its own test is what did "
+                           "not run",
     "probe_no_proc_failed": "the sandbox cannot mount /proc here, with or "
                             "without the private PID namespace",
     "probe_workspace_unwritable": "the sandbox runs, but the folder a command "
@@ -207,6 +211,10 @@ _FIX = {
     "agent_writable": "Point SOLUS_SANDBOX_LAUNCHER at a root-owned bwrap "
                       "outside the folders the agent can write.",
     "path_unavailable": "Point SOLUS_SANDBOX_LAUNCHER at a bwrap that exists.",
+    "probe_could_not_run": "Run `solus doctor` as root, or as the shell user, "
+                           "so the sandbox can be measured; until then every "
+                           "shell command is refused rather than run "
+                           "unconfined.",
     "path_not_absolute": "SOLUS_SANDBOX_LAUNCHER must be an absolute path.",
     "not_executable": "Point SOLUS_SANDBOX_LAUNCHER at an executable bwrap.",
     "probe_leaked": "The sandbox does not confine: do not run the shell on "
