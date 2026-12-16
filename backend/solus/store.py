@@ -202,7 +202,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   result_kind TEXT NOT NULL DEFAULT 'result',
   created REAL NOT NULL,
   finished REAL,
-  delivered INTEGER NOT NULL DEFAULT 0  -- result reached the owner
+  delivered INTEGER NOT NULL DEFAULT 0, -- result reached the owner
+  ack_sent INTEGER NOT NULL DEFAULT 0   -- the owner was told the task started
 );
 
 CREATE TABLE IF NOT EXISTS task_events (
@@ -1019,6 +1020,11 @@ class Store:
                             self.db.execute(
                                 "UPDATE tasks SET delivered=1"
                                 " WHERE status='done'")
+                        elif table == "tasks" and col == "ack_sent":
+                            # pre-upgrade tasks were never acked through this
+                            # path: announcing them at boot would be a burst
+                            # of lines for work he asked for hours ago
+                            self.db.execute("UPDATE tasks SET ack_sent=1")
                     except sqlite3.OperationalError:
                         # very old row sets: NOT NULL columns need a default
                         self.db.execute(
@@ -4782,6 +4788,29 @@ class Store:
                  for name, path in by_name.items()],
             )
         self.db.commit()
+
+    def task_mark_acked(self, task_id: int) -> None:
+        """The owner has been told this task started.
+
+        Written only after the line was sent, so the record means what it
+        says: a restart between the ack and the result neither repeats the
+        ack nor loses it (main 12-16)."""
+        self.db.execute("UPDATE tasks SET ack_sent=1 WHERE id=?", (task_id,))
+        self.db.commit()
+
+    def task_acked(self, task_id: int) -> bool:
+        r = self.db.execute("SELECT ack_sent FROM tasks WHERE id=?",
+                            (task_id,)).fetchone()
+        return bool(r and r["ack_sent"])
+
+    def tasks_unacked(self, now: float, window: float = 86400) -> list:
+        """Owner tasks he has never been told about: the row exists and no
+        word has gone out. A crash between the row and the line, or a
+        restart in that gap, used to leave the ask in silence."""
+        return self.db.execute(
+            "SELECT id, title, brief, origin_msg, status, created FROM tasks"
+            " WHERE ack_sent = 0 AND origin_msg IS NOT NULL"
+            " AND created > ? ORDER BY id", (now - window,)).fetchall()
 
     def tasks_undelivered(self, now: float) -> list:
         """Finished, never delivered, recent: a crash between done and

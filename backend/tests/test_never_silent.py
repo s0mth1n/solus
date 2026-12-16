@@ -1,0 +1,254 @@
+"""A delegated ask always answers.
+
+The loop he actually experiences: he asks for work, one short line tells him
+it started, and a result or a plain failure line ends it. Silence is never an
+outcome, and the line he gets at the start is our words for the work, never
+his own sentence handed back to him (main 12-16).
+
+Every test here drives the real front door (`app.handle`) with a scripted
+model and a fake Telegram, the way the app's other behaviour tests do, and
+pins the exact text he receives.
+"""
+
+import asyncio
+
+import pytest
+
+from test_core import make_app, run
+
+ASK = "research the best llm apis and compare them"
+ACK = "Researching that now. I'll send you the result when it's done."
+
+
+def _texts(app):
+    return [b for k, b in app.tg.sent if k == "text"]
+
+
+def _edits(app):
+    return [b for k, b in app.tg.sent if k == "edit"]
+
+
+def _quiet_front(n=8):
+    """The front lane answers only where a test does not care what it says."""
+    return [{"content": "?"} for _ in range(n)]
+
+
+async def _await_finished(app, limit=600):
+    for _ in range(limit):
+        rows = app.store.tasks()
+        if rows and rows[0]["status"] != "running":
+            return rows[0]
+        await asyncio.sleep(0.05)
+    raise AssertionError("the task never finished")
+
+
+def _drive(app, message, message_id=1, delivery=True):
+    """Send one message through the front door and wait for the work to end."""
+
+    async def go():
+        loop = asyncio.create_task(app._delivery_loop()) if delivery else None
+        try:
+            await app.handle({"text": message, "message_id": message_id})
+            await _await_finished(app)
+            await asyncio.sleep(0.4)
+        finally:
+            if loop is not None:
+                loop.cancel()
+
+    run(asyncio.wait_for(go(), timeout=90))
+
+
+# ---------- 1. a delegated ask that completes ----------
+
+def test_a_delegated_ask_that_completes_acks_then_answers(tmp_path):
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Anthropic leads on long context; OpenAI "
+                                     "on tooling.\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        # the ack is our words for the work: not his sentence handed back,
+        # and never a bare "on it"
+        assert texts[0] == ACK
+        assert ASK not in texts[0]
+        # the result is the worker's answer, as it stands
+        assert texts[-1] == "Anthropic leads on long context; OpenAI on " \
+                            "tooling."
+        # the line he already has is closed out, not left saying "researching"
+        assert _edits(app)[-1] == "Researching that now - done."
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+def test_the_result_arrives_even_with_no_delivery_loop(tmp_path):
+    """The shape the acceptance run caught: the worker runs, the result is
+    stored, and nothing drains the queue. A stored result is not a state he
+    can be left in."""
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Anthropic, OpenAI and Google lead."
+                                     "\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        _drive(app, ASK, delivery=False)
+        texts = _texts(app)
+        assert texts[0] == ACK
+        assert texts[-1] == "Anthropic, OpenAI and Google lead."
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+# ---------- 2. a delegated ask that fails ----------
+
+def test_a_delegated_ask_that_fails_says_what_went_wrong(tmp_path):
+    """He asked for a pdf; the run answered in text and never built one. He
+    gets the plain reason and what to do about it."""
+    ask = "compare obsidian and notion, pdf please"
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Obsidian wins for local files.\n"
+                                     "STATUS: DONE"},
+                         {"content": "Obsidian wins for local files.\n"
+                                     "STATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        _drive(app, ask)
+        texts = _texts(app)
+        assert texts[0] == (
+            "Comparing that now. I'll send you the result when it's done.")
+        assert texts[-1] == ("That one failed: no pdf was produced. Say the "
+                             "word and I'll try it again.")
+        assert _edits(app)[-1] == "Comparing that now - stopped."
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+# ---------- 3. a worker that dies, and one that answers with nothing ------
+
+def test_a_worker_that_dies_still_tells_him(tmp_path):
+    script = {"front": _quiet_front(), "worker": []}
+    app, srv = make_app(tmp_path, script)
+
+    async def boom(*a, **k):
+        raise RuntimeError("kaboom")
+    app._worker_run = boom
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts[0] == ACK
+        assert texts[-1] == (
+            '"Best llm apis and compare them" stopped before it could '
+            'answer: it stopped on an error (RuntimeError). Say retry and '
+            "I'll run it again.")
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+def test_a_worker_that_answers_with_nothing_still_tells_him(tmp_path):
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "STATUS: DONE"} for _ in range(6)]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts[0] == ACK
+        assert texts[-1] == ("Couldn't finish: the work came back with no "
+                             "answer and no file. Say the word and I'll try "
+                             "another way.")
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+# ---------- 4. a restart between the ack and the result ----------
+
+def test_ack_and_result_survive_a_restart(tmp_path):
+    from solus.agent import Solus
+    from solus.llm import LLM
+    from solus.store import Store
+
+    script = {"front": _quiet_front(), "worker": []}
+    app, srv = make_app(tmp_path, script)
+    try:
+        # the first process: he is acked, the worker finishes, the process
+        # dies before the result is delivered
+        async def first():
+            tid = app.store.task_create("Best llm apis", ASK, origin_msg=1)
+            assert await app._ack_task(tid, 1, ASK)
+            app.store.task_finish(tid, "done",
+                                  "Anthropic leads on long context.", [])
+            return tid
+        tid = run(first())
+        assert _texts(app) == [ACK]
+
+        # the next process on the same data directory
+        app2 = Solus(app.cfg, Store(app.cfg.data_dir), LLM(app.cfg), app.tg)
+
+        async def second():
+            await app2._boot_recovery()
+            await asyncio.sleep(0.3)
+        run(second())
+
+        texts = _texts(app)
+        # the ack is not repeated, and the stored result reaches him
+        assert texts.count(ACK) == 1
+        assert texts[-1] == "Anthropic leads on long context."
+        assert app.store.task_get(tid)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+# ---------- 5. a burst whose second fragment is delegated ----------
+
+def test_a_delegated_middle_of_a_thought_still_acks_and_answers(tmp_path):
+    """Two model calls, one reply, was the shape: the opener was answered
+    alone and the fragment it introduced was delegated into silence."""
+    script = {"front": [{"content": "Comparing what?"}],
+              "worker": [{"content": "A three-line comparison.\n"
+                                     "STATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "i want a comparison of llms",
+                              "message_id": 1})
+            await asyncio.sleep(0.2)
+            await app.handle({"text": "compare the top three llms",
+                              "message_id": 2})
+            await _await_finished(app)
+            await asyncio.sleep(0.4)
+        finally:
+            delivery.cancel()
+
+    try:
+        run(asyncio.wait_for(go(), timeout=90))
+        texts = _texts(app)
+        assert "Comparing what?" in texts
+        # the delegated fragment is acked in our words and answered
+        assert texts[1] == (
+            "Comparing that now. I'll send you the result when it's done.")
+        assert texts[-1] == "A three-line comparison."
+    finally:
+        srv.stop()
+
+
+# ---------- 6. the ack itself ----------
+
+def test_the_ack_names_the_work_and_never_echoes_his_sentence():
+    from solus.agent import _ack_line
+
+    assert _ack_line(ASK) == ACK
+    assert _ack_line("compare obsidian and notion, pdf please") == (
+        "Comparing that now. I'll send you the result when it's done.")
+    assert _ack_line("find me a cheap flight to delhi") == (
+        "Finding that now. I'll send you the result when it's done.")
+    for ask in (ASK, "compare obsidian and notion, pdf please",
+                "find me a cheap flight to delhi"):
+        line = _ack_line(ask)
+        # nothing in it is his sentence, and it is never a bare "on it"
+        assert ask.lower() not in line.lower()
+        assert line.strip().lower() != "on it"

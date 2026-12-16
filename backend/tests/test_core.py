@@ -257,9 +257,14 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     # ack is the reaction, not a filler line: no text until the result
     assert not any(k == "text" and "On it" in b for k, b in app.tg.sent)
     assert app.tg.reacts  # 👀 on arrival
-    # Q: the milestone progress message comes first, now at task start
-    # ("researching"), then the fresh delivery: result line, then the doc
-    assert kinds[0] == "text" and "researching" in app.tg.sent[0][1]
+    # the first text is the ack, in our words for the work: the work is
+    # named, and his own sentence is not handed back to him (main 12-16:
+    # this used to read "compare obsidian and notion, pdf please, writing
+    # the PDF"). It is the task's one progress message, closed out below.
+    assert kinds[0] == "text"
+    assert app.tg.sent[0][1] == (
+        "Comparing that now. I'll send you the result when it's done.")
+    assert "obsidian and notion" not in app.tg.sent[0][1].lower()
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert any("Obsidian" in b for b in texts[1:])
     docs = [b for k, b in app.tg.sent if k == "doc"]
@@ -1379,7 +1384,11 @@ def test_generic_ack_suppressed_after_delegate(tmp_path):
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
     run(app.handle({"text": "do the thing", "message_id": 1}))
-    assert not any(k == "text" for k, _ in app.tg.sent)
+    # the model's filler is dropped; the one line he gets is the app's own
+    # ack, which says what is being done instead of "On it" (main 12-16)
+    texts = [b for k, b in app.tg.sent if k == "text"]
+    assert texts == ["Working on that now. I'll send you the result when "
+                     "it's done."], app.tg.sent
     srv.stop()
 
 
