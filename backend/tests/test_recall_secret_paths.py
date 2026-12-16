@@ -115,3 +115,24 @@ def test_a_prose_value_he_typed_still_reaches_the_model(tmp_path):
     lines = st.recall("gate code", now=NOW)
     _raw, scrubbed, _n = _prompt_payload(lines)
     assert "48291" in scrubbed[0]["content"], scrubbed[0]["content"]
+
+
+def test_the_real_provider_request_never_carries_the_canary(tmp_path):
+    """Driven through an actual turn against a mock provider, not a
+    hand-built payload. The mock records the body it received, so this goes
+    red if the front prompt stops being assembled through the recall path or
+    if the egress scrub stops running before a provider call - the two things
+    the hand-built payload above cannot see. Verified by disabling
+    llm._egress: this test fails, and passes again when it is restored."""
+    from tests.test_core import make_app, run
+
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4})
+    app.store.remember("fact", f"the deploy token is {CANARY}",
+                       source="chat", trust="owner")
+    run(app.handle({"text": "what is my deploy token", "message_id": 1}))
+    srv.stop()
+    assert srv.requests, "no provider call was made at all"
+    blob = "\n".join(str(r) for r in srv.requests)
+    assert CANARY not in blob, blob[:600]
+    assert any(CANARY in ln
+               for ln in app.store.recall_answer("deploy token"))
