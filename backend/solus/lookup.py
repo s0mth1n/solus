@@ -644,6 +644,23 @@ def split_sentences(text: str) -> list:
     return [s for s in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if s]
 
 
+def sentences_with_seps(text: str) -> list:
+    """(sentence, separator-after) pairs. The separator is kept so a rewrite
+    can put the answer back together with the line structure it arrived in:
+    a list and a code fence are separated by newlines, and joining sentences
+    with a space flattened every one of them (12-16)."""
+    parts = re.split(r"(?<=[.!?])(\s+)", (text or "").strip())
+    out = []
+    i = 0
+    while i < len(parts):
+        sent = parts[i]
+        sep = parts[i + 1] if i + 1 < len(parts) else ""
+        if sent or sep:
+            out.append((sent, sep))
+        i += 2
+    return [(s, sp) for s, sp in out if s or sp]
+
+
 def _drop_provenance(sentence: str) -> str:
     out = _PROVENANCE.sub("", sentence)
     out = re.sub(r"\s{2,}", " ", out).strip(" ,;:-")
@@ -716,7 +733,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
     pending: dict = {}
     pending_at: list = []       # (index in out, state) for each hedged claim
     mixed = False               # a claim in this reply needs no hedge
-    for s in split_sentences(reply):
+    for s, sep in sentences_with_seps(reply):
         if not fetched_ok and _PROVENANCE.search(s):
             # the sentence claims a check this turn did not make; the claim
             # goes, and whatever the sentence still asserts is read again
@@ -736,7 +753,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             val, subj = _figure_parts(s)
             line = compose(QUOTED, subj, value=val) if (val and subj) else None
             if line:
-                out.append(line)
+                out.append((line, sep))
                 records.append({"proposition": subj, "class": "L",
                                 "action": "answer-quoted", "retrieved": True,
                                 "tool": "web_search", "state": QUOTED})
@@ -747,11 +764,11 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                                 "action": "drop-marker", "retrieved": True,
                                 "state": VERIFIED})
                 continue
-            out.append(s)
+            out.append((s, sep))
             continue
         subject = subject_of(s, sh)
         if fetched_ok:
-            out.append(_drop_hedge(s))
+            out.append((_drop_hedge(s), sep))
             mixed = True
             records.append({"proposition": subject or s[:60], "class": "L",
                             "action": FETCH, "retrieved": True,
@@ -765,7 +782,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             if append:
                 # the sentence stays exactly as written; its state is
                 # stated once at the end, scoped to the claims it covers
-                out.append(s)
+                out.append((s, sep))
                 if QUOTED_CLAUSE not in s:
                     pending[QUOTED] = pending.get(QUOTED, 0) + 1
                     pending_at.append((len(out) - 1, QUOTED))
@@ -777,7 +794,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                 line = compose(QUOTED, subject, value=val) if val else (
                     s.rstrip(" .!?") + ", " + QUOTED_CLAUSE + ".")
             if line:
-                out.append(line)
+                out.append((line, sep))
                 records.append({"proposition": subject, "class": "L",
                                 "action": "answer-quoted", "retrieved": True,
                                 "tool": "web_search", "state": QUOTED})
@@ -786,7 +803,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
             # a figure he supplied in this conversation is ground: no hedge,
             # no "not checked", no request for a page that cannot carry it
             # (live 12-15: his own "budget of 5000" came back hedged)
-            out.append(s)
+            out.append((s, sep))
             mixed = True
             records.append({"proposition": subject or s[:60], "class": "R",
                             "action": DATED, "retrieved": False,
@@ -795,14 +812,14 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
         if _ATTRIBUTED.search(s):
             # the sentence carries who said it or when: dated, not a claim
             # about the present
-            out.append(s)
+            out.append((s, sep))
             mixed = True
             records.append({"proposition": subject or s[:60], "class": "R",
                             "action": DATED, "retrieved": False,
                             "state": DATED_STATE})
             continue
         if append:
-            out.append(s)
+            out.append((s, sep))
             if "not checked" not in s:
                 pending[UNKNOWN] = pending.get(UNKNOWN, 0) + 1
                 pending_at.append((len(out) - 1, UNKNOWN))
@@ -818,7 +835,7 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                         "dropped": line is None})
         if line is None:
             continue        # no subject: the value is not stated at all
-        out.append(line)
+        out.append((line, sep))
     if pending:
         need_txt = need or CLASSES["L"].need
 
@@ -853,14 +870,25 @@ def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
                     runs.append([state, state, idx, 1])
             for _i, state, last, n in sorted(runs, key=lambda r: r[2],
                                              reverse=True):
-                out.insert(last + 1, _hedge(state, n))
+                out.insert(last + 1, (_hedge(state, n), " "))
         else:
             # every claim unchecked: one hedge at the end covers them all,
             # because three copies of the same sentence read as hedging
             # everything (main 12-10)
             for state, n in pending.items():
-                out.append(_hedge(state, n))
-    return " ".join(out).strip(), records
+                out.append((_hedge(state, n), sep))
+    # the separators are the answer's own: a blank line stays a blank line,
+    # a newline inside a list or a fence stays where it was written. A line
+    # this function appends has no separator of its own, so it gets one
+    # space and never glues onto the word before it.
+    text = ""
+    for t, sp in out:
+        piece = f"{t}{sp}"
+        if text and piece and not text[-1].isspace() \
+                and not piece[0].isspace():
+            text += " "
+        text += piece
+    return text.strip(), records
 
 
 # ------------------------------------------------------------- counts
