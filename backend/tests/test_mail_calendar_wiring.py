@@ -82,7 +82,8 @@ def test_every_tool_has_a_schema_a_group_and_an_impl():
     assert names == {"mail_search", "mail_read", "mail_send", "mail_draft",
                      "calendar_list", "calendar_manage",
                      "drive_search", "drive_read", "drive_list",
-                     "docs_read", "docs_structure"}
+                     "docs_read", "docs_structure", "docs_create",
+                     "google_connect"}
     for name in names:
         assert name in tools._IMPLS, name
         assert tools._toolset_of(name) in ("mail", "calendar", "drive",
