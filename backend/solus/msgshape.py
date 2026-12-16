@@ -26,6 +26,8 @@ URL_RE = re.compile(r"https?://[^\s<>\[\]\"']+")
 # is ordinary text, because treating it as an opener would swallow the rest
 FENCE_RE = re.compile(r"^\s*```([A-Za-z0-9_+.#-]*)\s*$")
 ITEM_RE = re.compile(r"^\s*(?:[-*+•]|\d{1,3}[.)])\s+")
+# a heading line: one to six hashes, a space, and something after it
+HEADING_RE = re.compile(r"^#{1,6}[ \t]+\S")
 SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -86,7 +88,42 @@ def _units(lines: list[str]) -> list[dict]:
                 item.append(lines[i])
                 i += 1
         out.append({"kind": "text", "lines": item})
-    return out
+    return _bind_headings(out)
+
+
+def _bind_headings(units: list[dict]) -> list[dict]:
+    """A heading and the text under it are one unit (12-17).
+
+    The packer closes a part when the next unit does not fit, so a heading
+    that fitted at the end of one part ended up alone at the bottom of a
+    message with its own text at the top of the next: read on a phone that is
+    a fragment, and the answer looks broken in the middle for no reason.
+    Bound here, the two can never be separated, and when the pair is itself
+    too long _split_long cuts it at a sentence, so the heading still travels
+    with the first sentence it introduces.
+
+    Only a text unit is absorbed. A fenced block keeps its own unit, because
+    a cut inside a fence has to reopen the fence and this path would not.
+    """
+    bound: list[dict] = []
+    i = 0
+    while i < len(units):
+        unit = units[i]
+        if (unit["kind"] == "text" and len(unit["lines"]) == 1
+                and HEADING_RE.match(unit["lines"][0].strip())):
+            j, blanks = i + 1, []
+            while j < len(units) and units[j]["kind"] == "blank":
+                blanks = units[j]["lines"]
+                j += 1
+            if j < len(units) and units[j]["kind"] == "text":
+                bound.append({"kind": "text",
+                              "lines": unit["lines"] + blanks
+                              + units[j]["lines"]})
+                i = j + 1
+                continue
+        bound.append(unit)
+        i += 1
+    return bound
 
 
 def _render(unit: dict) -> str:
@@ -366,7 +403,7 @@ def for_whatsapp(text: str) -> str:
         t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1: \2", t)
         t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", t, flags=re.S)
         t = re.sub(r"(?<![\w_])__(.+?)__(?![\w_])", r"_\1_", t, flags=re.S)
-        return re.sub(r"(?m)^#{1,6}\s+", "", t)
+        return re.sub(r"(?m)^#{1,6}[ \t]+", "", t)
 
     return map_outside_fences(str(text or ""), inline)
 
@@ -380,7 +417,7 @@ def for_plain(text: str) -> str:
         t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", t)
         t = re.sub(r"\*\*(.+?)\*\*", r"\1", t, flags=re.S)
         t = re.sub(r"(?<![\w_])__(.+?)__(?![\w_])", r"\1", t, flags=re.S)
-        return re.sub(r"(?m)^#{1,6}\s+", "", t)
+        return re.sub(r"(?m)^#{1,6}[ \t]+", "", t)
 
     return map_outside_fences(str(text or ""), inline,
                               code_fn=lambda s: s[1:-1])
