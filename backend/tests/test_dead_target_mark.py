@@ -285,3 +285,45 @@ def test_the_deliveries_list_shows_the_dead_row_under_the_head(tmp_path,
         assert "dead target" in text or "chat not found" in text, text
     finally:
         srv.stop()
+
+
+# ---------- the record itself (solus/deadmark.py) ----------
+
+def test_a_mark_with_no_address_is_never_written(tmp_path):
+    """A mark with no address would silence every number.
+
+    Both doors ask the record with whatever address they have, and an empty
+    one happens (a WhatsApp channel built before its recipient is known). The
+    record refuses it, and the failure mode if that regressed is silent: every
+    send would be treated as dead. So it is a test, not a comment.
+    """
+    from solus import deadmark as dm
+    from solus.store import Store
+    store = Store(str(tmp_path))
+    for who in ("", None):
+        assert dm.mark(store, "k", who, "403 chat not found") is False
+        assert dm.marked(store, "k", who) is False
+        assert dm.info(store, "k", who) == {}
+        dm.clear(store, "k", who)            # no crash, nothing written
+    assert store.kv_get("k") in (None, "", "{}")
+
+
+def test_the_record_writes_once_and_keeps_the_first_reason(tmp_path):
+    from solus import deadmark as dm
+    from solus.store import Store
+    store = Store(str(tmp_path))
+    assert dm.mark(store, "k", "+911234567890", "first reason") is True
+    first = dm.info(store, "k", "+911234567890")
+    assert first["why"] == "first reason"
+    assert dm.mark(store, "k", "+911234567890", "later reason") is False
+    assert dm.info(store, "k", "+911234567890")["why"] == "first reason"
+    assert dm.info(store, "k", "+911234567890")["ts"] == first["ts"]
+    # ONE RECORD PER KEY, so one address per door. A different address for the
+    # same key replaces the record rather than keeping two: that is why each
+    # door has its own key, and why the empty address above is refused rather
+    # than stored as a mark that would match nothing.
+    assert dm.mark(store, "k", "+910000000000", "other") is True
+    assert dm.info(store, "k", "+910000000000")["why"] == "other"
+    assert dm.info(store, "k", "+911234567890") == {}
+    dm.clear(store, "k", "+911234567890")
+    assert dm.marked(store, "k", "+911234567890") is False

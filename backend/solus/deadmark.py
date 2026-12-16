@@ -10,7 +10,11 @@ rule drift apart.
 
 So the record lives here, once, parameterised by the key and the address it is
 about. Each door keeps its own key ("tg_dead_target", "wa_dead_target") so an
-existing mark stays readable, and both go through these three calls.
+existing mark stays readable, and both go through these calls. ONE RECORD PER
+KEY means one address per door - which is what a single-owner agent has - so a
+different address for the same key replaces the record rather than adding a
+second one. An empty address is refused outright: a mark with no address would
+match every address and silence the lot.
 
 The two properties that matter, both learned the hard way:
   * THE FIRST DEATH IS THE ONE RECORDED. Writing on every failure moves the
