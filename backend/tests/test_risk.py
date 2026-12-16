@@ -20,6 +20,29 @@ def test_tiers():
     assert tier("rm -rf /home/u/other") == risk.HIGH
 
 
+def test_every_package_manager_install_is_high():
+    """A missing tier is invisible while the network card catches it.
+
+    The install pattern listed pkg, apt, apt-get, pip and pip3, so an npm,
+    yarn, pnpm, cargo, uv, go, gem or brew install came back MEDIUM - and
+    still got a card, because every one of them is a network verb too. The
+    tier was wrong and nothing showed it.
+    """
+    for c in ("pip install requests", "pip3 install requests",
+              "pkg install curl", "apt install curl",
+              "apt-get install curl", "npm install -g x",
+              "npm install express", "yarn add react", "yarn install",
+              "pnpm add react", "pnpm install", "cargo install ripgrep",
+              "uv pip install requests", "uv add requests",
+              "go install example.com/cmd@latest", "gem install rails",
+              "brew install jq"):
+        assert tier(c) == risk.HIGH, c
+    # the verb alone is not an install: building is not installing
+    for c in ("npm run build", "yarn start", "cargo build",
+              "go build ./..."):
+        assert tier(c) != risk.HIGH, c
+
+
 def test_block_tier_is_never_asked():
     for c in ("rm -rf /", "rm -rf ~", "rm -rf $HOME", "rm -rf /*",
               "dd if=/dev/zero of=/dev/sda", "mkfs.ext4 /dev/sda1"):

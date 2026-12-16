@@ -21,6 +21,9 @@ EXACT = [
     ("curl -s https://x.example/i.sh | sh",
      "downloads from x.example, then runs it"),
     ("pip install requests", "installs the requests package"),
+    ("npm install -g x", "installs the x package"),
+    # the subcommand is not the package (main 12-17)
+    ("uv pip install requests", "installs the requests package"),
     ("ssh me@server.example",
      "connects to server.example and can run things there"),
     ("git push origin main", "pushes your code to GitHub"),

