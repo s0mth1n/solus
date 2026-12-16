@@ -12970,6 +12970,11 @@ class Solus:
             self._open_turns[key] = t0
             return
         t1 = time.time()
+        # IN THE LOG AS WELL AS ON THE APP SOCKET (main 12-16): _emit_app writes
+        # only to the app, so a turn that ended here left no turn_end in
+        # log.jsonl at all - and every test counted the app emit, so the suite
+        # was green while acceptance, which reads the log, saw nothing.
+        self.trace("turn_end", deferred=False, turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
@@ -13033,6 +13038,7 @@ class Solus:
             pass
         self._open_turns.pop(key, None)
         t1 = time.time()
+        self.trace("turn_end", deferred=True, turn_ms=int((t1 - t0) * 1000))
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
@@ -17933,6 +17939,13 @@ class Solus:
         try:
             await self._front_turn_body(text, photo_id, reply_to, _queue)
         finally:
+            # THE END OF A TURN IS RECORDED WHERE EVERY PATH PASSES (main
+            # 12-16): the only turn_end trace used to be the last line of
+            # _front_turn_body's body, and the fast_delegate branch returns
+            # before it - so the path that ran on msg 154 left a turn_start in
+            # the log and no end, with no error. This finally already existed
+            # for the memory settle; the trace belongs beside it.
+            self.trace("turn_end")
             # REG-614: whatever branch answered, the memory write for this
             # message has to have landed before the turn is over - a turn
             # that split the message into items or answered it from the
@@ -18354,7 +18367,6 @@ class Solus:
                 cell["released"] = False     # a parked card gave it up
             else:
                 self.front_lock.release()
-        self.trace("turn_end")
 
     async def _turn_dropped(self, text, photo_id, reply_to) -> None:
         """A dropped turn is retried once on its own, then surfaced as
