@@ -1071,9 +1071,9 @@ class LLM:
                  for p in self.cfg.providers),
                 default=30,
             )
-            reasons = {n: self._down_reason.get(n, "?")
-                       for n, t in self._down_until.items()
-                       if t > time.time()}
+            reasons = self._blocked_reasons(
+                light=light, background=background,
+                needs_vision=needs_vision)
             cb = getattr(self, "on_event", None)
             if cb:
                 try:
@@ -1874,6 +1874,50 @@ class LLM:
                 return
             self._bucket[key] = (tokens, now)
             await asyncio.sleep((1.0 - tokens) * 60.0 / r)
+
+    def _blocked_reasons(self, light: bool = False,
+                         background: bool = False,
+                         needs_vision: bool = False) -> dict:
+        """Why each entry cannot take this call right now.
+
+        THE COOLDOWN OUTLIVED ITS REASON (main 12-16). This map used to be built
+        from _down_until alone. Once the cooldown expired while the pool was
+        still blocked - by a parked key, a set-aside, a spent budget, a missing
+        key - the event went out with reasons={}, and on his box that was
+        fifty-five lines in five minutes reading
+        {"event": "all_providers_cooling", "wait": 5, "reasons": {}}: something
+        is wrong and it will not say what.
+
+        So the reasons come from the same predicates that decide candidacy, and
+        a blocked pool with nothing recorded says so in words rather than
+        handing over an empty map that reads as nothing at all."""
+        now = time.time()
+        out = {}
+        for p in self.cfg.providers:
+            why = ""
+            if self._down_until.get(p.name, 0) > now:
+                why = self._down_reason.get(p.name) or "cooling"
+            elif self.__dict__.get("_parked", {}).get(p.name):
+                why = "parked: " + str(self._parked[p.name])
+            elif self._setaside.get(p.name, 0) > now:
+                why = "set aside after repeated failures"
+            elif background and (self.__dict__.get("_bg_down_until")
+                                 or {}).get(p.name, 0) > now:
+                why = "benched for background work"
+            elif not p.enabled:
+                why = "disabled"
+            elif not p.api_key() and not p.keyless:
+                why = "no key"
+            elif needs_vision and not self._sees_images(p):
+                why = "cannot read images"
+            elif not self._within_budget(p):
+                why = "over its budget for now"
+            if why:
+                out[p.name] = why
+        if not out:
+            out["?"] = ("the pool is blocked and no provider recorded a "
+                        "reason: this is itself the finding")
+        return out
 
     def _within_budget(self, p: Provider) -> bool:
         """Free tiers have daily and per-minute budgets: a provider that has
