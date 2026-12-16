@@ -1789,7 +1789,17 @@ class Store:
                     "DELETE FROM vault_fts WHERE source='message' AND ref=?",
                     (_i,))
             for m in msgs:
-                _text = str(m.get("content") or "")
+                # REDACT FIRST, THEN INDEX WHAT WAS REDACTED (live 12-16):
+                # a rewritten history is still a message row, and this is
+                # the writer /compress uses to put the summarised history
+                # back. add_message redacts on the way in; this path did
+                # not, so a token or a card number masked at insert came
+                # back in the compressed chat. The redaction has to happen
+                # here, before the row is written, so that the index write
+                # below stores the redacted text - indexing the raw text and
+                # redacting afterwards would leave the secret in the search
+                # index, which is the defect this fixes.
+                _text = self.redact_text(str(m.get("content") or ""))
                 cur = self.db.execute(
                     "INSERT INTO messages(session, role, content, ts) "
                     "VALUES (?,?,?,?)",
