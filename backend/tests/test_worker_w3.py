@@ -107,11 +107,20 @@ def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
 
     The old bound said 5000 and had been red on main since before the people
     group landed (the filtered front schema measured 7469), so it guarded
-    nothing. It is re-pinned here to the measured size plus roughly one small
-    tool group of headroom: 10251 today, 11000 as the line. Adding a group now
-    costs a deliberate decision and a new number rather than a silent creep, and
-    the comment on front_default_toolsets carries the measurement behind each
-    change (main 12-16)."""
+    nothing. It is re-pinned here to the measured size plus 749 bytes of
+    headroom: 10251 today, 11000 as the line.
+
+    What that headroom actually allows, per group as measured inside the
+    schema: web 250, skills 464, ungrouped 1376, settings 1579, tasks 2025,
+    schedule 2098, people 2772, memory 5573. So the line lets ordinary edits to
+    existing tools through, and it also lets the two smallest groups in without
+    anyone deciding anything (web 250 + skills 464 = 714, inside the 749). Every
+    group of real size trips it: tasks, schedule, people, memory.
+
+    That is the intended reading, stated so it cannot be read as tighter than it
+    is: small additions are free, a group of any substance is a decision with a
+    new number. A bound whose stated reason is looser than its actual allowance
+    is the same defect as a row that reads covered and is not (main 12-16)."""
     import json
     v = _front_schema()
     names = {t["function"]["name"] for t in v}
