@@ -489,3 +489,46 @@ def test_the_documented_keyless_install_reaches_the_last_step(tmp_path):
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     assert manifest.read_text().splitlines()[0].startswith("# complete"), \
         manifest.read_text()
+
+
+def test_an_install_that_cannot_answer_a_message_is_not_finished(tmp_path):
+    """The install proves itself with one real message. A box whose agent
+    never answers it must not report success: he would send something and hear
+    nothing, and the install would have said it was done."""
+    repo = _repo(tmp_path, with_package=True)
+    stub = repo / "backend" / "solus" / "__main__.py"
+    stub.write_text(
+        "import sys\n"
+        "if '--check' in sys.argv:\n"
+        "    print('config ok')\n"
+        "if '--health' in sys.argv:\n"
+        "    print('process:   up')\n"
+        "    print('store:     opens')\n"
+        "    print('status:    ok')\n"
+        "if '--install-check' in sys.argv:\n"
+        "    print('install check FAILED: no turn was recorded for it')\n"
+        "    sys.exit(1)\n"
+        "sys.exit(0)\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
+                    "-c", "user.name=a", "commit", "-qm", "two"], check=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")
+    env["SOLUS_SOAK_SECONDS"] = "0"
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "could not answer a real message" in out, out
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    first = manifest.read_text().splitlines()[0]
+    assert first.startswith("# incomplete"), first

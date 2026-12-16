@@ -1536,6 +1536,22 @@ if printf '%s' "$H" | grep -q 'process:   up' \
     printf '\ninstall: the service is up and did not stay healthy.\n' >&2
     exit 1
   fi
+  # THE INSTALL PROVES ITSELF (main 12-16): a process that started and a
+  # health read that answered do not show that he can talk to it. One real
+  # message goes through the agent's own channel, and the turn it starts has
+  # to reach the agent's own record as answered - otherwise this is not a
+  # finished install, and it says why. A channel he must replace is the one
+  # case that still finishes, because the health line above already said so.
+  if printf '%s' "$H" | grep -q 'status:    ok'; then
+    if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
+          "$PREFIX/venv/bin/python" -m solus --install-check \
+          "$ETC/config.yaml" ); then
+      printf '\ninstall: the agent is running but could not answer a real message.\n' >&2
+      printf 'That is not a finished install: he would send something and hear\n' >&2
+      printf 'nothing. The reason is above.\n' >&2
+      exit 1
+    fi
+  fi
   mark_complete
   printf '\n== Solus is running\n'
   if printf '%s' "$H" | grep -q 'status:    ok'; then

@@ -447,6 +447,13 @@ if __name__ == "__main__":
     if "--check" in sys.argv:
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(check(_a[0] if _a else "config.yaml"))
+    if "--install-check" in sys.argv:
+        # THE INSTALL PROVES ITSELF (main 12-16): one real message through the
+        # agent's own channel, and the turn it starts must reach the agent's
+        # own record as answered. A started process is not a working one.
+        from . import installcheck
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(installcheck.main(_a[0] if _a else "config.yaml"))
     if "--health" in sys.argv:
         # is it up, which providers are configured, is Telegram live
         from . import health as health_mod
