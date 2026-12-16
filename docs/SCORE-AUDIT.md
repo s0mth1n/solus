@@ -2,11 +2,13 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `0c976ef4e2aa1c84fee6e5d4265f9a22a524ceaa`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+Computed at `6a659048fcce5c7d3d8cb4ee412d801cbed59740`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
 
 ## What the number is
 
 **117.5** points over **106** scored rows carrying weight 225, which is **52.2** out of 100 (100 x 117.5 / 225). Solus ahead 11, tie 86, another agent ahead 9.
+
+**Audited: 116.5 points, 51.8 out of 100.** The figure above counts every row's own verdict; this one counts only what the tree backs. 1 row(s) differ (72), and each is named with its reason in the table below.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
@@ -14,7 +16,7 @@ Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **52.2** over 106 rows carrying weight 225.
+That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **51.8** over 106 rows carrying weight 225.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
@@ -27,13 +29,15 @@ When the audited number and the published number disagree, that is a finding and
 
 ## Verdicts that moved, and what each rests on
 
-No row moved on this run.
+| Row | Feature | W | Was | Is | Why |
+|---|---|---|---|---|---|
+| 72 | Image generation and vision input | 2 | Tie | not in integ | edges.py is not in the tree (token absent, not capability absent) |
 
 ## What each row's named test actually proves
 
 35 rows carry a claim marker; 18 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 18 of the 18 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. The proofs cost 188.8 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 18 of the 18 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. A mutation that breaks the import rather than the behaviour counts as red here and proves less than a failing assertion; the independent pass on 12-16 re-ran six such rows with the module left parseable and all six then failed as assertions, and found one row whose literal its test does not hold at all - row 63, where the test skips without the mcp SDK installed. The proofs cost 196.5 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
@@ -82,7 +86,6 @@ These keep their published verdict. They are not evidence for the number; they a
 | 7 | 3 | Tie | a file, symbol, route or test in the tree that implements "Immediate stop / cancel" |
 | 9 | 2 | Tie | a file, symbol, route or test in the tree that implements "Persona / style" |
 | 12 | 0 | Not comparable | a file, symbol, route or test in the tree that implements "Streaming replies" |
-| 16 | 2 | Tie | a file, symbol, route or test in the tree that implements "Write-time supersede with history (valid_to, old row kept)" |
 | 19 | 2 | Tie | a file, symbol, route or test in the tree that implements "Stale-vs-current date handling in recall" |
 | 23 | 2 | Tie | a file, symbol, route or test in the tree that implements "Forget that scrubs everything, tombstones, no re-learn" |
 | 24 | 3 | Tie | a file, symbol, route or test in the tree that implements "Secrets never stored, echoed or summarised" |
@@ -97,9 +100,7 @@ These keep their published verdict. They are not evidence for the number; they a
 | 40 | 2 | Tie | a file, symbol, route or test in the tree that implements "Missed-slot catch-up, skip-if-overlap, one-shot completion" |
 | 42 | 3 | Tie | a file, symbol, route or test in the tree that implements "URL/topic watches with baseline, content hash, backoff" |
 | 43 | 2 | Tie | a file, symbol, route or test in the tree that implements "Heartbeat self-review with quiet hours" |
-| 47 | 3 | Tie | a file, symbol, route or test in the tree that implements "Approval cards with standing 'always' rules" |
 | 51 | 3 | Tie | a file, symbol, route or test in the tree that implements "Untrusted-content wrapping and injection neutraliser" |
-| 53 | 2 | Tie | a file, symbol, route or test in the tree that implements "SSRF and network policy" |
 | 54 | 3 | Tie | a file, symbol, route or test in the tree that implements "Owner identity and pairing" |
 | 55 | 1 | Tie | a file, symbol, route or test in the tree that implements "Audit and trace" |
 | 56 | 1 | ZeroClaw ahead | a file, symbol, route or test in the tree that implements "Emergency stop / OTP / WebAuthn gating" |
@@ -109,7 +110,6 @@ These keep their published verdict. They are not evidence for the number; they a
 | 65 | 3 | Tie | a file, symbol, route or test in the tree that implements "Web search chain" |
 | 66 | 3 | Tie | a file, symbol, route or test in the tree that implements "web_fetch with extraction and weak-source gate" |
 | 67 | 2 | Tie | a file, symbol, route or test in the tree that implements "Documents in and out" |
-| 72 | 2 | Tie | a file, symbol, route or test in the tree that implements "Image generation and vision input" |
 | 75 | 0 | OpenClaw ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 79 | 0 | goose ahead | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 80 | 0 | goose ahead | a file, symbol, route or test in the tree that implements "Reusable parameterised workflows (recipes)" |
