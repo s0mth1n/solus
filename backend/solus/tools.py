@@ -9943,7 +9943,8 @@ def _list_schedules(args, ctx, app):
         # named the way he talks about it, never a bare id (12-16)
         last = f", last {r['last_status']}" if r["last_status"] else ""
         src = "" if r["creator"] == "owner" else f" [from {r['creator']}]"
-        out.append(_sched_name(r) + last + src)
+        out.append(_sched_name(r, getattr(ctx.cfg, "timezone", None))
+                   + last + src)
         runs = ctx.store.schedule_runs(r["id"], 2)
         if runs:
             out.append("   last run " + _run_line(runs[0]))
@@ -10003,10 +10004,23 @@ def _sched_matches(row, query: str) -> int:
     return score
 
 
-def _sched_name(r) -> str:
+class _Tz:
+    """Just enough of a config for _owner_str: his zone, nothing else."""
+
+    def __init__(self, timezone):
+        self.timezone = timezone or ""
+
+
+def _sched_name(r, tz=None) -> str:
     """The job the way he talks about it: its own words first, then what
-    it does. Never a bare id - that is not how he names it."""
-    when = time.strftime("%a %d %b %H:%M", time.localtime(r["next_due"]))
+    it does. Never a bare id - that is not how he names it.
+
+    The next fire is in HIS zone, not the process's. The live box runs UTC
+    and he lives at +05:30, so time.localtime named every next fire five
+    and a half hours off in the list, a delete, a pause and a resume - the
+    same wrong clock that put "7:30" reminders out until 12-16 (12-17)."""
+    from .agent import _owner_str
+    when = _owner_str(_Tz(tz), r["next_due"], "%a %d %b %H:%M")
     if r["cron"]:
         kind = f"cron {r['cron']}"
     else:
@@ -10119,12 +10133,14 @@ async def _manage_schedule(args, ctx, app):
         row, cands = _sched_resolve(ctx.store, query)
         if row is None:
             if cands:
-                listed = "; ".join(_sched_name(c) for c in cands)
+                listed = "; ".join(
+                    _sched_name(c, getattr(ctx.cfg, "timezone", None))
+                    for c in cands)
                 return (f'ambiguous: {len(cands)} jobs fit "{query[:60]}": '
                         f"{listed}. Ask which one he means; nothing changed.")
             return f'no schedule matches "{query[:60]}"'
     sid = row["id"]
-    name = _sched_name(row)
+    name = _sched_name(row, getattr(ctx.cfg, "timezone", None))
     if action == "resume" and not row["active"]:
         if not row["cron"] and not row["every_seconds"] \
                 and row["next_due"] <= time.time():
@@ -10160,7 +10176,7 @@ async def _manage_schedule(args, ctx, app):
     if action == "resume":
         ctx.store.schedule_set_active(sid, True, tz=tz)
         after = ctx.store.schedule_get(sid)
-        return (f"resumed {_sched_name(after)}; it fires at the time it "
+        return (f"resumed {_sched_name(after, getattr(ctx.cfg, 'timezone', None))}; it fires at the time it "
                 "already had, not a shifted one.")
     if action == "done":
         ctx.store.schedule_mark_done(sid)
