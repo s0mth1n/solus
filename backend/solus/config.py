@@ -277,6 +277,10 @@ class Config:
     mcp_config: str = ""        # path to mcp.json (default <data>/mcp.json)
     shell_enabled: bool = True   # services toggles written by the app
     auto_memory: bool = True     # index durable facts from his messages
+    # mark the stable prefix (system prompt and tools) as cacheable on the
+    # providers that bill prompt caching. Off means no cache_control field
+    # is sent anywhere, which is what a provider that rejects the field wants
+    prompt_cache: bool = True
 
     def validate(self) -> None:
         """Fail fast on config that would break at runtime."""
@@ -576,6 +580,7 @@ def load(path: str) -> Config:
         worker_timeout=int(limits.get("worker_timeout", 1800)),
         llm_max_concurrent=int(limits.get("llm_max_concurrent", 0)),
         auto_memory=bool(raw.get("auto_memory", True)),
+        prompt_cache=bool(raw.get("prompt_cache", True)),
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         deny_paths=list((raw.get("paths") or {}).get("deny") or []),

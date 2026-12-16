@@ -443,6 +443,10 @@ class LLM:
         # from imagination. Only a proven verdict lives here; no verdict
         # means the entry is asked as before.
         self._eyes: dict[str, bool] = {}
+        # providers that answered 400 to a request carrying a cache
+        # breakpoint: never marked again, so one bad shape costs one call
+        # rather than every call after it
+        self._no_cache: set[str] = set()
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -1763,6 +1767,70 @@ class LLM:
 
     egress_redacted = 0          # strings scrubbed on their way to a model
 
+    # Providers that bill prompt caching and take an explicit cache_control
+    # breakpoint. Every other route here caches on its own (OpenAI, DeepSeek)
+    # or does not cache at all, and a stray cache_control field is a 400 on
+    # those, so the field is only ever sent to these hosts.
+    CACHE_HOSTS = ("api.anthropic.com",)
+
+    @staticmethod
+    def _prices_cache(p: Provider) -> bool:
+        """Does this endpoint price a prompt-cache breakpoint?"""
+        from urllib.parse import urlsplit
+        try:
+            host = (urlsplit(p.base_url).hostname or "").lower()
+        except Exception:
+            return False
+        return any(host == h or host.endswith("." + h)
+                   for h in LLM.CACHE_HOSTS)
+
+    @staticmethod
+    def _cache_breakpoints(messages: list,
+                           tools: list | None) -> tuple[list, list | None]:
+        """The same request with the stable prefix marked cacheable.
+
+        The system prompt and the tool list are the part of a turn that
+        repeats word for word, so they are the part worth caching: the
+        breakpoint goes on the last system message and on the last tool.
+        The text is untouched, only its shape - a string becomes one text
+        block, which is the shape the field is allowed on. Nothing is
+        invented: with no system message there is no breakpoint."""
+        out = [dict(m) for m in messages]
+        for m in reversed(out):
+            if m.get("role") != "system":
+                continue
+            content = m.get("content")
+            if isinstance(content, str) and content.strip():
+                m["content"] = [{"type": "text", "text": content,
+                                 "cache_control": {"type": "ephemeral"}}]
+            elif isinstance(content, list) and content:
+                last = dict(content[-1])
+                if isinstance(last, dict):
+                    last["cache_control"] = {"type": "ephemeral"}
+                    m["content"] = list(content[:-1]) + [last]
+            break
+        if not tools:
+            return out, tools
+        marked = [dict(t) for t in tools]
+        marked[-1] = dict(marked[-1], cache_control={"type": "ephemeral"})
+        return out, marked
+
+    def _wants_cache(self, p: Provider) -> bool:
+        """Should this call carry cache breakpoints at all: the owner has not
+        turned it off, the provider prices them, and it has not already
+        refused the field."""
+        return (bool(getattr(self.cfg, "prompt_cache", True))
+                and p.name not in self._no_cache
+                and self._prices_cache(p))
+
+    def _cacheable(self, p: Provider, messages: list,
+                   tools: list | None) -> tuple[list, list | None]:
+        """The messages and tools to send: marked when this provider prices
+        the breakpoint and the owner has not turned it off."""
+        if not self._wants_cache(p):
+            return messages, tools
+        return self._cache_breakpoints(messages, tools)
+
     def _egress(self, messages: list) -> list:
         """Nothing secret goes to a provider: scrub the payload last."""
         from .redact import scrub_messages
@@ -1785,7 +1853,10 @@ class LLM:
                                            no_content_cap=no_content_cap,
                                            light=light,
                                            background=background)
+        marked = self._wants_cache(p)
         messages = self._egress(messages)
+        plain_messages, plain_tools = messages, tools
+        messages, tools = self._cacheable(p, messages, tools)
         body = {
             "model": self._model_of(p),
             "messages": messages,
@@ -1819,6 +1890,16 @@ class LLM:
             raise _AuthError(f"{p.name} {r.status_code}: bad API key")
         if r.status_code in (500, 502, 503, 504):
             raise _ServerError(f"{p.name} {r.status_code}")
+        if r.status_code == 400 and marked:
+            # the endpoint may not take a cache breakpoint at all: remember
+            # that, and send the same turn once more without one. This is a
+            # rejected shape, not a failed call, so it is not his turn lost.
+            self._no_cache.add(p.name)
+            return await self._call(p, plain_messages, plain_tools, max_tokens,
+                                    on_delta=None, first_byte=first_byte,
+                                    activity=activity,
+                                    no_content_cap=no_content_cap,
+                                    light=light, background=background)
         if r.status_code == 400:
             raise _classify_400(p.name, _err_body(p, r.text))
         if r.status_code in (404, 409, 413, 422):
@@ -1868,6 +1949,7 @@ class LLM:
         chunks passed to on_delta as they land, the final message assembled
         and returned exactly as _call does."""
         messages = self._egress(messages)
+        messages, tools = self._cacheable(p, messages, tools)
         body = {
             "model": self._model_of(p),
             "messages": messages,
