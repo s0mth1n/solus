@@ -58,6 +58,23 @@ def test_a_schedule_claim_with_no_row_behind_it_is_replaced():
         "check.",
         "Let me confirm: I've moved the flights check to 10am.",
         "I'll have the water filter check paused by tonight.",
+        # the clause boundary is where a new subject starts: one case per
+        # joiner the gate tried, so the split cannot quietly become a list
+        # that is one punctuation mark short
+        "I've cancelled the water filter check - I can't say when it comes "
+        "back.",
+        "I've cancelled the water filter check and I can't say when it comes "
+        "back.",
+        "I've cancelled the water filter check so I can't say when it comes "
+        "back.",
+        "I've cancelled the water filter check but I can't say when it comes "
+        "back.",
+        "I've cancelled the water filter check\nI can't say when it comes "
+        "back.",
+        "(I can't say when it comes back) I've cancelled the water filter "
+        "check.",
+        "I've cancelled the water filter check; I can't say when it comes "
+        "back.",
     ):
         out = _guard(reply)
         assert out != reply, f"a false schedule claim went through: {reply!r}"
