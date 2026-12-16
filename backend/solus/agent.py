@@ -693,6 +693,11 @@ class Solus:
         a task read 'interrupted' 21 s after boot while its worker kept
         stepping to step 16)."""
         self.cfg = cfg
+        # every file this process writes for him is private from here on:
+        # set once, at creation, rather than chmod-ed file by file after the
+        # fact (12-16)
+        from . import privatefs
+        privatefs.harden()
         from . import netpolicy, secrets as _secrets
         netpolicy.configure(getattr(cfg, "net_allow", None),
                             getattr(cfg, "net_deny", None))
