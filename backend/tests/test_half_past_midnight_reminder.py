@@ -182,3 +182,27 @@ def test_the_half_past_midnight_job_survives_his_quiet_window(tmp_path,
         assert app.store.schedule_get(sid)["active"] == 1
 
     asyncio.run(go())
+
+
+def test_a_bare_twelve_tomorrow_is_a_question_not_noon():
+    """"tomorrow 12" is midnight or noon. The second parser read it as
+    noon without asking, and it also had only the pm rule."""
+    from solus.agent import _WhenError
+    import pytest
+    with pytest.raises(_WhenError) as e:
+        _parse_when("tomorrow 12", "Asia/Calcutta", now=NOW.timestamp())
+    assert "midnight or noon" in str(e.value), str(e.value)
+
+
+def test_tomorrow_twelve_am_and_pm_are_both_right():
+    for phrase, want in (("tomorrow 12am", datetime(2026, 12, 18, 0, 0,
+                                                    tzinfo=IST)),
+                         ("tomorrow 12pm", datetime(2026, 12, 18, 12, 0,
+                                                    tzinfo=IST)),
+                         ("tomorrow 12:30", datetime(2026, 12, 18, 12, 30,
+                                                     tzinfo=IST)),
+                         ("tomorrow 7", datetime(2026, 12, 18, 7, 0,
+                                                 tzinfo=IST))):
+        _e, due, _c = _parse_when(phrase, "Asia/Calcutta",
+                                  now=NOW.timestamp())
+        assert datetime.fromtimestamp(due, IST) == want, (phrase, due)
