@@ -936,9 +936,10 @@ if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
 fi
 
 systemctl restart solus
-printf '  started; waiting for the long poll\n'
+printf '  started; waiting for the long poll (up to 3 minutes: a cold boot\n'
+printf '  installs dependencies and can be slow on a thin network)\n'
 up=0
-for _ in $(seq 1 60); do
+for _ in $(seq 1 "${SOLUS_UP_WAIT:-180}"); do
   if journalctl -u solus --no-pager -n 200 2>/dev/null | grep -q 'solus up'; then
     up=1; break
   fi
@@ -946,8 +947,23 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 if [ "$up" != "1" ]; then
-  printf '\ninstall: the service did not reach "solus up". Last lines:\n\n'
-  journalctl -u solus --no-pager -n 40 || true
+  # An empty "Last lines:" after a long wait tells the person nothing, and it
+  # happened on a real box: the journal had nothing for the unit, so the old
+  # message printed a header and then silence. Say what was actually read.
+  printf '\ninstall: the service did not reach "solus up" within 3 minutes.\n'
+  printf 'That line is the long poll starting, and without it nothing answers him.\n'
+  printf '\nthe unit, as systemd sees it:\n'
+  systemctl status solus --no-pager -l 2>&1 | tail -12 || true
+  _log=$(journalctl -u solus --no-pager -n 60 2>&1 || true)
+  printf '\nthe last lines the service wrote:\n'
+  if [ -z "$_log" ]; then
+    printf '  (the journal has nothing for solus at all: it never started, or it\n'
+    printf '  exited before it wrote anything)\n'
+  else
+    printf '%s\n' "$_log"
+  fi
+  printf '\nfix what is above and run this command again: the code, the venv and\n'
+  printf 'his data are kept, and it continues from here.\n'
   exit 1
 fi
 record_migration_backup || true

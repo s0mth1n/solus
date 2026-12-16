@@ -310,3 +310,30 @@ def test_an_install_with_no_working_channel_still_finishes(tmp_path):
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     assert manifest.read_text().splitlines()[0].startswith("# complete"), \
         manifest.read_text()
+
+
+def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
+    """An empty "Last lines:" is worse than no message: it reads like the
+    installer gave up without looking. When the wait runs out, the unit status
+    and the journal it actually read have to be printed."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    # a journal with nothing about solus, which is what the box had
+    _shim(bin_dir, "journalctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
+    env["SOLUS_UP_WAIT"] = "2"            # do not sit through three minutes
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "did not reach" in out, out
+    assert "the journal has nothing for solus" in out, out
+    assert "run this command again" in out, out

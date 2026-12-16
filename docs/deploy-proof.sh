@@ -92,7 +92,10 @@ echo "new revision $NEW ($NEW_BR)"
 echo "this box: $(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME") $(uname -r), $(nproc) cpus, $(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo) MB RAM"
 
 say "STEP 1: install the OLD revision ($OLD) from nothing"
-cd "$SRC" && git checkout -q "$OLD_BR"
+# the installer that ships is the one that runs, and only the branch it
+# installs changes: proving the old revision's own installer would prove the
+# behaviour we already replaced, not the thing we hand someone.
+cd "$SRC" && git checkout -q "$NEW_BR"
 env SOLUS_REPO="$SRC" SOLUS_BRANCH="$OLD_BR" \
     SOLUS_GIT_TOKEN="$GIT_TOKEN" \
     SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
