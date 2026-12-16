@@ -152,17 +152,24 @@ def test_the_reschedule_target_helper_returns_none(tmp_path):
                      "Asia/Kolkata") is None
 
 
-def test_every_caller_of_parse_when_handles_the_reason():
-    """The door counter. A caller that does not catch _WhenError is a raise
-    escaping into a path whose contract is a refusal or a None."""
+def _parse_when_calls(source):
+    """(every call site line, the ones outside a _WhenError try).
+
+    Both shapes count: a bare `_parse_when(...)` and an attribute call on
+    any receiver, `self._parse_when(...)` / `agent._parse_when(...)`. A
+    guard that only sees one shape cannot fail on the other, which is the
+    same defect as a check that cannot fail."""
     import ast
-    from pathlib import Path as _P
-    src = _P(__file__).resolve().parents[1] / "solus" / "agent.py"
-    tree = ast.parse(src.read_text(encoding="utf-8"))
-    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
-             and getattr(n.func, "id", "") == "_parse_when"]
-    assert len(calls) >= 4, (
-        f"only {len(calls)} call sites found - did the parse move?")
+    tree = ast.parse(source)
+
+    def is_call(n):
+        if not isinstance(n, ast.Call):
+            return False
+        f = n.func
+        return ((isinstance(f, ast.Name) and f.id == "_parse_when")
+                or (isinstance(f, ast.Attribute) and f.attr == "_parse_when"))
+
+    calls = [n.lineno for n in ast.walk(tree) if is_call(n)]
     handled = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Try):
@@ -179,12 +186,45 @@ def test_every_caller_of_parse_when_handles_the_reason():
             continue
         for stmt in node.body:
             for sub in ast.walk(stmt):
-                if isinstance(sub, ast.Call) and \
-                        getattr(sub.func, "id", "") == "_parse_when":
+                if is_call(sub):
                     handled.add(sub.lineno)
-    missed = [c.lineno for c in calls if c.lineno not in handled]
+    return calls, [ln for ln in calls if ln not in handled]
+
+
+def test_every_caller_of_parse_when_handles_the_reason():
+    """The door counter, over both call shapes."""
+    from pathlib import Path as _P
+    src = (_P(__file__).resolve().parents[1]
+           / "solus" / "agent.py").read_text(encoding="utf-8")
+    calls, missed = _parse_when_calls(src)
+    assert len(calls) >= 4, (
+        f"only {len(calls)} call sites found - did the parse move?")
     assert not missed, (
         f"_parse_when can raise _WhenError and these call sites do not "
         f"catch it: lines {missed}. Each door maps it to its own refusal "
         f"shape (a dict for the app's cron door, None for a helper, an "
         f"'error: <reason>' string for the chat path).")
+
+
+def test_the_counter_sees_an_attribute_call():
+    """The proof that the guard is not blind to `self._parse_when(...)`."""
+    src = (
+        "def door(self):\n"
+        "    return self._parse_when(w, self.cfg.timezone)\n"
+        "\n"
+        "def ok_door(self):\n"
+        "    try:\n"
+        "        return self._parse_when(w, tz)\n"
+        "    except _WhenError as e:\n"
+        "        return str(e)\n")
+    calls, missed = _parse_when_calls(src)
+    assert calls == [2, 6], calls
+    assert missed == [2], missed
+
+
+def test_the_counter_sees_a_call_through_another_name():
+    src = (
+        "def door(app):\n"
+        "    return app._parse_when(w, tz)\n")
+    calls, missed = _parse_when_calls(src)
+    assert missed == [2], (calls, missed)
