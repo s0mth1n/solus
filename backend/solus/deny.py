@@ -128,7 +128,11 @@ def secret_files(cfg=None) -> list:
         v = (os.environ.get(name) or "").strip()
         if v:
             out.append(v)
-    for attr in ("config_path", "path", "cfg_path"):
+    # _loaded_from is what config.load() records; the other three names are
+    # what an older caller may set. Without _loaded_from here the config the
+    # app was started with was not on this list at all, so a tool could read it
+    # and only the sandbox stood in the way.
+    for attr in ("_loaded_from", "config_path", "path", "cfg_path"):
         v = getattr(cfg, attr, None)
         if v:
             out.append(str(v))          # the config the app was started with

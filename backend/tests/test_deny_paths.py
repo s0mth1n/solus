@@ -137,3 +137,25 @@ def test_a_shell_tool_refuses_before_it_runs(tmp_path):
                                      {"command": "cat ~/.ssh/id_rsa"}, ctx))
     assert out.startswith("denied:"), out
     assert "private keys" in out and "root:" not in out, out
+
+
+def test_the_config_the_app_was_started_with_is_refused(tmp_path):
+    """config.load() records where it loaded from in _loaded_from. If deny does
+    not read that name, the config is not on the list at all and only the
+    sandbox stands between a tool and it."""
+    cfg = _cfg(tmp_path)
+    cfg._loaded_from = str(tmp_path / "config.yaml")
+    why = deny.refuse(str(tmp_path / "config.yaml"), cfg)
+    assert why and why.startswith("denied:"), why
+    assert "keys" in why, why
+    # and the env file next to it, which the deploy puts there
+    why = deny.refuse(str(tmp_path / "solus.env"), cfg)
+    assert why and why.startswith("denied:"), why
+
+
+def test_a_tool_call_that_copies_the_config_is_refused(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg._loaded_from = str(tmp_path / "config.yaml")
+    (tmp_path / "config.yaml").write_text("deployment: x\n")
+    assert deny.check_call("shell", {"command": "cp %s /tmp/x" % (
+        tmp_path / "config.yaml")}, cfg)
