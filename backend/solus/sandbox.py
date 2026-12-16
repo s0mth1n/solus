@@ -295,7 +295,17 @@ def _verdict(said: str, wrote_inside: bool, canary_text: str) -> str:
             or marks.get("secret") == "readable"
             or canary_text != "unchanged"):
         return "leaked"
-    if marks.get("inside") != "ok" or not wrote_inside:
+    # THE MARKERS AND THE VERDICT MUST NOT DISAGREE (main 12-16). On the real
+    # box the verdict said "the sandbox ran and a write inside it did not land"
+    # while printing p:inside=ok in the same sentence - the shell saying the
+    # write landed, the parent's read of the same path saying it did not. That
+    # is not a sandbox result, it is the two halves measuring different files
+    # (a bind, a symlink, a path resolved differently on each side), and a
+    # verdict that prints its own contradicting evidence is worse than a wrong
+    # one: the reader stops trusting everything else on the page.
+    if marks.get("inside") == "ok" and not wrote_inside:
+        return "contradiction"
+    if marks.get("inside") != "ok" and not wrote_inside:
         return "no_write"
     return "confined"
 
@@ -477,6 +487,13 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 elif not use_proc:
                     detail = "no_proc"
                 result = (True, "", detail, not use_proc)
+            elif verdict == "contradiction":
+                # refuse to conclude, and name the two facts
+                result = (False, "probe_self_contradiction",
+                          ("the sandbox reported p:inside=ok and the read of "
+                           "the same path from outside did not find it; the "
+                           "two halves are not looking at one file. ") +
+                          (said_now or ""), False)
             elif verdict == "leaked":
                 result = (False, "probe_leaked", said_now, False)
             elif verdict == "could_not_run":
@@ -500,6 +517,11 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                     result = (False, "probe_leaked", said2, False)
                 elif v2 == "could_not_run":
                     result = (False, "probe_could_not_run", said2 or said_now,
+                              False)
+                elif v2 == "no_write":
+                    # the sandbox ran in a folder it can certainly write and
+                    # still could not write inside it
+                    result = (False, "probe_no_write", said_now or said2,
                               False)
                 elif v2 == "confined":
                     # the sandbox works and the folder is the problem: the
