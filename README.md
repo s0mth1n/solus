@@ -163,6 +163,7 @@ them.
 | [docs/DISK.md](docs/DISK.md) | the disk guard: what is growing, what can be reclaimed |
 | [docs/KEY-POOL.md](docs/KEY-POOL.md) | several keys per provider, rotation on a 429, the exhaustion line |
 | [docs/MEMORY.md](docs/MEMORY.md) | the memory guard: the box's own limit, pause and resume |
+| [docs/BACKUP.md](docs/BACKUP.md) | whether the newest backup actually restores |
 | [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | every capability with the code that backs it |
 | [docs/DESIGN.md](docs/DESIGN.md) | the design, behaviour and parity notes |
 | [docs/HOSTING.md](docs/HOSTING.md) | hosting, backups and restore |

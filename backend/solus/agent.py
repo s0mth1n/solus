@@ -927,6 +927,7 @@ class Solus:
         self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
         self._spawn(self._probe_model_caps())
         self._spawn(self._say_boot_disk())
+        self._spawn(self._say_boot_backup())
         self._loop = asyncio.get_running_loop()
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
@@ -1180,6 +1181,16 @@ class Solus:
         cfg = self.cfg
         dream.register(self)
         heartbeat.register(self)
+        # a backup that is missing, broken or late is worth one line at
+        # boot, once a day: it is the one thing he cannot rebuild
+        try:
+            from . import backupcheck
+            bl = backupcheck.boot_line(self.store, cfg.data_dir)
+            if bl:
+                self._boot_backup_line = bl
+                self.trace("backup_boot", line=bl[:200])
+        except Exception as e:      # noqa: BLE001
+            self.trace("backup_boot_error", err=str(e)[:100])
         # a box that is already nearly full says so once at boot, before it
         # has to find out the hard way
         try:
@@ -3895,6 +3906,17 @@ class Solus:
             except Exception as e:      # noqa: BLE001
                 self.trace("selfmon_error", err=str(e)[:100])
             await asyncio.sleep(self.cfg.selfmon_minutes * 60)
+
+    async def _say_boot_backup(self) -> None:
+        """The one boot line about a backup that is missing, broken or late."""
+        line = getattr(self, "_boot_backup_line", "")
+        if not line:
+            return
+        self._boot_backup_line = ""
+        try:
+            await self.tg.send(line)
+        except Exception:       # noqa: BLE001
+            pass
 
     async def _say_boot_disk(self) -> None:
         """The one boot line about a disk that is already nearly full. Said

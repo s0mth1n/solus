@@ -138,6 +138,9 @@ def status(app) -> dict:
         "keys": (llm.key_report() if hasattr(llm, "key_report") else ""),
         # the memory guard's state: nothing may claim work is running while
         # the box is paused for memory
+        "backup": (__import__("solus.backupcheck", fromlist=["x"]).line(
+            __import__("solus.backupcheck", fromlist=["x"]).verify(
+                cfg.data_dir)) if cfg.data_dir else ""),
         "memory": (app.memguard.sample()[0]
                    if getattr(app, "memguard", None) else ""),
         "pinned": llm.pinned(),
