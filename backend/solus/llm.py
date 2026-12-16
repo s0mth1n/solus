@@ -306,13 +306,19 @@ def _with_flush_note(messages: list, context: int) -> list:
 
 class AllProvidersDown(Exception):
     def __init__(self, retry_after: float, provider: str = "",
-                 model: str = "", reason: str = ""):
+                 model: str = "", reason: str = "", permanent: bool = False):
         self.retry_after = retry_after
         self.provider = provider
         self.model = model
         self.reason = reason
-        super().__init__(f"all providers unavailable, retry in {retry_after:.0f}s"
-                         + (f" ({reason})" if reason else ""))
+        # permanent: the provider rejected the request itself - a model that
+        # does not exist, a malformed body. Nothing frees up, so no wait is
+        # named and the turn is not parked and retried (measured 12-16)
+        self.permanent = permanent
+        super().__init__(
+            ("provider rejected the request" if permanent
+             else f"all providers unavailable, retry in {retry_after:.0f}s")
+            + (f" ({reason})" if reason else ""))
 
 
 class BudgetPaused(AllProvidersDown):
@@ -1400,14 +1406,24 @@ class LLM:
                     # permanent: the provider is fine, the request is not.
                     # No same-model retry, no cooldown ladder - advance at
                     # once, and keep the server's own words for the owner.
+                    # A PERMANENT REJECTION CONTRIBUTES NO WAIT (12-16). The
+                    # retired-model branch used to bench the entry 86400s,
+                    # and that bench was then reported to him as a rate
+                    # limit with a duration - 1440 minutes is the 24-hour
+                    # bench wearing the wrong name. Nothing is benched and
+                    # nothing is waited out: the reason is kept for the
+                    # owner and the turn says the request was rejected.
                     if e.status == 404 and _RETIRED_MARK.search(e.body):
-                        # a retired/removed model: bench the entry a day
+                        # a genuinely retired/removed model is permanent, so
+                        # the bench stays: it saves a doomed call on every
+                        # turn. The bench is a cooldown and never a wait he
+                        # is told about - the turn reports the rejection
+                        # with no duration, because nothing frees up.
                         self._down_until[p.name] = time.time() + 86400
-                        self._down_reason[p.name] = \
-                            "model retired/removed, disabled 24h"
+                        self._down_reason[p.name] = "model retired/removed"
                     else:
-                        # any other permanent 4xx: the failure line names
-                        # the request shape, not a provider outage
+                        # any other permanent 4xx - a model name that does
+                        # not exist, a malformed body: no bench at all
                         self._down_reason[p.name] = _req_note(messages, e)
                     last_err = e
                     break
@@ -1441,13 +1457,18 @@ class LLM:
             # and he would get silence (live 12-11, nim-vision 503).
             raise VisionUnavailable(provider=providers[0].name) from last_err
         if last_err:
+            # a request the provider refused outright is not a wait: there
+            # is nothing to wait for, and any number here becomes a
+            # sentence about a rate limit that never happened
+            _perm = isinstance(last_err, _RequestError)
             raise AllProvidersDown(
-                wait, provider=soonest.name if soonest else "",
+                0.0 if _perm else wait,
+                provider=soonest.name if soonest else "",
                 model=soonest.model if soonest else "",
                 reason=(self.pool_line()
                         or (str(last_err)[:200]
-                            if isinstance(last_err, _RequestError) else ""))
-                ) from last_err
+                            if isinstance(last_err, _RequestError) else "")),
+                permanent=_perm) from last_err
         raise AllProvidersDown(
             wait, provider=soonest.name if soonest else "",
             model=soonest.model if soonest else "",
@@ -2753,8 +2774,16 @@ class _RequestError(_BadResponse):
         self.body = body
 
 
+# A BARE "not found" IS NOT A STATEMENT ABOUT A MODEL (measured 12-16). The
+# gateway answers an unknown model name with "404 page not found", that
+# matched this marker, and the entry was benched a day and reported to him as
+# "still rate-limited, back in about 1440 min" - a cause and a duration
+# invented from a permanent error. The marker now needs the word model beside
+# the phrase, so the retired-model cases it was written for still match and a
+# generic page-not-found does not.
 _RETIRED_MARK = re.compile(
-    r"not found|no such model|retired|decommissioned"
+    r"model[^.]{0,60}not found|not found[^.]{0,30}model|no such model"
+    r"|retired|decommissioned"
     # OpenRouter's own words for a withdrawn model (tinsel-alpha, 12-09):
     # "no longer available on OpenRouter: no provider serves this model
     # anymore" / "No endpoints found for <model>"

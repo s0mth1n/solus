@@ -117,6 +117,23 @@ def _clip(text: str, n: int) -> str:
     return cut.rstrip(" ,.;:-") + "\u2026"
 
 
+def _reject_line(model: str, reason: str) -> str:
+    """What he is told when the provider rejected the request itself.
+
+    Not a wait and not a rate limit. Measured 12-16: an unknown model name
+    came back 404 "404 page not found", the chain benched the entry for a
+    day, and he was told "still rate-limited, back in about 1440 min" -
+    1440 minutes is that bench wearing the wrong name. The provider's own
+    words are the only honest content, so they ride in the line when there
+    are any, and nothing here promises a time.
+    """
+    name = (str(model or "").split("/")[-1] or "the model")
+    said = " ".join(str(reason or "").split())
+    if said:
+        return f"{name} rejected that request: {said[:160]}"
+    return f"{name} rejected that request."
+
+
 def _dur(seconds) -> str:
     """A duration with a unit that fits what is left of it (dates.dur).
 
@@ -15443,6 +15460,15 @@ class Solus:
                 await self._say(_nv, reply_to=reply_to)
                 return
             except AllProvidersDown as e:
+                if getattr(e, "permanent", False):
+                    # nothing frees up: name what was rejected, promise no
+                    # time, and do not park the turn on a retry that cannot
+                    # work
+                    _line = _reject_line(e.model or e.provider, e.reason)
+                    self.store.add_message(CHAT_SESSION, "assistant", _line)
+                    await self._say(_line, reply_to=reply_to)
+                    self.trace("turn_rejected", reason=str(e.reason)[:120])
+                    return
                 if not _queue:
                     raise
                 # every free model is cooling off: park the turn, react,
@@ -16926,6 +16952,8 @@ class Solus:
         that keeps the turn in hand owes him the same sentence rather than
         the silence it used to give him. The flag clears on the next
         success, so a later wait in the same turn speaks again."""
+        if wait_s <= 0:
+            return          # nothing to wait for: not a rate limit at all
         if getattr(self, "_wait_noted", False):
             return
         self._wait_noted = True
