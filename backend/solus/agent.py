@@ -25227,8 +25227,11 @@ class Solus:
             progress_id: int | None = None   # Q: one edited progress msg
             try:
                 # an owner task was acked when it started: that message
-                # is the progress line, so milestones edit it
-                _mid0 = (self.store.kv_get(f"milestone_mid:{task_id}")
+                # is the progress line, so milestones edit it. This is a
+                # snapshot, and _milestone asks the record again before it
+                # sends anything, because the ack for THIS turn may not have
+                # gone out yet (main 12-17).
+                _mid0 = (self._milestone_rec(task_id).get("mid")
                          if task_id else None)
                 progress_id = int(_mid0) if _mid0 else None
             except (TypeError, ValueError):
@@ -26290,16 +26293,57 @@ class Solus:
         # the ack is this task's progress line: its name is the line
         # without the promise that follows it
         name = re.sub(r"\.\s.*$", "", line).strip()
+        # the line, its id and its name go in together: a reader can never see
+        # the id without the line it belongs to
+        self._milestone_set(task_id, line=name, name=name,
+                            mid=str(mid) if mid else None)
         try:
-            if mid:
-                self.store.kv_set(f"milestone_mid:{task_id}", str(mid))
-            self.store.kv_set(f"milestone:{task_id}", name)
-            self.store.kv_set(f"milestone_name:{task_id}", name)
             self.store.kv_set(f"ack_line:{task_id}", line)
         except Exception:  # noqa: BLE001
             pass
         self.trace("task_acked", id=task_id, mid=mid, chars=len(line))
         return True
+
+    # ---- one record for a task's progress line (main 12-17) ----
+    # The line, the message id it lives in, and the name it carries were three
+    # kv keys - milestone:{id}, milestone_mid:{id}, milestone_name:{id} -
+    # written at four different points, so they could disagree, and on his box
+    # they did: the ack's id was in the store while the turn that sent the ack
+    # held a copy read before it was written, and the first milestone sent a
+    # second message for one ask (ack 194, "Researching that now" 195). A
+    # stale read is a symptom of two records; one record cannot go stale
+    # against itself.
+    def _milestone_rec(self, task_id) -> dict:
+        """A task's progress line: {"line", "mid", "name"}. Never raises."""
+        if task_id is None:
+            return {}
+        try:
+            raw = self.store.kv_get(f"milestone_rec:{task_id}")
+        except Exception:      # noqa: BLE001 - no record is not a crash
+            return {}
+        if not raw:
+            return {}
+        try:
+            got = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        return got if isinstance(got, dict) else {}
+
+    def _milestone_set(self, task_id, **fields) -> dict:
+        """Write the record, merging with what is there. One writer."""
+        rec = self._milestone_rec(task_id)
+        rec.update({k: v for k, v in fields.items() if v is not None})
+        try:
+            self.store.kv_set(f"milestone_rec:{task_id}", json.dumps(rec))
+        except Exception:      # noqa: BLE001
+            pass
+        return rec
+
+    def _milestone_clear(self, task_id) -> None:
+        try:
+            self.store.kv_set(f"milestone_rec:{task_id}", "")
+        except Exception:      # noqa: BLE001
+            pass
 
     async def _milestone_close(self, task_id, state: str) -> None:
         """A line that says "researching" must not outlive the run that was
@@ -26313,19 +26357,12 @@ class Solus:
         second state word main ruled out on 12-13."""
         if not task_id:
             return
-        try:
-            mid = self.store.kv_get(f"milestone_mid:{task_id}")
-            last = self.store.kv_get(f"milestone:{task_id}") or ""
-        except Exception:
-            return
+        rec = self._milestone_rec(task_id)
+        mid = rec.get("mid") or ""
+        last = rec.get("line") or ""
         if not mid or not last:
             return
-        name = ""
-        try:
-            name = str(self.store.kv_get(f"milestone_name:{task_id}")
-                       or "")
-        except Exception:  # noqa: BLE001
-            name = ""
+        name = str(rec.get("name") or "")
         # only a line of ours is closed: one we recorded by name (the
         # ack, "Researching that now") or the older "<name>, researching"
         if not _MILESTONE_LINE.match(last) and not (name and last == name):
@@ -26339,10 +26376,7 @@ class Solus:
             self.trace("milestone_close_failed", id=task_id,
                        err=str(e)[:120])
             return
-        try:
-            self.store.kv_set(f"milestone:{task_id}", "")
-        except Exception:
-            pass
+        self._milestone_clear(task_id)
         self.trace("milestone_closed", id=task_id, state=state)
 
     async def _milestone(self, fname: str, title: str,
@@ -26369,28 +26403,30 @@ class Solus:
                 self.trace("milestone_after_finish", id=task_id,
                            status=str(_row["status"]))
                 return progress_id
+        # THE ACK CAN GO OUT AFTER THIS TURN READ THE RECORD (main 12-17).
+        # progress_id is read once at turn start, before _ack_task has sent the
+        # ack and recorded its id, so the turn that sent the ack held None and
+        # its first milestone went out as a SECOND message. The record is the
+        # truth, so ask it again here, before anything is decided.
+        if progress_id is None and task_id is not None:
+            _mid_now = self._milestone_rec(task_id).get("mid")
+            try:
+                progress_id = int(_mid_now) if _mid_now else None
+            except (TypeError, ValueError):
+                progress_id = None
         # the store is the record, not this process's memory: the worker
         # runs in a child process and a bounce starts a fresh one, so an
         # in-memory dict let the same line go out twice (live 12-09)
-        kv_key = f"milestone:{key}"
 
         def _last_line() -> str:
-            try:
-                v = self.store.kv_get(kv_key)
-            except Exception:
-                v = None
-            return v or sent.get(key) or ""
+            return (self._milestone_rec(key).get("line")
+                    or sent.get(key) or "")
 
         def _say(line: str) -> None:
             sent[key] = line
-            try:
-                self.store.kv_set(kv_key, line)
-                if key != -1:
-                    # the line as it stands, so the close can say
-                    # "<line> - done." without re-deriving it
-                    self.store.kv_set(f"milestone_name:{key}", line)
-            except Exception:
-                pass
+            # the line as it stands, so the close can say "<line> - done."
+            # without re-deriving it
+            self._milestone_set(key, line=line, name=line)
 
         if fname == "pdf":
             line = self._milestone_line(task_id, title, "pdf")
@@ -26415,7 +26451,7 @@ class Solus:
             try:
                 mid = await self._say(line)
                 if task_id:
-                    self.store.kv_set(f"milestone_mid:{task_id}", str(mid))
+                    self._milestone_set(task_id, mid=str(mid))
             except Exception:
                 sent.pop(key, None)
                 try:
@@ -26468,28 +26504,36 @@ class Solus:
                 # message instead of sending a second one: with the start
                 # receipt armed on a timer the id lives in the store, not in
                 # this frame (main 12-13, two messages for one task)
+                mid = self._milestone_rec(task_id).get("mid")
                 try:
-                    mid = self.store.kv_get(f"milestone_mid:{task_id}")
                     return int(mid) if mid else progress_id
                 except (TypeError, ValueError):
                     return progress_id
+            if progress_id is not None and task_id is not None:
+                # THE ACK IS THE PROGRESS LINE, AND ITS WORDS STAY (main
+                # 12-17). It already reads "Checking that now. I'll send you
+                # the result when it's done." - a promise in our own words -
+                # so a research milestone has nothing to add to it: rewriting
+                # it to "Researching that now" drops the promise he is reading
+                # in favour of a vaguer sentence about the same thing, and the
+                # close would then read "Researching that now - no answer."
+                # where it read "Checking that now - no answer." The defect was
+                # the SECOND message, never the wording of the first.
+                self.trace("milestone_quiet_after_ack", id=task_id)
+                return progress_id
             if progress_id is None:
                 _say(line)          # claimed before it is sent, as above
                 try:
                     mid = await self._say(line)
                     if task_id:
-                        self.store.kv_set(f"milestone_mid:{task_id}",
-                                          str(mid))
+                        self._milestone_set(task_id, mid=str(mid))
                     try:
                         self.store.kv_set(_lk, str(mid))
                     except Exception:      # noqa: BLE001
                         pass
                 except Exception:
                     sent.pop(key, None)
-                    try:
-                        self.store.kv_set(kv_key, "")
-                    except Exception:
-                        pass
+                    self._milestone_clear(key)
                     raise
                 return mid
         return progress_id
