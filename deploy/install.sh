@@ -360,6 +360,10 @@ else
         --shell "$nologin" --gid "$SHELL_USER" "$SHELL_USER" 2>/dev/null; then
       printf '  created %s (a system user with no login and no home)\n' \
         "$SHELL_USER"
+      # a user is not a path: the uninstall can only remove it if the manifest
+      # names it. Only when this install made it, never when it found it.
+      record "user:$SHELL_USER"
+      record "group:$SHELL_USER"
       SHELL_OK=1
     else
       printf '  could not create %s: shell commands will run as %s\n' \
@@ -715,6 +719,14 @@ if [ "$DRY" != "1" ]; then
 # whats-new | backups | smoke | logs | restart
 set -e
 cfg=/etc/solus/config.yaml
+# the package lives in /opt/solus/backend and is not installed into the venv,
+# so every `python -m solus` below runs from there. Without this, solus-ctl
+# dies with "No module named solus" from any other directory, which is every
+# directory he would run it from.
+cd /opt/solus/backend || {
+  echo "solus-ctl: /opt/solus/backend is missing; is Solus installed?" >&2
+  exit 1
+}
 as_solus() {
   set -a; . /etc/solus/solus.env; set +a
   if command -v runuser >/dev/null 2>&1; then

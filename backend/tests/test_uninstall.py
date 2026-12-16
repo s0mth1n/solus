@@ -147,3 +147,17 @@ def test_purge_removes_his_data_too_and_only_when_asked(tmp_path):
     assert not (root / "var/lib/solus").exists()
     assert not (root / "etc/solus").exists()
     assert "--purge" in u.stdout
+
+
+def test_the_manifest_names_the_shell_user_the_install_makes():
+    """A user is not a path, so an uninstall can only remove it when the
+    manifest says so. The install makes the shell user and its group, so it
+    records both, and only when it made them: one it found is not its own.
+    """
+    src = open(SCRIPT, encoding="utf-8").read()
+    created = src.index("created %s (a system user")
+    assert created < src.index('record "user:$SHELL_USER"')
+    assert created < src.index('record "group:$SHELL_USER"')
+    # the branch that finds it already there records nothing
+    found = src.split('elif id -u "$SHELL_USER"', 1)[1].split("\nelse\n", 1)[0]
+    assert "record" not in found, found

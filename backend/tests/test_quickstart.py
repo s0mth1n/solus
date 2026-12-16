@@ -99,3 +99,18 @@ def test_the_commands_the_readme_shows_exist_on_a_box():
         assert f"sudo solus-ctl {mode}" in text, f"README does not show {mode}"
         assert f"  {mode})" in ctl or f"{mode}) " in ctl, \
             f"solus-ctl has no {mode} mode"
+
+
+def test_solus_ctl_changes_into_the_directory_the_package_is_in():
+    """Every mode goes through `python -m solus`, and the package is not
+    installed into the venv, so from any other directory the command dies
+    with "No module named solus". That is what the README tells him to run,
+    so the ctl script must change into the backend before it starts python.
+    """
+    ctl = open(INSTALL, encoding="utf-8").read()
+    body = ctl.split('cat > "$BIN_DIR/solus-ctl"', 1)[1].split("\nSH\n", 1)[0]
+    # the comments explain why, so they are not part of what runs
+    code = "\n".join(ln for ln in body.splitlines()
+                     if not ln.lstrip().startswith("#"))
+    assert "cd /opt/solus/backend" in code, code[:600]
+    assert code.index("cd /opt/solus/backend") < code.index("-m solus"), code[:600]
