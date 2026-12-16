@@ -78,7 +78,11 @@ def _needed(real, entry, attrs):
     if entry not in real:
         return set()
     reads, calls = real[entry]
-    need = set(reads)
+    # A DUNDER IS NOT AN ATTRIBUTE A STUB CAN BE MISSING (12-17): every
+    # instance has __dict__ and __class__, so requiring a hand-built stub to
+    # declare them flagged a Shim that was in fact complete. What the check
+    # is for is the state a method reads, which a stub has to provide.
+    need = {r for r in reads if not (r.startswith("__") and r.endswith("__"))}
     for m in calls:
         if m in attrs or m not in real:
             continue
@@ -88,6 +92,17 @@ def _needed(real, entry, attrs):
 
 def _stub_attrs(cls):
     out = set()
+    # SELF.X IN __init__ IS THE STUB PROVIDING IT (12-17): the walk below only
+    # saw class-body names, so a stub that sets its state in a constructor
+    # looked empty and was reported as missing everything it provides.
+    for n in ast.walk(cls):
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            for t in targets:
+                if (isinstance(t, ast.Attribute)
+                        and isinstance(t.value, ast.Name)
+                        and t.value.id == "self"):
+                    out.add(t.attr)
     for b in cls.body:
         if isinstance(b, ast.Assign):
             out.update(t.id for t in b.targets if isinstance(t, ast.Name))
